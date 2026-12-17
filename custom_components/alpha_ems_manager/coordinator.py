@@ -847,6 +847,7 @@ from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
 from .solcast_source import discover as discover_solcast
 from .storage import (
+    MAX_PERSISTED_DIAGNOSTIC_RECORDS,
     DayRecord,
     LearningStore,
     expected_quarters_for,
@@ -857,6 +858,13 @@ from .storage import (
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Quarter-progress keys every stop entry carries (#2731); ``None`` when unknown.
+_STOP_PROGRESS_KEYS = (
+    "battery_remaining_kwh",
+    "grid_remaining_kwh",
+    "quarter_objective_kwh",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2528,6 +2536,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Bounded trail of why a tick left a running dispatch alone and why a
         # campaign booking skipped energy. Diagnostics only (#2232).
         self._dispatch_gap_records: list[dict[str, Any]] = []
+        # First export refusal per published net_export quarter, keyed by the ISO
+        # start of that quarter (#2730). Evidence only.
+        self._export_refusals: dict[str, dict[str, Any]] = {}
         #: Diagnostics counters that survive a restart (#2234). The campaign starts
         #: restored for ``_restored_starts_day`` are added to those derived from
         #: this session's quarters; ``restart_count`` is a lifetime counter.
@@ -4827,7 +4838,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 dict(g)
                 for g in self._dispatch_gap_records[:MAX_CONTROL_EVENTS_REPORTED]
             ],
+            "export_refusals": [dict(r) for r in self._export_refusals.values()],
+            "stops": [self._stop_for_storage(e) for e in self._recent_stops],
         }
+
+    @staticmethod
+    def _stop_for_storage(entry: dict[str, Any]) -> dict[str, Any]:
+        """Return a stop entry with only plain scalars (``limited_by`` joined)."""
+        stored = dict(entry)
+        limited = stored.get("limited_by")
+        if isinstance(limited, (list, tuple, set)):
+            stored["limited_by"] = ",".join(str(c) for c in limited)
+        return stored
+
+    @staticmethod
+    def _stop_from_storage(entry: dict[str, Any]) -> dict[str, Any]:
+        """Return a stored stop entry in its live shape (``limited_by`` a list)."""
+        restored = dict(entry)
+        limited = restored.get("limited_by")
+        if isinstance(limited, str):
+            restored["limited_by"] = [c for c in limited.split(",") if c]
+        elif not isinstance(limited, list):
+            restored["limited_by"] = []
+        for key in _STOP_PROGRESS_KEYS:
+            restored.setdefault(key, None)
+        return restored
 
     @callback
     def _restore_diagnostics_counters(self) -> None:
@@ -4843,6 +4878,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._restart_count = stored["restart_count"] + 1
             self._control_events = stored["events"][:MAX_CONTROL_EVENTS_REPORTED]
             self._dispatch_gap_records = stored["gaps"][:MAX_CONTROL_EVENTS_REPORTED]
+            self._export_refusals = {}
+            for record in stored["export_refusals"]:
+                key = record.get("quarter_start")
+                if isinstance(key, str) and key:
+                    self._export_refusals.setdefault(key, record)
+            while len(self._export_refusals) > MAX_PERSISTED_DIAGNOSTIC_RECORDS:
+                del self._export_refusals[next(iter(self._export_refusals))]
+            restored_stops = [
+                self._stop_from_storage(e)
+                for e in stored["stops"][:MAX_PERSISTED_DIAGNOSTIC_RECORDS]
+            ]
+            self._recent_stops = deque(restored_stops[-10:], maxlen=10)
+            self._last_stop = (
+                dict(self._recent_stops[-1]) if self._recent_stops else None
+            )
             if stored["day"] == today.isoformat():
                 self._restored_campaign_starts = stored["campaign_starts"]
                 self._restored_starts_day = today
@@ -5427,9 +5477,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # campaign carried the same latched id. The attempt that was aborted is the
         # thing that may not execute again.
         if plan is not None and self._admission_abandoned(plan):
+            abandoned_plan = plan
             plan = None
             self._plan = None
             self._admission_refusal = ADMISSION_REFUSED_ABANDONED
+            if (
+                abandoned_plan.intent == EXECUTION_INTENT_NET_EXPORT
+                and abandoned_plan.target is not None
+            ):
+                self._note_export_refusal(
+                    abandoned_plan.target.window_start,
+                    ADMISSION_REFUSED_ABANDONED,
+                    "admission",
+                    now,
+                )
         self._quarter = None if plan is None else plan.executing_quarter(now)
         if previous is None:
             return None
@@ -9919,6 +9980,47 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return wanted
 
     @callback
+    def _note_export_refusal(
+        self, quarter_start: Any, code: Any, source: str, now: datetime
+    ) -> None:
+        """Keep the FIRST export refusal of a published quarter. Never raises."""
+        try:
+            key = (
+                quarter_start.isoformat()
+                if isinstance(quarter_start, datetime)
+                else None
+            )
+            if key is None or key in self._export_refusals:
+                return
+            self._export_refusals[key] = {
+                "kind": "export_not_armed",
+                "quarter_start": key,
+                "reason": None if code is None else str(code),
+                "source": source,
+                "first_seen": now.isoformat(),
+            }
+            while len(self._export_refusals) > MAX_PERSISTED_DIAGNOSTIC_RECORDS:
+                del self._export_refusals[next(iter(self._export_refusals))]
+        except Exception:  # evidence only, never blocks a refresh
+            _LOGGER.exception("Could not record the export refusal")
+
+    @callback
+    def _note_admission_export_refusal(self, refusal: Any, now: datetime) -> None:
+        """Record an admission refusal when the refused run is a net_export."""
+        try:
+            target = None if self._carried is None else self._carried.target
+            if (
+                refusal
+                and target is not None
+                and target.intent == EXECUTION_INTENT_NET_EXPORT
+            ):
+                self._note_export_refusal(
+                    target.window_start, refusal, "admission", now
+                )
+        except Exception:
+            _LOGGER.exception("Could not record the export refusal")
+
+    @callback
     def _note_dispatch_gap(self, record: dict[str, Any]) -> None:
         """Add one record to the bounded dispatch-gap trail, newest first."""
         self._dispatch_gap_records.insert(0, record)
@@ -10061,7 +10163,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def dispatch_gap_report(self) -> list[dict[str, Any]]:
         """Return the bounded dispatch-gap trail for diagnostics."""
-        return list(self._dispatch_gap_records)
+        gaps = list(self._dispatch_gap_records)
+        gaps.extend(dict(r) for r in self._export_refusals.values())
+        return gaps
 
     @callback
     def _note_no_readback(self, now: datetime, branch: str) -> None:
@@ -10497,6 +10601,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return up to ten recent verified owned stops, oldest first."""
         return [dict(item) for item in self._recent_stops]
 
+    def _stop_progress_fields(self, now: datetime) -> dict[str, Any]:
+        """Return the quarter progress for a stop entry; ``None`` when unknown."""
+        fields: dict[str, Any] = dict.fromkeys(_STOP_PROGRESS_KEYS)
+        try:
+            progress = self._quarter_progress(now)
+            if progress is not None:
+                fields["battery_remaining_kwh"] = round(
+                    progress.battery_remaining_kwh, 4
+                )
+                fields["grid_remaining_kwh"] = round(progress.grid_remaining_kwh, 4)
+                fields["quarter_objective_kwh"] = round(
+                    float(self._quarter_objective_kwh), 4
+                )
+        except Exception:
+            return dict.fromkeys(_STOP_PROGRESS_KEYS)
+        return fields
+
     @callback
     def _note_stop(
         self, now: datetime, reason: str | None, scope: str, authority: str
@@ -10523,6 +10644,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "pv_kw": None if live is None else round(live[1], 3),
                 "limited_by": sorted(self._quarter_clamps),
             }
+            entry.update(self._stop_progress_fields(now))
             self._last_stop = entry
             self._recent_stops.append(dict(entry))
             ring = {
@@ -13417,6 +13539,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             executable_intents=self._executable_dispatch_intents(),
         )
         self._admission_refusal = refusal
+        self._note_admission_export_refusal(refusal, now)
         # **After the derivation, because the derivation can itself refuse.** A plan
         # admitted here and destroyed one statement later by the abandonment latch is
         # the exact shape of both hardware incidents, and it must not read as "no
@@ -18583,6 +18706,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._quarter.intent == EXECUTION_INTENT_NET_EXPORT
         ):
             verdict = self._export_verdict(intent, context, now)
+            if not verdict.safe:
+                self._note_export_refusal(
+                    self._quarter.quarter_start,
+                    verdict.inhibit_reason,
+                    "export_gate",
+                    now,
+                )
         dispatch_active = bool(snapshot is not None and snapshot.dispatch_active)
         result = stage_b.get("result") or {}
         stop_reason = result.get("stop_reason")

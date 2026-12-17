@@ -2534,6 +2534,9 @@ def _counters_coordinator(store: Any) -> Any:
     coordinator._completed_quarters = deque()
     coordinator._control_events = []
     coordinator._dispatch_gap_records = []
+    coordinator._export_refusals = {}
+    coordinator._recent_stops = deque(maxlen=10)
+    coordinator._last_stop = None
     coordinator._restart_count = 0
     coordinator._last_saved_counters = None
     return coordinator
@@ -2645,6 +2648,8 @@ async def test_the_store_round_trips_the_block(
         "restart_count": 4,
         "events": [{"at": "t", "state": "s"}],
         "gaps": [],
+        "export_refusals": [],
+        "stops": [],
     }
     store = LearningStore(hass, "entry-counters")
     store.diagnostics_counters = dict(block)
