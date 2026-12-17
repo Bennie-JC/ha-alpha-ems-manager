@@ -23,6 +23,7 @@ from .const import (
     ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
+    resolve_battery_investment,
 )
 from .data_provider.reasons import (
     REASON_ACTIVE_PREDICTOR_MISSING,
@@ -903,11 +904,11 @@ def device_investments(coordinator: Any) -> dict[str, float | None]:
         device: _config_number(coordinator, name)
         for device, name in _INVESTMENT_FIELDS.items()
     }
-    gross = amounts["battery"]
-    if gross is not None:
-        subsidy = _config_number(coordinator, "battery_subsidy_eur") or 0.0
-        credit = _config_number(coordinator, "other_one_time_credit_eur") or 0.0
-        amounts["battery"] = gross - subsidy - credit
+    gross, subsidy = resolve_battery_investment(
+        amounts["battery"], _config_number(coordinator, "battery_subsidy_eur")
+    )
+    credit = _config_number(coordinator, "other_one_time_credit_eur") or 0.0
+    amounts["battery"] = gross - subsidy - credit
     return amounts
 
 

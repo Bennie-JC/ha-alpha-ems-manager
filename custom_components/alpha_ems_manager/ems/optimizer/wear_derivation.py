@@ -34,7 +34,6 @@ from ...const import (
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
-    DEFAULT_BATTERY_INVESTMENT_EUR,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
@@ -48,6 +47,7 @@ from ...const import (
     WEAR_SOURCE_DERIVED,
     WEAR_SOURCE_FALLBACK,
     WEAR_SOURCE_FLOOR,
+    resolve_battery_investment,
 )
 from ..forecast.battery_learn import CAPACITY_FRAC_RANGE
 from .margins import wear_dc_from_ac_option
@@ -239,10 +239,10 @@ def resolve_wear_dc(
         floor_dc = wear_dc_from_ac_option(floor_ac, eta_c, eta_d)
     terms = warranty_terms(opts)
     marginal = marginal_wear_factor(usage_ratio)
-    investment = _number(opts.get(CONF_BATTERY_INVESTMENT_EUR))
-    if investment is None:
-        investment = DEFAULT_BATTERY_INVESTMENT_EUR
-    subsidy = _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)) or 0.0
+    investment, subsidy = resolve_battery_investment(
+        _number(opts.get(CONF_BATTERY_INVESTMENT_EUR)),
+        _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)),
+    )
     capacity = _number(capacity_kwh) or 0.0
     net = None if investment is None else max(0.0, investment - subsidy)
     inputs: dict[str, Any] = {

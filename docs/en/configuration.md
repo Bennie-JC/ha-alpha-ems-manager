@@ -600,9 +600,9 @@ itself and uses the derived, usage-dependent marginal value as the source. This 
 a **floor** under it: the plan uses the higher of the derived value and the floor.
 
 **Derived value and its inputs.** The default basis is an installation investment of
-11000 EUR (the inverter and installation are included, so it is an upper bound for the
+11000 EUR minus a 1250 EUR subsidy, net 9750 EUR (the inverter and installation are included, so it is an upper bound for the
 module cost; a hybrid boiler is not included) and a rated battery life of 10000 cycles at
-22.8 kWh. That gives 11000 / (10000 x 22.8 x 2), about 0.0241 EUR per kWh throughput, with
+22.8 kWh. That gives 9750 / (10000 x 22.8 x 2), about 0.0214 EUR per kWh throughput, with
 charge and discharge each counted and the wear counted once per cycle. These are defaults:
 change the investment, subsidy, residual value and warranty cycles in the economics step
 to match your installation. The marginal value then follows how much the battery is used
