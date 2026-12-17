@@ -218,8 +218,10 @@ A day only counts once it is closed. If there are none yet, the sensor reads `un
 
 `insight` summarises the plan and its results: `active_strategy`, `fallback_reason`,
 `solve_time_ms`, `plan_horizon_h`, `plan_net_cost_eur`, `plan_terminal_value_eur`,
-`net_today_eur`, `net_month_eur`, a `comparison` (DP against LP: `delta_eur`,
-`soc_adjusted_delta_eur`, `dp_end_soc_kwh`, `lp_end_soc_kwh`), `forecast_quality`
+`net_today_eur`, `net_month_eur`, a `comparison` (settlement of the last closed day in EUR: `day`,
+`realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
+`issued_plan_cost_eur`, `saving_vs_baseline_eur`, the end SoC of realised and baseline,
+`labels` and a `reason` when nothing is stored), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 

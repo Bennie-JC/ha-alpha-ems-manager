@@ -47,5 +47,6 @@ def test_a_run_publishes_no_comparison():
     coord = _coordinator(_lp_solver)
     asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
     report = diagnostics._insight_report(coord)
-    assert not any(v is not None for v in report["comparison"].values())
+    assert report["comparison"]["realised_cost_eur"] is None
+    assert report["comparison"]["reason"] == "no_closed_day"
     assert "comparisons" not in (coord.ems_shadow.diagnostics() or {})
