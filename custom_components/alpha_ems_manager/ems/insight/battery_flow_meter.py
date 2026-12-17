@@ -25,6 +25,8 @@ RETENTION = timedelta(hours=48)
 _QUARTER_H = 0.25
 #: ``measured_source`` of a value taken from the meter's integrated quarter.
 SOURCE_INTEGRATED = "integrated"
+#: ``measured_source`` of a value taken from the battery energy counters.
+SOURCE_COUNTER = "counter"
 REASON_NO_METER = "no_meter"
 REASON_NO_SAMPLES = "no_samples"
 REASON_LOW_COVERAGE = "low_coverage"
@@ -98,10 +100,15 @@ class QuarterMeasurement(NamedTuple):
     coverage: float | None
     #: Mean absolute battery power: charge plus discharge over the quarter.
     abs_kw: float | None = None
+    #: Why a configured counter delta was not used (``counter_reset`` or
+    #: ``counter_missing``); None when it was used or no counters are configured.
+    counter_reason: str | None = None
 
 
 def resolve_quarter_measurement(
-    meter_quarter: MeasuredQuarter | None, min_coverage: float
+    meter_quarter: MeasuredQuarter | None,
+    min_coverage: float,
+    counter_delta: tuple[float, float] | str | None = None,
 ) -> QuarterMeasurement:
     """Turn the meter's closed quarter into the quarter's battery values.
 
@@ -109,7 +116,31 @@ def resolve_quarter_measurement(
     missing quarter gives reason ``no_samples``; a coverage below
     ``min_coverage`` (a gap beyond ``MAX_SAMPLE_GAP_SECONDS`` lowers it) gives
     ``low_coverage``. Never an instant sample, never a held value.
+
+    ``counter_delta`` is ``(charge_kwh, discharge_kwh)`` from the battery energy
+    counters, preferred when valid (source ``counter``). A reason string
+    (``counter_reset``, ``counter_missing``) falls back to the integrated value
+    and is kept in ``counter_reason``; ``None`` means no counters configured.
     """
+    if isinstance(counter_delta, tuple):
+        charge, discharge = counter_delta
+        kwh = charge - discharge
+        coverage = None if meter_quarter is None else float(meter_quarter.coverage)
+        return QuarterMeasurement(
+            kwh / _QUARTER_H,
+            kwh,
+            SOURCE_COUNTER,
+            None,
+            coverage,
+            (charge + discharge) / _QUARTER_H,
+        )
+    fallback = counter_delta if isinstance(counter_delta, str) else None
+    return _integrated(meter_quarter, min_coverage)._replace(counter_reason=fallback)
+
+
+def _integrated(
+    meter_quarter: MeasuredQuarter | None, min_coverage: float
+) -> QuarterMeasurement:
     if meter_quarter is None:
         return QuarterMeasurement(None, None, None, REASON_NO_SAMPLES, None)
     coverage = float(meter_quarter.coverage)

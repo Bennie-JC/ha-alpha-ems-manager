@@ -755,3 +755,58 @@ def test_command_with_none_power_is_not_written() -> None:
     trace.sample(q1 + timedelta(minutes=2), 0.0, 0.0)
     closed = trace.close(q1 + timedelta(minutes=16))
     assert closed.command_written is False
+
+
+def test_counter_delta_is_preferred_over_integrated_and_reasons_fall_back() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+        MeasuredQuarter,
+    )
+
+    held = MeasuredQuarter(0.1, 0.0, 1.0)
+    m = resolve_quarter_measurement(held, MIN_QUARTER_COVERAGE, (0.5, 0.125))
+    assert (m.source, m.kwh, m.kw, m.reason, m.counter_reason) == (
+        "counter",
+        0.375,
+        1.5,
+        None,
+        None,
+    )
+    for reason in ("counter_reset", "counter_missing"):
+        m = resolve_quarter_measurement(held, MIN_QUARTER_COVERAGE, reason)
+        assert (m.source, m.kwh, m.counter_reason) == ("integrated", 0.1, reason)
+    plain = resolve_quarter_measurement(held, MIN_QUARTER_COVERAGE)
+    assert plain == resolve_quarter_measurement(held, MIN_QUARTER_COVERAGE, None)
+    assert (plain.source, plain.counter_reason) == ("integrated", None)
+    # counter valid even when the meter lacks the quarter
+    assert (
+        resolve_quarter_measurement(None, MIN_QUARTER_COVERAGE, (0.2, 0.0)).kwh == 0.2
+    )
+
+
+def test_runner_counter_delta_only_when_both_counters_configured() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        QuarterCounterDelta,
+    )
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    start = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    rec = QuarterCounterDelta()
+    rec.record(start - timedelta(minutes=1), 1.0, 1.0)
+    rec.record(start + timedelta(minutes=14), 1.5, 1.0)
+
+    def coord(c, d):
+        return SimpleNamespace(
+            battery_quarter_counters=rec,
+            config=SimpleNamespace(
+                battery_charge_energy_entity=c, battery_discharge_energy_entity=d
+            ),
+        )
+
+    assert ShadowRunner._counter_delta(coord("sensor.c", "sensor.d"), start) == (
+        0.5,
+        0.0,
+    )
+    assert ShadowRunner._counter_delta(coord("sensor.c", None), start) is None
+    assert ShadowRunner._counter_delta(coord(None, None), start) is None

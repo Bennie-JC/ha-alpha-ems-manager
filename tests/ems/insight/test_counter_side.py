@@ -213,3 +213,46 @@ def test_ac_round_trip_rejects_bad_input_never_zero() -> None:
     # Too little energy; too short.
     assert ac_round_trip(_ac_window(charge=0.5, discharge=0.4), ac).value is None
     assert ac_round_trip(samples[:1], ac).reason == "window_too_short"
+
+
+# --- QuarterCounterDelta -------------------------------------------------
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.insight.counter_side import (  # noqa: E402
+    QuarterCounterDelta,
+)
+
+Q0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+
+
+def _feed_counters(rec, readings):
+    for minutes, c, d in readings:
+        rec.record(Q0 + timedelta(minutes=minutes), c, d)
+
+
+def test_quarter_delta_is_last_reading_minus_previous_quarters_last() -> None:
+    rec = QuarterCounterDelta()
+    _feed_counters(
+        rec,
+        [(-1, 100.0, 50.0), (5, 100.2, 50.0), (14, 100.5, 50.25), (15, 100.6, 50.3)],
+    )
+    assert rec.delta(Q0) == pytest.approx((0.5, 0.25))
+
+
+def test_quarter_delta_negative_is_a_reset() -> None:
+    rec = QuarterCounterDelta()
+    _feed_counters(rec, [(-1, 100.0, 50.0), (14, 0.1, 50.1)])
+    assert rec.delta(Q0) == "counter_reset"
+
+
+def test_quarter_delta_missing_boundary_or_unavailable_counter() -> None:
+    rec = QuarterCounterDelta()
+    _feed_counters(rec, [(14, 100.5, 50.0)])
+    assert rec.delta(Q0) == "counter_missing"
+    _feed_counters(rec, [(-1, 100.0, 50.0), (10, None, 50.1)])
+    # the only reading of the quarter is 4 min... but 14 stays valid here
+    assert rec.delta(Q0) == pytest.approx((0.5, 0.0))
+    stale = QuarterCounterDelta()
+    _feed_counters(stale, [(-1, 100.0, 50.0), (3, 100.1, 50.0), (14, None, None)])
+    assert stale.delta(Q0) == "counter_missing"
