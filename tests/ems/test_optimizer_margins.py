@@ -5,6 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from custom_components.alpha_ems_manager.const import (
+    DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+)
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
     EfficiencyBand,
@@ -147,6 +151,56 @@ def test_trade_runs_above_the_hurdle_and_not_below() -> None:
     # gain per charged AC kWh: 0.95*0.95*... ~ 0.2707 - 0.10 = 0.17
     assert _solve_trade(0.10).charge_ac_kwh.sum() > 0.5
     assert _solve_trade(0.20).charge_ac_kwh.sum() == pytest.approx(0.0, abs=1e-6)
+
+
+def _solve_spread(import_prices, wear, hurdle):
+    n = 2
+    return build_and_solve(
+        Problem(
+            steps=n,
+            step_h=1.0,
+            import_price=import_prices,
+            export_price=[0.0] * n,
+            load_kwh=[0.0, 2.0],
+            pv_kwh=[0.0] * n,
+            battery=_bat(wear),
+            inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+            soc0_kwh=0.0,
+            hurdle_eur_kwh=hurdle,
+        )
+    )
+
+
+def _default_break_even(wear: float) -> tuple[float, float]:
+    """Hurdle at the default options and the peak price where gain equals it."""
+    bat = _bat(wear)
+    eta = bat.bands[0].eta_charge
+    hurdle = effective_hurdle(
+        DEFAULT_MINIMUM_TRADE_GAIN_EUR,
+        bat.usable_kwh,  # cycle_kwh, as the production caller passes it
+        DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+        wear,
+        eta,
+    )
+    p1 = 0.10
+    # gain per charged AC kWh = eta^2 * p2 - p1 - eta * wear
+    p2_be = (p1 + eta * wear + hurdle) / (eta * eta)
+    return hurdle, p2_be
+
+
+def test_default_margins_allow_charging_above_break_even() -> None:
+    wear = 0.005
+    hurdle, p2_be = _default_break_even(wear)
+    assert hurdle > 0
+    sol = _solve_spread([0.10, p2_be + 0.02], wear, hurdle)
+    assert sol.charge_ac_kwh.sum() > 0.5
+
+
+def test_default_margins_block_charging_below_break_even() -> None:
+    wear = 0.005
+    hurdle, p2_be = _default_break_even(wear)
+    sol = _solve_spread([0.10, p2_be - 0.02], wear, hurdle)
+    assert sol.charge_ac_kwh.sum() == pytest.approx(0.0, abs=1e-6)
 
 
 def test_zero_hurdle_equals_no_margin_term() -> None:
