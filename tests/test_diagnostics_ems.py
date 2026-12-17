@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -115,6 +116,42 @@ def test_price_event_then_price_set_replan_records_latency() -> None:
         PlannerOutcome(None, "ok", 5.0, "quarter"), t0 + timedelta(minutes=15)
     )
     assert runner.diagnostics()["last_replan"]["price_event_to_replan_seconds"] is None
+
+
+def test_price_event_through_the_coordinator_and_a_real_cycle(monkeypatch) -> None:
+    """``_on_price_source_change`` feeds the runner; ``async_run`` records it."""
+    import asyncio
+    import json
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+    from custom_components.alpha_ems_manager.ems.planner import loop as loop_mod
+
+    from .test_ems_shadow_runner import NOW, _coordinator, _view
+
+    coord = _coordinator()
+    coord._price_refresh_debouncer = SimpleNamespace(async_call=AsyncMock())
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+    first = coord.ems_shadow.diagnostics()["last_replan"]
+    assert first["trigger"] == "initial"
+    assert first["price_event_to_replan_seconds"] is None
+
+    monkeypatch.setattr(dt_util, "utcnow", lambda: NOW + timedelta(seconds=90))
+    asyncio.run(AlphaEmsCoordinator._on_price_source_change(coord))
+    coord._price_refresh_debouncer.async_call.assert_awaited_once()
+
+    monkeypatch.setattr(loop_mod, "_detect_events", lambda last, inputs: ["price_set"])
+    asyncio.run(
+        coord.ems_shadow.async_run(coord, NOW + timedelta(seconds=150), _view())
+    )
+    block = coord.ems_shadow.diagnostics()["last_replan"]
+    assert block["trigger"] == "price_set"
+    assert block["price_event_to_replan_seconds"] == 60.0
+    assert block["at"] == (NOW + timedelta(seconds=150)).isoformat()
+    json.dumps(block)
 
 
 def test_the_dp_versus_lp_comparison_is_no_longer_published() -> None:
