@@ -355,7 +355,7 @@ kWh of throughput, as in `parameter_provenance.wear`), `throughput_unit` and
 learned capacity is used only inside this fraction of the nominal one). `wear_cost.trade_hurdle`
 has `effective_hurdle_eur_per_kwh`, `binding_margin` (`none`, `wear`, `trade_gain` or
 `grid_charge_margin`) and its `inputs` (minimum trade gain, usable kWh, grid charge margin,
-wear, charge efficiency); it is `null` when the battery spec cannot be built.
+wear, charge efficiency); its fields are `null` when the battery spec cannot be built.
 
 The `wear_cost.time_bound` block shows whether the warranty is time-bound. The warranty
 ends at the throughput limit or after the warranty years (10), whichever comes first. The

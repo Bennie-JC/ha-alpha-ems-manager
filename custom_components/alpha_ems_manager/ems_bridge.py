@@ -550,17 +550,28 @@ def _hurdle_args(
     )
 
 
-def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any] | None:
+def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any]:
     """The trade hurdle the planner uses and the margin that binds it.
 
-    Reads the same snapshot, battery and wear as the planner; None when the
-    battery spec cannot be built. Never raises.
+    Reads the same snapshot, battery and wear as the planner. When the battery
+    spec is unavailable (or anything fails) the fields are null; never raises.
     """
+    empty: dict[str, Any] = {
+        "effective_hurdle_eur_per_kwh": None,
+        "binding_margin": None,
+        "inputs": {
+            "minimum_trade_gain_eur": None,
+            "usable_kwh": None,
+            "grid_charge_margin_eur_per_kwh": None,
+            "wear_eur_per_dc_kwh": None,
+            "eta_charge": None,
+        },
+    }
     try:
         snap = snapshot_from_coordinator(coordinator, now)
         battery = _battery(snap)
         if battery is None:
-            return None
+            return empty
         wear = wear_for_battery(snap, battery).eur_per_dc_kwh
         args = _hurdle_args(snap, battery, wear)
         gain, usable, margin, _wear, eta_c = args
@@ -576,7 +587,7 @@ def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any] | None:
             },
         }
     except Exception:
-        return None
+        return empty
 
 
 def terminal_for_horizon(

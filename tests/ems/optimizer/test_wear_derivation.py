@@ -406,3 +406,56 @@ def test_warranty_terms_residual_matches_the_calculation(
     assert got.eur_per_dc_kwh == pytest.approx(
         10000 * (1 - expected / 100) / (DEFAULT_BATTERY_WARRANTY_CYCLES * 10)
     )
+
+
+def test_capacity_used_is_learned_inside_range() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, 18.0)).inputs
+    assert got["nominal_capacity_kwh"] == 20.0
+    assert got["learned_capacity_kwh"] == 18.0
+    assert got["used_capacity_kwh"] == 18.0 == got["capacity_kwh"]
+    assert got["capacity_range_frac"] == [0.7, 1.05]
+
+
+def test_capacity_falls_back_to_configured_outside_range() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    for learned in (10.0, 22.0):  # below 0.7 and above 1.05 of 20.0
+        got = resolved_wear_dc(_coordinator(OPTS, learned)).inputs
+        assert got["learned_capacity_kwh"] == learned
+        assert got["used_capacity_kwh"] == got["nominal_capacity_kwh"] == 20.0
+
+
+def test_capacity_diagnostics_with_missing_learned() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, None)).inputs
+    assert got["learned_capacity_kwh"] is None
+    assert got["used_capacity_kwh"] == got["nominal_capacity_kwh"] == 20.0
+
+
+def test_wear_value_unchanged_by_capacity_inputs() -> None:
+    plain = resolve_wear_dc(OPTS, 18.0, "system", 0.95, 0.95, 1.2, 1.1)
+    with_inputs = resolve_wear_dc(
+        OPTS,
+        18.0,
+        "system",
+        0.95,
+        0.95,
+        1.2,
+        1.1,
+        nominal_capacity_kwh=20.0,
+        learned_capacity_kwh=18.0,
+    )
+    assert with_inputs.eur_per_dc_kwh == plain.eur_per_dc_kwh
+    assert with_inputs.source == plain.source
+    # The provenance call (params.py) passes no capacity inputs: both null.
+    bare = resolve_wear_dc(OPTS, None, "option", 1.0, 1.0)
+    assert bare.inputs["nominal_capacity_kwh"] is None
+    assert bare.inputs["learned_capacity_kwh"] is None
+    from custom_components.alpha_ems_manager.ems.optimizer.params import (
+        provenance_report,
+    )
+
+    assert provenance_report(OPTS)["wear"]["inputs"]["learned_capacity_kwh"] is None

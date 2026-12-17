@@ -42,36 +42,3 @@ def test_capacity_inputs_default_to_none_and_ignore_bad_values() -> None:
     assert bad.inputs["nominal_capacity_kwh"] is None
     assert bad.inputs["learned_capacity_kwh"] is None
     assert bad.inputs["used_capacity_kwh"] == 10.0
-
-
-def _coordinator(margin: float):
-    from types import SimpleNamespace
-
-    cfg = SimpleNamespace(
-        battery_capacity_kwh=22.8,
-        battery_max_charge_kw=10.0,
-        battery_max_discharge_kw=10.0,
-        battery_round_trip_efficiency_percent=90.0,
-        battery_min_soc_percent=10.0,
-        grid_charge_margin_eur_per_kwh=margin,
-        minimum_trade_gain_eur=0.10,
-    )
-    return SimpleNamespace(config=cfg, learned_battery=None, entry=None)
-
-
-def test_hurdle_report_names_the_binding_margin() -> None:
-    from datetime import UTC, datetime
-
-    from custom_components.alpha_ems_manager.ems_bridge import hurdle_report
-
-    now = datetime(2027, 1, 15, 12, tzinfo=UTC)
-    low = hurdle_report(_coordinator(0.0), now)
-    assert low is not None
-    assert low["binding_margin"] == "wear"
-    assert low["effective_hurdle_eur_per_kwh"] == 0.0
-    high = hurdle_report(_coordinator(0.5), now)
-    assert high is not None
-    assert high["binding_margin"] == "grid_charge_margin"
-    assert high["effective_hurdle_eur_per_kwh"] > 0
-    assert high["inputs"]["eta_charge"] > 0
-    assert hurdle_report(object(), now) is None

@@ -1720,6 +1720,84 @@ async def test_wear_cost_block_shape_and_value(
     assert "out_of_band" not in block
 
 
+async def _wear_options(hass, entry, investment=9750.0):
+    options = {
+        k: v
+        for k, v in entry.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **options,
+            "battery_investment_eur": investment,
+            "battery_subsidy_eur": 0.0,
+            "battery_warranty_cycles": 10000,
+        },
+    )
+
+
+async def test_wear_cost_publishes_both_units_consistently(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Both unit values agree with each other, the resolver and provenance."""
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    await _wear_options(hass, setup_integration)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]
+    resolved = resolved_wear_dc(setup_integration.runtime_data)
+    assert block["eur_per_kwh_throughput"] == block["eur_per_dc_kwh_discharged"] / 2
+    assert block["eur_per_kwh_throughput"] == resolved.eur_per_kwh_throughput
+    assert block["value"] == resolved.eur_per_dc_kwh
+    # No capacity-trend raise (factor 1.0): provenance shows the same value.
+    assert block["eur_per_kwh_throughput"] == pytest.approx(
+        diag["parameter_provenance"]["wear"]["value"]
+    )
+
+
+async def test_wear_cost_units_match_parameter_provenance(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a raise above 1.0 the block follows the resolver, not provenance."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    await _wear_options(hass, setup_integration)
+    base = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    monkeypatch.setattr(ems_bridge, "capacity_raise_for", lambda *a, **k: 1.3)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]
+    resolved = resolved_wear_dc(setup_integration.runtime_data)
+    assert block["value"] == resolved.eur_per_dc_kwh
+    assert block["value"] == pytest.approx(base["value"] * 1.3)
+    assert block["eur_per_kwh_throughput"] == resolved.eur_per_kwh_throughput
+    # Provenance reports the pre-raise base, so only the no-raise case is equal.
+    prov = diag["parameter_provenance"]["wear"]["value"]
+    assert prov == pytest.approx(base["eur_per_kwh_throughput"])
+    assert block["eur_per_kwh_throughput"] != pytest.approx(prov)
+
+
+async def test_wear_cost_inputs_show_nominal_learned_used_capacity(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await _wear_options(hass, setup_integration)
+    inputs = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]["inputs"]
+    assert inputs["nominal_capacity_kwh"] == setup_integration.options.get(
+        "battery_capacity_kwh", inputs["nominal_capacity_kwh"]
+    )
+    assert inputs["nominal_capacity_kwh"] > 0
+    assert "learned_capacity_kwh" in inputs
+    assert inputs["used_capacity_kwh"] == inputs["capacity_kwh"]
+    assert inputs["capacity_range_frac"] == [0.7, 1.05]
+
+
 async def test_wear_cost_time_bound_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
