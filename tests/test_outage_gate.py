@@ -30,7 +30,10 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     CommandStep,
     is_stop_or_cleanup_steps,
     plan_dispatch_cleanup,
+    plan_dispatch_cutoff,
     plan_dispatch_floor_hold,
+    plan_dispatch_power,
+    plan_dispatch_rearm,
     plan_dispatch_stop,
 )
 from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
@@ -88,6 +91,47 @@ def test_the_classifier_accepts_stop_and_cleanup_only() -> None:
     assert not is_stop_or_cleanup_steps(
         (CommandStep("switch", "turn_on", DISPATCH_ENABLE),)
     )
+
+
+def _partial_writes():
+    return {
+        "power-nonzero": plan_dispatch_power(3.0),
+        "power-zero": plan_dispatch_power(0.0),
+        "cutoff": plan_dispatch_cutoff(READBACK),
+        "rearm": plan_dispatch_rearm(20),
+        "renewal": (
+            *plan_dispatch_power(0.0),
+            *plan_dispatch_cutoff(31),
+            *plan_dispatch_rearm(20),
+        ),
+        "cleanup-with-power": (
+            *plan_dispatch_power(3.0),
+            *plan_dispatch_cleanup(READBACK)[1:],
+        ),
+        "cleanup-with-long-duration": (
+            plan_dispatch_cleanup(READBACK)[0],
+            *plan_dispatch_rearm(20),
+            *plan_dispatch_cleanup(READBACK)[2:],
+        ),
+        "cleanup-without-marker": plan_dispatch_cleanup(READBACK)[:-1],
+        "cleanup-doubled": (
+            *plan_dispatch_cleanup(READBACK),
+            *plan_dispatch_cleanup(READBACK),
+        ),
+    }
+
+
+@pytest.mark.parametrize("name", list(_partial_writes()))
+async def test_partial_writes_are_not_cleanup_and_are_refused(
+    hass: HomeAssistant, name
+) -> None:
+    steps = _partial_writes()[name]
+    assert not is_stop_or_cleanup_steps(steps)
+    calls = _calls(hass)
+    with pytest.raises(ControlActionNotPermitted) as caught:
+        await async_execute(hass, steps, outage_active=True)
+    assert const.CONTROL_REFUSE_OUTAGE_ACTIVE in str(caught.value)
+    assert calls == []
 
 
 # -- AC-1 / AC-2 / AC-3: the write gate ---------------------------------------
