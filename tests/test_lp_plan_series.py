@@ -527,7 +527,8 @@ def test_next_action_attribute_carries_the_planned_kw_of_a_self_consume_row(
         coord = _natural_coordinator(minute, monkeypatch)
         assert sensor_module._ng_next_action_value(coord) != "self_consume"
         assert sensor_module._ng_next_action_attributes(coord) == {
-            "planned_battery_kw": None
+            "planned_battery_kw": None,
+            "held_at_reserve": False,
         }
 
 
@@ -644,7 +645,8 @@ def test_next_action_and_planned_kw_follow_the_modelled_row(monkeypatch):
         coord = _modelled_coordinator(view, record)
         assert sensor_module._ng_next_action_value(coord) == "hold"
         assert sensor_module._ng_next_action_attributes(coord) == {
-            "planned_battery_kw": None
+            "planned_battery_kw": None,
+            "held_at_reserve": False,
         }
 
 
