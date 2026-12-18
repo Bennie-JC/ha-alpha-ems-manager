@@ -285,6 +285,7 @@ class BridgeSnapshot:
     strategy_season: str = "winter"
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
+    min_charge_net_benefit_eur: float = 0.02
     # The options and capacity-trend raise ``resolve_wear_dc`` reads (wear is
     # derived, never a stored default).
     wear_options: Mapping[str, Any] | None = None
@@ -1455,6 +1456,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
         minimum_trade_gain_eur=c("minimum_trade_gain_eur", 0.0),
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
+        min_charge_net_benefit_eur=c("min_charge_net_benefit_eur", 0.02),
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
         wear_usage_ratio=usage_ratio_for(coordinator, options),

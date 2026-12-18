@@ -2711,6 +2711,13 @@ CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = "grid_charge_margin_eur_per_kwh"
 DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 0.0
 MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 0.0
 
+#: Minimum expected net benefit (EUR) of one planned grid-charge run: discharge
+#: value minus charge cost, wear and conversion losses. ``0.0`` switches the
+#: gate off. A plain constant, not derived from other options.
+CONF_MIN_CHARGE_NET_BENEFIT_EUR: Final = "min_charge_net_benefit_eur"
+DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR: Final = 0.02
+MIN_MIN_CHARGE_NET_BENEFIT_EUR: Final = 0.0
+
 #: The wear cost of the battery, resolved by ``resolve_wear_dc`` in euros per kWh
 #: of **DC discharge**, charged once per cycle on the discharge leg only (the LP
 #: puts it on the discharge columns; charging carries none).
@@ -3081,6 +3088,7 @@ DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0
 MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 2.0
+MAX_MIN_CHARGE_NET_BENEFIT_EUR: Final = 5.0
 
 #: Explicit opt-ins for the two behaviours a user would be surprised by. Both
 #: change the *published plan*, so they are meaningful in shadow and belong in

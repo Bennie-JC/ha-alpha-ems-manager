@@ -64,6 +64,7 @@ from .const import (
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
+    DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
@@ -2045,6 +2046,9 @@ def snapshot_from_refresh(
         minimum_trade_gain_eur=getattr(cfg, "minimum_trade_gain_eur", 0.0),
         grid_charge_margin_eur_per_kwh=getattr(
             cfg, "grid_charge_margin_eur_per_kwh", 0.0
+        ),
+        min_charge_net_benefit_eur=getattr(
+            cfg, "min_charge_net_benefit_eur", DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR
         ),
         max_export_kw=getattr(cfg, "max_export_kw", None),
         battery_export_blocked=getattr(coordinator, "battery_export_plannable", True)
