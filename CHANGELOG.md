@@ -21,6 +21,11 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.75.md`](docs/ems-ng/R
 
 - Phase-voltage discovery for grid-outage detection now searches every device of the same integration entry as the battery, not only the SoC entity's device. The diagnostics carry a new `outage.discovery` summary without entity ids. The EN and NL emergency-power docs are corrected. (#2894, PR #2896)
 
+### Diagnostics
+
+- The financial diagnostics section now shows the reason per unsealed finance day (`unsealed_by_reason`, `unsealed_days`, `seal_pass_blocked_reason`) when no day is sealed yet. Diagnostics only. (#2903, PR #2908)
+- Hindsight evaluation records its assumptions also when the day inputs are incomplete. A closed day with at least 90 covered quarters is evaluated with the gap quarters left out and carries `coverage_quarters` and the `partial_coverage` flag. Diagnostics only. (#2905, PR #2912)
+
 ## [1.0.0-beta.74]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md). All proof is synthetic; nothing is yet proven on a live installation.

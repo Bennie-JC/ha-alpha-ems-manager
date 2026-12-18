@@ -2,7 +2,7 @@
 
 Every point below is proven by synthetic tests only. None of it is yet proven on a live installation; synthetic proof and real-world proof stay separate, and all proof stays synthetic until the post-install check. The test names are given as file followed by test name.
 
-Points: (a) a charge run opened too long ago is re-anchored to the next quarter, (b) grid-outage phase-voltage discovery searches every device of the integration, (c) safety, unchanged.
+Points: (a) a charge run opened too long ago is re-anchored to the next quarter, (b) grid-outage phase-voltage discovery searches every device of the integration, (c) two diagnostics changes: the reason per unsealed finance day and hindsight assumptions recorded for incomplete days, (d) safety, unchanged.
 
 ## Release gates 7-11
 
@@ -90,6 +90,41 @@ Tests:
 - tests/test_coordinator_outage_state.py `test_failing_summary_does_not_change_detection`
 - tests/test_diagnostics.py `test_outage_discovery_summary_is_pinned_and_has_no_entity_ids`
 
+## Point c: Diagnostics
+
+Proof level: synthetic test only, not yet proven on a live installation. Both changes affect diagnostics and the stored insight record only; neither changes control or any dispatch decision.
+
+### #2903: Reason per unsealed finance day in the financial diagnostics section
+
+When no finance day is sealed yet, the financial diagnostics block showed only the empty-store message. It now also lists `unsealed_by_reason` (a count per reason), `unsealed_days` (each recent day with its reason) and `seal_pass_blocked_reason` (why the last seal pass refused, if it did). Each part is read-only and is empty or `None` when the coordinator cannot state it; a failing read does not break the diagnostics. A block with sealed days keeps its shape.
+
+Upgrade impact: additive diagnostics keys; no option and no stored data changes.
+
+Tests:
+
+- tests/test_diagnostics.py `test_diagnostics_finance_days_empty_lists_unsealed_reasons`
+- tests/test_diagnostics.py `test_diagnostics_finance_days_empty_unsealed_detail_tolerates_failure`
+- tests/test_diagnostics.py `test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail`
+
+### #2905: Hindsight assumptions also recorded when the day inputs are incomplete
+
+A day whose inputs could not be evaluated was stored as `not computed` without the assumptions that applied to it. The assumptions are now stored in that record too, so it is not flagged as unrecorded. A closed day with a few missing quarters is no longer skipped as a whole: a quarter with a missing value is left out (never zero-filled) and the SoC is carried across it. The day is evaluated when at least `MIN_HINDSIGHT_COVERAGE_QUARTERS` (90) quarters are covered; fewer stays `not computed` with its reason. The record and the insight report carry `coverage_quarters`, and a day with fewer covered quarters than the day has gets the flag `partial_coverage`. A complete day is evaluated as before.
+
+Upgrade impact: new optional fields `coverage_quarters` and the `partial_coverage` flag in the stored insight record and report; existing records stay valid.
+
+Tests:
+
+- tests/ems/insight/test_daily_evaluation.py `test_one_missing_quarter_is_a_partial_evaluation`
+- tests/ems/insight/test_daily_evaluation.py `test_complete_day_is_not_partial`
+- tests/ems/insight/test_daily_evaluation.py `test_failed_day_still_stores_assumptions`
+- tests/ems/insight/test_daily_evaluation.py `test_missing_soc_is_not_computed_with_reason`
+- tests/ems/insight/test_daily_evaluation.py `test_build_record_flags_partial_coverage_only_below_day_quarters`
+- tests/ems/insight/test_report.py `test_not_computed_day_with_assumptions_has_no_unrecorded_flag`
+- tests/ems/insight/test_report.py `test_partial_coverage_is_flagged_and_shown`
+- tests/ems/test_insight_inputs.py `test_one_missing_quarter_is_a_partial_day_of_95`
+- tests/ems/test_insight_inputs.py `test_fewer_than_the_minimum_quarters_stays_not_computed`
+- tests/ems/test_insight_inputs.py `test_complete_day_has_full_coverage`
+
 ## Safety (release gate conditions)
 
 Proof level: synthetic test only. These conditions are unchanged by this release.
@@ -100,7 +135,7 @@ Proof level: synthetic test only. These conditions are unchanged by this release
 
 ## Upgrade notes
 
-No option is added or removed. The new admission outcome `reanchored_next_quarter` and the new diagnostics entry `outage.discovery` are additive. Nothing else changes: reserves, stored options, API keys and learned data stay as they are.
+No option is added or removed. The new admission outcome `reanchored_next_quarter`, the new diagnostics entry `outage.discovery`, the unsealed-day keys in the financial diagnostics, and the insight fields `coverage_quarters` and `partial_coverage` are additive. Nothing else changes: reserves, stored options, API keys and learned data stay as they are.
 
 ## Known limitations
 
