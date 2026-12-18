@@ -26,6 +26,7 @@ from .ems.execution.hold_execution import (
     DECISION_MODEL_SELF_CONSUME,
     HoldExecutionRecord,
 )
+from .ems.execution.lp_floor_hold import FLOOR_HOLD_REARM_MARGIN_PERCENT
 
 #: ``plan_source`` attribute values: which planner the entity describes.
 PLAN_SOURCE_LP: Final = "lp"
@@ -338,6 +339,10 @@ def advice_action(row_action: str) -> str:
     return "discharge" if row_action == "export" else "hold"
 
 
+#: Row reason of a hold quarter kept at 0 kW because it sits on the executed floor.
+REASON_RESERVE_FLOOR_HOLD: Final = "reserve_floor_hold"
+
+
 def _modelled_discharge_kw(
     house_load_kw: float, pv_kw: float, max_discharge_kw: float | None
 ) -> float | None:
@@ -358,6 +363,7 @@ def lp_series_rows(
     *,
     hold_execution: HoldExecutionRecord | None = None,
     max_discharge_kw: float | None = None,
+    executed_floor_percent: float | None = None,
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
@@ -370,7 +376,11 @@ def lp_series_rows(
     A hold row that is not executed (``hold_execution`` is a
     ``model_self_consume`` record for exactly that quarter) is modelled as
     ``self_consume`` with the native discharge, capped at ``max_discharge_kw``.
-    Without a usable cap the row stays ``hold`` at 0 kW.
+    Without a usable cap the row stays ``hold`` at 0 kW. With ``limits`` and
+    ``executed_floor_percent`` (the floor the inverter really stops at, display
+    only) a quarter starting at or below that floor plus the floor-hold rearm
+    margin stays ``hold`` at 0 kW with reason ``reserve_floor_hold``; above it
+    the modelled discharge is capped to the energy above the executed floor.
 
     An ``export`` row below the minimum delivery is published as
     ``self_consume`` (``battery_kw`` unchanged, negative); ``reason`` carries the
@@ -385,8 +395,18 @@ def lp_series_rows(
     rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
     h = view.step_h
     out: list[dict[str, Any]] = []
+    floor_kwh: float | None = None
+    band_kwh = 0.0
+    if limits is not None and executed_floor_percent is not None:
+        floor_kwh = float(limits.energy_for_soc(executed_floor_percent))
+        band_kwh = float(
+            limits.energy_for_soc(
+                executed_floor_percent + FLOOR_HOLD_REARM_MARGIN_PERCENT
+            )
+        )
     for k, (step, row) in enumerate(zip(steps, rows, strict=True)):
         soc = float(step.soc_kwh)
+        hold_reason: str | None = None
         start = iso_utc(view.anchor + timedelta(hours=h * k))
         action = row.action
         modelled_kw: float | None = None
@@ -399,6 +419,13 @@ def lp_series_rows(
             modelled_kw = _modelled_discharge_kw(
                 view.load_kwh[k] / h, view.pv_kwh[k] / h, max_discharge_kw
             )
+            if modelled_kw is not None and floor_kwh is not None:
+                start_kwh = float(steps[k - 1].soc_kwh) if k > 0 else soc
+                if start_kwh <= band_kwh:
+                    modelled_kw = None
+                    hold_reason = REASON_RESERVE_FLOOR_HOLD
+                else:
+                    modelled_kw = max(modelled_kw, -(start_kwh - floor_kwh) / h)
             if modelled_kw is not None:
                 action = "self_consume"
         # A sub-minimum export trades nothing (execution skips it): show the
@@ -429,7 +456,7 @@ def lp_series_rows(
                 "import_price": round(view.import_price[k], 5),
                 "export_price": round(view.export_price[k], 5),
                 "action": action,
-                "reason": row.not_executable,
+                "reason": hold_reason or row.not_executable,
             }
         )
     return out
