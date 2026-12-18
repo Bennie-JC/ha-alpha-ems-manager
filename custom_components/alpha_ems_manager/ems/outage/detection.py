@@ -7,6 +7,7 @@ outage cannot be mistaken for a grid outage.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -112,7 +113,8 @@ def evaluate_phase_voltages(
 def _mode_key(value: Any) -> str | None:
     """Return the match key of a work-mode value, ``None`` when unusable.
 
-    Text is matched case-insensitively; an int or float (not bool) is matched
+    Text is matched case-insensitively with spaces and hyphens folded to ``_``
+    (``UPS Mode`` -> ``ups_mode``); an int or float (not bool) is matched
     by its string form, so ``2`` and ``2.0`` both become ``"2"``.
     """
     if isinstance(value, bool):
@@ -122,7 +124,7 @@ def _mode_key(value: Any) -> str | None:
             return None
         return str(int(value)) if float(value).is_integer() else str(value)
     if isinstance(value, str) and value.strip():
-        text = value.strip().lower()
+        text = re.sub(r"[\s-]+", "_", value.strip().lower())
         try:
             number = float(text)
         except ValueError:
@@ -139,8 +141,8 @@ def evaluate_work_mode(
 ) -> SourceState:
     """BAD when the work mode is a configured outage/backup value.
 
-    Numeric codes match only the configured list. The unconfirmed numeric UPS
-    code is matched as BAD only when ``numeric_ups_code_enabled`` is true.
+    Numeric codes match only the configured list. The numeric UPS code 2 is
+    matched as BAD only when ``numeric_ups_code_enabled`` is true.
     """
     if reading is None or not reading.available:
         return SourceState.UNKNOWN

@@ -109,6 +109,7 @@ from .ems.optimizer.wear_derivation import (
     resolve_expected_life_cycles,
     warranty_terms,
 )
+from .ems.outage.publisher import numeric_ups_counts
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.netting_period import resolve_period_start
@@ -1996,6 +1997,25 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _outage_work_mode_block(coordinator: Any, hass: HomeAssistant) -> dict[str, Any]:
+    """Effective work-mode entity, scope, last value and whether code 2 counts."""
+    try:
+        entity, scope = coordinator._effective_work_mode()
+    except Exception:
+        entity, scope = None, "none"
+    state = hass.states.get(entity) if entity else None
+    try:
+        counts = numeric_ups_counts(entry_options(coordinator), entity is not None)
+    except Exception:
+        counts = False
+    return {
+        "entity": entity,
+        "scope": scope,
+        "last_value": None if state is None else state.state,
+        "numeric_ups_code_counts": bool(entity) and counts,
+    }
+
+
 def _plan_meta_block(coordinator: Any) -> dict[str, Any]:
     """When the current LP plan was computed, so a report can refuse a newer one."""
     view_fn = getattr(coordinator, "lp_plan_view", None)
@@ -2754,6 +2774,7 @@ async def async_get_config_entry_diagnostics(
         else True
     )
     report["outage"]["discovery"] = getattr(coordinator, "_outage_discovery", None)
+    report["outage"]["work_mode"] = _outage_work_mode_block(coordinator, hass)
     # Why control is not steering: the same blockers the steering_status sensor shows.
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:
