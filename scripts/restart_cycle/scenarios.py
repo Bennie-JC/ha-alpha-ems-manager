@@ -1,4 +1,4 @@
-"""The five restart scenarios, each ending in a full HA restart and a check hook."""
+"""The six restart scenarios, each ending in a full HA restart and a check hook."""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.dashboard_e2e import boot, drive, lovelace, seed, token
+from scripts.dashboard_e2e import boot, drive, expect, lovelace, seed, token
 from scripts.restart_cycle import checks, dashboard_check, harness, versions
 from scripts.restart_cycle.result import RestartResult
 
@@ -421,6 +422,76 @@ def warm(result: RestartResult, args: argparse.Namespace) -> None:
         session.stop()
 
 
+#: How long before the planned charge opens the process is stopped.
+PLANNED_CHARGE_RESTART_LEAD_S = 30.0
+#: The restart settles, then the charge is admitted before its window opens or, when
+#: the restart landed more than the admission lookback into it, re-anchored to the
+#: next quarter boundary: one quarter at the latest, plus the refresh that arms it.
+PLANNED_CHARGE_WRITE_TIMEOUT_S = drive.WRITE_DRIVE_TIMEOUT_S
+
+
+def planned_charge_start(config: Path) -> datetime | None:
+    """The first quarter of the seeded charge trough, read from the price store."""
+    for path in (config / ".storage").glob("*.prices"):
+        days = json.loads(path.read_text()).get("data", {}).get("days", {})
+        prices = {k: v for day in days.values() for k, v in day["prices"].items()}
+        if not prices:
+            continue
+        cheapest = min(prices, key=lambda key: prices[key])
+        return datetime.fromisoformat(cheapest)
+    return None
+
+
+def planned_charge(result: RestartResult, args: argparse.Namespace) -> None:
+    """Restart just before a planned charge opens; it must still be written.
+
+    The first boot plans a charge in a future quarter. The process is stopped a
+    short time before that quarter opens and started again, so the LP takes over
+    at the boundary or more than the admission lookback into it. Either way a
+    charge, with power and enable, must reach the simulated inverter within one
+    quarter of the restart. Before the re-anchoring rule a takeover later than the
+    lookback left the charge unadmitted.
+    """
+    session = harness.prepare(
+        args.workdir,
+        args.ha_version,
+        args.python,
+        SEED_SCENARIO,
+        _reserve(args),
+        charge_ahead=True,
+    )
+    try:
+        _boot(result, session, args.timeout, "boot_settled")
+        start = planned_charge_start(session.config)
+        result.add("planned_charge_seeded", start is not None, f"trough start: {start}")
+        if start is None or not wait_first_boot_saved(result, session.config):
+            return
+        wait_s = (
+            start - datetime.now(UTC)
+        ).total_seconds() - PLANNED_CHARGE_RESTART_LEAD_S
+        if wait_s > 0:
+            time.sleep(wait_s)
+        stopped = session.stop()
+        result.add("process_stopped", stopped, "hass process exited")
+        if not stopped:
+            return
+        session.start()
+        state = session.wait_settled(args.timeout)
+        result.add("restart_settled", state == "loaded", f"entry state: {state}")
+        if state != "loaded":
+            return
+        drive.drive(
+            session.base_url,
+            session.access,
+            seed.WRITE_SCENARIO,
+            timeout_s=PLANNED_CHARGE_WRITE_TIMEOUT_S,
+        )
+        problems = expect.write_problems(drive.states(session.base_url, session.access))
+        result.add("planned_charge_written", not problems, "; ".join(problems))
+    finally:
+        session.stop()
+
+
 SCENARIOS: dict[str, Scenario] = {
     s.name: s
     for s in (
@@ -429,6 +500,7 @@ SCENARIOS: dict[str, Scenario] = {
         Scenario("upgrade-beta64", _upgrade("1.0.0-beta.64"), "1.0.0-beta.64"),
         Scenario("core-update", core_update),
         Scenario("warm", warm),
+        Scenario("planned-charge", planned_charge),
     )
 }
 CHOICES = [*SCENARIOS, "all"]

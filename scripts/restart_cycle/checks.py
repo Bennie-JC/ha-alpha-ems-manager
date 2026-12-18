@@ -46,6 +46,7 @@ EXPECTED_REPAIRS: dict[str, frozenset[str]] = {
     "upgrade-beta64": frozenset(),
     "core-update": frozenset(),
     "warm": frozenset(),
+    "planned-charge": frozenset(),
 }
 
 _LOG_LINE = re.compile(
