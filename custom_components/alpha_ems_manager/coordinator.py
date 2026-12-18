@@ -3778,7 +3778,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         measurement still exists. Capturing it anywhere else would either miss the
         reload case or leave a snapshot lying in the document during normal running,
         where a later start could adopt it into the wrong quarter.
+
+        The post-arm observation timer is cancelled first, before any await and
+        outside the guarded flushes, so a reload leaves no handle that fires once
+        on this old coordinator.
         """
+        self._cancel_arm_observation()
         try:
             self._capture_open_integration(dt_util.now())
         except Exception:
@@ -9877,6 +9882,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
         ):
             return False
+        if active:
+            # Only a verified stop of a running dispatch: the receipt lets the
+            # release tail be read as our own, never as a foreign dispatch.
+            self._note_release_receipt(snapshot, now)
         await self._async_send_locked(
             plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
             now=now,

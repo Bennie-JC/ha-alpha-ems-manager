@@ -679,3 +679,77 @@ def test_no_decision_path_reads_a_beta47_metric() -> None:
         source = path.read_text(encoding="utf-8")
         for name in names:
             assert name not in source, (path.name, name)
+
+
+def _shutdown_rig(save_now) -> _Rig:
+    """A rig whose store can be flushed, for ``async_shutdown_store``."""
+    rig = _Rig()
+    rig.c._capture_open_integration = lambda now: None
+    rig.c.store = SimpleNamespace(async_save_now=save_now)
+    return rig
+
+
+def test_shutdown_cancels_a_pending_observation_handle() -> None:
+    """Unload or stop must not leave the sweep timer behind.
+
+    *Mutation: drop the cancel from async_shutdown_store and this fails.*
+    """
+    import asyncio
+
+    async def save_now():
+        return None
+
+    async def flush():
+        return None
+
+    rig = _shutdown_rig(save_now)
+    rig.c.runtime_store = SimpleNamespace(async_flush=flush)
+    rig.c.evidence_store = SimpleNamespace(async_flush=flush)
+    rig.c.history = SimpleNamespace(async_save_now=save_now)
+    cancelled: list[bool] = []
+    rig.c._arm_observe_unsub = lambda: cancelled.append(True)
+    rig.c._arm_observe_left = POST_ARM_OBSERVE_MAX_PASSES
+
+    asyncio.run(rig.c.async_shutdown_store())
+
+    assert cancelled == [True]
+    assert rig.c._arm_observe_unsub is None
+    assert rig.c._arm_observe_left == 0
+
+
+def test_shutdown_with_no_pending_handle_does_not_raise() -> None:
+    import asyncio
+
+    async def save_now():
+        return None
+
+    async def flush():
+        return None
+
+    rig = _shutdown_rig(save_now)
+    rig.c.runtime_store = SimpleNamespace(async_flush=flush)
+    rig.c.evidence_store = SimpleNamespace(async_flush=flush)
+    rig.c.history = SimpleNamespace(async_save_now=save_now)
+
+    asyncio.run(rig.c.async_shutdown_store())
+
+    assert rig.c._arm_observe_unsub is None
+    assert rig.c._arm_observe_left == 0
+
+
+def test_a_failing_flush_does_not_prevent_the_cancel() -> None:
+    import asyncio
+
+    async def failing_save():
+        raise RuntimeError("disk full")
+
+    rig = _shutdown_rig(failing_save)
+    cancelled: list[bool] = []
+    rig.c._arm_observe_unsub = lambda: cancelled.append(True)
+    rig.c._arm_observe_left = POST_ARM_OBSERVE_MAX_PASSES
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(rig.c.async_shutdown_store())
+
+    assert cancelled == [True]
+    assert rig.c._arm_observe_unsub is None
