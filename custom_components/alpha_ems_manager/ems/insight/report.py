@@ -199,6 +199,7 @@ def _comparison(
         "assumptions_mismatch_fields": [],
         "flags": [],
         "reason": None,
+        "coverage_quarters": None,
     }
     if not isinstance(stored_record, dict):
         out["reason"] = "no_closed_day"
@@ -237,6 +238,15 @@ def _comparison(
     out["assumptions"] = block
     if block is None:
         out["flags"].append("assumptions_unrecorded")
+    coverage = stored_record.get("coverage_quarters")
+    out["coverage_quarters"] = (
+        coverage
+        if isinstance(coverage, int) and not isinstance(coverage, bool)
+        else None
+    )
+    stored_flags = stored_record.get("flags")
+    if isinstance(stored_flags, list) and "partial_coverage" in stored_flags:
+        out["flags"].append("partial_coverage")
     fig_sources = {
         "realised": stored_record,
         "baseline": stored_record,

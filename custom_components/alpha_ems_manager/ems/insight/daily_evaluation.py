@@ -26,6 +26,7 @@ REGRET_TOLERANCE_EUR = 0.01
 BOUND_UPPER = "upper_bound"
 BOUND_NEAR = "near_upper_bound"
 FLAG_TOLERANCE_EXCEEDED = "tolerance_exceeded"
+FLAG_PARTIAL_COVERAGE = "partial_coverage"
 
 _FIELDS = (
     "realised_cost_eur",
@@ -43,9 +44,19 @@ def _num(value: float | None, label: str, reason: str) -> dict[str, Any]:
     return {"value": round(float(value), 6), "label": label}
 
 
-def not_computed_record(reason: str, steps: int | None = None) -> dict[str, Any]:
-    """A record whose figures are all ``not computed`` for one ``reason``."""
+def not_computed_record(
+    reason: str,
+    steps: int | None = None,
+    assumptions: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A record whose figures are all ``not computed`` for one ``reason``.
+
+    ``assumptions`` is the resolved set of the day, stored even though no figure
+    could be computed.
+    """
+    extra = {"assumptions": dict(assumptions)} if assumptions else {}
     return {
+        **extra,
         **{name: not_computed(reason) for name in _FIELDS},
         "end_soc_kwh": {name: not_computed(reason) for name in _VARIANTS},
         "bound_label": None,
@@ -62,8 +73,13 @@ def build_record(
     same_physics: bool = False,
     tolerance_eur: float = REGRET_TOLERANCE_EUR,
     assumptions: dict[str, Any] | None = None,
+    coverage_quarters: int | None = None,
+    day_quarters: int | None = None,
 ) -> dict[str, Any]:
     """The evaluation record of a day from its missed-value report.
+
+    ``coverage_quarters`` (of ``day_quarters``) is stored when given; fewer
+    covered quarters than the day has adds the ``partial_coverage`` flag.
 
     ``baseline_*`` are ``None`` when the baseline could not be simulated.
     ``assumptions`` is the one resolved set (efficiency, wear, sources) of the
@@ -74,7 +90,11 @@ def build_record(
     regret = realised - hindsight
     flags = [FLAG_TOLERANCE_EXCEEDED] if regret < -tolerance_eur else []
     no_base = "no_baseline"
-    extra = {"assumptions": dict(assumptions)} if assumptions else {}
+    extra: dict[str, Any] = {"assumptions": dict(assumptions)} if assumptions else {}
+    if coverage_quarters is not None:
+        extra["coverage_quarters"] = coverage_quarters
+        if day_quarters is not None and coverage_quarters < day_quarters:
+            flags.append(FLAG_PARTIAL_COVERAGE)
     return {
         **extra,
         "realised_cost_eur": _num(realised, LABEL_DERIVED, "no_realised"),
