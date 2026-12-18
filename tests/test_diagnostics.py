@@ -1627,8 +1627,8 @@ async def test_control_device_keys_and_no_writes(
     stored = _stored_report(hass, coordinator, "2026-01-01T10:00:00+00:00")
     coordinator.data = {**(coordinator.data or {}), "control": stored}
     with (
-        patch.object(hass.services, "async_call", AsyncMock()) as call,
-        patch.object(hass.states, "async_set", wraps=hass.states.async_set) as sets,
+        patch.object(type(hass.services), "async_call", AsyncMock()) as call,
+        patch.object(type(hass.states), "async_set") as sets,
     ):
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
