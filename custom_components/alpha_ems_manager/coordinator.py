@@ -682,6 +682,7 @@ from .ems_runner import (
     LiveSelector,
     RefreshView,
     ShadowRunner,
+    _planner_power_limits,
     ev_options,
     observed_indoor_c,
     observed_outdoor_c,
@@ -20362,6 +20363,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return decision.current_reserve_frac * 100.0
 
+    def _planner_charge_limit_kw(self, soc_percent: float | None) -> float:
+        """Charge limit for the plan: the planner's value, never above configured.
+
+        Same figure the LP gets (``min(configured, learned) * (1 - margin)``), so
+        the charge command clamp that reads ``plan.state.limits.max_charge_kw``
+        agrees with the plan. An unreadable SoC or any failure falls back to the
+        configured maximum. Discharge is not involved.
+        """
+        configured = self.config.battery_max_charge_kw
+        try:
+            capacity = float(self.config.battery_capacity_kwh)
+            soc_kwh = None if soc_percent is None else soc_percent / 100.0 * capacity
+            limit = _planner_power_limits(self, self.config, soc_kwh, dt_util.utcnow())[
+                0
+            ]
+            if isinstance(limit, bool) or not isinstance(limit, int | float):
+                return configured
+            if not math.isfinite(limit):
+                return configured
+            return min(configured, float(limit))
+        except Exception:
+            _LOGGER.debug("Planner charge limit not applied", exc_info=True)
+            return configured
+
     def _build_battery_plan(
         self,
         *,
@@ -20401,10 +20426,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._reserve_percent_now(),
                 outage_confirmed=getattr(self, "_outage_confirmed", False),
             )
+            soc_percent = self._read_soc_percent()
             plan = build_plan(
-                soc_percent=self._read_soc_percent(),
+                soc_percent=soc_percent,
                 capacity_kwh=self.config.battery_capacity_kwh,
-                max_charge_kw=self.config.battery_max_charge_kw,
+                max_charge_kw=self._planner_charge_limit_kw(soc_percent),
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
                     resolve_coordinator_efficiency(self).value_pct
