@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Work for the next beta is collected here.
+
 ## [1.0.0-beta.74]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md). All proof is synthetic; nothing is yet proven on a live installation.
