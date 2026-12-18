@@ -1007,6 +1007,8 @@
     },
     "unavailable_reason": {
       "options": {
+        "outage_disabled": "Outage detection is set up, but outage handling is switched off.",
+        "no_decision_yet": "Outage handling is on, but no decision has been made yet.",
         "no_plan_yet": "No plan has been made yet.",
         "not_reached_within_horizon": "The plan does not take the battery to the minimum state of charge within its horizon.",
         "no_price_data": "No day-ahead prices have been stored yet.",

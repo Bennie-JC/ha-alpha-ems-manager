@@ -4662,6 +4662,35 @@ STEERING_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
 )
 
+
+def _outage_state_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _with_value_reason(
+        coordinator,
+        "outage_state",
+        _outage_attributes(coordinator),
+        lambda c: (_outage_data(c) or {}).get("state"),
+    )
+
+
+def _outage_shadow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _with_value_reason(
+        coordinator,
+        "outage_shadow_decision",
+        dict(_shadow_report(coordinator) or {}),
+        lambda c: (_shadow_report(c) or {}).get("mode"),
+    )
+
+
+def _outage_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    report = _outage_status_report(coordinator)
+    return _with_value_reason(
+        coordinator,
+        "outage_status",
+        dict(report or {}),
+        lambda c: (report or {}).get("mode"),
+    )
+
+
 SENSOR_OUTAGE_STATE = "outage_state"
 SENSOR_OUTAGE_SHADOW_DECISION = "outage_shadow_decision"
 
@@ -4672,8 +4701,7 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:transmission-tower-off",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda c: (_outage_data(c) or {}).get("state"),
-        attributes_fn=_outage_attributes,
-        available_fn=lambda c: _outage_data(c) is not None,
+        attributes_fn=_outage_state_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_SHADOW_DECISION,
@@ -4681,8 +4709,7 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:shield-search",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda c: (_shadow_report(c) or {}).get("mode"),
-        attributes_fn=lambda c: _shadow_report(c) or {},
-        available_fn=lambda c: _shadow_report(c) is not None,
+        attributes_fn=_outage_shadow_attributes,
     ),
     # The next three stay available and report ``unknown`` when an input is
     # missing, so an unknown figure is never shown as 0.
@@ -4715,8 +4742,7 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_OUTAGE_STATUS,
         icon="mdi:format-list-checks",
         value_fn=lambda c: (_outage_status_report(c) or {}).get("mode"),
-        attributes_fn=lambda c: _outage_status_report(c) or {},
-        available_fn=lambda c: _shadow_decision(c) is not None,
+        attributes_fn=_outage_status_attributes,
     ),
 )
 
