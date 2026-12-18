@@ -23,6 +23,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_MODE_LABELS,
     DISPATCH_MODE_SOC_CONTROL,
+    LEGACY_DISPATCH_DEADMAN_MINUTES,
 )
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
@@ -651,15 +652,18 @@ def test_the_alternation_never_repeats_a_value() -> None:
     assert all(a != b for a, b in pairwise(written)), written
 
 
-def test_both_values_sit_on_the_helper_step_and_bound_the_run() -> None:
-    """The helper steps in fives, and the semantic dead-man stays about twenty.
+def test_both_values_bound_the_deadman_at_180_seconds() -> None:
+    """Since beta.77.1 the dead-man is at most 180 s and renewed every 60 s.
 
-    The twenty-five is not a longer run, not more energy and not a different
-    planning horizon -- it exists only to be a different number from twenty.
+    The second value is not a longer run, not more energy and not a different
+    planning horizon -- it exists only to be a different number from the first.
+    The legacy 20 and 25 minutes are recognised, never written.
     """
     low, high = DISPATCH_DEADMAN_MINUTES
 
-    assert low % 5 == 0 and high % 5 == 0
-    assert low == 20
-    assert high - low == 5
-    assert high <= 30, "the alternation must not become a longer horizon"
+    assert low * 60 == 180
+    assert high * 60 == 150
+    assert high < low
+    assert max(DISPATCH_DEADMAN_MINUTES) * 60 <= 180, "never a longer horizon"
+    assert LEGACY_DISPATCH_DEADMAN_MINUTES == (20, 25)
+    assert not set(LEGACY_DISPATCH_DEADMAN_MINUTES) & set(DISPATCH_DEADMAN_MINUTES)

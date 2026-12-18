@@ -127,7 +127,9 @@ async def test_a_start_over_the_renewed_own_hold_is_not_refused_by_the_cooldown(
     """The live shape: the hold is written and renewed, then the start comes."""
     coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
     await _admitted(hass, coordinator, live_surface)
-    written = local(NORMAL, 10, 12)
+    # beta.77.1: renewal is 1 minute after the write, so the write is later to keep
+    # the renewed hold inside the cooldown of the start.
+    written = local(NORMAL, 10, 16)
     await _hold(hass, coordinator, live_surface, written)
     renewed = written + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES)
     live_surface.at(renewed)

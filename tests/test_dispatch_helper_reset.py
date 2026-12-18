@@ -16,12 +16,14 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
+    DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_MODE_LABELS,
     DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
     dispatch_mode_step,
+    is_own_deadman_minutes,
     plan_dispatch_arm,
     plan_dispatch_cutoff,
     plan_dispatch_power,
@@ -30,7 +32,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.dispatch import deadman_minutes
 
 from .dispatch_labels import STANDARD_MODE_LABELS
-from .fakes import ScenarioRunner
 from .test_floor_enforcement_own_mode import (
     _DISPATCH_ENTITIES,
     NOW,
@@ -112,14 +113,17 @@ async def test_case1_next_campaign_rewrites_everything_and_reaches_target(
     assert registers[DISPATCH_CUTOFF_SOC] == float(CUTOFF)
     assert registers[DISPATCH_DURATION] == float(deadman_minutes(None))
 
-    runner = ScenarioRunner(fake)
     fake.soc = 50.0
+    # beta.77.1: the dead-man is 180 s, so the run is sustained on every 60 s tick
+    # for two quarters instead of once per quarter.
     for _ in range(2):
-        await _sustain(hass, fake)
-        record = runner.step_quarter()
-        assert record["mode"] == "dispatch"
-    # Past the 5 minute reset value, still dispatching, and the target is reached.
-    assert fake.elapsed_minutes > _RESET_DURATION
+        for _minute in range(15):
+            await _sustain(hass, fake)
+            fake.advance(1)
+        assert fake.inverter_mode() == "dispatch"
+    # Thirty minutes (far past the 5 minute reset value) it kept dispatching, with
+    # the timer re-armed every minute, and the target is reached.
+    assert fake.elapsed_minutes <= max(DISPATCH_DEADMAN_MINUTES)
     assert fake.soc == pytest.approx(70.0)
     _assert_only_dispatch_writes(fake)
 
@@ -152,7 +156,8 @@ async def test_case2_floor_hold_renewal_rewrites_a_reset_duration_and_cutoff(
     await coord._async_renew_floor_hold(later, _snapshot(hass))
     registers = fake.read_back()
     assert registers[DISPATCH_CUTOFF_SOC] == 31.0
-    assert registers[DISPATCH_DURATION] > _RESET_DURATION
+    assert registers[DISPATCH_DURATION] != _RESET_DURATION
+    assert is_own_deadman_minutes(registers[DISPATCH_DURATION])
     assert fake.inverter_mode() == "dispatch"
     _assert_only_dispatch_writes(fake)
 

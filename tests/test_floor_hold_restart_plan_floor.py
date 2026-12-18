@@ -146,7 +146,8 @@ async def test_a_stop_while_the_plan_loads_holds_the_active_cutoff(scope) -> Non
     await coord._async_stop_dispatch(NOW, _active(35.0), "row", scope=scope)
     assert written[0] == plan_dispatch_stop()
     # Not the resting cleanup at the read-back (10): a hold at the active cutoff.
-    assert written[1] == plan_dispatch_floor_hold(35, 25)
+    # A legacy 20-minute reading alternates to the first current dead-man (3 min).
+    assert written[1] == plan_dispatch_floor_hold(35, 3.0)
     assert min(_cutoffs(written)) >= 35.0
     assert coord._floor_hold is not None and coord._floor_hold[0] == 35
 

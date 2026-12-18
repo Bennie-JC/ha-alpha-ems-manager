@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     plan_dispatch_floor_hold,
     plan_dispatch_stop,
 )
+from custom_components.alpha_ems_manager.dispatch import deadman_minutes
 from custom_components.alpha_ems_manager.ems.execution.executability import (
     PlanLimits,
     ViolationCode,
@@ -362,11 +363,12 @@ def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
         assert second == plan_dispatch_cleanup(4.0)
         return
     # A hold: mode 2, power 0, cutoff at the floor, enable last, volatile only.
-    assert second == plan_dispatch_floor_hold(expected_floor, 25)
+    # A legacy 20-minute reading alternates to the first current dead-man (3 min).
+    assert second == plan_dispatch_floor_hold(expected_floor, 3.0)
     by_entity = {s.entity_id: s for s in second}
     assert by_entity[DISPATCH_POWER].value == 0.0
     assert by_entity[DISPATCH_CUTOFF_SOC].value == float(expected_floor)
-    assert by_entity[DISPATCH_DURATION].value == 25.0
+    assert by_entity[DISPATCH_DURATION].value == 3.0
     assert DISPATCH_MODE_SELECT in by_entity
     assert second[-1].entity_id == DISPATCH_ENABLE
     # The owner marker is claimed first, as every own arm does (#2113).
@@ -427,7 +429,7 @@ def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
         )
         assert sent == []
         return
-    duration = 25.0
+    duration = deadman_minutes(None)  # beta.77.1: 3 min, renewed every minute
     writes_per_quarter = 0
     # Every minute for an hour: the written duration is never allowed to run out.
     expires = NOW + timedelta(minutes=duration)
@@ -450,12 +452,12 @@ def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
                 DISPATCH_MODE_SELECT,
                 DISPATCH_POWER,
             ]
-            duration = 20.0 if duration == 25.0 else 25.0
+            duration = deadman_minutes(duration)
             expires = t + timedelta(minutes=duration)
             if minute <= 15:
                 writes_per_quarter += 1
         assert t < expires, "the hold would have lapsed"
-    assert 1 <= writes_per_quarter <= 2
+    assert writes_per_quarter == 15  # one renewal per minute
 
 
 def test_an_expired_hold_is_written_again_in_full_at_the_floor() -> None:
