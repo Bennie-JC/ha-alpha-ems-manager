@@ -39,8 +39,11 @@ apparatenregister wordt opnieuw gezocht, en elke vijf minuten zolang er niets is
 - **Bevestigingstijd.** Een uitval wordt pas bevestigd als alle fasen de bevestigingstijd lang
   slecht blijven: de optie `outage_confirm_seconds`, standaard 30 seconden. Een kortere dip
   gaat terug naar normaal en is nooit een uitval.
-- **Handmatige instelling wint.** Vul je `outage_detect_phase_voltages` in, dan worden die
-  entiteiten gebruikt en de automatische genegeerd.
+- **Over apparaten heen gevonden.** De fasespanningen worden eerst op het apparaat van de
+  batterij-entiteit gezocht, daarna op alle apparaten van dezelfde integratie-ingang. De
+  diagnose-ingang `outage.discovery` vat de zoektocht samen, zonder entiteits-id's. De optie
+  `outage_detect_phase_voltages` staat niet in het optieformulier; de bron wordt automatisch
+  gevonden.
 - **Onbekend is nooit een uitval.** Een onleesbare, onbeschikbare of verouderde bron geeft
   onbekend. De status blijft normaal, de reservevloer blijft zoals hij is en de diagnose-ingang
   `outage.source_unknown` is true.

@@ -13,6 +13,7 @@ the summary a support conversation actually needs is included.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
@@ -1929,6 +1930,38 @@ _WEAR_FORMULA = (
 _WEAR_VALUE_UNIT = "eur_per_kwh_discharged_dc"
 
 
+def _unsealed_finance_days_detail(coordinator: Any) -> dict[str, Any]:
+    """Why no finance day is sealed: per-day reasons and the last pass's refusal.
+
+    Read-only. Shown only beside the empty-store message, so a block with sealed
+    days keeps its shape. Each part is ``None``/empty when the coordinator cannot
+    state it.
+    """
+    detail: dict[str, Any] = {
+        "unsealed_by_reason": {},
+        "unsealed_days": [],
+        "seal_pass_blocked_reason": None,
+    }
+    reasons_fn = getattr(coordinator, "unsealed_day_reasons", None)
+    if callable(reasons_fn):
+        try:
+            reasons = reasons_fn(dt_util.now().date())
+            detail["unsealed_by_reason"] = dict(reasons.get("unsealed_by_reason", {}))
+            detail["unsealed_days"] = [
+                {"day": item.get("d"), "reason": item.get("r")}
+                for item in reasons.get("unsealed_recent", [])
+            ]
+        except Exception:
+            pass
+    report_fn = getattr(coordinator, "_seal_pass_report", None)
+    if callable(report_fn):
+        with contextlib.suppress(Exception):
+            detail["seal_pass_blocked_reason"] = report_fn().get(
+                "seal_pass_blocked_reason"
+            )
+    return detail
+
+
 def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     """The stored finance day rows and their week/month/year/version sums.
 
@@ -1953,6 +1986,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         return block
     if not rows:
         block["reason"] = "no sealed finance days stored yet"
+        block.update(_unsealed_finance_days_detail(coordinator))
         return block
     block["rows"] = rows
     decoded = [d for d in map(decode_finance_row, rows) if d is not None]
@@ -2718,6 +2752,7 @@ async def async_get_config_entry_diagnostics(
         if isinstance(published, dict)
         else True
     )
+    report["outage"]["discovery"] = getattr(coordinator, "_outage_discovery", None)
     # Why control is not steering: the same blockers the steering_status sensor shows.
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:

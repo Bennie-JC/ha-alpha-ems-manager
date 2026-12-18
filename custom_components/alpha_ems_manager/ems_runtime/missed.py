@@ -47,6 +47,7 @@ from ..ems_bridge import (
     wear_for_battery,
 )
 from ..ems_insight_inputs import (
+    MIN_HINDSIGHT_COVERAGE_QUARTERS,
     MISSED_STORED_VALUE_EUR_KWH,
     build_day_inputs,
     build_missed_problem,
@@ -189,7 +190,14 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         if previous is not None and previous.interval_count > 0:
             prev_soc = previous.soc_at(previous.interval_count - 1)
         inputs = (
-            build_day_inputs(record, prices, float(capacity), prev_soc, tz)
+            build_day_inputs(
+                record,
+                prices,
+                float(capacity),
+                prev_soc,
+                tz,
+                MIN_HINDSIGHT_COVERAGE_QUARTERS,
+            )
             if capacity
             else None
         )
@@ -202,7 +210,11 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 if not prices
                 else "incomplete_inputs"
             )
-            _store_evaluation(coord, day, not_computed_record(reason))
+            _store_evaluation(
+                coord,
+                day,
+                not_computed_record(reason, assumptions=settlement_assumptions(coord)),
+            )
             _store_regret(coord, day, unavailable_record(reason))
             return
         options = entry_options(coord)
@@ -260,6 +272,8 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 base_end_soc,
                 len(inputs.actuals),
                 assumptions=settlement_assumptions(coord),
+                coverage_quarters=inputs.coverage_quarters,
+                day_quarters=record.interval_count,
             ),
         )
         try:

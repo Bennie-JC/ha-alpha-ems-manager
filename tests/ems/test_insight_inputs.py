@@ -23,6 +23,7 @@ from custom_components.alpha_ems_manager.ems.insight.missed import (
     missed_value,
 )
 from custom_components.alpha_ems_manager.ems_insight_inputs import (
+    MIN_HINDSIGHT_COVERAGE_QUARTERS,
     PRICE_CAPTURE_DAYS,
     build_day_inputs,
     build_missed_problem,
@@ -182,3 +183,55 @@ def test_missed_problem_clamps_export_above_import() -> None:
     problem = MAKE(actuals, 2.0, 1.0)
     assert problem.export_price[1] == 0.10
     assert problem.export_price[0] == 0.0
+
+
+def _day96(missing: set[int]) -> tuple[DayRecord, dict]:
+    record = DayRecord(day=DAY, tz_key=str(TZ), interval_count=96)
+    prices = {}
+    for i in range(96):
+        gap = i in missing
+        record.record_interval(
+            i,
+            measured_kwh=None if gap else 0.1,
+            ev_kwh=None,
+            ev_expected=False,
+            soc_percent=50.0,
+            pv_kwh=0.0,
+            grid_import_kwh=0.1,
+            grid_export_kwh=0.0,
+        )
+        prices[interval_start_utc(DAY, i, TZ)] = (0.2, 0.0)
+    return record, prices
+
+
+def test_one_missing_quarter_is_a_partial_day_of_95() -> None:
+    record, prices = _day96({10})
+    assert build_day_inputs(record, prices, 2.0, None, TZ) is None
+    inputs = build_day_inputs(
+        record, prices, 2.0, None, TZ, MIN_HINDSIGHT_COVERAGE_QUARTERS
+    )
+    assert inputs is not None and inputs.coverage_quarters == 95
+    assert len(inputs.actuals) == len(inputs.run.flows) == 95
+    assert interval_start_utc(DAY, 10, TZ) not in [a.start for a in inputs.actuals]
+    assert inputs.run.flows[10].throughput_dc_kwh == 0.0  # SoC carried across
+
+
+def test_fewer_than_the_minimum_quarters_stays_not_computed() -> None:
+    record, prices = _day96(set(range(7)))  # 89 covered
+    assert (
+        build_day_inputs(record, prices, 2.0, None, TZ, MIN_HINDSIGHT_COVERAGE_QUARTERS)
+        is None
+    )
+    record, prices = _day96(set(range(6)))  # 90 covered
+    inputs = build_day_inputs(
+        record, prices, 2.0, None, TZ, MIN_HINDSIGHT_COVERAGE_QUARTERS
+    )
+    assert inputs is not None and inputs.coverage_quarters == 90
+
+
+def test_complete_day_has_full_coverage() -> None:
+    record, prices = _day96(set())
+    inputs = build_day_inputs(
+        record, prices, 2.0, None, TZ, MIN_HINDSIGHT_COVERAGE_QUARTERS
+    )
+    assert inputs.coverage_quarters == 96

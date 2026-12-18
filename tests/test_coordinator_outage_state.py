@@ -583,3 +583,140 @@ def test_stale_source_is_unknown(monkeypatch) -> None:
     )
     outage = coordinator._publish_outage(T0)
     assert outage["state"] == "normal" and outage["source_unknown"] is True
+
+
+# --- phase-voltage discovery across devices of the integration entry ---------
+
+
+def _registry_coordinator(hass, *, other_entry: bool = False):
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    foreign = MockConfigEntry(domain="test")
+    foreign.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    registry = er.async_get(hass)
+    dev_a = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "a")}
+    )
+    owner = foreign if other_entry else entry
+    dev_b = devices.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "b")}
+    )
+
+    def add(name, device, cfg, device_class):
+        return registry.async_get_or_create(
+            "sensor",
+            "test",
+            f"{name}-{device.id}",
+            suggested_object_id=name,
+            device_id=device.id,
+            config_entry=cfg,
+            original_device_class=device_class,
+        ).entity_id
+
+    soc = add("inv_battery_soc", dev_a, entry, "battery")
+    volts = [add(f"inv_voltage_phase_{p}_grid", dev_b, owner, "voltage") for p in "abc"]
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.entry = SimpleNamespace(data={}, options={})
+    coordinator.hass = hass
+    coordinator.config = SimpleNamespace(battery_soc_entity=soc)
+    coordinator._outage_publisher = None
+    coordinator._outage_autodetect = SimpleNamespace(phases=lambda ts: {})
+    return coordinator, volts
+
+
+async def test_detect_outage_finds_phase_voltages_on_another_device(hass) -> None:
+    coordinator, volts = _registry_coordinator(hass)
+    for entity in volts:
+        hass.states.async_set(entity, "230")
+    outage = coordinator._detect_outage(datetime.now(UTC))
+    assert outage["source"] == "phase_voltage"
+    assert outage["state"] != "unknown"
+    assert getattr(coordinator, "_outage_discovery", None) is None
+
+
+async def test_discovery_summary_is_kept_and_rate_limited(hass, monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    coordinator, _volts = _registry_coordinator(hass, other_entry=True)
+    calls = []
+    real = module.summarize_phase_voltage_discovery
+
+    def counting(h, anchor):
+        calls.append(anchor)
+        return real(h, anchor)
+
+    monkeypatch.setattr(module, "summarize_phase_voltage_discovery", counting)
+    assert coordinator._detect_outage(T0) is None
+    expected = {
+        "scope": "config_entry",
+        "candidates": {"1": 0, "2": 0, "3": 0},
+        "dropped": {"1": "none", "2": "none", "3": "none"},
+    }
+    assert coordinator._outage_discovery == expected
+    coordinator._detect_outage(T0 + timedelta(minutes=9))
+    assert len(calls) == 1
+    coordinator._detect_outage(T0 + timedelta(minutes=11))
+    assert len(calls) == 2
+
+
+def test_manual_phases_run_neither_discovery_function(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    calls = []
+    monkeypatch.setattr(
+        module, "discover_phase_voltages", lambda *a: calls.append("d") or {}
+    )
+    monkeypatch.setattr(
+        module, "summarize_phase_voltage_discovery", lambda *a: calls.append("s")
+    )
+    states = _States()
+    coordinator = _coordinator({CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES}, states)
+    _set_phases(states, dict.fromkeys(PHASES, "230"), T0)
+    assert coordinator._detect_outage(T0) is not None
+    assert calls == []
+    assert getattr(coordinator, "_outage_discovery", None) is None
+
+
+def test_failing_summary_does_not_change_detection(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    def run(summary):
+        _discover(monkeypatch, DISCOVERED)
+        monkeypatch.setattr(module, "summarize_phase_voltage_discovery", summary)
+        states = _States()
+        coordinator = object.__new__(AlphaEmsCoordinator)
+        coordinator.entry = SimpleNamespace(data={}, options={})
+        coordinator.hass = SimpleNamespace(states=states)
+        coordinator._outage_publisher = None
+        coordinator._outage_autodetect = SimpleNamespace(phases=lambda ts: {})
+        coordinator._outage_discovery = {"scope": "device"}
+        # Two phases only, so the summary branch is entered.
+        monkeypatch.setattr(
+            module,
+            "discover_phase_voltages",
+            lambda h, a: {"phase_1": "sensor.d1", "phase_2": "sensor.d2"},
+        )
+        _set_phases(states, {"sensor.d1": "230", "sensor.d2": "230"}, T0)
+        return coordinator, coordinator._detect_outage(T0)
+
+    def boom(*_a):
+        raise RuntimeError("boom")
+
+    ok, ok_out = run(lambda *a: {"scope": "none"})
+    bad, bad_out = run(boom)
+    assert (bad_out["source"], bad_out["grid"]) == (ok_out["source"], ok_out["grid"])
+    assert bad._outage_discovery == {"scope": "device"}
+    assert ok._outage_discovery == {"scope": "none"}
+
+
+def test_coordinator_without_new_attributes_still_detects(monkeypatch) -> None:
+    _discover(monkeypatch, {})
+    coordinator = _coordinator({}, _States())
+    assert coordinator._detect_outage(T0) is None
+    # The summary branch ran without the new attributes and did not raise.
+    assert getattr(coordinator, "_outage_discovery", None) is not None

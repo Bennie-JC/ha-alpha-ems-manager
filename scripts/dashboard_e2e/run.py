@@ -115,7 +115,9 @@ def set_language_and_wait(
         sleep(1.0)
 
 
-def run_write_scenario(args: argparse.Namespace, workdir: Path) -> list[str]:
+def run_write_scenario(
+    args: argparse.Namespace, workdir: Path, scenario: str = expect.WRITE_SCENARIO
+) -> list[str]:
     """Boot the write scenario, drive it and return the problems with the write.
 
     Active control, the write-target markers and the simulated inverter exist only
@@ -123,17 +125,17 @@ def run_write_scenario(args: argparse.Namespace, workdir: Path) -> list[str]:
     """
     pid = None
     try:
-        done, pid = start_boot(args, workdir, expect.WRITE_SCENARIO)
+        done, pid = start_boot(args, workdir, scenario)
         base_url = done["base_url"]
         access = json.loads(token.token_path(workdir).read_text())["access_token"]
         driven = drive.drive(
             base_url,
             access,
-            expect.WRITE_SCENARIO,
+            scenario,
             timeout_s=drive.WRITE_DRIVE_TIMEOUT_S,
         )
         print(
-            json.dumps({"scenario": expect.WRITE_SCENARIO, "drive": driven}),
+            json.dumps({"scenario": scenario, "drive": driven}),
             file=sys.stderr,
         )
         return expect.write_problems(drive.states(base_url, access))
@@ -215,13 +217,20 @@ def run(args: argparse.Namespace) -> int:
         finally:
             if pid is not None:
                 stop_ha(pid)
-    try:
-        write_problems = run_write_scenario(args, workdir)
-    except Exception as err:  # report, never hide
-        write_problems = [f"{type(err).__name__}: {err}"]
-    if write_problems:
-        print(json.dumps({"ok": False, "write_scenario": write_problems}))
-        return 1
+    # ``charge_write`` first, then the mid-quarter takeover of the same charge.
+    for write_scenario in expect.WRITE_SCENARIOS:
+        try:
+            write_problems = run_write_scenario(args, workdir, write_scenario)
+        except Exception as err:  # report, never hide
+            write_problems = [f"{type(err).__name__}: {err}"]
+        if write_problems:
+            report_key = (
+                "write_scenario"
+                if write_scenario == expect.WRITE_SCENARIO
+                else f"{write_scenario}_scenario"
+            )
+            print(json.dumps({"ok": False, report_key: write_problems}))
+            return 1
     report = browser.build_report(results)
     print(json.dumps(report, indent=2, sort_keys=True))
     return browser.exit_code(report)

@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, seed, token
@@ -59,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, default=LOAD_TIMEOUT_S)
     parser.add_argument(
         "--scenario",
-        choices=("blocked", "confirmed", seed.WRITE_SCENARIO),
+        choices=("blocked", "confirmed", *seed.WRITE_SCENARIOS),
         default="blocked",
         help=(
             "Seed variant: tariffs unset (blocked), confirmed, or the active-control "
@@ -302,6 +303,11 @@ def run(args: argparse.Namespace) -> int:
     port = free_port()
     # A fresh config dir per boot, so a second scenario never inherits storage.
     shutil.rmtree(where["config"], ignore_errors=True)
+    if args.scenario == seed.MID_QUARTER_SCENARIO:
+        # The takeover must land more than the admission lookback into a quarter.
+        wait_s = seed.mid_quarter_wait_seconds(datetime.now(UTC))
+        status(step="mid_quarter_wait", ok=True, seconds=round(wait_s, 1))
+        time.sleep(wait_s)
     seed.seed_config_dir(
         where["config"],
         port,

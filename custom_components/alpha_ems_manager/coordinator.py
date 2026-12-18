@@ -103,6 +103,7 @@ from .alphaess_recognition import (
     discover_phase_voltages,
     read_recognition_inputs,
     recognise,
+    summarize_phase_voltage_discovery,
 )
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
@@ -763,6 +764,7 @@ from .energy_balance import (
     measure_coherence,
 )
 from .execution import (
+    ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
     TARGET_TOLERANCE_KWH,
     AdmittedPlan,
@@ -2476,6 +2478,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._outage_publisher: OutagePublisher | None = None
         #: Auto-detected phase voltages of the inverter device (read-only cache).
         self._outage_autodetect = OutageAutodetectCache(self.hass)
+        #: Discovery summary of the fallback search (no entity ids) and the
+        #: ``now.timestamp()`` it was taken at; read by diagnostics.
+        self._outage_discovery: dict[str, Any] | None = None
+        self._outage_discovery_at: float | None = None
         #: Last published outage dict (``None`` when detection is off or failing).
         self.outage_status: dict[str, Any] | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
@@ -5883,6 +5889,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "admitted": plan is not None,
             "refused": self._admission_refusal,
+            "outcome": (
+                None
+                if plan is None or not plan.reanchored
+                else ADMISSION_REANCHORED_NEXT_QUARTER
+            ),
             "admission_key": None if plan is None else plan.admission_key,
             "campaign_instance_id": self._campaign_instance_id,
             "run_carried": self._carried is not None,
@@ -12195,6 +12206,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Whether the quarter starting at ``start`` saw an active outage."""
         return start.astimezone(UTC) in getattr(self, "_outage_quarters", ())
 
+    def _refresh_outage_discovery(self, now: datetime, anchor: str | None) -> None:
+        """Keep the discovery summary for diagnostics; never affects detection."""
+        stamp = now.timestamp()
+        last = getattr(self, "_outage_discovery_at", None)
+        if last is not None and 0 <= stamp - last < 600:
+            return
+        try:
+            summary = summarize_phase_voltage_discovery(self.hass, anchor)
+        except Exception as err:
+            _LOGGER.debug("Outage discovery summary failed (%s)", type(err).__name__)
+            return
+        self._outage_discovery = summary
+        self._outage_discovery_at = stamp
+
     def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
         """Run outage detection on HA states; ``None`` when off or failing.
 
@@ -12211,10 +12236,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cache = getattr(self, "_outage_autodetect", None)
                 if cache is None:
                     cache = self._outage_autodetect = OutageAutodetectCache(self.hass)
-                discovered = cache.phases(now.timestamp()) or discover_phase_voltages(
-                    self.hass,
-                    getattr(getattr(self, "config", None), "battery_soc_entity", None),
+                anchor = getattr(
+                    getattr(self, "config", None), "battery_soc_entity", None
                 )
+                discovered = cache.phases(now.timestamp()) or discover_phase_voltages(
+                    self.hass, anchor
+                )
+                if len(discovered) < 3:
+                    self._refresh_outage_discovery(now, anchor)
             if not outage_detection_configured(options, discovered):
                 self._outage_publisher = None
                 return None
@@ -19868,7 +19897,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_two = stage_two
         self._pending_verify = verify
         self._pending_verify_stage_two = verify_stage_two
-        self._pending_power_kw = None if command is None else command.power_kw
+        # **Only a write that sustains or starts a charge leaves a power behind.** A
+        # reset, a release or an emergency stop writes zero, so it records none, even
+        # when a re-anchored plan (#2893) already has the next row open and a
+        # ``command`` was derived for it in the same refresh.
+        self._pending_power_kw = (
+            None
+            if command is None or resetting or releasing or degraded
+            else command.power_kw
+        )
         self._pending_command = command
         # Only an authorised start or increase arms the start cooldown, and only
         # once its write has landed (the staged send reads this).

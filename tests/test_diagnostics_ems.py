@@ -475,6 +475,8 @@ OUTAGE_KEYS = {
     "safety_hit_total",
     "grid",
     "source_unknown",
+    # Added by #2896: the phase-voltage discovery result.
+    "discovery",
 }
 
 

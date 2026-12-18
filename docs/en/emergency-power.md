@@ -39,8 +39,11 @@ five minutes while nothing was found.
 - **Confirmation time.** An outage is confirmed only after all phases stay bad for the
   confirmation time: the option `outage_confirm_seconds`, default 30 seconds. A shorter dip
   returns to normal and is never an outage.
-- **Manual setting wins.** When you fill in `outage_detect_phase_voltages`, those entities are
-  used and the automatic ones are ignored.
+- **Discovered across devices.** The phase voltages are looked up on the battery entity's device
+  first, then on all devices of the same integration entry. The diagnostics entry
+  `outage.discovery` summarises the search, without entity ids. The option
+  `outage_detect_phase_voltages` is not offered in the options form; the source is discovered
+  automatically.
 - **Unknown is never an outage.** An unreadable, unavailable or stale source gives unknown. The
   state stays normal, the reserve floor stays as it is, and the diagnostics entry
   `outage.source_unknown` is true.

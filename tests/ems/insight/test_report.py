@@ -372,3 +372,27 @@ def test_price_fill_detail_is_whitelisted() -> None:
     assert out["filled_with_published_market"] == 3
     assert out["supplier_today_state"] == "available"
     assert out["supplier_tomorrow_state"] is None
+
+
+def test_not_computed_day_with_assumptions_has_no_unrecorded_flag() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.daily_evaluation import (
+        not_computed_record,
+    )
+
+    record = not_computed_record("incomplete_inputs", assumptions=_SET)
+    cmp = _settle(record)
+    assert cmp["reason"] == "incomplete_inputs"
+    assert cmp["assumptions"] == _SET
+    assert "assumptions_unrecorded" not in cmp["flags"]
+    assert "assumptions_unrecorded" in _settle(not_computed_record("x"))["flags"]
+
+
+def test_partial_coverage_is_flagged_and_shown() -> None:
+    cmp = _settle(
+        {**_SETTLED, "coverage_quarters": 95, "flags": ["partial_coverage"]},
+        assumptions=_SET,
+    )
+    assert cmp["coverage_quarters"] == 95
+    assert "partial_coverage" in cmp["flags"]
+    full = _settle({**_SETTLED, "coverage_quarters": 96}, assumptions=_SET)
+    assert full["coverage_quarters"] == 96 and full["flags"] == []

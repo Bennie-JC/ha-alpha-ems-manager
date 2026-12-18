@@ -1,9 +1,10 @@
 """Pure inputs of the per-day insight replays (missed value, curtailment).
 
 No Home Assistant import: everything takes plain values. A closed day that has
-any gap (a ``None`` flow or SoC, a missing import or export price) yields
-``None`` so the caller skips it; nothing is zero-filled and the import price is
-never used for the export side.
+too many gap quarters (a ``None`` flow or SoC, a missing import or export
+price) yields ``None`` so the caller skips it; a gap quarter is left out of the
+evaluated steps, never zero-filled, and the import price is never used for the
+export side.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from .storage import DayRecord, interval_start_utc
 MISSED_STORED_VALUE_EUR_KWH = 0.0
 #: Price captures are kept for this many local days.
 PRICE_CAPTURE_DAYS = 3
+#: Fewest covered quarters of a day for a (partial) hindsight evaluation.
+MIN_HINDSIGHT_COVERAGE_QUARTERS = 90
 STEP_H = 0.25
 _EPS_KWH = 1e-6
 _FLOOR_SLOPE_EUR_KWH = 10.0
@@ -57,6 +60,8 @@ def capture_day_prices(
 class DayInputs:
     run: StrategyRun
     actuals: list[StepActual]
+    #: Quarters of the day that carry complete inputs (the evaluated steps).
+    coverage_quarters: int = 0
 
 
 def build_day_inputs(
@@ -65,8 +70,14 @@ def build_day_inputs(
     capacity_kwh: float,
     prev_soc_percent: float | None,
     tz: Any,
+    min_coverage_quarters: int = 96,
 ) -> DayInputs | None:
-    """Realised run and actuals of a closed day, or ``None`` if it has a gap."""
+    """Realised run and actuals of a closed day.
+
+    A quarter with a missing value is left out and the SoC is carried across it.
+    ``None`` when fewer than ``min_coverage_quarters`` quarters (at most the
+    day's own quarter count) are covered; the default 96 accepts no gap.
+    """
     if capacity_kwh <= 0 or record.interval_count <= 0:
         return None
     flows: list[StepFlow] = []
@@ -84,7 +95,7 @@ def build_day_inputs(
         soc_pct = record.soc_at(index)
         price = prices.get(interval_start_utc(record.day, index, tz))
         if None in (load, pv, imp, exp, soc_pct) or price is None or None in price:
-            return None
+            continue
         soc_end = soc_pct / 100.0 * capacity_kwh
         if prev_kwh is None:
             prev_kwh = soc_start = soc_end
@@ -104,9 +115,11 @@ def build_day_inputs(
         )
         actuals.append(StepActual(start, load, pv, price[0], price[1]))
         prev_kwh = soc_end
+    if not flows or len(flows) < min(min_coverage_quarters, record.interval_count):
+        return None
     assert soc_start is not None
     run = StrategyRun("realised", flows, soc_start, "measured")
-    return DayInputs(run, actuals)
+    return DayInputs(run, actuals, len(flows))
 
 
 def build_missed_problem(
