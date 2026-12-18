@@ -2718,6 +2718,7 @@ async def async_get_config_entry_diagnostics(
         if isinstance(published, dict)
         else True
     )
+    report["outage"]["discovery"] = getattr(coordinator, "_outage_discovery", None)
     # Why control is not steering: the same blockers the steering_status sensor shows.
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:

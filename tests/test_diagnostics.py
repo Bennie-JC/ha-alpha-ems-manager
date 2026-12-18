@@ -146,6 +146,24 @@ async def test_outage_block_always_carries_the_grid_entry(
     assert {"cycles", "modes_visited", "safety_hit_total"} <= set(payload["outage"])
 
 
+async def test_outage_discovery_summary_is_pinned_and_has_no_entity_ids(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator._outage_discovery = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["outage"]["discovery"] is None
+    coordinator._outage_discovery = {
+        "scope": "config_entry",
+        "candidates": {"1": 1, "2": 0, "3": 2},
+        "dropped": {"1": None, "2": "none", "3": "ambiguous"},
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    discovery = payload["outage"]["discovery"]
+    assert set(discovery) == {"scope", "candidates", "dropped"}
+    assert "sensor." not in json.dumps(discovery)
+
+
 async def test_source_availability_and_units_are_reported(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
