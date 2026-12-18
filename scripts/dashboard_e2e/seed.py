@@ -120,6 +120,12 @@ SIM_SOURCES_DOMAIN = "sim_sources"
 ENTITY_PREFIX = "test_ems_"
 #: Scenario in which control is active and the EMS writes to the simulated inverter.
 WRITE_SCENARIO = "charge_write"
+#: The same write scenario, but the LP takes over more than the admission lookback
+#: into a quarter whose first charge row is that very quarter. The run is then
+#: re-anchored to the next boundary and the write must follow from there.
+MID_QUARTER_SCENARIO = "charge_write_mid_quarter"
+#: Every scenario that runs with active control and the simulated inverter.
+WRITE_SCENARIOS = (WRITE_SCENARIO, MID_QUARTER_SCENARIO)
 #: The own price source fetches the real day-ahead prices over the network and
 #: replaces a seeded day with them (stored as source "nordpool"). The write scenario
 #: plans on the seeded synthetic prices only, so the planned charge does not depend
@@ -215,18 +221,23 @@ PRICE_SHAPE_HOUR_AT_NOW = 13.25
 PV_SHAPE_HOUR_AT_NOW = 14.5
 
 
-#: The write scenario's charge must open in a quarter that starts *after* the LP
-#: takes over steering. The LP plans its first row on the current quarter, and
-#: Stage B admits a run only within ``PLAN_ADMISSION_LOOKBACK_SECONDS`` (120 s) of
-#: its window opening (``execution.carry_plan_verbose``: ``opened_too_long_ago``).
-#: A carried run keeps its window when later publications re-affirm it, so a
-#: takeover more than two minutes into a quarter left the charge unadmitted for
-#: the whole run and nothing was written: the outcome hung on the second of the
-#: quarter at which the third recovery solve landed. A trough of cheap quarters
-#: from the first boundary at least this far after the seed instant puts the
-#: charge in a future window, which the run admits before it opens, as in normal
-#: operation. Boot plus the recovery solves take about two to four minutes.
+#: The ``charge_write`` scenario keeps its charge in a quarter that starts *after*
+#: the LP takes over steering, so the run is admitted before its window opens, as
+#: in normal operation. Stage B admits a run as it stands only within
+#: ``PLAN_ADMISSION_LOOKBACK_SECONDS`` (120 s) of its window opening; a run whose
+#: first row opened longer ago is re-anchored to the next quarter boundary
+#: (``execution.carry_plan_verbose``, outcome ``reanchored_next_quarter``). That
+#: path has its own scenario, ``charge_write_mid_quarter``. A trough of cheap
+#: quarters from the first boundary at least this far after the seed instant puts
+#: the charge in a future window. Boot plus the recovery solves take about two to
+#: four minutes.
 WRITE_CHARGE_LEAD = timedelta(minutes=4)
+#: ``charge_write_mid_quarter`` seeds only when the quarter is at least this far
+#: (and at most ``MID_QUARTER_MAX_ELAPSED_S``) along, so the takeover after boot
+#: and the recovery solves lands more than the admission lookback into the quarter
+#: and still inside it.
+MID_QUARTER_MIN_ELAPSED_S = 150.0
+MID_QUARTER_MAX_ELAPSED_S = 480.0
 #: Quarters in the trough (room for the whole planned charge) and their prices:
 #: the first is the cheapest and each next one a little dearer, so the LP fills
 #: the trough from its first quarter rather than from any of equal price.
@@ -244,6 +255,29 @@ def write_charge_start(now: datetime) -> datetime:
     return floor if floor == earliest else floor + timedelta(minutes=15)
 
 
+def quarter_start_of(now: datetime) -> datetime:
+    """The UTC quarter boundary at or before ``now``."""
+    instant = now.astimezone(UTC)
+    return instant.replace(
+        minute=instant.minute - instant.minute % 15, second=0, microsecond=0
+    )
+
+
+def mid_quarter_wait_seconds(now: datetime) -> float:
+    """Seconds to wait before seeding ``charge_write_mid_quarter``.
+
+    Zero while ``now`` sits within ``MID_QUARTER_MIN_ELAPSED_S`` ..
+    ``MID_QUARTER_MAX_ELAPSED_S`` of its quarter, else the time until the next
+    instant that does.
+    """
+    elapsed = (now.astimezone(UTC) - quarter_start_of(now)).total_seconds()
+    if MID_QUARTER_MIN_ELAPSED_S <= elapsed <= MID_QUARTER_MAX_ELAPSED_S:
+        return 0.0
+    if elapsed < MID_QUARTER_MIN_ELAPSED_S:
+        return MID_QUARTER_MIN_ELAPSED_S - elapsed
+    return 900.0 - elapsed + MID_QUARTER_MIN_ELAPSED_S
+
+
 def shape_shift_hours(now: datetime, hour_at_now: float) -> float:
     """Hours added to a local hour so that ``now`` reads as ``hour_at_now``."""
     local_now = now.astimezone(MARKET_TZ)
@@ -251,7 +285,10 @@ def shape_shift_hours(now: datetime, hour_at_now: float) -> float:
 
 
 def price_store_document(
-    entry_id: str, now: datetime, charge_ahead: bool = False
+    entry_id: str,
+    now: datetime,
+    charge_ahead: bool = False,
+    mid_quarter: bool = False,
 ) -> dict[str, Any]:
     """The own price store with complete synthetic days for today and tomorrow.
 
@@ -261,11 +298,16 @@ def price_store_document(
     write the harness asserts on must not depend on the hour the check runs.
     ``charge_ahead`` adds the write scenario's trough from ``write_charge_start``,
     so the charge does not depend on the second of the quarter either.
+    ``mid_quarter`` starts the same trough on the *current* quarter instead.
     """
     local_now = now.astimezone(MARKET_TZ)
     shift_h = shape_shift_hours(now, PRICE_SHAPE_HOUR_AT_NOW)
     today = local_now.date()
-    trough_start = write_charge_start(now) if charge_ahead else None
+    trough_start = None
+    if mid_quarter:
+        trough_start = quarter_start_of(now)
+    elif charge_ahead:
+        trough_start = write_charge_start(now)
     days = {}
     for day in (today, today + timedelta(days=1)):
         prices = {}
@@ -340,7 +382,7 @@ def _scenario_options(scenario: str) -> dict[str, Any]:
             **PLAN_OPTIONS,
             **CONFIRMED_TARIFF_OPTIONS,
         }
-    if scenario == WRITE_SCENARIO:
+    if scenario in WRITE_SCENARIOS:
         # Confirmed tariffs so the plan is real; execution is enabled here, in the
         # simulated environment only. The control mode default stays off in the
         # package: the harness selects ``active`` over the API (see ``drive``).
@@ -367,7 +409,7 @@ def write_targets() -> dict[str, dict[str, str]]:
 def e2e_environment(scenario: str) -> dict[str, str]:
     """Environment markers for the harness's Home Assistant (empty off the write
     scenario, so the other scenarios boot exactly as before)."""
-    if scenario != WRITE_SCENARIO:
+    if scenario not in WRITE_SCENARIOS:
         return {}
     return {
         E2E_MODE_ENV: "1",
@@ -421,7 +463,7 @@ def config_entries_store(
             ),
         ),
     ]
-    if scenario == WRITE_SCENARIO:
+    if scenario in WRITE_SCENARIOS:
         # The simulated inverter's own entry registers its fake services.
         entries.append(
             _entry(
@@ -527,7 +569,10 @@ def seed_config_dir(
         ),
         **_recent_plant_documents(entry_id),
         f"{DOMAIN}.{entry_id}.prices": price_store_document(
-            entry_id, now, charge_ahead
+            entry_id,
+            now,
+            charge_ahead,
+            mid_quarter=scenario == MID_QUARTER_SCENARIO,
         ),
     }
     for key, document in documents.items():

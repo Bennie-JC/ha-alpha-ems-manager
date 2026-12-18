@@ -102,6 +102,7 @@ def test_scenario_table_and_choices():
         "upgrade-beta64",
         "core-update",
         "warm",
+        "planned-charge",
     ]
     assert [*scenarios.SCENARIOS, "all"] == scenarios.CHOICES
     assert scenarios.SCENARIOS["upgrade-beta63"].old_version == "1.0.0-beta.63"
@@ -516,3 +517,104 @@ def test_scenarios_do_not_stop_when_the_state_is_not_saved(tmp_path, monkeypatch
     scenarios.SCENARIOS[name].run(result, args)
     # Only the final cleanup stop: no restart happened.
     assert [k for k, _ in log] == ["start", "stop"] and not result.ok
+
+
+# == restart just before a planned charge ======================================
+
+
+def _price_store(config, prices):
+    storage = config / ".storage"
+    storage.mkdir(parents=True, exist_ok=True)
+    document = {"data": {"days": {"d": {"prices": prices}}}}
+    (storage / "alpha_ems_manager.E1.prices").write_text(json.dumps(document))
+
+
+def test_planned_charge_start_is_the_cheapest_quarter_of_the_store(tmp_path):
+    assert scenarios.planned_charge_start(tmp_path) is None
+    _price_store(
+        tmp_path,
+        {
+            "2026-12-15T10:00:00+00:00": 0.2,
+            "2026-12-15T10:15:00+00:00": 0.0,
+            "2026-12-15T10:30:00+00:00": 0.002,
+        },
+    )
+    start = scenarios.planned_charge_start(tmp_path)
+    assert start is not None and start.isoformat() == "2026-12-15T10:15:00+00:00"
+
+
+def _planned_charge_run(tmp_path, monkeypatch, *, problems, start_in_s=90.0):
+    from datetime import UTC, datetime, timedelta
+
+    log = []
+    sleeps = []
+    session = FakeSession(log, tmp_path)
+    prepared = {}
+
+    def prepare(*a, **kw):
+        prepared.update(kw)
+        return session
+
+    monkeypatch.setattr(scenarios.harness, "prepare", prepare)
+    monkeypatch.setattr(
+        scenarios,
+        "planned_charge_start",
+        lambda config: datetime.now(UTC) + timedelta(seconds=start_in_s),
+    )
+    monkeypatch.setattr(scenarios, "wait_first_boot_saved", lambda r, c, **kw: True)
+    monkeypatch.setattr(scenarios.time, "sleep", sleeps.append)
+    drives = []
+    monkeypatch.setattr(
+        scenarios.drive,
+        "drive",
+        lambda *a, **kw: drives.append((a[2], kw)) or {"reached": not problems},
+    )
+    monkeypatch.setattr(scenarios.drive, "states", lambda *a: [])
+    monkeypatch.setattr(scenarios.expect, "write_problems", lambda states: problems)
+    args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
+    result = RestartResult("planned-charge", "1", "1")
+    scenarios.SCENARIOS["planned-charge"].run(result, args)
+    return result, log, sleeps, drives, prepared
+
+
+def test_planned_charge_restarts_just_before_the_charge_and_waits_for_a_write(
+    tmp_path, monkeypatch
+):
+    result, log, sleeps, drives, prepared = _planned_charge_run(
+        tmp_path, monkeypatch, problems=[]
+    )
+    assert prepared == {"charge_ahead": True}
+    # One boot, the stop before the charge opens, one more start, a final stop.
+    assert [k for k, _ in log] == ["start", "stop", "start", "stop"]
+    assert len(sleeps) == 1
+    assert 0 < sleeps[0] <= 90 - scenarios.PLANNED_CHARGE_RESTART_LEAD_S + 1
+    assert drives == [
+        (
+            scenarios.seed.WRITE_SCENARIO,
+            {"timeout_s": scenarios.PLANNED_CHARGE_WRITE_TIMEOUT_S},
+        )
+    ]
+    # The wait covers a re-anchor of one quarter plus the refresh that arms it.
+    assert (
+        scenarios.PLANNED_CHARGE_WRITE_TIMEOUT_S
+        >= 900 + 2 * scenarios.drive.NUDGE_INTERVAL_S
+    )
+    assert result.ok
+    assert result.checks[-1].name == "planned_charge_written"
+
+
+def test_planned_charge_fails_when_no_charge_is_written(tmp_path, monkeypatch):
+    result, *_ = _planned_charge_run(
+        tmp_path, monkeypatch, problems=["no write recorded on x"]
+    )
+    last = result.checks[-1]
+    assert last.name == "planned_charge_written" and not last.ok
+    assert "no write recorded" in last.detail
+    assert not result.ok
+
+
+def test_planned_charge_does_not_wait_when_the_charge_has_opened(tmp_path, monkeypatch):
+    _, _, sleeps, _, _ = _planned_charge_run(
+        tmp_path, monkeypatch, problems=[], start_in_s=-60.0
+    )
+    assert sleeps == []

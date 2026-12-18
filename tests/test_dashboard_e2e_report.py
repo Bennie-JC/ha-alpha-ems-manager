@@ -199,6 +199,7 @@ def test_every_scenario_is_booted_and_checked(monkeypatch, tmp_path, capsys) -> 
         ("boot", "confirmed"),
         ("check", "confirmed"),
         ("boot", "charge_write"),
+        ("boot", "charge_write_mid_quarter"),
     ]
     assert json.loads(capsys.readouterr().out)["pages_checked"] == 4
 
@@ -214,6 +215,7 @@ def test_only_the_write_scenario_waits_for_its_charge_window(
         "blocked": None,
         "confirmed": None,
         "charge_write": run.drive.WRITE_DRIVE_TIMEOUT_S,
+        "charge_write_mid_quarter": run.drive.WRITE_DRIVE_TIMEOUT_S,
     }
 
 
@@ -255,6 +257,7 @@ def test_each_scenario_is_driven_before_its_views(monkeypatch, tmp_path) -> None
         ("drive", "confirmed"),
         ("check", "confirmed"),
         ("drive", "charge_write"),
+        ("drive", "charge_write_mid_quarter"),
     ]
 
 

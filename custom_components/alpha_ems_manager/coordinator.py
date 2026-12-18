@@ -763,6 +763,7 @@ from .energy_balance import (
     measure_coherence,
 )
 from .execution import (
+    ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
     TARGET_TOLERANCE_KWH,
     AdmittedPlan,
@@ -5883,6 +5884,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "admitted": plan is not None,
             "refused": self._admission_refusal,
+            "outcome": (
+                None
+                if plan is None or not plan.reanchored
+                else ADMISSION_REANCHORED_NEXT_QUARTER
+            ),
             "admission_key": None if plan is None else plan.admission_key,
             "campaign_instance_id": self._campaign_instance_id,
             "run_carried": self._carried is not None,

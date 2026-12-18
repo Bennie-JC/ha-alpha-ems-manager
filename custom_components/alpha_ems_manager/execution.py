@@ -1228,6 +1228,10 @@ class AdmittedPlan:
     #: ``None`` on any record written before beta.36, and absent degrades to the
     #: other two finality signals rather than failing.
     campaign_end: datetime | None = None
+    #: Whether this plan was re-anchored to the next quarter boundary because its
+    #: publication's first row had already been open too long to be admitted as it
+    #: stood. See :func:`reanchored_target`.
+    reanchored: bool = False
 
     @property
     def admission_key(self) -> str:
@@ -1366,6 +1370,7 @@ class AdmittedPlan:
             "admitted_at": self.admitted_at.isoformat(),
             "starts_at": self.starts_at.isoformat(),
             "ends_at": self.ends_at.isoformat(),
+            "reanchored": self.reanchored,
             "row_count": len(self.rows),
             "executable_row_count": sum(1 for row in self.rows if row.executable),
             "reserve_floor_kwh": round(self.reserve_floor_kwh, 3),
@@ -1424,6 +1429,44 @@ def admit_plan(
         target=target,
         purchase_reason=target.purchase_reason,
     )
+
+
+def reanchored_target(target: Target, now: datetime) -> Target | None:
+    """Return ``target`` re-anchored to the next quarter boundary, or ``None``.
+
+    **One rule for a run refused only because its window opened too long ago.**
+    After a takeover in the middle of a quarter the first charge row can be the
+    current quarter, whose elapsed delivery was never measured. Admitting it
+    pro-rata would be a guess, and refusing it left the run unadmitted for as long
+    as it was carried. The rows that already opened are dropped; the rest keep
+    their intent and their per-quarter energy exactly, so the plan opens at the
+    next boundary, one interval ahead like any normal publication.
+
+    ``None`` when no later row opens at the very next boundary: a schedule with a
+    gap is not silently stretched across it.
+    """
+    later = [row for row in target.quarter_schedule if row.start > now]
+    opened = [row for row in target.quarter_schedule if row.start <= now]
+    if not later or not opened:
+        return None
+    first = min(later, key=lambda row: row.start)
+    if first.start > max(row.end for row in opened):
+        return None
+    return replace(target, quarter_schedule=tuple(later), window_start=first.start)
+
+
+def run_opened_too_long_ago(run: CarriedRun) -> bool:
+    """Return whether ``run`` was admitted after its first row had been open too long.
+
+    Read from instants frozen on the run (and persisted with it), so a restart
+    answers it the same way. A run admitted one interval ahead has its first row
+    open at or after ``admitted_at``, so it is never such a run.
+    """
+    rows = run.target.quarter_schedule
+    if not rows:
+        return False
+    first = min(row.start for row in rows)
+    return (run.admitted_at - first).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS
 
 
 def admission_key_of(plan_id: str, admitted_at: datetime) -> str:
@@ -1529,7 +1572,19 @@ def carry_plan_verbose(
     # it is meant to open. A row that opened minutes ago is refused, because its
     # elapsed delivery was never measured.
     if (now - candidate.starts_at).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
-        return current, ADMISSION_REFUSED_OPENED_TOO_LONG_AGO
+        # **Re-anchored rather than refused.** Only this one clause is turned into
+        # an admission; every other refusal above and below is unchanged.
+        moved = reanchored_target(run.target, now)
+        shifted = (
+            None
+            if moved is None
+            else admit_plan(
+                moved, run=run, now=now, frozen_remaining_kwh=frozen_remaining_kwh
+            )
+        )
+        if shifted is None or not any(row.executable for row in shifted.rows):
+            return current, ADMISSION_REFUSED_OPENED_TOO_LONG_AGO
+        candidate = replace(shifted, reanchored=True)
     if not any(row.executable for row in candidate.rows):
         # Nothing in it Stage B could arm.
         return current, ADMISSION_REFUSED_NOTHING_ARMABLE
@@ -2142,6 +2197,10 @@ def affirms(carried: CarriedRun, published: Target) -> bool:
     """
     if published.intent != carried.intent:
         return False
+    if run_opened_too_long_ago(carried):
+        # Its old window can never be admitted as it stands, so it is not kept
+        # alive on that window: the next publication replaces it.
+        return False
     return published.window_start <= carried.window_end
 
 
@@ -2358,6 +2417,10 @@ ADMISSION_REFUSED_OPENED_TOO_LONG_AGO: Final = "opened_too_long_ago"
 ADMISSION_REFUSED_NOTHING_ARMABLE: Final = "no_executable_row"
 #: The plan was admitted and then destroyed, because its attempt is dead.
 ADMISSION_REFUSED_ABANDONED: Final = "admission_abandoned"
+#: An admission **outcome**, not a refusal, so it is deliberately absent from
+#: :data:`ADMISSION_REFUSALS`: a run refused only for ``opened_too_long_ago`` was
+#: admitted again from the next quarter boundary.
+ADMISSION_REANCHORED_NEXT_QUARTER: Final = "reanchored_next_quarter"
 
 ADMISSION_REFUSALS: Final = (
     ADMISSION_REFUSED_NO_RUN,

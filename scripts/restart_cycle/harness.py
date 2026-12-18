@@ -88,11 +88,18 @@ def prepare(
     python: str,
     scenario: str,
     emergency_reserve: str = "off",
+    charge_ahead: bool = False,
 ):
-    """Create venv and a fresh seeded config dir; return an unstarted Session."""
+    """Create venv and a fresh seeded config dir; return an unstarted Session.
+
+    ``charge_ahead`` seeds the write scenario's charge trough in a future quarter
+    (see ``seed.WRITE_CHARGE_LEAD``), so the first boot plans a charge that has not
+    opened yet.
+    """
     workdir = boot.resolve_workdir(workdir)
     where = boot.paths(workdir, ha_version)
     exe = boot.ensure_venv(where["venv"], python, ha_version)
     port = boot.free_port()
-    seed.seed_config_dir(where["config"], port, scenario, emergency_reserve)
+    options = {"charge_ahead": True} if charge_ahead else {}
+    seed.seed_config_dir(where["config"], port, scenario, emergency_reserve, **options)
     return Session(workdir, where["config"], exe, port, scenario)
