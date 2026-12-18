@@ -36,6 +36,8 @@ device and its child devices, sorted by entity id, at most three. A meter or any
 is never used. The search runs again after a change in the entity or device registry, and every
 five minutes while nothing was found.
 
+If the battery's state of charge sensor has no entity-registry entry (for example a sensor defined in YAML without a unique id), the search falls back to the state machine: it takes the voltage sensors whose entity id starts with the same prefix as that sensor, and the diagnostics report the scope `states`.
+
 - **Confirmation time.** An outage is confirmed only after all phases stay bad for the
   confirmation time: the option `outage_confirm_seconds`, default 30 seconds. A shorter dip
   returns to normal and is never an outage.
