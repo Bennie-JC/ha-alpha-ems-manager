@@ -9831,6 +9831,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
         ):
             return False
+        if active:
+            # Only a verified stop of a running dispatch: the receipt lets the
+            # release tail be read as our own, never as a foreign dispatch.
+            self._note_release_receipt(snapshot, now)
         await self._async_send_locked(
             plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
             now=now,

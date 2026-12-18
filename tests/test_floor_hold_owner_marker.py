@@ -53,6 +53,7 @@ RENEW = timedelta(minutes=const.FLOOR_HOLD_RENEW_MINUTES)
 def _coord(hass: HomeAssistant):
     coord = _coordinator(hass, _reserve(10, 22))
     coord.entry = SimpleNamespace(data={}, options={})
+    coord._explicit_hold_row_now = False
     coord._read_soc_percent = lambda: SOC
     return coord
 
