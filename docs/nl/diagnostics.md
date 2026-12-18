@@ -218,7 +218,7 @@ Een dag telt pas mee als hij is afgesloten. Zijn dat er nog geen, dan staat de s
 
 `insight` vat het plan en de resultaten samen: `active_strategy`, `fallback_reason`,
 `solve_time_ms`, `plan_horizon_h`, `plan_net_cost_eur`, `plan_terminal_value_eur`,
-`net_today_eur`, `net_month_eur`, een `comparison` (afrekening van de laatste gesloten dag in EUR: `day`,
+`net_today_eur`, `net_month_eur`, de benoemde dagcijfers `cash_result_today_eur`, `stored_energy_value_today_eur` en hun som `net_incl_stored_value_today_eur` (null zonder herwaardering), een `comparison` (afrekening van de laatste gesloten dag in EUR: `day`,
 `realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
 `issued_plan_cost_eur`, `saving_vs_baseline_eur`, de eind-SoC van gerealiseerd en baseline,
 `labels`, één `assumptions`-blok (het rendement en de slijtage met hun bronnen waarmee de bedragen
