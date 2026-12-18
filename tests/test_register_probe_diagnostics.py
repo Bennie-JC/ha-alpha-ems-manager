@@ -84,3 +84,16 @@ async def test_loaded_and_not_loaded_paths(hass, setup_integration) -> None:
         "interval_seconds": 900,
         "registers": {},
     }
+
+
+def test_ups_reserve_registers_in_block() -> None:  # AC-4
+    rows = tuple(
+        RegisterResult(a, STATUS_OK, 5, None)
+        if a != 0x0712
+        else RegisterResult(a, STATUS_UNAVAILABLE, None, REASON_TIMEOUT)
+        for a in PROBE_REGISTERS
+    )
+    regs = register_probe_block(_probe(rows, time.monotonic()))["registers"]
+    assert regs["0x0850"] == {"status": "ok", "raw": 5, "reason": None}
+    assert regs["0x084F"] == {"status": "ok", "raw": 5, "reason": None}
+    assert regs["0x0712"]["reason"] == "timeout"
