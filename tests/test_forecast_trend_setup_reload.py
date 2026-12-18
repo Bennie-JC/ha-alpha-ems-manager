@@ -124,3 +124,27 @@ def test_coordinator_owns_a_runtime_store_that_is_flushed_on_shutdown():
     assert "runtime_store.async_flush()" in inspect.getsource(
         AlphaEmsCoordinator.async_shutdown_store
     )
+
+
+def test_split_trend_day_with_nan_survives_persist_restore_and_reload():
+    import json
+    import math
+
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime.learned import (
+        TREND_DAY_KEY,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.load_challenge import (
+        LoadScoreDay,
+    )
+
+    day = dt_util.now().date()
+    acc = LoadScoreDay(day, split=True)
+    for q in range(40):
+        acc.add(1.0, 1.5, math.nan if q < 10 else 0.5)
+    state = LearnedState(extra={TREND_DAY_KEY: acc.to_dict()})
+    restored = LearnedState.from_dict(json.loads(json.dumps(state.to_dict())))
+    back = LoadScoreDay.from_dict(restored.extra[TREND_DAY_KEY])
+    assert back.split is True and math.isnan(back.challenger[0])
+    s_champ, s_chall = back.scores_split()
+    assert (s_champ.n, s_chall.n) == (40, 30)

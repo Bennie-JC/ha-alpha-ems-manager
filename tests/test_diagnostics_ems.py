@@ -839,6 +839,57 @@ async def test_battery_capacity_block_shows_source_and_reason(
     assert block["confidence"] == "certain"
 
 
+def _scored_coord(**extra):
+    return SimpleNamespace(ems_learned=SimpleNamespace(extra=extra))
+
+
+def test_scored_quarters_counts_every_champion_quarter_of_a_split_day():
+    import math
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _load_scored_quarters,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.load_challenge import (
+        LoadScoreDay,
+    )
+
+    acc = LoadScoreDay(date(2026, 1, 5), split=True)
+    for q in range(96):
+        acc.add(1.0, 1.5, math.nan if q < 60 else 0.5)
+    from custom_components.alpha_ems_manager.ems_runtime.learned import (
+        TREND_DAY_KEY,
+    )
+
+    coord = _scored_coord(**{TREND_DAY_KEY: acc.to_dict()})
+    assert _load_scored_quarters(coord) == (96, "2026-01-05")
+
+
+def test_scored_quarters_of_a_gate_day_and_of_missing_data():
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _load_scored_quarters,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.learned import SCORE_KEY
+    from custom_components.alpha_ems_manager.ems_runtime.load_challenge import (
+        LoadScoreDay,
+    )
+
+    acc = LoadScoreDay(date(2026, 1, 5))
+    for _ in range(40):
+        acc.add(1.0, 1.5, 0.5)
+    assert _load_scored_quarters(_scored_coord(**{SCORE_KEY: acc.to_dict()})) == (
+        40,
+        "2026-01-05",
+    )
+    assert _load_scored_quarters(_scored_coord()) == (0, None)
+    assert _load_scored_quarters(_scored_coord(**{SCORE_KEY: {"day": "x"}})) == (
+        0,
+        None,
+    )
+
+
 async def test_runtime_store_block_has_nested_evidence_counts_only(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
