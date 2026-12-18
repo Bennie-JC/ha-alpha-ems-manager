@@ -201,6 +201,7 @@ def test_reserve_pct_is_the_write_floor_of_the_plan(
         configured_min_soc_percent=configured,
         effective_min_soc_percent=policy,
         write_floor_percent=write_floor,
+        rounded_write_floor_percent=int(write_floor) + 1,
         source=source,
     )
     coord = _reserve_coord(reserve)
