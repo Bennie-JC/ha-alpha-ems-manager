@@ -239,13 +239,17 @@ def _resolve_phase_ids(ids: list[str]) -> list[str]:
 
 
 def _scan_states(
-    hass: HomeAssistant, anchor_entity_id: str, registry: er.EntityRegistry
+    hass: HomeAssistant,
+    anchor_entity_id: str,
+    registry: er.EntityRegistry,
+    anchor_platform: str | None = None,
 ) -> tuple[str, dict[str, list[str]], set[str]]:
-    """Last resort for a SoC entity without a registry entry: scan the states.
+    """Last resort when the registry gives the SoC entity no device or entry.
 
     Only sensors whose object id shares the SoC object id's prefix (the part
-    before the first underscore) count; entities with a registry entry of
-    another platform are skipped. Unavailable states still count.
+    before the first underscore) count. Without ``anchor_platform`` (SoC entity
+    not registered) every registered entity is skipped; with it, only entities
+    registered under another platform are. Unavailable states still count.
     """
     if "." not in anchor_entity_id:
         return "none", {}, set()
@@ -258,7 +262,10 @@ def _scan_states(
         entity_id = state.entity_id
         if entity_id.split(".", 1)[1].lower().split("_", 1)[0] != prefix:
             continue
-        if registry.async_get(entity_id) is not None:
+        reg = registry.async_get(entity_id)
+        if reg is not None and (
+            anchor_platform is None or reg.platform != anchor_platform
+        ):
             continue
         device_class = state.attributes.get("device_class")
         key = phase_voltage_key(entity_id, device_class)
@@ -296,6 +303,8 @@ def _collect_phase_voltages(
         )
         if all(len(_resolve_phase_ids(found.get(k, []))) == 1 for k in _PHASE_KEYS):
             return scope, found, limited
+    if not anchor.device_id and not anchor.config_entry_id:
+        return _scan_states(hass, anchor_entity_id, registry, anchor.platform)
     if anchor.config_entry_id:
         scope = "config_entry"
         found, limited = _scan_phase_voltages(
