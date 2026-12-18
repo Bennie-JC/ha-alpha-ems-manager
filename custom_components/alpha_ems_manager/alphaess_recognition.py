@@ -7,7 +7,7 @@ and changes no gate. It imports neither ``alphaess_adapter`` nor ``coordinator``
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -179,11 +179,27 @@ _NOT_GRID_VOLTAGE = ("batt", "bms", "pack", "pv", "solar", "dc_")
 #: a phase token but are limits, not the measured grid voltage.
 _PROTECTION_LIMIT = re.compile(r"(?:^|_)(?:ovp|uvp)(?:_?l?[123abc])?(?:_|$)")
 _GRID_TOKEN = re.compile(r"(?:^|_)grid(?:_|$)")
+_PHASE_KEYS = ("phase_1", "phase_2", "phase_3")
 
 
 def _is_protection_limit_voltage(object_id: str) -> bool:
     """True for an ``ovp``/``uvp`` protection-limit sensor (token match only)."""
     return _PROTECTION_LIMIT.search(object_id) is not None
+
+
+def _phase_of(entity_id: str, device_class: str | None, *, limits: bool) -> str | None:
+    """Phase key of a voltage sensor id; protection limits only when ``limits``."""
+    if device_class != "voltage" or not entity_id.startswith("sensor."):
+        return None
+    object_id = entity_id.split(".", 1)[1].lower()
+    if any(token in object_id for token in _NOT_GRID_VOLTAGE):
+        return None
+    if _is_protection_limit_voltage(object_id) is not limits:
+        return None
+    found = _PHASE_TOKEN.search(object_id)
+    if found is None:
+        return None
+    return f"phase_{'123abc'.index(found.group(1)) % 3 + 1}"
 
 
 def phase_voltage_key(entity_id: str, device_class: str | None) -> str | None:
@@ -192,47 +208,115 @@ def phase_voltage_key(entity_id: str, device_class: str | None) -> str | None:
     Pure: only voltage-class sensors whose id names a phase (and not a battery,
     PV or pack voltage) are assigned. Anything else is left out.
     """
-    if device_class != "voltage" or not entity_id.startswith("sensor."):
-        return None
-    object_id = entity_id.split(".", 1)[1].lower()
-    if any(token in object_id for token in _NOT_GRID_VOLTAGE):
-        return None
-    if _is_protection_limit_voltage(object_id):
-        return None
-    found = _PHASE_TOKEN.search(object_id)
-    if found is None:
-        return None
-    return f"phase_{'123abc'.index(found.group(1)) % 3 + 1}"
+    return _phase_of(entity_id, device_class, limits=False)
+
+
+def _scan_phase_voltages(
+    entries: Iterable[er.RegistryEntry],
+) -> tuple[dict[str, list[str]], set[str]]:
+    """Enabled grid candidates per phase key, and phases that only have limits."""
+    found: dict[str, list[str]] = {}
+    limited: set[str] = set()
+    for entry in entries:
+        if entry.disabled_by is not None:
+            continue
+        device_class = entry.device_class or entry.original_device_class
+        key = phase_voltage_key(entry.entity_id, device_class)
+        if key is not None:
+            found.setdefault(key, []).append(entry.entity_id)
+            continue
+        limit_key = _phase_of(entry.entity_id, device_class, limits=True)
+        if limit_key is not None:
+            limited.add(limit_key)
+    return found, limited
+
+
+def _resolve_phase_ids(ids: list[str]) -> list[str]:
+    """Tie-break: when several claim a phase, the one named ``grid`` wins."""
+    if len(ids) > 1:
+        return [i for i in ids if _GRID_TOKEN.search(i.split(".", 1)[1].lower())]
+    return ids
+
+
+def _collect_phase_voltages(
+    hass: HomeAssistant, anchor_entity_id: str | None
+) -> tuple[str, dict[str, list[str]], set[str]]:
+    """Scope searched last, candidates per phase key and limit-only phases.
+
+    The battery entity's device is searched first; unless it yields exactly one
+    grid voltage for every phase, all entities of the same platform and config
+    entry (every device of that entry) are searched.
+    """
+    if not anchor_entity_id:
+        return "none", {}, set()
+    registry = er.async_get(hass)
+    anchor = registry.async_get(anchor_entity_id)
+    if anchor is None:
+        return "none", {}, set()
+    scope = "none"
+    found: dict[str, list[str]] = {}
+    limited: set[str] = set()
+    if anchor.device_id:
+        scope = "device"
+        found, limited = _scan_phase_voltages(
+            er.async_entries_for_device(registry, anchor.device_id)
+        )
+        if all(len(_resolve_phase_ids(found.get(k, []))) == 1 for k in _PHASE_KEYS):
+            return scope, found, limited
+    if anchor.config_entry_id:
+        scope = "config_entry"
+        found, limited = _scan_phase_voltages(
+            e
+            for e in er.async_entries_for_config_entry(registry, anchor.config_entry_id)
+            if e.platform == anchor.platform
+        )
+    return scope, found, limited
 
 
 @callback
 def discover_phase_voltages(
     hass: HomeAssistant, anchor_entity_id: str | None
 ) -> dict[str, str]:
-    """Return phase key -> entity id of the inverter device's phase voltages.
+    """Return phase key -> entity id of the battery integration's phase voltages.
 
-    Read only. The device is the one of ``anchor_entity_id`` (the battery
-    entity); without it, or when two entities claim one phase, nothing or only
-    the unambiguous phases are returned.
+    Read only. The battery entity's device is searched first, then every device
+    of its config entry; when two entities claim one phase, nothing or only the
+    unambiguous phases are returned.
     """
-    if not anchor_entity_id:
-        return {}
-    registry = er.async_get(hass)
-    anchor = registry.async_get(anchor_entity_id)
-    if anchor is None or not anchor.device_id:
-        return {}
-    found: dict[str, list[str]] = {}
-    for entry in er.async_entries_for_device(registry, anchor.device_id):
-        key = phase_voltage_key(
-            entry.entity_id, entry.device_class or entry.original_device_class
-        )
-        if key is not None and entry.disabled_by is None:
-            found.setdefault(key, []).append(entry.entity_id)
+    _scope, found, _limited = _collect_phase_voltages(hass, anchor_entity_id)
     result: dict[str, str] = {}
     for key, ids in sorted(found.items()):
-        if len(ids) > 1:
-            # Tie-break: the single candidate named ``grid`` wins.
-            ids = [i for i in ids if _GRID_TOKEN.search(i.split(".", 1)[1].lower())]
+        ids = _resolve_phase_ids(ids)
         if len(ids) == 1:
             result[key] = ids[0]
     return result
+
+
+@callback
+def summarize_phase_voltage_discovery(
+    hass: HomeAssistant, anchor_entity_id: str | None
+) -> dict[str, Any]:
+    """Describe the last discovery without naming any entity.
+
+    ``candidates`` and ``dropped`` are keyed ``"1"``..``"3"``; ``dropped`` is
+    ``None`` for a phase that resolved, else ``ambiguous``, ``protection_limit``
+    or ``none``.
+    """
+    scope, found, limited = _collect_phase_voltages(hass, anchor_entity_id)
+    candidates: dict[str, int] = {}
+    dropped: dict[str, str | None] = {}
+    for key in _PHASE_KEYS:
+        number = key.split("_", 1)[1]
+        raw = found.get(key, [])
+        ids = _resolve_phase_ids(raw)
+        # Several claimants that the tie-break cannot separate stay ambiguous.
+        candidates[number] = len(ids) or len(raw)
+        if len(ids) == 1:
+            dropped[number] = None
+        elif len(raw) > 1:
+            dropped[number] = "ambiguous"
+        elif key in limited and not raw:
+            dropped[number] = "protection_limit"
+        else:
+            dropped[number] = "none"
+    return {"scope": scope, "candidates": candidates, "dropped": dropped}

@@ -271,3 +271,141 @@ async def test_discover_phase_voltages_ignores_limits_and_breaks_ties(hass) -> N
     # Two grid candidates (or none) drop the phase.
     add("inv_grid_phase_a_voltage")
     assert "phase_1" not in discover_phase_voltages(hass, soc)
+
+
+def _registry_setup(hass, *, other_entry: bool = False):
+    """SoC on device A; helper ``add`` places entities on A or B (same entry)."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    foreign = MockConfigEntry(domain="test")
+    foreign.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    registry = er.async_get(hass)
+    dev_a = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "a")}
+    )
+    dev_b = devices.async_get_or_create(
+        config_entry_id=(foreign if other_entry else entry).entry_id,
+        identifiers={("test", "b")},
+    )
+
+    def add(name, device, device_class="voltage", **kwargs):
+        return registry.async_get_or_create(
+            "sensor",
+            "test",
+            f"{name}-{device.id}",
+            suggested_object_id=name,
+            device_id=device.id,
+            config_entry=foreign if (device is dev_b and other_entry) else entry,
+            original_device_class=device_class,
+            **kwargs,
+        ).entity_id
+
+    soc = add("inv_battery_soc", dev_a, "battery")
+    return soc, dev_a, dev_b, add
+
+
+async def test_discovery_searches_every_device_of_the_config_entry(hass) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+        summarize_phase_voltage_discovery,
+    )
+
+    soc, _a, dev_b, add = _registry_setup(hass)
+    ids = [add(f"inv_voltage_phase_{p}_grid", dev_b) for p in "abc"]
+    add("inv_ovp_l1_voltage", dev_b)
+    add("inv_uvp_voltage", dev_b)
+    assert discover_phase_voltages(hass, soc) == {
+        "phase_1": ids[0],
+        "phase_2": ids[1],
+        "phase_3": ids[2],
+    }
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary == {
+        "scope": "config_entry",
+        "candidates": {"1": 1, "2": 1, "3": 1},
+        "dropped": {"1": None, "2": None, "3": None},
+    }
+    assert "sensor." not in repr(summary)
+
+
+async def test_discovery_ignores_other_config_entries(hass) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+        summarize_phase_voltage_discovery,
+    )
+
+    soc, _a, dev_b, add = _registry_setup(hass, other_entry=True)
+    for p in "abc":
+        add(f"inv_voltage_phase_{p}_grid", dev_b)
+    assert discover_phase_voltages(hass, soc) == {}
+    assert summarize_phase_voltage_discovery(hass, soc) == {
+        "scope": "config_entry",
+        "candidates": {"1": 0, "2": 0, "3": 0},
+        "dropped": {"1": "none", "2": "none", "3": "none"},
+    }
+
+
+async def test_discovery_device_first_wins(hass) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+        summarize_phase_voltage_discovery,
+    )
+
+    soc, dev_a, dev_b, add = _registry_setup(hass)
+    own = [add(f"inv_voltage_phase_{p}", dev_a) for p in "abc"]
+    for p in "abc":
+        add(f"inv_voltage_phase_{p}_grid", dev_b)
+    assert list(discover_phase_voltages(hass, soc).values()) == own
+    assert summarize_phase_voltage_discovery(hass, soc)["scope"] == "device"
+
+
+async def test_discovery_summary_reports_ambiguous_and_protection_limit(hass) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+        summarize_phase_voltage_discovery,
+    )
+
+    soc, dev_a, dev_b, add = _registry_setup(hass)
+    add("inv_voltage_phase_a_one", dev_a)
+    add("inv_voltage_phase_a_two", dev_b)
+    add("inv_voltage_phase_b_grid", dev_b)
+    add("inv_ovp_l3", dev_b)
+    result = discover_phase_voltages(hass, soc)
+    assert set(result) == {"phase_2"}
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary["dropped"] == {"1": "ambiguous", "2": None, "3": "protection_limit"}
+    assert summary["candidates"] == {"1": 2, "2": 1, "3": 0}
+
+
+async def test_discovery_skips_disabled_entries(hass) -> None:
+    from homeassistant.helpers.entity_registry import RegistryEntryDisabler
+
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+        summarize_phase_voltage_discovery,
+    )
+
+    soc, _a, dev_b, add = _registry_setup(hass)
+    add("inv_voltage_phase_a_grid", dev_b)
+    add(
+        "inv_voltage_phase_a_spare",
+        dev_b,
+        disabled_by=RegistryEntryDisabler.USER,
+    )
+    assert "phase_1" in discover_phase_voltages(hass, soc)
+    assert summarize_phase_voltage_discovery(hass, soc)["candidates"]["1"] == 1
+
+
+def test_discovery_summary_without_anchor() -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        summarize_phase_voltage_discovery,
+    )
+
+    summary = summarize_phase_voltage_discovery(None, None)  # type: ignore[arg-type]
+    assert summary["scope"] == "none"
+    assert set(summary["dropped"].values()) == {"none"}
