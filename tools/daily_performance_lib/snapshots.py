@@ -119,6 +119,64 @@ def finance_rows(source: dict[str, Any], history: str | None) -> list[dict[str, 
     return sorted(rows, key=lambda r: str(r["date"]))
 
 
+REASON_TEXT = {
+    "no_battery_plan": "no battery plan is available yet, so no day can be sealed",
+    "intervals_missing": "some quarter-hour intervals of the day are missing",
+    "load_boundary_incomplete": "the load readings at the day boundary are incomplete",
+    "price_hole": "the day has a gap in its prices",
+    "production_incomplete": "the solar production data of the day is incomplete",
+    "grid_flows_incomplete": "the grid import or export data of the day is incomplete",
+}
+
+
+def finance_reasons(source: dict[str, Any]) -> dict[str, Any]:
+    """Unsealed-day reasons the integration publishes (empty if absent/malformed)."""
+    out: dict[str, Any] = {"by_reason": {}, "days": [], "blocked": None}
+    block = source.get("finance_days")
+    if not isinstance(block, dict):
+        return out
+    by = block.get("unsealed_by_reason")
+    if isinstance(by, dict):
+        out["by_reason"] = {
+            str(k): v
+            for k, v in by.items()
+            if isinstance(v, int | float) and not isinstance(v, bool)
+        }
+    days = block.get("unsealed_days")
+    if isinstance(days, list):
+        out["days"] = [
+            (str(d.get("day")), str(d.get("reason")))
+            for d in days
+            if isinstance(d, dict) and d.get("day") and d.get("reason")
+        ]
+    blocked = block.get("seal_pass_blocked_reason")
+    if isinstance(blocked, str) and blocked:
+        out["blocked"] = blocked
+    return out
+
+
+def _reason_text(code: str) -> str:
+    return REASON_TEXT.get(code, code)
+
+
+def reasons_block(reasons: dict[str, Any]) -> list[str]:
+    lines = ["Why no sealed days:"]
+    if reasons["blocked"]:
+        lines.append(
+            f"- The last seal pass was blocked: {_reason_text(reasons['blocked'])}."
+        )
+    for code, count in sorted(reasons["by_reason"].items()):
+        n = int(count)
+        lines.append(
+            f"- {n} day{'s' if n != 1 else ''} not sealed: {_reason_text(code)}."
+        )
+    for day, code in reasons["days"]:
+        lines.append(f"  - {day}: {_reason_text(code)}")
+    if len(lines) == 1:
+        lines.append("- The integration published no reason.")
+    return lines
+
+
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -154,6 +212,7 @@ def table(
     assume: dict[str, Any],
     flags: list[str],
     optimum_line: str,
+    reasons: dict[str, Any] | None = None,
 ) -> str:
     def cell(v: Any) -> str:
         n = _num(v)
@@ -179,6 +238,9 @@ def table(
             )
             + f" | {r.get('efficiency_source') or 'n/a'} |"
         )
+    reasons = {"blocked": None, "by_reason": {}, "days": [], **(reasons or {})}
+    if not rows or reasons["blocked"] or reasons["by_reason"] or reasons["days"]:
+        lines += ["", *reasons_block(reasons)]
     rt = assume.get("round_trip_percent")
     lines += [
         "",
