@@ -187,6 +187,7 @@ def chart_data(
     rows: list[dict[str, Any]],
     times: dict[str, Any],
     window_optimum: tuple[str, float] | None,
+    window_row: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Per-day series for a chart: actual, baseline, plain, planned, optimum, missed."""
     dates = [str(r["date"]) for r in rows]
@@ -203,6 +204,17 @@ def chart_data(
         "timezone": "Europe/Amsterdam",
         "dates": dates,
         "series": {name: series[name] for name in SERIES},
+        # Separate series for the 17:00-17:00 window; never mixed into "dates".
+        "window": None
+        if window_row is None
+        else {
+            "date": window_row["date"],
+            "source": window_row["source"],
+            "quarters": window_row.get("quarters"),
+            "actual": _num(window_row.get("actual_net_cost_eur")),
+            "baseline": _num(window_row.get("cost_without_battery_eur")),
+            "planned": _num(window_row.get("planned_net_cost_eur")),
+        },
     }
 
 
@@ -213,6 +225,7 @@ def table(
     flags: list[str],
     optimum_line: str,
     reasons: dict[str, Any] | None = None,
+    window_row: dict[str, Any] | None = None,
 ) -> str:
     def cell(v: Any) -> str:
         n = _num(v)
@@ -237,6 +250,21 @@ def table(
                 for k in ("actual", "baseline", "plain", "planned", "missed")
             )
             + f" | {r.get('efficiency_source') or 'n/a'} |"
+        )
+    if window_row is not None:
+        lines.append(
+            f"| window {window_row['date']} | "
+            + " | ".join(
+                cell(window_row.get(f))
+                for f in (
+                    "actual_net_cost_eur",
+                    "cost_without_battery_eur",
+                    None,
+                    "planned_net_cost_eur",
+                    None,
+                )
+            )
+            + f" | {window_row['source']} ({window_row.get('quarters')} quarters) |"
         )
     reasons = {"blocked": None, "by_reason": {}, "days": [], **(reasons or {})}
     if not rows or reasons["blocked"] or reasons["by_reason"] or reasons["days"]:
