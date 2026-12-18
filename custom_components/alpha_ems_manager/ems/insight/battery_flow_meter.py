@@ -15,11 +15,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
+from typing import NamedTuple
 
 from ...quarter import QuarterAccumulator, QuarterResult, sanitize_load_w
 
 #: How long closed quarters are kept in memory.
 RETENTION = timedelta(hours=48)
+#: Hours in one quarter: quarter kW is quarter kWh divided by this.
+_QUARTER_H = 0.25
+#: ``measured_source`` of a value taken from the meter's integrated quarter.
+SOURCE_INTEGRATED = "integrated"
+#: ``measured_source`` of a value taken from the battery energy counters.
+SOURCE_COUNTER = "counter"
+REASON_NO_METER = "no_meter"
+REASON_NO_SAMPLES = "no_samples"
+REASON_LOW_COVERAGE = "low_coverage"
 
 
 @dataclass(frozen=True)
@@ -75,3 +85,79 @@ def _merge(
         discharge_kwh=0.0 if discharge is None else max(0.0, discharge.energy_kwh),
         coverage=min(coverages) if coverages else 0.0,
     )
+
+
+class QuarterMeasurement(NamedTuple):
+    """Resolved battery values of one quarter; charge positive.
+
+    On a ``reason`` the power and energy fields are ``None``.
+    """
+
+    kw: float | None
+    kwh: float | None
+    source: str | None
+    reason: str | None
+    coverage: float | None
+    #: Mean absolute battery power: charge plus discharge over the quarter.
+    abs_kw: float | None = None
+    #: Why a configured counter delta was not used (``counter_reset`` or
+    #: ``counter_missing``); None when it was used or no counters are configured.
+    counter_reason: str | None = None
+
+
+def resolve_quarter_measurement(
+    meter_quarter: MeasuredQuarter | None,
+    min_coverage: float,
+    counter_delta: tuple[float, float] | str | None = None,
+) -> QuarterMeasurement:
+    """Turn the meter's closed quarter into the quarter's battery values.
+
+    ``kwh`` is charge minus discharge energy and ``kw`` is ``kwh / 0.25``. A
+    missing quarter gives reason ``no_samples``; a coverage below
+    ``min_coverage`` (a gap beyond ``MAX_SAMPLE_GAP_SECONDS`` lowers it) gives
+    ``low_coverage``. Never an instant sample, never a held value.
+
+    ``counter_delta`` is ``(charge_kwh, discharge_kwh)`` from the battery energy
+    counters, preferred when valid (source ``counter``). A reason string
+    (``counter_reset``, ``counter_missing``) falls back to the integrated value
+    and is kept in ``counter_reason``; ``None`` means no counters configured.
+    """
+    if isinstance(counter_delta, tuple):
+        charge, discharge = counter_delta
+        kwh = charge - discharge
+        coverage = None if meter_quarter is None else float(meter_quarter.coverage)
+        return QuarterMeasurement(
+            kwh / _QUARTER_H,
+            kwh,
+            SOURCE_COUNTER,
+            None,
+            coverage,
+            (charge + discharge) / _QUARTER_H,
+        )
+    fallback = counter_delta if isinstance(counter_delta, str) else None
+    return _integrated(meter_quarter, min_coverage)._replace(counter_reason=fallback)
+
+
+def _integrated(
+    meter_quarter: MeasuredQuarter | None, min_coverage: float
+) -> QuarterMeasurement:
+    if meter_quarter is None:
+        return QuarterMeasurement(None, None, None, REASON_NO_SAMPLES, None)
+    coverage = float(meter_quarter.coverage)
+    if coverage < min_coverage:
+        return QuarterMeasurement(None, None, None, REASON_LOW_COVERAGE, coverage)
+    kwh = meter_quarter.charge_kwh - meter_quarter.discharge_kwh
+    throughput = meter_quarter.charge_kwh + meter_quarter.discharge_kwh
+    return QuarterMeasurement(
+        kwh / _QUARTER_H,
+        kwh,
+        SOURCE_INTEGRATED,
+        None,
+        coverage,
+        throughput / _QUARTER_H,
+    )
+
+
+def no_meter_measurement() -> QuarterMeasurement:
+    """The values of a quarter for an installation without a flow meter."""
+    return QuarterMeasurement(None, None, None, REASON_NO_METER, None)

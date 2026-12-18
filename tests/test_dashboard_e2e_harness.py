@@ -931,6 +931,122 @@ def test_the_price_shape_puts_now_before_the_cheap_quarters(hour: int) -> None:
     assert min(ahead[:16]) < max(ahead[16:]) - 0.1  # a peak follows within the day
 
 
+@pytest.mark.parametrize(
+    ("minute", "second"), [(0, 0), (3, 59), (4, 0), (4, 1), (10, 30), (14, 59)]
+)
+def test_write_charge_start_is_the_first_boundary_after_the_lead(
+    minute: int, second: int
+) -> None:
+    from datetime import UTC, datetime
+
+    instant = datetime(2026, 12, 15, 1, minute, second, tzinfo=UTC)
+    start = seed.write_charge_start(instant)
+    assert start.minute % 15 == 0 and start.second == start.microsecond == 0
+    assert start - instant >= seed.WRITE_CHARGE_LEAD
+    assert start - instant < seed.WRITE_CHARGE_LEAD + timedelta(minutes=15)
+
+
+@pytest.mark.parametrize("hour", [0, 2, 6, 12, 19, 23])
+@pytest.mark.parametrize("minute", [0, 7, 13])
+def test_charge_ahead_puts_the_cheapest_quarters_in_a_future_window(
+    hour: int, minute: int
+) -> None:
+    """The write charge opens after now, whatever the second of the quarter.
+
+    A charge on the current quarter is admitted only within the product's
+    lookback of the window opening, so a mid-quarter takeover never wrote.
+    """
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.const import (
+        PLAN_ADMISSION_LOOKBACK_SECONDS,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.price_plausibility import (
+        price_plausibility,
+    )
+
+    instant = datetime(2026, 12, 15, hour, minute, 20, tzinfo=seed.MARKET_TZ)
+    document = seed.price_store_document("E1", instant, charge_ahead=True)
+    rows = sorted(
+        (datetime.fromisoformat(k), v)
+        for day in document["data"]["days"].values()
+        for k, v in day["prices"].items()
+    )
+    start = seed.write_charge_start(instant)
+    assert (start - instant).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS
+    current = [v for s, v in rows if s <= instant][-1:]
+    before = current + [v for s, v in rows if instant < s < start]
+    trough = [v for s, v in rows if s >= start][: seed.WRITE_TROUGH_QUARTERS]
+    later = [v for s, v in rows if s >= start][seed.WRITE_TROUGH_QUARTERS :]
+    assert trough == sorted(trough) and len(set(trough)) == len(trough)
+    assert max(trough) < min(before + later)
+    assert all(0.0 <= v <= 0.35 for _, v in rows)
+    assert max(later[:96]) > max(trough) + 0.1  # the peak still follows
+    end = rows[-1][0] + timedelta(minutes=15)
+    assert price_plausibility(rows, now=instant, horizon=end).ok
+
+
+def test_price_store_without_charge_ahead_keeps_the_plain_shape() -> None:
+    from datetime import datetime
+
+    instant = datetime(2026, 12, 15, 2, 7, tzinfo=seed.MARKET_TZ)
+    plain = seed.price_store_document("E1", instant)
+    assert plain == seed.price_store_document("E1", instant, charge_ahead=False)
+    assert plain != seed.price_store_document("E1", instant, charge_ahead=True)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "ahead"),
+    [("blocked", False), ("confirmed", False), (seed.WRITE_SCENARIO, True)],
+)
+def test_boot_seeds_the_charge_trough_only_for_the_write_scenario(
+    monkeypatch, tmp_path, scenario: str, ahead: bool
+) -> None:
+    captured = {}
+
+    class _Stop(Exception):
+        pass
+
+    def fake_seed(config_dir, port, chosen, **kwargs):
+        captured.update(kwargs, scenario=chosen)
+        raise _Stop
+
+    monkeypatch.setattr(boot, "ensure_venv", lambda *a: Path(sys.executable))
+    monkeypatch.setattr(boot, "free_port", lambda: 8123)
+    monkeypatch.setattr(boot.seed, "seed_config_dir", fake_seed)
+    args = boot.build_parser().parse_args(
+        ["--workdir", str(tmp_path), "--scenario", scenario]
+    )
+    with pytest.raises(_Stop):
+        boot.run(args)
+    assert captured == {"scenario": scenario, "charge_ahead": ahead}
+
+
+def test_seed_config_dir_writes_the_trough_only_when_asked(tmp_path) -> None:
+    def cheapest(config: Path) -> float:
+        name = next(
+            p for p in (config / ".storage").iterdir() if p.name.endswith("prices")
+        )
+        days = json.loads(name.read_text())["data"]["days"].values()
+        return min(v for day in days for v in day["prices"].values())
+
+    seed.seed_config_dir(tmp_path / "plain", 8123, seed.WRITE_SCENARIO)
+    seed.seed_config_dir(
+        tmp_path / "ahead", 8123, seed.WRITE_SCENARIO, charge_ahead=True
+    )
+    assert cheapest(tmp_path / "ahead") == seed.WRITE_TROUGH_EUR_KWH
+    assert cheapest(tmp_path / "plain") > seed.WRITE_TROUGH_EUR_KWH
+
+
+def test_write_drive_timeout_covers_the_latest_charge_window() -> None:
+    latest = seed.WRITE_CHARGE_LEAD + timedelta(minutes=15)
+    # The window opens at most ``latest`` after the seed; the drive then still needs
+    # the refresh that admits it and the tick that arms the dispatch.
+    margin = 2 * drive.NUDGE_INTERVAL_S
+    assert latest.total_seconds() + margin <= drive.WRITE_DRIVE_TIMEOUT_S
+    assert drive.DRIVE_TIMEOUT_S < drive.WRITE_DRIVE_TIMEOUT_S
+
+
 def test_helper_surface_covers_every_required_entity() -> None:
     from custom_components.alpha_ems_manager import alphaess_device as dev
     from scripts.dashboard_e2e import helper_surface

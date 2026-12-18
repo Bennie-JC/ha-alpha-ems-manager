@@ -10,6 +10,12 @@ from custom_components.alpha_ems_manager.const import MIN_QUARTER_COVERAGE
 from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
     RETENTION,
     BatteryFlowMeter,
+    MeasuredQuarter,
+    no_meter_measurement,
+    resolve_quarter_measurement,
+)
+from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+    PlanExecutionTrace,
 )
 
 Q0 = datetime(2026, 8, 19, 10, 0, tzinfo=UTC)
@@ -95,3 +101,65 @@ def test_closed_quarters_older_than_48h_are_pruned() -> None:
     meter.add_sample(later, 1000.0)
     assert meter.closed_quarter(Q0) is None
     assert meter.closed_quarter(Q1) is None or later - Q1 <= RETENTION
+
+
+# --- quarter measurement resolution (#2855) ---
+
+
+def test_resolve_quarter_measurement_integrates_charge_minus_discharge() -> None:
+    m = resolve_quarter_measurement(MeasuredQuarter(0.5, 1.5, 0.95), 0.8)
+    assert m.kwh == pytest.approx(-1.0)
+    assert m.kw == pytest.approx(-4.0)
+    assert m.abs_kw == pytest.approx(8.0)
+    assert (m.source, m.reason, m.coverage) == ("integrated", None, 0.95)
+
+
+def test_resolve_quarter_measurement_reasons() -> None:
+    missing = resolve_quarter_measurement(None, 0.8)
+    assert (missing.kw, missing.kwh, missing.reason) == (None, None, "no_samples")
+    low = resolve_quarter_measurement(MeasuredQuarter(1.0, 0.0, 0.79), 0.8)
+    assert (low.kw, low.kwh, low.reason, low.coverage) == (
+        None,
+        None,
+        "low_coverage",
+        0.79,
+    )
+    none = no_meter_measurement()
+    assert (none.kw, none.kwh, none.reason) == (None, None, "no_meter")
+
+
+def test_step_from_4_to_10_kw_gives_the_integral_not_the_instant_mean() -> None:
+    """AC-2: 60 s meter samples; the refresh only sees three instants."""
+    meter = BatteryFlowMeter(UTC)
+    trace = PlanExecutionTrace()
+    trace.plan(Q0, -2.0)
+    for minute in range(16):
+        power = -4000.0 if minute < 5 else -10000.0
+        meter.add_sample(at(minute), power)
+    # the refresh samples at 0, 5 and 10 min (instants -4, -4, -10 kW)
+    for minute, power in ((0, -4000.0), (4, -4000.0), (10, -10000.0)):
+        trace.sample(at(minute), 0.0, -power)
+    closed = trace.sample(at(15), 0.0, 10000.0)
+    m = resolve_quarter_measurement(
+        meter.closed_quarter(closed.slot_start), MIN_QUARTER_COVERAGE
+    )
+    q = trace.resolve(Q0, m.kw, m.kwh, m.source, m.reason, m.coverage, m.abs_kw)
+    integral_kwh = -(4.0 * 5 + 10.0 * 10) / 60
+    assert q.measured_battery_kwh == pytest.approx(integral_kwh)
+    assert q.measured_battery_kw == pytest.approx(integral_kwh / 0.25)
+    instant_mean_kw = (-4.0 - 4.0 - 10.0) / 3
+    assert q.measured_battery_kw != pytest.approx(instant_mean_kw, abs=0.5)
+
+
+def test_one_held_sample_and_a_long_gap_are_not_measured() -> None:
+    """AC-5: a constant held sample never fills two quarters."""
+    meter = BatteryFlowMeter(UTC)
+    meter.add_sample(at(0), -831.0)
+    meter.add_sample(at(40), -831.0)  # next sample 40 min later
+    for start in (Q0, Q1):
+        m = resolve_quarter_measurement(
+            meter.closed_quarter(start), MIN_QUARTER_COVERAGE
+        )
+        assert m.kw is None
+        assert m.kwh is None
+        assert m.reason in {"low_coverage", "no_samples"}

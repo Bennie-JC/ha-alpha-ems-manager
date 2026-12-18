@@ -28,8 +28,8 @@ from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
 )
 from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     WEAR_SOURCE_DERIVED,
+    calendar_marginal_factor,
     derive_wear_eur_per_dc_kwh,
-    marginal_wear_factor,
     resolve_wear_dc,
 )
 from custom_components.alpha_ems_manager.ems_bridge import usage_ratio_for
@@ -90,23 +90,28 @@ def _state(days) -> WearExposureState:
     return state
 
 
-def _assert_plain_average(ratio, resolution) -> None:
-    assert ratio is None
+def _factor(cpy) -> float:
+    return calendar_marginal_factor(cpy, WARRANTY_CYCLES, 15, 0.25)
+
+
+def _assert_prior(ratio, resolution) -> None:
+    """No counted day: the 365 cycles per year prior, not an error."""
+    assert ratio == pytest.approx(365.0)
     assert resolution.source == WEAR_SOURCE_DERIVED
-    assert resolution.inputs["usage_ratio"] is None
-    assert resolution.inputs["marginal_factor"] == 1.0
-    assert resolution.eur_per_dc_kwh == pytest.approx(_plain_average())
+    assert resolution.inputs["cpy_est"] == pytest.approx(365.0)
+    assert resolution.inputs["marginal_factor"] == pytest.approx(_factor(365.0))
+    assert resolution.eur_per_dc_kwh == pytest.approx(_plain_average() * _factor(365.0))
     assert resolution.inputs["average_eur_per_dc_kwh"] == pytest.approx(
         _plain_average()
     )
 
 
 @pytest.mark.parametrize("raw", [None, {}, {"days": {}}, "garbage", {"days": 5}])
-def test_empty_or_just_restored_window_gives_the_plain_average(raw) -> None:
-    """AC-4: nothing measured yet gives the plain average, source derived."""
+def test_empty_or_just_restored_window_gives_the_prior(raw) -> None:
+    """Nothing measured yet gives the prior estimate, source derived."""
     state = WearExposureState.from_dict(raw)
     assert state.days == {}
-    _assert_plain_average(*_resolve(state))
+    _assert_prior(*_resolve(state))
 
 
 @pytest.mark.parametrize(
@@ -118,37 +123,35 @@ def test_empty_or_just_restored_window_gives_the_plain_average(raw) -> None:
     ],
     ids=lambda v: v if isinstance(v, str) else "",
 )
-def test_days_below_the_72_quarter_filter_give_no_ratio_and_the_plain_average(
-    days, label
-) -> None:
-    """AC-5: uncounted days leave the ratio None, no error."""
+def test_days_below_the_72_quarter_filter_give_the_prior(days, label) -> None:
+    """Uncounted days leave the estimate at the prior, no error."""
     state = _state(days)
     assert len(state.days) >= TIME_BOUND_MIN_DAYS  # enough days, none counted
-    _assert_plain_average(*_resolve(state))
+    _assert_prior(*_resolve(state))
 
 
 def test_the_72_quarter_filter_boundary_is_inclusive() -> None:
-    """AC-5: 72 quarters count, 71 do not (30 days is the minimum)."""
-    at = _days(TIME_BOUND_MIN_DAYS, step_quarters=TIME_BOUND_MIN_STEP_QUARTERS)
-    below = _days(TIME_BOUND_MIN_DAYS, step_quarters=TIME_BOUND_MIN_STEP_QUARTERS - 1)
-    assert _resolve(_state(at))[0] is not None
-    assert _resolve(_state(below))[0] is None
-    # One uncounted day among 29 counted ones leaves the count below the minimum.
-    short = {**_days(TIME_BOUND_MIN_DAYS - 1), **_days(1, step_quarters=0, start=50)}
-    assert _resolve(_state(short))[0] is None
-
-
-def test_idle_days_above_the_filter_keep_the_ratio_defined() -> None:
-    """AC-5: a measured idle day (no throughput) counts and gives ratio 0.0."""
-    state = _state(_days(TIME_BOUND_MIN_DAYS + 10, kwh=0.0))
-    ratio, resolution = _resolve(state)
-    assert ratio == 0.0  # defined, not None
-    assert resolution.source == WEAR_SOURCE_DERIVED
-    assert resolution.inputs["usage_ratio"] == 0.0
-    assert resolution.inputs["marginal_factor"] == marginal_wear_factor(0.0)
-    assert resolution.eur_per_dc_kwh == pytest.approx(
-        _plain_average() * marginal_wear_factor(0.0)
+    """72 quarters count (idle: 0 cycles per year), 71 do not (the prior)."""
+    at = _days(TIME_BOUND_MIN_DAYS, step_quarters=TIME_BOUND_MIN_STEP_QUARTERS, kwh=0.0)
+    below = _days(
+        TIME_BOUND_MIN_DAYS, step_quarters=TIME_BOUND_MIN_STEP_QUARTERS - 1, kwh=0.0
     )
+    assert _resolve(_state(at))[0] == 0.0
+    assert _resolve(_state(below))[0] == pytest.approx(365.0)
+    # Uncounted days among 20 counted idle days do not enter the average.
+    mixed = {**_days(20, kwh=0.0), **_days(5, step_quarters=0, start=50)}
+    assert _resolve(_state(mixed))[0] == 0.0
+
+
+def test_idle_days_above_the_filter_keep_the_estimate_defined() -> None:
+    """A measured idle day (no throughput) counts and gives 0.0 cycles per year."""
+    state = _state(_days(TIME_BOUND_MIN_DAYS + 10, kwh=0.0))
+    cpy, resolution = _resolve(state)
+    assert cpy == 0.0  # defined, not None
+    assert resolution.source == WEAR_SOURCE_DERIVED
+    assert resolution.inputs["cpy_est"] == 0.0
+    assert resolution.inputs["marginal_factor"] == 0.25
+    assert resolution.eur_per_dc_kwh == pytest.approx(_plain_average() * 0.25)
 
 
 def test_idle_days_mixed_with_uncounted_days_follow_the_counting_rule() -> None:
@@ -204,7 +207,7 @@ async def test_the_coordinator_load_path_restores_the_runtime_store_window(
     assert after[1].source == before[1].source
 
 
-async def test_the_coordinator_load_path_without_a_section_gives_the_plain_average(
+async def test_the_coordinator_load_path_without_a_section_gives_the_prior(
     hass, hass_storage, setup_integration
 ) -> None:
     """AC-4 through the coordinator: no stored section, no error."""
@@ -213,7 +216,7 @@ async def test_the_coordinator_load_path_without_a_section_gives_the_plain_avera
     coord.wear_exposure = _state(_days(3))
     await coord.async_prepare()
     assert coord.wear_exposure.days == {}
-    _assert_plain_average(*_resolve(coord.wear_exposure))
+    _assert_prior(*_resolve(coord.wear_exposure))
 
 
 async def test_wear_exposure_and_capacity_trend_survive_upgrade_with_old_option_keys(
@@ -270,3 +273,24 @@ def test_lifetime_counter_survives_upgrade_from_section_without_counter() -> Non
     assert after["lifetime_throughput_kwh"] == pytest.approx(
         before["lifetime_throughput_kwh"] * 100 / 80
     )
+
+
+def test_cycles_per_year_estimate_blends_the_prior_until_fourteen_days() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        cycles_per_year_estimate,
+    )
+
+    assert cycles_per_year_estimate({}, CAPACITY_KWH) == (365.0, 0)
+    # 7 days of one full cycle each (2 x capacity throughput) plus 7 prior days.
+    week = _days(7, kwh=2 * CAPACITY_KWH)
+    cpy, n = cycles_per_year_estimate(week, CAPACITY_KWH)
+    assert n == 7
+    assert cpy == pytest.approx(365.0)
+    idle = _days(7, kwh=0.0)
+    assert cycles_per_year_estimate(idle, CAPACITY_KWH)[0] == pytest.approx(
+        365 * 7 / 14
+    )
+    # From 14 days on only the observed cycles count.
+    assert cycles_per_year_estimate(_days(14, kwh=0.0), CAPACITY_KWH)[0] == 0.0
+    # Days without a usable capacity give no estimate, not a made-up one.
+    assert cycles_per_year_estimate(week, None) == (None, 7)

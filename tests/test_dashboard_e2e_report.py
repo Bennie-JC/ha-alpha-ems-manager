@@ -53,7 +53,9 @@ def _patch_pipeline(monkeypatch, tmp_path, results, calls):
     monkeypatch.setattr(
         run.drive,
         "drive",
-        lambda b, a, s: calls.append(("drive", s)) or {"reached": True},
+        lambda b, a, s, **k: (
+            calls.extend([("drive", s), ("drive_kwargs", s, k)]) or {"reached": True}
+        ),
     )
     monkeypatch.setattr(run.drive, "states", lambda *a: list(WRITE_STATES))
 
@@ -199,6 +201,20 @@ def test_every_scenario_is_booted_and_checked(monkeypatch, tmp_path, capsys) -> 
         ("boot", "charge_write"),
     ]
     assert json.loads(capsys.readouterr().out)["pages_checked"] == 4
+
+
+def test_only_the_write_scenario_waits_for_its_charge_window(
+    monkeypatch, tmp_path
+) -> None:
+    calls: list = []
+    _patch_pipeline(monkeypatch, tmp_path, [browser.PageResult("0", "nl")], calls)
+    run.main(_args(tmp_path))
+    timeouts = {c[1]: c[2].get("timeout_s") for c in calls if c[0] == "drive_kwargs"}
+    assert timeouts == {
+        "blocked": None,
+        "confirmed": None,
+        "charge_write": run.drive.WRITE_DRIVE_TIMEOUT_S,
+    }
 
 
 def test_scenario_check_text_is_wired_to_expectations(monkeypatch, tmp_path) -> None:

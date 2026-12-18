@@ -40,6 +40,7 @@ from dataclasses import dataclass, replace
 
 from .alphaess_device import (
     DISPATCH_DEADMAN_MINUTES,
+    DISPATCH_MODE_PV_ONLY_CHARGE,
     DISPATCH_MODE_SOC_CONTROL,
 )
 from .const import (
@@ -405,6 +406,9 @@ SITUATION_HOLD = "hold"
 SITUATION_GRID_CHARGE = "grid_charge"
 SITUATION_DISCHARGE_TO_FLOOR = "discharge_to_floor"
 SITUATION_SELF_CONSUME = "self_consume_above_floor"
+#: No discharge, but store PV surplus (mode 1, PV-only charge). Unconfirmed on the
+#: device, so it is only executable while mode 1 is in the open gate set.
+SITUATION_HOLD_STORE_PV = "hold_store_pv"
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,10 +450,24 @@ def mode_for_situation(
         return SituationMode(
             DISPATCH_MODE_SOC_CONTROL, None, None, "grid_charge_mode_2", executable
         )
-    if situation not in (SITUATION_HOLD, SITUATION_DISCHARGE_TO_FLOOR):
+    if situation not in (
+        SITUATION_HOLD,
+        SITUATION_DISCHARGE_TO_FLOOR,
+        SITUATION_HOLD_STORE_PV,
+    ):
         return SituationMode(None, None, None, "no_situation", False)
     if floor_percent is None:
         return SituationMode(None, None, None, "floor_unknown", False)
+    if situation == SITUATION_HOLD_STORE_PV:
+        # Mode 1 is gated (CONTROL_GATED_DISPATCH_MODES), never in
+        # CONTROL_EXECUTABLE_DISPATCH_MODES, so this is not executable.
+        return SituationMode(
+            DISPATCH_MODE_PV_ONLY_CHARGE,
+            0.0,
+            floor_percent,
+            "hold_store_pv_mode_1_cutoff_floor",
+            DISPATCH_MODE_PV_ONLY_CHARGE in CONTROL_EXECUTABLE_DISPATCH_MODES,
+        )
     return SituationMode(
         DISPATCH_MODE_SOC_CONTROL,
         0.0 if situation == SITUATION_HOLD else None,
@@ -457,6 +475,41 @@ def mode_for_situation(
         f"{situation}_mode_2_cutoff_floor",
         executable,
     )
+
+
+def pv_surplus_stored_kw(
+    mode: int | None,
+    setpoint_kw: float,
+    pv_surplus_kw: float,
+    battery_headroom_kw: float,
+) -> float:
+    """Return the PV surplus kW the battery stores under a mode. Pure model.
+
+    ASSUMPTION, unconfirmed on the device: the community dispatch page
+    cited in docs/ems-ng/ALPHAESS_DISPATCH.md (NOT official AlphaESS
+    documentation) describes mode 2 at power 0 as pinning battery power at 0, so
+    PV surplus is exported, and mode 1 as charge-from-PV-only with discharge
+    blocked. The result is never negative: neither mode discharges.
+    """
+    surplus = max(pv_surplus_kw, 0.0)
+    headroom = max(battery_headroom_kw, 0.0)
+    if mode == DISPATCH_MODE_PV_ONLY_CHARGE:
+        return min(surplus, headroom)
+    if mode == DISPATCH_MODE_SOC_CONTROL:
+        # Power 0 pins the battery; a negative setpoint charges (grid or PV).
+        return min(surplus, headroom, max(-setpoint_kw, 0.0))
+    return 0.0
+
+
+def pv_store_value_eur(
+    stored_kwh: float, export_price: float, import_price: float
+) -> float:
+    """Return the value of PV stored instead of exported (test-only support).
+
+    Stored energy later displaces an import, so it is worth the import price,
+    while the exported alternative earns the export price.
+    """
+    return stored_kwh * (import_price - export_price)
 
 
 def deadman_minutes(previous: float | None) -> int:

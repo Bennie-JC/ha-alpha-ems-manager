@@ -37,6 +37,9 @@ class LoadScoreDay:
     actual: list[float] = field(default_factory=list)
     champion: list[float] = field(default_factory=list)
     challenger: list[float] = field(default_factory=list)
+    # Trend-only day under flexible loads: the challenger column holds NaN for
+    # quarters without a challenger. Unmarked days never yield challenger samples.
+    split: bool = False
 
     def add(
         self, actual_kwh: float, champion_kwh: float, challenger_kwh: float
@@ -47,20 +50,37 @@ class LoadScoreDay:
         self.challenger.append(float(challenger_kwh))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "day": self.day.isoformat(),
             "actual": list(self.actual),
             "champion": list(self.champion),
             "challenger": list(self.challenger),
         }
+        if self.split:
+            out["split"] = True
+        return out
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> LoadScoreDay:
         return cls(
             day=date.fromisoformat(raw["day"]),
-            actual=[float(v) for v in raw["actual"]],
-            champion=[float(v) for v in raw["champion"]],
-            challenger=[float(v) for v in raw["challenger"]],
+            actual=[_num(v) for v in raw["actual"]],
+            champion=[_num(v) for v in raw["champion"]],
+            challenger=[_num(v) for v in raw["challenger"]],
+            split=raw.get("split") is True,
+        )
+
+    def scores_split(self) -> tuple[ForecastScore | None, ForecastScore | None]:
+        """Champion and challenger score, each on its own finite quarters.
+
+        The challenger side is None for a day without the ``split`` marker
+        (its challenger column is a copy of the champion) and for ragged series.
+        """
+        if not len(self.actual) == len(self.champion) == len(self.challenger):
+            return None, None
+        return (
+            _side_score(self.actual, self.champion),
+            _side_score(self.actual, self.challenger) if self.split else None,
         )
 
     def scores(self) -> tuple[ForecastScore, ForecastScore] | None:
@@ -97,6 +117,22 @@ class LoadScoreDay:
             champion_n=s_champ.n,
             challenger_n=s_chall.n,
         )
+
+
+def _num(value: Any) -> float:
+    """Stored number to float; a JSON null (a serialised NaN) is NaN."""
+    return math.nan if value is None else float(value)
+
+
+def _side_score(actual: list[float], forecast: list[float]) -> ForecastScore | None:
+    rows = [
+        (a, f)
+        for a, f in zip(actual, forecast, strict=True)
+        if not (math.isnan(a) or math.isnan(f))
+    ]
+    if not rows:
+        return None
+    return score(_series([f for _, f in rows]), [a for a, _ in rows])
 
 
 def _series(values: list[float]) -> ForecastSeries:
@@ -147,3 +183,21 @@ def record_champion_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
         return False
     trend.record("load", LOAD_CHAMPION_ID, accumulator.day, scored[0])
     return True
+
+
+def record_trend_split(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
+    """Record each side of a trend-only day that has enough own quarters.
+
+    The champion counts every quarter it was scored on, the challenger only
+    its own; a side below ``MIN_SCORED_STEPS`` is not recorded. Returns whether
+    anything was recorded.
+    """
+    s_champ, s_chall = accumulator.scores_split()
+    recorded = False
+    if s_champ is not None and s_champ.n >= challenger.MIN_SCORED_STEPS:
+        trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ)
+        recorded = True
+    if s_chall is not None and s_chall.n >= challenger.MIN_SCORED_STEPS:
+        trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall)
+        recorded = True
+    return recorded

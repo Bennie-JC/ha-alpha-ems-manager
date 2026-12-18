@@ -8,6 +8,15 @@ from datetime import timedelta
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+)
+from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+    UnplannedQuarter,
+)
+from custom_components.alpha_ems_manager.ems.insight.reconcile_campaign import (
+    trace_samples,
+)
 from custom_components.alpha_ems_manager.normalization import PowerFlows
 
 from ..test_ems_runner_committed import _real_step_solver as _step_solver
@@ -123,3 +132,151 @@ def test_non_finite_soc_is_dropped(bad) -> None:
     trace = _feed_quarter(coord, runner, bad)
     assert trace.soc_start_pct is None
     assert trace.soc_end_pct is None
+
+
+CONSUMERS = (
+    "_record_closed_quarter",
+    "_learn_achievable_power",
+    "_record_wear_exposure",
+    "_update_advice",
+    "_update_reserve_raise",
+)
+
+
+def _spy_consumers(runner) -> dict[str, list]:
+    """Record the quarter each consumer receives (instead of running it)."""
+    seen: dict[str, list] = {name: [] for name in CONSUMERS}
+    for name in CONSUMERS:
+
+        def spy(coordinator, trace, *rest, _name=name):
+            seen[_name].append(trace)
+
+        setattr(runner, name, spy)
+    return seen
+
+
+def _metered_quarter(meter_first: bool):
+    """Feed one planned quarter; the meter sees an 8 kW discharge.
+
+    The instant flows the runner samples say 0 W battery. At the first sample
+    of the next quarter the meter is fed before (``meter_first``) or after
+    ``feed_net_return``; one more refresh follows a minute later.
+    """
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.battery_flow_meter = meter
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    seen = _spy_consumers(runner)
+    for minute in range(15):
+        moment = SLOT + timedelta(minutes=minute)
+        meter.add_sample(moment, -8000.0)
+        runner.feed_net_return(coord, moment, _view())
+    boundary = SLOT + timedelta(minutes=15)
+    if meter_first:
+        meter.add_sample(boundary, -8000.0)
+        runner.feed_net_return(coord, boundary, _view())
+    else:
+        runner.feed_net_return(coord, boundary, _view())
+        # the meter has not closed the quarter yet: nothing reached a consumer
+        assert runner.plan_execution.traces[-1].measured_reason == "pending"
+        assert all(not quarters for quarters in seen.values())
+        meter.add_sample(boundary, -8000.0)
+    later = boundary + timedelta(minutes=1)
+    meter.add_sample(later, -8000.0)
+    runner.feed_net_return(coord, later, _view())
+    return runner, seen
+
+
+@pytest.mark.parametrize("meter_first", [True, False])
+def test_both_orders_resolve_the_same_value_from_the_meter(meter_first) -> None:
+    """AC-9: meter sample before or after feed_net_return at the boundary."""
+    runner, _ = _metered_quarter(meter_first)
+    trace = runner.plan_execution.traces[-1]
+    assert trace.slot_start == SLOT
+    assert trace.measured_reason is None
+    assert trace.measured_source == "integrated"
+    assert trace.measured_coverage == pytest.approx(1.0)
+    assert trace.measured_battery_kwh == pytest.approx(-2.0)
+    assert trace.measured_battery_kw == pytest.approx(-8.0)
+    assert not runner.pending_quarters
+
+
+def test_both_orders_give_identical_traces() -> None:
+    first, _ = _metered_quarter(True)
+    after, _ = _metered_quarter(False)
+    assert first.plan_execution.traces[-1] == after.plan_execution.traces[-1]
+
+
+@pytest.mark.parametrize("meter_first", [True, False])
+def test_every_consumer_reads_the_resolved_quarter_once(meter_first) -> None:
+    """AC-6: evidence, learners, advice, reserve and wear read the meter value."""
+    runner, seen = _metered_quarter(meter_first)
+    for name in CONSUMERS:
+        (trace,) = seen[name]
+        assert trace.measured_battery_kw == pytest.approx(-8.0), name
+        assert trace.measured_reason is None, name
+    # the reconcile ledger and the deviation summary read the resolved ring
+    (sample,) = trace_samples([runner.plan_execution.traces[-1]])
+    assert sample.measured_charge_kwh == 0.0
+    assert runner.plan_execution.summary()["unmeasured_quarters"] == 0
+
+
+def test_closed_trace_without_a_flow_meter_has_no_value_and_a_reason() -> None:
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    trace = _feed_quarter(coord, runner, 40.0)
+    assert trace.measured_battery_kwh is None
+    assert trace.measured_battery_kw is None
+    assert trace.measured_reason == "no_meter"
+    assert not runner.pending_quarters
+
+
+def test_meter_that_never_holds_the_quarter_resolves_as_no_samples() -> None:
+    """A pending quarter resolves after MAX_SAMPLE_GAP_SECONDS; None is unmeasured."""
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    coord.battery_flow_meter = BatteryFlowMeter(SLOT.tzinfo)  # never fed
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    seen = _spy_consumers(runner)
+    for minute in (8, 14, 16, 19):
+        runner.feed_net_return(coord, SLOT + timedelta(minutes=minute), _view())
+    assert runner.plan_execution.traces[-1].measured_reason == "pending"
+    assert not seen["_record_closed_quarter"]
+    runner.feed_net_return(coord, SLOT + timedelta(minutes=20), _view())
+    trace = runner.plan_execution.traces[-1]
+    assert trace.measured_reason == "no_samples"
+    assert trace.measured_battery_kwh is None
+    (recorded,) = seen["_record_closed_quarter"]
+    assert recorded.measured_reason == "no_samples"
+    (sample,) = trace_samples([trace])
+    assert sample.measured_charge_kwh is None
+    assert runner.plan_execution.summary()["unmeasured_quarters"] == 1
+
+
+def test_unplanned_quarter_reaches_wear_exposure_only_once_resolved() -> None:
+    """AC-10: the unplanned quarter carries the meter's power, never an instant."""
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.battery_flow_meter = meter
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    seen = _spy_consumers(runner)
+    nxt = SLOT + timedelta(minutes=15)  # no plan was recorded for this quarter
+    runner.plan_execution._planned.pop(nxt, None)
+    for minute in range(15):
+        moment = nxt + timedelta(minutes=minute)
+        meter.add_sample(moment, 4000.0)
+        runner.feed_net_return(coord, moment, _view())
+    boundary = nxt + timedelta(minutes=15)
+    runner.feed_net_return(coord, boundary, _view())
+    assert not [q for q in seen["_record_wear_exposure"] if q.slot_start == nxt]
+    meter.add_sample(boundary, 4000.0)
+    runner.feed_net_return(coord, boundary + timedelta(minutes=1), _view())
+    (unplanned,) = [q for q in seen["_record_wear_exposure"] if q.slot_start == nxt]
+    assert isinstance(unplanned, UnplannedQuarter)
+    assert unplanned.measured_battery_kw == pytest.approx(4.0)
+    assert unplanned.measured_reason is None

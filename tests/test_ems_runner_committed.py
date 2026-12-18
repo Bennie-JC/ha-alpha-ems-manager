@@ -11,6 +11,10 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+    resolve_quarter_measurement,
+)
 from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
 from custom_components.alpha_ems_manager.ems.planner import committed as committed_mod
 from custom_components.alpha_ems_manager.ems.planner.timing import STATUS_OK
@@ -261,12 +265,54 @@ def test_runner_records_the_no_command_flag_and_counts_it_in_diagnostics(
     assert record.battery_kwh == -discharge_kwh
     assert record.day == slot.astimezone(_view().tz).date()
     # a battery discharge of 4 kW against the plan, then the quarter closes
+    # the energy comes from the flow meter, never from the instant samples
+    meter = BatteryFlowMeter(slot.tzinfo)
     for m in range(16):
-        runner.plan_execution.sample(slot + timedelta(minutes=m), 0.0, 4000.0)
+        moment = slot + timedelta(minutes=m)
+        meter.add_sample(moment, -4000.0)
+        runner.plan_execution.sample(moment, 0.0, 4000.0)
     runner.plan_execution.close(slot + timedelta(minutes=15))
+    measured = resolve_quarter_measurement(meter.closed_quarter(slot), 0.8)
+    runner.plan_execution.resolve(slot, *measured)
     days = runner.diagnostics()["plan_execution"]["hold_divergence"]["days"]
     if expected:
         assert days[record.day.isoformat()]["quarters"] == 1
         assert days[record.day.isoformat()]["battery_divergent_quarters"] == 1
     else:
         assert days == {}
+
+
+@pytest.mark.parametrize(
+    ("discharge_w", "divergent"), [(400.0, 0), (4000.0, 1)], ids=["matching", "4kw"]
+)
+def test_runner_self_consume_row_ignores_sustained_power_but_not_energy_gap(
+    discharge_w, divergent
+):
+    """#2863: real plan row, self-consume discharge of 0.1 kWh planned."""
+    base = _real_step_solver(0.0, 0.0, 0.1)
+
+    def solver(problem, limit):
+        plan = base(problem, limit)
+        plan.simultaneous_steps = ()  # the real LP plan carries it
+        return plan
+
+    coord = _coordinator(solver)
+    _run(coord, _view())
+    runner = coord.ems_shadow
+    slot = ems_runner._quarter_floor(NOW)
+    record = runner.plan_execution._planned[slot]
+    assert record.action == "self_consume"
+    assert record.no_command is True
+    meter = BatteryFlowMeter(slot.tzinfo)
+    for m in range(16):
+        moment = slot + timedelta(minutes=m)
+        meter.add_sample(moment, -discharge_w)
+        runner.plan_execution.sample(moment, 0.0, discharge_w)
+    runner.plan_execution.close(slot + timedelta(minutes=15))
+    runner.plan_execution.resolve(
+        slot, *resolve_quarter_measurement(meter.closed_quarter(slot), 0.8)
+    )
+    days = runner.diagnostics()["plan_execution"]["hold_divergence"]["days"]
+    day = days[record.day.isoformat()]
+    assert day["quarters"] == 1
+    assert day["battery_divergent_quarters"] == divergent

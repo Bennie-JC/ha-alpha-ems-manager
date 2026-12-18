@@ -37,6 +37,10 @@ SOC_VALUES = ("30", "40")
 #: The planner debounces non-quarter triggers to one per 60 s.
 NUDGE_INTERVAL_S = 65.0
 DRIVE_TIMEOUT_S = 600.0
+#: The write scenario waits for its charge window, which opens at the first
+#: quarter boundary at least ``seed.WRITE_CHARGE_LEAD`` after the seed: up to
+#: 19 minutes after it, plus the refresh and tick that arm the dispatch.
+WRITE_DRIVE_TIMEOUT_S = 1500.0
 
 
 def _post(base_url: str, access: str, path: str, body: dict) -> Any:

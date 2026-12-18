@@ -86,6 +86,7 @@ from .const import (
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
+    CONF_CALENDAR_LIFE_YEARS,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -144,6 +145,7 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
@@ -267,6 +269,7 @@ from .const import (
     MAX_BOILER_POWER_MAX_KW,
     MAX_BOILER_TEMP_C,
     MAX_BOILER_VOLUME_L,
+    MAX_CALENDAR_LIFE_YEARS,
     MAX_CONTROL_EXPORT_MARGIN_PERCENT,
     MAX_DEVICE_DEMAND_KWH_DAY,
     MAX_EV_CURRENT_A,
@@ -275,6 +278,7 @@ from .const import (
     MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    MAX_MARGINAL_WEAR_FLOOR,
     MAX_MINIMUM_TRADE_GAIN_EUR,
     MAX_PRICE_RETENTION_DAYS,
     MIN_AIRCO_POWER_MAX_KW,
@@ -289,10 +293,12 @@ from .const import (
     MIN_BOILER_POWER_MAX_KW,
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
+    MIN_CALENDAR_LIFE_YEARS,
     MIN_CONTROL_EXPORT_MARGIN_PERCENT,
     MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    MIN_MARGINAL_WEAR_FLOOR,
     MIN_MINIMUM_TRADE_GAIN_EUR,
     PRICE_SOURCES,
     SOURCE_OVERRIDE_AUTO,
@@ -904,6 +910,18 @@ _EXPECTED_LIFE_CYCLES_SELECTOR = _number_selector(
     step=1,
     unit="cycles",
 )
+_CALENDAR_LIFE_SELECTOR = _number_selector(
+    minimum=MIN_CALENDAR_LIFE_YEARS,
+    maximum=MAX_CALENDAR_LIFE_YEARS,
+    step=1,
+    unit="years",
+)
+_MARGINAL_WEAR_FLOOR_SELECTOR = _number_selector(
+    minimum=MIN_MARGINAL_WEAR_FLOOR,
+    maximum=MAX_MARGINAL_WEAR_FLOOR,
+    step=0.05,
+    unit="",
+)
 _RESIDUAL_VALUE_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
     maximum=MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -1290,6 +1308,18 @@ def _economics_schema(
                     )
                 },
             ): _RESIDUAL_VALUE_SELECTOR,
+            vol.Optional(
+                CONF_CALENDAR_LIFE_YEARS,
+                description={
+                    "suggested_value": current(CONF_CALENDAR_LIFE_YEARS, None)
+                },
+            ): _CALENDAR_LIFE_SELECTOR,
+            vol.Optional(
+                CONF_MARGINAL_WEAR_FLOOR,
+                description={
+                    "suggested_value": current(CONF_MARGINAL_WEAR_FLOOR, None)
+                },
+            ): _MARGINAL_WEAR_FLOOR_SELECTOR,
             vol.Optional(
                 CONF_OTHER_ONE_TIME_CREDIT_EUR,
                 description={

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import ClassVar
@@ -14,6 +15,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.forecast.cop_learn import CopSample
 from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems_history import LOAD_BASIS_KEY
 from custom_components.alpha_ems_manager.ems_runtime import learned
 
 
@@ -114,7 +116,8 @@ def _quarter(
     coord._ems_issued_load[start] = raw
     if hasattr(coord, "_ems_issued_champion"):
         coord._ems_issued_champion[start] = champion
-        coord._ems_issued_challenger[start] = challenger_kwh
+        if challenger_kwh is not None:
+            coord._ems_issued_challenger[start] = challenger_kwh
     result = SimpleNamespace(start_utc=start, energy_kwh=actual)
     learned.teach_load(coord, result, None, False, _TZ, role_kwh=role_kwh)
 
@@ -202,8 +205,9 @@ def test_flexible_roles_score_the_champion_on_base_load_into_the_trend():
         patch.object(learned, "_advance_bias") as bias,
         patch.object(learned, "advance_gate") as gate_fn,
     ):
-        _day(coord, 0, role_kwh={"airco": 0.0})  # champion 2.0 against base actual 1.0
-        _day(coord, 1, quarters=1, role_kwh={"airco": 0.0})
+        kw = {"role_kwh": {"airco": 0.0}, "challenger_kwh": None}
+        _day(coord, 0, **kw)  # champion 2.0 against base actual 1.0
+        _day(coord, 1, quarters=1, **kw)
     load = coord.forecast_error_trend.summary(date(2026, 3, 3))["quantities"]["load"]
     assert load["load_champion"]["24h"]["n"] == 96
     assert load["load_champion"]["24h"]["mae"] == 1.0
@@ -238,7 +242,7 @@ def test_flexible_scoring_failure_is_logged_and_does_not_propagate(caplog):
         patch.object(learned, "_score_champion_only", side_effect=RuntimeError("x")),
         caplog.at_level("WARNING"),
     ):
-        _day(coord, 0, quarters=3, role_kwh={"airco": 0.0})
+        _day(coord, 0, quarters=3, role_kwh={"airco": 0.0}, challenger_kwh=None)
     assert "EMS load gate update failed" in caplog.text
     assert coord.ems_learned.load  # the learner still trained
 
@@ -732,3 +736,170 @@ async def test_out_of_range_counter_estimate_keeps_stored_value():
     kept = coord.learned_battery
     assert kept.round_trip == previous.round_trip
     assert kept.last_trusted == _TRUSTED
+
+
+# --- flex loads: the weather challenger is scored into the trend only --------
+
+
+def _flex_coord():
+    coord = _gate_coord()
+    coord.forecast_error_trend = ErrorTrend()
+    coord.runtime_store = _FakeRuntimeStore()
+    coord.entry = SimpleNamespace(data={}, options={})
+    return coord
+
+
+def _flex_run(coord, fn):
+    with (
+        patch.object(learned, "flex_roles", return_value=frozenset({"airco"})),
+        patch.object(learned, "_advance_bias") as bias,
+        patch.object(learned, "advance_gate") as gate_fn,
+    ):
+        fn()
+    bias.assert_not_called()
+    gate_fn.assert_not_called()
+
+
+def _trend_n(coord, ident):
+    q = coord.forecast_error_trend.summary(date(2026, 3, 3))["quantities"]["load"]
+    return q[ident]["24h"]["n"] if ident in q else None
+
+
+def test_flex_both_forecasters_score_into_the_trend_day_never_the_gate():
+    coord = _flex_coord()
+    gate_before = challenger.read_gate(coord.ems_learned)
+    kw = {"role_kwh": {"airco": 0.0}}
+    _flex_run(coord, lambda: (_day(coord, 0, **kw), _day(coord, 1, quarters=1, **kw)))
+    assert learned.SCORE_KEY not in coord.ems_learned.extra
+    assert challenger.read_gate(coord.ems_learned) == gate_before
+    assert _trend_n(coord, "load_champion") == 96
+    assert _trend_n(coord, "load_challenger") == 96
+
+
+def test_flex_champion_only_stores_nan_challenger_and_counts_for_the_champion():
+    coord = _flex_coord()
+    kw = {"role_kwh": {"airco": 0.0}, "challenger_kwh": None}
+    _flex_run(coord, lambda: _day(coord, 0, quarters=3, **kw))
+    stored = coord.ems_learned.extra[learned.TREND_DAY_KEY]
+    assert stored["split"] is True
+    assert all(math.isnan(v) for v in stored["challenger"])
+    _flex_run(
+        coord,
+        lambda: [
+            _quarter(coord, _D0 + timedelta(minutes=15 * q), **kw) for q in range(3, 96)
+        ],
+    )
+    _flex_run(coord, lambda: _day(coord, 1, quarters=1, **kw))
+    assert _trend_n(coord, "load_champion") == 96
+    assert _trend_n(coord, "load_challenger") is None
+
+
+def test_flex_mixed_day_records_full_champion_and_own_challenger_n():
+    coord = _flex_coord()
+    kw = {"role_kwh": {"airco": 0.0}}
+
+    def run():
+        _day(coord, 0, quarters=30, challenger_kwh=None, **kw)
+        for q in range(30, 96):
+            _quarter(coord, _D0 + timedelta(minutes=15 * q), **kw)
+        _day(coord, 1, quarters=1, **kw)
+
+    _flex_run(coord, run)
+    assert _trend_n(coord, "load_champion") == 96
+    assert _trend_n(coord, "load_challenger") == 66
+    assert coord.forecast_error_trend.to_dict()["active"]["load"] == "load_champion"
+
+
+def test_flex_mixed_day_with_a_short_challenger_side_skips_the_challenger():
+    coord = _flex_coord()
+    kw = {"role_kwh": {"airco": 0.0}}
+
+    def run():
+        _day(coord, 0, quarters=80, challenger_kwh=None, **kw)
+        for q in range(80, 96):
+            _quarter(coord, _D0 + timedelta(minutes=15 * q), **kw)
+        _day(coord, 1, quarters=1, **kw)
+
+    _flex_run(coord, run)
+    assert _trend_n(coord, "load_champion") == 96
+    assert _trend_n(coord, "load_challenger") is None
+
+
+def test_flex_never_calls_score_quarter():
+    coord = _flex_coord()
+    with patch.object(learned, "_score_quarter") as sq:
+        _flex_run(coord, lambda: _day(coord, 0, quarters=3, role_kwh={"airco": 0.0}))
+    sq.assert_not_called()
+
+
+def test_flex_champion_only_uses_the_flex_switch():
+    coord = _flex_coord()
+    with (
+        patch.object(learned, "_score_champion_only") as only,
+        patch.object(learned, "flex_roles", return_value=frozenset({"airco"})),
+    ):
+        _day(coord, 0, quarters=1, role_kwh={"airco": 0.0}, challenger_kwh=None)
+    assert only.call_args.kwargs == {"flex": True}
+
+
+def test_non_flex_champion_only_keeps_the_duplicated_champion_and_no_marker():
+    coord = _flex_coord()
+    _day(coord, 0, quarters=3, challenger_kwh=None)
+    stored = coord.ems_learned.extra[learned.TREND_DAY_KEY]
+    assert "split" not in stored
+    assert stored["challenger"] == stored["champion"] == [2.0, 2.0, 2.0]
+
+
+def test_non_flex_gate_day_is_stored_without_marker_or_nan():
+    coord = _flex_coord()
+    _day(coord, 0, quarters=3)
+    stored = coord.ems_learned.extra[learned.SCORE_KEY]
+    assert set(stored) == {"day", "actual", "champion", "challenger"}
+    assert stored["challenger"] == [1.0, 1.0, 1.0]
+
+
+def _old_unmarked_day(day, n):
+    return {
+        "day": day.isoformat(),
+        "actual": [1.0] * n,
+        "champion": [2.0] * n,
+        "challenger": [2.0] * n,
+    }
+
+
+def test_flex_old_unmarked_day_of_an_earlier_date_gives_no_challenger_sample():
+    coord = _flex_coord()
+    coord.ems_learned = dataclasses.replace(
+        coord.ems_learned,
+        extra={
+            learned.TREND_DAY_KEY: _old_unmarked_day(_D0.date(), 96),
+            LOAD_BASIS_KEY: "base:airco",
+        },
+    )
+    kw = {"role_kwh": {"airco": 0.0}}
+    _flex_run(coord, lambda: _day(coord, 1, quarters=2, **kw))
+    assert _trend_n(coord, "load_champion") == 96
+    assert _trend_n(coord, "load_challenger") is None
+    stored = coord.ems_learned.extra[learned.TREND_DAY_KEY]
+    assert stored["split"] is True and stored["day"] == "2026-03-03"
+
+
+def test_flex_unmarked_day_of_today_is_finished_as_champion_only():
+    coord = _flex_coord()
+    coord.ems_learned = dataclasses.replace(
+        coord.ems_learned,
+        extra={
+            learned.TREND_DAY_KEY: _old_unmarked_day(_D0.date(), 50),
+            LOAD_BASIS_KEY: "base:airco",
+        },
+    )
+    kw = {"role_kwh": {"airco": 0.0}}
+
+    def run():
+        for q in range(50, 96):
+            _quarter(coord, _D0 + timedelta(minutes=15 * q), **kw)
+        _day(coord, 1, quarters=1, **kw)
+
+    _flex_run(coord, run)
+    assert _trend_n(coord, "load_champion") == 96
+    assert _trend_n(coord, "load_challenger") is None

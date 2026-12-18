@@ -43,6 +43,8 @@ HOLD_EXECUTION_KEEP = 96
 # The written hold command: dispatch mode 2 with power 0.
 HOLD_WRITTEN_MODE = 2
 HOLD_WRITTEN_POWER_W = 0
+# The PV-storing hold: dispatch mode 1 (PV-only charge) with power 0.
+HOLD_PV_STORE_MODE = 1
 
 
 @dataclass(frozen=True)
@@ -105,10 +107,19 @@ def decide_hold_execution(
     return HoldExecutionDecision(DECISION_WRITE_HOLD, FLOOR_ENFORCE_WRITTEN)
 
 
-def hold_is_held(readback_battery_power_w: float | None) -> bool | None:
-    """Return whether the read-back shows the battery held; ``None`` if unread."""
+def hold_is_held(
+    readback_battery_power_w: float | None, mode: int = HOLD_WRITTEN_MODE
+) -> bool | None:
+    """Return whether the read-back shows the battery held; ``None`` if unread.
+
+    Power is charge minus discharge (charging positive). Mode 2 pins the battery
+    at rest, so any deviation beyond the noise band fails. Mode 1 (the PV-storing
+    hold) charges from PV by design: only a discharge beyond the band fails.
+    """
     if readback_battery_power_w is None:
         return None
+    if mode == HOLD_PV_STORE_MODE:
+        return readback_battery_power_w >= -HOLD_HELD_MAX_ABS_W
     return abs(readback_battery_power_w) <= HOLD_HELD_MAX_ABS_W
 
 
@@ -132,8 +143,12 @@ class HoldQuarterLog:
         written_cutoff_pct: float | None = None,
         power_w: float | None = None,
         soc_pct: float | None = None,
+        mode: int | None = None,
     ) -> None:
-        """Record one tick; ``quarter_start`` None means no executed hold now."""
+        """Record one tick; ``quarter_start`` None means no executed hold now.
+
+        ``mode`` is the dispatch mode actually written (default: mode 2).
+        """
         if self._open is not None and self._open["quarter_start"] != quarter_start:
             self.close()
         if quarter_start is None:
@@ -143,12 +158,15 @@ class HoldQuarterLog:
             cur = self._open = {
                 "quarter_start": quarter_start,
                 "cutoff": written_cutoff_pct,
+                "mode": HOLD_WRITTEN_MODE,
                 "powers": [],
                 "soc_start": soc_pct,
                 "soc_end": soc_pct,
             }
         if written_cutoff_pct is not None:
             cur["cutoff"] = written_cutoff_pct
+        if mode is not None:
+            cur["mode"] = mode
         if power_w is not None:
             cur["powers"].append(power_w)
         if soc_pct is not None:
@@ -166,13 +184,13 @@ class HoldQuarterLog:
         self._entries.append(
             {
                 "quarter_start": cur["quarter_start"],
-                "written_mode": HOLD_WRITTEN_MODE,
+                "written_mode": cur["mode"],
                 "written_power_w": HOLD_WRITTEN_POWER_W,
                 "written_cutoff_pct": cur["cutoff"],
                 "readback_battery_power_w": mean_w,
                 "soc_start_pct": cur["soc_start"],
                 "soc_end_pct": cur["soc_end"],
-                "held": hold_is_held(mean_w),
+                "held": hold_is_held(mean_w, cur["mode"]),
             }
         )
 

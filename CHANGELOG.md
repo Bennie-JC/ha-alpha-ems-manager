@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.74]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+### Battery wear and life
+
+- Self-adjusting marginal wear cost: the marginal wear value is scaled by a factor from the observed cycles per year, limited by the calendar life. New options `calendar_life_years` (default 15) and `marginal_wear_floor` (default 0.25), and new fields in the wear_cost diagnostics block. The dispatch hurdle stays max(margin, wear), not a sum. (#2871)
+
+### Dispatch
+
+- The hold is mode 1 only for a PV-storing hold behind the mode-1 gate, above the floor refusal and outside an outage; every other hold stays mode 2. Documented per situation; mode-1 behaviour for a 0 W hold is unconfirmed on the device.
+
+### Monitoring
+
+- Quarter battery power and energy come from the battery flow meter, with coverage and a reason and no carried-forward value; the SoC cross-check sets soc_mismatch. (#2855, #2856)
+
+### Fixes after the first notes
+
+- Quarter battery energy prefers the energy-counter delta when both counters are configured. (#2857, PR #2890)
+- A floor hold written on an unknown command is released once the known step is a discharge that stays above the floor. (#2865, PR #2887)
+- The weather challenger load forecast is remembered and scored under flexible loads. (#2868, PR #2891)
+- Grid-outage phase-voltage discovery ignores ovp/uvp protection-limit sensors; only the source search changes. (#2883, PRs #2884 and #2889)
+- URL literal removed from dispatch.py. (#2877, PR #2888)
+
 ## [1.0.0-beta.73]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md), with the named synthetic tests per change. All proof is synthetic; nothing is yet proven on a live installation.

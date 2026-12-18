@@ -62,7 +62,7 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.wear_exposure import usage_ratio
+from .ems.insight.wear_exposure import cycles_per_year_estimate
 from .ems.optimizer.margins import (
     effective_export_margin,
     effective_hurdle,
@@ -86,9 +86,7 @@ from .ems.optimizer.wear_derivation import (
     CAPACITY_SOURCE_OPTION,
     CAPACITY_SOURCE_SYSTEM,
     WearResolution,
-    resolve_expected_life_cycles,
     resolve_wear_dc,
-    warranty_terms,
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
@@ -1311,16 +1309,16 @@ def capacity_raise_for(coordinator: Any, today: date | None = None) -> float | N
 def usage_ratio_for(
     coordinator: Any, options: Mapping[str, Any] | None = None
 ) -> float | None:
-    """The learned usage ratio from ``coordinator.wear_exposure`` (never raises).
+    """Estimated equivalent cycles per year from ``coordinator.wear_exposure``.
 
-    Uses the capacity the resolver uses (learned when in range) and the warranty
-    terms. ``None`` below 30 counted days, without a window or on garbage.
+    Blended with the 14-day prior (never raises). Uses the capacity the resolver
+    uses (learned when in range). ``None`` without a window, without a usable
+    capacity or on garbage: the wear then stays the plain average.
     """
     try:
         days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
         if not isinstance(days, dict):
             return None
-        opts = entry_options(coordinator) if options is None else options
         cfg = getattr(coordinator, "config", None)
         learned = getattr(
             getattr(coordinator, "learned_battery", None), "capacity_kwh", None
@@ -1328,12 +1326,7 @@ def usage_ratio_for(
         cap, _source = _system_first_capacity(
             getattr(cfg, "battery_capacity_kwh", None), learned
         )
-        return usage_ratio(
-            days,
-            cap if _fin(cap) else None,
-            resolve_expected_life_cycles(opts),
-            warranty_terms(opts)["warranty_years"].value,
-        )
+        return cycles_per_year_estimate(days, cap if _fin(cap) else None)[0]
     except Exception:
         return None
 

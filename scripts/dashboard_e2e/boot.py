@@ -302,7 +302,12 @@ def run(args: argparse.Namespace) -> int:
     port = free_port()
     # A fresh config dir per boot, so a second scenario never inherits storage.
     shutil.rmtree(where["config"], ignore_errors=True)
-    seed.seed_config_dir(where["config"], port, args.scenario)
+    seed.seed_config_dir(
+        where["config"],
+        port,
+        args.scenario,
+        charge_ahead=args.scenario == seed.WRITE_SCENARIO,
+    )
     status(step="seed", ok=True, port=port, integration=str(seed.INTEGRATION_SOURCE))
     base_url = f"http://127.0.0.1:{port}"
     log = (workdir / "hass.out").open("w")

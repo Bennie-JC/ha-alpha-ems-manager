@@ -2900,6 +2900,22 @@ CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"
 DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
 MIN_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
 MAX_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 90
+#: Calendar-limited life: the marginal wear follows the limit that ends the life
+#: first (calendar years or cycles). Assumption, not a sourced figure.
+CONF_CALENDAR_LIFE_YEARS: Final = "calendar_life_years"
+DEFAULT_CALENDAR_LIFE_YEARS: Final = 15
+MIN_CALENDAR_LIFE_YEARS: Final = 1
+MAX_CALENDAR_LIFE_YEARS: Final = 40
+CALENDAR_LIFE_YEARS_SOURCE: Final = (
+    "assumption: typical calendar life of an LFP home battery"
+)
+CONF_MARGINAL_WEAR_FLOOR: Final = "marginal_wear_floor"
+DEFAULT_MARGINAL_WEAR_FLOOR: Final = 0.25
+MIN_MARGINAL_WEAR_FLOOR: Final = 0.0
+MAX_MARGINAL_WEAR_FLOOR: Final = 1.0
+MARGINAL_WEAR_FLOOR_SOURCE: Final = (
+    "assumption: calendar ageing and residual value always apply"
+)
 #: Wear in EUR per DC kWh, used only when no net investment is known.
 FALLBACK_WEAR_EUR_PER_DC_KWH: Final = 0.06
 WEAR_SOURCE_DERIVED: Final = "derived"
@@ -4259,6 +4275,9 @@ QUARTER_END_SAFETY: Final = "quarter_safety_stop"
 #: Recorded in ``refusals`` of a planned grid-charge row that ended with no arm
 #: attempt and no refusal (the row never opened); not an ending reason itself.
 QUARTER_END_NEVER_OPENED: Final = "never_opened"
+#: Filed in ``dispatch_gap_records`` (``export_not_armed``) when a published
+#: net-export quarter ended with nothing delivered and no admission refusal.
+QUARTER_END_EXPORT_UNDELIVERED: Final = "export_undelivered"
 
 #: What bound the delivered energy short of the plan, when something did.
 SHORTFALL_INVERTER_LIMIT: Final = "inverter_limit"

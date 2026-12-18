@@ -346,9 +346,14 @@ Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `rete
 
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
-`usage_ratio` (geleerd gebruik ten opzichte van het garantietempo, `null` bij minder dan
-30 dagen data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` zonder afgeleide
-waarde), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
+`base_value` (de gemiddelde slijtage voor de marginale factor, `null` zonder afgeleide waarde),
+`marginal_factor` (begrensde `cpy_est` over verwachte levensduurcycli / `calendar_life_years`, tussen
+`marginal_wear_floor` en 1), `cpy_est` (equivalente volle cycli per jaar over het voortschrijdende
+venster, gemengd met een aanname van 1 cyclus per dag zolang er minder dan 14 dagen zijn: 365 zonder
+data), `days_of_data`, `calendar_life_years` en `calendar_life_years_source`, `marginal_wear_floor`
+en `marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (met `capacity_source`),
+`value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
+`average_eur_per_dc_kwh` (gelijk aan `base_value`), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` en `floor_binding` (`true` als de
 ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een mediaan van geleerde swings, gedeeld door de nominale capaciteit; `null` zonder geleerde waarde), `wear_eur_per_dc_kwh_at_nominal_capacity` (dezelfde slijtage op nominale capaciteit, alleen weergave; `null` bij onbekende nominale capaciteit of de terugvalwaarde), `nominal_floor_binding` en `warranty_terms`. `warranty_terms` heeft
 `warranty_years`, `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`,
@@ -358,9 +363,9 @@ ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een med
 `investment_basis` (`full_installation_upper_bound`): de standaardinvestering dekt de
 hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de accumodules.
 
-`wear_cost` benoemt zijn eenheden: `unit` (`EUR/kWh discharged (DC)`, de eenheid van `value`),
+`wear_cost` benoemt zijn eenheden: `unit` (`eur_per_kwh_discharged_dc`, de eenheid van `value`),
 `eur_per_dc_kwh_discharged` (gelijk aan `value`), `eur_per_kwh_throughput` (dezelfde slijtage
-per kWh doorvoer, zoals in `parameter_provenance.wear`), `throughput_unit` en
+per kWh doorvoer, zoals in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: de kosten van één volle cyclus van de gebruikte capaciteit, `null` als de slijtagewaarde of de gebruikte capaciteit onbekend is; gelijk aan netto investering / garantiecycli alleen bij marginale factor 1 en restwaarde 0; alleen ter weergave), `throughput_unit` en
 `throughput_factor` (2: doorvoerwaarde = ontlaadwaarde / 2). `wear_cost.inputs` toont
 `nominal_capacity_kwh` (de optie), `learned_capacity_kwh` (`null` zonder geleerde waarde),
 `used_capacity_kwh` (de capaciteit die de slijtage gebruikt) en `capacity_range_frac`

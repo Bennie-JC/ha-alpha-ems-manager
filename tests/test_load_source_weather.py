@@ -103,6 +103,25 @@ def test_challenger_value_is_never_overwritten_and_dict_is_capped():
     assert len(coord._ems_issued_challenger) <= 192
 
 
+def test_challenger_dict_holds_p50_under_flexible_roles():
+    from unittest.mock import patch
+
+    coord = _with_store(_wcoord())
+    days = coord.store.learned_days.return_value
+    for day in days:
+        day.role_kwh = {"airco": [0.02] * 96}
+    with patch.object(ems_runner, "flex_roles", return_value=frozenset({"airco"})):
+        series = _challenger_run(coord)
+    assert series is not None
+    floor = ems_runner._quarter_floor(NOW)
+    store = coord._ems_issued_challenger
+    assert store and all(k > floor for k in store)
+    for i, value in enumerate(series.p50):
+        key = (series.start + i * _STEP).astimezone(UTC)
+        if key > floor:
+            assert store[key] == value
+
+
 def test_challenger_dict_untouched_when_there_is_no_series():
     coord = _with_store(_wcoord())
     coord._ems_issued_challenger[NOW + timedelta(days=1)] = 7.0

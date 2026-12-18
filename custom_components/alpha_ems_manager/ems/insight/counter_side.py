@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Final
 
@@ -259,3 +260,59 @@ class CounterWindow:
             )
         )
         del self._samples[: -self._max]
+
+
+#: Reasons a quarter's counter delta cannot be used.
+REASON_COUNTER_RESET = "counter_reset"
+REASON_COUNTER_MISSING = "counter_missing"
+#: A boundary reading older than this (seconds) counts as missing.
+COUNTER_MAX_AGE_S = 300.0
+_QUARTER = timedelta(minutes=15)
+
+
+class QuarterCounterDelta:
+    """Per-quarter delta of the cumulative battery charge and discharge counters.
+
+    Keeps the last valid reading of every quarter, i.e. the reading just before
+    the next boundary. A quarter's delta is its last reading minus the last
+    reading of the quarter before. Fed by the coordinator with the readings it
+    already takes; it never reads an entity itself.
+    """
+
+    def __init__(self, max_quarters: int = 48, max_age_s: float = COUNTER_MAX_AGE_S):
+        self._last: dict[datetime, tuple[datetime, float, float]] = {}
+        self._max = max_quarters
+        self._max_age = timedelta(seconds=max_age_s)
+
+    @staticmethod
+    def _floor(moment: datetime) -> datetime:
+        utc = moment.astimezone(UTC)
+        return utc.replace(minute=utc.minute // 15 * 15, second=0, microsecond=0)
+
+    def record(
+        self, moment: datetime, charge_kwh: float | None, discharge_kwh: float | None
+    ) -> None:
+        """Store a reading; an unavailable counter (either ``None``) is skipped."""
+        charge, discharge = _num(charge_kwh), _num(discharge_kwh)
+        if charge is None or discharge is None:
+            return
+        self._last[self._floor(moment)] = (moment.astimezone(UTC), charge, discharge)
+        for old in sorted(self._last)[: -self._max]:
+            del self._last[old]
+
+    def delta(self, start: datetime) -> tuple[float, float] | str:
+        """Return ``(charge_kwh, discharge_kwh)`` of the quarter or a reason."""
+        start = self._floor(start)
+        before = self._last.get(start - _QUARTER)
+        after = self._last.get(start)
+        if (
+            before is None
+            or after is None
+            or before[0] < start - self._max_age
+            or after[0] < start + _QUARTER - self._max_age
+        ):
+            return REASON_COUNTER_MISSING
+        charge, discharge = after[1] - before[1], after[2] - before[2]
+        if charge < 0 or discharge < 0:
+            return REASON_COUNTER_RESET
+        return charge, discharge
