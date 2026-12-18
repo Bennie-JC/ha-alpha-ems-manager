@@ -236,3 +236,62 @@ def test_margin_term_is_hurdle_times_grid_charge() -> None:
     assert sol.term_values["margin"] == pytest.approx(
         0.10 * sol.import_kwh[0], abs=1e-6
     )
+
+
+# --- per-run net benefit gate (pure helpers) --------------------------------
+
+from custom_components.alpha_ems_manager.ems.optimizer.margins import (  # noqa: E402
+    charge_net_benefit_eur,
+    charge_net_benefit_ok,
+)
+
+_WEAR = 0.0217
+_ETA = 0.95
+
+
+def _net(discharge_value: float) -> float:
+    return charge_net_benefit_eur(2.3, 0.289, discharge_value, _WEAR, _ETA, _ETA)
+
+
+def _value_for_net(target_eur: float) -> float:
+    base = _net(0.0)
+    per_value = 2.3 * _ETA * _ETA
+    return (target_eur - base) / per_value
+
+
+def test_zero_and_tiny_net_benefit_are_rejected_at_the_default() -> None:
+    assert charge_net_benefit_eur(
+        2.3, 0.289, _value_for_net(0.0), _WEAR, _ETA, _ETA
+    ) == (pytest.approx(0.0, abs=1e-9))
+    assert not charge_net_benefit_ok(0.0, 0.02)
+    assert not charge_net_benefit_ok(0.003, 0.02)
+
+
+def test_net_benefit_above_the_threshold_is_accepted() -> None:
+    assert charge_net_benefit_ok(0.021, 0.02)
+    assert charge_net_benefit_ok(0.02, 0.02)
+    assert _net(_value_for_net(0.05)) == pytest.approx(0.05)
+    assert charge_net_benefit_ok(_net(_value_for_net(0.05)), 0.02)
+
+
+@pytest.mark.parametrize("net", [-1.0, 0.0, 0.003, 5.0])
+def test_threshold_zero_accepts_every_charge(net: float) -> None:
+    assert charge_net_benefit_ok(net, 0.0)
+
+
+def test_wear_is_counted_once_like_effective_hurdle() -> None:
+    free = charge_net_benefit_eur(1.0, 0.2, 0.4, 0.0, _ETA, _ETA)
+    worn = charge_net_benefit_eur(1.0, 0.2, 0.4, _WEAR, _ETA, _ETA)
+    # Exactly one wear charge per stored DC kWh, the same term effective_hurdle
+    # subtracts per AC kWh charged.
+    assert free - worn == pytest.approx(_WEAR * _ETA)
+    assert effective_hurdle(0.0, 10.0, 0.1, _WEAR, _ETA) == pytest.approx(
+        0.1 - _WEAR * _ETA
+    )
+
+
+def test_net_benefit_rejects_invalid_inputs() -> None:
+    with pytest.raises(ValueError, match="efficiencies"):
+        charge_net_benefit_eur(1.0, 0.2, 0.4, 0.0, 0.0, 0.9)
+    with pytest.raises(ValueError, match="must be"):
+        charge_net_benefit_eur(-1.0, 0.2, 0.4, 0.0, 0.9, 0.9)

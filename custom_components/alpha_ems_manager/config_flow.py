@@ -147,6 +147,7 @@ from .const import (
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
+    CONF_MIN_CHARGE_NET_BENEFIT_EUR,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
     CONF_NETTING_BASELINE_DATE,
@@ -239,6 +240,7 @@ from .const import (
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
+    DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
@@ -279,6 +281,7 @@ from .const import (
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MAX_MARGINAL_WEAR_FLOOR,
+    MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     MAX_MINIMUM_TRADE_GAIN_EUR,
     MAX_PRICE_RETENTION_DAYS,
     MIN_AIRCO_POWER_MAX_KW,
@@ -299,6 +302,7 @@ from .const import (
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MARGINAL_WEAR_FLOOR,
+    MIN_MIN_CHARGE_NET_BENEFIT_EUR,
     MIN_MINIMUM_TRADE_GAIN_EUR,
     PRICE_SOURCES,
     SOURCE_OVERRIDE_AUTO,
@@ -851,6 +855,14 @@ _GRID_CHARGE_MARGIN_SELECTOR = _number_selector(
     unit="EUR/kWh",
 )
 
+#: Per planned grid-charge run, in euros; zero switches the gate off.
+_MIN_CHARGE_NET_BENEFIT_SELECTOR = _number_selector(
+    minimum=MIN_MIN_CHARGE_NET_BENEFIT_EUR,
+    maximum=MAX_MIN_CHARGE_NET_BENEFIT_EUR,
+    step=0.01,
+    unit="EUR",
+)
+
 #: CFG-004. The throughput cost, offered for the first time in beta.33.
 #:
 #: It was fully wired into every solve pass, the diagnostics and the settings
@@ -1229,6 +1241,13 @@ def _economics_schema(
                     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
                 ),
             ): _GRID_CHARGE_MARGIN_SELECTOR,
+            vol.Required(
+                CONF_MIN_CHARGE_NET_BENEFIT_EUR,
+                default=current(
+                    CONF_MIN_CHARGE_NET_BENEFIT_EUR,
+                    DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
+                ),
+            ): _MIN_CHARGE_NET_BENEFIT_SELECTOR,
             vol.Optional(
                 CONF_MAX_EXPORT_KW,
                 description={"suggested_value": current(CONF_MAX_EXPORT_KW, None)},
@@ -2550,6 +2569,7 @@ _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
 _ADVANCED_MOVED_KEYS: tuple[str, ...] = (
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    CONF_MIN_CHARGE_NET_BENEFIT_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,

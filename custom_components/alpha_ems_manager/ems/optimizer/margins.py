@@ -54,6 +54,42 @@ def effective_hurdle(
     return max(0.0, margin - wear_eur_per_dc_kwh * eta_charge)
 
 
+def charge_net_benefit_eur(
+    charge_ac_kwh: float,
+    charge_cost_eur_per_kwh: float,
+    discharge_value_eur_per_kwh: float,
+    wear_eur_per_dc_kwh: float,
+    eta_charge: float,
+    eta_discharge: float,
+) -> float:
+    """Expected net benefit (EUR) of one grid-charge run.
+
+    Discharge value of the energy that comes back out, minus the cost of the
+    AC energy bought. Wear is counted once, on the stored DC kWh
+    (``charged_ac * eta_charge``), exactly as :func:`effective_hurdle` does.
+    """
+    _check(
+        charge_ac_kwh,
+        charge_cost_eur_per_kwh,
+        discharge_value_eur_per_kwh,
+        wear_eur_per_dc_kwh,
+    )
+    if not 0 < eta_charge <= 1 or not 0 < eta_discharge <= 1:
+        raise ValueError("efficiencies must lie in (0, 1]")
+    stored_dc = charge_ac_kwh * eta_charge
+    delivered_ac = stored_dc * eta_discharge
+    return (
+        delivered_ac * discharge_value_eur_per_kwh
+        - charge_ac_kwh * charge_cost_eur_per_kwh
+        - wear_eur_per_dc_kwh * stored_dc
+    )
+
+
+def charge_net_benefit_ok(net_eur: float, min_net_eur: float) -> bool:
+    """True when the run clears the minimum; ``min_net_eur <= 0`` is off."""
+    return min_net_eur <= 0 or net_eur >= min_net_eur
+
+
 def explain(
     min_trade_gain_eur: float,
     cycle_kwh: float,
