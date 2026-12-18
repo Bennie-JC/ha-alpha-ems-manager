@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Work for the next beta is collected here.
+## [1.0.0-beta.76]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.76.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.76.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+### Grid outage
+
+- Outage phase-voltage discovery falls back to the state machine when the SoC entity has no entity-registry entry. The diagnostics entry `outage.discovery.scope` then reads `states`. (#2916)
+- The options form offers a manual choice of the three phase-voltage sensors for grid-outage detection. All three are needed; empty means automatic discovery. (#2917)
 
 ## [1.0.0-beta.75]
 

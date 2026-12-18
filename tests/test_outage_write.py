@@ -111,3 +111,47 @@ async def test_unsupported_actions_fail_without_a_call(target, action, value):
     result = await HassServiceActuator(hass).apply(_approved(target, action, value))
     assert result.ok is False and result.error
     hass.services.async_call.assert_not_awaited()
+
+
+async def test_states_source_outage_writes_no_discharge_limit(hass, monkeypatch):
+    """An outage found via the states scope sends no write at all."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    soc = "sensor.test_battery_soc"
+    hass.states.async_set(soc, "50", {"device_class": "battery"})
+    for n in (1, 2, 3):
+        hass.states.async_set(
+            f"sensor.test_grid_voltage_l{n}", "0", {"device_class": "voltage"}
+        )
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.entry = SimpleNamespace(data={}, options={})
+    coordinator.hass = hass
+    coordinator.config = SimpleNamespace(
+        battery_soc_entity=soc, control_execution_enabled=True
+    )
+    coordinator.control_mode = CONTROL_MODE_ACTIVE
+    coordinator._outage_publisher = None
+    coordinator._outage_autodetect = SimpleNamespace(phases=lambda ts: {})
+    coordinator._floor_hold = None
+    coordinator._run_owns_battery = lambda now, snapshot: False
+    sent = []
+
+    async def record(*args, **kwargs):
+        sent.append((args, kwargs))
+        return True
+
+    for name in ("_async_stop_dispatch", "_async_release_floor_hold"):
+        monkeypatch.setattr(coordinator, name, record)
+    now = datetime.now(UTC)
+    coordinator._outage_active = False
+    outage = coordinator._detect_outage(now)
+    assert outage is not None and outage["source"] == "phase_voltage"
+    assert coordinator._outage_discovery["scope"] == "states"
+    coordinator._outage_active = True
+    result = await coordinator._floor_enforcement_attempt(now, None)
+    assert result == "outage_active"
+    assert sent == []

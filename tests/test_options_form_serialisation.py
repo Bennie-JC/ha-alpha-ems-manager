@@ -273,3 +273,54 @@ async def test_wear_and_winter_fields_serialise_and_submit_with_odd_stored_value
     )
     assert not result.get("errors"), result.get("errors")
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        None,
+        {},
+        {"phase_1": "sensor.test_l1", "phase_2": "sensor.test_l2"},
+        {
+            "phase_1": "sensor.test_l1",
+            "phase_2": "sensor.test_l2",
+            "phase_3": "sensor.test_l3",
+        },
+        "sensor.test_not_a_mapping",
+    ],
+)
+async def test_outage_priorities_phase_voltage_fields_serialise_and_submit(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: Any
+) -> None:
+    """The phase-voltage selectors serialise, pre-filled from the stored mapping."""
+    options = dict(setup_integration.options)
+    if stored is not None:
+        options["outage_detect_phase_voltages"] = stored
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _open(hass, setup_integration.entry_id, "outage_priorities")
+    assert result["type"] is FlowResultType.FORM
+    fields = _serialise(result)
+    by_name = {f["name"]: f for f in fields}
+    for n in (1, 2, 3):
+        field = by_name[f"outage_phase_voltage_{n}"]
+        assert field["selector"]["entity"]["device_class"] == ["voltage"]
+        assert field["selector"]["entity"]["domain"] == ["sensor"]
+        assert not field.get("required")
+        suggested = (field.get("description") or {}).get("suggested_value")
+        if isinstance(stored, dict) and f"phase_{n}" in stored:
+            assert suggested == stored[f"phase_{n}"]
+        else:
+            assert suggested is None
+    payload = _defaults(fields)
+    if isinstance(stored, dict) and len(stored) == 2:
+        # A partial stored mapping is shown as is and refused on submit.
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], payload
+        )
+        assert result["errors"] == {"base": "phase_voltages_incomplete"}
+        _serialise(result)
+    else:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], payload
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY

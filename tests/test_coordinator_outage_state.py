@@ -636,7 +636,29 @@ async def test_detect_outage_finds_phase_voltages_on_another_device(hass) -> Non
     outage = coordinator._detect_outage(datetime.now(UTC))
     assert outage["source"] == "phase_voltage"
     assert outage["state"] != "unknown"
-    assert getattr(coordinator, "_outage_discovery", None) is None
+    # The summary is kept whenever automatic discovery ran, also when all
+    # three phases resolved.
+    assert coordinator._outage_discovery["scope"] == "config_entry"
+    assert coordinator._outage_discovery["candidates"] == {"1": 1, "2": 1, "3": 1}
+
+
+async def test_states_scope_summary_is_kept_with_all_phases_found(hass) -> None:
+    soc = "sensor.test_battery_soc"
+    hass.states.async_set(soc, "50", {"device_class": "battery"})
+    for n in (1, 2, 3):
+        hass.states.async_set(
+            f"sensor.test_grid_voltage_l{n}", "230", {"device_class": "voltage"}
+        )
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.entry = SimpleNamespace(data={}, options={})
+    coordinator.hass = hass
+    coordinator.config = SimpleNamespace(battery_soc_entity=soc)
+    coordinator._outage_publisher = None
+    coordinator._outage_autodetect = SimpleNamespace(phases=lambda ts: {})
+    outage = coordinator._detect_outage(datetime.now(UTC))
+    assert outage["source"] == "phase_voltage"
+    assert coordinator._outage_discovery["scope"] == "states"
+    assert coordinator._outage_discovery["candidates"] == {"1": 1, "2": 1, "3": 1}
 
 
 async def test_discovery_summary_is_kept_and_rate_limited(hass, monkeypatch) -> None:

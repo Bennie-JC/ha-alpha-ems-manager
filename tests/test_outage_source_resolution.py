@@ -10,6 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.alphaess_recognition import (
     discover_phase_voltages,
+    summarize_phase_voltage_discovery,
 )
 from custom_components.alpha_ems_manager.ems.outage.grid_outage_view import (
     grid_outage_view,
@@ -89,3 +90,122 @@ async def test_no_phase_voltage_entity_stays_empty(hass) -> None:
     view = grid_outage_view(None)
     assert view.is_on is None
     assert view.reason == "no outage source found"
+
+
+# --- "states" scope: the SoC entity has no entity-registry entry --------------
+
+
+def _states_setup(hass, extra=()):
+    """Synthetic YAML-style sensors: states only, no registry entries."""
+    soc = "sensor.test_battery_soc"
+    hass.states.async_set(soc, "55", {"device_class": "battery"})
+    grid = {}
+    for n in (1, 2, 3):
+        entity = f"sensor.test_grid_voltage_l{n}"
+        hass.states.async_set(entity, "231", {"device_class": "voltage"})
+        grid[f"phase_{n}"] = entity
+        hass.states.async_set(
+            f"sensor.test_ovp_l{n}", "260", {"device_class": "voltage"}
+        )
+        hass.states.async_set(
+            f"sensor.test_uvp_l{n}", "180", {"device_class": "voltage"}
+        )
+    for entity_id, value, attrs in extra:
+        hass.states.async_set(entity_id, value, attrs)
+    return soc, grid
+
+
+async def test_states_scope_finds_exactly_one_voltage_per_phase(hass) -> None:
+    soc, grid = _states_setup(hass)
+    assert discover_phase_voltages(hass, soc) == grid
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary["scope"] == "states"
+    assert summary["candidates"] == {"1": 1, "2": 1, "3": 1}
+    assert summary["dropped"] == {"1": None, "2": None, "3": None}
+
+
+async def test_states_scope_excludes_protection_limits(hass) -> None:
+    soc, grid = _states_setup(hass)
+    found = discover_phase_voltages(hass, soc)
+    assert not any("ovp" in v or "uvp" in v for v in found.values())
+    # Limits alone never make a phase resolve.
+    for n in (1, 2, 3):
+        hass.states.async_remove(grid[f"phase_{n}"])
+    assert discover_phase_voltages(hass, soc) == {}
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary["dropped"] == dict.fromkeys("123", "protection_limit")
+
+
+async def test_states_scope_needs_voltage_class_and_same_prefix(hass) -> None:
+    soc, grid = _states_setup(
+        hass,
+        extra=[
+            ("sensor.test_grid_power_l1", "5", {"device_class": "power"}),
+            ("sensor.example_grid_voltage_l1", "230", {"device_class": "voltage"}),
+        ],
+    )
+    assert discover_phase_voltages(hass, soc) == grid
+
+
+async def test_states_scope_counts_unavailable_and_ties_break_on_grid(hass) -> None:
+    soc, grid = _states_setup(
+        hass,
+        extra=[("sensor.test_voltage_l1", "unavailable", {"device_class": "voltage"})],
+    )
+    hass.states.async_set(grid["phase_2"], "unavailable", {"device_class": "voltage"})
+    assert discover_phase_voltages(hass, soc) == grid
+    hass.states.async_set(
+        "sensor.test_x_voltage_l2", "unknown", {"device_class": "voltage"}
+    )
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary["candidates"]["2"] == 1
+    # Two claimants, neither named grid: ambiguous.
+    hass.states.async_remove(grid["phase_3"])
+    hass.states.async_set("sensor.test_a_voltage_l3", "1", {"device_class": "voltage"})
+    hass.states.async_set("sensor.test_b_voltage_l3", "1", {"device_class": "voltage"})
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary["dropped"]["3"] == "ambiguous"
+    assert "phase_3" not in discover_phase_voltages(hass, soc)
+
+
+async def test_states_scope_skips_other_platform_registry_entries(hass) -> None:
+    entry = er.async_get(hass).async_get_or_create(
+        "sensor",
+        "other_platform",
+        "uid-x",
+        suggested_object_id="test_grid_voltage_l1",
+        original_device_class="voltage",
+    )
+    assert entry.entity_id == "sensor.test_grid_voltage_l1"
+    soc, grid = _states_setup(hass)
+    found = discover_phase_voltages(hass, soc)
+    assert "phase_1" not in found
+    assert found["phase_2"] == grid["phase_2"]
+
+
+async def test_registry_anchor_keeps_registry_scope(hass) -> None:
+    soc, _grid = _register(hass)
+    assert summarize_phase_voltage_discovery(hass, soc)["scope"] != "states"
+
+
+async def test_stored_form_mapping_round_trips_to_phase_voltage_source(hass) -> None:
+    """A mapping stored by the options form is used ahead of discovery."""
+    from custom_components.alpha_ems_manager.config_flow import (
+        _OUTAGE_PHASE_FIELDS,
+    )
+
+    assert _OUTAGE_PHASE_FIELDS == (
+        "outage_phase_voltage_1",
+        "outage_phase_voltage_2",
+        "outage_phase_voltage_3",
+    )
+    stored = {f"phase_{n}": f"sensor.test_manual_l{n}" for n in (1, 2, 3)}
+    options = {"outage_detect_phase_voltages": stored}
+    _, discovered = _register(hass)
+    assert effective_phases(options, discovered) == stored
+    for entity_id in stored.values():
+        hass.states.async_set(entity_id, "230.0")
+    outage = OutagePublisher(options, discovered).update(hass.states, datetime.now(UTC))
+    view = grid_outage_view(outage)
+    assert view.source == "phase_voltage"
+    assert view.is_on is False

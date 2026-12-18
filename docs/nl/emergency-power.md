@@ -36,14 +36,18 @@ omvormerapparaat en de onderliggende apparaten, gesorteerd op entiteits-id, hoog
 meter of ander apparaat wordt nooit gebruikt. Na een wijziging in het entiteiten- of
 apparatenregister wordt opnieuw gezocht, en elke vijf minuten zolang er niets is gevonden.
 
+Heeft de laadtoestandsensor van de batterij geen entiteitenregister-item (bijvoorbeeld een sensor in YAML zonder unieke id), dan valt de zoektocht terug op de toestanden: de spanningssensoren waarvan het entiteits-id met hetzelfde voorvoegsel begint als die sensor, en de diagnose meldt de scope `states`.
+
 - **Bevestigingstijd.** Een uitval wordt pas bevestigd als alle fasen de bevestigingstijd lang
   slecht blijven: de optie `outage_confirm_seconds`, standaard 30 seconden. Een kortere dip
   gaat terug naar normaal en is nooit een uitval.
 - **Over apparaten heen gevonden.** De fasespanningen worden eerst op het apparaat van de
   batterij-entiteit gezocht, daarna op alle apparaten van dezelfde integratie-ingang. De
   diagnose-ingang `outage.discovery` vat de zoektocht samen, zonder entiteits-id's. De optie
-  `outage_detect_phase_voltages` staat niet in het optieformulier; de bron wordt automatisch
-  gevonden.
+  `outage_detect_phase_voltages` kun je kiezen op de optiepagina voor stroomuitval (Noodstroom:
+  prioriteiten): kies alle drie de fasespanningssensoren, want alle drie zijn nodig. Een
+  handmatige keuze gaat boven automatisch vinden. Laat je alle drie leeg, dan ga je terug naar
+  automatisch vinden.
 - **Onbekend is nooit een uitval.** Een onleesbare, onbeschikbare of verouderde bron geeft
   onbekend. De status blijft normaal, de reservevloer blijft zoals hij is en de diagnose-ingang
   `outage.source_unknown` is true.

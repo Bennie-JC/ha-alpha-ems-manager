@@ -12242,8 +12242,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 discovered = cache.phases(now.timestamp()) or discover_phase_voltages(
                     self.hass, anchor
                 )
-                if len(discovered) < 3:
-                    self._refresh_outage_discovery(now, anchor)
+                self._refresh_outage_discovery(now, anchor)
             if not outage_detection_configured(options, discovered):
                 self._outage_publisher = None
                 return None

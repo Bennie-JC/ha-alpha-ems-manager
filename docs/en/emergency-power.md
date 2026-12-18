@@ -36,14 +36,17 @@ device and its child devices, sorted by entity id, at most three. A meter or any
 is never used. The search runs again after a change in the entity or device registry, and every
 five minutes while nothing was found.
 
+If the battery's state of charge sensor has no entity-registry entry (for example a sensor defined in YAML without a unique id), the search falls back to the state machine: it takes the voltage sensors whose entity id starts with the same prefix as that sensor, and the diagnostics report the scope `states`.
+
 - **Confirmation time.** An outage is confirmed only after all phases stay bad for the
   confirmation time: the option `outage_confirm_seconds`, default 30 seconds. A shorter dip
   returns to normal and is never an outage.
 - **Discovered across devices.** The phase voltages are looked up on the battery entity's device
   first, then on all devices of the same integration entry. The diagnostics entry
   `outage.discovery` summarises the search, without entity ids. The option
-  `outage_detect_phase_voltages` is not offered in the options form; the source is discovered
-  automatically.
+  `outage_detect_phase_voltages` can be chosen on the outage options page (Emergency power:
+  priorities): pick all three phase voltage sensors, since all three are needed. A manual choice
+  wins over automatic discovery. Leaving all three empty returns to discovery.
 - **Unknown is never an outage.** An unreadable, unavailable or stale source gives unknown. The
   state stays normal, the reserve floor stays as it is, and the diagnostics entry
   `outage.source_unknown` is true.
