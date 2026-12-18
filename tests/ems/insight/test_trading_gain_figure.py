@@ -172,3 +172,16 @@ def test_without_flexible_loads_in_reference_the_gain_would_be_biased():
         simulate_self_consumption(problem, 0.0).net_eur
     )
     assert abs(biased) > 0.1
+
+
+def test_reserve_floor_applies_to_both_lp_and_reference():
+    """The reference may not drain below the reserve the LP also honours."""
+    problem = dataclasses.replace(
+        _problem(0.3, 0.0, soc0=4.0),
+        emergency_floor_frac=(0.40,) * (2 * STEPS_PER_DAY),
+    )
+    sol = build_and_solve(problem)
+    assert min(sol.soc_kwh) >= 3.2 - 1e-6
+    assert simulate_self_consumption(problem).end_soc_kwh >= 3.2 - 1e-9
+    gain = trading_gain_vs_self_consumption_eur(problem, sol)
+    assert gain is not None
