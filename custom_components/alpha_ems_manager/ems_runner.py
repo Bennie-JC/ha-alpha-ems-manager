@@ -2358,6 +2358,8 @@ class ShadowRunner:
     last_reason: str | None = None
     #: Consecutive rounds skipped because the LP inputs could not be built.
     _skip_streak: int = 0
+    #: When the last round that was not skipped started (a solve was attempted).
+    _last_round_at: datetime | None = None
     #: Netting budget of the last bridge run (diagnostics only), or ``None``.
     netting: dict[str, Any] | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
@@ -2512,6 +2514,16 @@ class ShadowRunner:
             return ()
         return (SEASON,)
 
+    @property
+    def last_round_at(self) -> datetime | None:
+        """Time of the last non-skipped plan round, or ``None``."""
+        return self._last_round_at
+
+    @property
+    def retry_pending(self) -> bool:
+        """Whether a debounce/skip retry refresh is queued."""
+        return self._retry_unsub is not None
+
     def cancel_retry(self) -> None:
         """Drop the pending debounce retry (unload)."""
         unsub, self._retry_unsub = self._retry_unsub, None
@@ -2624,6 +2636,7 @@ class ShadowRunner:
             self.would_write.clear()
             return None
         self._skip_streak = 0
+        self._last_round_at = now
         inputs = self._with_ev(coordinator, now, result.inputs)
         inputs = await self._emergency.async_prepare(
             coordinator, entry_options(coordinator), now, inputs

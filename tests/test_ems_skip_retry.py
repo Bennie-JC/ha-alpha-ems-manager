@@ -105,3 +105,15 @@ def test_pending_debounce_retry_blocks_skip_retry_until_it_fires(rig):
     assert refreshed == [1] and runner._retry_unsub is None
     _round(rig, 50)
     assert [d for d, _ in rig.timers.pending] == [ems_runner.SKIP_RETRY_SECONDS]
+
+
+def test_last_round_at_ignores_skipped_rounds_and_records_real_ones(rig):
+    runner = rig.coord.ems_shadow
+    assert runner.last_round_at is None
+    _round(rig)
+    assert runner.last_round_at is None and runner.retry_pending is True
+    runner.cancel_retry()
+    assert runner.retry_pending is False
+    rig.skip = False
+    _round(rig, 5)
+    assert runner.last_round_at == NOW + timedelta(seconds=5)
