@@ -11,6 +11,19 @@ Development line for 1.0.0-beta.78.
 
 - Decision explanation, next action and next planned action now report `hold` ("held at the emergency reserve") instead of a discharge while the battery sits on the floor; new attribute `held_at_reserve`.
 
+## [1.0.0-beta.78]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.78.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.78.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+- Read-only register probe (function code 03 only, optional Modbus hub and unit id on the advanced options step, empty by default, once at start-up then every 900 s, 120 s round budget) with per-block changes in the diagnostics. (#2966, #2967, #2968, #2969, #2970)
+- Grid outage: the inverter work mode is a live release source, outage sensors always have a state or a reason, the shadow runs when a detection source is configured, and the phase-voltage listener state is in the diagnostics. (#2947, #2953, #2961, #2982, #2983)
+- Plan and reserve: plan and executed floor agree, the reference simulation applies the emergency reserve, and no grid-sourced SoC rise is shown as a hold row without a reason. (#2950, #2951, #2954)
+- KNMI weather-warning dataset name verified and its 404 handling pinned. (#2952)
+- daily_performance: unsealed reasons, documented gap filling with a missing-quarter count, window actual from statistics, plan snapshot default 16:30. (#2962, #2963, #2964, #2965)
+- Diagnostics: `control.device` carries its own read time and age; `execution.device_readback.dispatch_time_s` reads the dispatch time register. (#2981, #2984)
+- Decision explanation and next action report a hold at the emergency reserve. (#2988)
+- No write to inverter registers 0x0850, 0x0712 or 0x084F. The inverter's own 10 % cutoff, the reserves, the options and the learned data are unchanged.
+
 ## [1.0.0-beta.77.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.1.md). All proof is synthetic; nothing is yet proven on a live installation.
