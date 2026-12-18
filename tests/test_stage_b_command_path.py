@@ -35,6 +35,8 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
     PERMITTED_SERVICES,
+    SENSOR_DISPATCH_START,
+    SENSOR_DISPATCH_TIME,
 )
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
@@ -401,6 +403,32 @@ async def test_grid_attribution_and_progress_survive_the_quarter_boundaries(
     assert seen == sorted(seen), seen
 
     assert writes == []
+
+
+async def test_device_readback_dispatch_time_is_the_time_register_not_the_flag(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+) -> None:
+    """``dispatch_time_s`` reads the time value (180), not the start flag (1).
+
+    Read-only: the refresh sends no service call, and in particular no write
+    names 0x0850, 0x0712 or 0x084F ([96e321a8]).
+    """
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    hass.states.async_set(SENSOR_DISPATCH_START, "1")
+    hass.states.async_set(SENSOR_DISPATCH_TIME, "180")
+    await hass.async_block_till_done()
+
+    blocks = await sweep(coordinator, CAMPAIGN[:1])
+
+    readback = blocks[0].get("device_readback") or {}
+    assert readback["dispatch_time_s"] == 180
+    assert readback["dispatch_time_s"] != 1
+    assert writes == []
+    forbidden = ("0x0850", "0x0712", "0x084f", "2128", "1810", "2127")
+    assert not [c for c in writes if any(t in repr(c).lower() for t in forbidden)]
 
 
 # ===========================================================================
