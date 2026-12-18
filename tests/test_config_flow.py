@@ -2801,3 +2801,31 @@ async def test_config_dataclass_exposes_none_for_absent_investments(
     assert config.boiler_investment_eur is None
     assert config.pv_investment_eur is None
     assert config.heat_pump_investment_eur is None
+
+
+async def test_options_advanced_probe_fields_serialise_and_submit_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The probe hub and unit are empty by default, serialise and submit cleanly."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, "keep_me": "x"}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    hub = next(f for f in fields if f["name"] == "probe_hub")
+    unit = next(f for f in fields if f["name"] == "probe_unit")
+    assert hub["default"] == ""
+    assert unit["default"] == 1
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["probe_hub"] == ""
+    assert setup_integration.options["probe_unit"] == 1
+    assert setup_integration.options["keep_me"] == "x"
