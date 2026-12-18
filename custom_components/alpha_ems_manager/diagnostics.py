@@ -2744,8 +2744,9 @@ async def async_get_config_entry_diagnostics(
     grid = published.get("grid") if isinstance(published, dict) else None
     report["outage"]["grid"] = (
         {k: grid.get(k) for k in ("source", "status", "unknown")}
+        | {"inputs": grid.get("inputs") or {}}
         if isinstance(grid, dict)
-        else {"source": "none", "status": "unknown", "unknown": True}
+        else {"source": "none", "status": "unknown", "unknown": True, "inputs": {}}
     )
     report["outage"]["source_unknown"] = (
         published.get("source_unknown") is not False

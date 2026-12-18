@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -262,3 +262,122 @@ async def test_stored_form_mapping_round_trips_to_phase_voltage_source(hass) -> 
     view = grid_outage_view(outage)
     assert view.source == "phase_voltage"
     assert view.is_on is False
+
+
+# --- age from last_reported (hotfix: stable voltage must stay GOOD) -----------
+
+_NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+_PHASES = {f"phase_{n}": f"sensor.test_age_l{n}" for n in (1, 2, 3)}
+
+
+class _FakeState:
+    """A Home Assistant state stand-in; ``last_reported`` can be left out."""
+
+    def __init__(self, state, updated_ago_s, reported_ago_s=None):
+        self.state = state
+        self.last_updated = _NOW - timedelta(seconds=updated_ago_s)
+        if reported_ago_s is not None:
+            self.last_reported = _NOW - timedelta(seconds=reported_ago_s)
+
+
+def _publish(states, options=None):
+    publisher = OutagePublisher(options or {}, _PHASES)
+    return publisher.update(states, _NOW)
+
+
+def _all_phases(updated_ago_s, reported_ago_s=None, value="231"):
+    return {
+        entity: _FakeState(value, updated_ago_s, reported_ago_s)
+        for entity in _PHASES.values()
+    }
+
+
+def test_stable_voltage_with_fresh_last_reported_stays_good() -> None:
+    """AC-2 (a): old last_updated, fresh last_reported keeps the source GOOD."""
+    outage = _publish(_all_phases(updated_ago_s=900, reported_ago_s=5))
+    assert outage["grid"]["status"] == "good"
+    assert outage["source_unknown"] is False
+    assert {v["reason"] for v in outage["grid"]["inputs"].values()} == {"ok"}
+    assert outage["grid"]["inputs"]["phase_1"]["age_s"] == 5.0
+
+
+def test_both_timestamps_old_is_unknown_with_reason_stale() -> None:
+    """AC-3 (b): both timestamps beyond the 120 s limit give UNKNOWN."""
+    outage = _publish(_all_phases(updated_ago_s=900, reported_ago_s=300))
+    assert outage["grid"]["status"] == "unknown"
+    assert outage["source_unknown"] is True
+    for entry in outage["grid"]["inputs"].values():
+        assert entry["reason"] == "stale"
+        assert entry["available"] is False
+
+
+def test_limit_stays_120_seconds() -> None:
+    """AC-1: the staleness limit is unchanged."""
+    ok = _publish(_all_phases(900, 120))
+    assert ok["grid"]["status"] == "good"
+    late = _publish(_all_phases(900, 121))
+    assert late["grid"]["inputs"]["phase_1"]["reason"] == "stale"
+
+
+def test_without_last_reported_the_last_updated_rule_stays() -> None:
+    """AC-1 (c): no last_reported falls back to last_updated, fresh and old."""
+    fresh = _publish(_all_phases(updated_ago_s=10))
+    assert fresh["grid"]["status"] == "good"
+    old = _publish(_all_phases(updated_ago_s=500))
+    assert old["grid"]["status"] == "unknown"
+    assert old["grid"]["inputs"]["phase_2"]["reason"] == "stale"
+
+
+def test_non_datetime_last_reported_falls_back_to_last_updated() -> None:
+    """AC-1 (c): a last_reported that is not a datetime is ignored."""
+    states = _all_phases(updated_ago_s=500)
+    for state in states.values():
+        state.last_reported = "not a datetime"
+    outage = _publish(states)
+    assert outage["grid"]["inputs"]["phase_1"]["reason"] == "stale"
+
+
+def test_stale_last_reported_does_not_hide_a_fresh_last_updated() -> None:
+    """The fresher of the two wins in both directions."""
+    outage = _publish(_all_phases(updated_ago_s=5, reported_ago_s=900))
+    assert outage["grid"]["status"] == "good"
+
+
+def test_future_timestamp_gives_reason_future_timestamp() -> None:
+    """AC-3 (d): a timestamp in the future is an unavailable reading."""
+    states = _all_phases(updated_ago_s=5, reported_ago_s=5)
+    future = _FakeState("231", updated_ago_s=-60, reported_ago_s=-60)
+    states[_PHASES["phase_2"]] = future
+    outage = _publish(states)
+    entry = outage["grid"]["inputs"]["phase_2"]
+    assert entry["reason"] == "future_timestamp"
+    assert entry["available"] is False
+    assert outage["grid"]["status"] == "unknown"
+
+
+def test_reasons_missing_unavailable_and_non_numeric() -> None:
+    """Every reason value is reported per phase."""
+    states = {
+        _PHASES["phase_2"]: _FakeState("unavailable", 5, 5),
+        _PHASES["phase_3"]: _FakeState("abc", 5, 5),
+    }
+    inputs = _publish(states)["grid"]["inputs"]
+    assert inputs["phase_1"] == {"age_s": None, "reason": "missing", "available": False}
+    assert inputs["phase_2"]["reason"] == "unavailable_state"
+    assert inputs["phase_3"]["reason"] == "non_numeric"
+
+
+def test_inputs_block_has_work_mode_and_no_ids_or_values() -> None:
+    """AC-4: work mode is listed; no entity id and no voltage value leaks."""
+    options = {"outage_detect_inverter_work_mode": "sensor.test_work_mode"}
+    states = _all_phases(900, 5, value="231.7")
+    states["sensor.test_work_mode"] = _FakeState("Normal", 900, 10)
+    outage = _publish(states, options)
+    inputs = outage["grid"]["inputs"]
+    assert set(inputs) == {"phase_1", "phase_2", "phase_3", "work_mode"}
+    assert inputs["work_mode"] == {"age_s": 10.0, "reason": "ok", "available": True}
+    for entry in inputs.values():
+        assert set(entry) == {"age_s", "reason", "available"}
+    text = repr(inputs)
+    assert "sensor." not in text
+    assert "231" not in text
