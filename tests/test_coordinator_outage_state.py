@@ -661,6 +661,51 @@ async def test_states_scope_summary_is_kept_with_all_phases_found(hass) -> None:
     assert coordinator._outage_discovery["candidates"] == {"1": 1, "2": 1, "3": 1}
 
 
+async def test_states_scope_for_registered_anchor_without_device_or_entry(
+    hass,
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    soc = registry.async_get_or_create(
+        "sensor", "yaml_p", "uid-soc", suggested_object_id="test_battery_soc"
+    ).entity_id
+    hass.states.async_set(soc, "50", {"device_class": "battery"})
+    volts = []
+    for n in (1, 2, 3):
+        entity = registry.async_get_or_create(
+            "sensor",
+            "yaml_p",
+            f"uid-v{n}",
+            suggested_object_id=f"test_grid_voltage_l{n}",
+            original_device_class="voltage",
+        ).entity_id
+        volts.append(entity)
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.entry = SimpleNamespace(data={}, options={})
+    coordinator.hass = hass
+    coordinator.config = SimpleNamespace(battery_soc_entity=soc)
+    coordinator._outage_publisher = None
+    coordinator._outage_autodetect = SimpleNamespace(phases=lambda ts: {})
+    for entity in volts:
+        hass.states.async_set(entity, "230", {"device_class": "voltage"})
+    outage = coordinator._detect_outage(datetime.now(UTC))
+    assert outage["source"] == "phase_voltage"
+    assert outage["state"] == "normal"
+    assert coordinator._outage_discovery["scope"] == "states"
+    # Zero volts on every phase: the outage is detected.
+    seen = []
+    for offset in (0, 10, 50, 80):
+        for entity in volts:
+            hass.states.async_set(entity, "0", {"device_class": "voltage"})
+        seen.append(
+            coordinator._detect_outage(datetime.now(UTC) + timedelta(seconds=offset))[
+                "state"
+            ]
+        )
+    assert seen[0] != "confirmed" and seen[-1] == "confirmed"
+
+
 async def test_discovery_summary_is_kept_and_rate_limited(hass, monkeypatch) -> None:
     from custom_components.alpha_ems_manager import coordinator as module
 
@@ -742,3 +787,197 @@ def test_coordinator_without_new_attributes_still_detects(monkeypatch) -> None:
     assert coordinator._detect_outage(T0) is None
     # The summary branch ran without the new attributes and did not raise.
     assert getattr(coordinator, "_outage_discovery", None) is not None
+
+
+# --- light outage step on phase-voltage changes (#2941) -----------------------
+
+
+def _light(monkeypatch, options, found=None, states=None):
+    """Coordinator wired for the light step; listeners and timers are recorded."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+
+    subs: list[dict] = []
+    timers: list[dict] = []
+
+    def track(hass, entities, cb):
+        item = {"entities": list(entities), "cb": cb, "live": True}
+        subs.append(item)
+
+        def unsub():
+            item["live"] = False
+
+        return unsub
+
+    def later(hass, delay, cb):
+        item = {"delay": delay, "cb": cb, "live": True}
+        timers.append(item)
+
+        def unsub():
+            item["live"] = False
+
+        return unsub
+
+    monkeypatch.setattr(mod, "async_track_state_change_event", track)
+    monkeypatch.setattr(mod, "async_call_later", later)
+    coordinator, reads = _auto_coordinator(
+        monkeypatch, options, found or [{}], states or _States()
+    )
+    coordinator._outage_autodetect = None
+    del coordinator._outage_autodetect
+    coordinator._outage_voltage_unsub = None
+    coordinator._outage_voltage_entities = ()
+    coordinator._outage_registry_dirty = False
+    coordinator._outage_registry_unsub = None
+    coordinator._outage_voltage_last_run = None
+    coordinator._outage_discovery_at = None
+    coordinator.control_mode = CONTROL_MODE_ACTIVE
+    coordinator.config = SimpleNamespace(control_execution_enabled=True)
+    coordinator._schedule_options = {}
+    coordinator._execution_lock = __import__("asyncio").Lock()
+    stops: list[datetime] = []
+
+    async def stop(now, snapshot):
+        stops.append(now)
+        return True
+
+    coordinator._async_outage_stop = stop
+    monkeypatch.setattr(mod, "read_snapshot", lambda hass, options=None: "snap")
+    return coordinator, subs, timers, stops, reads
+
+
+def _ev(old: str | None, new: str | None):
+    def st(v):
+        return None if v is None else SimpleNamespace(state=v)
+
+    return SimpleNamespace(data={"old_state": st(old), "new_state": st(new)})
+
+
+def _run(coordinator, event):
+    """Drive the voltage callback and await the scheduled step."""
+    import asyncio
+
+    tasks: list = []
+    coordinator.hass.async_create_task = lambda coro: tasks.append(coro)
+    coordinator._handle_outage_voltage(event)
+    for coro in tasks:
+        asyncio.run(coro)
+    return len(tasks)
+
+
+def test_voltage_drop_stops_hold_without_refresh(monkeypatch) -> None:
+    states = _States()
+    options = {CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES}
+    c, subs, _t, stops, _r = _light(monkeypatch, options, states=states)
+    c._resubscribe_outage_voltage()
+    assert subs[-1]["entities"] == sorted(PHASES)
+    for entity in PHASES:
+        states.set(entity, "0", dt_now())
+    assert _run(c, _ev("230", "0")) == 1
+    assert c._outage_active is True and len(stops) == 1
+    assert c.refreshes == 0
+
+
+def dt_now():
+    from homeassistant.util import dt as dt_util
+
+    return dt_util.now()
+
+
+def test_confirmed_from_voltage_updates_alone(monkeypatch) -> None:
+    states = _States()
+    options = {
+        CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES,
+        CONF_OUTAGE_CONFIRM_SECONDS: 30,
+    }
+    c, _s, _t, _stops, _r = _light(monkeypatch, options, states=states)
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    for offset in (0, 40):
+        at = T0 + timedelta(seconds=offset)
+        monkeypatch.setattr(mod.dt_util, "now", lambda at=at: at)
+        for entity in PHASES:
+            states.set(entity, "0", at)
+        c._outage_voltage_last_run = None
+        _run(c, _ev("230", "0"))
+        if offset == 0:
+            assert c.outage_status["state"] == "suspected"
+    assert c.outage_status["state"] == "confirmed"
+    assert c._outage_confirmed is True
+
+
+def test_rate_limit_skips_same_side_but_never_a_crossing(monkeypatch) -> None:
+    options = {CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES}
+    c, _s, _t, _stops, _r = _light(monkeypatch, options)
+    assert _run(c, _ev("230", "229")) == 1
+    assert _run(c, _ev("229", "228")) == 0
+    assert _run(c, _ev("228", "0")) == 1
+    assert c.refreshes == 0
+
+
+def test_options_set_change_resubscribes_and_drops_old(monkeypatch) -> None:
+    options = {CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES}
+    c, subs, _t, _stops, _r = _light(monkeypatch, options)
+    c._resubscribe_outage_voltage()
+    c._resubscribe_outage_voltage()
+    assert len(subs) == 1
+    options[CONF_OUTAGE_DETECT_PHASE_VOLTAGES] = ["sensor.n1"]
+    c._resubscribe_outage_voltage()
+    assert [s["live"] for s in subs] == [False, True]
+    assert subs[1]["entities"] == ["sensor.n1"]
+    c._stop_outage_voltage_watch()
+    assert not any(s["live"] for s in subs)
+
+
+def test_registry_burst_one_recompute_and_resubscribe(monkeypatch) -> None:
+    found = [{}]
+    c, subs, timers, _stops, reads = _light(monkeypatch, {}, found)
+    cache = c._get_outage_autodetect()
+    assert c._get_outage_autodetect() is cache
+    c._resubscribe_outage_voltage()
+    assert subs == [] and len(reads) == 1
+    found[0] = DISCOVERED
+    for _ in range(5):
+        cache._on_registry_event(SimpleNamespace(data={}))
+    assert len(reads) == 1  # the callback only flags
+    assert len(timers) == 1 and c._outage_registry_dirty is True
+    timers[0]["cb"](T0)
+    assert len(reads) == 2
+    assert subs[-1]["entities"] == sorted(DISCOVERED.values())
+    # An unchanged map does not re-subscribe.
+    cache._on_registry_event(SimpleNamespace(data={}))
+    timers[1]["cb"](T0)
+    assert len(subs) == 1
+    cache._on_registry_event(SimpleNamespace(data={}))
+    c._stop_outage_voltage_watch()
+    assert timers[2]["live"] is False and subs[0]["live"] is False
+
+
+def test_lazy_cache_carries_callback(monkeypatch) -> None:
+    c, _s, timers, _stops, _r = _light(monkeypatch, {}, [DISCOVERED])
+    c._detect_outage(T0)
+    c._outage_autodetect._on_registry_event(SimpleNamespace(data={}))
+    assert len(timers) == 1
+
+
+def test_cache_without_callback_unchanged() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.outage_autodetect import (
+        OutageAutodetectCache,
+    )
+
+    cache = OutageAutodetectCache(SimpleNamespace())
+    cache._on_registry_event(SimpleNamespace(data={}))
+    assert cache._valid is False
+    calls = []
+    cache = OutageAutodetectCache(
+        SimpleNamespace(), on_invalidate=lambda: calls.append(1)
+    )
+    cache._on_registry_event(SimpleNamespace(data={}))
+    assert calls == [1]
+
+
+def test_manual_phases_win_for_the_listener(monkeypatch) -> None:
+    options = {CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES}
+    c, subs, _t, _stops, reads = _light(monkeypatch, options, [DISCOVERED])
+    c._resubscribe_outage_voltage()
+    assert subs[0]["entities"] == sorted(PHASES) and reads == []

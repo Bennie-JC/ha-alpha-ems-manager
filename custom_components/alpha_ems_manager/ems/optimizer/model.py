@@ -155,6 +155,9 @@ class Problem:
     # Effective trade hurdle (EUR per AC kWh charged from the grid, see
     # ``margins.effective_hurdle``); PV-sourced charging carries none.
     hurdle_eur_kwh: float = 0.0
+    # Minimum expected net benefit (EUR) of one planned grid-charge run; read by
+    # the bridge's ``solve_joint_gated`` only, never by the LP. 0.0 is off.
+    min_charge_net_benefit_eur: float = 0.0
     # Cost (EUR per AC kWh) on the part of export that the battery supplies,
     # i.e. export beyond ``pv_used``; PV export is never charged. A scalar
     # applies to every step, a sequence (length ``steps``) per quarter. Battery

@@ -64,13 +64,20 @@ from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.wear_exposure import cycles_per_year_estimate
 from .ems.optimizer.margins import (
+    charge_net_benefit_eur,
+    charge_net_benefit_ok,
     effective_export_margin,
     effective_hurdle,
     explain,
 )
-from .ems.optimizer.model import Problem, clamp_exports
+from .ems.optimizer.model import Problem, _blocked, _recovery_open, clamp_exports
 from .ems.optimizer.params import season_margin_factor
-from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
+from .ems.optimizer.result import (
+    ChargeGateReport,
+    DeviceIntent,
+    PlanResult,
+    solve_plan,
+)
 from .ems.optimizer.scenarios import (
     expected_load_surplus,
     export_uncertainty_margin,
@@ -285,6 +292,7 @@ class BridgeSnapshot:
     strategy_season: str = "winter"
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
+    min_charge_net_benefit_eur: float = 0.02
     # The options and capacity-trend raise ``resolve_wear_dc`` reads (wear is
     # derived, never a stored default).
     wear_options: Mapping[str, Any] | None = None
@@ -1024,6 +1032,11 @@ def _make_problem(
         recovery_soc0_kwh=snap.soc_kwh,
         recovery_mode=None if mode is None else str(mode.mode),
         hurdle_eur_kwh=hurdle,
+        min_charge_net_benefit_eur=(
+            max(0.0, float(snap.min_charge_net_benefit_eur))
+            if _fin(snap.min_charge_net_benefit_eur)
+            else 0.0
+        ),
         export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
@@ -1256,6 +1269,192 @@ def solve_joint(problem: Problem, *, time_limit_s: float | None = None) -> PlanR
     return replace(plan, intents=intents)
 
 
+_GATE_TOL = 1e-6
+
+
+def _grid_charge_runs(plan: PlanResult) -> list[tuple[int, int]]:
+    """Contiguous ``(first, last)`` step ranges with grid charging."""
+    runs: list[tuple[int, int]] = []
+    start: int | None = None
+    for sp in plan.steps:
+        if sp.grid_charge_kwh > _GATE_TOL:
+            if start is None:
+                start = sp.step
+        elif start is not None:
+            runs.append((start, sp.step - 1))
+            start = None
+    if start is not None:
+        runs.append((start, plan.steps[-1].step))
+    return runs
+
+
+def _run_net_benefits(
+    problem: Problem, plan: PlanResult, runs: list[tuple[int, int]]
+) -> list[tuple[float, float] | None]:
+    """Net benefit (EUR) and grid kWh per run, or ``None`` when it cannot be judged.
+
+    Stored energy leaves the battery first-in first-out: the energy already in
+    the battery at the start first, then each run's lot in time order. A run's
+    discharge value is the energy-weighted mean avoided price (export price for
+    the exported part of a discharge quarter, import price for the rest) of the
+    discharge its lot supplies; a lot left at the horizon end is valued at that
+    mean. A run whose lot never reaches a discharge is not judged.
+    """
+    b = problem.battery
+    eta_c = b.charge_segments(problem.step_h)[0].eta_charge
+    eta_d = b.discharge_segments(problem.step_h)[0].eta_discharge
+    lo = b.capacity_kwh * b.min_soc_frac
+    # lots: [remaining DC kWh, available from step, delivered AC kWh, value EUR]
+    lots: list[list[float]] = [[max(0.0, problem.soc0_kwh - lo), 0, 0.0, 0.0]]
+    run_lot: dict[int, int] = {}
+    for i, (first, last) in enumerate(runs):
+        stored = sum(plan.steps[t].grid_charge_kwh for t in range(first, last + 1))
+        run_lot[i] = len(lots)
+        lots.append([stored * eta_c, last + 1, 0.0, 0.0])
+    for sp in plan.steps:
+        if sp.discharge_ac_kwh <= _GATE_TOL:
+            continue
+        exported = min(sp.export_kwh, sp.discharge_ac_kwh)
+        price = (
+            exported * problem.export_price[sp.step]
+            + (sp.discharge_ac_kwh - exported) * problem.import_price[sp.step]
+        ) / sp.discharge_ac_kwh
+        need_dc = sp.discharge_ac_kwh / eta_d
+        for lot in lots:
+            if need_dc <= _GATE_TOL:
+                break
+            if lot[0] <= _GATE_TOL or lot[1] > sp.step:
+                continue
+            take = min(lot[0], need_dc)
+            lot[0] -= take
+            need_dc -= take
+            lot[2] += take * eta_d
+            lot[3] += take * eta_d * price
+    out: list[tuple[float, float] | None] = []
+    for i, (first, last) in enumerate(runs):
+        lot = lots[run_lot[i]]
+        grid = sum(plan.steps[t].grid_charge_kwh for t in range(first, last + 1))
+        if lot[2] <= _GATE_TOL or grid <= _GATE_TOL:
+            out.append(None)
+            continue
+        mean_value = lot[3] / lot[2]
+        cost = (
+            sum(
+                plan.steps[t].grid_charge_kwh * problem.import_price[t]
+                for t in range(first, last + 1)
+            )
+            / grid
+        )
+        net = charge_net_benefit_eur(
+            grid,
+            max(0.0, cost),
+            max(0.0, mean_value),
+            b.wear_eur_per_dc_kwh,
+            eta_c,
+            eta_d,
+        )
+        out.append((net, grid))
+    return out
+
+
+def _gate_exempt(problem: Problem, plan: PlanResult, first: int, last: int) -> bool:
+    """Reserve, recovery and Safety Buy charges are never gated."""
+    b = problem.battery
+    lo = b.capacity_kwh * b.min_soc_frac
+    # Charge in a blocked-arbitrage step only exists to recover a shortfall.
+    if _recovery_open(problem) and any(
+        _blocked(problem, t) for t in range(first, last + 1)
+    ):
+        return True
+    # Start below the minimum SoC: the first run is a min-SoC recovery.
+    start = problem.recovery_soc0_kwh
+    start = problem.soc0_kwh if not _fin(start) else min(start, problem.soc0_kwh)
+    if start < lo - 1e-3 and not any(
+        sp.step < first and sp.grid_charge_kwh > _GATE_TOL for sp in plan.steps
+    ):
+        return True
+    # A raised emergency floor wins: a run that the floor binds on is kept.
+    frac = problem.emergency_floor_frac
+    if frac is not None:
+        horizon_end = plan.steps[-1].step
+        for t in range(first, horizon_end + 1):
+            floor = min(max(float(frac[t]), 0.0) * b.capacity_kwh, b.capacity_kwh)
+            if floor > lo + 1e-3 and plan.steps[t].soc_kwh <= floor + 1e-3:
+                return True
+    return False
+
+
+def _gate_reason(
+    dropped: Sequence[tuple[int, int, float, float]], minimum: float
+) -> str:
+    parts = ", ".join(f"{kwh:.2f} kWh {net:+.2f} EUR" for _f, _l, kwh, net in dropped)
+    return (
+        f"Planned grid charge skipped: expected net benefit ({parts}) is below "
+        f"the minimum of {minimum:.2f} EUR."
+    )
+
+
+def solve_joint_gated(
+    problem: Problem, *, time_limit_s: float | None = None
+) -> PlanResult:
+    """``solve_joint`` plus the per-charge minimum net benefit.
+
+    Solves once; every grid-charge run whose expected net benefit is below
+    ``problem.min_charge_net_benefit_eur`` is pinned to PV-only charging
+    (``pv_only_charge``, merged with existing flags) and the problem is solved
+    once more, so the SoC path and the later discharge stay consistent. PV
+    charging and reserve, recovery and Safety Buy charges are exempt. At most
+    one re-solve; when it fails the first plan is kept and the reason recorded
+    on ``PlanResult.charge_gate``. A threshold of 0 returns the first plan.
+    """
+    first_plan = solve_joint(problem, time_limit_s=time_limit_s)
+    minimum = problem.min_charge_net_benefit_eur
+    if not (_fin(minimum) and minimum > 0) or not first_plan.steps:
+        return first_plan
+    runs = _grid_charge_runs(first_plan)
+    if not runs:
+        return first_plan
+    nets = _run_net_benefits(problem, first_plan, runs)
+    failing: list[tuple[int, int, float, float]] = []
+    for (first, last), judged in zip(runs, nets, strict=True):
+        if judged is None or charge_net_benefit_ok(judged[0], minimum):
+            continue
+        if _gate_exempt(problem, first_plan, first, last):
+            continue
+        failing.append((first, last, judged[1], judged[0]))
+    if not failing:
+        return first_plan
+    flags = list(problem.pv_only_charge or (False,) * problem.steps)
+    imports = problem.import_price
+    for first, last, _kwh, _net in failing:
+        top = max(imports[t] for t in range(first, last + 1))
+        lo_t, hi_t = first, last
+        # An equally priced neighbour would just host the same run again.
+        while lo_t > 0 and abs(imports[lo_t - 1] - top) <= 1e-9:
+            lo_t -= 1
+        while hi_t < problem.steps - 1 and abs(imports[hi_t + 1] - top) <= 1e-9:
+            hi_t += 1
+        for t in range(lo_t, hi_t + 1):
+            flags[t] = True
+    reason = _gate_reason(failing, minimum)
+    try:
+        second = solve_joint(
+            replace(problem, pv_only_charge=tuple(flags)), time_limit_s=time_limit_s
+        )
+    except Exception as err:
+        _LOGGER.debug("net-benefit gate re-solve failed", exc_info=True)
+        report = ChargeGateReport(
+            minimum,
+            tuple(failing),
+            True,
+            f"{reason} Re-plan failed ({type(err).__name__}).",
+        )
+        return replace(first_plan, charge_gate=report)
+    return replace(
+        second, charge_gate=ChargeGateReport(minimum, tuple(failing), False, reason)
+    )
+
+
 CURTAIL_ALLOWED = "allowed"
 CURTAIL_NOT_SUPPORTED = "pv_curtail_not_supported"
 CURTAIL_EMS_LP_NO_COMMAND = "steering_ems_lp_no_executable_command"
@@ -1455,6 +1654,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
         minimum_trade_gain_eur=c("minimum_trade_gain_eur", 0.0),
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
+        min_charge_net_benefit_eur=c("min_charge_net_benefit_eur", 0.02),
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
         wear_usage_ratio=usage_ratio_for(coordinator, options),

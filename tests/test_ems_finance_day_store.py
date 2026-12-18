@@ -211,6 +211,7 @@ async def test_shutdown_flushes_finance_despite_failures() -> None:
         async_flush=AsyncMock(side_effect=lambda: order.append("finance"))
     )
     coord = SimpleNamespace(
+        _cancel_arm_observation=MagicMock(),
         _capture_open_integration=MagicMock(),
         store=SimpleNamespace(async_save_now=AsyncMock()),
         runtime_store=SimpleNamespace(async_flush=AsyncMock(side_effect=OSError)),

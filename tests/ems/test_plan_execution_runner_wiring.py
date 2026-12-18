@@ -53,13 +53,13 @@ def _planned(coord):
     return coord.ems_shadow
 
 
-def _feed_quarter(coord, runner, soc):
+def _feed_quarter(coord, runner, soc, next_soc=99.0):
     """Sample the planned quarter twice, then one sample in the next quarter."""
     coord.read_flows = _flows
     coord.read_soc_percent = lambda: soc
     for minute in (8, 14):
         runner.feed_net_return(coord, SLOT + timedelta(minutes=minute), _view())
-    coord.read_soc_percent = lambda: 99.0
+    coord.read_soc_percent = lambda: next_soc
     runner.feed_net_return(coord, SLOT + timedelta(minutes=16), _view())
     return runner.plan_execution.traces[-1]
 
@@ -80,7 +80,7 @@ def test_closed_trace_carries_action_price_and_soc() -> None:
     assert trace.slot_start == SLOT
     assert trace.planned_action == expected_action
     assert trace.price == pytest.approx(expected_price)
-    assert (trace.soc_start_pct, trace.soc_end_pct) == (40.0, 42.0)
+    assert (trace.soc_start_pct, trace.soc_end_pct) == (40.0, 99.0)
     assert trace.command_written is False
 
 
@@ -129,7 +129,7 @@ def test_failing_reads_leave_none_and_do_not_raise(monkeypatch) -> None:
 def test_non_finite_soc_is_dropped(bad) -> None:
     coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
     runner = _planned(coord)
-    trace = _feed_quarter(coord, runner, bad)
+    trace = _feed_quarter(coord, runner, bad, next_soc=bad)
     assert trace.soc_start_pct is None
     assert trace.soc_end_pct is None
 

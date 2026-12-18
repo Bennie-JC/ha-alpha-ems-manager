@@ -779,6 +779,40 @@ async def test_options_economics_form_serialises_with_expected_life(
 
 @pytest.mark.parametrize(
     "stored",
+    [{}, {"min_charge_net_benefit_eur": None}, {"min_charge_net_benefit_eur": 0.5}],
+)
+async def test_min_charge_net_benefit_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option is offered with a default, serialises and submits cleanly."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "min_charge_net_benefit_eur")
+    suggested = field["description"]["suggested_value"]
+    assert suggested == stored.get("min_charge_net_benefit_eur", 0.02)
+    assert field["selector"]["number"]["min"] == 0.0
+    assert field["selector"]["number"]["max"] == 5.0
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    # Submitting the untouched page leaves the stored value alone.
+    assert setup_integration.options.get("min_charge_net_benefit_eur", 0.02) == (
+        suggested
+    )
+
+
+@pytest.mark.parametrize(
+    "stored",
     [
         {},
         {"battery_warranty_cycles": 4000, "battery_residual_value_percent": 25},

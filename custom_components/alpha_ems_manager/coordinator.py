@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import logging
 import math
+import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -210,6 +211,7 @@ from .const import (
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
+    CONF_MIN_CHARGE_NET_BENEFIT_EUR,
     CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
@@ -284,6 +286,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_MARGINAL_WEAR_FLOOR,
+    DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -633,12 +636,19 @@ from .ems.optimizer.params import (
     PARAM_MIN_TRADE_GAIN,
     resolve_parameters,
 )
+from .ems.outage.const import (
+    CONF_OUTAGE_VOLTAGE_THRESHOLD_V,
+)
+from .ems.outage.const import (
+    DEFAULTS as _OUTAGE_DEFAULTS,
+)
 from .ems.outage.publisher import (
     OutagePublisher,
     effective_phases,
     outage_detection_configured,
 )
 from .ems.outage.state import OutageState
+from .ems.planner.loop import _quarter_index
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
 from .ems.prices.types import build_price_day
@@ -679,6 +689,7 @@ from .ems_runner import (
     LiveSelector,
     RefreshView,
     ShadowRunner,
+    _planner_power_limits,
     ev_options,
     observed_indoor_c,
     observed_outdoor_c,
@@ -902,6 +913,8 @@ from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Rate limit and registry debounce window of the voltage-triggered outage step.
+OUTAGE_VOLTAGE_WINDOW_S: float = 3.0
 # The outage gate is open for these published states (NORMAL and no status: closed).
 _OUTAGE_ACTIVE_STATES: frozenset[str] = frozenset(
     state.value
@@ -998,6 +1011,11 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+#: Seconds after a quarter tick at which the watchdog checks for a plan round.
+QUARTER_WATCHDOG_SECONDS = 30
+#: Seconds after a hold row ended during which a stale ``ems_live`` keeps the
+#: explicit-hold flag, until the runner has produced the row of the new quarter.
+_HOLD_ROW_REFRESH_GRACE_S = 30
 #: Cooldown of the debounced plan refresh requested by a new own price day.
 _PRICE_REFRESH_COOLDOWN_S = 10.0
 
@@ -1257,6 +1275,8 @@ class SourceConfig:
     #: is, and since beta.24 it decides exactly that.
     minimum_trade_gain_eur: float
     grid_charge_margin_eur_per_kwh: float
+    #: Minimum net benefit (EUR) of one grid-charge run; 0 switches it off.
+    min_charge_net_benefit_eur: float
     #: Margin battery export must beat self-consumption by (EUR per exported AC
     #: kWh); see :data:`CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH`.
     battery_export_margin_eur_per_kwh: float
@@ -1469,6 +1489,10 @@ class SourceConfig:
             # value used and the provenance reported cannot drift apart.
             minimum_trade_gain_eur=resolved[PARAM_MIN_TRADE_GAIN].value,
             grid_charge_margin_eur_per_kwh=resolved[PARAM_GRID_CHARGE_MARGIN].value,
+            min_charge_net_benefit_eur=_number(
+                value(CONF_MIN_CHARGE_NET_BENEFIT_EUR),
+                DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
+            ),
             battery_export_margin_eur_per_kwh=_number(
                 value(CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH),
                 DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
@@ -2269,6 +2293,51 @@ def _price_stored_days(
     return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
 
 
+def _quarter_step(name: str, step: Any, *args: Any) -> None:
+    """Run one boundary bookkeeping step; a failure is logged, never raised."""
+    try:
+        step(*args)
+    except Exception:
+        _LOGGER.warning("quarter boundary step %s failed", name, exc_info=True)
+
+
+def _quarter_bookkeeping(coord: Any, now: datetime) -> None:
+    """The accounting steps of a quarter boundary, each isolated."""
+    step = _quarter_step
+    step("sample", coord._sample, dt_util.as_local(now))
+    step("battery_owner", lambda: coord._step_battery_owner(reading=False))
+    options = entry_options(coord)
+    closing = (now - timedelta(minutes=15)).astimezone(UTC)
+    closing = closing.replace(
+        minute=closing.minute - closing.minute % 15, second=0, microsecond=0
+    )
+    learn_obs = closing not in getattr(coord, "_outage_quarters", ())
+    if learn_obs:
+        step(
+            "record_outdoor",
+            lambda: record_outdoor(coord, now, observed_outdoor_c(coord, options)),
+        )
+    role_entities_now = getattr(coord, "_role_entities", {})
+
+    def _indoor() -> None:
+        airco_w = (
+            read_role_w(coord.hass, role_entities_now["airco"])
+            if "airco" in role_entities_now
+            else None
+        )
+        record_indoor(
+            coord,
+            now,
+            observed_indoor_c(coord, options),
+            None if airco_w is None else airco_w / 1000,
+        )
+
+    if learn_obs:
+        step("record_indoor", _indoor)
+    if dt_util.as_local(now).minute == 0:
+        step("run_health", lambda: run_health(coord))  # hourly
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -2415,6 +2484,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets: tuple[dict[str, Any], ...] = ()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
+        self._quarter_watchdog_unsub: Any = None
         #: Insight snapshot of the shadow LP plan; ``off`` before the first run.
         self.insight = build_snapshot(
             None,
@@ -2477,7 +2547,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Outage detection state machine, built on the first configured update.
         self._outage_publisher: OutagePublisher | None = None
         #: Auto-detected phase voltages of the inverter device (read-only cache).
-        self._outage_autodetect = OutageAutodetectCache(self.hass)
+        self._outage_autodetect = self._get_outage_autodetect()
+        #: Light outage step on phase-voltage changes (listener, debounce, rate limit).
+        self._outage_voltage_unsub: Callable[[], None] | None = None
+        self._outage_voltage_entities: tuple[str, ...] = ()
+        self._outage_registry_dirty = False
+        self._outage_registry_unsub: Callable[[], None] | None = None
+        self._outage_voltage_last_run: float | None = None
         #: Discovery summary of the fallback search (no entity ids) and the
         #: ``now.timestamp()`` it was taken at; read by diagnostics.
         self._outage_discovery: dict[str, Any] | None = None
@@ -2904,6 +2980,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_planned_end_utc: datetime | None = None
         self._campaign_boundary: str | None = None
         self._campaign_started_at: datetime | None = None
+        # Cumulative battery charge counter read when the campaign started; the
+        # measured fallback of ``_close_campaign`` is the delta against it.
+        self._campaign_counter_start_kwh: float | None = None
         self._campaign_frozen_target_kwh: float | None = None
         #: The classification as it read at first physical execution, frozen there
         #: so a start line cannot change its meaning afterwards. beta.49.
@@ -3349,9 +3428,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._start_own_price_timer()
         self._start_price_watch()
         self.entry.async_on_unload(self._outage_autodetect.listen())
+        self.entry.async_on_unload(self._stop_outage_voltage_watch)
+        self._resubscribe_outage_voltage()
         self.entry.async_on_unload(self._stop_price_watch)
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
+        self.entry.async_on_unload(self._cancel_quarter_watchdog_handle)
 
         watched = [
             entity_id
@@ -3458,6 +3540,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # no coverage: the gap is reported, never filled in.
         self._sample(dt_util.now())
         self._schedule_early_floor_hold()
+        self._arm_quarter_watchdog()
 
     @callback
     def _run_tariff_status_check(self, now: datetime) -> None:
@@ -3713,7 +3796,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         measurement still exists. Capturing it anywhere else would either miss the
         reload case or leave a snapshot lying in the document during normal running,
         where a later start could adopt it into the wrong quarter.
+
+        The post-arm observation timer is cancelled first, before any await and
+        outside the guarded flushes, so a reload leaves no handle that fires once
+        on this old coordinator.
         """
+        self._cancel_arm_observation()
         try:
             self._capture_open_integration(dt_util.now())
         except Exception:
@@ -5720,6 +5808,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # delivered 1.80 because Stage A changed its mind is Partial, not a
         # retroactively successful 1.80 / 1.80.
         self._campaign_started_at = now
+        self._campaign_counter_start_kwh = self.read_battery_charge_counter_kwh()
+        mark = self.store.campaign_lifecycle
+        if mark is not None and mark.get("instance_id") == self._campaign_instance_id:
+            mark["battery_counter_start_kwh"] = self._campaign_counter_start_kwh
         # The live figure where the campaign is still published, and the last
         # one read while it was, where it is not. Never ``None`` because a
         # target existed: that is the whole of the beta.34 correction.
@@ -7981,6 +8073,42 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the campaign's realised objective including the open quarter."""
         return self._campaign_realized_kwh + self._open_quarter_objective_kwh()
 
+    @staticmethod
+    def _counter_window_delta(
+        start_kwh: float | None, end_kwh: float | None, configured: bool = True
+    ) -> tuple[float | None, str | None]:
+        """Return ``(delta_kwh, flag)`` of a cumulative counter over a window.
+
+        Never raises. A missing reading or a counter that went backwards is an
+        unavailable delta (``None``) with the flag ``counter_missing`` or
+        ``counter_reset``; a counter that is not configured has no flag at all.
+        """
+        if not configured:
+            return None, None
+        if start_kwh is None or end_kwh is None:
+            return None, "counter_missing"
+        if end_kwh < start_kwh:
+            return None, "counter_reset"
+        return end_kwh - start_kwh, None
+
+    @callback
+    def _campaign_counter_delta(self) -> tuple[float | None, str | None]:
+        """Return the battery charge counter's delta since the campaign started.
+
+        Only for a battery-bound campaign: for a meter-bound export the battery
+        counter is not the objective's quantity.
+        """
+        if getattr(self, "_campaign_boundary", None) != CAMPAIGN_BOUNDARY_BATTERY:
+            return None, None
+        try:
+            end = self.read_battery_charge_counter_kwh()
+            configured = bool(self.config.battery_charge_energy_entity)
+        except Exception:  # a counter must never break a close
+            return None, "counter_missing"
+        return self._counter_window_delta(
+            getattr(self, "_campaign_counter_start_kwh", None), end, configured
+        )
+
     @callback
     def _campaign_reachability(self) -> dict[str, Any]:
         """Return whether the frozen target can still be met. **beta.58.**
@@ -8251,6 +8379,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else CAMPAIGN_BOUNDARY_BATTERY
             )
             self._campaign_started_at = None
+            self._campaign_counter_start_kwh = None
             self._campaign_frozen_target_kwh = None
             self._campaign_classification_at_start = None
             self._campaign_opening_target_kwh = self._campaign_objective_kwh(current)
@@ -8510,6 +8639,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # mid-quarter delivered that energy, and dropping it would report a
         # shortfall the plant did not have. True since beta.36; see above.
         realized = self._campaign_realized_now()
+        # **Measured fallback.** An objective counter that stayed at 0 (another
+        # campaign's quarters skipped, a restart, a row without a record) while the
+        # battery counter moved is not a campaign that did nothing. Used only when
+        # the objective counter shows no energy, and max rather than sum, so the
+        # same energy seen by both is never counted twice and absorbed production
+        # still never inflates a campaign that did record progress.
+        counter_delta, counter_flag = self._campaign_counter_delta()
+        realized_source = "objective_counter"
+        if realized <= 0.0 and counter_delta is not None and counter_delta > 0.0:
+            realized = counter_delta
+            realized_source = "battery_counter_fallback"
         quarters = self._campaign_quarters_admitted
         tolerance = self._completion_tolerance_kwh(target_kwh, quarters)
         # **Two questions, and beta.33 answered them with one word.** Whether the
@@ -8612,6 +8752,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             outcome = OUTCOME_CANCELED
         else:
             outcome = OUTCOME_PARTIAL
+        if outcome == OUTCOME_CANCELED and realized_source != "objective_counter":
+            # Energy was measured, so "canceled with nothing realised" is untrue.
+            outcome = OUTCOME_PARTIAL
         self._closed_campaign = {
             "campaign_id": campaign_id,
             # **Which attempt this was.** Two terminals for one economic campaign is
@@ -8645,6 +8788,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 None if target_kwh is None else round(target_kwh, 3)
             ),
             "objective_realized_kwh": round(realized, 3),
+            "realized_source": realized_source,
+            "counter_flag": counter_flag,
             # **Two bases the old pair could not express. beta.54, and both are
             # additive -- neither figure above changes value.**
             #
@@ -8779,6 +8924,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_planned_end_utc = None
         self._campaign_boundary = None
         self._campaign_started_at = None
+        self._campaign_counter_start_kwh = None
         self._campaign_frozen_target_kwh = None
         self._campaign_classification_at_start = None
         self._campaign_opening_target_kwh = None
@@ -9754,6 +9900,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
         ):
             return False
+        if active:
+            # Only a verified stop of a running dispatch: the receipt lets the
+            # release tail be read as our own, never as a foreign dispatch.
+            self._note_release_receipt(snapshot, now)
         await self._async_send_locked(
             plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
             now=now,
@@ -10117,6 +10267,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and start is not None
             and start <= now < start + timedelta(minutes=QUARTER_MINUTES)
         )
+        if (
+            not is_hold
+            and getattr(self, "_explicit_hold_row_now", False)
+            and not getattr(self, "_outage_confirmed", False)
+            and getattr(live, "source", None) == SOURCE_LP
+            and getattr(live, "current_row_action", None) == ACTION_HOLD
+            and start is not None
+            and 0
+            <= (now - (start + timedelta(minutes=QUARTER_MINUTES))).total_seconds()
+            < _HOLD_ROW_REFRESH_GRACE_S
+        ):
+            # The previous hold row just ended and the runner has not produced
+            # the new quarter's row yet: keep the flag for a short bounded
+            # window so the hold is not released and rewritten. Never during a
+            # confirmed outage.
+            self._hold_snapshot = snapshot
+            return
         self._explicit_hold_row_now = is_hold
         self._hold_snapshot = snapshot
         if not is_hold:
@@ -10350,6 +10517,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             del self._campaign_booking_rows[:overflow]
             self._campaign_booking_dropped += overflow
 
+    def _booking_counter_fallback(self, starts: list[str]) -> dict[str, float] | None:
+        """Return the counter delta per quarter without a recorded row.
+
+        ``{}`` when nothing is missing; ``None`` when any missing quarter has no
+        usable counter delta (counter missing or reset).
+        """
+        found: dict[str, float] = {}
+        if not starts:
+            return found
+        counters = getattr(self, "battery_quarter_counters", None)
+        if counters is None:
+            return None
+        for start in starts:
+            try:
+                delta = counters.delta(datetime.fromisoformat(start))
+            except ValueError:
+                return None
+            if isinstance(delta, str):
+                return None
+            found[start] = float(delta[0])
+        return found
+
     def _campaign_booking_report(self) -> dict[str, Any]:
         """Reconcile the booked battery kWh with the kWh measured in those quarters.
 
@@ -10405,9 +10594,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             row.get("quarter_start"): float(row.get("realized_battery_kwh") or 0.0)
             for row in self._campaign_row_records(self._campaign_id)
         }
-        if any(r["quarter_start"] not in recorded for r in booked_rows):
+        fallback = self._booking_counter_fallback(
+            [
+                r["quarter_start"]
+                for r in booked_rows
+                if r["quarter_start"] not in recorded
+            ]
+        )
+        if fallback is None:
             result["reason"] = "no_battery_record"
             return result
+        recorded.update(fallback)
+        if fallback:
+            result["booked_battery_source"] = "battery_counter_fallback"
         booked = sum(recorded[r["quarter_start"]] for r in booked_rows)
         result["booked_battery_kwh"] = round(booked, 4)
         try:
@@ -11109,33 +11308,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _handle_quarter_boundary(self, now: datetime) -> None:
-        """Close the finished quarter and refresh the derived values."""
-        self._sample(dt_util.as_local(now))
-        self._step_battery_owner(reading=False)
-        options = entry_options(self)
-        closing = (now - timedelta(minutes=15)).astimezone(UTC)
-        closing = closing.replace(
-            minute=closing.minute - closing.minute % 15, second=0, microsecond=0
+        """Close the finished quarter and refresh the derived values.
+
+        The plan refresh is requested on every path: a failing bookkeeping step
+        is logged and skipped, it never blocks the refresh.
+        """
+        _LOGGER.debug("Quarter tick received at %s", now)
+        try:
+            _quarter_bookkeeping(self, now)
+        finally:
+            self.hass.async_create_task(self.async_request_refresh())
+            _quarter_step("watchdog", self._arm_quarter_watchdog)
+
+    @callback
+    def _arm_quarter_watchdog(self) -> None:
+        """(Re)arm the one pending watchdog that checks the quarter got a round."""
+        self._cancel_quarter_watchdog_handle()
+        self._quarter_watchdog_unsub = async_call_later(
+            self.hass, QUARTER_WATCHDOG_SECONDS, self._quarter_watchdog_fire
         )
-        learn_obs = closing not in getattr(self, "_outage_quarters", ())
-        if learn_obs:
-            record_outdoor(self, now, observed_outdoor_c(self, options))
-        role_entities_now = getattr(self, "_role_entities", {})
-        airco_w = (
-            read_role_w(self.hass, role_entities_now["airco"])
-            if "airco" in role_entities_now
-            else None
-        )
-        if learn_obs:
-            record_indoor(
-                self,
-                now,
-                observed_indoor_c(self, options),
-                None if airco_w is None else airco_w / 1000,
+
+    @callback
+    def _cancel_quarter_watchdog_handle(self) -> None:
+        unsub = getattr(self, "_quarter_watchdog_unsub", None)
+        self._quarter_watchdog_unsub = None
+        if unsub is not None:
+            unsub()
+
+    async def _quarter_watchdog_fire(self, _now: datetime) -> None:
+        """Force one refresh when no plan round ran in the current quarter."""
+        self._quarter_watchdog_unsub = None
+        try:
+            shadow = self.ems_shadow
+            now = dt_util.utcnow()
+            last = shadow.last_round_at
+            if last is not None and _quarter_index(
+                last.astimezone(UTC)
+            ) == _quarter_index(now.astimezone(UTC)):
+                return
+            if shadow.retry_pending:
+                return  # a queued retry already runs the round
+            _LOGGER.warning(
+                "No plan round ran in the current quarter; forcing a refresh"
             )
-        if dt_util.as_local(now).minute == 0:
-            run_health(self)  # hourly; never raises
-        self.hass.async_create_task(self.async_request_refresh())
+            await self.async_refresh()
+        except Exception:
+            _LOGGER.warning("quarter watchdog refresh failed", exc_info=True)
 
     @callback
     def _handle_family_change(self, event: Event) -> None:
@@ -12160,6 +12378,137 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Raise one repair issue per fallback reason; delete after 3 LP cycles."""
         sync_fallback_issues(self, steering)
 
+    def _get_outage_autodetect(self) -> OutageAutodetectCache:
+        """Return the autodetect cache, built once with the registry callback."""
+        cache = self.__dict__.get("_outage_autodetect")
+        if cache is None:
+            cache = self._outage_autodetect = OutageAutodetectCache(
+                self.hass, on_invalidate=self._on_outage_registry_event
+            )
+        return cache
+
+    def _on_outage_registry_event(self) -> None:
+        """Flag only: arm one debounce timer; the recompute runs when it fires."""
+        self._outage_registry_dirty = True
+        if getattr(self, "_outage_registry_unsub", None) is None:
+            self._outage_registry_unsub = async_call_later(
+                self.hass, OUTAGE_VOLTAGE_WINDOW_S, self._handle_outage_registry_timer
+            )
+
+    @callback
+    def _handle_outage_registry_timer(self, _now: datetime) -> None:
+        self._outage_registry_unsub = None
+        if not self._outage_registry_dirty:
+            return
+        self._outage_registry_dirty = False
+        self._resubscribe_outage_voltage()
+
+    def _outage_voltage_set(self) -> tuple[str, ...]:
+        """The effective phase-voltage entities: configured, else discovered."""
+        try:
+            options = entry_options(self)
+            phases = effective_phases(options)
+            if not phases:
+                phases = self._get_outage_autodetect().phases(
+                    dt_util.utcnow().timestamp()
+                )
+            return tuple(sorted(set(phases.values())))
+        except Exception as err:
+            _LOGGER.debug("Outage voltage set failed (%s)", type(err).__name__)
+            return ()
+
+    def _resubscribe_outage_voltage(self) -> None:
+        """(Re)subscribe the voltage listener only when the entity set changed."""
+        entities = self._outage_voltage_set()
+        if entities == self._outage_voltage_entities and (
+            self._outage_voltage_unsub is not None or not entities
+        ):
+            return
+        if self._outage_voltage_unsub is not None:
+            self._outage_voltage_unsub()
+            self._outage_voltage_unsub = None
+        self._outage_voltage_entities = entities
+        if entities:
+            self._outage_voltage_unsub = async_track_state_change_event(
+                self.hass, list(entities), self._handle_outage_voltage
+            )
+
+    @callback
+    def _stop_outage_voltage_watch(self) -> None:
+        if self._outage_voltage_unsub is not None:
+            self._outage_voltage_unsub()
+            self._outage_voltage_unsub = None
+        if self._outage_registry_unsub is not None:
+            self._outage_registry_unsub()
+            self._outage_registry_unsub = None
+        self._outage_registry_dirty = False
+        self._outage_voltage_entities = ()
+
+    def _outage_threshold_v(self) -> float:
+        value = entry_options(self).get(CONF_OUTAGE_VOLTAGE_THRESHOLD_V)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        return float(_OUTAGE_DEFAULTS[CONF_OUTAGE_VOLTAGE_THRESHOLD_V])
+
+    def _voltage_crosses_threshold(self, event: Event) -> bool:
+        """Whether the event moves a phase across the outage threshold."""
+
+        def volt(state: Any) -> float | None:
+            try:
+                return float(state.state) if state is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        data = event.data
+        old, new = volt(data.get("old_state")), volt(data.get("new_state"))
+        if old is None or new is None:
+            return True
+        threshold = self._outage_threshold_v()
+        return (old < threshold) != (new < threshold)
+
+    @callback
+    def _handle_outage_voltage(self, event: Event) -> None:
+        """Run the light outage step on a phase-voltage change (rate limited)."""
+        last = self._outage_voltage_last_run
+        mono = time.monotonic()
+        if (
+            last is not None
+            and 0 <= mono - last < OUTAGE_VOLTAGE_WINDOW_S
+            and not self._voltage_crosses_threshold(event)
+        ):
+            return
+        self._outage_voltage_last_run = mono
+        self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
+
+    async def _async_outage_voltage_update(self, now: datetime) -> None:
+        """Detect, publish and stop a running hold; no solve, no refresh."""
+        try:
+            outage = self._publish_outage(now)
+            self._resubscribe_outage_voltage()
+            if (
+                getattr(self, "_outage_active", False)
+                and self.control_mode == CONTROL_MODE_ACTIVE
+                and self.config.control_execution_enabled
+            ):
+                async with self._execution_lock:
+                    snapshot = read_snapshot(self.hass, options=self._schedule_options)
+                    await self._async_outage_stop(now, snapshot)
+            self._push_outage_state(outage)
+        except Exception:
+            _LOGGER.exception("The voltage-triggered outage step failed")
+
+    def _push_outage_state(self, outage: dict[str, Any] | None) -> None:
+        """Show the new outage state on the entities without a refresh.
+
+        Replaces only ``data["outage"]`` (what the grid-outage binary sensor
+        reads) and notifies the listeners when the published state changed.
+        """
+        data = getattr(self, "data", None)
+        if not isinstance(data, dict) or data.get("outage") == outage:
+            return
+        self.data = {**data, "outage": outage}
+        self.async_update_listeners()
+
     def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
         """Publish the outage state and remember whether it is confirmed."""
         outage = self._detect_outage(now)
@@ -12233,9 +12582,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # No phase voltage is configured: use the voltage sensors of
                 # the recognised inverter device (cached, re-read on registry
                 # events), else the ones assigned on the battery's device.
-                cache = getattr(self, "_outage_autodetect", None)
-                if cache is None:
-                    cache = self._outage_autodetect = OutageAutodetectCache(self.hass)
+                cache = self._get_outage_autodetect()
                 anchor = getattr(
                     getattr(self, "config", None), "battery_soc_entity", None
                 )
@@ -15490,6 +15837,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return "not_executed"
 
         realised = float(mark.get("realized_kwh") or 0.0)
+        if realised <= 0.0 and mark.get("objective_boundary") == (
+            CAMPAIGN_BOUNDARY_BATTERY
+        ):
+            # The persisted objective figure is 0 but the pack may have taken
+            # energy before the restart: keep it, from the persisted counter start.
+            delta, _flag = self._counter_window_delta(
+                mark.get("battery_counter_start_kwh"),
+                self.read_battery_charge_counter_kwh(),
+                bool(self.config.battery_charge_energy_entity),
+            )
+            if delta is not None and delta > 0.0:
+                realised = delta
         target = mark.get("frozen_target_kwh")
         tolerance = mark.get("success_tolerance_kwh")
         if LIFECYCLE_KIND_STOPPED in marks:
@@ -20150,6 +20509,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return decision.current_reserve_frac * 100.0
 
+    def _planner_charge_limit_kw(self, soc_percent: float | None) -> float:
+        """Charge limit for the plan: the planner's value, never above configured.
+
+        Same figure the LP gets (``min(configured, learned) * (1 - margin)``), so
+        the charge command clamp that reads ``plan.state.limits.max_charge_kw``
+        agrees with the plan. An unreadable SoC or any failure falls back to the
+        configured maximum. Discharge is not involved.
+        """
+        configured = self.config.battery_max_charge_kw
+        try:
+            capacity = float(self.config.battery_capacity_kwh)
+            soc_kwh = None if soc_percent is None else soc_percent / 100.0 * capacity
+            limit = _planner_power_limits(self, self.config, soc_kwh, dt_util.utcnow())[
+                0
+            ]
+            if isinstance(limit, bool) or not isinstance(limit, int | float):
+                return configured
+            if not math.isfinite(limit):
+                return configured
+            return min(configured, float(limit))
+        except Exception:
+            _LOGGER.debug("Planner charge limit not applied", exc_info=True)
+            return configured
+
     def _build_battery_plan(
         self,
         *,
@@ -20189,10 +20572,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._reserve_percent_now(),
                 outage_confirmed=getattr(self, "_outage_confirmed", False),
             )
+            soc_percent = self._read_soc_percent()
             plan = build_plan(
-                soc_percent=self._read_soc_percent(),
+                soc_percent=soc_percent,
                 capacity_kwh=self.config.battery_capacity_kwh,
-                max_charge_kw=self.config.battery_max_charge_kw,
+                max_charge_kw=self._planner_charge_limit_kw(soc_percent),
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
                     resolve_coordinator_efficiency(self).value_pct

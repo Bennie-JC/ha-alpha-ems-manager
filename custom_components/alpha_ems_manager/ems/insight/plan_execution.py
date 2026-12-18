@@ -195,7 +195,7 @@ class PlanExecutionTrace:
         """
         if charge_w is None and discharge_w is None:
             return None
-        closed = self.close(now)
+        closed = self.close(now, soc_end_pct=soc_pct)
         slot = _floor(now)
         net_w = (charge_w or 0.0) - (discharge_w or 0.0)
         if self._slot is None:
@@ -216,7 +216,9 @@ class PlanExecutionTrace:
                 self._response_s = (now - max(command[0], slot)).total_seconds()
         return closed
 
-    def close(self, now: datetime) -> QuarterTrace | None:
+    def close(
+        self, now: datetime, soc_end_pct: float | None = None
+    ) -> QuarterTrace | None:
         """Emit the open quarter when ``now`` lies in a later one.
 
         The emitted trace (and ``last_unplanned``) carries no battery power or
@@ -224,6 +226,10 @@ class PlanExecutionTrace:
         ``resolve`` with the flow meter's quarter. The instant samples never
         give a battery value and nothing is held forward to the quarter end.
         The hold counters of a no-command quarter wait for ``resolve``.
+
+        ``soc_end_pct`` is the SoC at the quarter boundary (the sample that
+        opens the next quarter); without it the last SoC inside the quarter
+        is the end point.
         """
         if self._slot is None or _floor(now) <= self._slot:
             return None
@@ -251,7 +257,9 @@ class PlanExecutionTrace:
                 planned_action=None if record is None else record.action,
                 price=None if record is None else record.price,
                 soc_start_pct=self._soc_first,
-                soc_end_pct=self._soc_last,
+                soc_end_pct=(
+                    self._soc_last if soc_end_pct is None else float(soc_end_pct)
+                ),
                 command_written=command is not None,
                 measured_reason=REASON_PENDING,
             )

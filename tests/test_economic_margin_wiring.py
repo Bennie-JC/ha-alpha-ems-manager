@@ -148,3 +148,34 @@ def test_the_margin_is_read_from_the_configuration() -> None:
 # ===========================================================================
 # 7. mutation -- resetting the margin must be caught
 # ===========================================================================
+
+
+def test_min_charge_net_benefit_reaches_config_and_snapshot() -> None:
+    """Defaults and a non-default value both travel config -> snapshot."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import const, ems_bridge
+
+    assert const.DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR == 0.02
+    assert const.MIN_MIN_CHARGE_NET_BENEFIT_EUR == 0.0
+    assert const.CONF_MIN_CHARGE_NET_BENEFIT_EUR == "min_charge_net_benefit_eur"
+    assert (
+        "min_charge_net_benefit_eur"
+        in coordinator_module.SourceConfig.__dataclass_fields__
+    )
+    assert (
+        ems_bridge.BridgeSnapshot.__dataclass_fields__[
+            "min_charge_net_benefit_eur"
+        ].default
+        == 0.02
+    )
+
+    coordinator = SimpleNamespace(
+        config=SimpleNamespace(min_charge_net_benefit_eur=0.37)
+    )
+    from datetime import UTC, datetime
+
+    snap = ems_bridge.snapshot_from_coordinator(
+        coordinator, datetime(2030, 1, 1, tzinfo=UTC)
+    )
+    assert snap.min_charge_net_benefit_eur == 0.37

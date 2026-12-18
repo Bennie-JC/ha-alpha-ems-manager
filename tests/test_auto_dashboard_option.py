@@ -230,3 +230,17 @@ async def test_run_sync_stores_no_card_for_a_device_with_only_dead_entities(
         ("Dead socket", ()),
         ("Mixed socket", ("sensor.acme_live",)),
     ]
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, 0.02),
+        ({"min_charge_net_benefit_eur": 0.0}, 0.0),
+        ({"min_charge_net_benefit_eur": 0.31}, 0.31),
+        ({"min_charge_net_benefit_eur": None}, 0.02),
+    ],
+)
+def test_min_charge_net_benefit_from_entry(options, expected) -> None:
+    config = SourceConfig.from_entry(_entry(**options))
+    assert config.min_charge_net_benefit_eur == expected

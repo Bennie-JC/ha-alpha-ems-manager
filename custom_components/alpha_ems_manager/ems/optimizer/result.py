@@ -66,6 +66,21 @@ class DeviceIntent:
 
 
 @dataclass(frozen=True)
+class ChargeGateReport:
+    """Outcome of the per-charge net-benefit gate (see ``solve_joint_gated``).
+
+    ``dropped`` holds ``(first_step, last_step, charge_ac_kwh, net_eur)`` per
+    grid-charge run that was pinned to PV-only charging. ``resolve_failed`` is
+    True when the re-solve failed and the first plan was kept.
+    """
+
+    min_net_eur: float
+    dropped: tuple[tuple[int, int, float, float], ...] = ()
+    resolve_failed: bool = False
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class PlanResult:
     status: str
     objective_eur: float
@@ -82,6 +97,8 @@ class PlanResult:
     # One intent series per flexible device of the joint plan, keyed by load name.
     intents: dict[str, DeviceIntent] = field(default_factory=dict)
     raw: RawSolution | None = field(default=None, compare=False, repr=False)
+    # Set by the net-benefit gate when it acted; not part of plan equality.
+    charge_gate: ChargeGateReport | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         """JSON-safe dict; ``raw`` is left out."""

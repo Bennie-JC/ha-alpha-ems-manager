@@ -26,8 +26,12 @@ RETRY_EMPTY_S = 300.0
 class OutageAutodetectCache:
     """Resolve the phase voltages lazily and re-resolve on registry changes."""
 
-    def __init__(self, hass: Any) -> None:
+    def __init__(
+        self, hass: Any, on_invalidate: Callable[[], None] | None = None
+    ) -> None:
         self._hass = hass
+        # Optional hook called once per registry event; it must only flag.
+        self._on_invalidate = on_invalidate
         self._phases: dict[str, str] = {}
         self._valid = False
         self._read_at: float | None = None
@@ -39,6 +43,8 @@ class OutageAutodetectCache:
     @callback
     def _on_registry_event(self, _event: Any) -> None:
         self.invalidate()
+        if self._on_invalidate is not None:
+            self._on_invalidate()
 
     def listen(self) -> Callable[[], None]:
         """Register the registry listeners once; return the release callback."""

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Development line for 1.0.0-beta.78.
+
+## [1.0.0-beta.77]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+### Grid outage
+
+- Outage detection also runs on phase-voltage changes, so a running hold stops within seconds of a confirmed outage and the grid-outage sensor follows the voltage events. No new setting. (#2941)
+- Outage discovery uses the states scope also when the SoC entity's registry entry has no device and no config entry (YAML platform with unique id). (#2930, PR #2931)
+
+### Execution
+
+- The explicit-hold floor hold is not released at a quarter boundary while the LP row is stale (bounded grace, none during a confirmed outage). (#2899, PR #2936)
+- A release of the EMS's own floor hold records a receipt, so a stale read-back is not treated as foreign. (#2900, PR #2940)
+- The charge command clamp uses the planner charge-power margin and the learned limit. (#2901, PR #2942)
+- A skipped plan round is retried a limited number of times instead of waiting for the next quarter. (#2924, PR #2934)
+- Quarter-boundary bookkeeping is isolated per step so a failing step cannot block the plan refresh; a watchdog forces a refresh when no round ran. (#2923, #2925, PR #2938)
+- The post-arm observation timer is cancelled on unload or reload. (#2937, PR #2939)
+- The execution trace and the hold execution close each quarter with the SoC of the sample or tick that opens the next one. (#2926, PR #2928; #2927, PR #2929)
+
+### Optimizer
+
+- New option `min_charge_net_benefit_eur` (default 0.02, 0 switches it off) and its pure function. (#2902, PR #2933)
+- The per-charge net-benefit gate is applied to planned grid-charge runs; PV and recovery charges are never blocked. (#2907, PR #2944)
+
+### Campaigns and reporting
+
+- A campaign that realised a charge is judged on measured battery energy and is no longer closed as `Canceled 0.00`. (#2904, PR #2935)
+- The net-return sensor and the insight report show the cash result and the stored-energy value as separate figures with their sum. (#2906, PR #2932)
+
 ## [1.0.0-beta.76]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.76.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.76.md). All proof is synthetic; nothing is yet proven on a live installation.

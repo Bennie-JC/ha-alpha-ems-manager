@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.const import CAMPAIGN_BOUNDARY_BATTERY
 from custom_components.alpha_ems_manager.execution import CarriedQuarter
 
@@ -197,3 +198,100 @@ def test_sensor_output_ignores_the_battery_total_keys() -> None:
     assert with_keys is not None
     assert with_keys == view(legacy)
     assert with_keys.objective_realized_kwh == pytest.approx(1.0)
+
+
+# --- #2904: the close judges on the measured battery counter as a fallback ---
+
+
+def _closing(*, objective: float, start: float | None, end: float | None, reason: str):
+    """Return a coordinator ready for ``_close_campaign`` with counter readings."""
+    from types import SimpleNamespace as NS
+    from unittest.mock import MagicMock
+
+    c = object.__new__(coordinator_module.AlphaEmsCoordinator)
+    c._campaign_id = CID
+    c._campaign_instance_id = "i1"
+    c._campaign_boundary = CAMPAIGN_BOUNDARY_BATTERY
+    c._campaign_started_at = ROW_OPENS
+    c._campaign_counter_start_kwh = start
+    c._campaign_frozen_target_kwh = 2.38
+    c._campaign_realized_kwh = objective
+    c._campaign_quarters_admitted = 1
+    c._campaign_measurable = True
+    c._campaign_accrued_row = None
+    c._campaign_objective_rows = 1
+    c._campaign_booking_rows = []
+    c._campaign_booking_dropped = 0
+    c._campaign_opened_at = ROW_OPENS
+    c._campaign_run_id = "r1"
+    c._campaign_end_utc = ROW_OPENS
+    c._campaign_planned_end_utc = ROW_OPENS
+    c._closed_instances = []
+    c._quarter = None
+    c._completed_quarters = deque(maxlen=10)
+    c._instance_closed = lambda _i: False
+    c._campaign_objective_kwh = lambda _c: 2.38
+    c._read_soc_percent = lambda: None
+    c.data = {}
+    c._lifecycle_removed = MagicMock()
+    c._remember_final_campaign = MagicMock()
+    c._last_campaign_booking = None
+    c.config = NS(
+        battery_charge_energy_entity="sensor.charge", battery_capacity_kwh=10.0
+    )
+    c.read_battery_charge_counter_kwh = lambda: end
+    return c
+
+
+@pytest.mark.parametrize("reason", ["campaign_complete", "stage_a_hold"])
+def test_zero_objective_with_measured_energy_is_not_canceled(reason) -> None:
+    """AC-1: 0.00 objective, 2.23 kWh on the pack: not Canceled, measured source."""
+    c = _closing(objective=0.0, start=100.0, end=102.23, reason=reason)
+    c._close_campaign(ROW_OPENS, reason)
+    rec = c._closed_campaign
+    assert rec["outcome"] != "canceled"
+    assert rec["objective_realized_kwh"] == pytest.approx(2.23)
+    assert rec["realized_source"] == "battery_counter_fallback"
+    assert rec["counter_flag"] is None
+
+
+def test_zero_objective_and_zero_delta_still_closes_canceled() -> None:
+    """AC-2: both counters show nothing, so the existing Canceled stays."""
+    c = _closing(objective=0.0, start=100.0, end=100.0, reason="x")
+    c._close_campaign(ROW_OPENS, "stage_a_hold")
+    rec = c._closed_campaign
+    assert rec["outcome"] == "canceled"
+    assert rec["realized_source"] == "objective_counter"
+
+
+def test_canceled_precedence_is_kept_when_only_the_objective_has_energy() -> None:
+    c = _closing(objective=1.0, start=100.0, end=100.0, reason="x")
+    c._close_campaign(ROW_OPENS, "stage_a_hold")
+    assert c._closed_campaign["outcome"] == "canceled"
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "flag"),
+    [
+        (100.0, 50.0, "counter_reset"),
+        (None, 100.0, "counter_missing"),
+        (100.0, None, "counter_missing"),
+    ],
+)
+def test_counter_reset_or_missing_falls_back_and_flags(start, end, flag) -> None:
+    """AC-4: no exception, the objective counter is used, the flag is set."""
+    c = _closing(objective=0.5, start=start, end=end, reason="x")
+    c._close_campaign(ROW_OPENS, "stage_a_hold")
+    rec = c._closed_campaign
+    assert rec["objective_realized_kwh"] == pytest.approx(0.5)
+    assert rec["realized_source"] == "objective_counter"
+    assert rec["counter_flag"] == flag
+
+
+def test_same_energy_on_both_counters_is_not_double_counted() -> None:
+    """AC-6: max, never sum."""
+    c = _closing(objective=2.23, start=100.0, end=102.23, reason="x")
+    c._close_campaign(ROW_OPENS, "window_ended")
+    rec = c._closed_campaign
+    assert rec["objective_realized_kwh"] == pytest.approx(2.23)
+    assert rec["realized_source"] == "objective_counter"
