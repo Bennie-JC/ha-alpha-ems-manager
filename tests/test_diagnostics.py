@@ -191,6 +191,36 @@ async def test_outage_discovery_summary_is_pinned_and_has_no_entity_ids(
     assert "sensor." not in json.dumps(discovery)
 
 
+async def test_outage_listener_block_is_pinned_and_has_no_ids(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    keys = {
+        "subscribed",
+        "watched_inputs",
+        "last_trigger_at",
+        "last_step_result",
+        "steps_handled",
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert set(payload["outage"]["listener"]) == keys
+    coordinator._outage_voltage_unsub = lambda: None
+    coordinator._outage_voltage_entities = ("sensor.l1", "sensor.l2")
+    coordinator._outage_voltage_steps = 3
+    coordinator._outage_voltage_last_result = "ok"
+    coordinator._outage_voltage_last_trigger_at = dt_util.utcnow()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    listener = payload["outage"]["listener"]
+    assert set(listener) == keys
+    assert listener["subscribed"] is True
+    assert listener["watched_inputs"] == 2
+    assert listener["steps_handled"] == 3
+    assert listener["last_step_result"] == "ok"
+    assert isinstance(listener["last_trigger_at"], str)
+    assert "sensor." not in json.dumps(listener)
+    coordinator._outage_voltage_unsub = None
+
+
 async def test_source_availability_and_units_are_reported(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
