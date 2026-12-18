@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import time
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -157,6 +158,12 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
+from .register_probe import (
+    PROBE_INTERVAL_SECONDS,
+    PROBE_REGISTERS,
+    REASON_NO_SOURCE,
+    STATUS_UNAVAILABLE,
+)
 from .sensor import (
     _lp_current_row,
     _ng_next_action_value,
@@ -2158,6 +2165,46 @@ def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str
     }
 
 
+def register_probe_block(probe: Any) -> dict[str, Any]:
+    """Read-only register probe snapshot; hex addresses only, no writes.
+
+    A missing probe, one without a source or one that has not run yet reports
+    ``enabled: false`` and no registers.
+    """
+    block: dict[str, Any] = {
+        "enabled": False,
+        "last_read_at": None,
+        "interval_seconds": int(PROBE_INTERVAL_SECONDS),
+        "registers": {},
+    }
+    result = getattr(probe, "result", None)
+    if result is None or result.last_read is None:
+        return block
+    by_address = {r.address: r for r in result.registers}
+    rows = [by_address.get(a) for a in PROBE_REGISTERS]
+    if all(r is None or r.reason == REASON_NO_SOURCE for r in rows):
+        return block
+    block["enabled"] = True
+    # The runner stamps a monotonic clock; show it as a wall-clock time.
+    age = max(0.0, time.monotonic() - float(result.last_read))
+    block["last_read_at"] = (dt_util.utcnow() - timedelta(seconds=age)).isoformat()
+    for address, row in zip(PROBE_REGISTERS, rows, strict=True):
+        key = f"0x{address:04X}"
+        if row is None:
+            block["registers"][key] = {
+                "status": STATUS_UNAVAILABLE,
+                "raw": None,
+                "reason": REASON_NO_SOURCE,
+            }
+        else:
+            block["registers"][key] = {
+                "status": row.status,
+                "raw": row.raw,
+                "reason": row.reason,
+            }
+    return block
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -2187,6 +2234,7 @@ async def async_get_config_entry_diagnostics(
             "price_source": {"enabled": False},
             "health": None,
             "installation_profile": None,
+            "register_probe": register_probe_block(None),
         }
 
     config = coordinator.config
@@ -2527,6 +2575,9 @@ async def async_get_config_entry_diagnostics(
         # (#2718). In memory, at most 96, oldest first.
         "hold_execution": _hold_execution_block(coordinator),
         "quarter_history": _quarter_history_block(coordinator),
+        "register_probe": register_probe_block(
+            getattr(coordinator, "register_probe", None)
+        ),
         "pv": {
             "enabled": config.use_pv_forecast,
             # Probed **now**, not read from the last refresh. The two are not the
