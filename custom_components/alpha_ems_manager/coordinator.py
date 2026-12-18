@@ -10269,7 +10269,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         if (
             not is_hold
-            and self._explicit_hold_row_now
+            and getattr(self, "_explicit_hold_row_now", False)
             and not getattr(self, "_outage_confirmed", False)
             and getattr(live, "source", None) == SOURCE_LP
             and getattr(live, "current_row_action", None) == ACTION_HOLD

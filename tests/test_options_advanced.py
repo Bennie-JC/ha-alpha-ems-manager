@@ -68,6 +68,7 @@ async def test_advanced_page_has_only_optional_fields(
         "battery_charge_energy_entity",
         "battery_discharge_energy_entity",
         "minimum_trade_gain_eur",
+        "min_charge_net_benefit_eur",
         "grid_charge_margin_eur_per_kwh",
         "battery_throughput_cost_eur_per_kwh",
         "battery_export_margin_eur_per_kwh",

@@ -73,6 +73,7 @@ Proof level: synthetic test only.
 2. A running hold is stopped within seconds of a confirmed phase-voltage drop. The voltage step runs only when a phase crosses the outage threshold or at most once per 3 seconds, runs no solve and no refresh, and stops through the same outage stop as before. A hold is not renewed while an outage is active.
 3. The inverter's own discharge cutoff and the reserves are unchanged and are not written by the EMS.
 4. Operating-mode 2 is not an outage source. The discovery change for YAML-registered sensors only widens where the phase voltages are found.
+5. The faster outage reaction works only while Home Assistant itself runs, and does not help when Home Assistant loses power.
 
 ## Upgrade notes
 

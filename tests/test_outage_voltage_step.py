@@ -38,7 +38,7 @@ from .test_floor_enforcement_own_mode import (
     _snapshot,
 )
 
-PHASES = ["sensor.syn_l1", "sensor.syn_l2", "sensor.syn_l3"]
+PHASES = ["sensor.l1", "sensor.l2", "sensor.l3"]
 READBACK = 7
 
 
