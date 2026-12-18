@@ -194,6 +194,8 @@ def test_prepare_always_creates_store() -> None:
             price_retention_days=400,
             own_price_source_order=(),
             entsoe_token="",
+            probe_hub="",
+            probe_unit=1,
         )
         c.price_store = c.price_service = None
         loaded = []
