@@ -19897,7 +19897,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_two = stage_two
         self._pending_verify = verify
         self._pending_verify_stage_two = verify_stage_two
-        self._pending_power_kw = None if command is None else command.power_kw
+        # **Only a write that sustains or starts a charge leaves a power behind.** A
+        # reset, a release or an emergency stop writes zero, so it records none, even
+        # when a re-anchored plan (#2893) already has the next row open and a
+        # ``command`` was derived for it in the same refresh.
+        self._pending_power_kw = (
+            None
+            if command is None or resetting or releasing or degraded
+            else command.power_kw
+        )
         self._pending_command = command
         # Only an authorised start or increase arms the start cooldown, and only
         # once its write has landed (the staged send reads this).
