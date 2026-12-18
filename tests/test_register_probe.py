@@ -76,11 +76,11 @@ def test_call_type_is_ha_holding_read():
     import importlib.util
     import re
 
-    spec = importlib.util.find_spec("homeassistant.components.modbus.const")
-    text = Path(spec.origin).read_text()
+    root = Path(importlib.util.find_spec("homeassistant").origin).parent
+    text = (root / "components" / "modbus" / "const.py").read_text()
     match = re.search(r'^CALL_TYPE_REGISTER_HOLDING = "(\w+)"', text, re.M)
     assert match
-    assert rp._HOLDING_READ_CALL == match.group(1)
+    assert match.group(1) == rp._HOLDING_READ_CALL
 
 
 async def test_only_holding_reads_on_listed_addresses():  # AC-3
