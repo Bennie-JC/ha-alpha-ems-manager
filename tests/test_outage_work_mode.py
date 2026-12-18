@@ -229,10 +229,12 @@ async def test_listener_cancel_resubscribe_and_single(
     coord._resubscribe_outage_work_mode()  # a reload / repeat: still one
     assert [s["live"] for s in subs] == [True]
     # The effective entity changes: the old handle is cancelled first.
-    coord.entry.options[CONF_OUTAGE_DETECT_INVERTER_WORK_MODE] = "sensor.other_mode"
+    coord.entry.options[CONF_OUTAGE_DETECT_INVERTER_WORK_MODE] = (
+        "sensor.synthetic_other_mode"
+    )
     coord._resubscribe_outage_work_mode()
     assert [s["live"] for s in subs] == [False, True]
-    assert subs[1]["entities"] == ["sensor.other_mode"]
+    assert subs[1]["entities"] == ["sensor.synthetic_other_mode"]
     coord._stop_outage_work_mode_watch()
     assert [s["live"] for s in subs] == [False, False]
     coord._stop_outage_work_mode_watch()
@@ -247,8 +249,10 @@ async def test_discovered_entity_used_when_no_manual(
     coord.entry.options.pop(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE)
     monkeypatch.setattr(coord_mod, "discover_work_mode", lambda h, a: MODE)
     assert coord._effective_work_mode() == (MODE, "discovered")
-    coord.entry.options[CONF_OUTAGE_DETECT_INVERTER_WORK_MODE] = "sensor.manual"
-    assert coord._effective_work_mode() == ("sensor.manual", "manual")
+    coord.entry.options[CONF_OUTAGE_DETECT_INVERTER_WORK_MODE] = (
+        "sensor.synthetic_manual"
+    )
+    assert coord._effective_work_mode() == ("sensor.synthetic_manual", "manual")
 
 
 async def test_unchanged_state_does_not_run_a_step(
