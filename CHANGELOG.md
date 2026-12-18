@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Work for the next beta is collected here.
 
+## [1.0.0-beta.75]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.75.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.75.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+### Execution
+
+- A charge run whose first plan row is the current quarter is no longer refused as `opened_too_long_ago` when the takeover happens late in that quarter. It is re-anchored to the next quarter boundary (new outcome `reanchored_next_quarter`), so the charge is written within a quarter. New e2e scenario `charge_write_mid_quarter` and restart-cycle scenario `planned-charge`. (#2893, PR #2895)
+
+### Grid outage
+
+- Phase-voltage discovery for grid-outage detection now searches every device of the same integration entry as the battery, not only the SoC entity's device. The diagnostics carry a new `outage.discovery` summary without entity ids. The EN and NL emergency-power docs are corrected. (#2894, PR #2896)
+
 ## [1.0.0-beta.74]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md). All proof is synthetic; nothing is yet proven on a live installation.
