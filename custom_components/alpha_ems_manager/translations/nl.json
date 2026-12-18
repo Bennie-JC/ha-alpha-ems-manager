@@ -1546,16 +1546,52 @@
     },
     "sensor": {
       "outage_mode": {
-        "name": "Storingsmodus"
+        "name": "Storingsmodus",
+        "state": {
+          "normal": "Normaal",
+          "comfort": "Comfort",
+          "saving": "Besparen",
+          "survival": "Overleven",
+          "vital": "Vitaal",
+          "no_decision": "Geen besluit"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "outage_autonomy": {
-        "name": "Storingsautonomie"
+        "name": "Storingsautonomie",
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "outage_savings": {
-        "name": "Storingsbesparing"
+        "name": "Storingsbesparing",
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "outage_status": {
-        "name": "Storingsstatus"
+        "name": "Storingsstatus",
+        "state": {
+          "normal": "Normaal",
+          "comfort": "Comfort",
+          "saving": "Besparen",
+          "survival": "Overleven",
+          "vital": "Vitaal",
+          "no_decision": "Geen besluit"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "ng_decision_reason": {
         "name": "Reden besluit",
@@ -2043,7 +2079,20 @@
         "name": "Storingstoestand"
       },
       "outage_shadow_decision": {
-        "name": "Schaduwbesluit storing"
+        "name": "Schaduwbesluit storing",
+        "state": {
+          "normal": "Normaal",
+          "comfort": "Comfort",
+          "saving": "Besparen",
+          "survival": "Overleven",
+          "vital": "Vitaal",
+          "no_decision": "Geen besluit"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       }
     },
     "binary_sensor": {

@@ -4604,6 +4604,36 @@ def _outage_mode_value(coordinator: AlphaEmsCoordinator) -> str | None:
     return mode if mode in OUTAGE_MODES else None
 
 
+OUTAGE_NO_DECISION = "no_decision"
+
+
+def _outage_reason(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Why the outage figures are unknown; ``None`` when they can be computed."""
+    if _shadow_decision(coordinator) is None:
+        return OUTAGE_NO_DECISION
+    capacity = getattr(getattr(coordinator, "config", None), "battery_capacity_kwh", 0)
+    if not isinstance(capacity, (int, float)) or capacity <= 0:
+        return "no_battery_capacity"
+    if coordinator._read_soc_percent() is None:
+        return "soc_unavailable"
+    if coordinator._read_house_load_w() is None:
+        return "load_unavailable"
+    return None
+
+
+def _outage_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return {"reason": _outage_reason(coordinator)}
+
+
+def _outage_enum_state(mode: Any) -> str:
+    """A mode the enum sensors may publish; anything else is ``no_decision``."""
+    return mode if mode in OUTAGE_MODES else OUTAGE_NO_DECISION
+
+
+def _outage_mode_state(coordinator: AlphaEmsCoordinator) -> str:
+    return _outage_mode_value(coordinator) or OUTAGE_NO_DECISION
+
+
 def _outage_budget(coordinator: AlphaEmsCoordinator) -> Any:
     return getattr(_shadow_decision(coordinator), "budget", None)
 
@@ -4713,7 +4743,7 @@ def _outage_shadow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "outage_shadow_decision",
         dict(_shadow_report(coordinator) or {}),
         lambda c: (_shadow_report(c) or {}).get("mode"),
-    )
+    ) | _outage_reason_attributes(coordinator)
 
 
 def _outage_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -4723,7 +4753,7 @@ def _outage_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "outage_status",
         dict(report or {}),
         lambda c: (report or {}).get("mode"),
-    )
+    ) | _outage_reason_attributes(coordinator)
 
 
 SENSOR_OUTAGE_STATE = "outage_state"
@@ -4743,7 +4773,10 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         name="Outage shadow decision",
         icon="mdi:shield-search",
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda c: (_shadow_report(c) or {}).get("mode"),
+        translation_key=SENSOR_OUTAGE_SHADOW_DECISION,
+        device_class=SensorDeviceClass.ENUM,
+        options=[*OUTAGE_MODES, OUTAGE_NO_DECISION],
+        value_fn=lambda c: _outage_enum_state((_shadow_report(c) or {}).get("mode")),
         attributes_fn=_outage_shadow_attributes,
     ),
     # The next three stay available and report ``unknown`` when an input is
@@ -4752,7 +4785,10 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         key=SENSOR_OUTAGE_MODE,
         translation_key=SENSOR_OUTAGE_MODE,
         icon="mdi:transmission-tower-off",
-        value_fn=_outage_mode_value,
+        device_class=SensorDeviceClass.ENUM,
+        options=[*OUTAGE_MODES, OUTAGE_NO_DECISION],
+        value_fn=_outage_mode_state,
+        attributes_fn=_outage_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_AUTONOMY,
@@ -4760,6 +4796,7 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:battery-clock",
         native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=_outage_autonomy_value,
+        attributes_fn=_outage_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_SAVINGS,
@@ -4771,12 +4808,17 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.WATT,
         suggested_display_precision=0,
         value_fn=_outage_savings_value,
+        attributes_fn=_outage_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_STATUS,
         translation_key=SENSOR_OUTAGE_STATUS,
         icon="mdi:format-list-checks",
-        value_fn=lambda c: (_outage_status_report(c) or {}).get("mode"),
+        device_class=SensorDeviceClass.ENUM,
+        options=[*OUTAGE_MODES, OUTAGE_NO_DECISION],
+        value_fn=lambda c: _outage_enum_state(
+            (_outage_status_report(c) or {}).get("mode")
+        ),
         attributes_fn=_outage_status_attributes,
     ),
 )

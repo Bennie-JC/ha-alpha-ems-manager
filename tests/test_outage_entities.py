@@ -41,7 +41,8 @@ async def test_shadow_sensor_exists_when_configured_and_hides_ids(
     await hass.async_block_till_done()
     coordinator = setup_integration.runtime_data
     state = hass.states.get(ENTITY)
-    assert state.state == "unknown"
+    assert state.state == "no_decision"
+    assert state.attributes["reason"] == "no_decision"
     assert state.attributes["unavailable_reason"] == "outage_disabled"
 
     plan = Plan(
@@ -123,8 +124,11 @@ async def test_mode_autonomy_savings_unknown_without_inputs(
     coordinator.outage_shadow = None
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
-    for entity in (MODE, AUTONOMY, SAVINGS):
+    assert hass.states.get(MODE).state == "no_decision"
+    for entity in (AUTONOMY, SAVINGS):
         assert hass.states.get(entity).state == "unknown"
+    for entity in (MODE, AUTONOMY, SAVINGS):
+        assert hass.states.get(entity).attributes["reason"] == "no_decision"
 
 
 async def test_mode_autonomy_savings_values_and_partial_inputs(
@@ -140,6 +144,7 @@ async def test_mode_autonomy_savings_values_and_partial_inputs(
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
     assert hass.states.get(MODE).state == "saving"
+    assert hass.states.get(MODE).attributes["reason"] is None
     assert float(hass.states.get(AUTONOMY).state) == 5.0
     assert float(hass.states.get(SAVINGS).state) == 800.0
 
@@ -162,7 +167,7 @@ async def test_mode_autonomy_savings_values_and_partial_inputs(
     coordinator.outage_shadow = _decision("bogus", full)
     coordinator.async_update_listeners()
     await hass.async_block_till_done()
-    assert hass.states.get(MODE).state == "unknown"
+    assert hass.states.get(MODE).state == "no_decision"
     assert hass.states.get(SAVINGS).state == "unknown"
 
 
@@ -313,10 +318,53 @@ def test_outage_sensors_stay_unknown_with_a_reason(key, enabled, expected) -> No
     description = next(d for d in sensor_module.OUTAGE_SENSORS if d.key == key)
     coordinator = _outage_coordinator(enabled)
     assert description.available_fn is None
-    assert description.value_fn(coordinator) is None
+    value = description.value_fn(coordinator)
+    assert value == ("no_decision" if key != "outage_state" else None)
     attrs = description.attributes_fn(coordinator)
     assert attrs["unavailable_reason"] == expected
     assert attrs["unavailable_reason_text"] == UNAVAILABLE_REASONS[expected]
+
+
+def _reason_coordinator(decision, capacity=5.0, soc=50.0, load=500.0):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        config=SimpleNamespace(battery_capacity_kwh=capacity),
+        outage_shadow=SimpleNamespace(decision=decision),
+        _read_soc_percent=lambda: soc,
+        _read_house_load_w=lambda: load,
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"decision": None}, "no_decision"),
+        ({"decision": "d", "capacity": 0}, "no_battery_capacity"),
+        ({"decision": "d", "soc": None}, "soc_unavailable"),
+        ({"decision": "d", "load": None}, "load_unavailable"),
+        ({"decision": "d"}, None),
+        # Order: capacity before SoC before load.
+        (
+            {"decision": "d", "capacity": 0, "soc": None, "load": None},
+            "no_battery_capacity",
+        ),
+        ({"decision": "d", "soc": None, "load": None}, "soc_unavailable"),
+    ],
+)
+def test_outage_reason_priority(kwargs, expected) -> None:
+    assert sensor_module._outage_reason(_reason_coordinator(**kwargs)) == expected
+    by_key = {d.key: d for d in sensor_module.OUTAGE_SENSORS}
+    for key in ("outage_mode", "outage_autonomy", "outage_savings"):
+        attrs = by_key[key].attributes_fn(_reason_coordinator(**kwargs))
+        assert attrs["reason"] == expected
+
+
+def test_outage_enum_sensors_declare_no_decision_option() -> None:
+    by_key = {d.key: d for d in sensor_module.OUTAGE_SENSORS}
+    for key in ("outage_mode", "outage_status", "outage_shadow_decision"):
+        assert "no_decision" in by_key[key].options
+        assert by_key[key].translation_key == key
 
 
 def test_outage_sensor_values_are_unchanged_with_a_decision(monkeypatch) -> None:

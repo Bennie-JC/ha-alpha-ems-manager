@@ -1546,16 +1546,52 @@
     },
     "sensor": {
       "outage_mode": {
-        "name": "Outage mode"
+        "name": "Outage mode",
+        "state": {
+          "normal": "Normal",
+          "comfort": "Comfort",
+          "saving": "Saving",
+          "survival": "Survival",
+          "vital": "Vital",
+          "no_decision": "No decision"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "outage_autonomy": {
-        "name": "Outage autonomy"
+        "name": "Outage autonomy",
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "outage_savings": {
-        "name": "Outage savings"
+        "name": "Outage savings",
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "outage_status": {
-        "name": "Outage status"
+        "name": "Outage status",
+        "state": {
+          "normal": "Normal",
+          "comfort": "Comfort",
+          "saving": "Saving",
+          "survival": "Survival",
+          "vital": "Vital",
+          "no_decision": "No decision"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "ng_decision_reason": {
         "name": "Decision reason",
@@ -2043,7 +2079,20 @@
         "name": "Outage state"
       },
       "outage_shadow_decision": {
-        "name": "Outage shadow decision"
+        "name": "Outage shadow decision",
+        "state": {
+          "normal": "Normal",
+          "comfort": "Comfort",
+          "saving": "Saving",
+          "survival": "Survival",
+          "vital": "Vital",
+          "no_decision": "No decision"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       }
     },
     "binary_sensor": {
