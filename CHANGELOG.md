@@ -23,6 +23,14 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md`](docs/ems-ng/R
 
 - Quarter battery power and energy come from the battery flow meter, with coverage and a reason and no carried-forward value; the SoC cross-check sets soc_mismatch. (#2855, #2856)
 
+### Fixes after the first notes
+
+- Quarter battery energy prefers the energy-counter delta when both counters are configured. (#2857, PR #2890)
+- A floor hold written on an unknown command is released once the known step is a discharge that stays above the floor. (#2865, PR #2887)
+- The weather challenger load forecast is remembered and scored under flexible loads. (#2868, PR #2891)
+- Grid-outage phase-voltage discovery ignores ovp/uvp protection-limit sensors; only the source search changes. (#2883, PRs #2884 and #2889)
+- URL literal removed from dispatch.py. (#2877, PR #2888)
+
 ## [1.0.0-beta.73]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md), with the named synthetic tests per change. All proof is synthetic; nothing is yet proven on a live installation.
