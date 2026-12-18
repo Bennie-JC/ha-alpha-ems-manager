@@ -552,3 +552,76 @@ def test_ac14_no_solver_availability_prefix_names():
     assert files
     for path in files:
         assert not pattern.findall(path.read_text(encoding="utf-8")), path
+
+
+def _gapped(n, **kw):
+    price = [0.10] * (n // 2) + [0.40] * (n - n // 2)
+    base = {
+        "window": small_window(n),
+        "import_price": price,
+        "export_price": [0.0] * n,
+        "load_kwh": [0.4] * n,
+        "pv_kwh": [0.0] * n,
+        "actual_cash": [0.0] * n,
+        "soc_percent": [50.0] * n,
+        "actual_load_kw": [1.6] * n,
+    }
+    base.update(kw)
+    return opt(**base)
+
+
+def test_gaps_one_missing_load_quarter_is_filled_and_flagged():
+    out = opt(load_kwh=[0.4, None, 0.4, 0.4])
+    assert out["optimum_status"] == "ok"
+    assert "gaps_filled:1" in out["_flags"]
+    assert out["optimum_eur"] == pytest.approx(opt()["optimum_eur"])
+
+
+def test_gaps_complete_window_unchanged_and_unflagged():
+    out = opt()
+    assert out["optimum_status"] == "ok"
+    assert not any(f.startswith("gaps_filled") for f in out["_flags"])
+
+
+def test_gaps_longer_than_max_fill_is_incomplete():
+    out = _gapped(12, load_kwh=[0.4] * 4 + [None] * 3 + [0.4] * 5)
+    assert out["optimum_status"] == "incomplete_data"
+
+
+def test_gaps_more_than_threshold_is_incomplete():
+    load = [0.4, None, 0.4, None, 0.4, None, 0.4, None, 0.4, None, 0.4, 0.4]
+    assert _gapped(12, load_kwh=load)["optimum_status"] == "ok"
+    pv = [0.0, None, 0.0, None, 0.0, None, 0.0, None] + [0.0] * 4
+    out = _gapped(12, load_kwh=load, pv_kwh=pv)
+    assert out["optimum_status"] == "incomplete_data"
+
+
+def test_fill_gaps_rule():
+    assert optimum.fill_gaps([1.0, None, None, 4.0], 2, interpolate=True) == (
+        [1.0, 2.0, 3.0, 4.0],
+        2,
+    )
+    assert optimum.fill_gaps([1.0, None, 4.0], 2, interpolate=False) == (
+        [1.0, 1.0, 4.0],
+        1,
+    )
+    assert optimum.fill_gaps([None, 2.0, None], 2, interpolate=True) == (
+        [2.0, 2.0, 2.0],
+        2,
+    )
+    assert optimum.fill_gaps([None, None, None], 3, interpolate=True) is None
+
+
+def test_gaps_price_gap_is_carried_forward():
+    out = opt(import_price=[0.10, None, 0.40, 0.40])
+    assert out["optimum_status"] == "ok"
+    assert "gaps_filled:1" in out["_flags"]
+
+
+@pytest.mark.parametrize("n", [92, 100])
+def test_gaps_dst_length_windows_work_with_one_gap(n):
+    load = [0.4] * n
+    load[n // 2] = None
+    out = _gapped(n, load_kwh=load)
+    assert out["optimum_status"] == "ok"
+    assert "gaps_filled:1" in out["_flags"]
