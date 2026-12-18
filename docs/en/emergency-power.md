@@ -72,11 +72,18 @@ or "source unreadable"). An unreadable source is never shown as an outage.
 
 The entity creates no notification and no repair issue; it only shows the detection result.
 
-### The `ups` work mode is unconfirmed
+### The inverter work mode releases a hold
 
-The inverter work mode `ups` is a second source and is **off by default**: it is not in the
-default list of BAD work modes (`backup`, `off_grid`, `eps`). It stays unconfirmed until it has
-been tested on a real inverter. You can add `ups` to the BAD work-mode list yourself.
+The inverter work mode is a live source that only **releases**. Alpha EMS finds the work-mode
+entity of your inverter itself (same device or integration as the battery SoC entity); an
+entity you set in the options wins. When it reports UPS mode (text `ups`, `UPS Mode`, or the
+numeric code `2`), any running dispatch is released at once, without waiting for the next
+refresh, and nothing is written until the work mode has been Online again and the grid has
+been stable for the usual window. Wait, Bypass and Fault are not treated as an outage.
+
+The numeric code `2` counts by default whenever a work-mode entity exists. Switch "Use numeric
+UPS code 2" off in the options to turn it off. The work mode is never used to limit discharge,
+and the inverter cutoff and reserves are never written.
 
 ## Shadow by default
 

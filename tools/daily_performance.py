@@ -4,6 +4,9 @@
 Offline: reads diagnostics, recorder statistics and price files, never talks to
 Home Assistant and never opens a network connection. See
 ``docs/DAILY_PERFORMANCE.md``.
+
+The plan snapshot defaults to 16:30 local, 30 min before the window start; the
+offset from 17:00 is stated in the output.
 """
 
 from __future__ import annotations
@@ -38,8 +41,9 @@ Snapshot mode (no --start-diagnostics):
                          --current-snapshot FILE (diagnostics JSON)
   --snapshot-time ISO    required; when the snapshot was taken (ISO with offset;
                          a naive value means Europe/Amsterdam)
-  --plan-snapshot-time ISO  optional; default 17:30 local on the day of the
-                         plan's plan_meta.generated_at
+  --plan-snapshot-time ISO  optional; default 16:30 local (before the 17:00
+                         window start) on the day of the plan's
+                         plan_meta.generated_at
   --report-out FILE      required; the markdown report
   --chart-out FILE       required; chart data JSON (per day: actual, baseline,
                          plain, planned, optimum, missed)

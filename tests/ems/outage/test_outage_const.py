@@ -116,6 +116,11 @@ def test_default_confirm_seconds_match_the_state_machine_default():
     assert oc.DEFAULTS[oc.CONF_OUTAGE_CONFIRM_SECONDS] == DEFAULT_CONFIRM_S
 
 
-def test_ups_is_not_a_default_bad_work_mode():
-    assert "ups" not in oc.DEFAULT_OUTAGE_WORK_MODES
-    assert oc.DEFAULT_OUTAGE_WORK_MODES == ("backup", "off_grid", "eps")
+def test_ups_is_a_default_bad_work_mode():
+    assert oc.DEFAULT_OUTAGE_WORK_MODES == (
+        "backup",
+        "off_grid",
+        "eps",
+        "ups",
+        "ups_mode",
+    )
