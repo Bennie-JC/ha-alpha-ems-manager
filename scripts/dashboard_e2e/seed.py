@@ -215,23 +215,57 @@ PRICE_SHAPE_HOUR_AT_NOW = 13.25
 PV_SHAPE_HOUR_AT_NOW = 14.5
 
 
+#: The write scenario's charge must open in a quarter that starts *after* the LP
+#: takes over steering. The LP plans its first row on the current quarter, and
+#: Stage B admits a run only within ``PLAN_ADMISSION_LOOKBACK_SECONDS`` (120 s) of
+#: its window opening (``execution.carry_plan_verbose``: ``opened_too_long_ago``).
+#: A carried run keeps its window when later publications re-affirm it, so a
+#: takeover more than two minutes into a quarter left the charge unadmitted for
+#: the whole run and nothing was written: the outcome hung on the second of the
+#: quarter at which the third recovery solve landed. A trough of cheap quarters
+#: from the first boundary at least this far after the seed instant puts the
+#: charge in a future window, which the run admits before it opens, as in normal
+#: operation. Boot plus the recovery solves take about two to four minutes.
+WRITE_CHARGE_LEAD = timedelta(minutes=4)
+#: Quarters in the trough (room for the whole planned charge) and their prices:
+#: the first is the cheapest and each next one a little dearer, so the LP fills
+#: the trough from its first quarter rather than from any of equal price.
+WRITE_TROUGH_QUARTERS = 8
+WRITE_TROUGH_EUR_KWH = 0.0
+WRITE_TROUGH_STEP_EUR_KWH = 0.002
+
+
+def write_charge_start(now: datetime) -> datetime:
+    """The first UTC quarter boundary at least ``WRITE_CHARGE_LEAD`` after ``now``."""
+    earliest = now.astimezone(UTC) + WRITE_CHARGE_LEAD
+    floor = earliest.replace(
+        minute=earliest.minute - earliest.minute % 15, second=0, microsecond=0
+    )
+    return floor if floor == earliest else floor + timedelta(minutes=15)
+
+
 def shape_shift_hours(now: datetime, hour_at_now: float) -> float:
     """Hours added to a local hour so that ``now`` reads as ``hour_at_now``."""
     local_now = now.astimezone(MARKET_TZ)
     return hour_at_now - (local_now.hour + local_now.minute / 60)
 
 
-def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
+def price_store_document(
+    entry_id: str, now: datetime, charge_ahead: bool = False
+) -> dict[str, Any]:
     """The own price store with complete synthetic days for today and tomorrow.
 
     Built for the wall-clock ``now`` (the LP plans from the current quarter), in
     the ``.storage`` format ``ems_price_store.PriceStore`` reads. The price shape
     is shifted so that ``now`` sits at ``PRICE_SHAPE_HOUR_AT_NOW``: the charge
     write the harness asserts on must not depend on the hour the check runs.
+    ``charge_ahead`` adds the write scenario's trough from ``write_charge_start``,
+    so the charge does not depend on the second of the quarter either.
     """
     local_now = now.astimezone(MARKET_TZ)
     shift_h = shape_shift_hours(now, PRICE_SHAPE_HOUR_AT_NOW)
     today = local_now.date()
+    trough_start = write_charge_start(now) if charge_ahead else None
     days = {}
     for day in (today, today + timedelta(days=1)):
         prices = {}
@@ -239,6 +273,12 @@ def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
             local = start.astimezone(MARKET_TZ)
             hour = (local.hour + local.minute / 60 + shift_h) % 24
             prices[start.isoformat()] = synthetic_price(hour)
+            if trough_start is not None:
+                index = round((start - trough_start).total_seconds() / 900)
+                if 0 <= index < WRITE_TROUGH_QUARTERS:
+                    prices[start.isoformat()] = round(
+                        WRITE_TROUGH_EUR_KWH + index * WRITE_TROUGH_STEP_EUR_KWH, 5
+                    )
         days[day.isoformat()] = {
             "source": PRICE_SOURCE,
             "fetched_at": now.astimezone(UTC).isoformat(),
@@ -467,8 +507,14 @@ def seed_config_dir(
     port: int,
     scenario: str = "blocked",
     emergency_reserve: str = "off",
+    charge_ahead: bool = False,
 ) -> str:
-    """Write configuration, entries, stores and integration; return the entry id."""
+    """Write configuration, entries, stores and integration; return the entry id.
+
+    ``charge_ahead``: seed the write scenario's charge trough (see
+    ``WRITE_CHARGE_LEAD``). The dashboard e2e boot asks for it; the restart cycle
+    keeps the plain price shape and its own steering bound.
+    """
     entry_id = uuid.uuid4().hex.upper()[:26]
     frank_id = uuid.uuid4().hex.upper()[:26]
     storage = config_dir / ".storage"
@@ -480,7 +526,9 @@ def seed_config_dir(
             entry_id, frank_id, scenario, emergency_reserve, now=now
         ),
         **_recent_plant_documents(entry_id),
-        f"{DOMAIN}.{entry_id}.prices": price_store_document(entry_id, now),
+        f"{DOMAIN}.{entry_id}.prices": price_store_document(
+            entry_id, now, charge_ahead
+        ),
     }
     for key, document in documents.items():
         (storage / key).write_text(json.dumps(document))

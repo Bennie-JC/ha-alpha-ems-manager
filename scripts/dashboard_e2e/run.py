@@ -126,7 +126,12 @@ def run_write_scenario(args: argparse.Namespace, workdir: Path) -> list[str]:
         done, pid = start_boot(args, workdir, expect.WRITE_SCENARIO)
         base_url = done["base_url"]
         access = json.loads(token.token_path(workdir).read_text())["access_token"]
-        driven = drive.drive(base_url, access, expect.WRITE_SCENARIO)
+        driven = drive.drive(
+            base_url,
+            access,
+            expect.WRITE_SCENARIO,
+            timeout_s=drive.WRITE_DRIVE_TIMEOUT_S,
+        )
         print(
             json.dumps({"scenario": expect.WRITE_SCENARIO, "drive": driven}),
             file=sys.stderr,
