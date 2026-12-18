@@ -110,6 +110,7 @@ def _coordinator(*, power: float | None, claim: bool = True) -> SimpleNamespace:
     )
     coord._read_power = MagicMock(return_value=power)
     coord._read_soc_percent = MagicMock(return_value=40.0)
+    coord.async_update_listeners = MagicMock()
     return coord
 
 
@@ -221,3 +222,38 @@ def test_opening_tick_without_soc_keeps_the_last_soc_in_the_quarter() -> None:
     log.observe(_q(1), written_cutoff_pct=12, power_w=0, soc_pct=None)
     (entry,) = log.as_list()
     assert entry["soc_end_pct"] == 48
+
+
+def test_unchanged_identity_and_early_return_do_not_notify() -> None:
+    q0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    coord = _tick_coordinator(row_is_hold=True, start=q0, power=0.0)
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
+    assert coord.async_update_listeners.call_count == 1  # None -> record
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=2), None)
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=3), None)
+    assert coord.async_update_listeners.call_count == 1
+    # Early return: the row just ended, the flag is kept, the record untouched.
+    coord._outage_confirmed = False
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=15, seconds=10), None)
+    assert coord.async_update_listeners.call_count == 1
+    assert coord.hold_execution_record is not None
+    # Not a hold and no record: None -> None does not notify either.
+    idle = _tick_coordinator(row_is_hold=False, start=q0, power=0.0)
+    idle._hold_execution_record = None
+    idle._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
+    idle.async_update_listeners.assert_not_called()
+
+
+def test_one_change_notifies_exactly_once() -> None:
+    q0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    coord = _tick_coordinator(row_is_hold=True, start=q0, power=0.0)
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
+    assert coord.async_update_listeners.call_count == 1
+    # New decision for the same quarter: one more call.
+    coord._hold_preconditions.return_value["readback_fresh"] = False
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=2), None)
+    assert coord.async_update_listeners.call_count == 2
+    # Record cleared to None: one more call.
+    coord.ems_live.current_row_action = "self_consume"
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=3), None)
+    assert coord.async_update_listeners.call_count == 3
