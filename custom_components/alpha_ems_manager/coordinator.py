@@ -679,6 +679,7 @@ from .ems_runner import (
     LiveSelector,
     RefreshView,
     ShadowRunner,
+    _planner_power_limits,
     ev_options,
     observed_indoor_c,
     observed_outdoor_c,
@@ -20182,10 +20183,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._reserve_percent_now(),
                 outage_confirmed=getattr(self, "_outage_confirmed", False),
             )
+            soc_percent = self._read_soc_percent()
+            capacity_kwh = self.config.battery_capacity_kwh
+            # The command clamp follows the LP's charge bound (configured or
+            # learned limit, less the planner margin), never above configured.
+            max_charge_kw = min(
+                self.config.battery_max_charge_kw,
+                _planner_power_limits(
+                    self,
+                    self.config,
+                    None if soc_percent is None else soc_percent / 100 * capacity_kwh,
+                    dt_util.now(),
+                )[0],
+            )
             plan = build_plan(
-                soc_percent=self._read_soc_percent(),
-                capacity_kwh=self.config.battery_capacity_kwh,
-                max_charge_kw=self.config.battery_max_charge_kw,
+                soc_percent=soc_percent,
+                capacity_kwh=capacity_kwh,
+                max_charge_kw=max_charge_kw,
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
                     resolve_coordinator_efficiency(self).value_pct

@@ -86,3 +86,16 @@ def limits_for(coordinator, *, charged: float, run_minutes: float, now):
 
 
 # == 2. the run total is still bounded, and nothing catches up ==============
+
+
+def test_charge_limits_inverter_kw_is_the_lp_bound(monkeypatch) -> None:
+    """``_charge_limits`` reads the plan built with min(configured, learned) x 0.95."""
+    from datetime import UTC, datetime
+
+    from .test_ems_runner_power_limit import _build, _plan_coordinator, _state
+
+    coordinator = _plan_coordinator(monkeypatch, _state(charge=8.0))
+    coordinator._stage_b_decision = None
+    coordinator.data = {"battery_plan": _build(coordinator)}
+    limits = coordinator._charge_limits(None, datetime(2027, 1, 6, 12, tzinfo=UTC))
+    assert limits.inverter_kw == pytest.approx(8.0 * 0.95)

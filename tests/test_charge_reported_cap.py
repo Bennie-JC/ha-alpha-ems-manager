@@ -166,3 +166,22 @@ def test_coordinator_passes_the_pack_charge_limit_to_the_intent() -> None:
     assert capped.average_power_kw == 10.0
     free = coord._stage_b_intent(plan=plan(15.0), now=opens)
     assert free.average_power_kw == 12.0
+
+
+def test_stage_b_intent_clamps_on_the_plan_built_with_the_lp_bound(monkeypatch):
+    """The plan limit comes from ``_build_battery_plan``: learned 8 kW x 0.95."""
+    import pytest
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    from .test_ems_runner_power_limit import _build, _plan_coordinator, _state
+
+    decision, opens = _stage_a_decision()
+    coord = _plan_coordinator(monkeypatch, _state(charge=8.0))
+    coord._stage_b_decision = decision
+    coord._quarter = None
+    plan = _build(coord)
+    assert isinstance(coord, AlphaEmsCoordinator)
+    intent = coord._stage_b_intent(plan=plan, now=opens)
+    assert intent is not None
+    assert intent.average_power_kw == pytest.approx(8.0 * 0.95)

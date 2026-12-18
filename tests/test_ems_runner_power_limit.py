@@ -418,3 +418,160 @@ def test_margin_applies_when_apply_limits_raises():
 
 def test_the_margin_is_small_and_named():
     assert 0.0 < CHARGE_POWER_MARGIN_FRACTION <= 0.1
+
+
+# == the command clamp: the battery plan carries the LP's charge bound =======
+
+from datetime import date  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from custom_components.alpha_ems_manager import coordinator as coord_mod  # noqa: E402
+from custom_components.alpha_ems_manager.api import LoadForecast  # noqa: E402
+from custom_components.alpha_ems_manager.coordinator import (  # noqa: E402
+    AlphaEmsCoordinator,
+)
+
+PLAN_DAY = date(2027, 1, 6)
+CONFIGURED_KW = 10.0
+PLAN_RESERVE = {"off": None, "on_not_raised": 30.0, "on_raised": 40.0}
+
+
+def _plan_forecast(day) -> LoadForecast:
+    return LoadForecast(
+        day=day,
+        tz_key="Europe/Amsterdam",
+        interval_count=96,
+        intervals=(0.3,) * 96,
+        filled=(False,) * 96,
+        available=True,
+        unavailable_reason=None,
+        model_days=14,
+        confidence_percent=80.0,
+    )
+
+
+def _plan_coordinator(
+    monkeypatch, state, soc=50.0, reserve=None, configured=10.0, now=None
+):
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.entry = SimpleNamespace(data={}, options={})
+    coordinator.hass = SimpleNamespace()
+    coordinator.config = SimpleNamespace(
+        battery_capacity_kwh=10.0,
+        battery_max_charge_kw=configured,
+        battery_max_discharge_kw=7.0,
+        battery_min_soc_percent=15.0,
+    )
+    coordinator.achievable_power = state
+    coordinator.emergency_reserve = (
+        None
+        if reserve is None
+        else SimpleNamespace(enabled=True, current_reserve_frac=reserve / 100)
+    )
+    coordinator._outage_confirmed = False
+    coordinator._read_soc_percent = lambda: soc
+    coordinator._canonical_battery_power_w = lambda: 0.0
+    monkeypatch.setattr(
+        coord_mod,
+        "resolve_coordinator_efficiency",
+        lambda c: SimpleNamespace(value_pct=90),
+    )
+    monkeypatch.setattr(coord_mod, "physical_floor_percent", lambda v, o, d=None: v)
+    monkeypatch.setattr(coord_mod, "read_discharge_cutoff_percent", lambda h: None)
+    monkeypatch.setattr(coord_mod.dt_util, "now", lambda: now or NOW)
+    monkeypatch.setattr(
+        coord_mod,
+        "load_forecast_from",
+        lambda f, *, tz_key, **k: _plan_forecast(PLAN_DAY),
+    )
+    return coordinator
+
+
+def _build(coordinator):
+    return coordinator._build_battery_plan(
+        today=PLAN_DAY,
+        elapsed=40,
+        baseline_today=None,
+        tomorrow=None,
+        tz_key="Europe/Amsterdam",
+    )
+
+
+def _lp_charge(coordinator) -> float:
+    return ems_runner._planner_power_limits(coordinator, coordinator.config, 5.0, NOW)[
+        0
+    ]
+
+
+def test_plan_limit_is_configured_with_margin_without_learned_limit(monkeypatch):
+    coordinator = _plan_coordinator(monkeypatch, _state())
+    plan = _build(coordinator)
+    assert plan.state.limits.max_charge_kw == pytest.approx(CONFIGURED_KW * KEEP)
+    assert plan.state.limits.max_charge_kw == pytest.approx(_lp_charge(coordinator))
+
+
+def test_plan_limit_uses_the_lower_learned_limit_with_margin(monkeypatch):
+    coordinator = _plan_coordinator(monkeypatch, _state(charge=8.0))
+    plan = _build(coordinator)
+    assert plan.state.limits.max_charge_kw == pytest.approx(8.0 * KEEP)
+    assert plan.state.limits.max_charge_kw == pytest.approx(_lp_charge(coordinator))
+
+
+def test_plan_limit_never_exceeds_configured(monkeypatch):
+    coordinator = _plan_coordinator(monkeypatch, _state(charge=50.0))
+    plan = _build(coordinator)
+    assert plan.state.limits.max_charge_kw <= CONFIGURED_KW
+    assert plan.state.limits.max_charge_kw == pytest.approx(CONFIGURED_KW * KEEP)
+
+
+@pytest.mark.parametrize("case", ["expired", "retest", "not_computed", "no_soc"])
+def test_plan_limit_falls_back_to_configured_margin(monkeypatch, case):
+    state, soc, now = _state(charge=8.0), 50.0, None
+    if case == "expired":
+        state = _state(charge=8.0, age=timedelta(days=400))
+    elif case == "retest":
+        ttl = ap.AUTO_LIMIT_TTL + timedelta(minutes=1)
+        key = band_key("charge", 50.0)
+        state.apply_limits(50.0, 10.0, 7.0, NOW)
+        for step in (ttl, ttl + timedelta(hours=1)):
+            now = NOW + step
+            state.bands[key].last_evidence = now
+            state.apply_limits(50.0, 10.0, 7.0, now)
+        assert state.last_applied["charge"]["guard_reason"] == ap.GUARD_RETEST
+    elif case == "not_computed":
+        state = _state()
+    else:
+        soc = None
+    coordinator = _plan_coordinator(monkeypatch, state, soc=soc, now=now)
+    plan = _build(coordinator)
+    assert plan is not None
+    if case == "no_soc":
+        # No SoC: the plan has no state to clamp with; the LP side still falls
+        # back to configured x margin without raising.
+        assert plan.state is None
+        lp = ems_runner._planner_power_limits(
+            coordinator, coordinator.config, None, NOW
+        )[0]
+        assert lp == pytest.approx(CONFIGURED_KW * KEEP)
+        return
+    assert plan.state.limits.max_charge_kw == pytest.approx(CONFIGURED_KW * KEEP)
+    assert _lp_charge(coordinator) == pytest.approx(CONFIGURED_KW * KEEP)
+
+
+@pytest.mark.parametrize("reserve", PLAN_RESERVE)
+def test_plan_discharge_and_reserve_are_unchanged(monkeypatch, reserve):
+    with_limit = _plan_coordinator(
+        monkeypatch, _state(charge=8.0, discharge=3.0), reserve=PLAN_RESERVE[reserve]
+    )
+    plan = _build(with_limit)
+    base = _plan_coordinator(
+        monkeypatch, AchievablePowerState(), reserve=PLAN_RESERVE[reserve]
+    )
+    base.achievable_power = None
+    reference = _build(base)
+    assert plan.state.limits.max_charge_kw == pytest.approx(8.0 * KEEP)
+    assert reference.state.limits.max_charge_kw == pytest.approx(CONFIGURED_KW * KEEP)
+    assert plan.state.limits.max_discharge_kw == 7.0
+    assert reference.state.limits.max_discharge_kw == 7.0
+    assert plan.reserve == reference.reserve
+    assert plan.reserve.write_floor_percent == reference.reserve.write_floor_percent
