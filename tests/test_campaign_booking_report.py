@@ -269,3 +269,36 @@ def test_reconcile_is_read_only() -> None:
         c._campaign_measurable,
         c._campaign_booking_rows,
     )
+
+
+def _counters(*readings: tuple[int, float, float]):
+    """Return a quarter-counter recorder fed ``(minute_offset, charge, discharge)``."""
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        QuarterCounterDelta,
+    )
+
+    counters = QuarterCounterDelta()
+    for minutes, charge, discharge in readings:
+        counters.record(T0 + timedelta(minutes=minutes), charge, discharge)
+    return counters
+
+
+def test_booked_row_without_a_record_uses_the_counter_delta() -> None:
+    """#2904/AC-5: the counter delta replaces ``no_battery_record`` and is flagged."""
+    c = _bare([_trace(0, 1.0)])
+    c._accrue_campaign_progress(_quarter(0), 1.0)
+    c.battery_quarter_counters = _counters(
+        (-1, 10.0, 0.0), (14, 11.2, 0.0)
+    )  # the quarter before ends at 10.0, this one at 11.2
+    report = c.campaign_booking_report
+    assert report["reason"] != "no_battery_record"
+    assert report["booked_battery_kwh"] == pytest.approx(1.2)
+    assert report["booked_battery_source"] == "battery_counter_fallback"
+
+
+def test_booked_row_without_record_or_counter_stays_unknown() -> None:
+    """#2904/AC-5: with no usable counter delta the old answer is kept."""
+    c = _bare([_trace(0, 1.0)])
+    c._accrue_campaign_progress(_quarter(0), 1.0)
+    c.battery_quarter_counters = _counters((-1, 10.0, 0.0), (14, 9.0, 0.0))  # reset
+    assert c.campaign_booking_report["reason"] == "no_battery_record"
