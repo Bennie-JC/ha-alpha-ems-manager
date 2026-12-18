@@ -238,6 +238,39 @@ def _resolve_phase_ids(ids: list[str]) -> list[str]:
     return ids
 
 
+def _scan_states(
+    hass: HomeAssistant, anchor_entity_id: str, registry: er.EntityRegistry
+) -> tuple[str, dict[str, list[str]], set[str]]:
+    """Last resort for a SoC entity without a registry entry: scan the states.
+
+    Only sensors whose object id shares the SoC object id's prefix (the part
+    before the first underscore) count; entities with a registry entry of
+    another platform are skipped. Unavailable states still count.
+    """
+    if "." not in anchor_entity_id:
+        return "none", {}, set()
+    prefix = anchor_entity_id.split(".", 1)[1].lower().split("_", 1)[0]
+    if not prefix:
+        return "none", {}, set()
+    found: dict[str, list[str]] = {}
+    limited: set[str] = set()
+    for state in hass.states.async_all("sensor"):
+        entity_id = state.entity_id
+        if entity_id.split(".", 1)[1].lower().split("_", 1)[0] != prefix:
+            continue
+        if registry.async_get(entity_id) is not None:
+            continue
+        device_class = state.attributes.get("device_class")
+        key = phase_voltage_key(entity_id, device_class)
+        if key is not None:
+            found.setdefault(key, []).append(entity_id)
+            continue
+        limit_key = _phase_of(entity_id, device_class, limits=True)
+        if limit_key is not None:
+            limited.add(limit_key)
+    return "states", found, limited
+
+
 def _collect_phase_voltages(
     hass: HomeAssistant, anchor_entity_id: str | None
 ) -> tuple[str, dict[str, list[str]], set[str]]:
@@ -252,7 +285,7 @@ def _collect_phase_voltages(
     registry = er.async_get(hass)
     anchor = registry.async_get(anchor_entity_id)
     if anchor is None:
-        return "none", {}, set()
+        return _scan_states(hass, anchor_entity_id, registry)
     scope = "none"
     found: dict[str, list[str]] = {}
     limited: set[str] = set()
