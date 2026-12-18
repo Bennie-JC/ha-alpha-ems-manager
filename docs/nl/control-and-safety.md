@@ -152,6 +152,12 @@ schrijven), dan schakelt Alpha EMS over op een afwisseling van 5 en 10 minuten z
 nooit wegvalt, logt één waarschuwing, toont `deadman_fallback_active` in de diagnose en
 probeert de korte waarden hooguit één keer per uur opnieuw.
 
+Zolang een ingestelde storingsbron het net niet kan zien (de status is onbekend), vervalt een
+vloerhold van Alpha EMS: hij wordt via de normale vrijgave gestopt, nooit vernieuwd en er
+wordt geen nieuwe hold geschreven tot de bron weer goed meldt. Is er geen storingsbron
+ingesteld, dan verandert er niets. De eigen ontlaadgrens van de omvormer en de reserves
+blijven onaangeroerd.
+
 De controle die elke minuut het vermogen bijstuurt, **verlengt de looptijd bewust nooit**.
 Anders zou een technische controle een laadsessie verlengen die de economie niet heeft
 verlengd.

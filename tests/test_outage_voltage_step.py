@@ -274,3 +274,32 @@ async def test_grid_recovery_from_voltage_events_alone(
     assert coord.sends - sends_before == stop_sends
     # Each state change was pushed to the entities without a refresh.
     assert calls["notified"] >= 4
+
+
+async def test_drop_after_an_unknown_baseline_stops_the_hold_at_once(
+    hass: HomeAssistant, monkeypatch, freezer
+) -> None:
+    """AC-1: the source is UNKNOWN longer than confirm_s, then the voltage drops."""
+    calls: dict = {}
+    fake, coord = _prepare(hass, calls, monkeypatch)
+    _wire_publish(coord, calls)
+    freezer.move_to(NOW)
+    _volts(hass, "230")
+    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+    assert coord._floor_hold is not None
+    # Blind for far longer than the 30 s confirm window.
+    for offset in (0, 20, 45, 90):
+        await _step(hass, coord, freezer, NOW + timedelta(seconds=offset), "unknown")
+    assert coord.outage_status["grid"]["status"] == "unknown"
+    assert coord._outage_active is False
+    drop = NOW + timedelta(seconds=95)
+    with patch.object(coord_mod, "read_discharge_cutoff_percent", lambda h: READBACK):
+        # The real listener path: a state-change event, no tick, no refresh.
+        freezer.move_to(drop)
+        coord._outage_voltage_last_run = None
+        _volts(hass, "0")
+        await hass.async_block_till_done()
+    assert coord._outage_active is True
+    assert coord._floor_hold is None
+    assert fake.inverter_mode() == "self_consumption"
+    assert "refreshes" not in calls and "refresh" not in calls

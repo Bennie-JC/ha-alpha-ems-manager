@@ -151,6 +151,11 @@ Alpha EMS switches to a 5 and 10 minute alternation so the hold never lapses, lo
 warning, shows `deadman_fallback_active` in the diagnostics and retries the short values at
 most once per hour.
 
+While a configured outage source cannot see the grid (its status is unknown), a floor
+hold of Alpha EMS lapses: it is stopped through the normal release, never renewed and no new
+hold is written until the source reads good again. With no outage source configured nothing
+changes. The inverter's own discharge cutoff and the reserves are not touched.
+
 The check that adjusts power every minute **deliberately never extends it**. Otherwise a
 technical correction would extend a run the economics never extended.
 
