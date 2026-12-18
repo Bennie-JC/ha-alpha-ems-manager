@@ -35,6 +35,7 @@ async def test_shadow_sensor_exists_when_configured_and_hides_ids(
         options={
             **setup_integration.options,
             "outage_detect_inverter_work_mode": "sensor.test_invented_mode",
+            "outage_enabled": False,
         },
     )
     await hass.config_entries.async_reload(setup_integration.entry_id)
