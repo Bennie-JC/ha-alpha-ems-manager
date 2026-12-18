@@ -287,6 +287,30 @@ async def test_fallback_unexpected_shape_is_error():
     assert "KNMI fallback" in report.detail
 
 
+async def test_knmi_listing_404_is_unhealthy_and_does_not_raise():
+    session = FakeSession(FakeResponse(404), FakeResponse(404))
+    report = await _source(session, "test-key").async_fetch(NOW)
+    assert report.status is SourceStatus.ERROR
+    assert "feed returned HTTP 404" in report.detail
+    assert "KNMI fallback: KNMI Open Data returned HTTP 404" in report.detail
+    assert len(session.calls) == 2
+    assert "test-key" not in report.detail
+
+
+async def test_knmi_download_404_is_unhealthy_and_does_not_raise():
+    session = FakeSession(
+        FakeResponse(404),
+        _ok({"files": [{"filename": "w.json"}]}),
+        _ok({"temporaryDownloadUrl": "https://dl.example/w.json"}),
+        FakeResponse(404),
+    )
+    report = await _source(session, "test-key").async_fetch(NOW)
+    assert report.status is SourceStatus.ERROR
+    assert "KNMI fallback: KNMI Open Data returned HTTP 404" in report.detail
+    assert len(session.calls) == 4
+    assert "dl.example" not in report.detail
+
+
 async def test_cancelled_error_propagates():
     src = _source(FakeSession(asyncio.CancelledError()))
     with pytest.raises(asyncio.CancelledError):
