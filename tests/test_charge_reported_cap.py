@@ -1,6 +1,9 @@
 """Reported catch-up request is capped at the inverter ceiling (#2376, #2377)."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
 
 from custom_components.alpha_ems_manager.const import EXECUTION_STATE_ARMED
 from custom_components.alpha_ems_manager.dispatch import (
@@ -166,3 +169,33 @@ def test_coordinator_passes_the_pack_charge_limit_to_the_intent() -> None:
     assert capped.average_power_kw == 10.0
     free = coord._stage_b_intent(plan=plan(15.0), now=opens)
     assert free.average_power_kw == 12.0
+
+
+def test_stage_b_intent_clamps_to_the_plan_built_with_the_planner_limit(
+    monkeypatch,
+) -> None:
+    """AC-6: the limit ``_stage_b_intent`` reads comes from ``_build_battery_plan``."""
+    from .test_ems_runner_power_limit import (
+        KEEP,
+        PLAN_CONFIGURED_KW,
+        _state,
+        plan_coordinator,
+    )
+
+    # A learned limit of 3 kW: the plan, then the intent clamp, follow 3 x 0.95.
+    coord, plan = plan_coordinator(monkeypatch, _state(charge=3.0))
+    decision, opens = _stage_a_decision()
+    coord._stage_b_decision = decision
+    coord._quarter = None
+    # The intent reads the real built plan's limit; the rest is the same shell
+    # as in the test above.
+    shell = SimpleNamespace(
+        state=plan.state,
+        reserve=SimpleNamespace(write_floor_percent=20.0),
+        target_day=opens.date(),
+        start_index=56,
+    )
+    intent = coord._stage_b_intent(plan=shell, now=opens)
+    assert intent is not None
+    assert intent.average_power_kw == pytest.approx(3.0 * KEEP)
+    assert intent.average_power_kw < PLAN_CONFIGURED_KW

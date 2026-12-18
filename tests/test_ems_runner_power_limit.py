@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_mod
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.api import LoadForecast
 from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_TARGET_NORMAL,
 )
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.forecast.power_learn import (
     BandEntry,
@@ -190,7 +195,6 @@ def test_never_commanded_before_a_run_reports_not_computed():
 
 # --- bounded automatic application (P-1168) ---------------------------------
 
-from datetime import date  # noqa: E402
 
 from custom_components.alpha_ems_manager.ems.insight import (  # noqa: E402
     achievable_power as ap,
@@ -418,3 +422,220 @@ def test_margin_applies_when_apply_limits_raises():
 
 def test_the_margin_is_small_and_named():
     assert 0.0 < CHARGE_POWER_MARGIN_FRACTION <= 0.1
+
+
+# == the plan's charge limit (the command clamp source) follows the planner ===
+
+PLAN_DAY = date(2027, 1, 6)
+PLAN_CONFIGURED_KW = 5.0
+PLAN_CAPACITY_KWH = 10.0
+PLAN_SOC_PERCENT = 50.0  # the 50-70 band used by ``_state``
+PLAN_RESERVES = {"off": None, "on_not_raised": 30.0, "on_raised": 60.0}
+PLAN_MANUAL_FLOOR = 15.0
+PLAN_DISCHARGE_KW = 4.0
+
+
+def _flat_forecast(day):
+    return LoadForecast(
+        day=day,
+        tz_key="Europe/Amsterdam",
+        interval_count=96,
+        intervals=(0.3,) * 96,
+        filled=(False,) * 96,
+        available=True,
+        unavailable_reason=None,
+        model_days=14,
+        confidence_percent=80.0,
+    )
+
+
+def plan_coordinator(
+    monkeypatch,
+    state,
+    *,
+    reserve=None,
+    soc_percent=PLAN_SOC_PERCENT,
+    configured_kw=PLAN_CONFIGURED_KW,
+):
+    """A coordinator whose real ``_build_battery_plan`` has run; returns both."""
+    monkeypatch.setattr(
+        coordinator_mod,
+        "load_forecast_from",
+        lambda f, *, tz_key, **k: _flat_forecast(PLAN_DAY),
+    )
+    monkeypatch.setattr(
+        coordinator_mod,
+        "resolve_coordinator_efficiency",
+        lambda c: SimpleNamespace(value_pct=90),
+    )
+    monkeypatch.setattr(
+        coordinator_mod, "read_discharge_cutoff_percent", lambda h: 10.0
+    )
+    monkeypatch.setattr(coordinator_mod.dt_util, "utcnow", lambda: NOW)
+    coord = object.__new__(AlphaEmsCoordinator)
+    coord.entry = SimpleNamespace(
+        data={},
+        options={CONF_EMERGENCY_RESERVE_ENABLED: reserve is not None},
+    )
+    coord.hass = SimpleNamespace()
+    coord.config = SimpleNamespace(
+        battery_capacity_kwh=PLAN_CAPACITY_KWH,
+        battery_max_charge_kw=configured_kw,
+        battery_max_discharge_kw=PLAN_DISCHARGE_KW,
+        battery_min_soc_percent=PLAN_MANUAL_FLOOR,
+    )
+    coord.emergency_reserve = (
+        None
+        if reserve is None
+        else SimpleNamespace(
+            enabled=True,
+            current_reserve_frac=reserve / 100,
+            current_reserve_kwh=reserve / 100 * PLAN_CAPACITY_KWH,
+            backup_hours=None,
+        )
+    )
+    coord.achievable_power = state
+    coord._outage_confirmed = False
+    coord._floor_hold = None
+    coord._read_soc_percent = lambda: soc_percent
+    coord._canonical_battery_power_w = lambda: 0.0
+    plan = coord._build_battery_plan(
+        today=PLAN_DAY,
+        elapsed=40,
+        baseline_today=None,
+        tomorrow=None,
+        tz_key="Europe/Amsterdam",
+    )
+    assert plan is not None
+    coord.data = {"battery_plan": plan}
+    return coord, plan
+
+
+def _lp_charge_kw(coord, soc_percent=PLAN_SOC_PERCENT):
+    soc_kwh = None if soc_percent is None else soc_percent / 100 * PLAN_CAPACITY_KWH
+    return ems_runner._planner_power_limits(coord, coord.config, soc_kwh, NOW)[0]
+
+
+def test_plan_charge_limit_is_configured_with_margin_without_learned_limit(
+    monkeypatch,
+):
+    """AC-1: no learned limit, the plan limit is configured x 0.95 like the LP."""
+    coord, plan = plan_coordinator(monkeypatch, AchievablePowerState())
+    assert plan.state.limits.max_charge_kw == pytest.approx(PLAN_CONFIGURED_KW * KEEP)
+    assert plan.state.limits.max_charge_kw == pytest.approx(_lp_charge_kw(coord))
+
+
+def test_plan_charge_limit_uses_the_lower_learned_limit_with_margin(monkeypatch):
+    """AC-2: an active learned limit below configured wins, margin included."""
+    coord, plan = plan_coordinator(monkeypatch, _state(charge=3.0))
+    assert plan.state.limits.max_charge_kw == pytest.approx(3.0 * KEEP)
+    assert plan.state.limits.max_charge_kw == pytest.approx(_lp_charge_kw(coord))
+
+
+@pytest.mark.parametrize("learned", [None, 3.0, 9.0, 5.0])
+def test_plan_charge_limit_never_exceeds_configured(monkeypatch, learned):
+    """AC-3: also when the learned limit is above configured."""
+    state = _state(charge=learned) if learned else AchievablePowerState()
+    _, plan = plan_coordinator(monkeypatch, state)
+    assert plan.state.limits.max_charge_kw <= PLAN_CONFIGURED_KW
+
+
+def test_plan_charge_limit_is_clamped_if_the_planner_value_is_higher(monkeypatch):
+    """AC-3: the clamp itself, with a planner value forced above configured."""
+    monkeypatch.setattr(
+        coordinator_mod, "_planner_power_limits", lambda *a: (99.0, 4.0)
+    )
+    _, plan = plan_coordinator(monkeypatch, AchievablePowerState())
+    assert plan.state.limits.max_charge_kw == PLAN_CONFIGURED_KW
+
+
+@pytest.mark.parametrize("reserve", ["off", "on_not_raised", "on_raised"])
+def test_plan_discharge_reserve_and_write_floor_are_unchanged(monkeypatch, reserve):
+    """AC-4: only the charge limit moves; discharge, reserve and floor do not."""
+    percent = PLAN_RESERVES[reserve]
+    state = _state(charge=3.0, discharge=2.5)
+    _, plan = plan_coordinator(monkeypatch, state, reserve=percent)
+    # Discharge is the configured value, never the learned or margin one.
+    assert plan.state.limits.max_discharge_kw == PLAN_DISCHARGE_KW
+    expected_floor = (
+        PLAN_MANUAL_FLOOR if percent is None else max(PLAN_MANUAL_FLOOR, percent)
+    )
+    # Reference: the same coordinator with the pre-change (raw configured) limit.
+    monkeypatch.setattr(
+        coordinator_mod,
+        "_planner_power_limits",
+        lambda c, cfg, soc, now: (
+            cfg.battery_max_charge_kw,
+            cfg.battery_max_discharge_kw,
+        ),
+    )
+    _, ref = plan_coordinator(monkeypatch, state, reserve=percent)
+    assert plan.reserve == ref.reserve
+    assert plan.reserve.write_floor_percent == ref.reserve.write_floor_percent
+    assert plan.state.limits.max_discharge_kw == ref.state.limits.max_discharge_kw
+    assert replace(plan.state.limits, max_charge_kw=0.0) == replace(
+        ref.state.limits, max_charge_kw=0.0
+    )
+    assert plan.reserve.write_floor_percent >= expected_floor
+    assert plan.state.limits.max_charge_kw == pytest.approx(3.0 * KEEP)
+    assert ref.state.limits.max_charge_kw == PLAN_CONFIGURED_KW
+
+
+def _retest_state():
+    state = _state(charge=3.0)
+    key = band_key("charge", 50.0)
+    state.bands[key].confirmations = ap.AUTO_LIMIT_MIN_CONFIRMATIONS - 1
+    return state
+
+
+def _expired_state():
+    return _state(charge=3.0, age=ap.AUTO_LIMIT_TTL * 4)
+
+
+class _RaisingState:
+    def apply_limits(self, *a):
+        raise RuntimeError
+
+
+@pytest.mark.parametrize(
+    ("make_state", "soc_percent"),
+    [
+        (_retest_state, PLAN_SOC_PERCENT),
+        (_expired_state, PLAN_SOC_PERCENT),
+        (AchievablePowerState, PLAN_SOC_PERCENT),
+        (_RaisingState, PLAN_SOC_PERCENT),
+        (lambda: None, PLAN_SOC_PERCENT),
+    ],
+    ids=["retest", "expired", "not_computed", "raises", "no_state"],
+)
+def test_plan_charge_limit_falls_back_to_configured_margin(
+    monkeypatch, make_state, soc_percent
+):
+    """AC-5: no applicable learned limit, both sides give configured x 0.95."""
+    coord, plan = plan_coordinator(monkeypatch, make_state(), soc_percent=soc_percent)
+    assert plan.state.limits.max_charge_kw == pytest.approx(PLAN_CONFIGURED_KW * KEEP)
+    assert _lp_charge_kw(coord, soc_percent) == pytest.approx(PLAN_CONFIGURED_KW * KEEP)
+
+
+def test_plan_still_builds_when_the_planner_limit_raises(monkeypatch):
+    """AC-5: a failing planner helper falls back to configured, never None."""
+
+    def boom(*a):
+        raise RuntimeError
+
+    monkeypatch.setattr(coordinator_mod, "_planner_power_limits", boom)
+    _, plan = plan_coordinator(monkeypatch, AchievablePowerState())
+    assert plan.state.limits.max_charge_kw == PLAN_CONFIGURED_KW
+
+
+def test_unreadable_soc_falls_back_to_configured_margin(monkeypatch):
+    """AC-5: an unreadable SoC gives configured x 0.95 on the LP side and the helper.
+
+    With no SoC the battery plan itself is not built (``state`` is ``None``), so
+    the call site is covered through ``_planner_charge_limit_kw``.
+    """
+    coord, _ = plan_coordinator(monkeypatch, _state(charge=3.0))
+    assert _lp_charge_kw(coord, None) == pytest.approx(PLAN_CONFIGURED_KW * KEEP)
+    assert coord._planner_charge_limit_kw(None) == pytest.approx(
+        PLAN_CONFIGURED_KW * KEEP
+    )

@@ -648,6 +648,7 @@ from .ems.outage.publisher import (
     outage_detection_configured,
 )
 from .ems.outage.state import OutageState
+from .ems.planner.loop import _quarter_index
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
 from .ems.prices.types import build_price_day
@@ -688,6 +689,7 @@ from .ems_runner import (
     LiveSelector,
     RefreshView,
     ShadowRunner,
+    _planner_power_limits,
     ev_options,
     observed_indoor_c,
     observed_outdoor_c,
@@ -1009,6 +1011,8 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+#: Seconds after a quarter tick at which the watchdog checks for a plan round.
+QUARTER_WATCHDOG_SECONDS = 30
 #: Seconds after a hold row ended during which a stale ``ems_live`` keeps the
 #: explicit-hold flag, until the runner has produced the row of the new quarter.
 _HOLD_ROW_REFRESH_GRACE_S = 30
@@ -2289,6 +2293,51 @@ def _price_stored_days(
     return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
 
 
+def _quarter_step(name: str, step: Any, *args: Any) -> None:
+    """Run one boundary bookkeeping step; a failure is logged, never raised."""
+    try:
+        step(*args)
+    except Exception:
+        _LOGGER.warning("quarter boundary step %s failed", name, exc_info=True)
+
+
+def _quarter_bookkeeping(coord: Any, now: datetime) -> None:
+    """The accounting steps of a quarter boundary, each isolated."""
+    step = _quarter_step
+    step("sample", coord._sample, dt_util.as_local(now))
+    step("battery_owner", lambda: coord._step_battery_owner(reading=False))
+    options = entry_options(coord)
+    closing = (now - timedelta(minutes=15)).astimezone(UTC)
+    closing = closing.replace(
+        minute=closing.minute - closing.minute % 15, second=0, microsecond=0
+    )
+    learn_obs = closing not in getattr(coord, "_outage_quarters", ())
+    if learn_obs:
+        step(
+            "record_outdoor",
+            lambda: record_outdoor(coord, now, observed_outdoor_c(coord, options)),
+        )
+    role_entities_now = getattr(coord, "_role_entities", {})
+
+    def _indoor() -> None:
+        airco_w = (
+            read_role_w(coord.hass, role_entities_now["airco"])
+            if "airco" in role_entities_now
+            else None
+        )
+        record_indoor(
+            coord,
+            now,
+            observed_indoor_c(coord, options),
+            None if airco_w is None else airco_w / 1000,
+        )
+
+    if learn_obs:
+        step("record_indoor", _indoor)
+    if dt_util.as_local(now).minute == 0:
+        step("run_health", lambda: run_health(coord))  # hourly
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -2435,6 +2484,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.execution_targets: tuple[dict[str, Any], ...] = ()
         #: Shadow LP runner (plans, never sends); see ``ems_runner``.
         self.ems_shadow = ShadowRunner()
+        self._quarter_watchdog_unsub: Any = None
         #: Insight snapshot of the shadow LP plan; ``off`` before the first run.
         self.insight = build_snapshot(
             None,
@@ -3383,6 +3433,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(self._stop_price_watch)
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
+        self.entry.async_on_unload(self._cancel_quarter_watchdog_handle)
 
         watched = [
             entity_id
@@ -3489,6 +3540,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # no coverage: the gap is reported, never filled in.
         self._sample(dt_util.now())
         self._schedule_early_floor_hold()
+        self._arm_quarter_watchdog()
 
     @callback
     def _run_tariff_status_check(self, now: datetime) -> None:
@@ -9848,6 +9900,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
         ):
             return False
+        if active:
+            # Only a verified stop of a running dispatch: the receipt lets the
+            # release tail be read as our own, never as a foreign dispatch.
+            self._note_release_receipt(snapshot, now)
         await self._async_send_locked(
             plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
             now=now,
@@ -11252,33 +11308,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _handle_quarter_boundary(self, now: datetime) -> None:
-        """Close the finished quarter and refresh the derived values."""
-        self._sample(dt_util.as_local(now))
-        self._step_battery_owner(reading=False)
-        options = entry_options(self)
-        closing = (now - timedelta(minutes=15)).astimezone(UTC)
-        closing = closing.replace(
-            minute=closing.minute - closing.minute % 15, second=0, microsecond=0
+        """Close the finished quarter and refresh the derived values.
+
+        The plan refresh is requested on every path: a failing bookkeeping step
+        is logged and skipped, it never blocks the refresh.
+        """
+        _LOGGER.debug("Quarter tick received at %s", now)
+        try:
+            _quarter_bookkeeping(self, now)
+        finally:
+            self.hass.async_create_task(self.async_request_refresh())
+            _quarter_step("watchdog", self._arm_quarter_watchdog)
+
+    @callback
+    def _arm_quarter_watchdog(self) -> None:
+        """(Re)arm the one pending watchdog that checks the quarter got a round."""
+        self._cancel_quarter_watchdog_handle()
+        self._quarter_watchdog_unsub = async_call_later(
+            self.hass, QUARTER_WATCHDOG_SECONDS, self._quarter_watchdog_fire
         )
-        learn_obs = closing not in getattr(self, "_outage_quarters", ())
-        if learn_obs:
-            record_outdoor(self, now, observed_outdoor_c(self, options))
-        role_entities_now = getattr(self, "_role_entities", {})
-        airco_w = (
-            read_role_w(self.hass, role_entities_now["airco"])
-            if "airco" in role_entities_now
-            else None
-        )
-        if learn_obs:
-            record_indoor(
-                self,
-                now,
-                observed_indoor_c(self, options),
-                None if airco_w is None else airco_w / 1000,
+
+    @callback
+    def _cancel_quarter_watchdog_handle(self) -> None:
+        unsub = getattr(self, "_quarter_watchdog_unsub", None)
+        self._quarter_watchdog_unsub = None
+        if unsub is not None:
+            unsub()
+
+    async def _quarter_watchdog_fire(self, _now: datetime) -> None:
+        """Force one refresh when no plan round ran in the current quarter."""
+        self._quarter_watchdog_unsub = None
+        try:
+            shadow = self.ems_shadow
+            now = dt_util.utcnow()
+            last = shadow.last_round_at
+            if last is not None and _quarter_index(
+                last.astimezone(UTC)
+            ) == _quarter_index(now.astimezone(UTC)):
+                return
+            if shadow.retry_pending:
+                return  # a queued retry already runs the round
+            _LOGGER.warning(
+                "No plan round ran in the current quarter; forcing a refresh"
             )
-        if dt_util.as_local(now).minute == 0:
-            run_health(self)  # hourly; never raises
-        self.hass.async_create_task(self.async_request_refresh())
+            await self.async_refresh()
+        except Exception:
+            _LOGGER.warning("quarter watchdog refresh failed", exc_info=True)
 
     @callback
     def _handle_family_change(self, event: Event) -> None:
@@ -20434,6 +20509,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return decision.current_reserve_frac * 100.0
 
+    def _planner_charge_limit_kw(self, soc_percent: float | None) -> float:
+        """Charge limit for the plan: the planner's value, never above configured.
+
+        Same figure the LP gets (``min(configured, learned) * (1 - margin)``), so
+        the charge command clamp that reads ``plan.state.limits.max_charge_kw``
+        agrees with the plan. An unreadable SoC or any failure falls back to the
+        configured maximum. Discharge is not involved.
+        """
+        configured = self.config.battery_max_charge_kw
+        try:
+            capacity = float(self.config.battery_capacity_kwh)
+            soc_kwh = None if soc_percent is None else soc_percent / 100.0 * capacity
+            limit = _planner_power_limits(self, self.config, soc_kwh, dt_util.utcnow())[
+                0
+            ]
+            if isinstance(limit, bool) or not isinstance(limit, int | float):
+                return configured
+            if not math.isfinite(limit):
+                return configured
+            return min(configured, float(limit))
+        except Exception:
+            _LOGGER.debug("Planner charge limit not applied", exc_info=True)
+            return configured
+
     def _build_battery_plan(
         self,
         *,
@@ -20473,10 +20572,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._reserve_percent_now(),
                 outage_confirmed=getattr(self, "_outage_confirmed", False),
             )
+            soc_percent = self._read_soc_percent()
             plan = build_plan(
-                soc_percent=self._read_soc_percent(),
+                soc_percent=soc_percent,
                 capacity_kwh=self.config.battery_capacity_kwh,
-                max_charge_kw=self.config.battery_max_charge_kw,
+                max_charge_kw=self._planner_charge_limit_kw(soc_percent),
                 max_discharge_kw=self.config.battery_max_discharge_kw,
                 round_trip_efficiency_percent=(
                     resolve_coordinator_efficiency(self).value_pct
