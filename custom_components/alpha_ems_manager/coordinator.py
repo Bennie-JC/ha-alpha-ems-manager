@@ -225,6 +225,8 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
+    CONF_PROBE_HUB,
+    CONF_PROBE_UNIT,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
@@ -300,7 +302,7 @@ from .const import (
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     DISPATCH_POWER_STEP_KW,
-    DOMAIN,  # noqa: F401  (patched by tests)
+    DOMAIN,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ANNOUNCE_LEAD_MINUTES,
@@ -875,6 +877,7 @@ from .realized import (
     realized_window,
     soc_series_to_energy,
 )
+from .register_probe import PROBE_INTERVAL_SECONDS, HubHoldingReader, ProbeRunner
 from .safety import (
     ControlContext,
     ExecutionDecision,
@@ -1199,6 +1202,19 @@ def _price_source_order(raw: Any) -> tuple[str, ...]:
     return DEFAULT_OWN_PRICE_SOURCE_ORDER
 
 
+#: Upper bound for one probe round (eleven reads of 10 s each, plus slack).
+_REGISTER_PROBE_ROUND_TIMEOUT = 150.0
+
+
+def _probe_unit(raw: Any) -> int:
+    """Return the probe slave id; anything unusable falls back to 1."""
+    try:
+        unit = int(raw)
+    except (TypeError, ValueError):
+        return 1
+    return unit if 1 <= unit <= 247 else 1
+
+
 def _retention_days(raw: Any) -> int:
     """Return the stored retention in days (0 = unlimited), default if invalid."""
     value = _optional_number(raw)
@@ -1363,6 +1379,10 @@ class SourceConfig:
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
     #: Secret: never log it or put it in diagnostics.
     entsoe_token: str = field(default="", repr=False)
+    #: Optional read-only register probe: core modbus hub name and slave id.
+    #: An empty hub name means no source and no traffic.
+    probe_hub: str = ""
+    probe_unit: int = 1
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -1568,6 +1588,8 @@ class SourceConfig:
                 value(CONF_OWN_PRICE_SOURCE_ORDER)
             ),
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
+            probe_hub=str(value(CONF_PROBE_HUB) or "").strip(),
+            probe_unit=_probe_unit(value(CONF_PROBE_UNIT)),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             auto_dashboard=bool(value(CONF_AUTO_DASHBOARD, DEFAULT_AUTO_DASHBOARD)),
@@ -2437,6 +2459,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.priced_quarters_error: str | None = None
         self._priced_quarters_cache: tuple[Any, Any] | None = None
         self.price_service: PriceService | None = None
+        #: Read-only register probe (never writes); its ``result`` is for diagnostics.
+        self.register_probe: ProbeRunner | None = None
+        self._register_probe_task: asyncio.Task[None] | None = None
         self.store = LearningStore(hass, entry.entry_id)
         #: Holds the forecast error trend across restarts.
         self.runtime_store = EmsRuntimeStore(hass, entry.entry_id)
@@ -3272,6 +3297,46 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # -- lifecycle -------------------------------------------------------
 
+    def _start_register_probe(self) -> None:
+        """Start the read-only probe in its own task; it never blocks a refresh.
+
+        Without a configured hub there is no reader and no task, so no call is
+        ever made. Later rounds go through the runner's own 900 s gate.
+        """
+        hub = self.config.probe_hub
+        reader = (
+            HubHoldingReader(self.hass, hub, self.config.probe_unit) if hub else None
+        )
+        runner = ProbeRunner(reader, time.monotonic)
+        self.register_probe = runner
+        if reader is None:
+            return
+        self._register_probe_task = self.entry.async_create_background_task(
+            self.hass,
+            self._async_register_probe_loop(runner),
+            name=f"{DOMAIN}_register_probe_{self.entry.entry_id}",
+        )
+        self.entry.async_on_unload(self._cancel_register_probe)
+
+    @callback
+    def _cancel_register_probe(self) -> None:
+        task, self._register_probe_task = self._register_probe_task, None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _async_register_probe_loop(self, runner: ProbeRunner) -> None:
+        """Run a round now, then re-check at the runner's interval."""
+        while True:
+            try:
+                await asyncio.wait_for(
+                    runner.async_maybe_run(), _REGISTER_PROBE_ROUND_TIMEOUT
+                )
+            except TimeoutError:
+                _LOGGER.debug("Register probe round timed out")
+            except Exception:
+                _LOGGER.debug("Register probe round failed", exc_info=True)
+            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
 
@@ -3281,6 +3346,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        self._start_register_probe()
         await self.runtime_store.async_load()
         self.achievable_power = AchievablePowerState.from_dict(
             self.runtime_store.get("achievable_power")
