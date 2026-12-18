@@ -141,6 +141,7 @@
       "invalid_outage_selection": "De selectie kon niet worden opgeslagen.",
       "invalid_outage_policy": "De prioriteit of acties zijn niet geldig. P0 kan nooit worden uitgeschakeld.",
       "invalid_outage_assumption": "Vul een waarde binnen het toegestane bereik in. P90 mag niet korter zijn dan P50.",
+      "phase_voltages_incomplete": "Kies drie verschillende spanningssensoren, één per fase, of laat alle drie leeg.",
       "ev_min_soc_above_target": "Het minimale laadniveau mag niet hoger zijn dan het doel.",
       "ev_target_soc_above_limit": "Het doelniveau mag niet hoger zijn dan de laadlimiet van de auto.",
       "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult."
@@ -644,9 +645,15 @@
           "outage_duration_p50_hours": "Typische uitvalduur, P50 (uur)",
           "outage_duration_p90_hours": "Lange uitvalduur, P90 (uur)",
           "outage_min_dwell_minutes": "Minimale tijd in een modus (minuten)",
-          "outage_protected_extra": "Beschermde categorieën"
+          "outage_protected_extra": "Beschermde categorieën",
+          "outage_phase_voltage_1": "Spanningssensor fase 1",
+          "outage_phase_voltage_2": "Spanningssensor fase 2",
+          "outage_phase_voltage_3": "Spanningssensor fase 3"
         },
         "data_description": {
+          "outage_phase_voltage_1": "Optioneel. Kies alle drie de sensoren of geen. Handmatig gaat boven automatisch vinden.",
+          "outage_phase_voltage_2": "Optioneel. Vereist ook fase 1 en 3, elk een andere sensor.",
+          "outage_phase_voltage_3": "Optioneel. Vereist ook fase 1 en 2. Alle drie leeg: automatisch vinden.",
           "outage_protected_extra": "Basiscategorieën zijn altijd beschermd. Extra categorieën kun je alleen toevoegen.",
           "outage_balance_profile": "Verschuift de aangenomen uitvalduur. Standaard intelligent.",
           "outage_phase_limit_kw": "Maximale belasting per fase op noodstroom. Standaard 3,3 kW.",

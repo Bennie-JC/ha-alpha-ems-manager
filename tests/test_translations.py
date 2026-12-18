@@ -177,6 +177,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "outage_duration_p90_hours",
         "outage_min_dwell_minutes",
         "outage_protected_extra",
+        "outage_phase_voltage_1",
+        "outage_phase_voltage_2",
+        "outage_phase_voltage_3",
     ],
     "grid": [
         "house_load_entity",

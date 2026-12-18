@@ -186,3 +186,26 @@ async def test_states_scope_skips_other_platform_registry_entries(hass) -> None:
 async def test_registry_anchor_keeps_registry_scope(hass) -> None:
     soc, _grid = _register(hass)
     assert summarize_phase_voltage_discovery(hass, soc)["scope"] != "states"
+
+
+async def test_stored_form_mapping_round_trips_to_phase_voltage_source(hass) -> None:
+    """A mapping stored by the options form is used ahead of discovery."""
+    from custom_components.alpha_ems_manager.config_flow import (
+        _OUTAGE_PHASE_FIELDS,
+    )
+
+    assert _OUTAGE_PHASE_FIELDS == (
+        "outage_phase_voltage_1",
+        "outage_phase_voltage_2",
+        "outage_phase_voltage_3",
+    )
+    stored = {f"phase_{n}": f"sensor.test_manual_l{n}" for n in (1, 2, 3)}
+    options = {"outage_detect_phase_voltages": stored}
+    _, discovered = _register(hass)
+    assert effective_phases(options, discovered) == stored
+    for entity_id in stored.values():
+        hass.states.async_set(entity_id, "230.0")
+    outage = OutagePublisher(options, discovered).update(hass.states, datetime.now(UTC))
+    view = grid_outage_view(outage)
+    assert view.source == "phase_voltage"
+    assert view.is_on is False
