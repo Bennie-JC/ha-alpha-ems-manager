@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import logging
 import math
+import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -635,6 +636,12 @@ from .ems.optimizer.params import (
     PARAM_MIN_TRADE_GAIN,
     resolve_parameters,
 )
+from .ems.outage.const import (
+    CONF_OUTAGE_VOLTAGE_THRESHOLD_V,
+)
+from .ems.outage.const import (
+    DEFAULTS as _OUTAGE_DEFAULTS,
+)
 from .ems.outage.publisher import (
     OutagePublisher,
     effective_phases,
@@ -906,6 +913,8 @@ from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Rate limit and registry debounce window of the voltage-triggered outage step.
+OUTAGE_VOLTAGE_WINDOW_S: float = 3.0
 # The outage gate is open for these published states (NORMAL and no status: closed).
 _OUTAGE_ACTIVE_STATES: frozenset[str] = frozenset(
     state.value
@@ -2538,7 +2547,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Outage detection state machine, built on the first configured update.
         self._outage_publisher: OutagePublisher | None = None
         #: Auto-detected phase voltages of the inverter device (read-only cache).
-        self._outage_autodetect = OutageAutodetectCache(self.hass)
+        self._outage_autodetect = self._get_outage_autodetect()
+        #: Light outage step on phase-voltage changes (listener, debounce, rate limit).
+        self._outage_voltage_unsub: Callable[[], None] | None = None
+        self._outage_voltage_entities: tuple[str, ...] = ()
+        self._outage_registry_dirty = False
+        self._outage_registry_unsub: Callable[[], None] | None = None
+        self._outage_voltage_last_run: float | None = None
         #: Discovery summary of the fallback search (no entity ids) and the
         #: ``now.timestamp()`` it was taken at; read by diagnostics.
         self._outage_discovery: dict[str, Any] | None = None
@@ -3413,6 +3428,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._start_own_price_timer()
         self._start_price_watch()
         self.entry.async_on_unload(self._outage_autodetect.listen())
+        self.entry.async_on_unload(self._stop_outage_voltage_watch)
+        self._resubscribe_outage_voltage()
         self.entry.async_on_unload(self._stop_price_watch)
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
@@ -12361,6 +12378,137 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Raise one repair issue per fallback reason; delete after 3 LP cycles."""
         sync_fallback_issues(self, steering)
 
+    def _get_outage_autodetect(self) -> OutageAutodetectCache:
+        """Return the autodetect cache, built once with the registry callback."""
+        cache = self.__dict__.get("_outage_autodetect")
+        if cache is None:
+            cache = self._outage_autodetect = OutageAutodetectCache(
+                self.hass, on_invalidate=self._on_outage_registry_event
+            )
+        return cache
+
+    def _on_outage_registry_event(self) -> None:
+        """Flag only: arm one debounce timer; the recompute runs when it fires."""
+        self._outage_registry_dirty = True
+        if getattr(self, "_outage_registry_unsub", None) is None:
+            self._outage_registry_unsub = async_call_later(
+                self.hass, OUTAGE_VOLTAGE_WINDOW_S, self._handle_outage_registry_timer
+            )
+
+    @callback
+    def _handle_outage_registry_timer(self, _now: datetime) -> None:
+        self._outage_registry_unsub = None
+        if not self._outage_registry_dirty:
+            return
+        self._outage_registry_dirty = False
+        self._resubscribe_outage_voltage()
+
+    def _outage_voltage_set(self) -> tuple[str, ...]:
+        """The effective phase-voltage entities: configured, else discovered."""
+        try:
+            options = entry_options(self)
+            phases = effective_phases(options)
+            if not phases:
+                phases = self._get_outage_autodetect().phases(
+                    dt_util.utcnow().timestamp()
+                )
+            return tuple(sorted(set(phases.values())))
+        except Exception as err:
+            _LOGGER.debug("Outage voltage set failed (%s)", type(err).__name__)
+            return ()
+
+    def _resubscribe_outage_voltage(self) -> None:
+        """(Re)subscribe the voltage listener only when the entity set changed."""
+        entities = self._outage_voltage_set()
+        if entities == self._outage_voltage_entities and (
+            self._outage_voltage_unsub is not None or not entities
+        ):
+            return
+        if self._outage_voltage_unsub is not None:
+            self._outage_voltage_unsub()
+            self._outage_voltage_unsub = None
+        self._outage_voltage_entities = entities
+        if entities:
+            self._outage_voltage_unsub = async_track_state_change_event(
+                self.hass, list(entities), self._handle_outage_voltage
+            )
+
+    @callback
+    def _stop_outage_voltage_watch(self) -> None:
+        if self._outage_voltage_unsub is not None:
+            self._outage_voltage_unsub()
+            self._outage_voltage_unsub = None
+        if self._outage_registry_unsub is not None:
+            self._outage_registry_unsub()
+            self._outage_registry_unsub = None
+        self._outage_registry_dirty = False
+        self._outage_voltage_entities = ()
+
+    def _outage_threshold_v(self) -> float:
+        value = entry_options(self).get(CONF_OUTAGE_VOLTAGE_THRESHOLD_V)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        return float(_OUTAGE_DEFAULTS[CONF_OUTAGE_VOLTAGE_THRESHOLD_V])
+
+    def _voltage_crosses_threshold(self, event: Event) -> bool:
+        """Whether the event moves a phase across the outage threshold."""
+
+        def volt(state: Any) -> float | None:
+            try:
+                return float(state.state) if state is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        data = event.data
+        old, new = volt(data.get("old_state")), volt(data.get("new_state"))
+        if old is None or new is None:
+            return True
+        threshold = self._outage_threshold_v()
+        return (old < threshold) != (new < threshold)
+
+    @callback
+    def _handle_outage_voltage(self, event: Event) -> None:
+        """Run the light outage step on a phase-voltage change (rate limited)."""
+        last = self._outage_voltage_last_run
+        mono = time.monotonic()
+        if (
+            last is not None
+            and 0 <= mono - last < OUTAGE_VOLTAGE_WINDOW_S
+            and not self._voltage_crosses_threshold(event)
+        ):
+            return
+        self._outage_voltage_last_run = mono
+        self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
+
+    async def _async_outage_voltage_update(self, now: datetime) -> None:
+        """Detect, publish and stop a running hold; no solve, no refresh."""
+        try:
+            outage = self._publish_outage(now)
+            self._resubscribe_outage_voltage()
+            if (
+                getattr(self, "_outage_active", False)
+                and self.control_mode == CONTROL_MODE_ACTIVE
+                and self.config.control_execution_enabled
+            ):
+                async with self._execution_lock:
+                    snapshot = read_snapshot(self.hass, options=self._schedule_options)
+                    await self._async_outage_stop(now, snapshot)
+            self._push_outage_state(outage)
+        except Exception:
+            _LOGGER.exception("The voltage-triggered outage step failed")
+
+    def _push_outage_state(self, outage: dict[str, Any] | None) -> None:
+        """Show the new outage state on the entities without a refresh.
+
+        Replaces only ``data["outage"]`` (what the grid-outage binary sensor
+        reads) and notifies the listeners when the published state changed.
+        """
+        data = getattr(self, "data", None)
+        if not isinstance(data, dict) or data.get("outage") == outage:
+            return
+        self.data = {**data, "outage": outage}
+        self.async_update_listeners()
+
     def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
         """Publish the outage state and remember whether it is confirmed."""
         outage = self._detect_outage(now)
@@ -12434,9 +12582,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # No phase voltage is configured: use the voltage sensors of
                 # the recognised inverter device (cached, re-read on registry
                 # events), else the ones assigned on the battery's device.
-                cache = getattr(self, "_outage_autodetect", None)
-                if cache is None:
-                    cache = self._outage_autodetect = OutageAutodetectCache(self.hass)
+                cache = self._get_outage_autodetect()
                 anchor = getattr(
                     getattr(self, "config", None), "battery_soc_entity", None
                 )
