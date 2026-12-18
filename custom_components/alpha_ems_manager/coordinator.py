@@ -105,6 +105,7 @@ from .alphaess_device import (
 )
 from .alphaess_recognition import (
     discover_phase_voltages,
+    discover_work_mode,
     read_recognition_inputs,
     recognise,
     summarize_phase_voltage_discovery,
@@ -652,6 +653,7 @@ from .ems.outage.const import (
 from .ems.outage.publisher import (
     OutagePublisher,
     effective_phases,
+    effective_work_mode,
     outage_detection_configured,
 )
 from .ems.outage.state import OutageState
@@ -2581,6 +2583,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Light outage step on phase-voltage changes (listener, debounce, rate limit).
         self._outage_voltage_unsub: Callable[[], None] | None = None
         self._outage_voltage_entities: tuple[str, ...] = ()
+        self._outage_work_mode_unsub: Callable[[], None] | None = None
+        self._outage_work_mode_entity: str | None = None
+        self._outage_work_mode_found: str | None = None
+        self._outage_work_mode_found_at: float | None = None
         self._outage_registry_dirty = False
         self._outage_registry_unsub: Callable[[], None] | None = None
         self._outage_voltage_last_run: float | None = None
@@ -3508,6 +3514,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(self._outage_autodetect.listen())
         self.entry.async_on_unload(self._stop_outage_voltage_watch)
         self._resubscribe_outage_voltage()
+        self.entry.async_on_unload(self._stop_outage_work_mode_watch)
+        self._resubscribe_outage_work_mode()
         self.entry.async_on_unload(self._stop_price_watch)
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
@@ -10064,6 +10072,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
         }
 
+    def battery_held_at_floor(self) -> bool:
+        """Return True while the battery sits on the emergency-reserve floor.
+
+        Display only: an armed floor-hold, or a known SoC at or below the
+        threshold ``floor_hold_report`` publishes. It does not claim to equal
+        the full arming decision, and it never reads, calls or writes.
+        """
+        if self._floor_hold is not None:
+            return True
+        soc = self._read_soc_percent()
+        floor = self._floor_hold_percent()
+        if soc is None or floor is None:
+            return False
+        return soc <= floor + self._floor_hold_margin_percent()
+
     @callback
     def _note_soc_within_margin(self) -> None:
         """Count a tick with a known SoC inside the margin and no armed hold."""
@@ -12608,6 +12631,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _on_outage_registry_event(self) -> None:
         """Flag only: arm one debounce timer; the recompute runs when it fires."""
         self._outage_registry_dirty = True
+        self._outage_work_mode_found_at = None
         if getattr(self, "_outage_registry_unsub", None) is None:
             self._outage_registry_unsub = async_call_later(
                 self.hass, OUTAGE_VOLTAGE_WINDOW_S, self._handle_outage_registry_timer
@@ -12620,6 +12644,66 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._outage_registry_dirty = False
         self._resubscribe_outage_voltage()
+        self._resubscribe_outage_work_mode()
+
+    def _discovered_work_mode(self, now_s: float) -> str | None:
+        """The discovered work-mode entity; cached, re-read on registry events."""
+        at = getattr(self, "_outage_work_mode_found_at", None)
+        found = getattr(self, "_outage_work_mode_found", None)
+        if at is not None and 0 <= now_s - at < (600 if found else 60):
+            return found
+        anchor = getattr(getattr(self, "config", None), "battery_soc_entity", None)
+        try:
+            found = discover_work_mode(self.hass, anchor)
+        except Exception as err:
+            _LOGGER.debug("Work-mode discovery failed (%s)", type(err).__name__)
+            found = None
+        self._outage_work_mode_found = found
+        self._outage_work_mode_found_at = now_s
+        return found
+
+    def _effective_work_mode(self) -> tuple[str | None, str]:
+        """The work-mode entity and scope (manual, discovered or none)."""
+        try:
+            return effective_work_mode(
+                entry_options(self),
+                self._discovered_work_mode(dt_util.utcnow().timestamp()),
+            )
+        except Exception as err:
+            _LOGGER.debug("Work-mode entity failed (%s)", type(err).__name__)
+            return None, "none"
+
+    def _resubscribe_outage_work_mode(self) -> None:
+        """(Re)subscribe the work-mode listener only when the entity changed."""
+        entity, _scope = self._effective_work_mode()
+        unsub = getattr(self, "_outage_work_mode_unsub", None)
+        if entity == getattr(self, "_outage_work_mode_entity", None) and (
+            unsub is not None or entity is None
+        ):
+            return
+        if unsub is not None:
+            unsub()
+            self._outage_work_mode_unsub = None
+        self._outage_work_mode_entity = entity
+        if entity:
+            self._outage_work_mode_unsub = async_track_state_change_event(
+                self.hass, [entity], self._handle_outage_work_mode
+            )
+
+    @callback
+    def _stop_outage_work_mode_watch(self) -> None:
+        if getattr(self, "_outage_work_mode_unsub", None) is not None:
+            self._outage_work_mode_unsub()
+            self._outage_work_mode_unsub = None
+        self._outage_work_mode_entity = None
+
+    @callback
+    def _handle_outage_work_mode(self, event: Event) -> None:
+        """Run the light outage step at once on a work-mode change."""
+        old, new = event.data.get("old_state"), event.data.get("new_state")
+        if old is not None and new is not None and old.state == new.state:
+            return
+        self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
 
     def _outage_voltage_set(self) -> tuple[str, ...]:
         """The effective phase-voltage entities: configured, else discovered."""
@@ -12703,6 +12787,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             outage = self._publish_outage(now)
             self._resubscribe_outage_voltage()
+            self._resubscribe_outage_work_mode()
             if (
                 getattr(self, "_outage_active", False)
                 and self.control_mode == CONTROL_MODE_ACTIVE
@@ -12808,15 +12893,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass, anchor
                 )
                 self._refresh_outage_discovery(now, anchor)
-            if not outage_detection_configured(options, discovered):
+            work_mode = self._discovered_work_mode(now.timestamp())
+            if not outage_detection_configured(options, discovered, work_mode):
                 self._outage_publisher = None
                 return None
             publisher = getattr(self, "_outage_publisher", None)
             if publisher is None:
                 publisher = self._outage_publisher = OutagePublisher(
-                    options, discovered
+                    options, discovered, work_mode
                 )
             publisher.discovered_phases = discovered
+            publisher.discovered_work_mode = work_mode
             return publisher.update(self.hass.states, now)
         except Exception as err:
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)

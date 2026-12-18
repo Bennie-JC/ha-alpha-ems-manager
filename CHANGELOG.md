@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Development line for 1.0.0-beta.78.
 
+- Decision explanation, next action and next planned action now report `hold` ("held at the emergency reserve") instead of a discharge while the battery sits on the floor; new attribute `held_at_reserve`.
+
 ## [1.0.0-beta.77.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.1.md). All proof is synthetic; nothing is yet proven on a live installation.

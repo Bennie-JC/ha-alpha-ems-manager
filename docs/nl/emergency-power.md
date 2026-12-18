@@ -74,12 +74,18 @@ found" of "source unreadable"). Een onleesbare bron wordt nooit als uitval getoo
 
 De entiteit maakt geen melding en geen reparatiemelding; hij toont alleen het detectieresultaat.
 
-### De werkstand `ups` is onbevestigd
+### De werkstand van de omvormer geeft een hold vrij
 
-De werkstand `ups` van de omvormer is een tweede bron en staat **standaard uit**: hij staat niet
-in de standaardlijst van slechte werkstanden (`backup`, `off_grid`, `eps`). Hij blijft
-onbevestigd tot hij op een echte omvormer is getest. Je kunt `ups` zelf aan de lijst van slechte
-werkstanden toevoegen.
+De werkstand van de omvormer is een live bron die alleen **vrijgeeft**. Alpha EMS vindt de
+werkstand-entiteit van je omvormer zelf (zelfde apparaat of integratie als de SoC-entiteit van
+de batterij); een entiteit die je in de opties instelt wint. Meldt hij UPS-modus (tekst `ups`,
+`UPS Mode` of de numerieke code `2`), dan wordt elke lopende dispatch meteen vrijgegeven, zonder
+op de volgende verversing te wachten, en er wordt niets geschreven tot de werkstand weer Online
+is en het net het gebruikelijke venster stabiel is. Wait, Bypass en Fault gelden niet als storing.
+
+De numerieke code `2` telt standaard mee zodra er een werkstand-entiteit is. Zet "Numerieke
+UPS-code 2 gebruiken" uit in de opties om dit uit te zetten. De werkstand wordt nooit gebruikt om
+ontladen te beperken en de omvormer-afschakelgrens en reserves worden nooit geschreven.
 
 ## Standaard schaduw
 

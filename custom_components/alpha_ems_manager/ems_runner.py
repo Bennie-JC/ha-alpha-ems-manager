@@ -173,7 +173,12 @@ from .ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.decision_text import MAX_STATE_CHARS, explain_decision
+from .ems.insight.decision_text import (
+    HELD_OVERRIDE_ACTIONS,
+    MAX_STATE_CHARS,
+    explain_decision,
+    explain_held_at_reserve,
+)
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.evidence_sections import (
     SECTION_EXECUTION,
@@ -2340,6 +2345,28 @@ def _with_gate_note(text: str, note: str) -> str:
     return f"{text[:room]} {note}"
 
 
+def _next_executable_moment(coordinator: Any, now: datetime | None) -> str | None:
+    """Local label of the next LP charge/discharge command target, or None."""
+    moment = dt_util.utcnow() if now is None else now
+    best: datetime | None = None
+    for target in getattr(coordinator, "execution_targets", None) or ():
+        if target.get("plan_source") != "lp":
+            continue
+        if target.get("intent") not in ("grid_charge", "net_export"):
+            continue
+        try:
+            start = datetime.fromisoformat(str(target["window_start"]))
+        except (KeyError, ValueError):
+            continue
+        if start.tzinfo is None or start < moment:
+            continue
+        if best is None or start < best:
+            best = start
+    if best is None:
+        return None
+    return dt_util.as_local(best).strftime("%Y-%m-%d %H:%M")
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -2913,6 +2940,13 @@ class ShadowRunner:
             )[0]
             action = Action(advice_action(head.action))
         assessment = self.tariff_assessment or TariffAssessment(False)
+        held = getattr(coordinator, "battery_held_at_floor", None)
+        if action in HELD_OVERRIDE_ACTIONS and callable(held) and held() is True:
+            coordinator.decision_explanation = explain_held_at_reserve(
+                _next_executable_moment(coordinator, now),
+                tariffs_confirmed=assessment.confirmed,
+            )
+            return
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0
         explanation = explain_decision(

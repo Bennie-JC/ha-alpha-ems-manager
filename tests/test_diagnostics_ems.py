@@ -477,6 +477,8 @@ OUTAGE_KEYS = {
     "source_unknown",
     # Added by #2896: the phase-voltage discovery result.
     "discovery",
+    # Added by #2947: effective work-mode entity, scope, value, code 2.
+    "work_mode",
 }
 
 

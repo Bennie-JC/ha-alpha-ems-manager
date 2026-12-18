@@ -632,7 +632,7 @@
           "outage_automatic_control": "Switching this on only works after a shadow export exists and you approved the private simulation. Off by default.",
           "outage_private_simulation_approved": "Your consent that the shadow simulation was checked. Required before automatic control can be switched on.",
           "outage_work_mode_bad_values": "Work-mode values (text or codes) that mean a grid outage. Empty uses the default list.",
-          "outage_numeric_ups_code_enabled": "Also treat numeric UPS code 2 as an outage. Unconfirmed source, so off by default."
+          "outage_numeric_ups_code_enabled": "Also treat numeric UPS code 2 as an outage. On by default; it only releases a hold."
         }
       },
       "outage_priorities": {
@@ -1007,6 +1007,8 @@
     },
     "unavailable_reason": {
       "options": {
+        "outage_disabled": "Outage detection is set up, but outage handling is switched off.",
+        "no_decision_yet": "Outage handling is on, but no decision has been made yet.",
         "no_plan_yet": "No plan has been made yet.",
         "not_reached_within_horizon": "The plan does not take the battery to the minimum state of charge within its horizon.",
         "no_price_data": "No day-ahead prices have been stored yet.",
@@ -1632,6 +1634,11 @@
           "mixed_buy": "Mixed Buy",
           "curtail_pv": "Curtail",
           "idle": "Idle"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Held at reserve"
+          }
         }
       },
       "ng_next_action": {
@@ -1642,6 +1649,11 @@
           "hold": "Hold",
           "curtail": "Curtail",
           "self_consume": "Self-consume"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Held at reserve"
+          }
         }
       },
       "ng_active_strategy": {
@@ -1926,6 +1938,9 @@
           },
           "level_source": {
             "name": "Level source"
+          },
+          "held_at_reserve": {
+            "name": "Held at reserve"
           }
         }
       },

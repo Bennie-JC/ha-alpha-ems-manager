@@ -97,6 +97,25 @@ def test_an_unknown_state_has_a_catalogue_reason(description, state) -> None:
     assert _has_reason(description, coordinator), description.key
 
 
+@pytest.mark.parametrize("state", list(_reserve_states()))
+@pytest.mark.parametrize("description", DESCRIPTIONS, ids=lambda d: d.key)
+def test_no_sensor_is_unavailable_without_a_reason(description, state) -> None:
+    """An ``available_fn`` that turns False makes the state ``unavailable``."""
+    coordinator = _Empty(_reserve_states()[state])
+    if description.available_fn is None:
+        return
+    try:
+        available = description.available_fn(coordinator)
+    except Exception:
+        available = False
+    if available:
+        return
+    if state == "off" and description in sensor_module.EMERGENCY_RESERVE_SENSORS:
+        return  # not registered while the emergency reserve is off
+    assert description not in sensor_module.OUTAGE_SENSORS, description.key
+    assert _has_reason(description, coordinator), description.key
+
+
 def test_start_advice_is_unknown_with_a_reason_and_not_unavailable() -> None:
     description = next(d for d in DESCRIPTIONS if d.key == "ng_start_advice_time")
     coordinator = _Empty(None)
