@@ -8949,7 +8949,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_measurable = True
 
     @callback
-    @callback
     def _deadman_minutes(
         self, snapshot: Any, now: datetime | None = None, *, arm: bool = False
     ) -> float:
@@ -9041,6 +9040,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             intent in CONTROL_GATED_DISPATCH_SIGNS
         )
 
+    @callback
     def _duration_to_command(self, command: Any, snapshot: Any) -> float:
         """Return the dead-man duration this refresh will actually write.
 
