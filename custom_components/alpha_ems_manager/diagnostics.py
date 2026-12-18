@@ -2883,6 +2883,18 @@ async def async_get_config_entry_diagnostics(
         else True
     )
     report["outage"]["discovery"] = getattr(coordinator, "_outage_discovery", None)
+    listener_state = getattr(coordinator, "outage_listener_state", None)
+    report["outage"]["listener"] = (
+        listener_state()
+        if callable(listener_state)
+        else {
+            "subscribed": False,
+            "watched_inputs": 0,
+            "last_trigger_at": None,
+            "last_step_result": None,
+            "steps_handled": 0,
+        }
+    )
     report["outage"]["work_mode"] = _outage_work_mode_block(coordinator, hass)
     # Why control is not steering: the same blockers the steering_status sensor shows.
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))

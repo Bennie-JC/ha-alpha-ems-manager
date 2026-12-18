@@ -2590,6 +2590,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._outage_registry_dirty = False
         self._outage_registry_unsub: Callable[[], None] | None = None
         self._outage_voltage_last_run: float | None = None
+        #: Read-only diagnostics of the voltage listener (wall clock, no ids).
+        self._outage_voltage_last_trigger_at: datetime | None = None
+        self._outage_voltage_last_result: str | None = None
+        self._outage_voltage_steps: int = 0
         #: Discovery summary of the fallback search (no entity ids) and the
         #: ``now.timestamp()`` it was taken at; read by diagnostics.
         self._outage_discovery: dict[str, Any] | None = None
@@ -12780,10 +12784,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return
         self._outage_voltage_last_run = mono
+        self._outage_voltage_last_trigger_at = dt_util.utcnow()
         self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
 
     async def _async_outage_voltage_update(self, now: datetime) -> None:
         """Detect, publish and stop a running hold; no solve, no refresh."""
+        result = "ok"
+        self._outage_voltage_steps = getattr(self, "_outage_voltage_steps", 0) + 1
         try:
             outage = self._publish_outage(now)
             self._resubscribe_outage_voltage()
@@ -12796,9 +12803,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 async with self._execution_lock:
                     snapshot = read_snapshot(self.hass, options=self._schedule_options)
                     await self._async_outage_stop(now, snapshot)
+                result = "stopped_hold"
             self._push_outage_state(outage)
         except Exception:
+            result = "error"
             _LOGGER.exception("The voltage-triggered outage step failed")
+        self._outage_voltage_last_result = result
+
+    def outage_listener_state(self) -> dict[str, Any]:
+        """Read-only listener state for diagnostics (no entity ids, no values)."""
+        trigger = getattr(self, "_outage_voltage_last_trigger_at", None)
+        return {
+            "subscribed": getattr(self, "_outage_voltage_unsub", None) is not None,
+            "watched_inputs": len(getattr(self, "_outage_voltage_entities", ()) or ()),
+            "last_trigger_at": trigger.isoformat() if trigger is not None else None,
+            "last_step_result": getattr(self, "_outage_voltage_last_result", None),
+            "steps_handled": getattr(self, "_outage_voltage_steps", 0),
+        }
 
     def _push_outage_state(self, outage: dict[str, Any] | None) -> None:
         """Show the new outage state on the entities without a refresh.
