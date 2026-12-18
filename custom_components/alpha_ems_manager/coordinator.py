@@ -1000,6 +1000,9 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+#: Seconds after a hold row ended during which a stale ``ems_live`` keeps the
+#: explicit-hold flag, until the runner has produced the row of the new quarter.
+_HOLD_ROW_REFRESH_GRACE_S = 30
 #: Cooldown of the debounced plan refresh requested by a new own price day.
 _PRICE_REFRESH_COOLDOWN_S = 10.0
 
@@ -10125,6 +10128,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and start is not None
             and start <= now < start + timedelta(minutes=QUARTER_MINUTES)
         )
+        if (
+            not is_hold
+            and self._explicit_hold_row_now
+            and not getattr(self, "_outage_confirmed", False)
+            and getattr(live, "source", None) == SOURCE_LP
+            and getattr(live, "current_row_action", None) == ACTION_HOLD
+            and start is not None
+            and 0
+            <= (now - (start + timedelta(minutes=QUARTER_MINUTES))).total_seconds()
+            < _HOLD_ROW_REFRESH_GRACE_S
+        ):
+            # The previous hold row just ended and the runner has not produced
+            # the new quarter's row yet: keep the flag for a short bounded
+            # window so the hold is not released and rewritten. Never during a
+            # confirmed outage.
+            self._hold_snapshot = snapshot
+            return
         self._explicit_hold_row_now = is_hold
         self._hold_snapshot = snapshot
         if not is_hold:
