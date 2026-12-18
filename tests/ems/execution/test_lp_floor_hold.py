@@ -206,3 +206,34 @@ def test_known_hold_command_inside_the_margin_writes_the_hold(cmd):
     assert inside == LpHoldDecision(True, "write_hold")
     above = _d(commanded_battery_kw=cmd, soc_percent=24.1, rearm_margin_percent=4.0)
     assert above == LpHoldDecision(False, "above_floor")
+
+
+# --- #2950: the hold floor is the rounded write floor plus the rearm margin ---------
+
+
+@pytest.mark.parametrize("discharge_floor", [None, 30.0, 35.0])
+def test_hold_is_written_up_to_rounded_write_floor_plus_margin(discharge_floor):
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+
+    reserve = BatteryReserve(
+        configured_min_soc_percent=15.0,
+        effective_min_soc_percent=15.0,
+        source="reserve",
+        discharge_floor_percent=discharge_floor,
+    )
+    floor = reserve.rounded_write_floor_percent
+    margin = m.FLOOR_HOLD_REARM_MARGIN_PERCENT
+    at_edge = _d(
+        wanted_floor_percent=floor,
+        soc_percent=floor + margin,
+        commanded_battery_kw=0.0,
+        rearm_margin_percent=margin,
+    )
+    above = _d(
+        wanted_floor_percent=floor,
+        soc_percent=floor + margin + 0.1,
+        commanded_battery_kw=0.0,
+        rearm_margin_percent=margin,
+    )
+    assert at_edge.write is True
+    assert above.write is False

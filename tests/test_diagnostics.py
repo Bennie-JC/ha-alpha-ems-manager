@@ -111,6 +111,8 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        # Read-only inverter register probe: hex addresses, status, raw value.
+        "register_probe",
     }
 
 

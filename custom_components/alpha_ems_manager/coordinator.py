@@ -10072,6 +10072,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
         }
 
+    def battery_held_at_floor(self) -> bool:
+        """Return True while the battery sits on the emergency-reserve floor.
+
+        Display only: an armed floor-hold, or a known SoC at or below the
+        threshold ``floor_hold_report`` publishes. It does not claim to equal
+        the full arming decision, and it never reads, calls or writes.
+        """
+        if self._floor_hold is not None:
+            return True
+        soc = self._read_soc_percent()
+        floor = self._floor_hold_percent()
+        if soc is None or floor is None:
+            return False
+        return soc <= floor + self._floor_hold_margin_percent()
+
     @callback
     def _note_soc_within_margin(self) -> None:
         """Count a tick with a known SoC inside the margin and no armed hold."""
@@ -10501,9 +10516,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._explicit_hold_row_now = is_hold
         self._hold_snapshot = snapshot
+        before = self._hold_record_identity()
         if not is_hold:
             self._hold_execution_record = None
             self._observe_hold_execution(None)
+            self._notify_if_hold_record_changed(before)
             return
         decision = decide_hold_execution(
             row_is_hold=True, **self._hold_preconditions(now, snapshot)
@@ -10514,6 +10531,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             reason=decision.reason,
         )
         self._observe_hold_execution(self._hold_execution_record)
+        self._notify_if_hold_record_changed(before)
+
+    def _hold_record_identity(self) -> tuple[str, str] | None:
+        """Identity of the hold execution record: None or (quarter, decision)."""
+        record = getattr(self, "_hold_execution_record", None)
+        if record is None:
+            return None
+        return (record.quarter_start, record.decision)
+
+    def _notify_if_hold_record_changed(self, before: tuple[str, str] | None) -> None:
+        """Notify listeners once when the record identity changed (next_action)."""
+        if self._hold_record_identity() != before:
+            self.async_update_listeners()
 
     @callback
     def _observe_hold_execution(self, record: HoldExecutionRecord | None) -> None:

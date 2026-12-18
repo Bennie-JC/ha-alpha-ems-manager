@@ -83,6 +83,10 @@ def pessimistic_battery(bat: BatterySpec, p: Pessimism) -> BatterySpec:
 
 
 def _end_value(problem: Problem, end_soc_kwh: float, fallback_eur_kwh: float) -> float:
+    # The reference point stays the physical floor (``min_soc_frac``), not the
+    # emergency floor: the LP measures its terminal value from the same
+    # physical ``soc_lo`` (``optimizer.model``), so one end SoC is valued the
+    # same way in both strategies.
     lo = problem.battery.capacity_kwh * problem.battery.min_soc_frac
     if problem.terminal is not None:
         return problem.terminal.value(end_soc_kwh - lo)
@@ -100,6 +104,34 @@ def _split(segs: Sequence[Segment], ac_kwh: float, cap: float | None) -> list[fl
         ac_kwh -= take
         if room is not None:
             room -= width
+    return out
+
+
+def _step_floors_kwh(problem: Problem) -> list[float]:
+    """Per-step emergency floor in kWh, bounded like ``model._applied_floors``.
+
+    ``max(lo, min(floor, max_soc, reach))`` where ``reach`` is the most SoC the
+    reference can hold at the start of the step: its start SoC plus PV-only
+    charging (it never grid-charges). Without ``emergency_floor_frac`` every
+    step keeps the physical floor.
+    """
+    b = problem.battery
+    lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    frac = problem.emergency_floor_frac
+    if frac is None:
+        return [lo] * problem.steps
+    csegs, cap = b.charge_segments(problem.step_h), _cap_kwh(problem)
+    reach = float(problem.soc0_kwh)
+    out: list[float] = []
+    for t in range(problem.steps):
+        want = min(max(float(frac[t]), 0.0) * b.capacity_kwh, hi)
+        out.append(max(lo, min(want, reach)))
+        pv = max(float(problem.pv_kwh[t]), 0.0)
+        gain = sum(
+            part * seg.eta_charge
+            for seg, part in zip(csegs, _split(csegs, pv, cap), strict=False)
+        )
+        reach = min(hi, reach + gain)
     return out
 
 
@@ -179,17 +211,20 @@ def simulate_self_consumption(
     csegs, dsegs = b.charge_segments(dt), b.discharge_segments(dt)
     cap = _cap_kwh(problem)
     inv_cap = problem.inverter.max_ac_kw * dt
+    floors = _step_floors_kwh(problem)
     soc = problem.soc0_kwh
     imports: list[float] = []
     exports: list[float] = []
     charges: list[float] = []
     discharges: list[float] = []
-    for load, flex, pv in zip(
-        problem.load_kwh, flex_load_kwh, problem.pv_kwh, strict=True
+    for load, flex, pv, floor in zip(
+        problem.load_kwh, flex_load_kwh, problem.pv_kwh, floors, strict=True
     ):
         load = load + flex
         pv = max(pv, 0.0)
-        soc = max(lo, soc - b.standby_kw * dt)
+        # Never raise the SoC: clamp at the emergency floor only from at or
+        # above it, else only down to the physical floor.
+        soc = max(floor if soc >= floor else lo, soc - b.standby_kw * dt)
         charge = discharge = 0.0
         if pv > load:
             surplus = pv - load
@@ -203,7 +238,7 @@ def simulate_self_consumption(
             deficit = load - pv
             deficit = min(deficit, max(inv_cap - min(pv, load), 0.0))
             for seg, part in zip(dsegs, _split(dsegs, deficit, cap), strict=False):
-                part = min(part, max(soc - lo, 0.0) * seg.eta_discharge)
+                part = min(part, max(soc - floor, 0.0) * seg.eta_discharge)
                 soc -= part / seg.eta_discharge
                 discharge += part
             imports.append(load - pv - discharge)

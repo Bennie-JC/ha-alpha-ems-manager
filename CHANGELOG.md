@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Development line for 1.0.0-beta.78.
 
+- Decision explanation, next action and next planned action now report `hold` ("held at the emergency reserve") instead of a discharge while the battery sits on the floor; new attribute `held_at_reserve`.
+
+## [1.0.0-beta.77.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.1.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+- The dispatch command carries a 180 s / 150 s dead-man renewed every 60 s, with a fail-safe 5/10 min fallback; `deadman_fallback_active` in the diagnostics shows whether the inverter took the short dead-man. (#2946)
+- The outage input age comes from `last_reported`, and the diagnostics show age and reason per phase. (#2956)
+- The hold is released within seconds from an UNKNOWN outage-source baseline and lapses while a configured source is blind. (#2957)
+- `next_action` follows the hold execution record. (#2958)
+- No write to inverter registers 0x0850, 0x0712 or 0x084F; the regression test `tests/test_dispatch_deadman_short.py::test_no_inverter_register_0x0850_0x0712_0x084f_is_ever_written` is present and green. The inverter's own 10 % cutoff, the reserves, the options and the learned data are unchanged.
+
 ## [1.0.0-beta.77]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.77.md). All proof is synthetic; nothing is yet proven on a live installation.

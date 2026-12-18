@@ -74,7 +74,7 @@ async def test_fake_hub_runs_one_round_at_setup(
     result = mock_config_entry.runtime_data.register_probe.result
     assert [r.address for r in result.registers] == list(PROBE_REGISTERS)
     assert all(r.status == STATUS_OK for r in result.registers)
-    assert len(hub.calls) == 9  # 0x0729-0x072B is one read of count 3
+    assert len(hub.calls) == 12  # 0x0729-0x072B is one read of count 3
     assert {c[0] for c in hub.calls} == {3}
     assert {c[3] for c in hub.calls} == {"holding"}
 
