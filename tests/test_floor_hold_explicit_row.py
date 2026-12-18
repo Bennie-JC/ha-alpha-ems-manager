@@ -227,3 +227,57 @@ async def test_a_stale_row_is_not_an_explicit_hold(hass: HomeAssistant) -> None:
     coord._refresh_explicit_hold_row(NOW + timedelta(minutes=16), _snapshot(hass))
     assert coord.hold_execution_record is None
     assert coord._explicit_hold_row_now is False
+
+
+# -- quarter-boundary grace while the LP row is stale (#2899) -----------------
+
+
+async def test_hold_flag_kept_just_after_boundary_until_row_refreshed(
+    hass: HomeAssistant,
+) -> None:
+    _fake(hass)
+    coord = _row(hass)
+    coord._refresh_explicit_hold_row(NOW, _snapshot(hass))
+    assert coord._explicit_hold_row_now is True
+    boundary = NOW + timedelta(minutes=15, seconds=6)
+    coord._refresh_explicit_hold_row(boundary, _snapshot(hass))
+    assert coord._explicit_hold_row_now is True
+    # The runner refreshes the row for the new quarter: normal evaluation.
+    coord.ems_live.current_row_start = NOW + timedelta(minutes=15)
+    coord._refresh_explicit_hold_row(boundary, _snapshot(hass))
+    assert coord._explicit_hold_row_now is True
+    coord.ems_live.current_row_action = "discharge"
+    coord._refresh_explicit_hold_row(boundary, _snapshot(hass))
+    assert coord._explicit_hold_row_now is False
+
+
+async def test_hold_flag_grace_is_bounded(hass: HomeAssistant) -> None:
+    from custom_components.alpha_ems_manager import coordinator as cm
+
+    _fake(hass)
+    coord = _row(hass)
+    coord._refresh_explicit_hold_row(NOW, _snapshot(hass))
+    late = NOW + timedelta(minutes=15, seconds=cm._HOLD_ROW_REFRESH_GRACE_SECONDS + 1)
+    coord._refresh_explicit_hold_row(late, _snapshot(hass))
+    assert coord._explicit_hold_row_now is False
+
+
+async def test_confirmed_outage_gets_no_grace(hass: HomeAssistant) -> None:
+    _fake(hass)
+    coord = _row(hass)
+    coord._refresh_explicit_hold_row(NOW, _snapshot(hass))
+    coord._outage_confirmed = True
+    coord._refresh_explicit_hold_row(
+        NOW + timedelta(minutes=15, seconds=6), _snapshot(hass)
+    )
+    assert coord._explicit_hold_row_now is False
+
+
+async def test_no_grace_when_previous_row_was_not_a_hold(hass: HomeAssistant) -> None:
+    _fake(hass)
+    coord = _row(hass, action="discharge")
+    coord._refresh_explicit_hold_row(NOW, _snapshot(hass))
+    coord._refresh_explicit_hold_row(
+        NOW + timedelta(minutes=15, seconds=6), _snapshot(hass)
+    )
+    assert coord._explicit_hold_row_now is False

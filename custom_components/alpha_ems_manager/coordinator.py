@@ -998,6 +998,9 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+# How long past the end of a hold row the explicit-hold flag is kept while the
+# runner has not yet refreshed ``ems_live`` for the new quarter (#2899).
+_HOLD_ROW_REFRESH_GRACE_SECONDS = 90
 #: Cooldown of the debounced plan refresh requested by a new own price day.
 _PRICE_REFRESH_COOLDOWN_S = 10.0
 
@@ -9754,12 +9757,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
         ):
             return False
-        await self._async_send_locked(
-            plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
-            now=now,
         if active:
             # Our own release: its register tail must not read as foreign.
             self._note_release_receipt(snapshot, now)
+        await self._async_send_locked(
+            plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
+            now=now,
             verify=None,
         )
         self._set_floor_hold(None)
@@ -10104,6 +10107,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("hold_executable failed", exc_info=True)
             return False
 
+    def _hold_row_in_refresh_grace(self, now: datetime, start: Any) -> bool:
+        """Whether a just-ended hold row is still awaiting the runner's refresh.
+
+        True only while the flag was set for a row whose start ``ems_live`` still
+        carries, ``now`` is past its end by less than the grace window, and no
+        grid outage is confirmed (an outage stops a hold at once).
+        """
+        kept = getattr(self, "_hold_row_kept_start", None)
+        if (
+            not getattr(self, "_explicit_hold_row_now", False)
+            or kept is None
+            or start != kept
+            or getattr(self, "_outage_confirmed", False)
+        ):
+            return False
+        end = kept + timedelta(minutes=QUARTER_MINUTES)
+        return end <= now < end + timedelta(seconds=_HOLD_ROW_REFRESH_GRACE_SECONDS)
+
     @callback
     def _refresh_explicit_hold_row(self, now: datetime, snapshot: Any) -> None:
         """Set the explicit-hold flag and the decision record from the LP row now.
@@ -10120,6 +10141,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and start is not None
             and start <= now < start + timedelta(minutes=QUARTER_MINUTES)
         )
+        if is_hold:
+            self._hold_row_kept_start = start
+        elif self._hold_row_in_refresh_grace(now, start):
+            # The previous hold row just ended and the runner has not produced
+            # the new quarter's row yet: keep the flag, do not release.
+            self._hold_snapshot = snapshot
+            return
         self._explicit_hold_row_now = is_hold
         self._hold_snapshot = snapshot
         if not is_hold:
