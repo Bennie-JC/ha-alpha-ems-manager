@@ -303,3 +303,68 @@ async def test_drop_after_an_unknown_baseline_stops_the_hold_at_once(
     assert coord._floor_hold is None
     assert fake.inverter_mode() == "self_consumption"
     assert "refreshes" not in calls and "refresh" not in calls
+
+
+# -- listener diagnostics (#2961) -------------------------------------------
+
+
+async def test_listener_state_counts_handled_events_not_rate_limited_ones(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    calls: dict = {}
+    _fake_inv, coord = _prepare(hass, calls, monkeypatch)
+    _wire_publish(coord, calls)
+    _volts(hass, "230")
+    coord._resubscribe_outage_voltage()
+    state = coord.outage_listener_state()
+    assert state == {
+        "subscribed": True,
+        "watched_inputs": len(PHASES),
+        "last_trigger_at": None,
+        "last_step_result": None,
+        "steps_handled": 0,
+    }
+    event = type("Ev", (), {"data": {"old_state": None, "new_state": None}})()
+    with patch.object(coord_mod, "read_discharge_cutoff_percent", lambda h: READBACK):
+        coord._handle_outage_voltage(event)
+        await hass.async_block_till_done()
+        first = coord.outage_listener_state()
+        assert first["steps_handled"] == 1
+        assert first["last_step_result"] == "ok"
+        assert dt_util.parse_datetime(first["last_trigger_at"]) is not None
+        # A second event inside the window that crosses no threshold is dropped.
+        same = type(
+            "Ev",
+            (),
+            {
+                "data": {
+                    "old_state": type("S", (), {"state": "230"})(),
+                    "new_state": type("S", (), {"state": "231"})(),
+                }
+            },
+        )()
+        coord._handle_outage_voltage(same)
+        await hass.async_block_till_done()
+    assert coord.outage_listener_state() == first
+    coord._stop_outage_voltage_watch()
+    stopped = coord.outage_listener_state()
+    assert stopped["subscribed"] is False
+    assert stopped["watched_inputs"] == 0
+
+
+async def test_listener_state_records_stop_and_error_results(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    calls: dict = {}
+    _fake_inv, coord = _prepare(hass, calls, monkeypatch)
+    _volts(hass, "230")
+    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+    _volts(hass, "0")
+    with patch.object(coord_mod, "read_discharge_cutoff_percent", lambda h: READBACK):
+        await coord._async_outage_voltage_update(dt_util.now())
+    assert coord.outage_listener_state()["last_step_result"] == "stopped_hold"
+    with patch.object(coord, "_publish_outage", side_effect=RuntimeError("x")):
+        await coord._async_outage_voltage_update(dt_util.now())
+    state = coord.outage_listener_state()
+    assert state["last_step_result"] == "error"
+    assert state["steps_handled"] == 2

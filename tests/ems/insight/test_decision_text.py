@@ -7,6 +7,7 @@ import re
 from custom_components.alpha_ems_manager.ems.insight.decision_text import (
     MAX_STATE_CHARS,
     explain_decision,
+    explain_held_at_reserve,
     step_costs,
 )
 from custom_components.alpha_ems_manager.ems.insight.explain import Action
@@ -135,3 +136,15 @@ def test_recovery_ignored_unless_charge() -> None:
     base = _explain(step, Action.DISCHARGE, CONFIRMED)
     out = _explain(step, Action.DISCHARGE, CONFIRMED, recovery=RecoveryStep(1.0, 1.0))
     assert out == base
+
+
+def test_held_at_reserve_text_has_no_discharge_wording_and_fits_the_state() -> None:
+    plain = explain_held_at_reserve()
+    named = explain_held_at_reserve("2030-01-10 03:00", tariffs_confirmed=True)
+    assert plain.action == "hold" and plain.held_at_reserve is True
+    assert plain.benefit_eur is None and named.tariffs_confirmed is True
+    assert "2030-01-10 03:00" in named.text_en and "2030-01-10 03:00" in named.text_nl
+    for found in (plain, named):
+        assert len(found.text_en) <= MAX_STATE_CHARS
+        assert len(found.text_nl) <= MAX_STATE_CHARS
+        assert "discharg" not in found.text_en and "ontlaad" not in found.text_nl

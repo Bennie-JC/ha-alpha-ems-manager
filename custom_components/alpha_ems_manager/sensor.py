@@ -233,7 +233,7 @@ from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
-from .ems.insight.decision_text import DecisionExplanation
+from .ems.insight.decision_text import HELD_OVERRIDE_ACTIONS, DecisionExplanation
 from .ems.insight.explain import REASON_KEYS
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
@@ -535,9 +535,18 @@ def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     if row is None:
         return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
     modelled = _modelled_current_action(coordinator)
-    if modelled is not None:
-        return modelled
-    return advice_action(row.action)
+    effective = modelled if modelled is not None else advice_action(row.action)
+    if _held_overrides(coordinator, effective):
+        return "hold"
+    return effective
+
+
+def _held_overrides(coordinator: AlphaEmsCoordinator, action: str | None) -> bool:
+    """True when the battery is held at the reserve and ``action`` is a discharge."""
+    if action not in {a.value for a in HELD_OVERRIDE_ACTIONS}:
+        return False
+    held = getattr(coordinator, "battery_held_at_floor", None)
+    return callable(held) and held() is True
 
 
 def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -619,6 +628,7 @@ def _ng_decision_explanation_attributes(
         "recovery_mode": found.recovery_mode,
         "reserve_level": found.reserve_level,
         "level_source": found.level_source,
+        "held_at_reserve": found.held_at_reserve,
         **({} if decision is None else {"decision": decision_view(decision)}),
     }
 
@@ -1409,6 +1419,24 @@ def _lp_current_index(view: Any) -> int | None:
     return min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
 
 
+def _plan_limits_and_executed_floor(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[Any, float | None]:
+    """Return ``(state.limits, rounded_write_floor_percent)`` of the plan.
+
+    Display only. Reads the rounded write floor (what the inverter really stops
+    at), never ``effective_min_soc_percent``. Without a plan: ``(None, None)``.
+    """
+    plan = getattr(coordinator, "battery_plan", None)
+    if plan is None:
+        return None, None
+    limits = getattr(getattr(plan, "state", None), "limits", None)
+    reserve = getattr(plan, "reserve", None)
+    if limits is None or reserve is None:
+        return limits, None
+    return limits, float(reserve.rounded_write_floor_percent)
+
+
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
@@ -1420,12 +1448,14 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     if k is None:
         return None
     config = getattr(coordinator, "config", None)
+    limits, floor = _plan_limits_and_executed_floor(coordinator)
     rows = lp_series_rows(
         view,
-        None,
+        limits,
         bool(getattr(config, "allow_grid_charging", True)),
         hold_execution=getattr(coordinator, "hold_execution_record", None),
         max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
+        executed_floor_percent=floor,
     )
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
@@ -1433,10 +1463,27 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
 
 
 def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """``planned_battery_kw``: planned kW (negative) of a self_consume row."""
+    """``planned_battery_kw`` (self_consume row, negative) and ``held_at_reserve``."""
     if not callable(getattr(coordinator, "display_plan_view", None)):
-        return {"planned_battery_kw": None}
-    return {"planned_battery_kw": _self_consume_power_kw(coordinator)}
+        return {"planned_battery_kw": None, "held_at_reserve": False}
+    held = _ng_next_action_held(coordinator)
+    return {
+        "planned_battery_kw": None if held else _self_consume_power_kw(coordinator),
+        "held_at_reserve": held,
+    }
+
+
+def _ng_next_action_held(coordinator: AlphaEmsCoordinator) -> bool:
+    """True when ``_ng_next_action_value`` replaced a discharge by ``hold``."""
+    if _lp_not_steering(coordinator):
+        return False
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    if row is None:
+        return False
+    modelled = _modelled_current_action(coordinator)
+    effective = modelled if modelled is not None else advice_action(row.action)
+    return _held_overrides(coordinator, effective)
 
 
 def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
@@ -1700,15 +1747,16 @@ def _export_import_cost(view: LpPlanView, first: int, last: int) -> float:
 
 
 def _lp_next_action(
-    coordinator: AlphaEmsCoordinator, view: LpPlanView
+    coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[str, dict[str, Any]]:
     """Return ``(state, attributes)`` of the next planned action from the LP.
 
     A command target wins; a self_consume stretch (discharge for own use) is
-    reported when there is no target or when it starts earlier.
+    reported when there is no target or when it starts earlier. While the
+    battery is ``held`` at the reserve the stretch is skipped.
     """
     target = _lp_next_target(coordinator, view)
-    stretch = _lp_next_self_consume(coordinator, view)
+    stretch = None if held else _lp_next_self_consume(coordinator, view)
     if stretch is not None and (
         target is None
         or stretch[0] < datetime.fromisoformat(str(target["window_start"]))
@@ -1758,12 +1806,17 @@ def _lp_next_action(
     }
 
 
+def _battery_held(coordinator: AlphaEmsCoordinator) -> bool:
+    held = getattr(coordinator, "battery_held_at_floor", None)
+    return callable(held) and held() is True
+
+
 def _next_planned_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """Return the action of the nearest campaign that has not started yet."""
     view = coordinator.display_plan_view()
     if view is None:
         return None
-    return _lp_next_action(coordinator, view)[0]
+    return _lp_next_action(coordinator, view, held=_battery_held(coordinator))[0]
 
 
 def _next_planned_action_attributes(
@@ -1773,8 +1826,10 @@ def _next_planned_action_attributes(
     view = coordinator.display_plan_view()
     if view is None:
         return {**_plan_meta(coordinator)}
+    held = _battery_held(coordinator)
     return {
-        **_lp_next_action(coordinator, view)[1],
+        **_lp_next_action(coordinator, view, held=held)[1],
+        "held_at_reserve": held,
         **_plan_meta(coordinator),
         **_display_only_meta(coordinator),
     }
@@ -1883,15 +1938,15 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     view = coordinator.display_plan_view()
     if view is None:
         return []
-    plan = coordinator.battery_plan
-    state = None if plan is None else plan.state
     config = getattr(coordinator, "config", None)
+    limits, floor = _plan_limits_and_executed_floor(coordinator)
     return lp_series_rows(
         view,
-        None if state is None else state.limits,
+        limits,
         bool(getattr(config, "allow_grid_charging", True)),
         hold_execution=getattr(coordinator, "hold_execution_record", None),
         max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
+        executed_floor_percent=floor,
     )
 
 
@@ -4549,6 +4604,36 @@ def _outage_mode_value(coordinator: AlphaEmsCoordinator) -> str | None:
     return mode if mode in OUTAGE_MODES else None
 
 
+OUTAGE_NO_DECISION = "no_decision"
+
+
+def _outage_reason(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Why the outage figures are unknown; ``None`` when they can be computed."""
+    if _shadow_decision(coordinator) is None:
+        return OUTAGE_NO_DECISION
+    capacity = getattr(getattr(coordinator, "config", None), "battery_capacity_kwh", 0)
+    if not isinstance(capacity, (int, float)) or capacity <= 0:
+        return "no_battery_capacity"
+    if coordinator._read_soc_percent() is None:
+        return "soc_unavailable"
+    if coordinator._read_house_load_w() is None:
+        return "load_unavailable"
+    return None
+
+
+def _outage_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return {"reason": _outage_reason(coordinator)}
+
+
+def _outage_enum_state(mode: Any) -> str:
+    """A mode the enum sensors may publish; anything else is ``no_decision``."""
+    return mode if mode in OUTAGE_MODES else OUTAGE_NO_DECISION
+
+
+def _outage_mode_state(coordinator: AlphaEmsCoordinator) -> str:
+    return _outage_mode_value(coordinator) or OUTAGE_NO_DECISION
+
+
 def _outage_budget(coordinator: AlphaEmsCoordinator) -> Any:
     return getattr(_shadow_decision(coordinator), "budget", None)
 
@@ -4642,6 +4727,35 @@ STEERING_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
 )
 
+
+def _outage_state_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _with_value_reason(
+        coordinator,
+        "outage_state",
+        _outage_attributes(coordinator),
+        lambda c: (_outage_data(c) or {}).get("state"),
+    )
+
+
+def _outage_shadow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _with_value_reason(
+        coordinator,
+        "outage_shadow_decision",
+        dict(_shadow_report(coordinator) or {}),
+        lambda c: (_shadow_report(c) or {}).get("mode"),
+    ) | _outage_reason_attributes(coordinator)
+
+
+def _outage_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    report = _outage_status_report(coordinator)
+    return _with_value_reason(
+        coordinator,
+        "outage_status",
+        dict(report or {}),
+        lambda c: (report or {}).get("mode"),
+    ) | _outage_reason_attributes(coordinator)
+
+
 SENSOR_OUTAGE_STATE = "outage_state"
 SENSOR_OUTAGE_SHADOW_DECISION = "outage_shadow_decision"
 
@@ -4652,17 +4766,18 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:transmission-tower-off",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda c: (_outage_data(c) or {}).get("state"),
-        attributes_fn=_outage_attributes,
-        available_fn=lambda c: _outage_data(c) is not None,
+        attributes_fn=_outage_state_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_SHADOW_DECISION,
         name="Outage shadow decision",
         icon="mdi:shield-search",
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda c: (_shadow_report(c) or {}).get("mode"),
-        attributes_fn=lambda c: _shadow_report(c) or {},
-        available_fn=lambda c: _shadow_report(c) is not None,
+        translation_key=SENSOR_OUTAGE_SHADOW_DECISION,
+        device_class=SensorDeviceClass.ENUM,
+        options=[*OUTAGE_MODES, OUTAGE_NO_DECISION],
+        value_fn=lambda c: _outage_enum_state((_shadow_report(c) or {}).get("mode")),
+        attributes_fn=_outage_shadow_attributes,
     ),
     # The next three stay available and report ``unknown`` when an input is
     # missing, so an unknown figure is never shown as 0.
@@ -4670,7 +4785,10 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         key=SENSOR_OUTAGE_MODE,
         translation_key=SENSOR_OUTAGE_MODE,
         icon="mdi:transmission-tower-off",
-        value_fn=_outage_mode_value,
+        device_class=SensorDeviceClass.ENUM,
+        options=[*OUTAGE_MODES, OUTAGE_NO_DECISION],
+        value_fn=_outage_mode_state,
+        attributes_fn=_outage_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_AUTONOMY,
@@ -4678,6 +4796,7 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:battery-clock",
         native_unit_of_measurement=UnitOfTime.HOURS,
         value_fn=_outage_autonomy_value,
+        attributes_fn=_outage_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_SAVINGS,
@@ -4689,14 +4808,18 @@ OUTAGE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.WATT,
         suggested_display_precision=0,
         value_fn=_outage_savings_value,
+        attributes_fn=_outage_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_OUTAGE_STATUS,
         translation_key=SENSOR_OUTAGE_STATUS,
         icon="mdi:format-list-checks",
-        value_fn=lambda c: (_outage_status_report(c) or {}).get("mode"),
-        attributes_fn=lambda c: _outage_status_report(c) or {},
-        available_fn=lambda c: _shadow_decision(c) is not None,
+        device_class=SensorDeviceClass.ENUM,
+        options=[*OUTAGE_MODES, OUTAGE_NO_DECISION],
+        value_fn=lambda c: _outage_enum_state(
+            (_outage_status_report(c) or {}).get("mode")
+        ),
+        attributes_fn=_outage_status_attributes,
     ),
 )
 

@@ -632,7 +632,7 @@
           "outage_automatic_control": "Aanzetten lukt pas als er een shadow-export is en jij de privésimulatie hebt goedgekeurd. Standaard uit.",
           "outage_private_simulation_approved": "Jouw toestemming dat de schaduwsimulatie is gecontroleerd. Nodig voordat automatische regeling aan kan.",
           "outage_work_mode_bad_values": "Werkmodus-waarden (tekst of codes) die netstoring betekenen. Leeg gebruikt de standaardlijst.",
-          "outage_numeric_ups_code_enabled": "Zie ook numerieke UPS-code 2 als storing. Onbevestigde bron, dus standaard uit."
+          "outage_numeric_ups_code_enabled": "Zie ook numerieke UPS-code 2 als storing. Standaard aan; geeft alleen een hold vrij."
         }
       },
       "outage_priorities": {
@@ -749,6 +749,8 @@
           "own_price_source_order": "Volgorde van prijsbronnen",
           "entsoe_token": "ENTSO-E-token (optioneel)",
           "price_retention_days": "Prijsgeschiedenis bewaren (dagen)",
+          "probe_hub": "Registerprobe-hub (optioneel)",
+          "probe_unit": "Registerprobe slave-id",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie)",
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
@@ -793,6 +795,8 @@
           "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
           "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
           "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400.",
+          "probe_hub": "Naam van een Home Assistant core modbus-hub waarmee een paar omvormerregisters alleen-lezen worden gelezen (functiecode 03). Leeg laten betekent geen probe en geen verkeer.",
+          "probe_unit": "Modbus slave-id voor de registerprobe. Standaard 1.",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
@@ -1003,6 +1007,8 @@
     },
     "unavailable_reason": {
       "options": {
+        "outage_disabled": "Storingsdetectie is ingesteld, maar de storingsafhandeling staat uit.",
+        "no_decision_yet": "Storingsafhandeling staat aan, maar er is nog geen besluit genomen.",
         "no_plan_yet": "Er is nog geen plan gemaakt.",
         "not_reached_within_horizon": "Het plan brengt de batterij binnen de planningshorizon niet tot de minimale laadtoestand.",
         "no_price_data": "Er zijn nog geen day-ahead-prijzen opgeslagen.",
@@ -1540,16 +1546,52 @@
     },
     "sensor": {
       "outage_mode": {
-        "name": "Storingsmodus"
+        "name": "Storingsmodus",
+        "state": {
+          "normal": "Normaal",
+          "comfort": "Comfort",
+          "saving": "Besparen",
+          "survival": "Overleven",
+          "vital": "Vitaal",
+          "no_decision": "Geen besluit"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "outage_autonomy": {
-        "name": "Storingsautonomie"
+        "name": "Storingsautonomie",
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "outage_savings": {
-        "name": "Storingsbesparing"
+        "name": "Storingsbesparing",
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "outage_status": {
-        "name": "Storingsstatus"
+        "name": "Storingsstatus",
+        "state": {
+          "normal": "Normaal",
+          "comfort": "Comfort",
+          "saving": "Besparen",
+          "survival": "Overleven",
+          "vital": "Vitaal",
+          "no_decision": "Geen besluit"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       },
       "ng_decision_reason": {
         "name": "Reden besluit",
@@ -1628,6 +1670,11 @@
           "mixed_buy": "Gemengde inkoop",
           "curtail_pv": "Afregelen",
           "idle": "Inactief"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Vastgehouden op reserve"
+          }
         }
       },
       "ng_next_action": {
@@ -1638,6 +1685,11 @@
           "hold": "Vasthouden",
           "curtail": "Begrenzen",
           "self_consume": "Eigen verbruik"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Vastgehouden op reserve"
+          }
         }
       },
       "ng_active_strategy": {
@@ -1922,6 +1974,9 @@
           },
           "level_source": {
             "name": "Bron van het level"
+          },
+          "held_at_reserve": {
+            "name": "Vastgehouden op reserve"
           }
         }
       },
@@ -2024,7 +2079,20 @@
         "name": "Storingstoestand"
       },
       "outage_shadow_decision": {
-        "name": "Schaduwbesluit storing"
+        "name": "Schaduwbesluit storing",
+        "state": {
+          "normal": "Normaal",
+          "comfort": "Comfort",
+          "saving": "Besparen",
+          "survival": "Overleven",
+          "vital": "Vitaal",
+          "no_decision": "Geen besluit"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reden"
+          }
+        }
       }
     },
     "binary_sensor": {

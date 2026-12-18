@@ -75,13 +75,36 @@ def effective_phases(
     return configured or _phase_map(discovered)
 
 
+def effective_work_mode(
+    options: Mapping[str, Any], discovered: str | None = None
+) -> tuple[str | None, str]:
+    """Return the work-mode entity and its scope: manual wins over discovered."""
+    manual = _entity(options.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
+    if manual:
+        return manual, "manual"
+    found = _entity(discovered)
+    if found:
+        return found, "discovered"
+    return None, "none"
+
+
+def numeric_ups_counts(options: Mapping[str, Any], has_entity: bool) -> bool:
+    """Tri-state toggle: unset is on with a work-mode entity, False is off."""
+    value = options.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED)
+    if value is False:
+        return False
+    return value is True or has_entity
+
+
 def outage_detection_configured(
-    options: Mapping[str, Any], discovered: Mapping[str, str] | None = None
+    options: Mapping[str, Any],
+    discovered: Mapping[str, str] | None = None,
+    discovered_work_mode: str | None = None,
 ) -> bool:
     """Return whether any detection source is set or auto-discovered."""
     return bool(
         effective_phases(options, discovered)
-        or _entity(options.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
+        or effective_work_mode(options, discovered_work_mode)[0]
     )
 
 
@@ -143,8 +166,10 @@ class OutagePublisher:
         self,
         options: Mapping[str, Any],
         discovered_phases: Mapping[str, str] | None = None,
+        discovered_work_mode: str | None = None,
     ) -> None:
         self._options = options
+        self.discovered_work_mode: str | None = discovered_work_mode
         self.discovered_phases: Mapping[str, str] = discovered_phases or {}
         confirm = options.get(CONF_OUTAGE_CONFIRM_SECONDS)
         if not isinstance(confirm, (int, float)) or isinstance(confirm, bool):
@@ -170,7 +195,7 @@ class OutagePublisher:
             readings = read_inputs(states, phases, now, staleness)
             input_readings.update(readings)
             tri[SOURCE_PHASES] = evaluate_phase_voltages(readings, threshold, staleness)
-        mode = _entity(opts.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
+        mode, _scope = effective_work_mode(opts, self.discovered_work_mode)
         if mode:
             mode_reading = _text_reading(states.get(mode), now, staleness)
             input_readings[SOURCE_WORK_MODE] = mode_reading
@@ -178,8 +203,7 @@ class OutagePublisher:
                 mode_reading,
                 work_mode_bad_values(opts),
                 max_age_s=staleness,
-                numeric_ups_code_enabled=opts.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED)
-                is True,
+                numeric_ups_code_enabled=numeric_ups_counts(opts, True),
             )
 
         machine = self.machine

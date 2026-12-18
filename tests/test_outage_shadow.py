@@ -22,7 +22,7 @@ def _state(value, age_s=1.0):
     )
 
 
-def _coord(options, states=None, soc=80.0):
+def _coord(options, states=None, soc=80.0, house_load_w=None):
     hass = MagicMock()
     hass.states.get.side_effect = lambda e: (states or {}).get(e)
     return SimpleNamespace(
@@ -30,6 +30,7 @@ def _coord(options, states=None, soc=80.0):
         entry=SimpleNamespace(options=options),
         config=SimpleNamespace(battery_capacity_kwh=10.0, battery_min_soc_percent=10),
         _read_soc_percent=lambda: soc,
+        _read_house_load_w=lambda: house_load_w,
     )
 
 
@@ -219,3 +220,67 @@ def test_the_gate_reads_the_recorded_days():
     coord.outage_approval = {"simulation_approved": True, "shadow_days": ["d"] * 1}
     mod.run_outage_shadow(coord)
     assert coord.outage_shadow.decision.auto_control is False
+
+
+_GOOD = {"sensor.v1": _state("230")}
+_SOURCE = {"outage_detect_phase_voltages": {"phase_1": "sensor.v1"}}
+
+
+def test_configured_source_without_enabled_key_runs_the_shadow():
+    coord = _coord(dict(_SOURCE), _GOOD)
+    mod.run_outage_shadow(coord)
+    decision = coord.outage_shadow.decision
+    assert decision.mode == "normal"
+    assert decision.state == "normal"
+    _no_calls(coord)
+
+
+def test_work_mode_source_alone_runs_the_shadow():
+    coord = _coord({"outage_detect_inverter_work_mode": "sensor.v1"})
+    mod.run_outage_shadow(coord)
+    assert coord.outage_shadow.decision is not None
+
+
+def test_explicit_off_wins_over_a_configured_source():
+    coord = _coord({**_SOURCE, "outage_enabled": False}, _GOOD)
+    mod.run_outage_shadow(coord)
+    assert not hasattr(coord, "outage_shadow")
+    assert coord.hass.mock_calls == []
+
+
+def test_house_load_reaches_the_budget_and_autonomy_is_a_number():
+    from custom_components.alpha_ems_manager import sensor as sensor_mod
+
+    coord = _coord(dict(_SOURCE), _GOOD, house_load_w=500.0)
+    mod.run_outage_shadow(coord)
+    assert coord.outage_shadow.decision.budget.load_w == 500.0
+    assert isinstance(sensor_mod._outage_autonomy_value(coord), float)
+
+
+def test_first_failure_warns_then_debug_and_decision_is_kept(caplog, monkeypatch):
+    import logging
+
+    name = "custom_components.alpha_ems_manager.ems_runtime.outage_shadow"
+    coord = _coord(dict(_SOURCE), _GOOD)
+    mod.run_outage_shadow(coord)
+    previous = coord.outage_shadow.decision
+    monkeypatch.setattr(mod, "evaluate", MagicMock(side_effect=RuntimeError("boom")))
+    with caplog.at_level(logging.DEBUG, logger=name):
+        mod.run_outage_shadow(coord)
+        mod.run_outage_shadow(coord)
+    records = [r for r in caplog.records if r.name == name]
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (logging.WARNING, "outage shadow run failed"),
+        (logging.DEBUG, "outage shadow run failed"),
+    ]
+    assert coord.outage_shadow.decision is previous
+
+
+def test_derived_run_never_calls_a_service_or_writes_a_register():
+    writes = MagicMock()
+    coord = _coord(dict(_SOURCE), _GOOD, house_load_w=500.0)
+    coord._send = writes
+    mod.run_outage_shadow(coord)
+    assert coord.outage_shadow.decision is not None
+    assert coord.hass.services.async_call.call_count == 0
+    assert writes.call_count == 0

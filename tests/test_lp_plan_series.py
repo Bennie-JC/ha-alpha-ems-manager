@@ -37,6 +37,9 @@ class _Limits:
     def soc_for_energy(self, energy_kwh: float) -> float:
         return 100.0 * energy_kwh / 10.0
 
+    def energy_for_soc(self, soc_percent: float) -> float:
+        return soc_percent * 10.0 / 100.0
+
 
 def _step(i: int) -> SimpleNamespace:
     charge = 1.0 if i % 4 == 0 else 0.0
@@ -201,6 +204,7 @@ def test_reserve_pct_is_the_write_floor_of_the_plan(
         configured_min_soc_percent=configured,
         effective_min_soc_percent=policy,
         write_floor_percent=write_floor,
+        rounded_write_floor_percent=write_floor + 1.0,
         source=source,
     )
     coord = _reserve_coord(reserve)
@@ -523,7 +527,8 @@ def test_next_action_attribute_carries_the_planned_kw_of_a_self_consume_row(
         coord = _natural_coordinator(minute, monkeypatch)
         assert sensor_module._ng_next_action_value(coord) != "self_consume"
         assert sensor_module._ng_next_action_attributes(coord) == {
-            "planned_battery_kw": None
+            "planned_battery_kw": None,
+            "held_at_reserve": False,
         }
 
 
@@ -640,7 +645,8 @@ def test_next_action_and_planned_kw_follow_the_modelled_row(monkeypatch):
         coord = _modelled_coordinator(view, record)
         assert sensor_module._ng_next_action_value(coord) == "hold"
         assert sensor_module._ng_next_action_attributes(coord) == {
-            "planned_battery_kw": None
+            "planned_battery_kw": None,
+            "held_at_reserve": False,
         }
 
 
@@ -667,3 +673,66 @@ def test_sub_minimum_export_current_quarter_gives_negative_self_consume_kw(
     monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
     coord = fake_coordinator(_plan_view([(0, 0.8, 0.02)]))
     assert sensor_module._self_consume_power_kw(coord) == -3.2
+
+
+def _charge_hold_charge_view(kwh: list[float]) -> LpPlanView:
+    """A grid-charge plan whose LP SoC rises on every non-zero charge step."""
+    soc = 3.0
+    steps = []
+    for i, c in enumerate(kwh):
+        soc += c * 0.95
+        steps.append(
+            SimpleNamespace(
+                step=i,
+                import_kwh=c + 0.1,
+                export_kwh=0.0,
+                charge_ac_kwh=c,
+                discharge_ac_kwh=0.0,
+                pv_used_kwh=0.0,
+                grid_charge_kwh=c,
+                curtailed_kwh=0.0,
+                spill_kwh=0.0,
+                soc_kwh=soc,
+                stored_energy_value_eur_kwh=0.1,
+            )
+        )
+    n = len(steps)
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=tuple(steps), simultaneous_steps=()),
+        import_price=(0.2,) * n,
+        export_price=(0.05,) * n,
+        load_kwh=(0.1,) * n,
+        pv_kwh=(0.0,) * n,
+        soc0_kwh=3.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "kwh",
+    [
+        [0, 2.5, 0, 2.5, 2.5, 0, 0, 2.5, 2.5],
+        [2.5, 0, 2.5, 0, 2.5, 0, 2.5],
+        [0, 0, 2.5, 0, 2.5, 2.5, 0, 2.5],
+    ],
+)
+def test_rising_soc_hold_row_always_has_a_reason(kwh):
+    """#2954: a planned SoC rise never shows as a 0 kW hold without a reason."""
+    from custom_components.alpha_ems_manager.ems_plan_view import charge_ceiling_report
+
+    view = _charge_hold_charge_view(kwh)
+    rows = lp_series_rows(view, None)
+    prev = view.soc0_kwh
+    smoothed = 0
+    for row in rows:
+        if row["soc_kwh"] > prev + 1e-9 and row["battery_kw"] == 0:
+            assert row["reason"] is not None
+            assert row["action"] != "charge"
+            smoothed += row["reason"] == "battery_dwell_smoothed"
+        prev = row["soc_kwh"]
+    assert smoothed >= 1
+    # The ceiling counts exactly the rows still shown as charge.
+    report = charge_ceiling_report(view, 9.0)
+    charge_starts = [r["start"] for r in rows if r["action"] == "charge"]
+    assert report["starts"] == charge_starts

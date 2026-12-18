@@ -4,6 +4,9 @@
 Offline: reads diagnostics, recorder statistics and price files, never talks to
 Home Assistant and never opens a network connection. See
 ``docs/DAILY_PERFORMANCE.md``.
+
+The plan snapshot defaults to 16:30 local, 30 min before the window start; the
+offset from 17:00 is stated in the output.
 """
 
 from __future__ import annotations
@@ -38,13 +41,20 @@ Snapshot mode (no --start-diagnostics):
                          --current-snapshot FILE (diagnostics JSON)
   --snapshot-time ISO    required; when the snapshot was taken (ISO with offset;
                          a naive value means Europe/Amsterdam)
-  --plan-snapshot-time ISO  optional; default 17:30 local on the day of the
-                         plan's plan_meta.generated_at
+  --plan-snapshot-time ISO  optional; default 16:30 local (before the 17:00
+                         window start) on the day of the plan's
+                         plan_meta.generated_at
   --report-out FILE      required; the markdown report
   --chart-out FILE       required; chart data JSON (per day: actual, baseline,
                          plain, planned, optimum, missed)
   --statistics/--entity-map/--prices  optional, all three or none; none means
                          no hindsight optimum (flag optimum_skipped_no_inputs)
+                         Gaps in the optimum inputs: up to 2 consecutive missing
+                         quarters are filled (prices carry the previous value
+                         forward, load and PV interpolate linearly, window edges
+                         take the nearest value) and flagged gaps_filled:<n>; a
+                         longer gap or more than 8 missing values in total gives
+                         optimum_status incomplete_data
   --window-start         default 17:00 local on the day of the plan snapshot
   --history FILE         optional finance day rows (JSON or JSON lines); default:
                          finance_days of the current snapshot
@@ -446,6 +456,9 @@ def run_snapshot(args: argparse.Namespace) -> int:
         flags,
     )
     rows = snapshots.finance_rows(current, args.history)
+    reasons = snapshots.finance_reasons(current)
+    if not rows:
+        flags.append("no_sealed_days")
     spec_file = inputs.read_json(args.battery_spec) if args.battery_spec else {}
     if not isinstance(spec_file, dict):
         raise inputs.InputError("battery spec must be a JSON object")
@@ -460,6 +473,7 @@ def run_snapshot(args: argparse.Namespace) -> int:
     flags.extend(assume.pop("flags"))
     window_note = None
     window_optimum = None
+    window_row = None
     if args.statistics:
         args.start_diagnostics = str(plan_path)
         args.later_diagnostics = [str(current_path)]
@@ -470,15 +484,35 @@ def run_snapshot(args: argparse.Namespace) -> int:
         if rec.get("optimum_status") == "ok" and opt is not None:
             day = snapshots.parse_local(rec["window_start"]).astimezone(TZ).date()
             window_optimum = (day.isoformat(), opt)
+        if rec.get("actual_eur") is not None:
+            window_row = {
+                "date": snapshots.parse_local(rec["window_start"])
+                .astimezone(TZ)
+                .date()
+                .isoformat(),
+                "window_start": rec["window_start"],
+                "window_end": rec["window_end"],
+                "quarters": rec["quarters"],
+                "source": "statistics",
+                "actual_net_cost_eur": rec["actual_eur"],
+                "cost_without_battery_eur": rec.get("baseline_eur"),
+                "planned_net_cost_eur": rec.get("planned_eur"),
+            }
         window_note = report.markdown_table(rec)
         optimum_line = f"Optimum status: {rec.get('optimum_status')}"
     else:
         flags.append("optimum_skipped_no_inputs")
+        flags.append(
+            "window_actual_unavailable:missing "
+            + ", ".join(_opt(n) for n in ("statistics", "entity_map", "prices"))
+        )
         optimum_line = "Optimum status: skipped (no statistics, entity map, prices)"
-    text = snapshots.table(rows, times, assume, flags, optimum_line)
+    text = snapshots.table(
+        rows, times, assume, flags, optimum_line, reasons, window_row
+    )
     if window_note:
         text += "\nWindow detail:\n\n" + window_note
-    chart = snapshots.chart_data(rows, times, window_optimum)
+    chart = snapshots.chart_data(rows, times, window_optimum, window_row)
     chart["quality"] = flags
     Path(args.report_out).write_text(text, encoding="utf-8")
     Path(args.chart_out).write_text(

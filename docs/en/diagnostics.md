@@ -509,6 +509,20 @@ Report-only block next to `emergency_reserve.enforcement`. It shows whether the 
 - `soc_within_margin_without_hold`: counter (in memory, reset on restart) of enforcement ticks where SoC was known and at or below `threshold_percent` while no hold was armed. Ticks with an unknown SoC or floor never count.
 - `soc_within_margin_without_hold_active`: true while the last enforcement tick was such a tick.
 
+## What did the register probe read? (`register_probe` block)
+
+Read-only probe of the inverter registers (Modbus function code 03 only, never a write). One round at start-up, then at most one per 900 s. Keys: `enabled`, `last_read_at`, `interval_seconds`, `registers` and `blocks`.
+
+`blocks` holds one entry per configuration block (eleven, important blocks first), each read whole with one read. Change one setting in the vendor app, wait for the next round, and look at `changed`:
+
+- `name`, `start` (hex), `count`: the block and its register count.
+- `status`: `ok` or `unavailable`; `reason`: `timeout`, `hub_error`, `illegal_address` or `no_source` when unavailable, else `null`.
+- `values`: the raw register values, or `null` when the read failed.
+- `changed`: a list of `{address, previous, current}` for every address whose raw value differs from the previous successful read of that block. `null` until the block has two successful reads, and `null` for a failed read (the earlier values are kept for the next round). `[]` means nothing changed.
+- `read_at`: ISO time of the probe round.
+
+A failing block never stops the others. The probe state is in memory only and resets on restart.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries

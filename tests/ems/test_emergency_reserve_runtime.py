@@ -519,6 +519,34 @@ async def test_raising_network_sources_report_error_and_the_cycle_continues(
     assert statuses["grid_outages"] is SourceStatus.ERROR
 
 
+class _Weather404Session(_Session):
+    """The weather feed answers HTTP 404; the outage feed still works."""
+
+    def get(self, url, headers=None, params=None, timeout=None):
+        resp = super().get(url, headers, params, timeout)
+        if params is None:
+            resp.status = 404
+        return resp
+
+
+async def test_a_404_weather_source_leaves_the_reserve_computing_from_outages(
+    monkeypatch,
+):
+    opts = {**NET, CONF_EMERGENCY_DSO: "liander", CONF_EMERGENCY_POSTCODE: "1234"}
+    session = _Weather404Session(outages=_liander_outage())
+    coord = _coord(opts)
+    out = await _net_runtime(monkeypatch, session).async_prepare(
+        coord, opts, NOW, _inputs()
+    )
+    decision = coord.emergency_reserve
+    by_id = {r.source_id: r for r in decision.sources}
+    assert by_id["weather_warnings"].status is SourceStatus.ERROR
+    assert "returned HTTP 404" in by_id["weather_warnings"].detail
+    assert by_id["grid_outages"].status is SourceStatus.OK
+    assert decision.risk.level > RiskLevel.NORMAL
+    assert max(out.problem.emergency_floor_frac) > 0.3
+
+
 async def test_a_hanging_network_source_times_out_and_the_cycle_continues(
     monkeypatch,
 ):

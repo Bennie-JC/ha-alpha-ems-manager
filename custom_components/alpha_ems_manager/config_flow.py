@@ -164,6 +164,8 @@ from .const import (
     CONF_PERMIT_EV,
     CONF_PERMIT_PV_CURTAIL,
     CONF_PRICE_RETENTION_DAYS,
+    CONF_PROBE_HUB,
+    CONF_PROBE_UNIT,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
@@ -245,6 +247,8 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
+    DEFAULT_PROBE_HUB,
+    DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
     DEFAULT_STEERING,
@@ -3043,7 +3047,7 @@ def _outage_schema(
     auto_control: bool = False,
     approved: bool = False,
     work_mode_bad_values: Any = None,
-    numeric_ups_enabled: bool = False,
+    numeric_ups_enabled: bool = True,
 ) -> vol.Schema:
     """Return the outage selection form; nothing is selected by default.
 
@@ -3731,7 +3735,26 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 for key in _ADVANCED_METER_KEYS
             }
         )
-        schema = vol.Schema({**schema.schema, **meters.schema})
+        probe = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_PROBE_HUB,
+                    default=current(CONF_PROBE_HUB, DEFAULT_PROBE_HUB) or "",
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_PROBE_UNIT,
+                    default=int(current(CONF_PROBE_UNIT, DEFAULT_PROBE_UNIT) or 1),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1,
+                        max=247,
+                        step=1,
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+            }
+        )
+        schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
         clearable = (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS)
         schema = add_clear_fields(schema, clearable)
         errors: dict[str, str] = {}
@@ -3766,6 +3789,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     merged[CONF_OWN_PRICE_SOURCE_ORDER] = list(
                         user_input[CONF_OWN_PRICE_SOURCE_ORDER]
                     )
+                if CONF_PROBE_HUB in user_input:
+                    merged[CONF_PROBE_HUB] = str(
+                        user_input[CONF_PROBE_HUB] or ""
+                    ).strip()
+                if CONF_PROBE_UNIT in user_input:
+                    merged[CONF_PROBE_UNIT] = int(user_input[CONF_PROBE_UNIT])
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(
                         user_input[CONF_PRICE_RETENTION_DAYS]
@@ -4114,7 +4143,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     bool(entry.options.get(CONF_OUTAGE_AUTOMATIC_CONTROL, False)),
                     approved,
                     entry.options.get(CONF_OUTAGE_WORK_MODE_BAD_VALUES),
-                    entry.options.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED) is True,
+                    entry.options.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED) is not False,
                 ).schema,
             }
         )

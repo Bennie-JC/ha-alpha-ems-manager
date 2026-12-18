@@ -127,6 +127,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "grid_export_energy_entity",
         "battery_charge_energy_entity",
         "battery_discharge_energy_entity",
+        "probe_hub",
+        "probe_unit",
         "clear_daily_house_load_entity",
         "clear_grid_import_energy_entity",
         "clear_grid_export_energy_entity",
