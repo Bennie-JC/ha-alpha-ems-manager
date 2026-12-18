@@ -2912,6 +2912,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_planned_end_utc: datetime | None = None
         self._campaign_boundary: str | None = None
         self._campaign_started_at: datetime | None = None
+        # Cumulative battery charge counter read when the campaign started; the
+        # measured fallback of ``_close_campaign`` is the delta against it.
+        self._campaign_counter_start_kwh: float | None = None
         self._campaign_frozen_target_kwh: float | None = None
         #: The classification as it read at first physical execution, frozen there
         #: so a start line cannot change its meaning afterwards. beta.49.
@@ -5728,6 +5731,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # delivered 1.80 because Stage A changed its mind is Partial, not a
         # retroactively successful 1.80 / 1.80.
         self._campaign_started_at = now
+        self._campaign_counter_start_kwh = self.read_battery_charge_counter_kwh()
+        mark = self.store.campaign_lifecycle
+        if mark is not None and mark.get("instance_id") == self._campaign_instance_id:
+            mark["battery_counter_start_kwh"] = self._campaign_counter_start_kwh
         # The live figure where the campaign is still published, and the last
         # one read while it was, where it is not. Never ``None`` because a
         # target existed: that is the whole of the beta.34 correction.
@@ -7989,6 +7996,42 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the campaign's realised objective including the open quarter."""
         return self._campaign_realized_kwh + self._open_quarter_objective_kwh()
 
+    @staticmethod
+    def _counter_window_delta(
+        start_kwh: float | None, end_kwh: float | None, configured: bool = True
+    ) -> tuple[float | None, str | None]:
+        """Return ``(delta_kwh, flag)`` of a cumulative counter over a window.
+
+        Never raises. A missing reading or a counter that went backwards is an
+        unavailable delta (``None``) with the flag ``counter_missing`` or
+        ``counter_reset``; a counter that is not configured has no flag at all.
+        """
+        if not configured:
+            return None, None
+        if start_kwh is None or end_kwh is None:
+            return None, "counter_missing"
+        if end_kwh < start_kwh:
+            return None, "counter_reset"
+        return end_kwh - start_kwh, None
+
+    @callback
+    def _campaign_counter_delta(self) -> tuple[float | None, str | None]:
+        """Return the battery charge counter's delta since the campaign started.
+
+        Only for a battery-bound campaign: for a meter-bound export the battery
+        counter is not the objective's quantity.
+        """
+        if getattr(self, "_campaign_boundary", None) != CAMPAIGN_BOUNDARY_BATTERY:
+            return None, None
+        try:
+            end = self.read_battery_charge_counter_kwh()
+            configured = bool(self.config.battery_charge_energy_entity)
+        except Exception:  # a counter must never break a close
+            return None, "counter_missing"
+        return self._counter_window_delta(
+            getattr(self, "_campaign_counter_start_kwh", None), end, configured
+        )
+
     @callback
     def _campaign_reachability(self) -> dict[str, Any]:
         """Return whether the frozen target can still be met. **beta.58.**
@@ -8259,6 +8302,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else CAMPAIGN_BOUNDARY_BATTERY
             )
             self._campaign_started_at = None
+            self._campaign_counter_start_kwh = None
             self._campaign_frozen_target_kwh = None
             self._campaign_classification_at_start = None
             self._campaign_opening_target_kwh = self._campaign_objective_kwh(current)
@@ -8518,6 +8562,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # mid-quarter delivered that energy, and dropping it would report a
         # shortfall the plant did not have. True since beta.36; see above.
         realized = self._campaign_realized_now()
+        # **Measured fallback.** An objective counter that stayed at 0 (another
+        # campaign's quarters skipped, a restart, a row without a record) while the
+        # battery counter moved is not a campaign that did nothing. Used only when
+        # the objective counter shows no energy, and max rather than sum, so the
+        # same energy seen by both is never counted twice and absorbed production
+        # still never inflates a campaign that did record progress.
+        counter_delta, counter_flag = self._campaign_counter_delta()
+        realized_source = "objective_counter"
+        if realized <= 0.0 and counter_delta is not None and counter_delta > 0.0:
+            realized = counter_delta
+            realized_source = "battery_counter_fallback"
         quarters = self._campaign_quarters_admitted
         tolerance = self._completion_tolerance_kwh(target_kwh, quarters)
         # **Two questions, and beta.33 answered them with one word.** Whether the
@@ -8620,6 +8675,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             outcome = OUTCOME_CANCELED
         else:
             outcome = OUTCOME_PARTIAL
+        if outcome == OUTCOME_CANCELED and realized_source != "objective_counter":
+            # Energy was measured, so "canceled with nothing realised" is untrue.
+            outcome = OUTCOME_PARTIAL
         self._closed_campaign = {
             "campaign_id": campaign_id,
             # **Which attempt this was.** Two terminals for one economic campaign is
@@ -8653,6 +8711,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 None if target_kwh is None else round(target_kwh, 3)
             ),
             "objective_realized_kwh": round(realized, 3),
+            "realized_source": realized_source,
+            "counter_flag": counter_flag,
             # **Two bases the old pair could not express. beta.54, and both are
             # additive -- neither figure above changes value.**
             #
@@ -8787,6 +8847,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_planned_end_utc = None
         self._campaign_boundary = None
         self._campaign_started_at = None
+        self._campaign_counter_start_kwh = None
         self._campaign_frozen_target_kwh = None
         self._campaign_classification_at_start = None
         self._campaign_opening_target_kwh = None
@@ -10358,6 +10419,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             del self._campaign_booking_rows[:overflow]
             self._campaign_booking_dropped += overflow
 
+    def _booking_counter_fallback(self, starts: list[str]) -> dict[str, float] | None:
+        """Return the counter delta per quarter without a recorded row.
+
+        ``{}`` when nothing is missing; ``None`` when any missing quarter has no
+        usable counter delta (counter missing or reset).
+        """
+        found: dict[str, float] = {}
+        if not starts:
+            return found
+        counters = getattr(self, "battery_quarter_counters", None)
+        if counters is None:
+            return None
+        for start in starts:
+            try:
+                delta = counters.delta(datetime.fromisoformat(start))
+            except ValueError:
+                return None
+            if isinstance(delta, str):
+                return None
+            found[start] = float(delta[0])
+        return found
+
     def _campaign_booking_report(self) -> dict[str, Any]:
         """Reconcile the booked battery kWh with the kWh measured in those quarters.
 
@@ -10413,9 +10496,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             row.get("quarter_start"): float(row.get("realized_battery_kwh") or 0.0)
             for row in self._campaign_row_records(self._campaign_id)
         }
-        if any(r["quarter_start"] not in recorded for r in booked_rows):
+        fallback = self._booking_counter_fallback(
+            [
+                r["quarter_start"]
+                for r in booked_rows
+                if r["quarter_start"] not in recorded
+            ]
+        )
+        if fallback is None:
             result["reason"] = "no_battery_record"
             return result
+        recorded.update(fallback)
+        if fallback:
+            result["booked_battery_source"] = "battery_counter_fallback"
         booked = sum(recorded[r["quarter_start"]] for r in booked_rows)
         result["booked_battery_kwh"] = round(booked, 4)
         try:
@@ -15498,6 +15591,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return "not_executed"
 
         realised = float(mark.get("realized_kwh") or 0.0)
+        if realised <= 0.0 and mark.get("objective_boundary") == (
+            CAMPAIGN_BOUNDARY_BATTERY
+        ):
+            # The persisted objective figure is 0 but the pack may have taken
+            # energy before the restart: keep it, from the persisted counter start.
+            delta, _flag = self._counter_window_delta(
+                mark.get("battery_counter_start_kwh"),
+                self.read_battery_charge_counter_kwh(),
+                bool(self.config.battery_charge_energy_entity),
+            )
+            if delta is not None and delta > 0.0:
+                realised = delta
         target = mark.get("frozen_target_kwh")
         tolerance = mark.get("success_tolerance_kwh")
         if LIFECYCLE_KIND_STOPPED in marks:
