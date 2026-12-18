@@ -1478,3 +1478,206 @@ def test_resolver_headroom_does_not_carry_into_non_netting_quarters():
     prices = b._netting_exports(snap, [0.35] * 4, [0.30] * 4, 0, 12.0)
     assert prices[0] >= 0.35 - b.NETTING_EXPORT_HAIRCUT_EUR_KWH - 1e-9
     assert prices[1:] == pytest.approx([0.20] * 3)
+
+
+# --- per-charge net-benefit gate (solve_joint_gated) -----------------------------
+
+from custom_components.alpha_ems_manager import ems_runner as _runner  # noqa: E402
+from custom_components.alpha_ems_manager.ems.assets.battery import (  # noqa: E402
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.pv import (  # noqa: E402
+    InverterSpec,
+)
+from custom_components.alpha_ems_manager.ems.optimizer import Problem  # noqa: E402
+
+_GATE_CAP = 10.0
+_GATE_ETA = 0.95
+
+
+def _gate_problem(late_price: float = 0.1115, **kw) -> Problem:
+    """Cheap early steps, one late consumption block; hourly steps."""
+    base = {
+        "steps": 6,
+        "step_h": 1.0,
+        "import_price": [0.10, 0.10, 0.10, late_price, late_price, late_price],
+        "export_price": [0.0] * 6,
+        "load_kwh": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        "pv_kwh": [0.0] * 6,
+        "battery": BatterySpec(
+            capacity_kwh=_GATE_CAP,
+            min_soc_frac=0.1,
+            max_soc_frac=0.9,
+            bands=(EfficiencyBand(5.0, _GATE_ETA, _GATE_ETA),),
+        ),
+        "inverter": InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        "soc0_kwh": 1.0,
+        "min_charge_net_benefit_eur": 0.02,
+    }
+    base.update(kw)
+    return Problem(**base)
+
+
+def _grid_kwh(plan) -> float:
+    return sum(s.grid_charge_kwh for s in plan.steps)
+
+
+def test_marginal_net_zero_grid_charge_is_not_scheduled_and_says_why():
+    p = _gate_problem()
+    ungated = b.solve_joint(replace(p, min_charge_net_benefit_eur=0.0))
+    assert _grid_kwh(ungated) > 0.5  # the LP does charge a near-zero-net run
+    plan = b.solve_joint_gated(p)
+    assert _grid_kwh(plan) == pytest.approx(0.0, abs=1e-6)
+    gate = plan.charge_gate
+    assert gate is not None and not gate.resolve_failed
+    assert len(gate.dropped) == 1
+    assert abs(gate.dropped[0][3]) < 0.02
+    assert "below the minimum of 0.02 EUR" in gate.reason
+
+
+def test_charge_above_the_threshold_keeps_an_identical_plan():
+    p = _gate_problem(late_price=0.40)
+    plan = b.solve_joint_gated(p)
+    assert _grid_kwh(plan) > 1.0
+    assert plan == b.solve_joint(p)
+    assert plan.charge_gate is None
+
+
+def test_threshold_zero_reproduces_the_old_plan_exactly():
+    p = _gate_problem(min_charge_net_benefit_eur=0.0)
+    assert b.solve_joint_gated(p) == b.solve_joint(p)
+    assert b.solve_joint_gated(p).charge_gate is None
+
+
+def test_pv_charge_is_never_blocked():
+    p = _gate_problem(
+        import_price=[0.30] * 6,
+        pv_kwh=[3.0, 3.0, 3.0, 0.0, 0.0, 0.0],
+        min_charge_net_benefit_eur=5.0,
+    )
+    plan = b.solve_joint_gated(p)
+    assert sum(s.charge_ac_kwh for s in plan.steps) > 1.0
+    assert _grid_kwh(plan) == pytest.approx(0.0, abs=1e-6)
+    assert plan == b.solve_joint(p)
+
+
+def test_recovery_charge_below_the_minimum_soc_is_never_blocked():
+    # Start at 0.5 kWh, below the 1.0 kWh physical floor.
+    p = _gate_problem(soc0_kwh=0.5, recovery_soc0_kwh=0.5)
+    plan = b.solve_joint_gated(p)
+    assert _grid_kwh(plan) > 0.5
+    assert plan.charge_gate is None
+
+
+def test_recovery_open_charge_in_blocked_steps_is_never_blocked():
+    p = _gate_problem(
+        block_arbitrage=True,
+        recovery_grid_charge_kwh=4.0,
+        emergency_floor_frac=(0.0, 0.0, 0.0, 0.5, 0.5, 0.5),
+    )
+    plan = b.solve_joint_gated(p)
+    assert _grid_kwh(plan) > 0.5
+    assert plan.charge_gate is None
+
+
+# (reserve state, emergency floor per step). On-not-raised: the runtime leaves the
+# problem untouched, so there is no per-step floor; on-raised: a high floor.
+_RESERVE_STATES = [
+    pytest.param(False, None, id="reserve-off"),
+    pytest.param(True, None, id="reserve-on-not-raised"),
+    pytest.param(True, (0.0, 0.0, 0.0, 0.8, 0.8, 0.8), id="reserve-on-raised"),
+]
+
+
+@pytest.mark.parametrize(("reserve_on", "floor"), _RESERVE_STATES)
+def test_gate_across_the_emergency_reserve_states(reserve_on, floor):
+    p = _gate_problem(emergency_floor_frac=floor)
+    plan = b.solve_joint_gated(p)
+    lo = _GATE_CAP * 0.1
+    assert reserve_on in (True, False)
+    if floor is None:
+        # Marginal run dropped; plan consistent.
+        assert plan.charge_gate is not None and plan.charge_gate.dropped
+        assert _grid_kwh(plan) == pytest.approx(0.0, abs=1e-6)
+        assert all(s.soc_kwh >= lo - 1e-6 for s in plan.steps)
+    else:
+        # The higher floor wins: the charge that reaches it is kept.
+        assert plan.charge_gate is None
+        assert plan == b.solve_joint(p)
+        assert all(s.soc_kwh >= 8.0 - 1e-6 for s in plan.steps[3:])
+
+
+def test_plan_after_a_dropped_run_is_consistent():
+    p = _gate_problem(pv_kwh=[0.0, 0.5, 0.0, 0.0, 0.0, 0.0])
+    plan = b.solve_joint_gated(p)
+    assert plan.charge_gate is not None and plan.charge_gate.dropped
+    lo = _GATE_CAP * 0.1
+    soc = p.soc0_kwh
+    for t, s in enumerate(plan.steps):
+        assert s.soc_kwh >= lo - 1e-6
+        # Energy balance of the step (no export price, no curtail).
+        lhs = s.import_kwh + s.pv_used_kwh + s.discharge_ac_kwh
+        rhs = p.load_kwh[t] + s.charge_ac_kwh + s.export_kwh + s.spill_kwh
+        assert lhs == pytest.approx(rhs, abs=1e-5)
+        # SoC path follows the charged and discharged energy.
+        soc += s.charge_ac_kwh * _GATE_ETA - s.discharge_ac_kwh / _GATE_ETA
+        assert s.soc_kwh == pytest.approx(soc, abs=1e-4)
+    # Nothing is discharged that was never stored: no grid charge, only PV.
+    stored = (p.soc0_kwh - lo) + sum(s.charge_ac_kwh for s in plan.steps) * _GATE_ETA
+    delivered = sum(s.discharge_ac_kwh for s in plan.steps) / _GATE_ETA
+    assert delivered <= stored + 1e-6
+    assert _grid_kwh(plan) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_failed_resolve_keeps_the_first_plan_and_records_the_reason():
+    p = _gate_problem()
+    first = b.solve_joint(p)
+    calls = []
+    real = b.solve_joint
+
+    def flaky(problem, *, time_limit_s=None):
+        calls.append(problem)
+        if len(calls) > 1:
+            raise RuntimeError("boom")
+        return real(problem, time_limit_s=time_limit_s)
+
+    with patch.object(b, "solve_joint", flaky):
+        plan = b.solve_joint_gated(p)
+    assert len(calls) == 2  # at most one re-solve
+    assert plan == first
+    assert plan.charge_gate.resolve_failed is True
+    assert "Re-plan failed" in plan.charge_gate.reason
+
+
+def test_existing_pv_only_flags_are_merged_not_replaced():
+    p = _gate_problem(pv_only_charge=(False, False, False, True, False, False))
+    seen = []
+    real = b.solve_joint
+
+    def spy(problem, *, time_limit_s=None):
+        seen.append(problem.pv_only_charge)
+        return real(problem, time_limit_s=time_limit_s)
+
+    with patch.object(b, "solve_joint", spy):
+        b.solve_joint_gated(p)
+    assert seen[0] == p.pv_only_charge
+    assert seen[1][3] is True and any(seen[1][:3])
+
+
+def test_snapshot_threshold_reaches_the_problem_with_a_non_default_value():
+    default = b.build_problem_inputs(_snap()).inputs.problem
+    custom = b.build_problem_inputs(
+        _snap(min_charge_net_benefit_eur=0.07)
+    ).inputs.problem
+    assert default.min_charge_net_benefit_eur == pytest.approx(0.02)
+    assert custom.min_charge_net_benefit_eur == pytest.approx(0.07)
+    off = b.build_problem_inputs(_snap(min_charge_net_benefit_eur=0.0)).inputs.problem
+    assert off.min_charge_net_benefit_eur == 0.0
+
+
+def test_gate_note_is_appended_within_the_state_limit():
+    note = "Planned grid charge skipped: expected net benefit is below the minimum."
+    out = _runner._with_gate_note("x" * 400, note)
+    assert out.endswith(note) and len(out) <= 255
+    assert _runner._with_gate_note("Hold.", note) == f"Hold. {note}"

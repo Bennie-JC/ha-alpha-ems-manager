@@ -173,7 +173,7 @@ from .ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.decision_text import explain_decision
+from .ems.insight.decision_text import MAX_STATE_CHARS, explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.evidence_sections import (
     SECTION_EXECUTION,
@@ -301,6 +301,7 @@ from .ems_bridge import (
     resolved_wear_dc,
     shadow_pv_only_problem,
     solve_joint,
+    solve_joint_gated,
     usage_ratio_for,
 )
 from .ems_history import (
@@ -2331,13 +2332,21 @@ def _registry_entry_id(coordinator: Any) -> str | None:
     return getattr(getattr(coordinator, "entry", None), "entry_id", None)
 
 
+def _with_gate_note(text: str, note: str) -> str:
+    """``text`` plus the net-benefit gate ``note``, within the state limit."""
+    room = MAX_STATE_CHARS - len(note) - 1
+    if room <= 0:
+        return note[:MAX_STATE_CHARS]
+    return f"{text[:room]} {note}"
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
 
     loop: PlannerLoop = field(
         default_factory=lambda: PlannerLoop(
-            lambda p, s: solve_joint(p, time_limit_s=s), 10.0
+            lambda p, s: solve_joint_gated(p, time_limit_s=s), 10.0
         )
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
@@ -2916,6 +2925,13 @@ class ShadowRunner:
             wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
             recovery=recovery,
         )
+        gate = getattr(outcome.plan, "charge_gate", None)
+        if gate is not None and gate.reason:
+            explanation = replace(
+                explanation,
+                text_en=_with_gate_note(explanation.text_en, gate.reason),
+                text_nl=_with_gate_note(explanation.text_nl, gate.reason),
+            )
         reserve = getattr(coordinator, "emergency_reserve", None)
         mode = resolve_recovery_mode(
             None if reserve is None else reserve.risk.level,
