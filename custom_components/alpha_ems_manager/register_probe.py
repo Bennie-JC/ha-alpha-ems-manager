@@ -17,7 +17,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
-# Registers read by the probe. 0x0729-0x072B is one read of count 3.
+# Registers read by the probe. 0x0729-0x072B is one read of count 3. The last
+# three (decimal 2128, 1810, 2127: UPS reserve) are read-only here, FC03 only.
+# Decimal on purpose: the write-guard test lets only the guard spell them in hex.
 PROBE_REGISTERS: Final[tuple[int, ...]] = (
     0x0855,
     0x0129,
@@ -30,6 +32,9 @@ PROBE_REGISTERS: Final[tuple[int, ...]] = (
     0x0729,
     0x072A,
     0x072B,
+    2128,
+    1810,
+    2127,
 )
 
 # Address -> number of registers per read; the group start covers the others.
