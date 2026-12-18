@@ -147,6 +147,10 @@ zou de opdracht midden in een laadsessie stilletjes aflopen. De looptijd is nooi
 dan 180 seconden, zodat een hold Home Assistant niet lang overleeft als een stroomstoring
 beide uitschakelt. Eerdere versies gebruikten 20 en 25 minuten; een opdracht met die
 waarden wordt nog steeds als eigen opdracht van Alpha EMS herkend.
+Past de omvormer de korte waarde niet toe (gecontroleerd één vernieuwingsronde na het
+schrijven), dan schakelt Alpha EMS over op een afwisseling van 5 en 10 minuten zodat de hold
+nooit wegvalt, logt één waarschuwing, toont `deadman_fallback_active` in de diagnose en
+probeert de korte waarden hooguit één keer per uur opnieuw.
 
 De controle die elke minuut het vermogen bijstuurt, **verlengt de looptijd bewust nooit**.
 Anders zou een technische controle een laadsessie verlengen die de economie niet heeft

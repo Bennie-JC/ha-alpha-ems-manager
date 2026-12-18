@@ -146,6 +146,10 @@ twice in a row changes nothing, and the dispatch would then expire silently mid-
 The dead-man is never longer than 180 seconds, so a hold cannot outlive Home Assistant by
 much when a grid outage takes both down. Earlier versions used 20 and 25 minutes; a
 dispatch written with those values is still recognised as Alpha EMS's own.
+If the inverter does not apply the short value (checked one renewal tick after the write),
+Alpha EMS switches to a 5 and 10 minute alternation so the hold never lapses, logs one
+warning, shows `deadman_fallback_active` in the diagnostics and retries the short values at
+most once per hour.
 
 The check that adjusts power every minute **deliberately never extends it**. Otherwise a
 technical correction would extend a run the economics never extended.
