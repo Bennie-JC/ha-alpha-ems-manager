@@ -150,7 +150,9 @@ class HoldQuarterLog:
         ``mode`` is the dispatch mode actually written (default: mode 2).
         """
         if self._open is not None and self._open["quarter_start"] != quarter_start:
-            self.close()
+            # A quarter change closes the old quarter at the opening SoC of the
+            # new one; when the hold ends there is no such point.
+            self.close(soc_pct if quarter_start is not None else None)
         if quarter_start is None:
             return
         cur = self._open
@@ -174,8 +176,11 @@ class HoldQuarterLog:
                 cur["soc_start"] = soc_pct
             cur["soc_end"] = soc_pct
 
-    def close(self) -> None:
-        """Close the open quarter into the buffer."""
+    def close(self, soc_end_pct: float | None = None) -> None:
+        """Close the open quarter into the buffer.
+
+        ``soc_end_pct`` is the SoC at the boundary; None keeps the last sample.
+        """
         cur, self._open = self._open, None
         if cur is None:
             return
@@ -189,7 +194,7 @@ class HoldQuarterLog:
                 "written_cutoff_pct": cur["cutoff"],
                 "readback_battery_power_w": mean_w,
                 "soc_start_pct": cur["soc_start"],
-                "soc_end_pct": cur["soc_end"],
+                "soc_end_pct": cur["soc_end"] if soc_end_pct is None else soc_end_pct,
                 "held": hold_is_held(mean_w, cur["mode"]),
             }
         )
