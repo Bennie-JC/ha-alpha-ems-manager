@@ -336,6 +336,7 @@ from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_AUTOMATIC_CONTROL,
     CONF_OUTAGE_BALANCE_PROFILE,
+    CONF_OUTAGE_DETECT_PHASE_VOLTAGES,
     CONF_OUTAGE_DEVICES,
     CONF_OUTAGE_DURATION_P50_HOURS,
     CONF_OUTAGE_DURATION_P90_HOURS,
@@ -3093,8 +3094,30 @@ def _outage_protected(stored: Any) -> list[str]:
     return [c for c in known if c in keep]
 
 
+#: Helper form fields for the manual outage phase voltages; never stored.
+_OUTAGE_PHASE_FIELDS: tuple[str, ...] = (
+    "outage_phase_voltage_1",
+    "outage_phase_voltage_2",
+    "outage_phase_voltage_3",
+)
+
+
+def _stored_phase_suggestions(options: Mapping[str, Any]) -> dict[str, str]:
+    """Return form field -> entity id from the stored phase-voltage mapping."""
+    stored = options.get(CONF_OUTAGE_DETECT_PHASE_VOLTAGES)
+    if not isinstance(stored, Mapping):
+        return {}
+    return {
+        field: stored[f"phase_{i}"]
+        for i, field in enumerate(_OUTAGE_PHASE_FIELDS, start=1)
+        if isinstance(stored.get(f"phase_{i}"), str) and stored[f"phase_{i}"]
+    }
+
+
 def _outage_priorities_schema(
-    policy: OutagePolicy, current: Callable[[str, Any], Any]
+    policy: OutagePolicy,
+    current: Callable[[str, Any], Any],
+    phase_suggestions: Mapping[str, str] | None = None,
 ) -> vol.Schema:
     """Return the priorities form: balance profile, assumptions, protected."""
 
@@ -3143,6 +3166,17 @@ def _outage_priorities_schema(
         multiple=True,
         translation_key=CONF_OUTAGE_PROTECTED_EXTRA,
     )
+    voltage = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain="sensor", device_class="voltage")
+    )
+    suggestions = phase_suggestions or {}
+    for field in _OUTAGE_PHASE_FIELDS:
+        if suggestions.get(field):
+            fields[
+                vol.Optional(field, description={"suggested_value": suggestions[field]})
+            ] = voltage
+        else:
+            fields[vol.Optional(field)] = voltage
     return vol.Schema(fields)
 
 
@@ -4123,10 +4157,25 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 CONF_OUTAGE_DURATION_P50_HOURS, 0.0
             ):
                 errors[CONF_OUTAGE_DURATION_P90_HOURS] = "invalid_outage_assumption"
+            phases = [
+                str(user_input.get(field) or "").strip()
+                for field in _OUTAGE_PHASE_FIELDS
+            ]
+            chosen = [p for p in phases if p]
+            if chosen and (
+                len(chosen) != len(phases) or len(set(chosen)) != len(chosen)
+            ):
+                errors["base"] = "phase_voltages_incomplete"
             if not errors and new_policy is not None:
                 await store.async_save(new_policy)
                 data = dict(entry.options)
                 data.update(values)
+                if chosen:
+                    data[CONF_OUTAGE_DETECT_PHASE_VOLTAGES] = {
+                        f"phase_{i}": p for i, p in enumerate(phases, start=1)
+                    }
+                else:
+                    data.pop(CONF_OUTAGE_DETECT_PHASE_VOLTAGES, None)
                 protected = set(user_input.get(CONF_OUTAGE_PROTECTED_EXTRA) or ())
                 protected |= set(
                     _outage_protected(current(CONF_OUTAGE_PROTECTED_EXTRA))
@@ -4139,7 +4188,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="outage_priorities",
             data_schema=self.add_suggested_values_to_schema(
-                _outage_priorities_schema(policy, current), user_input
+                _outage_priorities_schema(
+                    policy,
+                    current,
+                    (
+                        _stored_phase_suggestions(entry.options)
+                        if user_input is None
+                        else {
+                            f: user_input[f]
+                            for f in _OUTAGE_PHASE_FIELDS
+                            if user_input.get(f)
+                        }
+                    ),
+                ),
+                user_input,
             ),
             errors=errors,
         )

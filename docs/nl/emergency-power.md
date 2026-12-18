@@ -44,8 +44,10 @@ Heeft de laadtoestandsensor van de batterij geen entiteitenregister-item (bijvoo
 - **Over apparaten heen gevonden.** De fasespanningen worden eerst op het apparaat van de
   batterij-entiteit gezocht, daarna op alle apparaten van dezelfde integratie-ingang. De
   diagnose-ingang `outage.discovery` vat de zoektocht samen, zonder entiteits-id's. De optie
-  `outage_detect_phase_voltages` staat niet in het optieformulier; de bron wordt automatisch
-  gevonden.
+  `outage_detect_phase_voltages` kun je kiezen op de optiepagina voor stroomuitval (Noodstroom:
+  prioriteiten): kies alle drie de fasespanningssensoren, want alle drie zijn nodig. Een
+  handmatige keuze gaat boven automatisch vinden. Laat je alle drie leeg, dan ga je terug naar
+  automatisch vinden.
 - **Onbekend is nooit een uitval.** Een onleesbare, onbeschikbare of verouderde bron geeft
   onbekend. De status blijft normaal, de reservevloer blijft zoals hij is en de diagnose-ingang
   `outage.source_unknown` is true.

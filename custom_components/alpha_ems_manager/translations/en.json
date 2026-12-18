@@ -141,6 +141,7 @@
       "invalid_outage_selection": "The selection could not be saved.",
       "invalid_outage_policy": "The priority or actions are not valid. P0 can never be switched off.",
       "invalid_outage_assumption": "Enter a value inside the allowed range. P90 may not be shorter than P50.",
+      "phase_voltages_incomplete": "Choose three different voltage sensors, one per phase, or leave all three empty.",
       "ev_min_soc_above_target": "The minimum state of charge cannot be higher than the target.",
       "ev_target_soc_above_limit": "The target state of charge cannot be higher than the car's charge limit.",
       "ev_consumption_required": "Enter the consumption in kWh/100 km when you enter a distance."
@@ -644,9 +645,15 @@
           "outage_duration_p50_hours": "Typical outage duration, P50 (hours)",
           "outage_duration_p90_hours": "Long outage duration, P90 (hours)",
           "outage_min_dwell_minutes": "Minimum time in a mode (minutes)",
-          "outage_protected_extra": "Protected categories"
+          "outage_protected_extra": "Protected categories",
+          "outage_phase_voltage_1": "Phase 1 voltage sensor",
+          "outage_phase_voltage_2": "Phase 2 voltage sensor",
+          "outage_phase_voltage_3": "Phase 3 voltage sensor"
         },
         "data_description": {
+          "outage_phase_voltage_1": "Optional. Choose all three sensors or none. A manual choice wins over automatic discovery.",
+          "outage_phase_voltage_2": "Optional. Needs phases 1 and 3 as well, each a different sensor.",
+          "outage_phase_voltage_3": "Optional. Needs phases 1 and 2 as well. All three empty: automatic discovery.",
           "outage_protected_extra": "Base categories are always protected. Extra categories can only be added.",
           "outage_balance_profile": "Shifts the assumed outage duration. The default is intelligent.",
           "outage_phase_limit_kw": "Maximum load per phase while on backup power. Default 3.3 kW.",

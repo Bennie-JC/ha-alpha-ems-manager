@@ -1729,6 +1729,133 @@ async def test_outage_priorities_store_profile_and_assumptions(
     assert setup_integration.options["outage_duration_p50_hours"] == 6.0
 
 
+_PHASES = {
+    "outage_phase_voltage_1": "sensor.test_l1",
+    "outage_phase_voltage_2": "sensor.test_l2",
+    "outage_phase_voltage_3": "sensor.test_l3",
+}
+_PHASE_MAP = {
+    "phase_1": "sensor.test_l1",
+    "phase_2": "sensor.test_l2",
+    "phase_3": "sensor.test_l3",
+}
+
+
+def _seed_options(hass: HomeAssistant, entry: MockConfigEntry, **extra: Any) -> dict:
+    options = {
+        **entry.options,
+        "emergency_reserve_enabled": True,
+        "emergency_reserve_target_winter": 0.4,
+        "emergency_latitude": 52.1,
+        "battery_discharge_cutoff_percent": 10,
+        "inverter_cutoff_soc": 10,
+        "tariff_rules_unrelated": "keep",
+        **extra,
+    }
+    hass.config_entries.async_update_entry(entry, options=options)
+    return dict(entry.options)
+
+
+async def test_outage_priorities_phase_voltages_are_stored_as_mapping(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    before = _seed_options(hass, setup_integration)
+    result = await _priorities_form(
+        hass, setup_integration.entry_id, {**_PRIORITIES_FORM, **_PHASES}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["outage_detect_phase_voltages"] == _PHASE_MAP
+    assert not set(_PHASES) & set(result["data"])
+    rest = {
+        k: v
+        for k, v in result["data"].items()
+        if k not in ("outage_detect_phase_voltages", "value_origin")
+    }
+    assert {k: v for k, v in rest.items() if k in before} == {
+        k: v for k, v in before.items() if k in rest
+    }
+    assert set(before) <= set(result["data"])
+
+
+async def test_outage_priorities_other_keys_survive_when_only_phases_change(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    before = _seed_options(hass, setup_integration)
+    result = await _priorities_form(
+        hass, setup_integration.entry_id, {**_PRIORITIES_FORM, **_PHASES}
+    )
+    own = {*_PRIORITIES_FORM, "outage_detect_phase_voltages", "value_origin"}
+    assert {k: v for k, v in result["data"].items() if k not in own} == {
+        k: v for k, v in before.items() if k not in own
+    }
+
+
+async def test_outage_priorities_all_phases_empty_removes_the_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _seed_options(hass, setup_integration, outage_detect_phase_voltages=_PHASE_MAP)
+    result = await _priorities_form(
+        hass, setup_integration.entry_id, dict(_PRIORITIES_FORM)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "outage_detect_phase_voltages" not in result["data"]
+    assert result["data"]["emergency_reserve_enabled"] is True
+
+
+@pytest.mark.parametrize(
+    "phases",
+    [
+        {"outage_phase_voltage_1": "sensor.test_l1"},
+        {
+            "outage_phase_voltage_1": "sensor.test_l1",
+            "outage_phase_voltage_3": "sensor.test_l3",
+        },
+        {
+            "outage_phase_voltage_1": "sensor.test_l1",
+            "outage_phase_voltage_2": "sensor.test_l1",
+            "outage_phase_voltage_3": "sensor.test_l3",
+        },
+    ],
+)
+async def test_outage_priorities_incomplete_or_duplicate_phases_are_refused(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, phases: dict[str, str]
+) -> None:
+    before = _seed_options(hass, setup_integration)
+    result = await _priorities_form(
+        hass, setup_integration.entry_id, {**_PRIORITIES_FORM, **phases}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "phase_voltages_incomplete"}
+    assert dict(setup_integration.options) == before
+
+
+async def test_outage_priorities_form_prefills_the_stored_mapping(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _seed_options(hass, setup_integration, outage_detect_phase_voltages=_PHASE_MAP)
+    result = await _priorities_form(hass, setup_integration.entry_id)
+    suggested = {
+        str(m): (m.description or {}).get("suggested_value")
+        for m in result["data_schema"].schema
+        if str(m) in _PHASES
+    }
+    assert suggested == _PHASES
+
+
+async def test_outage_priorities_stale_value_in_another_field_still_saves(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _seed_options(
+        hass,
+        setup_integration,
+        outage_protected_extra=["sensor.test_vanished_category"],
+    )
+    result = await _priorities_form(
+        hass, setup_integration.entry_id, {**_PRIORITIES_FORM, **_PHASES}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 async def test_outage_priorities_page_has_no_per_target_fields(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
