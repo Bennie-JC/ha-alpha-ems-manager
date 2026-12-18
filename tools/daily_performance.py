@@ -45,6 +45,12 @@ Snapshot mode (no --start-diagnostics):
                          plain, planned, optimum, missed)
   --statistics/--entity-map/--prices  optional, all three or none; none means
                          no hindsight optimum (flag optimum_skipped_no_inputs)
+                         Gaps in the optimum inputs: up to 2 consecutive missing
+                         quarters are filled (prices carry the previous value
+                         forward, load and PV interpolate linearly, window edges
+                         take the nearest value) and flagged gaps_filled:<n>; a
+                         longer gap or more than 8 missing values in total gives
+                         optimum_status incomplete_data
   --window-start         default 17:00 local on the day of the plan snapshot
   --history FILE         optional finance day rows (JSON or JSON lines); default:
                          finance_days of the current snapshot
