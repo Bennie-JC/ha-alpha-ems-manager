@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 
 import pytest
@@ -181,3 +182,81 @@ def test_flex_load_is_added_to_the_step_load():
     base = simulate_self_consumption(problem, 0.0)
     more = simulate_self_consumption(problem, 0.0, flex)
     assert more.import_cost_eur > base.import_cost_eur
+
+
+def _floor_problem(floor, soc0, pv_scale=0.0, standby=0.0, kinds=("flat",)):
+    bat = battery()
+    if standby:
+        bat = dataclasses.replace(bat, standby_kw=standby)
+    imp, exp, load, pv = _inputs(kinds, pv_scale)
+    terminal = TerminalValue.constant(bat.usable_kwh, TERMINAL_SLOPE)
+    problem = make_problem(imp, exp, load, pv, bat, soc0, terminal)
+    if floor is not None:
+        problem = dataclasses.replace(
+            problem,
+            emergency_floor_frac=tuple(
+                floor[t] if isinstance(floor, list) else floor
+                for t in range(problem.steps)
+            ),
+        )
+    return problem
+
+
+def test_reserve_floor_is_never_breached_by_the_reference():
+    # AC-1: 8 kWh, floor 40 % = 3.2 kWh, start 50 % = 4.0 kWh, no PV.
+    problem = _floor_problem(0.40, 4.0)
+    sc = simulate_self_consumption(problem)
+    assert sc.end_soc_kwh >= 3.2 - 1e-9
+    assert sc.end_soc_kwh == pytest.approx(3.2)
+    no_floor = simulate_self_consumption(_floor_problem(None, 4.0))
+    assert no_floor.end_soc_kwh < 3.2
+
+
+def test_start_soc_below_floor_is_not_raised_by_standby_clamp():
+    # AC-2: floor 40 %, start 1.0 kWh, standby only drains.
+    problem = _floor_problem(0.40, 1.0, standby=0.4)
+    sc = simulate_self_consumption(problem)
+    assert sc.end_soc_kwh <= 1.0 + 1e-9
+    assert sc.discharge_ac_kwh == 0.0
+
+
+def test_none_reserve_matches_zero_reserve_and_legacy_result():
+    # AC-3: None and a floor at or below the physical floor are identical.
+    base = simulate_self_consumption(_floor_problem(None, 4.0, 0.5, 0.05))
+    zero = simulate_self_consumption(_floor_problem(0.0, 4.0, 0.5, 0.05))
+    assert zero == base
+
+
+def test_unreachable_or_oversized_reserve_is_bounded():
+    # AC-4: 120 % is capped to max_soc; 0.9 with no PV and soc0 2.0 is capped
+    # to the start SoC. Neither makes the reference invalid.
+    big = simulate_self_consumption(_floor_problem(1.2, 4.0))
+    assert big.end_soc_kwh == pytest.approx(4.0)
+    high = simulate_self_consumption(_floor_problem(0.9, 2.0))
+    assert high.end_soc_kwh == pytest.approx(2.0)
+    assert high.discharge_ac_kwh == 0.0
+    capped = _floor_problem(1.0, 2.0)
+    bat = dataclasses.replace(capped.battery, max_soc_frac=0.8)
+    res = simulate_self_consumption(dataclasses.replace(capped, battery=bat))
+    assert res.end_soc_kwh <= 8.0 * 0.8 + 1e-9
+
+
+def test_rising_per_step_floor_stops_discharge_when_it_rises():
+    problem = _floor_problem(None, 4.0)
+    n = problem.steps
+    floor = [0.10] * (n // 2) + [0.45] * (n - n // 2)
+    sc = simulate_self_consumption(_floor_problem(floor, 4.0))
+    free = simulate_self_consumption(problem)
+    assert sc.end_soc_kwh >= 8.0 * 0.45 - 1e-9 or sc.end_soc_kwh >= free.end_soc_kwh
+    assert sc.end_soc_kwh > free.end_soc_kwh
+
+
+def test_end_value_keeps_the_physical_floor_as_terminal_reference():
+    # AC-5: the terminal value is measured from min_soc_frac, as in the LP,
+    # so the emergency floor does not move the reference point.
+    problem = _floor_problem(0.40, 4.0)
+    sc = simulate_self_consumption(problem)
+    lo = problem.battery.capacity_kwh * problem.battery.min_soc_frac
+    assert sc.end_value_eur == pytest.approx(
+        problem.terminal.value(sc.end_soc_kwh - lo)
+    )

@@ -4,6 +4,17 @@ Pure helpers (reserve floor, battery and inverter spec, extra wear, cause
 labels) are kept small and separate from :func:`compute_optimum`, which
 builds the ``Problem`` and calls ``solve_plan``. Flexible loads are not
 modelled: the measured house load is fixed.
+
+Small data gaps are filled by a fixed rule (:func:`fill_gaps`) instead of
+refusing the window. A missing quarter (None) in a series is filled when its
+run of consecutive missing quarters is at most ``MAX_FILL_QUARTERS`` (2):
+price series (import and export) carry the previous value forward; load and
+PV are linearly interpolated between the neighbours. A gap at the start of the
+window takes the first known value, a gap at the end the last known value. A
+longer run, an all-missing series or more than ``MAX_MISSING_QUARTERS`` (8)
+missing values in total keep status ``incomplete_data``. The number of filled
+values is reported as the flag ``gaps_filled:<n>``. A window without gaps is
+not changed.
 """
 
 from __future__ import annotations
@@ -38,6 +49,56 @@ WEAR_RULE = (
 MIN_SAVING_EUR = 0.01
 #: Steepness (EUR per DC kWh) of the pin that holds the end SoC at the actual one.
 END_SOC_PIN_EUR_KWH = 50.0
+#: Longest run of consecutive missing quarters that is filled.
+MAX_FILL_QUARTERS = 2
+#: More missing values than this (all four series together) keeps incomplete_data.
+MAX_MISSING_QUARTERS = 8
+
+FILL_RULE = (
+    "gaps of at most 2 consecutive quarters are filled: prices carry the previous "
+    "value forward, load and PV are linearly interpolated, window edges take the "
+    "nearest value; a longer gap or more than 8 missing values in total gives "
+    "incomplete_data; flag gaps_filled:<n> counts the filled values"
+)
+
+
+def fill_gaps(
+    series: Sequence[float | None], max_gap: int, *, interpolate: bool
+) -> tuple[list[float], int] | None:
+    """Fill runs of None of at most ``max_gap`` quarters; None when impossible.
+
+    ``interpolate`` False carries the previous value forward (prices); True
+    interpolates linearly (load, PV). Edge runs take the nearest known value.
+    Returns ``(filled series, number of filled values)``.
+    """
+    values = list(series)
+    n = len(values)
+    out: list[float] = []
+    filled = 0
+    i = 0
+    while i < n:
+        if values[i] is not None:
+            out.append(float(values[i]))  # type: ignore[arg-type]
+            i += 1
+            continue
+        j = i
+        while j < n and values[j] is None:
+            j += 1
+        run = j - i
+        if run > max_gap or (i == 0 and j == n):
+            return None
+        before = out[-1] if out else None
+        after = float(values[j]) if j < n else None  # type: ignore[arg-type]
+        for k in range(run):
+            if before is None:
+                out.append(after)  # type: ignore[arg-type]
+            elif after is None or not interpolate:
+                out.append(before)
+            else:
+                out.append(before + (after - before) * (k + 1) / (run + 1))
+        filled += run
+        i = j
+    return out, filled
 
 
 def _num(value: Any) -> float | None:
@@ -291,7 +352,18 @@ def compute_optimum(
         return _fail("no_soc", flags)
     series = (import_price, export_price, load_kwh, pv_kwh)
     if any(v is None for s in series for v in s):
-        return _fail("incomplete_data", flags)
+        filled_series = []
+        total = 0
+        for idx, s_ in enumerate(series):
+            res = fill_gaps(s_, MAX_FILL_QUARTERS, interpolate=idx >= 2)
+            if res is None:
+                return _fail("incomplete_data", flags)
+            filled_series.append(res[0])
+            total += res[1]
+        if total > MAX_MISSING_QUARTERS:
+            return _fail("incomplete_data", flags)
+        import_price, export_price, load_kwh, pv_kwh = filled_series
+        flags.append(f"gaps_filled:{total}")
 
     model = import_integration("ems.optimizer.model")
     result = import_integration("ems.optimizer.result")

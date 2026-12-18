@@ -1409,6 +1409,24 @@ def _lp_current_index(view: Any) -> int | None:
     return min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
 
 
+def _plan_limits_and_executed_floor(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[Any, float | None]:
+    """Return ``(state.limits, rounded_write_floor_percent)`` of the plan.
+
+    Display only. Reads the rounded write floor (what the inverter really stops
+    at), never ``effective_min_soc_percent``. Without a plan: ``(None, None)``.
+    """
+    plan = getattr(coordinator, "battery_plan", None)
+    if plan is None:
+        return None, None
+    limits = getattr(getattr(plan, "state", None), "limits", None)
+    reserve = getattr(plan, "reserve", None)
+    if limits is None or reserve is None:
+        return limits, None
+    return limits, float(reserve.rounded_write_floor_percent)
+
+
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
@@ -1420,12 +1438,14 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     if k is None:
         return None
     config = getattr(coordinator, "config", None)
+    limits, floor = _plan_limits_and_executed_floor(coordinator)
     rows = lp_series_rows(
         view,
-        None,
+        limits,
         bool(getattr(config, "allow_grid_charging", True)),
         hold_execution=getattr(coordinator, "hold_execution_record", None),
         max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
+        executed_floor_percent=floor,
     )
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
@@ -1883,15 +1903,15 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     view = coordinator.display_plan_view()
     if view is None:
         return []
-    plan = coordinator.battery_plan
-    state = None if plan is None else plan.state
     config = getattr(coordinator, "config", None)
+    limits, floor = _plan_limits_and_executed_floor(coordinator)
     return lp_series_rows(
         view,
-        None if state is None else state.limits,
+        limits,
         bool(getattr(config, "allow_grid_charging", True)),
         hold_execution=getattr(coordinator, "hold_execution_record", None),
         max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
+        executed_floor_percent=floor,
     )
 
 

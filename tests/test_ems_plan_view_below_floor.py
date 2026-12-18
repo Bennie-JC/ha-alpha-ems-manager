@@ -139,3 +139,195 @@ def test_start_within_the_tolerance_is_reached_at_the_anchor():
     assert near["reserve_floor_reached_at"] == ANCHOR.isoformat()
     far = _reached(_view(FLOOR + 0.06, (3.0, 4.0)))
     assert far["reserve_floor_reached_at"] is None
+
+
+# --- #2950: a hold row on the executed floor shows no modelled discharge -----------
+
+from custom_components.alpha_ems_manager import sensor as sensor_module  # noqa: E402
+from custom_components.alpha_ems_manager.battery import (  # noqa: E402
+    BatteryReserve,
+    rounded_cutoff_percent,
+)
+from custom_components.alpha_ems_manager.ems.execution.hold_execution import (  # noqa: E402
+    HoldExecutionRecord,
+)
+from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (  # noqa: E402
+    FLOOR_HOLD_REARM_MARGIN_PERCENT,
+)
+from custom_components.alpha_ems_manager.ems_plan_view import (  # noqa: E402
+    REASON_RESERVE_FLOOR_HOLD,
+    lp_series_rows,
+)
+
+_START0 = ANCHOR.isoformat()
+CAP = 10.0
+
+
+class _EnergyLimits(_Limits):
+    def energy_for_soc(self, soc_percent: float) -> float:
+        return soc_percent / 100.0 * self.capacity_kwh
+
+
+def _reserve(discharge_floor: float | None, effective: float = 15.0) -> BatteryReserve:
+    # Policy floor 15 (configured/effective) vs a different real write floor.
+    return BatteryReserve(
+        configured_min_soc_percent=15.0,
+        effective_min_soc_percent=effective,
+        source="reserve",
+        discharge_floor_percent=discharge_floor,
+    )
+
+
+#: emergency reserve off / on-not-raised / on-raised (policy floor stays 15).
+_RESERVES = [
+    pytest.param(_reserve(None), id="reserve-off"),
+    pytest.param(_reserve(30.0), id="reserve-on-not-raised"),
+    pytest.param(_reserve(30.0, effective=40.0), id="reserve-on-raised"),
+]
+
+
+def _hold_view(start_soc_pct: float, load_kwh: float = 0.5) -> LpPlanView:
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=0.0,
+            charge_ac_kwh=0.0,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=start_soc_pct / 100.0 * CAP,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i in range(3)
+    )
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=[0.3] * 3,
+        export_price=[0.05] * 3,
+        load_kwh=[load_kwh] * 3,
+        pv_kwh=[0.0] * 3,
+        soc0_kwh=start_soc_pct / 100.0 * CAP,
+    )
+
+
+def _record() -> HoldExecutionRecord:
+    return HoldExecutionRecord(
+        quarter_start=_START0, decision="model_self_consume", reason="r"
+    )
+
+
+def _rows(view, reserve, *, floor=True):
+    return lp_series_rows(
+        view,
+        _EnergyLimits(),
+        hold_execution=_record(),
+        max_discharge_kw=3.0,
+        executed_floor_percent=(
+            float(reserve.rounded_write_floor_percent) if floor else None
+        ),
+    )
+
+
+@pytest.mark.parametrize("reserve", _RESERVES)
+def test_reserve_plus_one_percent_shows_no_discharge_row(reserve):
+    """AC-1/AC-2/AC-5: at floor + 1 % the row stays hold with a reason."""
+    real = reserve.rounded_write_floor_percent
+    assert real == rounded_cutoff_percent(reserve.write_floor_percent)
+    row = _rows(_hold_view(real + 1.0), reserve)[0]
+    assert row["action"] == "hold"
+    assert row["battery_kw"] == 0.0
+    assert row["reason"] == REASON_RESERVE_FLOOR_HOLD
+
+
+@pytest.mark.parametrize("reserve", _RESERVES)
+def test_rearm_band_edge_is_hold_and_above_it_is_self_consume(reserve):
+    real = reserve.rounded_write_floor_percent
+    edge = real + FLOOR_HOLD_REARM_MARGIN_PERCENT
+    assert _rows(_hold_view(edge), reserve)[0]["action"] == "hold"
+    row = _rows(_hold_view(edge + 0.5), reserve)[0]
+    assert row["action"] == "self_consume"
+    assert row["reason"] != REASON_RESERVE_FLOOR_HOLD
+
+
+@pytest.mark.parametrize("reserve", _RESERVES)
+def test_discharge_is_capped_to_the_energy_above_the_executed_floor(reserve):
+    """Just above the band: 0.5 % of 10 kWh above band edge; load wants 2 kW."""
+    real = reserve.rounded_write_floor_percent
+    soc = real + FLOOR_HOLD_REARM_MARGIN_PERCENT + 0.5
+    row = _rows(_hold_view(soc, load_kwh=0.5), reserve)[0]
+    usable_kwh = (soc - real) / 100.0 * CAP
+    assert -row["battery_kw"] * 0.25 <= usable_kwh + 1e-3
+    # A tiny usable energy caps a large load.
+    row = _rows(_hold_view(soc, load_kwh=2.0), reserve)[0]
+    assert row["battery_kw"] == pytest.approx(-min(3.0, usable_kwh / 0.25), abs=1e-3)
+
+
+@pytest.mark.parametrize("reserve", _RESERVES)
+def test_well_above_the_floor_keeps_todays_behaviour(reserve):
+    real = reserve.rounded_write_floor_percent
+    view = _hold_view(real + 40.0)
+    with_floor = _rows(view, reserve)
+    without = _rows(view, reserve, floor=False)
+    assert with_floor == without
+    assert with_floor[0]["action"] == "self_consume"
+    assert with_floor[0]["battery_kw"] == -2.0
+
+
+def test_without_limits_or_floor_nothing_changes():
+    view = _hold_view(20.0)
+    rows = lp_series_rows(
+        view,
+        None,
+        hold_execution=_record(),
+        max_discharge_kw=3.0,
+        executed_floor_percent=17.0,
+    )
+    assert rows[0]["action"] == "self_consume"
+    assert rows[0]["battery_kw"] == -2.0
+
+
+def _coord(view, reserve, *, plan=True):
+    plan_obj = (
+        SimpleNamespace(state=SimpleNamespace(limits=_EnergyLimits()), reserve=reserve)
+        if plan
+        else None
+    )
+    return SimpleNamespace(
+        display_plan_view=lambda: view,
+        battery_plan=plan_obj,
+        hold_execution_record=_record(),
+        config=SimpleNamespace(allow_grid_charging=True, battery_max_discharge_kw=3.0),
+    )
+
+
+@pytest.mark.parametrize("reserve", _RESERVES)
+def test_sensor_series_and_current_quarter_use_the_executed_floor(reserve, monkeypatch):
+    """AC-4/AC-7: both call sites pass limits and the rounded write floor."""
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    real = reserve.rounded_write_floor_percent
+    coord = _coord(_hold_view(real + 1.0), reserve)
+    assert sensor_module._lp_series(coord)[0]["action"] == "hold"
+    assert sensor_module._self_consume_power_kw(coord) is None
+    coord = _coord(_hold_view(real + 40.0), reserve)
+    assert sensor_module._lp_series(coord)[0]["action"] == "self_consume"
+    assert sensor_module._self_consume_power_kw(coord) == -2.0
+
+
+def test_sensor_without_a_plan_behaves_as_before(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _coord(_hold_view(20.0), None, plan=False)
+    assert sensor_module._self_consume_power_kw(coord) == -2.0
+    assert sensor_module._lp_series(coord)[0]["action"] == "self_consume"
+    assert sensor_module._plan_limits_and_executed_floor(coord) == (None, None)
+
+
+def test_executed_floor_is_the_rounded_write_floor_not_the_policy_floor():
+    reserve = _reserve(30.0, effective=15.0)
+    coord = _coord(_hold_view(50.0), reserve)
+    _, floor = sensor_module._plan_limits_and_executed_floor(coord)
+    assert floor == float(rounded_cutoff_percent(30.0)) != 15.0
