@@ -20634,7 +20634,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "capability": capability.as_dict(),
-            "device": snapshot.as_dict(),
+            # ``read_at`` stamps the refresh moment so the diagnostics can age
+            # this stored block when a fresh read is not possible.
+            "device": {**snapshot.as_dict(), "read_at": now.isoformat()},
             "intent": None if intent is None else intent.as_dict(),
             "command": None if command is None else command.as_dict(),
             "commands": [step.as_dict() for step in commands],

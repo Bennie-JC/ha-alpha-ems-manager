@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import const
+from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
 from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     CHARGE_FAMILY,
@@ -1558,6 +1560,86 @@ async def test_the_control_block_reports_the_recognition(
     assert recognition["recognised"] is False
     for check in recognition["checks"]:
         assert set(check) == {"name", "ok", "detail"}
+
+
+def _stored_report(hass: HomeAssistant, coordinator: Any, read_at: str) -> dict:
+    from custom_components.alpha_ems_manager.alphaess_adapter import read_snapshot
+
+    device = {**read_snapshot(hass).as_dict(), "read_at": read_at}
+    return {**(coordinator.control_report or {}), "device": device}
+
+
+async def test_control_device_is_read_fresh_and_stamped(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-1/AC-2: device is read at call time, carries read_at and age_s."""
+    coordinator = setup_integration.runtime_data
+    old = "2026-01-01T10:00:00+00:00"
+    hass.states.async_set(
+        DISPATCH_TIMER, "active", {"finishes_at": "2026-01-01T10:05:00+00:00"}
+    )
+    coordinator.data = {
+        **(coordinator.data or {}),
+        "control": _stored_report(hass, coordinator, old),
+    }
+    fresh = "2026-01-01T10:30:00+00:00"
+    hass.states.async_set(DISPATCH_TIMER, "active", {"finishes_at": fresh})
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    device = payload["control"]["device"]
+
+    assert device["dispatch_timer_finishes_at"] == fresh
+    assert dt_util.parse_datetime(device["read_at"]) is not None
+    assert device["age_s"] == 0.0
+
+
+async def test_control_device_falls_back_to_stored_block_with_age(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-3: a failing read keeps the stored block, aged from its read_at."""
+    coordinator = setup_integration.runtime_data
+    read_at = dt_util.utcnow() - timedelta(seconds=480)
+    coordinator.data = {
+        **(coordinator.data or {}),
+        "control": _stored_report(hass, coordinator, read_at.isoformat()),
+    }
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("read failed")
+
+    monkeypatch.setattr(diagnostics_module, "read_snapshot", boom)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    device = payload["control"]["device"]
+
+    assert device["read_at"] == read_at.isoformat()
+    assert 480.0 <= device["age_s"] < 540.0
+
+
+async def test_control_device_keys_and_no_writes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-4/AC-5: the two new keys are present; building diagnostics writes nothing."""
+    from unittest.mock import AsyncMock, patch
+
+    coordinator = setup_integration.runtime_data
+    stored = _stored_report(hass, coordinator, "2026-01-01T10:00:00+00:00")
+    coordinator.data = {**(coordinator.data or {}), "control": stored}
+    with (
+        patch.object(hass.services, "async_call", AsyncMock()) as call,
+        patch.object(hass.states, "async_set", wraps=hass.states.async_set) as sets,
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    device = payload["control"]["device"]
+    assert {"read_at", "age_s"} <= set(device)
+    assert isinstance(device["age_s"], float) and device["age_s"] >= 0
+    call.assert_not_called()
+    sets.assert_not_called()
+    # The stored report is left untouched (shallow copy only).
+    assert coordinator.control_report is stored
+    assert "age_s" not in stored["device"]
 
 
 async def test_the_gate_report_stays_closed_whatever_the_allowlist_says(
