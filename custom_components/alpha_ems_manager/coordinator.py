@@ -14756,7 +14756,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "dispatch_active": None if snapshot is None else snapshot.dispatch_active,
             "dispatch_mode": getattr(snapshot, "dispatch_mode", None),
             "dispatch_power_w": getattr(snapshot, "dispatch_power_w", None),
-            "dispatch_time_s": getattr(snapshot, "dispatch_start", None),
+            "dispatch_time_s": getattr(snapshot, "dispatch_time_s", None),
             # The two halves a reader needs side by side: what we are about to
             # write, and what the device currently holds. During a Live run these
             # alternate 20 / 25 as each re-arm lands; between runs the readback
