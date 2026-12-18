@@ -39,7 +39,7 @@ def test_bad_states_are_unavailable(raw):
 
 def test_missing_entity_is_unavailable():
     r = read_inputs({}, MAP, NOW)["v1"]
-    assert r == SourceReading(value=None, age_s=None, available=False)
+    assert r == SourceReading(value=None, age_s=None, available=False, reason="missing")
 
 
 def test_future_timestamp_is_unavailable():

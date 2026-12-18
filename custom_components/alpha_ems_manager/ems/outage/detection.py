@@ -38,6 +38,7 @@ class SourceReading:
     value: Any = None
     age_s: float | None = None
     available: bool = True
+    reason: str | None = None
 
 
 @dataclass(frozen=True)

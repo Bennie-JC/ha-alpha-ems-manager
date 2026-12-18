@@ -31,7 +31,7 @@ from .detection import (
     evaluate_phase_voltages,
     evaluate_work_mode,
 )
-from .inputs import StateLike, read_inputs
+from .inputs import StateLike, read_inputs, state_age_s
 from .state import OutageState, OutageStateMachine
 
 SOURCE_PHASES = "phase_voltages"
@@ -95,8 +95,23 @@ def work_mode_bad_values(options: Mapping[str, Any]) -> tuple[Any, ...]:
     return tuple(DEFAULT_OUTAGE_WORK_MODES)
 
 
-def grid_status(sources: Mapping[str, str]) -> dict[str, Any]:
-    """Return the grid entry (source, status, unknown) from the source verdicts.
+def _inputs_block(readings: Mapping[str, SourceReading]) -> dict[str, Any]:
+    """Age, reason and availability per input; no entity ids, no values."""
+    return {
+        key: {
+            "age_s": None if r.age_s is None else round(r.age_s, 1),
+            "reason": r.reason,
+            "available": r.available,
+        }
+        for key, r in readings.items()
+    }
+
+
+def grid_status(
+    sources: Mapping[str, str],
+    readings: Mapping[str, SourceReading] | None = None,
+) -> dict[str, Any]:
+    """Return the grid entry (source, status, unknown, inputs) from the verdicts.
 
     Any BAD source makes the grid bad; all GOOD makes it good; anything else,
     including no source at all, stays unknown.
@@ -113,7 +128,12 @@ def grid_status(sources: Mapping[str, str]) -> dict[str, Any]:
     source = {SOURCE_PHASES: "phase_voltage", SOURCE_WORK_MODE: "work_mode"}.get(
         name, "none"
     )
-    return {"source": source, "status": status, "unknown": status == "unknown"}
+    return {
+        "source": source,
+        "status": status,
+        "unknown": status == "unknown",
+        "inputs": _inputs_block(readings or {}),
+    }
 
 
 class OutagePublisher:
@@ -143,15 +163,19 @@ class OutagePublisher:
         staleness = self._number(CONF_OUTAGE_STALENESS_S)
         threshold = self._number(CONF_OUTAGE_VOLTAGE_THRESHOLD_V)
         tri: dict[str, SourceState | SourceVerdict] = {}
+        input_readings: dict[str, SourceReading] = {}
 
         phases = effective_phases(opts, self.discovered_phases)
         if phases:
             readings = read_inputs(states, phases, now, staleness)
+            input_readings.update(readings)
             tri[SOURCE_PHASES] = evaluate_phase_voltages(readings, threshold, staleness)
         mode = _entity(opts.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
         if mode:
+            mode_reading = _text_reading(states.get(mode), now, staleness)
+            input_readings[SOURCE_WORK_MODE] = mode_reading
             tri[SOURCE_WORK_MODE] = evaluate_work_mode(
-                _text_reading(states.get(mode), now),
+                mode_reading,
                 work_mode_bad_values(opts),
                 max_age_s=staleness,
                 numeric_ups_code_enabled=opts.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED)
@@ -167,27 +191,38 @@ class OutagePublisher:
             "since": None if since is None else datetime.fromtimestamp(since, UTC),
             "reason": machine.reason,
             "sources": (sources := {n: str(s) for n, s in machine.sources.items()}),
-            "grid": (grid := grid_status(sources)),
+            "grid": (grid := grid_status(sources, input_readings)),
             "source": grid["source"],
             # True when no source gave a usable (good or bad) reading.
             "source_unknown": not any(s in known for s in sources.values()),
         }
 
 
-def _text_reading(state: StateLike | None, now: datetime) -> SourceReading:
+def _text_reading(
+    state: StateLike | None, now: datetime, staleness_s: float
+) -> SourceReading:
     """Reading of a text state (the work mode); unusable states are unavailable."""
     if state is None:
-        return SourceReading(value=None, age_s=None, available=False)
+        return SourceReading(value=None, age_s=None, available=False, reason="missing")
     try:
         raw = state.state
-        age_s = (now - state.last_updated).total_seconds()
+        age_s = state_age_s(state, now)
     except (TypeError, AttributeError):
-        return SourceReading(value=None, age_s=None, available=False)
+        return SourceReading(value=None, age_s=None, available=False, reason="missing")
     if not isinstance(raw, str) or raw.strip().lower() in (
         "",
         "unknown",
         "unavailable",
         "none",
     ):
-        return SourceReading(value=None, age_s=age_s, available=False)
-    return SourceReading(value=raw, age_s=age_s, available=True)
+        return SourceReading(
+            value=None, age_s=age_s, available=False, reason="unavailable_state"
+        )
+    if age_s < 0:
+        reason = "future_timestamp"
+    elif age_s > staleness_s:
+        reason = "stale"
+    else:
+        reason = "ok"
+    # Availability stays as before: staleness is judged by evaluate_work_mode.
+    return SourceReading(value=raw, age_s=age_s, available=True, reason=reason)

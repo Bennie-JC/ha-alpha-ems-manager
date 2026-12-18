@@ -282,6 +282,10 @@ def test_discovered_phases_are_the_default_source(monkeypatch) -> None:
         "source": "phase_voltage",
         "status": "good",
         "unknown": False,
+        "inputs": {
+            f"phase_{n}": {"age_s": 0.0, "reason": "ok", "available": True}
+            for n in (1, 2, 3)
+        },
     }
     assert outage["source"] == "phase_voltage"
     assert coordinator.outage_status is outage
@@ -449,6 +453,7 @@ def test_work_mode_options_reach_the_publisher(monkeypatch) -> None:
         "source": "work_mode",
         "status": "bad",
         "unknown": False,
+        "inputs": {"work_mode": {"age_s": 0.0, "reason": "ok", "available": True}},
     }
 
 

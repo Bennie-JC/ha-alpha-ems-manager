@@ -121,22 +121,45 @@ async def test_outage_block_always_carries_the_grid_entry(
     coordinator = setup_integration.runtime_data
     coordinator.outage_status = None
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert set(payload["outage"]["grid"]) == {"source", "status", "unknown"}
+    assert set(payload["outage"]["grid"]) == {
+        "source",
+        "status",
+        "unknown",
+        "inputs",
+    }
     assert payload["outage"]["grid"] == {
         "source": "none",
         "status": "unknown",
         "unknown": True,
+        "inputs": {},
+    }
+    inputs = {
+        "phase_1": {"age_s": 12.0, "reason": "ok", "available": True},
+        "work_mode": {"age_s": None, "reason": "missing", "available": False},
     }
     coordinator.outage_status = {
         "state": "normal",
-        "grid": {"source": "phase_voltage", "status": "good", "unknown": False},
+        "grid": {
+            "source": "phase_voltage",
+            "status": "good",
+            "unknown": False,
+            "inputs": inputs,
+        },
     }
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["outage"]["grid"] == {
         "source": "phase_voltage",
         "status": "good",
         "unknown": False,
+        "inputs": inputs,
     }
+    # A grid entry without inputs falls back to an empty block.
+    coordinator.outage_status = {
+        "state": "normal",
+        "grid": {"source": "phase_voltage", "status": "good", "unknown": False},
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["outage"]["grid"]["inputs"] == {}
     # No usable source reading: unknown; an explicit false is kept.
     assert payload["outage"]["source_unknown"] is True
     coordinator.outage_status["source_unknown"] = False
