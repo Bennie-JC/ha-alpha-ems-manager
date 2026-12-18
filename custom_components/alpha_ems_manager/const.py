@@ -1483,9 +1483,12 @@ CONTROL_MAX_DURATION_MINUTES: Final = 480
 CONTROL_CUTOFF_MIN_PERCENT: Final = 4
 CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 
-#: How often the floor hold left after a row end or stop is renewed. Well inside
-#: the 20/25-minute dead-man, so the hold never lapses between two renewals.
-FLOOR_HOLD_RENEW_MINUTES: Final = 10
+#: How often the floor hold left after a row end or stop is renewed (every 60 s tick;
+#: beta.77.1). Well inside the 180 s dead-man, so one tick delayed by 120 s still
+#: does not lapse the hold.
+FLOOR_HOLD_RENEW_MINUTES: Final = 1
+#: Scheduler jitter allowed on that interval, so a tick a moment early is not skipped.
+FLOOR_HOLD_RENEW_SLACK_SECONDS: Final = 5
 
 #: Result of one own-mode floor enforcement attempt (the hold written when the
 #: EMS is not steering). Returned by the attempt and kept for diagnosis; retry,

@@ -86,6 +86,7 @@ from .alphaess_device import (
     dispatch_mode_for_intent,
     dispatch_mode_step,
     dispatch_refusal,
+    is_own_deadman_minutes,
     limit_command,
     mode1_floor_refusal,
     plan_arm_parameters,
@@ -242,7 +243,6 @@ from .const import (
     CONF_USER_TERMS,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
-    CONTROL_DURATION_STEP_MINUTES,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_GATED_DISPATCH_SIGNS,
     CONTROL_HORIZON_MINUTES,
@@ -353,6 +353,7 @@ from .const import (
     FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE,
     FLOOR_ENFORCE_WRITTEN,
     FLOOR_HOLD_RENEW_MINUTES,
+    FLOOR_HOLD_RENEW_SLACK_SECONDS,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -8937,7 +8938,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_measurable = True
 
     @callback
-    def _duration_to_command(self, command: Any, snapshot: Any) -> int:
+    def _duration_is_deadman(self) -> bool:
+        """Return whether the commanded duration is the live Dispatch dead-man."""
+        intent = self._executing_intent()
+        return intent in CONTROL_LIVE_DISPATCH_INTENTS or (
+            intent in CONTROL_GATED_DISPATCH_SIGNS
+        )
+
+    def _duration_to_command(self, command: Any, snapshot: Any) -> float:
         """Return the dead-man duration this refresh will actually write.
 
         **The gate has to guard a real value, and the two paths write different
@@ -8953,10 +8961,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         configured horizon could break ownership. The two are separate, and this is
         where the separation becomes explicit.
         """
-        intent = self._executing_intent()
-        if intent in CONTROL_LIVE_DISPATCH_INTENTS or (
-            intent in CONTROL_GATED_DISPATCH_SIGNS
-        ):
+        if self._duration_is_deadman():
             return deadman_minutes(
                 None if snapshot is None else snapshot.dispatch_duration_minutes
             )
@@ -9740,7 +9745,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         active = bool(snapshot is not None and snapshot.dispatch_active)
         held_floor, written_at = hold
-        due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
+        due = (
+            (now - written_at).total_seconds()
+            >= FLOOR_HOLD_RENEW_MINUTES * 60 - FLOOR_HOLD_RENEW_SLACK_SECONDS
+        )
         wanted = self._held_floor_percent()
         if (
             wanted is not None
@@ -11244,7 +11252,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # 20/25-minute alternation makes false at every re-arm.
         duration = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration_permitted = (
-            None if duration is None else round(duration) in DISPATCH_DEADMAN_MINUTES
+            None if duration is None else is_own_deadman_minutes(duration)
         )
         return OwnershipEvidence(
             dispatch_active=bool(snapshot is not None and snapshot.dispatch_active),
@@ -11303,7 +11311,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             snapshot.dispatch_selected_mode == DISPATCH_MODE_SOC_CONTROL
             and abs(setpoint) == 0
             and abs(cutoff - hold[0]) <= 0.5
-            and round(duration) in DISPATCH_DEADMAN_MINUTES
+            and is_own_deadman_minutes(duration)
         )
 
     @callback
@@ -18725,8 +18733,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._fields_readback_snapshot = snapshot
             # All four volatile fields, from the snapshot taken above. Power is
             # compared as sent (signed) within one actuator step, the
-            # cutoff within half a percent and the duration within one helper
-            # step, so the device's own rounding is not read as a fault.
+            # cutoff within half a percent and the duration within 3 s, so the
+            # device's own rounding is not read as a fault.
             expected = self._expected_dispatch_fields(steps)
             readings = {
                 "mode": snapshot.dispatch_selected_mode,
@@ -18738,7 +18746,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             tolerance = {
                 "power": DISPATCH_POWER_STEP_KW,
                 "cutoff": 0.5,
-                "duration": float(CONTROL_DURATION_STEP_MINUTES) / 2,
+                # beta.77.1: the two dead-man values differ by 30 s, so the
+                # tolerance must be far below that or a lapsed re-arm would read
+                # back as landed.
+                "duration": 0.05,
             }
             landed = bool(expected)
             for name, want in expected.items():
@@ -20433,6 +20444,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 0 if command is None else command.cutoff_soc_percent
             ),
             device_duration_minutes=self._duration_to_command(command, snapshot),
+            device_duration_is_deadman=self._duration_is_deadman(),
             export_margin_percent=self.config.control_export_margin_percent,
             # From the last start or increase, not the last write of any kind:
             # the own floor hold, its renewal and a row-end stop or cleanup must

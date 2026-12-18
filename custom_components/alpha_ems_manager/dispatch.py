@@ -512,7 +512,7 @@ def pv_store_value_eur(
     return stored_kwh * (import_price - export_price)
 
 
-def deadman_minutes(previous: float | None) -> int:
+def deadman_minutes(previous: float | None) -> float:
     """Return the duration to write so the vendor automation actually fires.
 
     **The alternation is a workaround for a state-change trigger, not a policy.**
@@ -522,15 +522,14 @@ def deadman_minutes(previous: float | None) -> int:
     ``script:`` section and no service or event that re-triggers it.
 
     So the written figure alternates between the two values in
-    :data:`DISPATCH_DEADMAN_MINUTES`, both on the helper five-minute step. The
-    semantic dead-man stays at about twenty minutes: the twenty-five is not a
-    longer run, not more energy and not a different planning horizon, and nothing
-    downstream may read it as one.
+    :data:`DISPATCH_DEADMAN_MINUTES` (180 s and 150 s since beta.77.1), never
+    more than 180 s. Neither is a longer run or a different planning horizon, and
+    nothing downstream may read it as one.
     """
-    low, high = DISPATCH_DEADMAN_MINUTES
-    if previous is not None and abs(previous - float(low)) < 0.5:
-        return high
-    return low
+    first, second = DISPATCH_DEADMAN_MINUTES
+    if previous is not None and abs(previous - float(first)) < 0.05:
+        return second
+    return first
 
 
 # ===========================================================================
