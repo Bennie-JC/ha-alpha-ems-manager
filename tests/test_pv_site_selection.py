@@ -16,8 +16,10 @@ no answer stored yet, a stored answer, and a stored *empty* answer.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
@@ -61,6 +63,23 @@ def enable_forecast(
     )
 
 
+@contextmanager
+def no_real_clock_refresh(coordinator):
+    """Keep the real-clock quarter tick from queueing a refresh.
+
+    ``_handle_quarter_boundary`` fires on the real clock and queues
+    ``async_request_refresh()``. Landing inside the pinned refresh it rebuilds
+    the forecasts for the real day and the driven day's key goes missing, so
+    the request is dropped for the length of the pinned window.
+    """
+
+    async def dropped(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    with patch.object(coordinator, "async_request_refresh", dropped):
+        yield
+
+
 async def drive(
     coordinator, *, hour: int = 12, solcast: FakeSolcast | None = None
 ) -> None:
@@ -79,12 +98,42 @@ async def drive(
     seed(coordinator, history_before(NORMAL))
     if solcast is not None:
         solcast.forecast_calls.clear()
-    await refresh_at(coordinator, local(NORMAL, hour, 5))
+    with no_real_clock_refresh(coordinator):
+        await refresh_at(coordinator, local(NORMAL, hour, 5))
 
 
 def today_forecast(coordinator):
     """Return the forecast for the driven day."""
     return coordinator.pv_forecasts[NORMAL]
+
+
+async def test_a_quarter_tick_inside_the_pinned_refresh_keeps_the_pinned_day(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, solcast: FakeSolcast
+) -> None:
+    """A real quarter boundary inside the pinned window must not move the day."""
+    coordinator = setup_integration.runtime_data
+    original = coordinator._async_update_data
+
+    async def refresh_now(*args: Any, **kwargs: Any) -> None:
+        # The debouncer would hold the tick's request back; run it at once on
+        # the real clock, as it does when the tick lands after a quiet spell.
+        await coordinator.async_refresh()
+
+    async def update_with_tick(*args: Any, **kwargs: Any) -> Any:
+        # The real-clock tick lands while the pinned refresh is running.
+        result = await original(*args, **kwargs)
+        coordinator._handle_quarter_boundary(local(NORMAL, 12, 15))
+        return result
+
+    with (
+        patch.object(coordinator, "async_request_refresh", refresh_now),
+        patch.object(coordinator, "_async_update_data", update_with_tick),
+    ):
+        await drive(coordinator)
+    await hass.async_block_till_done()
+
+    assert NORMAL in coordinator.pv_forecasts
+    assert today_forecast(coordinator) is not None
 
 
 # -- the boundary is not configured ------------------------------------------
