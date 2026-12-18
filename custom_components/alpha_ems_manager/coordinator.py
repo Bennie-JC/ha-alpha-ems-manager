@@ -12408,19 +12408,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_outage_voltage_update(self, now: datetime) -> None:
         """Detect, publish and stop a running hold; no solve, no refresh."""
         try:
-            self._publish_outage(now)
+            outage = self._publish_outage(now)
             self._resubscribe_outage_voltage()
             if (
-                not getattr(self, "_outage_active", False)
-                or self.control_mode != CONTROL_MODE_ACTIVE
-                or not self.config.control_execution_enabled
+                getattr(self, "_outage_active", False)
+                and self.control_mode == CONTROL_MODE_ACTIVE
+                and self.config.control_execution_enabled
             ):
-                return
-            async with self._execution_lock:
-                snapshot = read_snapshot(self.hass, options=self._schedule_options)
-                await self._async_outage_stop(now, snapshot)
+                async with self._execution_lock:
+                    snapshot = read_snapshot(self.hass, options=self._schedule_options)
+                    await self._async_outage_stop(now, snapshot)
+            self._push_outage_state(outage)
         except Exception:
             _LOGGER.exception("The voltage-triggered outage step failed")
+
+    def _push_outage_state(self, outage: dict[str, Any] | None) -> None:
+        """Show the new outage state on the entities without a refresh.
+
+        Replaces only ``data["outage"]`` (what the grid-outage binary sensor
+        reads) and notifies the listeners when the published state changed.
+        """
+        data = getattr(self, "data", None)
+        if not isinstance(data, dict) or data.get("outage") == outage:
+            return
+        self.data = {**data, "outage": outage}
+        self.async_update_listeners()
 
     def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
         """Publish the outage state and remember whether it is confirmed."""
