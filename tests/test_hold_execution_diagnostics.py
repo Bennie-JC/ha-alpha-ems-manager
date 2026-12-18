@@ -192,3 +192,32 @@ def test_refresh_explicit_hold_row_closes_on_quarter_change() -> None:
     idle._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
     idle._refresh_explicit_hold_row(q0 + timedelta(minutes=20), None)
     assert idle.hold_quarter_log.as_list() == []
+
+
+def test_quarter_change_closes_with_the_opening_soc_of_the_next_quarter() -> None:
+    log = HoldQuarterLog()
+    log.observe(_q(0), written_cutoff_pct=12, power_w=0, soc_pct=50)
+    log.observe(_q(0), written_cutoff_pct=12, power_w=0, soc_pct=49)
+    log.observe(_q(1), written_cutoff_pct=12, power_w=0, soc_pct=47)
+    log.observe(None)
+    first, second = log.as_list()
+    assert (first["soc_start_pct"], first["soc_end_pct"]) == (50, 47)
+    assert (second["soc_start_pct"], second["soc_end_pct"]) == (47, 47)
+
+
+def test_hold_end_keeps_the_last_soc_in_the_quarter() -> None:
+    log = HoldQuarterLog()
+    log.observe(_q(0), written_cutoff_pct=12, power_w=0, soc_pct=50)
+    log.observe(_q(0), written_cutoff_pct=12, power_w=0, soc_pct=48)
+    log.observe(None, soc_pct=30)
+    (entry,) = log.as_list()
+    assert entry["soc_end_pct"] == 48
+
+
+def test_opening_tick_without_soc_keeps_the_last_soc_in_the_quarter() -> None:
+    log = HoldQuarterLog()
+    log.observe(_q(0), written_cutoff_pct=12, power_w=0, soc_pct=50)
+    log.observe(_q(0), written_cutoff_pct=12, power_w=0, soc_pct=48)
+    log.observe(_q(1), written_cutoff_pct=12, power_w=0, soc_pct=None)
+    (entry,) = log.as_list()
+    assert entry["soc_end_pct"] == 48
