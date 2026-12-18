@@ -54,11 +54,11 @@ class _Metered(PlanExecutionTrace):
         self._resolve_closed(closed)
         return closed
 
-    def close(self, now):
+    def close(self, now, *args, **kwargs):
         if self._power is not None:
             # The next quarter's first sample closes the meter quarter.
             self.meter.add_sample(now, self._power)
-        closed = super().close(now)
+        closed = super().close(now, *args, **kwargs)
         self._resolve_closed(closed)
         return closed
 
@@ -740,11 +740,49 @@ def test_soc_does_not_leak_into_the_next_quarter() -> None:
     trace.plan(q1, 0.0)
     trace.plan(q2, 0.0)
     trace.sample(q1 + timedelta(minutes=1), 0.0, 0.0, soc_pct=70.0)
-    # the first sample of q2 carries SoC 20 and closes q1 with 70
+    # the first sample of q2 carries SoC 20: it ends q1 and starts q2
     closed = trace.sample(q2 + timedelta(minutes=1), 0.0, 0.0, soc_pct=20.0)
-    assert (closed.soc_start_pct, closed.soc_end_pct) == (70.0, 70.0)
+    assert (closed.soc_start_pct, closed.soc_end_pct) == (70.0, 20.0)
     closed2 = trace.close(q2 + timedelta(minutes=16))
     assert (closed2.soc_start_pct, closed2.soc_end_pct) == (20.0, 20.0)
+
+
+def test_quarter_closes_with_the_soc_of_the_opening_sample() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        soc_cross_check,
+    )
+
+    trace = _Metered()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    q2 = q1 + timedelta(minutes=15)
+    trace.plan(q1, 2.12)
+    trace.sample(q1 + timedelta(minutes=2), 0.0, 0.0, soc_pct=42.8)
+    closed = trace.sample(q2 + timedelta(minutes=1), 0.0, 0.0, soc_pct=53.2)
+    assert (closed.soc_start_pct, closed.soc_end_pct) == (42.8, 53.2)
+    delta, mismatch = soc_cross_check(
+        2.3, closed.soc_start_pct, closed.soc_end_pct, 22.0
+    )
+    assert delta == pytest.approx(2.288)
+    assert mismatch is False
+
+
+def test_gap_closes_pending_quarter_with_the_late_sample_soc() -> None:
+    trace = _Metered()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    trace.plan(q1, 0.0)
+    trace.sample(q1 + timedelta(minutes=1), 0.0, 0.0, soc_pct=50.0)
+    closed = trace.sample(q1 + timedelta(minutes=61), 0.0, 0.0, soc_pct=30.0)
+    assert (closed.soc_start_pct, closed.soc_end_pct) == (50.0, 30.0)
+
+
+def test_direct_close_keeps_the_last_sample_soc() -> None:
+    trace = _Metered()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    trace.plan(q1, 0.0)
+    trace.sample(q1 + timedelta(minutes=1), 0.0, 0.0, soc_pct=50.0)
+    trace.sample(q1 + timedelta(minutes=5), 0.0, 0.0, soc_pct=51.0)
+    closed = trace.close(q1 + timedelta(minutes=16))
+    assert (closed.soc_start_pct, closed.soc_end_pct) == (50.0, 51.0)
 
 
 def test_command_with_none_power_is_not_written() -> None:
