@@ -3306,3 +3306,66 @@ def test_diagnostics_finance_days_empty_reason() -> None:
             k: {} for k in ("week", "month", "year", "version")
         }
         json.dumps(block)
+
+
+def test_diagnostics_finance_days_empty_lists_unsealed_reasons() -> None:
+    """With no sealed days each unsealed day is listed with its reason."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore([]),
+        unsealed_day_reasons=lambda today: {
+            "unsealed_by_reason": {"a": 1, "b": 1},
+            "unsealed_recent": [
+                {"d": "2026-12-01", "r": "a", "terminal": True},
+                {"d": "2026-12-02", "r": "b", "terminal": False},
+            ],
+        },
+        _seal_pass_report=lambda: {"seal_pass_blocked_reason": "pass_blocked"},
+    )
+    block = _finance_days_block(coord)
+    assert block["rows"] == []
+    assert block["unsealed_days"] == [
+        {"day": "2026-12-01", "reason": "a"},
+        {"day": "2026-12-02", "reason": "b"},
+    ]
+    assert block["unsealed_by_reason"] == {"a": 1, "b": 1}
+    assert block["seal_pass_blocked_reason"] == "pass_blocked"
+    json.dumps(block)
+
+
+def test_diagnostics_finance_days_empty_unsealed_detail_tolerates_failure() -> None:
+    """A coordinator that cannot state the reasons still gives the empty block."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    def boom(*_a: object) -> dict:
+        raise RuntimeError("x")
+
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore([]),
+        unsealed_day_reasons=boom,
+        _seal_pass_report=boom,
+    )
+    block = _finance_days_block(coord)
+    assert block["unsealed_days"] == []
+    assert block["seal_pass_blocked_reason"] is None
+
+
+def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
+    """With sealed days the unsealed detail is not added."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        unsealed_day_reasons=lambda today: {"unsealed_recent": [{"d": "x"}]},
+        _seal_pass_report=lambda: {"seal_pass_blocked_reason": "pass_blocked"},
+    )
+    block = _finance_days_block(coord)
+    assert set(block) == {"schema", "retention_days", "rows", "aggregates", "reason"}

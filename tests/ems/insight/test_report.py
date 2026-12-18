@@ -382,3 +382,27 @@ def test_report_shows_cash_stored_value_and_sum() -> None:
     assert out["net_incl_stored_value_today_eur"] == 0.169
     bare = insight_report(SimpleNamespace(net_today_eur=-0.5), None, None)
     assert bare["net_incl_stored_value_today_eur"] is None
+
+
+def test_not_computed_day_with_assumptions_has_no_unrecorded_flag() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.daily_evaluation import (
+        not_computed_record,
+    )
+
+    record = not_computed_record("incomplete_inputs", assumptions=_SET)
+    cmp = _settle(record)
+    assert cmp["reason"] == "incomplete_inputs"
+    assert cmp["assumptions"] == _SET
+    assert "assumptions_unrecorded" not in cmp["flags"]
+    assert "assumptions_unrecorded" in _settle(not_computed_record("x"))["flags"]
+
+
+def test_partial_coverage_is_flagged_and_shown() -> None:
+    cmp = _settle(
+        {**_SETTLED, "coverage_quarters": 95, "flags": ["partial_coverage"]},
+        assumptions=_SET,
+    )
+    assert cmp["coverage_quarters"] == 95
+    assert "partial_coverage" in cmp["flags"]
+    full = _settle({**_SETTLED, "coverage_quarters": 96}, assumptions=_SET)
+    assert full["coverage_quarters"] == 96 and full["flags"] == []
