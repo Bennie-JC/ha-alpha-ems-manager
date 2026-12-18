@@ -135,7 +135,7 @@ Proof level: synthetic test only. These conditions are unchanged by this release
 
 ## Upgrade notes
 
-No option is added or removed. The new admission outcome `reanchored_next_quarter` the new diagnostics entry `outage.discovery`, the unsealed-day keys in the financial diagnostics, and the insight fields `coverage_quarters` and `partial_coverage` are additive. Nothing else changes: reserves, stored options, API keys and learned data stay as they are.
+No option is added or removed. The new admission outcome `reanchored_next_quarter`, the new diagnostics entry `outage.discovery`, the unsealed-day keys in the financial diagnostics, and the insight fields `coverage_quarters` and `partial_coverage` are additive. Nothing else changes: reserves, stored options, API keys and learned data stay as they are.
 
 ## Known limitations
 
