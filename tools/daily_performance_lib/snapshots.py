@@ -10,7 +10,7 @@ from typing import Any
 from .inputs import InputError
 from .window import TZ
 
-PLAN_SNAPSHOT_LOCAL = time(17, 30)
+PLAN_SNAPSHOT_LOCAL = time(16, 30)
 WINDOW_START_LOCAL = time(17, 0)
 SERIES = ("actual", "baseline", "plain", "planned", "optimum", "missed")
 _ROW_FIELDS = {
@@ -218,6 +218,13 @@ def chart_data(
     }
 
 
+def _offset_line(times: dict[str, Any]) -> str:
+    """Offset of the plan snapshot from the window start, in whole minutes."""
+    delta = times["plan_snapshot_time"] - parse_local(times["window_start"])
+    minutes = round(delta.total_seconds() / 60)
+    return f"Plan snapshot offset from window start: {minutes:+d} min"
+
+
 def table(
     rows: list[dict[str, Any]],
     times: dict[str, Any],
@@ -235,6 +242,7 @@ def table(
     lines = [
         f"Snapshot time: {fmt(times['snapshot_time'])}",
         f"Plan snapshot time: {fmt(times['plan_snapshot_time'])}",
+        _offset_line(times),
         "Plan generated at: " + ("unknown" if gen is None else fmt(gen)),
     ]
     lines += [
