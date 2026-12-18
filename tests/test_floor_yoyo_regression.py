@@ -197,7 +197,9 @@ def test_winter_window_lifts_the_not_raised_reserve_to_the_winter_target() -> No
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 QUARTERS = 16
-TICK_MINUTES = 5
+#: The physical tick: beta.77.1 renews the hold every 60 s against a 180 s
+#: dead-man, so the harness ticks every minute (a 5-minute tick would let it lapse).
+TICK_MINUTES = 1
 
 
 def _reserve(configured: float, floor: float | None) -> BatteryReserve:
