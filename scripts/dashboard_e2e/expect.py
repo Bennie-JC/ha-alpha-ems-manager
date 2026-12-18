@@ -17,6 +17,8 @@ SCENARIOS = ("blocked", "confirmed")
 #: The write scenario has no browser pass: it asserts the recorded EMS write on
 #: the simulated inverter (see ``write_problems``).
 WRITE_SCENARIO = seed.WRITE_SCENARIO
+MID_QUARTER_SCENARIO = seed.MID_QUARTER_SCENARIO
+WRITE_SCENARIOS = seed.WRITE_SCENARIOS
 SIM_POWER_ENTITY = "number.sim_inverter_dispatch_power"
 SIM_ENABLE_ENTITY = "switch.sim_inverter_dispatch_enable"
 #: Planner limit of the seed (``battery_max_charge_kw``) in kW.
@@ -190,13 +192,14 @@ def plan_reached(scenario: str, states: list[dict]) -> bool:
     ``blocked``: a sensor holds ``blocked_unconfirmed_tariffs`` (the live selector
     chose the LP and refused it on unconfirmed tariffs). ``confirmed``: the
     explanation carries a numeric euro benefit. ``charge_write``: a charge write
-    is recorded on the simulated inverter.
+    is recorded on the simulated inverter. ``charge_write_mid_quarter``: the same,
+    after a takeover more than the admission lookback into the charge quarter.
     """
     if scenario == "blocked":
         return not state_problems(scenario, states)
     if scenario == "confirmed":
         return benefit_eur(states) is not None and not state_problems(scenario, states)
-    if scenario == WRITE_SCENARIO:
+    if scenario in WRITE_SCENARIOS:
         # A charge write, not any write: while the plan recovers the EMS holds the
         # battery with a zero setpoint, which must not end the wait.
         return not write_problems(states)

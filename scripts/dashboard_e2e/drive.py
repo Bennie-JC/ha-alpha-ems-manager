@@ -37,9 +37,11 @@ SOC_VALUES = ("30", "40")
 #: The planner debounces non-quarter triggers to one per 60 s.
 NUDGE_INTERVAL_S = 65.0
 DRIVE_TIMEOUT_S = 600.0
-#: The write scenario waits for its charge window, which opens at the first
+#: The write scenarios wait for their charge window, which opens at the first
 #: quarter boundary at least ``seed.WRITE_CHARGE_LEAD`` after the seed: up to
-#: 19 minutes after it, plus the refresh and tick that arm the dispatch.
+#: 19 minutes after it, plus the refresh and tick that arm the dispatch. For
+#: ``charge_write_mid_quarter`` it is the next boundary after the takeover, one
+#: further quarter at the latest (re-anchoring), so the same bound covers it.
 WRITE_DRIVE_TIMEOUT_S = 1500.0
 
 
@@ -59,7 +61,7 @@ def states(base_url: str, access: str) -> list[dict]:
 
 
 def control_mode(scenario: str) -> str:
-    return WRITE_CONTROL_MODE if scenario == expect.WRITE_SCENARIO else CONTROL_MODE
+    return WRITE_CONTROL_MODE if scenario in expect.WRITE_SCENARIOS else CONTROL_MODE
 
 
 def set_control_mode(base_url: str, access: str, mode: str = CONTROL_MODE) -> None:

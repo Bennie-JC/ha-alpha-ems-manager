@@ -1199,3 +1199,125 @@ def test_onboarding_requirements_are_empty_without_the_list(tmp_path) -> None:
 def test_old_aiodns_gets_the_pycares_pin(version, pin) -> None:
     """aiodns before 3.5 breaks with pycares 5, so a fresh 2025 venv needs the pin."""
     assert boot.pycares_constraint(version) == pin
+
+
+# == charge_write_mid_quarter: a takeover later than the admission lookback ====
+
+
+def test_mid_quarter_scenario_is_a_write_scenario_run_after_charge_write() -> None:
+    assert seed.WRITE_SCENARIOS == (seed.WRITE_SCENARIO, seed.MID_QUARTER_SCENARIO)
+    assert seed.MID_QUARTER_SCENARIO == "charge_write_mid_quarter"
+    assert expect.WRITE_SCENARIOS == seed.WRITE_SCENARIOS
+    assert drive.control_mode(seed.MID_QUARTER_SCENARIO) == "active"
+    assert seed.e2e_environment(seed.MID_QUARTER_SCENARIO) == seed.e2e_environment(
+        seed.WRITE_SCENARIO
+    )
+    store = seed.config_entries_store("E", "F", seed.MID_QUARTER_SCENARIO)
+    domains = {e["domain"] for e in store["data"]["entries"]}
+    assert seed.SIM_INVERTER_DOMAIN in domains
+    assert seed.entry_options(seed.MID_QUARTER_SCENARIO) == seed.entry_options(
+        seed.WRITE_SCENARIO
+    )
+    assert (
+        boot.build_parser()
+        .parse_args(["--scenario", seed.MID_QUARTER_SCENARIO])
+        .scenario
+        == seed.MID_QUARTER_SCENARIO
+    )
+
+
+def test_mid_quarter_scenario_waits_for_the_same_charge_as_charge_write() -> None:
+    assert expect.plan_reached(seed.MID_QUARTER_SCENARIO, _write_states([-2.3]))
+    assert not expect.plan_reached(seed.MID_QUARTER_SCENARIO, _write_states([0]))
+    assert not expect.plan_reached(seed.MID_QUARTER_SCENARIO, [])
+
+
+@pytest.mark.parametrize("elapsed", [0, 60, 149, 150, 300, 480, 481, 700, 899])
+def test_mid_quarter_wait_lands_the_seed_inside_the_window(elapsed: int) -> None:
+    from datetime import UTC, datetime
+
+    start = datetime(2026, 12, 15, 1, 30, tzinfo=UTC)
+    now = start + timedelta(seconds=elapsed)
+    wait = seed.mid_quarter_wait_seconds(now)
+    assert wait >= 0
+    seeded = now + timedelta(seconds=wait)
+    into = (seeded - seed.quarter_start_of(seeded)).total_seconds()
+    assert seed.MID_QUARTER_MIN_ELAPSED_S <= into <= seed.MID_QUARTER_MAX_ELAPSED_S
+    if seed.MID_QUARTER_MIN_ELAPSED_S <= elapsed <= seed.MID_QUARTER_MAX_ELAPSED_S:
+        assert wait == 0
+
+
+def test_the_mid_quarter_window_leaves_room_for_boot_inside_the_quarter() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        PLAN_ADMISSION_LOOKBACK_SECONDS,
+    )
+
+    assert seed.MID_QUARTER_MIN_ELAPSED_S > PLAN_ADMISSION_LOOKBACK_SECONDS
+    # Boot plus the recovery solves take at most four minutes.
+    assert seed.MID_QUARTER_MAX_ELAPSED_S + 240 < 900
+
+
+def test_mid_quarter_trough_starts_on_the_current_quarter() -> None:
+    from datetime import UTC, datetime
+
+    instant = datetime(2026, 12, 15, 1, 37, 20, tzinfo=UTC)
+    document = seed.price_store_document("E1", instant, mid_quarter=True)
+    rows = sorted(
+        (datetime.fromisoformat(k), v)
+        for day in document["data"]["days"].values()
+        for k, v in day["prices"].items()
+    )
+    start = seed.quarter_start_of(instant)
+    assert start == datetime(2026, 12, 15, 1, 30, tzinfo=UTC)
+    trough = [v for s, v in rows if s >= start][: seed.WRITE_TROUGH_QUARTERS]
+    assert trough[0] == seed.WRITE_TROUGH_EUR_KWH
+    assert trough == sorted(trough) and len(set(trough)) == len(trough)
+    before = [v for s, v in rows if s < start]
+    assert min(before) > trough[-1]
+    # Without the flag the plain shape is unchanged.
+    assert seed.price_store_document("E1", instant) == seed.price_store_document(
+        "E1", instant, mid_quarter=False
+    )
+
+
+def test_boot_waits_then_seeds_the_mid_quarter_scenario(monkeypatch, tmp_path) -> None:
+    order: list = []
+
+    class _Stop(Exception):
+        pass
+
+    def fake_seed(config_dir, port, chosen, **kwargs):
+        order.append(("seed", chosen, kwargs))
+        raise _Stop
+
+    monkeypatch.setattr(boot, "ensure_venv", lambda *a: Path(sys.executable))
+    monkeypatch.setattr(boot, "free_port", lambda: 8123)
+    monkeypatch.setattr(boot.seed, "seed_config_dir", fake_seed)
+    monkeypatch.setattr(boot.seed, "mid_quarter_wait_seconds", lambda now: 42.0)
+    monkeypatch.setattr(boot.time, "sleep", lambda s: order.append(("sleep", s)))
+    args = boot.build_parser().parse_args(
+        ["--workdir", str(tmp_path), "--scenario", seed.MID_QUARTER_SCENARIO]
+    )
+    with pytest.raises(_Stop):
+        boot.run(args)
+    assert order == [
+        ("sleep", 42.0),
+        ("seed", seed.MID_QUARTER_SCENARIO, {"charge_ahead": False}),
+    ]
+
+
+def test_seed_config_dir_puts_the_trough_on_the_current_quarter(tmp_path) -> None:
+    from datetime import datetime
+
+    seed.seed_config_dir(tmp_path, 8123, seed.MID_QUARTER_SCENARIO)
+    name = next(
+        p for p in (tmp_path / ".storage").iterdir() if p.name.endswith("prices")
+    )
+    prices = {
+        datetime.fromisoformat(k): v
+        for day in json.loads(name.read_text())["data"]["days"].values()
+        for k, v in day["prices"].items()
+    }
+    cheapest = min(prices, key=lambda k: prices[k])
+    assert prices[cheapest] == seed.WRITE_TROUGH_EUR_KWH
+    assert cheapest <= datetime.now(cheapest.tzinfo) < cheapest + timedelta(minutes=15)
