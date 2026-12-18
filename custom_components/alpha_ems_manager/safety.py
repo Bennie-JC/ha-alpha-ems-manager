@@ -67,8 +67,8 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .alphaess_device import (
+    DEADMAN_FALLBACK_MINUTES,
     DISPATCH_ENABLE,
-    DISPATCH_TIME_MAX_SECONDS,
     DISPATCH_TIME_MIN_SECONDS,
 )
 from .const import (
@@ -235,8 +235,9 @@ class ControlContext:
     device_cutoff_percent: int = 0
     device_duration_minutes: float = 0
     #: The duration is the live Dispatch dead-man, which is renewed every 60 s
-    #: (beta.77.1) and is therefore bounded by the dead-man range (60 to 300 s)
-    #: instead of the planning range, which a 180 s dead-man could never meet.
+    #: (beta.77.1) and is therefore bounded by the dead-man range (60 s up to the
+    #: 10 minute fallback) instead of the planning range, which a 180 s dead-man
+    #: could never meet.
     device_duration_is_deadman: bool = False
     #: How far below the measured absorbing capacity a discharge must stay, in
     #: percent. Applied to the capacity, never to the command -- the command is
@@ -554,7 +555,7 @@ def evaluate(intent: ControlIntent | None, context: ControlContext) -> SafetyVer
     # could renew it, leaving the battery unmanaged for most of every interval.
     if context.device_duration_is_deadman:
         duration_low = DISPATCH_TIME_MIN_SECONDS / 60
-        duration_high = DISPATCH_TIME_MAX_SECONDS / 60
+        duration_high = max(DEADMAN_FALLBACK_MINUTES)
     else:
         duration_low = MIN_CONTROL_HORIZON_MINUTES
         duration_high = MAX_CONTROL_HORIZON_MINUTES

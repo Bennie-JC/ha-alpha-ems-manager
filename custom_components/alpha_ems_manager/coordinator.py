@@ -66,6 +66,7 @@ from .alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     CONFLICTING_COMPANIONS,
     CONFLICTING_FAMILIES,
+    DEADMAN_FALLBACK_MINUTES,
     DISPATCH_CUTOFF_SOC,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
@@ -76,6 +77,7 @@ from .alphaess_device import (
     DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
     FAMILIES,
+    LEGACY_DISPATCH_DEADMAN_MINUTES,
     SENSOR_DISPATCH_START,
     SERVICE_TURN_ON,
     CommandStep,
@@ -267,6 +269,8 @@ from .const import (
     CONTROL_STATE_OFF,
     CONTROL_TICK_ENERGY_HORIZON_SECONDS,
     DEADMAN_EXPECTED_END_TOLERANCE,
+    DEADMAN_REVIEW_MIN_AGE,
+    DEADMAN_SHORT_RETRY,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
@@ -3198,6 +3202,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: against the pre-write reading, because the 20/25 alternation moves the
         #: timer end earlier by design.
         self._sustained_expected_end: datetime | None = None
+        #: The short dead-man (180/150 s) is verified one renewal tick after its
+        #: write (:meth:`_deadman_review`): the pending write, the start of the
+        #: 5/10 minute fallback episode (``None`` = short values in use) and whether
+        #: its single warning was logged.
+        self._deadman_pending: tuple[float, datetime] | None = None
+        self._deadman_fallback_since: datetime | None = None
+        self._deadman_warned = False
         #: The floor hold left running after a row end or stop: the rounded floor
         #: it was written at and when it was last written. It is renewed by the
         #: physical tick until a run takes over or no floor applies any more.
@@ -8938,6 +8949,91 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_measurable = True
 
     @callback
+    @callback
+    def _deadman_minutes(
+        self, snapshot: Any, now: datetime | None = None, *, arm: bool = False
+    ) -> float:
+        """Return the dead-man minutes to write next (the single choice point).
+
+        Every dispatch writer takes its duration here. Normally the short pair
+        (180 and 150 s). While the vendor automation has not applied a short value
+        (:meth:`_deadman_review`) it is the helper-native 5 and 10 minute pair, so
+        the hold never lapses because of the mismatch. ``now=None`` only previews
+        (the safety gate) and records nothing.
+        """
+        previous = (
+            None
+            if arm or snapshot is None
+            else getattr(snapshot, "dispatch_duration_minutes", None)
+        )
+        if now is not None:
+            self._deadman_review(snapshot, now)
+        fallback = getattr(self, "_deadman_fallback_since", None) is not None
+        minutes = deadman_minutes(previous, fallback=fallback)
+        if now is not None:
+            self._deadman_pending = None if fallback else (minutes, now)
+        return minutes
+
+    @callback
+    def _deadman_review(self, snapshot: Any, now: datetime) -> bool:
+        """Verify the last short dead-man write; fall back to 5/10 min on a mismatch.
+
+        The applied duration is read from what the integration already reads: the
+        inverter dispatch-time sensor (seconds) and the timer end minus the write
+        time. A reading that differs from the written 180/150 s by more than
+        :data:`DEADMAN_EXPECTED_END_TOLERANCE` switches to the fallback at once (the
+        same call then writes the fallback, so nothing lapses). One warning per
+        fallback episode; the short values are retried at most once per hour.
+        Returns whether the fallback was entered by this call.
+        """
+        entered = False
+        pending = getattr(self, "_deadman_pending", None)
+        if pending is not None and snapshot is not None:
+            minutes, written_at = pending
+            age = now - written_at
+            if age > timedelta(minutes=10):
+                self._deadman_pending = None
+            elif age >= DEADMAN_REVIEW_MIN_AGE:
+                self._deadman_pending = None
+                if self._deadman_not_applied(snapshot, minutes, written_at):
+                    self._deadman_fallback_since = now
+                    entered = True
+                    if not getattr(self, "_deadman_warned", False):
+                        self._deadman_warned = True
+                        _LOGGER.warning(
+                            "The short dispatch dead-man (%s min) is not applied by "
+                            "the inverter; using the 5/10 minute fallback and "
+                            "retrying the short values at most once per hour",
+                            minutes,
+                        )
+                else:
+                    self._deadman_warned = False
+        since = getattr(self, "_deadman_fallback_since", None)
+        if since is not None and not entered and now - since >= DEADMAN_SHORT_RETRY:
+            self._deadman_fallback_since = None
+        return entered
+
+    @staticmethod
+    def _deadman_not_applied(
+        snapshot: Any, minutes: float, written_at: datetime
+    ) -> bool:
+        """Return whether a read-back contradicts the written dead-man duration."""
+        expected = float(minutes) * 60.0
+        tolerance = DEADMAN_EXPECTED_END_TOLERANCE.total_seconds()
+        register = getattr(snapshot, "dispatch_time_s", None)
+        if (
+            isinstance(register, int | float)
+            and not isinstance(register, bool)
+            and abs(register - expected) > tolerance
+        ):
+            return True
+        finishes = getattr(snapshot, "dispatch_timer_finishes_at", None)
+        if isinstance(finishes, datetime):
+            applied = (finishes - written_at).total_seconds()
+            if abs(applied - expected) > tolerance:
+                return True
+        return False
+
     def _duration_is_deadman(self) -> bool:
         """Return whether the commanded duration is the live Dispatch dead-man."""
         intent = self._executing_intent()
@@ -8962,9 +9058,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         where the separation becomes explicit.
         """
         if self._duration_is_deadman():
-            return deadman_minutes(
-                None if snapshot is None else snapshot.dispatch_duration_minutes
-            )
+            return self._deadman_minutes(snapshot)
         return 0 if command is None else command.duration_minutes
 
     @callback
@@ -9318,9 +9412,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if floor is None:
             self._note_no_readback(now, "pv_off")
             return
-        duration = deadman_minutes(
-            None if snapshot is None else snapshot.dispatch_duration_minutes
-        )
+        duration = self._deadman_minutes(snapshot, now)
         steps = plan_dispatch_floor_hold(
             floor, duration, self._planning_mode_labels(), pv_enabled=False
         )
@@ -9671,7 +9763,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.schedule_save()
 
     def _restore_floor_hold(self, now: datetime) -> None:
-        """Restore the persisted floor hold when it is still inside its dead-man."""
+        """Restore the persisted floor hold when it is still inside its dead-man.
+
+        The window is the longest dead-man ever written (the 20/25 minute legacy pair
+        included), so a hold the inverter has already let lapse is still *ours*:
+        the renewal then finds the dispatch inactive and writes the whole hold again
+        in the same tick, instead of leaving the reserve unprotected after a restart.
+        """
         record = self.store.floor_hold
         if record is None:
             return
@@ -9685,7 +9783,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and written.tzinfo is not None
                 and timedelta(0)
                 <= now - written
-                < timedelta(minutes=max(DISPATCH_DEADMAN_MINUTES))
+                < timedelta(
+                    minutes=max(
+                        *DISPATCH_DEADMAN_MINUTES,
+                        *DEADMAN_FALLBACK_MINUTES,
+                        *LEGACY_DISPATCH_DEADMAN_MINUTES,
+                    )
+                )
             ):
                 hold = (percent, written)
         except (KeyError, TypeError, ValueError):
@@ -9804,8 +9908,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # A record with nothing running (a start that raised or did not read
             # back): the hold's claim replaces it, as in the enforcement path.
             self._clear_execution_record()
-        previous = None if snapshot is None else snapshot.dispatch_duration_minutes
-        duration = deadman_minutes(previous)
+        duration = self._deadman_minutes(snapshot, now)
         if active:
             # The marker, then mode 2, power 0, cutoff, duration: every volatile
             # register a reset could change, as the full hold writes them (minus
@@ -10192,9 +10295,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_no_readback(now, "floor_hold")
             return FLOOR_ENFORCE_NO_READBACK
         wanted = safe_floor
-        duration = deadman_minutes(
-            None if snapshot is None else snapshot.dispatch_duration_minutes
-        )
+        duration = self._deadman_minutes(snapshot, now)
         mode = self._floor_hold_mode(wanted)
         if not await self._async_write_floor_hold(
             plan_dispatch_floor_hold(
@@ -10974,11 +11075,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._async_write_floor_hold(
                     plan_dispatch_floor_hold(
                         floor,
-                        deadman_minutes(
-                            None
-                            if snapshot is None
-                            else snapshot.dispatch_duration_minutes
-                        ),
+                        self._deadman_minutes(snapshot, now),
                         self._planning_mode_labels(),
                     ),
                     floor,
@@ -13789,6 +13886,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         After a restart nothing is stored, the run id does not match, and the
         answer is ``False``.
         """
+        if self._deadman_review(snapshot, dt_util.utcnow()):
+            # A short value was not applied: the next write is the 5/10 minute
+            # fallback, so this is not a run whose timer stopped being refreshed.
+            return False
         if run_id is None or self._sustained_run_id != run_id:
             return False
         previous = self._sustained_deadline
@@ -14402,7 +14503,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if self._executing_intent() in CONTROL_LIVE_DISPATCH_INTENTS
                 else "advisory_helper_command"
             ),
-            "deadman_alternation_minutes": list(DISPATCH_DEADMAN_MINUTES),
+            "deadman_alternation_minutes": list(
+                DEADMAN_FALLBACK_MINUTES
+                if getattr(self, "_deadman_fallback_since", None) is not None
+                else DISPATCH_DEADMAN_MINUTES
+            ),
+            "deadman_fallback_active": (
+                getattr(self, "_deadman_fallback_since", None) is not None
+            ),
             "deadman_rule": (
                 "the live Dispatch dead-man alternates between the two values "
                 "above because the vendor automation triggers on the helper "
@@ -19751,11 +19859,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_no_readback(now, "holding")
             else:
                 stage_two += plan_dispatch_cutoff(safe_cutoff)
-            stage_two += plan_dispatch_rearm(
-                deadman_minutes(
-                    None if snapshot is None else snapshot.dispatch_duration_minutes
-                )
-            )
+            stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
         elif sustaining:
             verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
             # **A running run is always sustained.** Whether the commanded power
@@ -19790,11 +19894,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # never re-arms: that would extend a run on a cadence the economics
             # never chose. The alternation is what makes the vendor automation
             # fire at all -- it triggers on the helper changing state.
-            stage_two += plan_dispatch_rearm(
-                deadman_minutes(
-                    None if snapshot is None else snapshot.dispatch_duration_minutes
-                )
-            )
+            stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
         elif live_intent not in self._executable_dispatch_intents():
             # **The advisory path, and the branch that must not be keyed on the
             # action.** It used to read ``command.action != ACTION_CHARGE``, which
@@ -19853,7 +19953,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     mode_labels=self._planning_mode_labels(),
                     power_kw=setpoint.applied_kw,
                     cutoff_soc_percent=safe_cutoff,
-                    duration_minutes=deadman_minutes(None),
+                    duration_minutes=self._deadman_minutes(snapshot, now, arm=True),
                     pv_enabled=True,
                 )
                 # **No claim without something to arm.** A command that moves no

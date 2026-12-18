@@ -4352,6 +4352,12 @@ RETENTION_GATES: Final = frozenset(
 #: vendor rounding and lag.
 DEADMAN_EXPECTED_END_TOLERANCE: Final = timedelta(seconds=60)
 
+#: The short dead-man (180/150 s) is judged this long after its write, i.e. within
+#: one renewal tick. After a mismatch the 5/10 minute fallback is used and the
+#: short values are retried at most once per :data:`DEADMAN_SHORT_RETRY`.
+DEADMAN_REVIEW_MIN_AGE: Final = timedelta(seconds=45)
+DEADMAN_SHORT_RETRY: Final = timedelta(hours=1)
+
 #: Stop reasons beta.27 adds. The quarter is the entitlement; the dead-man lease is
 #: not, and these exist so a stop can say which of the two ended the run.
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"

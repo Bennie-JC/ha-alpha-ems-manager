@@ -356,8 +356,16 @@ async def test_reserve_reached_the_battery_stays_on_the_floor(
         await coord._async_renew_floor_hold(now, snapshot)
         if coord._floor_hold is None:
             await coord._async_enforce_floor_hold(now, snapshot)
-        fake.advance(15)
+        # beta.77.1: the dead-man is 180 s and the hold is renewed on every 60 s
+        # tick, so the quarter is walked minute by minute with a renewal each.
+        fake.advance(1)
         assert fake.soc >= floor - 1e-9
+        for minute in range(1, 15):
+            tick = now + timedelta(minutes=minute)
+            await coord._async_renew_floor_hold(tick, _snapshot(hass))
+            assert fake.inverter_mode() == "dispatch", "the hold lapsed"
+            fake.advance(1)
+            assert fake.soc >= floor - 1e-9
     # Power 0 under the hold: the battery idles at its level and never goes
     # under the cutoff the inverter reads back.
     assert fake.soc == pytest.approx(floor + 1.0)

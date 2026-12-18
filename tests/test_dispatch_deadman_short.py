@@ -369,12 +369,12 @@ async def test_the_last_dispatch_expires_within_180_seconds_of_the_last_write(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("minutes", [20, 25, 20.0, 25.0, 3.0, 2.5])
+@pytest.mark.parametrize("minutes", [20, 25, 20.0, 25.0, 3.0, 2.5, 5.0, 10.0])
 def test_legacy_20_and_25_minutes_are_recognised_as_own(minutes) -> None:
     assert is_own_deadman_minutes(minutes) is True
 
 
-@pytest.mark.parametrize("minutes", [None, 5.0, 10.0, 0.0, 19.0, 30.0, float("nan")])
+@pytest.mark.parametrize("minutes", [None, 0.0, 4.0, 7.0, 19.0, 30.0, float("nan")])
 def test_other_durations_are_not_recognised_as_own(minutes) -> None:
     assert is_own_deadman_minutes(minutes) is False
 

@@ -39,6 +39,7 @@ import math
 from dataclasses import dataclass, replace
 
 from .alphaess_device import (
+    DEADMAN_FALLBACK_MINUTES,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_MODE_PV_ONLY_CHARGE,
     DISPATCH_MODE_SOC_CONTROL,
@@ -512,7 +513,7 @@ def pv_store_value_eur(
     return stored_kwh * (import_price - export_price)
 
 
-def deadman_minutes(previous: float | None) -> float:
+def deadman_minutes(previous: float | None, *, fallback: bool = False) -> float:
     """Return the duration to write so the vendor automation actually fires.
 
     **The alternation is a workaround for a state-change trigger, not a policy.**
@@ -524,9 +525,10 @@ def deadman_minutes(previous: float | None) -> float:
     So the written figure alternates between the two values in
     :data:`DISPATCH_DEADMAN_MINUTES` (180 s and 150 s since beta.77.1), never
     more than 180 s. Neither is a longer run or a different planning horizon, and
-    nothing downstream may read it as one.
+    nothing downstream may read it as one. With ``fallback`` the helper-native 5 and
+    10 minute pair is used instead (see the coordinator's dead-man review).
     """
-    first, second = DISPATCH_DEADMAN_MINUTES
+    first, second = DEADMAN_FALLBACK_MINUTES if fallback else DISPATCH_DEADMAN_MINUTES
     if previous is not None and abs(previous - float(first)) < 0.05:
         return second
     return first

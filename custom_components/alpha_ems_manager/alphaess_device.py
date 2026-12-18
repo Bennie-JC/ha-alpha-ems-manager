@@ -405,6 +405,11 @@ def dispatch_mode_for_intent(intent: str | None) -> int:
 #: This stays the single source of truth for every dead-man writer.
 DISPATCH_DEADMAN_MINUTES: tuple[float, float] = (3.0, 2.5)
 
+#: The helper-native fallback alternation (5 and 10 minutes, the helper's own
+#: step), used while the 180/150 s values are not applied by the vendor
+#: automation. Worst case 10 minutes; the hold never lapses because of a mismatch.
+DEADMAN_FALLBACK_MINUTES: tuple[float, float] = (5.0, 10.0)
+
 #: The figures the previous versions wrote (20 and 25 minutes). Never written any
 #: more; only recognised, so a dispatch armed before an upgrade is still ours.
 LEGACY_DISPATCH_DEADMAN_MINUTES: tuple[int, int] = (20, 25)
@@ -416,14 +421,19 @@ DISPATCH_DEADMAN_MAX_SECONDS: int = round(max(DISPATCH_DEADMAN_MINUTES) * 60)
 def is_own_deadman_minutes(duration: float | None) -> bool:
     """Return whether ``duration`` (minutes) is a dead-man Alpha EMS commands.
 
-    Accepts the current figures and the legacy 20 and 25 minutes. A reading that
+    Accepts the current figures, the 5 and 10 minute fallback and the legacy 20 and 25
+    minutes. A reading that
     is missing or not a finite number is never ours.
     """
     if duration is None or not math.isfinite(duration):
         return False
     return any(
         abs(duration - float(value)) < 0.05
-        for value in (*DISPATCH_DEADMAN_MINUTES, *LEGACY_DISPATCH_DEADMAN_MINUTES)
+        for value in (
+            *DISPATCH_DEADMAN_MINUTES,
+            *DEADMAN_FALLBACK_MINUTES,
+            *LEGACY_DISPATCH_DEADMAN_MINUTES,
+        )
     )
 
 
