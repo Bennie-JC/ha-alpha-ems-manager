@@ -3724,7 +3724,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         measurement still exists. Capturing it anywhere else would either miss the
         reload case or leave a snapshot lying in the document during normal running,
         where a later start could adopt it into the wrong quarter.
+
+        The post-arm observation timer is cancelled first, before any await and
+        outside the guarded flushes, so a reload leaves no handle that fires once
+        on this old coordinator.
         """
+        self._cancel_arm_observation()
         try:
             self._capture_open_integration(dt_util.now())
         except Exception:
