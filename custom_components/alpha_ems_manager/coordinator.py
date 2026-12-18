@@ -9818,6 +9818,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return await self._async_release_floor_hold(now, snapshot, active)
         return False
 
+    def _outage_source_blind(self) -> bool:
+        """Whether a configured outage source cannot see the grid right now.
+
+        True when the published grid entry names a real source (not ``none``)
+        and its status is UNKNOWN. With no source configured this is False, so
+        hold behaviour is unchanged there.
+        """
+        outage = getattr(self, "outage_status", None)
+        grid = outage.get("grid") if isinstance(outage, dict) else None
+        if not isinstance(grid, dict):
+            return False
+        return grid.get("source", "none") != "none" and grid.get("status") == "unknown"
+
     async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
         """Renew the floor hold before its dead-man expires, with the lock held.
 
@@ -9840,6 +9853,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if hold is None or getattr(self, "_outage_active", False):
             # While the outage gate is open nothing is renewed: the stop path
             # (``_async_outage_stop``) owns the hold and retries a failed stop.
+            return
+        if self._outage_source_blind():
+            # A configured source is blind: the hold lapses. It is stopped with
+            # the existing release path and never renewed (the cleanup carries
+            # the read-back cutoff only).
+            await self._async_release_floor_hold(
+                now, snapshot, bool(snapshot is not None and snapshot.dispatch_active)
+            )
             return
         if self._run_owns_battery(now, snapshot):
             # A run commanding the battery is never overwritten. A record whose
@@ -10054,6 +10075,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if self.reserve_gate_state == "closed":
             return False  # no floor-hold command before the reserve attempt
+        if self._outage_source_blind():
+            return False  # a blind outage source: no new hold is written
         previous = getattr(self, "_floor_hold", None)
         previous_mode = getattr(
             self, "_floor_hold_written_mode", DISPATCH_MODE_SOC_CONTROL
@@ -10209,6 +10232,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if getattr(self, "_outage_active", False):
             # The outage gate: no hold is written, a running one is stopped.
             await self._async_outage_stop(now, snapshot)
+            return FLOOR_ENFORCE_OUTAGE
+        if self._outage_source_blind():
+            # A blind configured source: a hold of ours lapses, none is written.
+            if getattr(self, "_floor_hold", None) is not None:
+                await self._async_release_floor_hold(
+                    now,
+                    snapshot,
+                    bool(snapshot is not None and snapshot.dispatch_active),
+                )
             return FLOOR_ENFORCE_OUTAGE
         live = getattr(self, "ems_live", None)
         own_mode = bool(getattr(live, "own_mode_active", False))
