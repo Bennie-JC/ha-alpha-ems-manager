@@ -1007,6 +1007,8 @@
     },
     "unavailable_reason": {
       "options": {
+        "outage_disabled": "Storingsdetectie is ingesteld, maar de storingsafhandeling staat uit.",
+        "no_decision_yet": "Storingsafhandeling staat aan, maar er is nog geen besluit genomen.",
         "no_plan_yet": "Er is nog geen plan gemaakt.",
         "not_reached_within_horizon": "Het plan brengt de batterij binnen de planningshorizon niet tot de minimale laadtoestand.",
         "no_price_data": "Er zijn nog geen day-ahead-prijzen opgeslagen.",

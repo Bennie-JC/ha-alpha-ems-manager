@@ -5,14 +5,17 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
+import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.ems.outage.plan import Plan, PlannedAction
 from custom_components.alpha_ems_manager.ems_runtime.outage_shadow import (
     OutageShadow,
     ShadowDecision,
 )
+from custom_components.alpha_ems_manager.sensor_provider import UNAVAILABLE_REASONS
 
 ENTITY = "sensor.alpha_ems_outage_shadow_decision"
 _IDS = ("switch.test_secret_boiler", "Garage Heater")
@@ -37,7 +40,9 @@ async def test_shadow_sensor_exists_when_configured_and_hides_ids(
     await hass.config_entries.async_reload(setup_integration.entry_id)
     await hass.async_block_till_done()
     coordinator = setup_integration.runtime_data
-    assert hass.states.get(ENTITY).state == "unavailable"
+    state = hass.states.get(ENTITY)
+    assert state.state == "unknown"
+    assert state.attributes["unavailable_reason"] == "outage_disabled"
 
     plan = Plan(
         "saving",
@@ -281,3 +286,49 @@ async def test_status_sensor_reports_selected_device_labels(
     text = json.dumps(dict(state.attributes), default=str)
     for ident in ("secret_boiler", "Unselected", chosen.id, other.id, area.id):
         assert ident not in text
+
+
+_OUTAGE_KEYS = ("outage_state", "outage_shadow_decision", "outage_status")
+
+
+def _outage_coordinator(enabled, decision=None, data=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        entry=SimpleNamespace(
+            entry_id="e1", title="t", data={}, options={"outage_enabled": enabled}
+        ),
+        data=data,
+        outage_shadow=SimpleNamespace(decision=decision),
+        last_update_success=True,
+    )
+
+
+@pytest.mark.parametrize("key", _OUTAGE_KEYS)
+@pytest.mark.parametrize(
+    ("enabled", "expected"),
+    [(False, "outage_disabled"), (True, "no_decision_yet")],
+)
+def test_outage_sensors_stay_unknown_with_a_reason(key, enabled, expected) -> None:
+    description = next(d for d in sensor_module.OUTAGE_SENSORS if d.key == key)
+    coordinator = _outage_coordinator(enabled)
+    assert description.available_fn is None
+    assert description.value_fn(coordinator) is None
+    attrs = description.attributes_fn(coordinator)
+    assert attrs["unavailable_reason"] == expected
+    assert attrs["unavailable_reason_text"] == UNAVAILABLE_REASONS[expected]
+
+
+def test_outage_sensor_values_are_unchanged_with_a_decision(monkeypatch) -> None:
+    by_key = {d.key: d for d in sensor_module.OUTAGE_SENSORS}
+    decision = _decision("saving", None)
+    coordinator = _outage_coordinator(
+        True, decision, data={"outage": {"state": "outage", "since": None}}
+    )
+    monkeypatch.setattr(
+        sensor_module, "_outage_status_report", lambda c: {"mode": "saving"}
+    )
+    for key in _OUTAGE_KEYS:
+        assert by_key[key].value_fn(coordinator) is not None
+        assert by_key[key].attributes_fn(coordinator)["unavailable_reason"] is None
+    assert by_key["outage_state"].value_fn(coordinator) == "outage"

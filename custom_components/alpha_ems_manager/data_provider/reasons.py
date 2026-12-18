@@ -52,6 +52,8 @@ REASON_NO_TARIFF_RULES = "no_tariff_rules"
 REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
 REASON_NO_PLAN_YET = "no_plan_yet"
 REASON_NO_PV = "no_pv"
+REASON_OUTAGE_DISABLED = "outage_disabled"
+REASON_NO_DECISION_YET = "no_decision_yet"
 # A plan exists but never takes the pack to its floor; one literal with the projection.
 REASON_NOT_REACHED_WITHIN_HORIZON = PROJECTION_REASON_NOT_REACHED
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
@@ -82,6 +84,8 @@ REASON_CODES = frozenset(
         REASON_PRICE_CALCULATION_FAILED,
         REASON_NO_PLAN_YET,
         REASON_NO_PV,
+        REASON_OUTAGE_DISABLED,
+        REASON_NO_DECISION_YET,
         REASON_NOT_REACHED_WITHIN_HORIZON,
         REASON_NO_RESERVE_PROJECTION,
         REASON_NO_CHANGE_PLANNED,
