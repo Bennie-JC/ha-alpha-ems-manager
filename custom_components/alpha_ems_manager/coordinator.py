@@ -911,9 +911,9 @@ from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
 
-# The outage gate is open for these published states (NORMAL and no status: closed).
 #: Rate limit and registry debounce window of the voltage-triggered outage step.
 OUTAGE_VOLTAGE_WINDOW_S: float = 3.0
+# The outage gate is open for these published states (NORMAL and no status: closed).
 _OUTAGE_ACTIVE_STATES: frozenset[str] = frozenset(
     state.value
     for state in (
