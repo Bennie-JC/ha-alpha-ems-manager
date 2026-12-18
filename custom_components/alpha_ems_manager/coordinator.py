@@ -9757,6 +9757,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_send_locked(
             plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
             now=now,
+        if active:
+            # Our own release: its register tail must not read as foreign.
+            self._note_release_receipt(snapshot, now)
             verify=None,
         )
         self._set_floor_hold(None)

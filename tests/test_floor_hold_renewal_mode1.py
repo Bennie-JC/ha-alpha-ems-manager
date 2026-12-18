@@ -361,3 +361,85 @@ async def test_enforce_arms_mode_one_and_charging_is_no_failure(
     )
     assert fake.total_writes == writes
     assert _snapshot(hass).dispatch_active
+
+
+# -- release receipt of a floor hold (#2900) ----------------------------------
+
+_DEADMAN = NOW + timedelta(minutes=4)
+
+
+def _release_rig(*, stop_ok: bool = True):
+    coord = _coord(_reserve(10, None), gate=True)
+    coord._release_receipt = None
+    coord._execution_identity = lambda: None
+    coord._resting_cutoff = lambda snapshot: 10.0
+    coord._floor_hold = (FLOOR, NOW)
+    coord._set_floor_hold = lambda value: setattr(coord, "_floor_hold", value)
+    calls = []
+
+    async def send(steps, *, now, verify, intent=None):
+        calls.append(verify)
+        return stop_ok if verify is not None else True
+
+    coord._async_send_locked = send
+    coord.calls = calls
+    return coord
+
+
+def _rel_snap(active=True):
+    return SimpleNamespace(dispatch_active=active, dispatch_timer_finishes_at=_DEADMAN)
+
+
+async def test_release_notes_a_receipt_and_stale_readback_is_own_release() -> None:
+    from custom_components.alpha_ems_manager.execution import (
+        OwnershipEvidence,
+        ownership_of,
+    )
+
+    coord = _release_rig()
+    assert await coord._async_release_floor_hold(NOW, _rel_snap(), True) is True
+    assert coord._release_receipt["timer_finishes_at"] == _DEADMAN.isoformat()
+    assert coord._floor_hold is None
+    evidence = OwnershipEvidence(
+        dispatch_active=True,
+        marker_on=False,
+        record=None,
+        run_id=None,
+        now=NOW + timedelta(seconds=30),
+        readback_compatible=False,
+        release_receipt=coord._release_receipt,
+        dispatch_timer_finishes_at=_DEADMAN,
+    )
+    assert ownership_of(evidence) == const.OWNERSHIP_RELEASING
+
+
+async def test_unverified_stop_keeps_hold_and_records_no_receipt() -> None:
+    coord = _release_rig(stop_ok=False)
+    assert await coord._async_release_floor_hold(NOW, _rel_snap(), True) is False
+    assert coord._release_receipt is None
+    assert coord._floor_hold is not None
+
+
+async def test_release_without_active_dispatch_records_no_receipt() -> None:
+    coord = _release_rig()
+    await coord._async_release_floor_hold(NOW, _rel_snap(False), False)
+    assert coord._release_receipt is None
+
+
+def test_a_real_foreign_dispatch_without_receipt_stays_foreign() -> None:
+    from custom_components.alpha_ems_manager.execution import (
+        OwnershipEvidence,
+        ownership_of,
+    )
+
+    evidence = OwnershipEvidence(
+        dispatch_active=True,
+        marker_on=False,
+        record=None,
+        run_id=None,
+        now=NOW,
+        readback_compatible=False,
+        release_receipt=None,
+        dispatch_timer_finishes_at=_DEADMAN,
+    )
+    assert ownership_of(evidence) == const.OWNERSHIP_FOREIGN
