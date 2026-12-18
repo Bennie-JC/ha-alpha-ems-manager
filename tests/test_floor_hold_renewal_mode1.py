@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import dispatch_mode_of
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_CUTOFF_SOC,
     DISPATCH_MODE_PV_ONLY_CHARGE,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
@@ -361,3 +362,104 @@ async def test_enforce_arms_mode_one_and_charging_is_no_failure(
     )
     assert fake.total_writes == writes
     assert _snapshot(hass).dispatch_active
+
+
+# -- release receipt of a floor hold (#2900) -----------------------------------
+
+DEADMAN = NOW + timedelta(minutes=4)
+
+
+def _release_rig(*, stop_lands: bool = True):
+    coord = _renew_rig(STATES[0].values[0], gate=False, held_mode=2)
+    coord._release_receipt = None
+    coord._execution_identity = lambda: "run-1"
+    coord._resting_cutoff = lambda snapshot: 10.0
+    coord.verifies = []
+
+    async def send(steps, *, now, verify, intent=None):
+        coord.sent.append((tuple(steps), intent))
+        coord.verifies.append(verify)
+        is_stop = verify == const.EXECUTION_VERIFY_DISPATCH_INACTIVE
+        return stop_lands or not is_stop
+
+    coord._async_send_locked = send
+    return coord
+
+
+def _release_snap(active=True):
+    return SimpleNamespace(dispatch_active=active, dispatch_timer_finishes_at=DEADMAN)
+
+
+def _evidence(coord, **overrides):
+    from custom_components.alpha_ems_manager.execution import OwnershipEvidence
+
+    fields = {
+        "dispatch_active": True,
+        "marker_on": False,
+        "record": None,
+        "run_id": "run-1",
+        "now": NOW + timedelta(seconds=30),
+        "readback_compatible": True,
+        "release_receipt": coord._release_receipt,
+        "dispatch_timer_finishes_at": DEADMAN,
+    }
+    fields.update(overrides)
+    return OwnershipEvidence(**fields)
+
+
+async def test_release_of_an_active_hold_notes_a_receipt() -> None:
+    coord = _release_rig()
+    assert await coord._async_release_floor_hold(NOW, _release_snap(), True)
+    assert coord._floor_hold is None
+    assert coord._release_receipt == {
+        "run_id": "run-1",
+        "released_at": NOW.isoformat(),
+        "timer_finishes_at": DEADMAN.isoformat(),
+    }
+
+
+async def test_a_stale_readback_after_the_release_is_own_not_foreign() -> None:
+    from custom_components.alpha_ems_manager.execution import ownership_of
+
+    coord = _release_rig()
+    await coord._async_release_floor_hold(NOW, _release_snap(), True)
+    assert ownership_of(_evidence(coord)) == const.OWNERSHIP_RELEASING
+
+
+async def test_a_stop_that_does_not_verify_keeps_the_hold_and_no_receipt() -> None:
+    coord = _release_rig(stop_lands=False)
+    held = coord._floor_hold
+    assert not await coord._async_release_floor_hold(NOW, _release_snap(), True)
+    assert coord._floor_hold == held
+    assert coord._release_receipt is None
+    assert len(coord.sent) == 1  # no cleanup either
+
+
+async def test_releasing_an_inactive_hold_notes_no_receipt() -> None:
+    coord = _release_rig()
+    assert await coord._async_release_floor_hold(NOW, _release_snap(False), False)
+    assert coord._release_receipt is None
+
+
+async def test_a_real_foreign_dispatch_stays_foreign() -> None:
+    from custom_components.alpha_ems_manager.execution import ownership_of
+
+    coord = _release_rig()
+    # no receipt at all
+    assert ownership_of(_evidence(coord)) == const.OWNERSHIP_FOREIGN
+    # a receipt, but the live dispatch carries a different deadline
+    await coord._async_release_floor_hold(NOW, _release_snap(), True)
+    other = _evidence(coord, dispatch_timer_finishes_at=DEADMAN + timedelta(minutes=10))
+    assert ownership_of(other) == const.OWNERSHIP_FOREIGN
+
+
+async def test_the_release_writes_nothing_below_the_readback_cutoff() -> None:
+    coord = _release_rig()
+    await coord._async_release_floor_hold(NOW, _release_snap(), True)
+    cutoffs = [
+        s.value
+        for steps, _ in coord.sent
+        for s in steps
+        if s.entity_id == DISPATCH_CUTOFF_SOC
+    ]
+    assert cutoffs == [10.0]  # the read-back cutoff, never lower
