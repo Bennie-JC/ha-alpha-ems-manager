@@ -236,3 +236,33 @@ def test_margin_term_is_hurdle_times_grid_charge() -> None:
     assert sol.term_values["margin"] == pytest.approx(
         0.10 * sol.import_kwh[0], abs=1e-6
     )
+
+
+def test_charge_net_benefit_gate_rejects_small_and_accepts_large():
+    from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+        charge_net_benefit_ok,
+    )
+
+    assert not charge_net_benefit_ok(0.0, 0.02)
+    assert not charge_net_benefit_ok(0.003, 0.02)
+    assert charge_net_benefit_ok(0.02, 0.02)
+    assert charge_net_benefit_ok(0.05, 0.02)
+    assert charge_net_benefit_ok(-1.0, 0.0)
+
+
+def test_charge_net_benefit_counts_wear_once_like_effective_hurdle():
+    from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+        charge_net_benefit_eur,
+        effective_hurdle,
+    )
+
+    kwh, price, wear, eta_c, eta_d = 2.3, 0.289, 0.0217 / 0.95, 0.95, 0.95
+    value = 0.33
+    net = charge_net_benefit_eur(kwh, price, value, wear, eta_c, eta_d)
+    expected = kwh * (eta_c * eta_d * value - price - wear * eta_c)
+    assert net == pytest.approx(expected)
+    # The wear the hurdle subtracts equals the wear inside the net benefit.
+    h = effective_hurdle(0.0, 20.0, 0.05, wear, eta_c)
+    assert h == pytest.approx(0.05 - wear * eta_c)
+    no_wear = charge_net_benefit_eur(kwh, price, value, 0.0, eta_c, eta_d)
+    assert no_wear - net == pytest.approx(kwh * wear * eta_c)

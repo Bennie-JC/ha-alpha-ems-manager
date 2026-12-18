@@ -117,6 +117,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "frank_entry_id",
         "grid_charge_budget_kwh",
         "grid_charge_margin_eur_per_kwh",
+        "min_charge_net_benefit_eur",
         "grid_export_energy_entity",
         "battery_charge_energy_entity",
         "battery_discharge_energy_entity",

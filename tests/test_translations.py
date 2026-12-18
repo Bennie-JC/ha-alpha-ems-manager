@@ -113,6 +113,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # Technical economics and price-source settings.
         "minimum_trade_gain_eur",
         "grid_charge_margin_eur_per_kwh",
+        "min_charge_net_benefit_eur",
         "battery_throughput_cost_eur_per_kwh",
         "battery_export_margin_eur_per_kwh",
         "export_uncertainty_cap_eur_per_kwh",

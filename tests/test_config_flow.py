@@ -2640,3 +2640,43 @@ async def test_config_dataclass_exposes_none_for_absent_investments(
     assert config.boiler_investment_eur is None
     assert config.pv_investment_eur is None
     assert config.heat_pump_investment_eur is None
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [{}, {"min_charge_net_benefit_eur": 0.05}, {"min_charge_net_benefit_eur": None}],
+    ids=["nothing", "value", "none"],
+)
+async def test_min_charge_net_benefit_serialises_and_accepts_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The per-charge minimum serialises like the frontend and submits cleanly."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    by_name = {f["name"]: f for f in fields}
+    field = by_name["min_charge_net_benefit_eur"]
+    suggested = field["description"]["suggested_value"]
+    assert suggested == stored.get("min_charge_net_benefit_eur", 0.02)
+    assert field["selector"]["number"]["min"] == 0.0
+    payload = {
+        f["name"]: f["description"]["suggested_value"]
+        for f in fields
+        if (f.get("description") or {}).get("suggested_value") is not None
+        and "selector" in f
+        and "number" in f["selector"]
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY

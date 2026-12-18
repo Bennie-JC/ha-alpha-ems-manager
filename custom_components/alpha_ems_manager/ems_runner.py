@@ -2046,6 +2046,7 @@ def snapshot_from_refresh(
         grid_charge_margin_eur_per_kwh=getattr(
             cfg, "grid_charge_margin_eur_per_kwh", 0.0
         ),
+        min_charge_net_benefit_eur=getattr(cfg, "min_charge_net_benefit_eur", 0.02),
         max_export_kw=getattr(cfg, "max_export_kw", None),
         battery_export_blocked=getattr(coordinator, "battery_export_plannable", True)
         is False,

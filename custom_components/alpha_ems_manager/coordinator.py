@@ -210,6 +210,7 @@ from .const import (
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
+    CONF_MIN_CHARGE_NET_BENEFIT_EUR,
     CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
@@ -284,6 +285,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_MARGINAL_WEAR_FLOOR,
+    DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -1257,6 +1259,7 @@ class SourceConfig:
     #: is, and since beta.24 it decides exactly that.
     minimum_trade_gain_eur: float
     grid_charge_margin_eur_per_kwh: float
+    min_charge_net_benefit_eur: float
     #: Margin battery export must beat self-consumption by (EUR per exported AC
     #: kWh); see :data:`CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH`.
     battery_export_margin_eur_per_kwh: float
@@ -1469,6 +1472,10 @@ class SourceConfig:
             # value used and the provenance reported cannot drift apart.
             minimum_trade_gain_eur=resolved[PARAM_MIN_TRADE_GAIN].value,
             grid_charge_margin_eur_per_kwh=resolved[PARAM_GRID_CHARGE_MARGIN].value,
+            min_charge_net_benefit_eur=_number(
+                value(CONF_MIN_CHARGE_NET_BENEFIT_EUR),
+                DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
+            ),
             battery_export_margin_eur_per_kwh=_number(
                 value(CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH),
                 DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
