@@ -948,3 +948,32 @@ async def test_close_survives_a_failing_booking_reconcile_and_never_keeps_an_old
     coordinator._campaign_started_at = opens_at(2)
     coordinator._close_campaign(opens_at(3), EXECUTION_STOP_EXECUTION_ERROR)
     assert coordinator._last_campaign_booking is None
+
+
+def test_restart_mid_campaign_keeps_the_energy_the_pack_took() -> None:
+    """#2904/AC-3: a persisted 0.0 objective figure does not hide measured energy."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    c = object.__new__(coordinator_module.AlphaEmsCoordinator)
+    mark = {
+        "instance_id": "i1",
+        "campaign_id": "c1",
+        "marks": ["created", "started"],
+        "objective_boundary": "battery",
+        "realized_kwh": 0.0,
+        "battery_counter_start_kwh": 100.0,
+        "measurable": True,
+        "frozen_target_kwh": 2.38,
+    }
+    c.store = SimpleNamespace(
+        campaign_lifecycle=mark, lifecycle_closed=lambda _i: False
+    )
+    c.config = SimpleNamespace(battery_charge_energy_entity="sensor.c")
+    c.read_battery_charge_counter_kwh = lambda: 102.23
+    c._campaign_instance_id = None
+    c._publish_recovered_terminal = MagicMock()
+    c._plan = None
+    c._recover_campaign_lifecycle(opens_at(1))
+    kwargs = c._publish_recovered_terminal.call_args.kwargs
+    assert kwargs["realised_kwh"] == pytest.approx(2.23)

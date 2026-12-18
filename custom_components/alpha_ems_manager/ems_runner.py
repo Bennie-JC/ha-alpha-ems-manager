@@ -352,6 +352,9 @@ _LOGGER = logging.getLogger(__name__)
 #: Consecutive skipped or failed plan rounds from which the log line is an ERROR.
 SKIP_ERROR_ROUNDS = 3
 
+#: Delay of the one retry refresh after a skipped plan round (inputs not ready).
+SKIP_RETRY_SECONDS = 30
+
 _airco_unreadable_logged = False
 _airco_no_indoor_logged = False
 _boiler_invalid_logged = False
@@ -2612,6 +2615,8 @@ class ShadowRunner:
         self.recovery_plan = None
         if result.reason != OK or result.inputs is None:
             self._note_skip(result.reason if result.reason != OK else "no_inputs")
+            if self._skip_streak < SKIP_ERROR_ROUNDS:
+                self._schedule_retry(coordinator, SKIP_RETRY_SECONDS)
             self.ev_reason = None
             self.ev_source = None
             self.ev_plan = None
