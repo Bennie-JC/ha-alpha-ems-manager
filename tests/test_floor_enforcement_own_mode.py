@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -74,6 +75,7 @@ def _coordinator(hass: HomeAssistant, reserve, *, mode=const.CONTROL_MODE_ACTIVE
     )
     coord._control_events = []
     coord._carried = None
+    coord.async_update_listeners = MagicMock()
     coord._quarter = None
     coord._floor_hold = None
     coord._floor_enforcement = None

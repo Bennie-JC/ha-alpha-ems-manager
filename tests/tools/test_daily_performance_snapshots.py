@@ -231,3 +231,64 @@ def test_offline_without_homeassistant(tmp_path):
         [sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True
     )
     assert done.returncode == 0, done.stderr
+
+
+def _empty_dir(tmp: Path, block: dict | None) -> Path:
+    d = make_dir(tmp)
+    cur = {} if block is None else {"finance_days": block}
+    (d / "current_2027-03-10T17-30.json").write_text(json.dumps(cur))
+    return d
+
+
+def test_unsealed_reasons_price_hole_with_count(tmp_path, capsys):
+    block = {
+        "rows": [],
+        "unsealed_by_reason": {"price_hole": 3},
+        "unsealed_days": [{"day": "2027-03-08", "reason": "price_hole"}],
+    }
+    code, _ = run(tmp_path, capsys, d=_empty_dir(tmp_path, block))
+    assert code == 0
+    report = (tmp_path / "r.md").read_text()
+    assert "Why no sealed days:" in report
+    assert "3 days not sealed: the day has a gap in its prices." in report
+    assert "2027-03-08: the day has a gap in its prices" in report
+    assert "no_sealed_days" in report.split("Quality:")[1]
+    chart = json.loads((tmp_path / "c.json").read_text())
+    assert "no_sealed_days" in chart["quality"]
+
+
+def test_unsealed_no_battery_plan_sentence(tmp_path, capsys):
+    block = {"rows": [], "seal_pass_blocked_reason": "no_battery_plan"}
+    run(tmp_path, capsys, d=_empty_dir(tmp_path, block))
+    assert "no battery plan is available" in (tmp_path / "r.md").read_text()
+
+
+def test_unsealed_unknown_code_verbatim(tmp_path, capsys):
+    block = {
+        "rows": [],
+        "unsealed_by_reason": {"weird_new_code": 1},
+        "seal_pass_blocked_reason": "other_code",
+    }
+    code, _ = run(tmp_path, capsys, d=_empty_dir(tmp_path, block))
+    assert code == 0
+    report = (tmp_path / "r.md").read_text()
+    assert "1 day not sealed: weird_new_code." in report
+    assert "blocked: other_code." in report
+
+
+def test_unsealed_fields_missing_or_malformed(tmp_path, capsys):
+    # Sealed rows and no fields: unchanged, no reasons block.
+    code, _ = run(tmp_path, capsys)
+    report = (tmp_path / "r.md").read_text()
+    assert code == 0 and "Why no sealed days" not in report
+    assert "no_sealed_days" not in report
+    # Wrong types never raise.
+    assert snapshots.finance_reasons(
+        {"finance_days": {"unsealed_by_reason": [1], "unsealed_days": "x",
+                          "seal_pass_blocked_reason": 5}}
+    ) == {"by_reason": {}, "days": [], "blocked": None}  # fmt: skip
+    assert snapshots.finance_reasons({"finance_days": 7})["by_reason"] == {}
+    # Empty rows without fields: block says nothing was published.
+    (tmp_path / "o").mkdir()
+    run(tmp_path / "o", capsys, d=_empty_dir(tmp_path / "o", {"rows": []}))
+    assert "published no reason" in (tmp_path / "o" / "r.md").read_text()

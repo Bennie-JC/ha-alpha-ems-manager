@@ -452,6 +452,9 @@ def run_snapshot(args: argparse.Namespace) -> int:
         flags,
     )
     rows = snapshots.finance_rows(current, args.history)
+    reasons = snapshots.finance_reasons(current)
+    if not rows:
+        flags.append("no_sealed_days")
     spec_file = inputs.read_json(args.battery_spec) if args.battery_spec else {}
     if not isinstance(spec_file, dict):
         raise inputs.InputError("battery spec must be a JSON object")
@@ -481,7 +484,7 @@ def run_snapshot(args: argparse.Namespace) -> int:
     else:
         flags.append("optimum_skipped_no_inputs")
         optimum_line = "Optimum status: skipped (no statistics, entity map, prices)"
-    text = snapshots.table(rows, times, assume, flags, optimum_line)
+    text = snapshots.table(rows, times, assume, flags, optimum_line, reasons)
     if window_note:
         text += "\nWindow detail:\n\n" + window_note
     chart = snapshots.chart_data(rows, times, window_optimum)
