@@ -2185,6 +2185,29 @@ def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str
     }
 
 
+def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
+    """One configuration block: raw values and the addresses that changed."""
+    read_at = row.read_at if row.read_at is not None else last_read
+    age = max(0.0, time.monotonic() - float(read_at))
+    return {
+        "name": row.name,
+        "start": f"0x{row.start:04X}",
+        "count": row.count,
+        "status": row.status,
+        "reason": row.reason,
+        "values": None if row.values is None else list(row.values),
+        "changed": (
+            None
+            if row.changed is None
+            else [
+                {"address": f"0x{a:04X}", "previous": p, "current": c}
+                for a, p, c in row.changed
+            ]
+        ),
+        "read_at": (dt_util.utcnow() - timedelta(seconds=age)).isoformat(),
+    }
+
+
 def register_probe_block(probe: Any) -> dict[str, Any]:
     """Read-only register probe snapshot; hex addresses only, no writes.
 
@@ -2196,6 +2219,7 @@ def register_probe_block(probe: Any) -> dict[str, Any]:
         "last_read_at": None,
         "interval_seconds": int(PROBE_INTERVAL_SECONDS),
         "registers": {},
+        "blocks": [],
     }
     result = getattr(probe, "result", None)
     if result is None or result.last_read is None:
@@ -2208,6 +2232,7 @@ def register_probe_block(probe: Any) -> dict[str, Any]:
     # The runner stamps a monotonic clock; show it as a wall-clock time.
     age = max(0.0, time.monotonic() - float(result.last_read))
     block["last_read_at"] = (dt_util.utcnow() - timedelta(seconds=age)).isoformat()
+    block["blocks"] = [_probe_block_row(b, result.last_read) for b in result.blocks]
     for address, row in zip(PROBE_REGISTERS, rows, strict=True):
         key = f"0x{address:04X}"
         if row is None:
