@@ -165,9 +165,34 @@ def test_missing_prices_are_not_computed_with_reason_never_zero() -> None:
     assert rec["end_soc_kwh"]["realised"]["label"] == "not computed"
 
 
-def test_missing_soc_is_not_computed_with_reason() -> None:
+def test_one_missing_quarter_is_a_partial_evaluation() -> None:
     coord = _coord(DAY, 96)
     coord.store.days[DAY].soc[10] = None
+    rec = _close(coord, DAY)
+    assert rec is not None
+    assert rec["realised_cost_eur"]["label"] == "derived"
+    assert rec["coverage_quarters"] == 95 and rec["steps"] == 95
+    assert "partial_coverage" in rec["flags"]
+
+
+def test_complete_day_is_not_partial() -> None:
+    rec = _close(_coord(DAY, 96), DAY)
+    assert rec["coverage_quarters"] == 96
+    assert "partial_coverage" not in rec["flags"]
+
+
+def test_failed_day_still_stores_assumptions() -> None:
+    coord = _coord(DAY, 96)
+    for i in range(7):
+        coord.store.days[DAY].soc[i] = None
+    rec = _close(coord, DAY)
+    assert rec["assumptions"]
+
+
+def test_missing_soc_is_not_computed_with_reason() -> None:
+    coord = _coord(DAY, 96)
+    for i in range(7):  # 89 covered quarters, below the minimum of 90
+        coord.store.days[DAY].soc[i] = None
     rec = _close(coord, DAY)
     assert rec is not None
     assert rec["realised_cost_eur"] == {
@@ -265,3 +290,12 @@ async def test_record_is_read_from_the_store_after_restart(
 
 async def _done(value: Any) -> Any:
     return value
+
+
+def test_build_record_flags_partial_coverage_only_below_day_quarters() -> None:
+    report = MissedReport(1.0, 2.0, 1.0, 1.0, 1.0, 1.0, "near-upper-bound")
+    part = de.build_record(report, 1.0, 1.0, 95, coverage_quarters=95, day_quarters=96)
+    assert part["coverage_quarters"] == 95 and "partial_coverage" in part["flags"]
+    full = de.build_record(report, 1.0, 1.0, 96, coverage_quarters=96, day_quarters=96)
+    assert full["coverage_quarters"] == 96 and "partial_coverage" not in full["flags"]
+    assert "coverage_quarters" not in de.build_record(report, 1.0, 1.0, 96)
