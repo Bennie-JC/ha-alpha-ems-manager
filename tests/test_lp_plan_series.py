@@ -37,6 +37,9 @@ class _Limits:
     def soc_for_energy(self, energy_kwh: float) -> float:
         return 100.0 * energy_kwh / 10.0
 
+    def energy_for_soc(self, soc_percent: float) -> float:
+        return soc_percent * 10.0 / 100.0
+
 
 def _step(i: int) -> SimpleNamespace:
     charge = 1.0 if i % 4 == 0 else 0.0
@@ -201,6 +204,7 @@ def test_reserve_pct_is_the_write_floor_of_the_plan(
         configured_min_soc_percent=configured,
         effective_min_soc_percent=policy,
         write_floor_percent=write_floor,
+        rounded_write_floor_percent=write_floor + 1.0,
         source=source,
     )
     coord = _reserve_coord(reserve)
