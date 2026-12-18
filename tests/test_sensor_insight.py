@@ -901,3 +901,18 @@ def test_battery_throughput_shows_estimated_quarters_only_when_positive() -> Non
         )
         attrs = _battery_throughput(snap, plan).extra_state_attributes
         assert "estimated_quarters" not in attrs
+
+
+def test_net_return_sensor_exposes_cash_stored_value_and_their_sum() -> None:
+    snap = _snapshot(net_today_eur=-0.5, soc_revaluation_today_eur=0.669)
+    attrs = _sensor("ng_net_return_today", snap).extra_state_attributes
+    assert attrs["cash_result_eur"] == -0.5
+    assert attrs["soc_revaluation_eur"] == 0.669
+    assert attrs["net_incl_stored_value_eur"] == 0.169
+
+
+def test_net_return_sensor_has_no_sum_without_revaluation() -> None:
+    snap = _snapshot(net_today_eur=-0.5, soc_revaluation_today_eur=None)
+    attrs = _sensor("ng_net_return_today", snap).extra_state_attributes
+    assert "net_incl_stored_value_eur" not in attrs
+    assert "cash_result_eur" not in attrs

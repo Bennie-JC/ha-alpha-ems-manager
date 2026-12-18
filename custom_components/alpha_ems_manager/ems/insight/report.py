@@ -379,6 +379,8 @@ def insight_report(
 
     calibrated = getattr(quality, "calibrated", None)
     n = getattr(quality, "n", None)
+    cash_today = _num(snap("net_today_eur"))
+    stored_today = _num(snap("soc_revaluation_today_eur"))
     return {
         "active_strategy": _enum(snap("active_strategy"), STRATEGIES),
         "fallback_reason": _enum(snap("fallback_reason"), FALLBACK_REASONS),
@@ -388,7 +390,14 @@ def insight_report(
         "plan_terminal_value_eur": _num(snap("plan_terminal_value_eur")),
         "plan_terminal_slope_eur_kwh": _num(snap("plan_terminal_slope_eur_kwh")),
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
-        "net_today_eur": _num(snap("net_today_eur")),
+        "net_today_eur": cash_today,
+        "cash_result_today_eur": cash_today,
+        "stored_energy_value_today_eur": stored_today,
+        "net_incl_stored_value_today_eur": (
+            round(cash_today + stored_today, 6)
+            if cash_today is not None and stored_today is not None
+            else None
+        ),
         "net_month_eur": _num(snap("net_month_eur")),
         "comparison": _comparison(
             stored_day, stored_record, stored_regret, assumptions=assumptions

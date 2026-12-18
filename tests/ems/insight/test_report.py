@@ -372,3 +372,13 @@ def test_price_fill_detail_is_whitelisted() -> None:
     assert out["filled_with_published_market"] == 3
     assert out["supplier_today_state"] == "available"
     assert out["supplier_tomorrow_state"] is None
+
+
+def test_report_shows_cash_stored_value_and_sum() -> None:
+    snap = SimpleNamespace(net_today_eur=-0.5, soc_revaluation_today_eur=0.669)
+    out = insight_report(snap, None, None)
+    assert out["cash_result_today_eur"] == -0.5
+    assert out["stored_energy_value_today_eur"] == 0.669
+    assert out["net_incl_stored_value_today_eur"] == 0.169
+    bare = insight_report(SimpleNamespace(net_today_eur=-0.5), None, None)
+    assert bare["net_incl_stored_value_today_eur"] is None

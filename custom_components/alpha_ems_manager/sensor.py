@@ -672,6 +672,10 @@ def _ng_net_return_attributes(
         soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
         if soc is not None:
             attrs["soc_revaluation_eur"] = soc
+            cash = getattr(snapshot, f"{field}_eur", None)
+            if cash is not None:
+                attrs["cash_result_eur"] = cash
+                attrs["net_incl_stored_value_eur"] = round(cash + soc, 6)
         net = getattr(snapshot, field, None)
         if net is not None:
             attrs |= {
