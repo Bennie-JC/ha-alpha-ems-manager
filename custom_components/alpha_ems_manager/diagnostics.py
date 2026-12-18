@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
+from .alphaess_adapter import read_snapshot
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -2250,6 +2251,38 @@ def register_probe_block(probe: Any) -> dict[str, Any]:
     return block
 
 
+def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
+    """``control_report`` with ``device`` read now and stamped with its age.
+
+    The stored report is built once per refresh, so its device block can be
+    minutes old. A pure read of Home Assistant states replaces it; if that
+    fails the stored block stays, aged from its own ``read_at``. Never writes.
+    """
+    report = coordinator.control_report
+    if not isinstance(report, dict) or not isinstance(report.get("device"), dict):
+        return report
+    now = dt_util.utcnow()
+    try:
+        device = {
+            **read_snapshot(hass, options=coordinator._schedule_options).as_dict(),
+            "read_at": now.isoformat(),
+            "age_s": 0.0,
+        }
+    except Exception:
+        device = dict(report["device"])
+        age = None
+        try:
+            read_at = dt_util.parse_datetime(str(device.get("read_at")))
+            if read_at is not None:
+                if read_at.tzinfo is None:
+                    read_at = read_at.replace(tzinfo=UTC)
+                age = max(0.0, (now - read_at).total_seconds())
+        except Exception:
+            age = None
+        device["age_s"] = age
+    return {**report, "device": device}
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -2600,7 +2633,7 @@ async def async_get_config_entry_diagnostics(
         # safety verdict and the authorization refusal. Populated identically in
         # shadow and active, which is what makes shadow worth reading: the
         # verdict and the command list below are the real ones. Nothing is sent.
-        "control": coordinator.control_report,
+        "control": _control_block(hass, coordinator),
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
