@@ -154,3 +154,110 @@ def test_arm_cancels_the_previous_handle_and_sets_a_new_one() -> None:
     old.assert_called_once()
     assert later.call_args.args[1] == mod.QUARTER_WATCHDOG_SECONDS == 30
     assert coord._quarter_watchdog_unsub == "new"
+
+
+async def test_watchdog_compares_quarters_in_utc_across_local_midnight() -> None:
+    """A local-time ``last_round_at`` must not look like another day."""
+    from zoneinfo import ZoneInfo
+
+    ams = ZoneInfo("Europe/Amsterdam")
+    last = datetime(2027, 1, 5, 0, 20, tzinfo=ams)  # 23:20 UTC on the 4th
+    now = datetime(2027, 1, 4, 23, 25, tzinfo=UTC)  # same quarter
+    coord = _watch_coord(last, retry=False)
+    await _fire(coord, now)
+    coord.async_refresh.assert_not_awaited()
+    other = datetime(2027, 1, 4, 23, 31, tzinfo=UTC)  # next quarter
+    await _fire(coord, other)
+    coord.async_refresh.assert_awaited_once()
+
+
+# --- end to end: tick -> lost refresh -> watchdog -> quarter round -----------
+
+
+@pytest.mark.parametrize("sample_fails", [False, True])
+async def test_lost_refresh_is_recovered_by_the_watchdog_in_the_same_quarter(
+    monkeypatch: pytest.MonkeyPatch, sample_fails: bool
+) -> None:
+    """Restart at :29:40, round at :29:53, tick at :30:05 whose refresh is lost."""
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.planner import loop as loop_mod
+
+    from .test_ems_season_replan import _Timers
+    from .test_ems_shadow_runner import _coordinator, _view
+
+    ams = ZoneInfo("Europe/Amsterdam")
+    timers = _Timers()
+    monkeypatch.setattr(ems_runner, "async_call_later", timers)
+    monkeypatch.setattr(mod, "async_call_later", timers)
+    monkeypatch.setattr(loop_mod, "_detect_events", lambda last, inputs: [])
+    for name in ("record_outdoor", "record_indoor", "run_health"):
+        monkeypatch.setattr(mod, name, MagicMock())
+    monkeypatch.setattr(mod, "entry_options", lambda c: {})
+    monkeypatch.setattr(mod, "observed_outdoor_c", lambda c, o: 4.5)
+    monkeypatch.setattr(mod, "observed_indoor_c", lambda c, o: 21.0)
+
+    coord = _coordinator()
+    coord._outage_quarters = ()
+    coord._role_entities = {}
+    coord._quarter_watchdog_unsub = None
+    coord._sample = MagicMock(side_effect=RuntimeError("x") if sample_fails else None)
+    coord._step_battery_owner = MagicMock()
+    # The refresh requested by the tick is lost: it never runs.
+    lost = MagicMock()
+    coord.async_request_refresh = lost
+    coord.hass.async_create_task = MagicMock()
+    coord.async_refresh = AsyncMock()
+
+    runner = coord.ems_shadow
+    triggers: list[str | None] = []
+    real_run = runner.async_run
+
+    async def spy(c, now, view):
+        out = await real_run(c, now, view)
+        triggers.append(runner.last_trigger)
+        return out
+
+    first = datetime(2027, 1, 5, 10, 29, 53, tzinfo=ams)
+    await spy(coord, first, _view())
+    assert triggers == ["initial"]
+    assert runner.last_round_at == first
+
+    tick = datetime(2027, 1, 5, 10, 30, 5, tzinfo=ams)
+    mod.AlphaEmsCoordinator._handle_quarter_boundary(coord, tick)
+    coord.hass.async_create_task.assert_called_once()  # requested, then lost
+    assert [d for d, _ in timers.pending] == [mod.QUARTER_WATCHDOG_SECONDS]
+
+    # The watchdog fires at :30:35 and its refresh runs the round.
+    fire_at = datetime(2027, 1, 5, 10, 30, 35, tzinfo=ams)
+
+    async def refresh() -> None:
+        await spy(coord, fire_at, _view())
+
+    coord.async_refresh = AsyncMock(side_effect=refresh)
+    monkeypatch.setattr(mod.dt_util, "utcnow", lambda: fire_at.astimezone(UTC))
+    _, action = timers.pending[0]
+    await action(fire_at)
+    coord.async_refresh.assert_awaited_once()
+    assert triggers == ["initial", "quarter"]
+    assert runner.last_round_at == fire_at
+    assert coord._quarter_watchdog_unsub is None
+
+
+async def test_watchdog_is_armed_by_start_and_cancelled_once_on_unload(
+    hass, setup_integration
+) -> None:
+    entry = setup_integration
+    coordinator = entry.runtime_data
+    assert coordinator._quarter_watchdog_unsub is not None  # armed in async_start
+    registered = len(entry._on_unload)
+    for minute in (15, 30):  # ticks re-arm but register no extra unload callback
+        coordinator._handle_quarter_boundary(
+            datetime(2026, 6, 1, 12, minute, tzinfo=UTC)
+        )
+    assert len(entry._on_unload) == registered
+    pending = coordinator._quarter_watchdog_unsub
+    assert pending is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert coordinator._quarter_watchdog_unsub is None

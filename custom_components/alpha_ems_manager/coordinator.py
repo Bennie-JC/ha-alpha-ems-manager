@@ -11295,7 +11295,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             shadow = self.ems_shadow
             now = dt_util.utcnow()
             last = shadow.last_round_at
-            if last is not None and _quarter_index(last) == _quarter_index(now):
+            if last is not None and _quarter_index(
+                last.astimezone(UTC)
+            ) == _quarter_index(now.astimezone(UTC)):
                 return
             if shadow.retry_pending:
                 return  # a queued retry already runs the round
