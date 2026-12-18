@@ -125,7 +125,7 @@ def test_utc_local_conversion_exact(local, utc_hour):
 
 
 def test_dst_change_days_snapshot_times():
-    for day, hour in ((date(2027, 3, 28), 15), (date(2027, 10, 31), 16)):
+    for day, hour in ((date(2027, 3, 28), 14), (date(2027, 10, 31), 15)):
         at = snapshots.local_at(day, snapshots.PLAN_SNAPSHOT_LOCAL)
         assert (at.day, at.hour, at.minute) == (day.day, hour, 30)
         # the window starting the evening before spans the change: 92 or 100 quarters
@@ -135,12 +135,24 @@ def test_dst_change_days_snapshot_times():
         assert build_window(prev.isoformat()).n == (92 if day.month == 3 else 100)
 
 
-def test_plan_snapshot_time_default_is_1730_local(tmp_path):
+def test_plan_snapshot_time_default_is_1630_local(tmp_path):
     flags: list[str] = []
     plan = {"plan_meta": {"generated_at": "2027-03-28T14:00:00+00:00"}}
     t = snapshots.resolve_times(plan, "2027-03-28T18:00:00+02:00", None, None, flags)
-    assert t["plan_snapshot_time"] == datetime(2027, 3, 28, 15, 30, tzinfo=UTC)
+    assert t["plan_snapshot_time"] == datetime(2027, 3, 28, 14, 30, tzinfo=UTC)
     assert t["window_start"].startswith("2027-03-28T17:00:00+02:00")
+
+
+def test_explicit_plan_snapshot_time_overrides_default_and_shows_offset(tmp_path):
+    flags: list[str] = []
+    plan = {"plan_meta": {"generated_at": "2027-03-28T14:00:00+00:00"}}
+    t = snapshots.resolve_times(
+        plan, "2027-03-28T18:00:00+02:00", "2027-03-28T16:45:00", None, flags
+    )
+    assert t["plan_snapshot_time"] == datetime(2027, 3, 28, 14, 45, tzinfo=UTC)
+    assert (
+        snapshots._offset_line(t) == "Plan snapshot offset from window start: -15 min"
+    )
 
 
 def test_times_state_zone(tmp_path, capsys):
@@ -148,7 +160,8 @@ def test_times_state_zone(tmp_path, capsys):
     assert code == 0
     for text in (cap.out, (tmp_path / "r.md").read_text()):
         assert "Snapshot time: 2027-03-10 17:30 CET (UTC+01:00)" in text
-        assert "Plan snapshot time: 2027-03-10 17:30 CET (UTC+01:00)" in text
+        assert "Plan snapshot time: 2027-03-10 16:30 CET (UTC+01:00)" in text
+        assert "Plan snapshot offset from window start: -30 min" in text
         assert "Plan generated at: 2027-03-10 16:20 CET (UTC+01:00)" in text
     summer = snapshots.fmt(datetime(2027, 7, 1, 15, 30, tzinfo=UTC))
     assert summer == "2027-07-01 17:30 CEST (UTC+02:00)"
