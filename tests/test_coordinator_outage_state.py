@@ -442,8 +442,9 @@ def test_work_mode_options_reach_the_publisher(monkeypatch) -> None:
     assert listed._outage_publisher._options[CONF_OUTAGE_WORK_MODE_BAD_VALUES] == [7]
 
     states.set("sensor.test_mode", "2.0", T0)
+    # Unset counts as on once a work-mode entity exists (#2947).
     off = _coordinator(dict(base), states)
-    assert off._publish_outage(T0)["sources"] == {"work_mode": "good"}
+    assert off._publish_outage(T0)["sources"] == {"work_mode": "bad"}
     flag_false = _coordinator({**base, CONF_OUTAGE_NUMERIC_UPS_ENABLED: False}, states)
     assert flag_false._publish_outage(T0)["sources"] == {"work_mode": "good"}
     on = _coordinator({**base, CONF_OUTAGE_NUMERIC_UPS_ENABLED: True}, states)

@@ -3047,7 +3047,7 @@ def _outage_schema(
     auto_control: bool = False,
     approved: bool = False,
     work_mode_bad_values: Any = None,
-    numeric_ups_enabled: bool = False,
+    numeric_ups_enabled: bool = True,
 ) -> vol.Schema:
     """Return the outage selection form; nothing is selected by default.
 
@@ -4143,7 +4143,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     bool(entry.options.get(CONF_OUTAGE_AUTOMATIC_CONTROL, False)),
                     approved,
                     entry.options.get(CONF_OUTAGE_WORK_MODE_BAD_VALUES),
-                    entry.options.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED) is True,
+                    entry.options.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED) is not False,
                 ).schema,
             }
         )

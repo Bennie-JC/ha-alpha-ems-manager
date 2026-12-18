@@ -1171,7 +1171,7 @@ async def test_emergency_step_work_mode_options_serialise_and_store(
         json_dumps(fields)
         by_name = {f["name"]: f for f in fields}
         assert bad_key in by_name and flag_key in by_name
-        assert by_name[flag_key]["default"] is False
+        assert by_name[flag_key]["default"] is True
         suggested = by_name[bad_key].get("description", {}).get("suggested_value")
         assert suggested in (
             None,
@@ -1204,7 +1204,7 @@ async def test_emergency_step_clearing_the_bad_list_removes_it(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert key not in result["data"]
-    assert result["data"].get("outage_numeric_ups_code_enabled", False) is False
+    assert result["data"].get("outage_numeric_ups_code_enabled", True) is True
 
 
 async def test_emergency_step_saves_all_fields(
