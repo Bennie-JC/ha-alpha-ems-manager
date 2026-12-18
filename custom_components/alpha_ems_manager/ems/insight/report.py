@@ -387,6 +387,8 @@ def insight_report(
     def snap(name: str) -> Any:
         return getattr(snapshot, name, None)
 
+    cash_today = _num(snap("net_today_eur"))
+    stored_today = _num(snap("soc_revaluation_today_eur"))
     calibrated = getattr(quality, "calibrated", None)
     n = getattr(quality, "n", None)
     return {
@@ -400,6 +402,13 @@ def insight_report(
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
         "net_today_eur": _num(snap("net_today_eur")),
         "net_month_eur": _num(snap("net_month_eur")),
+        "cash_result_today_eur": cash_today,
+        "stored_value_today_eur": stored_today,
+        "net_incl_stored_value_today_eur": (
+            None
+            if cash_today is None or stored_today is None
+            else cash_today + stored_today
+        ),
         "comparison": _comparison(
             stored_day, stored_record, stored_regret, assumptions=assumptions
         ),

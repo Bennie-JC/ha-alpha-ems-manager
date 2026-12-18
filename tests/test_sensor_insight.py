@@ -255,6 +255,21 @@ def test_net_return_sensors_expose_the_soc_revaluation_as_attribute() -> None:
     assert "soc_revaluation_eur" not in bare
 
 
+def test_net_return_sensors_show_cash_stored_value_and_their_sum() -> None:
+    snap = _snapshot(net_today_eur=-0.5, soc_revaluation_today_eur=0.669)
+    attrs = _sensor("ng_net_return_today", snap).extra_state_attributes
+    assert attrs["cash_result_eur"] == -0.5
+    assert attrs["soc_revaluation_eur"] == 0.669
+    assert attrs["net_incl_stored_value_eur"] == pytest.approx(0.169)
+
+
+def test_net_return_sum_is_absent_without_revaluation() -> None:
+    snap = _snapshot(net_today_eur=-0.5)
+    attrs = _sensor("ng_net_return_today", snap).extra_state_attributes
+    assert "net_incl_stored_value_eur" not in attrs
+    assert "cash_result_eur" not in attrs
+
+
 def test_net_return_state_is_unknown_without_data() -> None:
     snap = _snapshot(net_today_eur=None, net_month_eur=None, net_today=None)
     assert _sensor("ng_net_return_today", snap).native_value is None

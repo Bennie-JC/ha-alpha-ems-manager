@@ -6,6 +6,8 @@ import json
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.insight.report import insight_report
 
 _ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
@@ -396,3 +398,16 @@ def test_partial_coverage_is_flagged_and_shown() -> None:
     assert "partial_coverage" in cmp["flags"]
     full = _settle({**_SETTLED, "coverage_quarters": 96}, assumptions=_SET)
     assert full["coverage_quarters"] == 96 and full["flags"] == []
+
+
+def test_report_shows_cash_stored_value_and_sum() -> None:
+    snap = SimpleNamespace(net_today_eur=-0.5, soc_revaluation_today_eur=0.669)
+    out = insight_report(snap, None, None)
+    assert out["cash_result_today_eur"] == -0.5
+    assert out["stored_value_today_eur"] == 0.669
+    assert out["net_incl_stored_value_today_eur"] == pytest.approx(0.169)
+
+
+def test_report_sum_is_none_without_stored_value() -> None:
+    out = insight_report(SimpleNamespace(net_today_eur=-0.5), None, None)
+    assert out["net_incl_stored_value_today_eur"] is None
