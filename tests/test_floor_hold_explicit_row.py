@@ -281,3 +281,91 @@ async def test_no_grace_when_previous_row_was_not_a_hold(hass: HomeAssistant) ->
         NOW + timedelta(minutes=15, seconds=6), _snapshot(hass)
     )
     assert coord._explicit_hold_row_now is False
+
+
+# -- the renewal path at the boundary (#2899), over the reserve states --------
+
+_FLOOR = 11
+_CUTOFF = 10.0
+
+
+def _boundary_rig(hass, reserve):
+    coord = _row(hass, reserve)
+    # Written recently, so no renewal is due: any send is a release.
+    coord._floor_hold = (_FLOOR, NOW + timedelta(minutes=14))
+    coord._set_floor_hold = lambda value: setattr(coord, "_floor_hold", value)
+    coord._run_owns_battery = lambda now, snapshot: False
+    coord._held_floor_percent = lambda: _FLOOR
+    # Well above the floor: only the explicit hold row keeps the hold alive.
+    coord._floor_hold_needed_now = lambda wanted, holding: False
+    coord._resting_cutoff = lambda snapshot: _CUTOFF
+    coord._discharge_cutoff_readback = lambda: _CUTOFF
+    coord._inverter_cutoff_pending = lambda: False
+    coord._safe_dispatch_cutoff = lambda wanted: wanted
+    coord._release_receipt = None
+    coord._outage_active = False
+    coord._outage_confirmed = False
+    coord.sent = []
+
+    async def send(steps, *, now, verify, intent=None):
+        coord.sent.append(tuple(steps))
+        return True
+
+    coord._async_send_locked = send
+    coord._refresh_explicit_hold_row(NOW, _snapshot(hass))
+    assert coord._explicit_hold_row_now is True
+    return coord
+
+
+async def _renew_at(coord, hass, when):
+    coord._refresh_explicit_hold_row(when, _snapshot(hass))
+    snap = SimpleNamespace(dispatch_active=True, dispatch_timer_finishes_at=None)
+    await coord._async_renew_floor_hold(when, snap)
+
+
+def _written_cutoffs(coord):
+    return [
+        float(step.value)
+        for steps in coord.sent
+        for step in steps
+        if step.value is not None and DISPATCH_CUTOFF_SOC in str(step)
+    ]
+
+
+@pytest.mark.parametrize(("reserve", "floor"), _STATES)
+async def test_stale_row_at_boundary_sends_nothing_and_hold_stays(
+    hass: HomeAssistant, reserve, floor
+) -> None:
+    _fake(hass)
+    coord = _boundary_rig(hass, reserve)
+    await _renew_at(coord, hass, NOW + timedelta(minutes=15, seconds=7))
+    assert coord._floor_hold is not None
+    # No stop and no resting cleanup (nor any other write) goes out.
+    assert coord.sent == []
+    assert coord._release_receipt is None
+    assert all(c >= _CUTOFF for c in _written_cutoffs(coord))
+
+
+@pytest.mark.parametrize(("reserve", "floor"), _STATES)
+@pytest.mark.parametrize("case", ["non_hold_row", "after_window", "outage"])
+async def test_hold_is_released_when_row_is_not_a_hold_window_over_or_outage(
+    hass: HomeAssistant, reserve, floor, case
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as cm
+
+    _fake(hass)
+    coord = _boundary_rig(hass, reserve)
+    when = NOW + timedelta(minutes=15, seconds=7)
+    if case == "non_hold_row":
+        coord.ems_live.current_row_start = NOW + timedelta(minutes=15)
+        coord.ems_live.current_row_action = "discharge"
+    elif case == "after_window":
+        when = NOW + timedelta(
+            minutes=15, seconds=cm._HOLD_ROW_REFRESH_GRACE_SECONDS + 1
+        )
+    else:
+        coord._outage_confirmed = True
+    await _renew_at(coord, hass, when)
+    assert coord._floor_hold is None
+    assert coord.sent, "the stop and the resting cleanup went out"
+    assert _written_cutoffs(coord) == [_CUTOFF]
