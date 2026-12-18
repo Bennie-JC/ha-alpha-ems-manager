@@ -36,7 +36,7 @@ omvormerapparaat en de onderliggende apparaten, gesorteerd op entiteits-id, hoog
 meter of ander apparaat wordt nooit gebruikt. Na een wijziging in het entiteiten- of
 apparatenregister wordt opnieuw gezocht, en elke vijf minuten zolang er niets is gevonden.
 
-Heeft de laadtoestandsensor van de batterij geen entiteitenregister-item (bijvoorbeeld een sensor in YAML zonder unieke id), dan valt de zoektocht terug op de toestanden: de spanningssensoren waarvan het entiteits-id met hetzelfde voorvoegsel begint als die sensor, en de diagnose meldt de scope `states`.
+Heeft de laadtoestandsensor van de batterij geen entiteitenregister-item (bijvoorbeeld een sensor in YAML zonder unieke id) of wel een item maar zonder apparaat en zonder config-entry (bijvoorbeeld een YAML-platformsensor met unieke id), dan valt de zoektocht terug op de toestanden: de spanningssensoren waarvan het entiteits-id met hetzelfde voorvoegsel begint als die sensor, en de diagnose meldt de scope `states`.
 
 - **Bevestigingstijd.** Een uitval wordt pas bevestigd als alle fasen de bevestigingstijd lang
   slecht blijven: de optie `outage_confirm_seconds`, standaard 30 seconden. Een kortere dip

@@ -661,6 +661,51 @@ async def test_states_scope_summary_is_kept_with_all_phases_found(hass) -> None:
     assert coordinator._outage_discovery["candidates"] == {"1": 1, "2": 1, "3": 1}
 
 
+async def test_states_scope_for_registered_anchor_without_device_or_entry(
+    hass,
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    soc = registry.async_get_or_create(
+        "sensor", "yaml_p", "uid-soc", suggested_object_id="test_battery_soc"
+    ).entity_id
+    hass.states.async_set(soc, "50", {"device_class": "battery"})
+    volts = []
+    for n in (1, 2, 3):
+        entity = registry.async_get_or_create(
+            "sensor",
+            "yaml_p",
+            f"uid-v{n}",
+            suggested_object_id=f"test_grid_voltage_l{n}",
+            original_device_class="voltage",
+        ).entity_id
+        volts.append(entity)
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.entry = SimpleNamespace(data={}, options={})
+    coordinator.hass = hass
+    coordinator.config = SimpleNamespace(battery_soc_entity=soc)
+    coordinator._outage_publisher = None
+    coordinator._outage_autodetect = SimpleNamespace(phases=lambda ts: {})
+    for entity in volts:
+        hass.states.async_set(entity, "230", {"device_class": "voltage"})
+    outage = coordinator._detect_outage(datetime.now(UTC))
+    assert outage["source"] == "phase_voltage"
+    assert outage["state"] == "normal"
+    assert coordinator._outage_discovery["scope"] == "states"
+    # Zero volts on every phase: the outage is detected.
+    seen = []
+    for offset in (0, 10, 50, 80):
+        for entity in volts:
+            hass.states.async_set(entity, "0", {"device_class": "voltage"})
+        seen.append(
+            coordinator._detect_outage(datetime.now(UTC) + timedelta(seconds=offset))[
+                "state"
+            ]
+        )
+    assert seen[0] != "confirmed" and seen[-1] == "confirmed"
+
+
 async def test_discovery_summary_is_kept_and_rate_limited(hass, monkeypatch) -> None:
     from custom_components.alpha_ems_manager import coordinator as module
 

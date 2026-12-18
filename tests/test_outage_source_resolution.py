@@ -183,6 +183,59 @@ async def test_states_scope_skips_other_platform_registry_entries(hass) -> None:
     assert found["phase_2"] == grid["phase_2"]
 
 
+def _yaml_platform_setup(hass, *, phase_platform="yaml_p", unregistered=()):
+    """SoC and grid voltages registered with a unique id, no device, no entry."""
+    registry = er.async_get(hass)
+    soc = registry.async_get_or_create(
+        "sensor",
+        "yaml_p",
+        "uid-soc",
+        suggested_object_id="test_battery_soc",
+        original_device_class="battery",
+    ).entity_id
+    hass.states.async_set(soc, "55", {"device_class": "battery"})
+    grid = {}
+    names = {f"test_grid_voltage_l{n}": n for n in (1, 2, 3)}
+    names |= {f"test_ovp_l{n}": None for n in (1, 2, 3)}
+    for name, n in names.items():
+        entity = f"sensor.{name}"
+        if name not in unregistered:
+            registry.async_get_or_create(
+                "sensor",
+                phase_platform,
+                f"uid-{name}",
+                suggested_object_id=name,
+                original_device_class="voltage",
+            )
+        hass.states.async_set(entity, "231", {"device_class": "voltage"})
+        if n is not None:
+            grid[f"phase_{n}"] = entity
+    return soc, grid
+
+
+async def test_registered_yaml_anchor_without_device_uses_states_scope(hass) -> None:
+    soc, grid = _yaml_platform_setup(hass)
+    assert er.async_get(hass).async_get(soc).device_id is None
+    assert discover_phase_voltages(hass, soc) == grid
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary["scope"] == "states"
+    assert summary["candidates"] == {"1": 1, "2": 1, "3": 1}
+
+
+async def test_registered_yaml_anchor_skips_other_platform_voltages(hass) -> None:
+    soc, _grid = _yaml_platform_setup(hass, phase_platform="other_platform")
+    assert discover_phase_voltages(hass, soc) == {}
+    summary = summarize_phase_voltage_discovery(hass, soc)
+    assert summary["scope"] == "states"
+    assert summary["candidates"] == {"1": 0, "2": 0, "3": 0}
+
+
+async def test_registered_yaml_anchor_mixes_registered_and_unregistered(hass) -> None:
+    soc, grid = _yaml_platform_setup(hass, unregistered=("test_grid_voltage_l2",))
+    assert er.async_get(hass).async_get(grid["phase_2"]) is None
+    assert discover_phase_voltages(hass, soc) == grid
+
+
 async def test_registry_anchor_keeps_registry_scope(hass) -> None:
     soc, _grid = _register(hass)
     assert summarize_phase_voltage_discovery(hass, soc)["scope"] != "states"
