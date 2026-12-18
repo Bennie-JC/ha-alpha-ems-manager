@@ -44,8 +44,32 @@ _READ_PLAN: Final[tuple[tuple[int, int], ...]] = tuple(
     if address not in (0x072A, 0x072B)
 )
 
+# Configuration blocks read whole (one FC03 each) for a before/after diff scan.
+# ``(name, start, count)``; every count is at most 125. The last two blocks are
+# not listed for the SMILE-G3: an ``illegal_address`` answer there is information.
+_BLOCK_RANGES: Final[tuple[tuple[int, int], ...]] = (
+    (2127, 0x0861),  # decimal: see PROBE_REGISTERS
+    (0x0800, 0x0811),
+    (0x0100, 0x0148),
+    (0x0740, 0x074E),
+    (0x08D0, 0x08D5),
+    (0x0880, 0x088A),
+    (0x0400, 0x0452),
+    (0x08B0, 0x08C1),
+    (0x1900, 0x1909),
+    (0x0700, 0x0730),
+    (0x2200, 0x2230),
+)
+PROBE_BLOCKS: Final[tuple[tuple[str, int, int], ...]] = tuple(
+    (f"0x{first:04X}-0x{last:04X}", first, last - first + 1)
+    for first, last in _BLOCK_RANGES
+)
+
 PROBE_INTERVAL_SECONDS: Final[float] = 900.0
 READ_TIMEOUT_SECONDS: Final[float] = 10.0
+# Budget for one whole round (single registers and blocks); reads still waiting
+# when it runs out are reported as ``timeout`` without a call.
+ROUND_TIMEOUT_SECONDS: Final[float] = 120.0
 
 REASON_TIMEOUT: Final = "timeout"
 REASON_HUB_ERROR: Final = "hub_error"
@@ -135,11 +159,39 @@ class RegisterResult:
 
 
 @dataclass(frozen=True)
+class BlockResult:
+    """One configuration block of the last round.
+
+    ``values`` is ``None`` when the read failed. ``changed`` lists
+    ``(address, previous, current)`` for each address that differs from the
+    previous successful read, and is ``None`` until two reads succeeded or when
+    this read failed.
+    """
+
+    name: str
+    start: int
+    count: int
+    status: str
+    reason: str | None = None
+    values: tuple[int, ...] | None = None
+    changed: tuple[tuple[int, int, int], ...] | None = None
+    read_at: float | None = None
+
+
+@dataclass(frozen=True)
 class ProbeResult:
     """Snapshot of the last round. ``last_read`` is the clock value or ``None``."""
 
     registers: tuple[RegisterResult, ...] = field(default_factory=tuple)
     last_read: float | None = None
+    blocks: tuple[BlockResult, ...] = field(default_factory=tuple)
+
+
+def _blocks_unavailable(reason: str, read_at: float | None) -> tuple[BlockResult, ...]:
+    return tuple(
+        BlockResult(name, start, count, STATUS_UNAVAILABLE, reason, None, None, read_at)
+        for name, start, count in PROBE_BLOCKS
+    )
 
 
 def _all_unavailable(reason: str) -> tuple[RegisterResult, ...]:
@@ -158,15 +210,22 @@ class ProbeRunner:
         *,
         interval: float = PROBE_INTERVAL_SECONDS,
         timeout: float = READ_TIMEOUT_SECONDS,
+        round_timeout: float = ROUND_TIMEOUT_SECONDS,
     ) -> None:
         self._reader = reader
         self._clock = clock
         self._interval = interval
         self._timeout = timeout
+        self._round_timeout = round_timeout
+        self._deadline = 0.0
+        # Previous successful values per block, in memory only.
+        self._previous: dict[str, tuple[int, ...]] = {}
         self._last_round: float | None = None
         self._running = False
         self._result = ProbeResult(
-            registers=_all_unavailable(REASON_NO_SOURCE), last_read=None
+            registers=_all_unavailable(REASON_NO_SOURCE),
+            last_read=None,
+            blocks=_blocks_unavailable(REASON_NO_SOURCE, None),
         )
 
     @property
@@ -184,13 +243,19 @@ class ProbeRunner:
         self._last_round = now
         try:
             if self._reader is None:
-                self._result = ProbeResult(_all_unavailable(REASON_NO_SOURCE), now)
+                self._result = ProbeResult(
+                    _all_unavailable(REASON_NO_SOURCE),
+                    now,
+                    _blocks_unavailable(REASON_NO_SOURCE, now),
+                )
                 return True
+            self._deadline = asyncio.get_running_loop().time() + self._round_timeout
             by_address: dict[int, RegisterResult] = {}
             for address, count in _READ_PLAN:
                 by_address.update(await self._read_one(address, count))
+            blocks = tuple([await self._read_block(*b, now) for b in PROBE_BLOCKS])
             self._result = ProbeResult(
-                tuple(by_address[a] for a in PROBE_REGISTERS), self._clock()
+                tuple(by_address[a] for a in PROBE_REGISTERS), self._clock(), blocks
             )
             return True
         finally:
@@ -199,19 +264,8 @@ class ProbeRunner:
     async def _read_one(self, address: int, count: int) -> dict[int, RegisterResult]:
         reader = self._reader
         assert reader is not None
-        try:
-            values = await asyncio.wait_for(
-                reader.read_holding_registers(address, count), self._timeout
-            )
-            if len(values) < count:
-                raise ProbeReadError(REASON_HUB_ERROR)
-        except TimeoutError:
-            reason = REASON_TIMEOUT
-        except ProbeReadError as err:
-            reason = err.reason
-        except Exception:
-            reason = REASON_HUB_ERROR
-        else:
+        values, reason = await self._fetch(reader, address, count)
+        if values is not None:
             return {
                 address + i: RegisterResult(address + i, STATUS_OK, int(values[i]))
                 for i in range(count)
@@ -220,3 +274,51 @@ class ProbeRunner:
             address + i: RegisterResult(address + i, STATUS_UNAVAILABLE, None, reason)
             for i in range(count)
         }
+
+    async def _fetch(
+        self, reader: HoldingRegisterReader, address: int, count: int
+    ) -> tuple[list[int] | None, str]:
+        """One bounded read: ``(values, "")`` or ``(None, reason code)``."""
+        budget = min(self._timeout, self._deadline - asyncio.get_running_loop().time())
+        if budget <= 0:
+            return None, REASON_TIMEOUT
+        try:
+            values = await asyncio.wait_for(
+                reader.read_holding_registers(address, count), budget
+            )
+            if len(values) < count:
+                raise ProbeReadError(REASON_HUB_ERROR)
+        except TimeoutError:
+            return None, REASON_TIMEOUT
+        except ProbeReadError as err:
+            return None, err.reason
+        except Exception:
+            return None, REASON_HUB_ERROR
+        return values, ""
+
+    async def _read_block(
+        self, name: str, start: int, count: int, read_at: float
+    ) -> BlockResult:
+        """Read one block; a failure keeps the previous successful values."""
+        reader = self._reader
+        assert reader is not None
+        values, reason = await self._fetch(reader, start, count)
+        if values is None:
+            return BlockResult(
+                name, start, count, STATUS_UNAVAILABLE, reason, None, None, read_at
+            )
+        current = tuple(int(v) for v in values[:count])
+        previous = self._previous.get(name)
+        self._previous[name] = current
+        changed = (
+            None
+            if previous is None
+            else tuple(
+                (start + i, old, new)
+                for i, (old, new) in enumerate(zip(previous, current, strict=True))
+                if old != new
+            )
+        )
+        return BlockResult(
+            name, start, count, STATUS_OK, None, current, changed, read_at
+        )

@@ -88,9 +88,9 @@ async def test_only_holding_reads_on_listed_addresses():  # AC-3
     runner, _ = _runner(hub)
     assert await runner.async_maybe_run()
     assert {c[3] for c in hub.calls} == {"holding"}
-    assert len(hub.calls) == 12
+    assert len(hub.calls) == 23
     covered = set()
-    for _slave, address, count, _t in hub.calls:
+    for _slave, address, count, _t in hub.calls[:12]:
         covered.update(range(address, address + count))
     assert covered == set(PROBE_REGISTERS)
     assert (0x0729, 3) in {(c[1], c[2]) for c in hub.calls}
@@ -104,10 +104,10 @@ async def test_interval_gating():  # AC-4
     assert await runner.async_maybe_run()
     clock.now += 899
     assert not await runner.async_maybe_run()
-    assert len(hub.calls) == 12
+    assert len(hub.calls) == 23
     clock.now += 1
     assert await runner.async_maybe_run()
-    assert len(hub.calls) == 24
+    assert len(hub.calls) == 46
 
 
 async def test_error_marks_only_that_register_no_retry():  # AC-5
@@ -117,7 +117,7 @@ async def test_error_marks_only_that_register_no_retry():  # AC-5
     bad = [r for r in runner.result.registers if r.status == "unavailable"]
     assert [(r.address, r.raw, r.reason) for r in bad] == [(0x0102, None, "hub_error")]
     assert sum(1 for c in hub.calls if c[1] == 0x0102) == 1
-    assert len(hub.calls) == 12
+    assert len(hub.calls) == 23
 
 
 async def test_group_error_marks_group_and_timeout_code():
@@ -160,7 +160,151 @@ async def test_ups_reserve_registers_only_read_via_holding():  # AC-2
     runner, _ = _runner(hub)
     await runner.async_maybe_run()
     reserve = {0x0850, 0x0712, 0x084F}
-    seen = [c for c in hub.calls if c[1] in reserve]
+    seen = [c for c in hub.calls[:12] if c[1] in reserve]
     assert {c[1] for c in seen} == reserve
     assert all(c[2] == 1 and c[3] == "holding" for c in seen)
     assert {c[3] for c in hub.calls} == {"holding"}
+
+
+# --- configuration blocks (before/after diff scan) -------------------------
+
+_EXPECTED_BLOCKS = (
+    (0x084F, 0x0861),
+    (0x0800, 0x0811),
+    (0x0100, 0x0148),
+    (0x0740, 0x074E),
+    (0x08D0, 0x08D5),
+    (0x0880, 0x088A),
+    (0x0400, 0x0452),
+    (0x08B0, 0x08C1),
+    (0x1900, 0x1909),
+    (0x0700, 0x0730),
+    (0x2200, 0x2230),
+)
+
+
+def _block_calls(hub):
+    starts = {b[1] for b in rp.PROBE_BLOCKS}
+    return [c for c in hub.calls if c[1] in starts and c[2] > 3]
+
+
+def test_probe_blocks_exact():  # AC-1
+    assert tuple((s, s + n - 1) for _name, s, n in rp.PROBE_BLOCKS) == _EXPECTED_BLOCKS
+    assert all(0 < n <= 125 for _name, _s, n in rp.PROBE_BLOCKS)
+    assert rp.PROBE_BLOCKS[0][0] == "0x084F-0x0861"
+
+
+async def test_blocks_read_with_one_holding_read_each():  # AC-2
+    hub = RecordingHub()
+    runner, _ = _runner(hub)
+    await runner.async_maybe_run()
+    assert {c[3] for c in hub.calls} == {"holding"}
+    assert [(c[1], c[2]) for c in hub.calls[12:]] == [
+        (s, n) for _name, s, n in rp.PROBE_BLOCKS
+    ]
+    blocks = runner.result.blocks
+    assert [b.status for b in blocks] == ["ok"] * 11
+    assert all(b.values == tuple(range(b.start, b.start + b.count)) for b in blocks)
+    assert all(b.changed is None for b in blocks)
+    assert all(b.read_at == 1000.0 for b in blocks)
+
+
+async def test_block_error_marks_only_that_block_no_retry():  # AC-3
+    first = rp.PROBE_BLOCKS[2][1]
+    hub = RecordingHub(fail={first}, hang={rp.PROBE_BLOCKS[5][1]})
+    runner, _ = _runner(hub, timeout=0.01)
+    await runner.async_maybe_run()
+    bad = {
+        b.name: (b.reason, b.values, b.changed)
+        for b in runner.result.blocks
+        if b.status == "unavailable"
+    }
+    assert bad == {
+        rp.PROBE_BLOCKS[2][0]: ("hub_error", None, None),
+        rp.PROBE_BLOCKS[5][0]: ("timeout", None, None),
+    }
+    assert sum(1 for c in hub.calls if c[1] == first and c[2] > 3) == 1
+    assert len(_block_calls(hub)) == 11
+
+
+async def test_illegal_address_reason_is_kept_for_a_block():  # AC-3
+    class Illegal:
+        async def read_holding_registers(self, address, count):
+            if address == 0x2200:
+                raise rp.ProbeReadError(rp.REASON_ILLEGAL_ADDRESS)
+            return [0] * count
+
+    runner = ProbeRunner(Illegal(), Clock())
+    await runner.async_maybe_run()
+    reasons = {b.name: b.reason for b in runner.result.blocks if b.reason}
+    assert reasons == {"0x2200-0x2230": "illegal_address"}
+
+
+async def test_changed_after_two_reads_and_failure_keeps_previous():  # AC-4
+    class Scripted:
+        def __init__(self):
+            self.round = 0
+            self.calls = []
+
+        async def read_holding_registers(self, address, count):
+            self.calls.append((address, count))
+            if count <= 3:
+                return [1] * count
+            if self.round == 2 and address == 0x0800:
+                raise rp.ProbeReadError(rp.REASON_HUB_ERROR)
+            base = [5] * count
+            if address == 0x0100 and self.round >= 2:
+                base[3] = 9  # one address differs from round one onwards
+            if address == 0x0100 and self.round == 3:
+                base[3] = 9
+                base[4] = 8
+            return base
+
+    reader = Scripted()
+    clock = Clock()
+    runner = ProbeRunner(reader, clock)
+    by_name = lambda: {b.name: b for b in runner.result.blocks}  # noqa: E731
+    for n in (1, 2, 3):
+        reader.round = n
+        assert await runner.async_maybe_run()
+        clock.now += 900
+        if n == 1:
+            assert all(b.changed is None for b in runner.result.blocks)
+        if n == 2:
+            blocks = by_name()
+            assert blocks["0x0100-0x0148"].changed == ((0x0103, 5, 9),)
+            assert blocks["0x0800-0x0811"].status == "unavailable"
+            assert blocks["0x0800-0x0811"].changed is None
+            assert blocks["0x0800-0x0811"].values is None
+            assert blocks["0x0880-0x088A"].changed == ()
+    # Round 3: the failed block compares against the round-1 values.
+    blocks = by_name()
+    assert blocks["0x0100-0x0148"].changed == ((0x0104, 5, 8),)
+    assert blocks["0x0800-0x0811"].status == "ok"
+    assert blocks["0x0800-0x0811"].changed == ()
+
+
+async def test_round_stays_within_budget_when_hub_never_answers():  # AC-6
+    class Silent:
+        calls = 0
+
+        async def read_holding_registers(self, address, count):
+            Silent.calls += 1
+            await asyncio.sleep(3600)
+
+    clock = Clock()
+    runner = ProbeRunner(Silent(), clock, timeout=0.05, round_timeout=0.12)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    ran = asyncio.create_task(runner.async_maybe_run())
+    # A concurrent coordinator-style update is not held up by the probe.
+    other = asyncio.create_task(asyncio.sleep(0))
+    await other
+    assert not ran.done()
+    assert await ran
+    assert loop.time() - started < 2
+    assert {b.reason for b in runner.result.blocks} == {"timeout"}
+    assert {r.reason for r in runner.result.registers} == {"timeout"}
+    assert Silent.calls < 23  # later reads were skipped once the budget ran out
+    clock.now += 899
+    assert not await runner.async_maybe_run()
