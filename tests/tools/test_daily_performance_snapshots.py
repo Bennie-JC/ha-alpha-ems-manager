@@ -12,7 +12,7 @@ import pytest
 from daily_performance_lib import snapshots
 from daily_performance_lib.window import build_window
 
-from .helpers import REPO, load_tool
+from .helpers import REPO, load_tool, write_case
 
 tool = load_tool()
 PLAN_AT = "2027-03-10T16:20:00+01:00"
@@ -292,3 +292,79 @@ def test_unsealed_fields_missing_or_malformed(tmp_path, capsys):
     (tmp_path / "o").mkdir()
     run(tmp_path / "o", capsys, d=_empty_dir(tmp_path / "o", {"rows": []}))
     assert "published no reason" in (tmp_path / "o" / "r.md").read_text()
+
+
+def _stats_run(tmp_path, capsys, window_start, flows, offset):
+    (tmp_path / "in").mkdir()
+    paths = write_case(tmp_path / "in", window_start, flows=flows)
+    code, cap = run(
+        tmp_path, capsys,
+        "--statistics", paths["statistics"], "--entity-map", paths["entity-map"],
+        "--prices", paths["prices"],
+        generated_at=f"{window_start}T16:20:00{offset}",
+        snap=f"{window_start}T17:30:00{offset}",
+    )  # fmt: skip
+    assert code == 0, cap.err
+    return code, json.loads((tmp_path / "c.json").read_text())
+
+
+def test_window_row_in_summary_without_sealed_days(tmp_path, capsys):
+    from .helpers import standard_flows
+
+    d = make_dir(tmp_path)
+    (d / "current_2027-03-10T17-30.json").write_text(
+        json.dumps({"finance_days": {"rows": []}})
+    )
+    (tmp_path / "in").mkdir()
+
+    paths = write_case(tmp_path / "in", "2027-03-09", flows=standard_flows())
+    code, _ = run(
+        tmp_path, capsys,
+        "--statistics", paths["statistics"], "--entity-map", paths["entity-map"],
+        "--prices", paths["prices"], d=d,
+    )  # fmt: skip
+    assert code == 0
+    text = (tmp_path / "r.md").read_text()
+    row = next(x for x in text.splitlines() if x.startswith("| window "))
+    assert "statistics" in row
+    assert row.split("|")[2].strip() != "n/a"
+    assert "no_sealed_days" in text  # the window row is not a sealed day
+    chart = json.loads((tmp_path / "c.json").read_text())
+    assert chart["dates"] == []
+    assert chart["window"]["source"] == "statistics"
+    assert isinstance(chart["window"]["actual"], float)
+
+
+def test_missing_inputs_name_arguments_and_exit_zero(tmp_path, capsys):
+    code, _ = run(tmp_path, capsys)
+    assert code == 0
+    text = (tmp_path / "r.md").read_text()
+    assert (
+        "window_actual_unavailable:missing --statistics, --entity-map, --prices" in text
+    )
+    assert "| window " not in text
+    chart = json.loads((tmp_path / "c.json").read_text())
+    assert chart["window"] is None
+    assert chart["dates"] == ["2027-03-08", "2027-03-09"]  # sealed keys unchanged
+
+
+@pytest.mark.parametrize(
+    ("window_start", "offset", "quarters"),
+    [("2027-03-27", "+01:00", 92), ("2027-10-30", "+02:00", 100)],
+)
+def test_dst_windows_give_correct_actual(
+    tmp_path, capsys, window_start, offset, quarters
+):
+    flows = {
+        "load": lambda i: 0.4,
+        "grid_import": lambda i: 0.4,
+        "grid_export": lambda i: 0.0,
+        "pv": lambda i: 0.0,
+        "battery_discharge": lambda i: 0.0,
+        "battery_charge": lambda i: 0.0,
+    }
+    code, chart = _stats_run(tmp_path, capsys, window_start, flows, offset)
+    assert code == 0
+    assert chart["window"]["quarters"] == quarters
+    # 0.4 kWh imported per quarter at 0.30 EUR/kWh
+    assert chart["window"]["actual"] == pytest.approx(0.4 * 0.30 * quarters)
