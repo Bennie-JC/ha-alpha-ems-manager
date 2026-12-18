@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Development line for 1.0.0-beta.76.
+
 Work for the next beta is collected here.
 
 ## [1.0.0-beta.75]
