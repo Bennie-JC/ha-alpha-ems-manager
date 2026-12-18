@@ -10064,6 +10064,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
         }
 
+    def battery_held_at_floor(self) -> bool:
+        """Return True while the battery sits on the emergency-reserve floor.
+
+        Display only: an armed floor-hold, or a known SoC at or below the
+        threshold ``floor_hold_report`` publishes. It does not claim to equal
+        the full arming decision, and it never reads, calls or writes.
+        """
+        if self._floor_hold is not None:
+            return True
+        soc = self._read_soc_percent()
+        floor = self._floor_hold_percent()
+        if soc is None or floor is None:
+            return False
+        return soc <= floor + self._floor_hold_margin_percent()
+
     @callback
     def _note_soc_within_margin(self) -> None:
         """Count a tick with a known SoC inside the margin and no armed hold."""

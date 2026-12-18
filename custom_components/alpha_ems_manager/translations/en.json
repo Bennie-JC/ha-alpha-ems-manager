@@ -1634,6 +1634,11 @@
           "mixed_buy": "Mixed Buy",
           "curtail_pv": "Curtail",
           "idle": "Idle"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Held at reserve"
+          }
         }
       },
       "ng_next_action": {
@@ -1644,6 +1649,11 @@
           "hold": "Hold",
           "curtail": "Curtail",
           "self_consume": "Self-consume"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Held at reserve"
+          }
         }
       },
       "ng_active_strategy": {
@@ -1928,6 +1938,9 @@
           },
           "level_source": {
             "name": "Level source"
+          },
+          "held_at_reserve": {
+            "name": "Held at reserve"
           }
         }
       },

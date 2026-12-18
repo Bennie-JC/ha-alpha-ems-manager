@@ -53,6 +53,12 @@ class DecisionExplanation:
     recovery_mode: str | None = None
     reserve_level: str | None = None
     level_source: str | None = None
+    #: True when the battery is held at the emergency reserve (display only).
+    held_at_reserve: bool = False
+
+
+#: LP actions that the held-at-reserve state replaces (one shared rule).
+HELD_OVERRIDE_ACTIONS = frozenset({Action.DISCHARGE, Action.SELF_CONSUME})
 
 
 _ACTION_EN = {
@@ -199,4 +205,35 @@ def explain_decision(
         alternative_cost_eur=(
             round(chosen.cost_eur + benefit.benefit_eur, 4) if show else None
         ),
+    )
+
+
+def explain_held_at_reserve(
+    next_moment: str | None = None, *, tariffs_confirmed: bool = False
+) -> DecisionExplanation:
+    """Explain a battery that is held at the emergency reserve.
+
+    ``next_moment`` is a local time label of the next executable charge or
+    discharge command target; it is left out of the texts when ``None``.
+    """
+    en = (
+        "Now: the battery is held at the emergency reserve; the house runs on "
+        "grid and solar power."
+    )
+    nl = (
+        "Nu: de batterij wordt vastgehouden op de noodreserve; het huis draait "
+        "op net en zonnestroom."
+    )
+    if next_moment:
+        en += f" Next planned battery action: {next_moment}."
+        nl += f" Volgende geplande batterijactie: {next_moment}."
+    return DecisionExplanation(
+        action=Action.HOLD.value,
+        text_en=en[:MAX_STATE_CHARS],
+        text_nl=nl[:MAX_STATE_CHARS],
+        benefit_eur=None,
+        alternative=HOLD_ALTERNATIVE,
+        tariffs_confirmed=tariffs_confirmed,
+        reasons=(),
+        held_at_reserve=True,
     )

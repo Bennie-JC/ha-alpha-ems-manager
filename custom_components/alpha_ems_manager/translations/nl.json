@@ -1634,6 +1634,11 @@
           "mixed_buy": "Gemengde inkoop",
           "curtail_pv": "Afregelen",
           "idle": "Inactief"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Vastgehouden op reserve"
+          }
         }
       },
       "ng_next_action": {
@@ -1644,6 +1649,11 @@
           "hold": "Vasthouden",
           "curtail": "Begrenzen",
           "self_consume": "Eigen verbruik"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Vastgehouden op reserve"
+          }
         }
       },
       "ng_active_strategy": {
@@ -1928,6 +1938,9 @@
           },
           "level_source": {
             "name": "Bron van het level"
+          },
+          "held_at_reserve": {
+            "name": "Vastgehouden op reserve"
           }
         }
       },
