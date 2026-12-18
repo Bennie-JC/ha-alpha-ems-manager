@@ -61,6 +61,7 @@ from .const import (
     CONTROL_REFUSE_DISPATCH_SIGN,
     CONTROL_REFUSE_FOREIGN_FAMILY,
     CONTROL_REFUSE_NEGATIVE_MAGNITUDE,
+    CONTROL_REFUSE_OUTAGE_ACTIVE,
     CONTROL_REFUSE_PV_SWITCH,
     CONTROL_REFUSE_RAW_DISPATCH_WRITE,
     CONTROL_REFUSE_SERVICE_NOT_PERMITTED,
@@ -396,10 +397,87 @@ def dispatch_mode_for_intent(intent: str | None) -> int:
 #: There is no cleaner path: the package exposes no ``script:`` section and no
 #: service or event that re-triggers the duration automation.
 #:
-#: Both values sit on the helper 5-minute step. The semantic dead-man remains
-#: approximately twenty minutes; the twenty-five is not a longer run, not more
-#: energy and not a different horizon.
-DISPATCH_DEADMAN_MINUTES: tuple[int, int] = (20, 25)
+#: **Since beta.77.1 the dead-man is 180 s, renewed every 60 s.** A grid outage
+#: that takes Home Assistant down with it must not leave a discharge-limiting
+#: dispatch running for twenty-odd minutes. The figures are minutes on the same
+#: helper (register ``0x0887 = minutes * 60``): 3.0 -> 180 s and 2.5 -> 150 s.
+#: Both are at most 180 s and both outlive a renewal tick delayed by 120 s.
+#: This stays the single source of truth for every dead-man writer.
+DISPATCH_DEADMAN_MINUTES: tuple[float, float] = (3.0, 2.5)
+
+#: The helper-native fallback alternation (5 and 10 minutes, the helper's own
+#: step), used while the 180/150 s values are not applied by the vendor
+#: automation. Worst case 10 minutes; the hold never lapses because of a mismatch.
+DEADMAN_FALLBACK_MINUTES: tuple[float, float] = (5.0, 10.0)
+
+#: The figures the previous versions wrote (20 and 25 minutes). Never written any
+#: more; only recognised, so a dispatch armed before an upgrade is still ours.
+LEGACY_DISPATCH_DEADMAN_MINUTES: tuple[int, int] = (20, 25)
+
+#: The longest dead-man this version ever writes, in seconds.
+DISPATCH_DEADMAN_MAX_SECONDS: int = round(max(DISPATCH_DEADMAN_MINUTES) * 60)
+
+
+def is_own_deadman_minutes(duration: float | None) -> bool:
+    """Return whether ``duration`` (minutes) is a dead-man Alpha EMS commands.
+
+    Accepts the current figures, the 5 and 10 minute fallback and the legacy 20 and 25
+    minutes. A reading that
+    is missing or not a finite number is never ours.
+    """
+    if duration is None or not math.isfinite(duration):
+        return False
+    return any(
+        abs(duration - float(value)) < 0.05
+        for value in (
+            *DISPATCH_DEADMAN_MINUTES,
+            *DEADMAN_FALLBACK_MINUTES,
+            *LEGACY_DISPATCH_DEADMAN_MINUTES,
+        )
+    )
+
+
+#: The one raw register this integration may ever write, behind the guard below:
+#: the dispatch time register (seconds). Nothing in the package calls a raw write
+#: service today; the dead-man goes through the duration helper. The guard exists
+#: so a raw write, if ever needed, is fail-closed by construction.
+DISPATCH_TIME_REGISTER: int = 0x0887
+DISPATCH_TIME_MIN_SECONDS: int = 60
+DISPATCH_TIME_MAX_SECONDS: int = 300
+
+#: Inverter registers that must never be written, by any path (the UPS reserve
+#: SOC pair and the time-period discharge enable).
+NEVER_WRITE_REGISTERS: frozenset[int] = frozenset({0x0850, 0x0712, 0x084F})
+
+
+def dispatch_time_write_refusal(
+    register: int,
+    seconds: float,
+    *,
+    hold_active: bool,
+    outage_suspected: bool,
+) -> str | None:
+    """Return why a raw dispatch time write is refused, or ``None`` if allowed.
+
+    Fail closed: allowed only for the dispatch time register, for 60 to 300 s
+    inclusive, while a hold or another discharge-limiting dispatch is active, and
+    never while a grid outage is suspected or worse.
+    """
+    if register in NEVER_WRITE_REGISTERS or register != DISPATCH_TIME_REGISTER:
+        return CONTROL_REFUSE_RAW_DISPATCH_WRITE
+    if outage_suspected is not False:
+        return CONTROL_REFUSE_OUTAGE_ACTIVE
+    if hold_active is not True:
+        return CONTROL_REFUSE_RAW_DISPATCH_WRITE
+    if (
+        isinstance(seconds, bool)
+        or not isinstance(seconds, (int, float))
+        or not math.isfinite(seconds)
+        or not DISPATCH_TIME_MIN_SECONDS <= seconds <= DISPATCH_TIME_MAX_SECONDS
+    ):
+        return CONTROL_REFUSE_RAW_DISPATCH_WRITE
+    return None
+
 
 #: The owner marker. Not an AlphaESS helper, and that is the whole point.
 #:

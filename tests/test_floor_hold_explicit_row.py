@@ -236,7 +236,9 @@ _BOUNDARY = NOW + timedelta(minutes=15)
 async def _armed_before_boundary(hass, reserve):
     fake = _fake(hass)
     coord = _row(hass, reserve)
-    assert await _tick(coord, hass, NOW + timedelta(minutes=14)) == (
+    # 30 s later than a whole minute: beta.77.1 renews the hold every 60 s, so the
+    # boundary tick 37 s after the write must still find no renewal due.
+    assert await _tick(coord, hass, NOW + timedelta(minutes=14, seconds=30)) == (
         const.FLOOR_ENFORCE_WRITTEN
     )
     return fake, coord

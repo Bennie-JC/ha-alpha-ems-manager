@@ -192,7 +192,7 @@ class Driver:
                         mode=DISPATCH_MODE_SOC_CONTROL,
                         power_kw=-kw,
                         cutoff_soc_percent=cutoff,
-                        duration_minutes=int(deadman_minutes(self._last_duration)),
+                        duration_minutes=deadman_minutes(self._last_duration),
                         pv_enabled=True,
                     ),
                 )
@@ -201,17 +201,21 @@ class Driver:
             elif self._last_power is None or abs(-kw - reg[DISPATCH_POWER]) > 1e-6:
                 await _apply(self.hass, plan_dispatch_power(-kw))
                 self._last_power = -kw
-            remaining = float(reg[DISPATCH_DURATION]) - self.fake.elapsed_minutes
-            if remaining <= QUARTER_MIN:
-                # Renewed before it expires, to the other alternation value.
+        elif not self._holding and self.soc_kwh >= FLOOR_KWH - 1e-6:
+            self._holding = True
+            await _apply(
+                self.hass, plan_dispatch_floor_hold(cutoff, deadman_minutes(None))
+            )
+        before = self.soc_kwh
+        # beta.77.1: the dead-man is 180 s, renewed on every 60 s tick, so the
+        # quarter is walked minute by minute and a running dispatch or hold is
+        # renewed on each tick (the alternation value changes every time).
+        for _ in range(QUARTER_MIN):
+            if self.fake.inverter_mode() == "dispatch" and (kw > 0 or self._holding):
                 minutes = deadman_minutes(float(reg[DISPATCH_DURATION]))
                 await _apply(self.hass, plan_dispatch_rearm(minutes))
                 self._last_duration = float(minutes)
-        elif not self._holding and self.soc_kwh >= FLOOR_KWH - 1e-6:
-            self._holding = True
-            await _apply(self.hass, plan_dispatch_floor_hold(cutoff, 20))
-        before = self.soc_kwh
-        self.fake.advance(QUARTER_MIN)
+            self.fake.advance(1)
         self.q += 1
         self.charged_kwh += max(0.0, self.soc_kwh - before)
         self.powers.append(kw)
@@ -517,8 +521,12 @@ async def test_ha_restart_after_the_charge_finished_charges_nothing(
     assert driver.charged_kwh == pytest.approx(charged, abs=1e-6)
     assert all(kw == 0.0 for kw in driver.powers[4:])
     # Only the volatile floor hold is re-issued (power 0), never a charge arm.
-    hold = plan_dispatch_floor_hold(math.ceil(FLOOR_KWH / CAP * 100.0), 20)
-    assert fake.total_writes <= writes_before + len(hold)
+    hold = plan_dispatch_floor_hold(
+        math.ceil(FLOOR_KWH / CAP * 100.0), deadman_minutes(None)
+    )
+    # beta.77.1: plus one dead-man renewal write per minute of the four quarters.
+    renewals = 4 * QUARTER_MIN
+    assert fake.total_writes <= writes_before + len(hold) + renewals
     assert fake.registers[DISPATCH_POWER] == 0.0
     _no_persistent_write(fake)
 

@@ -19,10 +19,14 @@ from __future__ import annotations
 import pytest
 
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_DEADMAN_MAX_SECONDS,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_MODE_SOC_CONTROL,
+    DISPATCH_TIME_MAX_SECONDS,
+    DISPATCH_TIME_MIN_SECONDS,
     device_duration_minutes,
+    is_own_deadman_minutes,
     plan_dispatch_arm,
     plan_dispatch_cleanup,
     plan_dispatch_rearm,
@@ -68,7 +72,8 @@ def test_control_001_every_arm_and_rearm_writes_a_permitted_duration() -> None:
     for previous in (None, *DISPATCH_DEADMAN_MINUTES, CONTROL_MIN_DURATION_MINUTES):
         written = written_durations(plan_dispatch_rearm(deadman_minutes(previous)))
         assert len(written) == 1
-        assert int(written[0]) in DISPATCH_DEADMAN_MINUTES, previous
+        assert written[0] in DISPATCH_DEADMAN_MINUTES, previous
+        assert written[0] * 60 <= DISPATCH_DEADMAN_MAX_SECONDS, previous
 
 
 def test_control_009_the_resting_value_is_the_helper_minimum_not_zero() -> None:
@@ -142,8 +147,13 @@ def test_the_alternation_stays_inside_the_planning_range() -> None:
     duration actually about to be written, so the alternation has to sit inside it
     or Live control would refuse itself.
     """
+    # beta.77.1: the live dead-man is renewed every 60 s, so the gate bounds it by
+    # the dead-man range (60 to 300 s) instead of the planning range, which still
+    # bounds the advisory helper-family command.
     for minutes in DISPATCH_DEADMAN_MINUTES:
-        assert MIN_CONTROL_HORIZON_MINUTES <= minutes <= MAX_CONTROL_HORIZON_MINUTES
+        assert DISPATCH_TIME_MIN_SECONDS <= minutes * 60 <= DISPATCH_TIME_MAX_SECONDS
+        assert minutes * 60 <= 180
+    assert MIN_CONTROL_HORIZON_MINUTES <= MAX_CONTROL_HORIZON_MINUTES
 
 
 # ===========================================================================
@@ -217,7 +227,7 @@ def test_control_005_ownership_holds_across_an_alternating_rearm() -> None:
             marker_on=True,
             readback_compatible=True,
             readback_duration_minutes=float(register),
-            readback_duration_permitted=int(register) in DISPATCH_DEADMAN_MINUTES,
+            readback_duration_permitted=is_own_deadman_minutes(register),
         )
         assert evidence.readback_duration_permitted is True
         assert evidence.readback_factor_failure is None, register

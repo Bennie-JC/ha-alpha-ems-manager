@@ -275,7 +275,8 @@ async def test_an_unchanged_mode_one_hold_is_not_resent_before_due() -> None:
     reserve = STATES[0].values[0]
     coord = _renew_rig(reserve, gate=True, held_mode=1)
     coord._floor_hold = (_floor_of(reserve), NOW)
-    await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), _snap())
+    # beta.77.1: the renewal is due every 60 s, so 30 s after the write is early.
+    await coord._async_renew_floor_hold(NOW + timedelta(seconds=30), _snap())
     assert coord.sent == []
 
 
@@ -355,9 +356,10 @@ async def test_enforce_arms_mode_one_and_charging_is_no_failure(
     assert seen[0] == EXECUTION_INTENT_PV_ONLY_CHARGE
     assert fake.registers[DISPATCH_POWER] == 0.0
     writes = fake.total_writes
-    # PV is charging the battery: the next ticks neither reset nor fail.
+    # PV is charging the battery: the next tick (before the 60 s renewal is due)
+    # neither resets nor fails.
     coord._read_power = lambda entity: -2500.0
-    assert await _tick(coord, hass, now=NOW + timedelta(minutes=1)) == (
+    assert await _tick(coord, hass, now=NOW + timedelta(seconds=30)) == (
         const.FLOOR_ENFORCE_HELD
     )
     assert fake.total_writes == writes

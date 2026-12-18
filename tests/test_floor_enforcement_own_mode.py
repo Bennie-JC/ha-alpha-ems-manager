@@ -155,7 +155,9 @@ async def test_an_unchanged_floor_is_not_sent_again(
             == const.FLOOR_ENFORCE_HELD
         )
         await coord._async_renew_floor_hold(later, _snapshot(hass))
-    assert coord.sends == sends
+    # beta.77.1: the unchanged floor is renewed once per minute and sent no other
+    # time (the enforcement itself stays HELD).
+    assert coord.sends == sends + 7
 
 
 @pytest.mark.parametrize(

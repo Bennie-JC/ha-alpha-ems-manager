@@ -258,7 +258,9 @@ async def test_a_stop_near_the_floor_still_holds_it() -> None:
     await coord._async_stop_dispatch(
         NOW, _active(31.0), "row", scope=const.STOP_SCOPE_ROW
     )
-    assert written[1] == plan_dispatch_floor_hold(31, 25)
+    # beta.77.1: a legacy 20-minute reading alternates to the first current
+    # dead-man (3 min, 180 s), no longer to 25 minutes.
+    assert written[1] == plan_dispatch_floor_hold(31, 3.0)
     assert coord._floor_hold is not None and coord._floor_hold[0] == 31
 
 

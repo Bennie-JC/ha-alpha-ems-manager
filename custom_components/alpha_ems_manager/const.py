@@ -1483,9 +1483,12 @@ CONTROL_MAX_DURATION_MINUTES: Final = 480
 CONTROL_CUTOFF_MIN_PERCENT: Final = 4
 CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 
-#: How often the floor hold left after a row end or stop is renewed. Well inside
-#: the 20/25-minute dead-man, so the hold never lapses between two renewals.
-FLOOR_HOLD_RENEW_MINUTES: Final = 10
+#: How often the floor hold left after a row end or stop is renewed (every 60 s tick;
+#: beta.77.1). Well inside the 180 s dead-man, so one tick delayed by 120 s still
+#: does not lapse the hold.
+FLOOR_HOLD_RENEW_MINUTES: Final = 1
+#: Scheduler jitter allowed on that interval, so a tick a moment early is not skipped.
+FLOOR_HOLD_RENEW_SLACK_SECONDS: Final = 5
 
 #: Result of one own-mode floor enforcement attempt (the hold written when the
 #: EMS is not steering). Returned by the attempt and kept for diagnosis; retry,
@@ -4348,6 +4351,12 @@ RETENTION_GATES: Final = frozenset(
 #: counts as not renewed. Far below the 20 and 25 minute durations; it absorbs
 #: vendor rounding and lag.
 DEADMAN_EXPECTED_END_TOLERANCE: Final = timedelta(seconds=60)
+
+#: The short dead-man (180/150 s) is judged this long after its write, i.e. within
+#: one renewal tick. After a mismatch the 5/10 minute fallback is used and the
+#: short values are retried at most once per :data:`DEADMAN_SHORT_RETRY`.
+DEADMAN_REVIEW_MIN_AGE: Final = timedelta(seconds=45)
+DEADMAN_SHORT_RETRY: Final = timedelta(hours=1)
 
 #: Stop reasons beta.27 adds. The quarter is the entitlement; the dead-man lease is
 #: not, and these exist so a stop can say which of the two ended the run.

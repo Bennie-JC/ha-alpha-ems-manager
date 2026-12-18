@@ -57,12 +57,12 @@ async def test_restart_mid_dispatch_resumes_the_hold_without_a_gap(
     fake = _fake(hass)
     first = _coordinator(hass, reserve)
     await first._async_enforce_floor_hold(NOW, _snapshot(hass))
-    fake.advance(10)
+    fake.advance(2)  # beta.77.1: the dead-man is 180 s, not 20 minutes
     assert fake.inverter_mode() == "dispatch"
     # HA restarts mid-dispatch: memory is gone, the dispatch is still running.
     restarted = _coordinator(hass, reserve)
     result = await restarted._async_enforce_floor_hold(
-        NOW + timedelta(minutes=10), _snapshot(hass)
+        NOW + timedelta(minutes=2), _snapshot(hass)
     )
     assert result == const.FLOOR_ENFORCE_WRITTEN
     assert fake.inverter_mode() == "dispatch"
@@ -157,7 +157,7 @@ async def test_a_real_outage_uses_the_reserve_within_max_discharge(
     await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
     assert fake.inverter_mode() == "dispatch"
     # The grid is up: the hold keeps the battery at the cutoff, nothing drains.
-    fake.advance(10)
+    fake.advance(2)
     assert fake.soc == 60.0
     # The outage is confirmed: the running hold is stopped at once.
     fake.off_grid = True

@@ -984,7 +984,8 @@ def test_own_mode_writes_the_floor_hold_when_control_is_active(issues, floor):
     snapshot = SimpleNamespace(dispatch_active=False, dispatch_duration_minutes=None)
     result = asyncio.run(coord._async_enforce_floor_hold(NOW, snapshot))
     assert result == "written"
-    assert sent == [plan_dispatch_floor_hold(floor, 20)]
+    # beta.77.1: no prior duration, so the first current dead-man (3 min, 180 s).
+    assert sent == [plan_dispatch_floor_hold(floor, 3.0)]
     # Idempotent: the standing hold is not sent again.
     assert asyncio.run(coord._async_enforce_floor_hold(NOW, snapshot)) == "held"
     assert len(sent) == 1
