@@ -139,11 +139,14 @@ Een opdracht bij AlphaESS heeft een looptijd; verstrijkt die, dan valt je instal
 vanzelf terug naar normaal gedrag. Dat is je vangnet als Home Assistant of Alpha EMS zou
 stoppen.
 
-Alpha EMS zet die looptijd afwisselend op 20 en 25 minuten. Dat lijkt willekeurig maar is
-het niet: het AlphaESS-pakket ververst de looptijd op een *verandering* van de waarde.
-Twee keer 20 achter elkaar schrijven verandert niets, en dan zou de opdracht midden in een
-laadsessie stilletjes aflopen. De bedoelde looptijd blijft ongeveer 20 minuten; de 25 is
-geen langere sessie.
+Alpha EMS zet die looptijd afwisselend op 3 en 2,5 minuut (180 en 150 seconden) en
+vernieuwt hem elke minuut zolang een hold of sessie actief is. De afwisseling lijkt
+willekeurig maar is het niet: het AlphaESS-pakket ververst de looptijd op een
+*verandering* van de waarde. Twee keer 3 achter elkaar schrijven verandert niets, en dan
+zou de opdracht midden in een laadsessie stilletjes aflopen. De looptijd is nooit langer
+dan 180 seconden, zodat een hold Home Assistant niet lang overleeft als een stroomstoring
+beide uitschakelt. Eerdere versies gebruikten 20 en 25 minuten; een opdracht met die
+waarden wordt nog steeds als eigen opdracht van Alpha EMS herkend.
 
 De controle die elke minuut het vermogen bijstuurt, **verlengt de looptijd bewust nooit**.
 Anders zou een technische controle een laadsessie verlengen die de economie niet heeft

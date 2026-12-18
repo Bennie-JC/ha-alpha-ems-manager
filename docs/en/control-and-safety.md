@@ -139,10 +139,13 @@ running.
 An AlphaESS dispatch has a duration; when it expires your installation returns to normal
 behaviour by itself. That is your fail-safe if Home Assistant or Alpha EMS stops running.
 
-Alpha EMS sets that duration alternately to 20 and 25 minutes. That looks arbitrary and is
-not: the AlphaESS package refreshes the duration on a *change* of the value. Writing 20
+Alpha EMS sets that duration alternately to 3 and 2.5 minutes (180 and 150 seconds), and
+renews it every minute while a hold or run is active. The alternation looks arbitrary and
+is not: the AlphaESS package refreshes the duration on a *change* of the value. Writing 3
 twice in a row changes nothing, and the dispatch would then expire silently mid-charge.
-The intended dead-man stays about 20 minutes; the 25 is not a longer run.
+The dead-man is never longer than 180 seconds, so a hold cannot outlive Home Assistant by
+much when a grid outage takes both down. Earlier versions used 20 and 25 minutes; a
+dispatch written with those values is still recognised as Alpha EMS's own.
 
 The check that adjusts power every minute **deliberately never extends it**. Otherwise a
 technical correction would extend a run the economics never extended.
