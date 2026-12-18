@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from datetime import timedelta
 from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
@@ -22,6 +24,9 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.ems.outage.const import (
     CONF_OUTAGE_CONFIRM_SECONDS,
     CONF_OUTAGE_DETECT_PHASE_VOLTAGES,
+)
+from custom_components.alpha_ems_manager.ems.outage.grid_outage_view import (
+    grid_outage_view,
 )
 
 from .test_floor_enforcement_own_mode import (
@@ -144,3 +149,128 @@ async def test_hold_not_renewed_while_outage_active_and_cutoff_untouched(
     assert coord._floor_hold == hold
     assert len(fake.write_log) == log_before
     assert calls.get("cutoff_refresh", 0) == 0
+
+
+# -- short dip and grid recovery, voltage events only ------------------------
+
+
+def _wire_publish(coord, calls: dict) -> None:
+    """A dict ``data`` the binary sensor reads, and recorded notifications."""
+    coord.data = {**coord.data, "outage": None}
+
+    async def refresh():
+        calls["refreshes"] = calls.get("refreshes", 0) + 1
+
+    coord.async_request_refresh = refresh
+    coord.async_update_listeners = lambda: calls.__setitem__(
+        "notified", calls.get("notified", 0) + 1
+    )
+
+
+async def _step(hass, coord, freezer, at, volts: str) -> str:
+    """Move the clock, publish the voltages, run the light step once."""
+    freezer.move_to(at)
+    for entity in PHASES:
+        hass.states.async_set(entity, volts, force_update=True)
+    coord._outage_voltage_last_run = None
+    await coord._async_outage_voltage_update(dt_util.now())
+    await hass.async_block_till_done()
+    return coord.outage_status["state"]
+
+
+def _sensor_on(coord) -> bool | None:
+    return grid_outage_view(coord.data["outage"]).is_on
+
+
+async def test_short_dip_releases_hold_and_returns_to_normal_unconfirmed(
+    hass: HomeAssistant, monkeypatch, freezer
+) -> None:
+    calls: dict = {}
+    fake, coord = _prepare(hass, calls, monkeypatch)
+    _wire_publish(coord, calls)
+    freezer.move_to(NOW)
+    _volts(hass, "230")
+    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+    assert coord._floor_hold is not None
+    log_before = len(fake.write_log)
+    sends_before = coord.sends
+    seen: list[str] = []
+    with patch.object(coord_mod, "read_discharge_cutoff_percent", lambda h: READBACK):
+        seen.append(await _step(hass, coord, freezer, NOW, "230"))
+        # The dip, shorter than the 30 s confirm window.
+        seen.append(await _step(hass, coord, freezer, NOW + timedelta(seconds=5), "0"))
+        # Released at once, from the voltage event alone.
+        assert coord._floor_hold is None
+        assert fake.inverter_mode() == "self_consumption"
+        assert coord.sends - sends_before == 2
+        assert _sensor_on(coord) is False  # suspected is not an outage yet
+        # Enforcement during the dip writes nothing.
+        result = await coord._async_enforce_floor_hold(
+            NOW + timedelta(seconds=10), _snapshot(hass)
+        )
+        assert result == const.FLOOR_ENFORCE_OUTAGE
+        assert "refreshes" not in calls
+        seen.append(
+            await _step(hass, coord, freezer, NOW + timedelta(seconds=20), "230")
+        )
+    assert seen == ["normal", "suspected", "normal"]
+    assert "confirmed" not in seen
+    assert coord._outage_active is False and coord._outage_confirmed is False
+    assert _sensor_on(coord) is False
+    assert coord.data["outage"]["state"] == "normal"
+    # Normal steering resumes through the one restoration replan.
+    assert calls["refreshes"] == 1
+    assert coord.sends - sends_before == 2
+    cutoffs = [
+        v for entity, v in fake.write_log[log_before:] if entity == DISPATCH_CUTOFF_SOC
+    ]
+    assert cutoffs == [float(READBACK)]
+
+
+async def test_grid_recovery_from_voltage_events_alone(
+    hass: HomeAssistant, monkeypatch, freezer
+) -> None:
+    calls: dict = {}
+    fake, coord = _prepare(hass, calls, monkeypatch)
+    _wire_publish(coord, calls)
+    freezer.move_to(NOW)
+    _volts(hass, "230")
+    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+    assert coord._floor_hold is not None
+    sends_before = coord.sends
+    with patch.object(coord_mod, "read_discharge_cutoff_percent", lambda h: READBACK):
+        assert await _step(hass, coord, freezer, NOW, "0") == "suspected"
+        stop_sends = coord.sends - sends_before
+        assert stop_sends == 2
+        assert (
+            await _step(hass, coord, freezer, NOW + timedelta(seconds=40), "0")
+            == "confirmed"
+        )
+        assert _sensor_on(coord) is True
+        after_stop = len(fake.write_log)
+        # The grid returns: RECOVERING, the sensor goes off, the gate stays open.
+        back = NOW + timedelta(seconds=60)
+        assert await _step(hass, coord, freezer, back, "230") == "recovering"
+        assert _sensor_on(coord) is False
+        assert coord._outage_active is True
+        # No hold and no limiting write during the outage or the recovery.
+        for offset in (120, 300):
+            now = back + timedelta(seconds=offset)
+            assert await _step(hass, coord, freezer, now, "230") == "recovering"
+            await coord._async_renew_floor_hold(now, _snapshot(hass))
+            result = await coord._async_enforce_floor_hold(now, _snapshot(hass))
+            assert result == const.FLOOR_ENFORCE_OUTAGE
+        assert len(fake.write_log) == after_stop
+        assert coord._floor_hold is None
+        assert "refreshes" not in calls
+        # After the stable-grid window: NORMAL, and exactly one replan, which is
+        # where normal steering (the plan and the floor hold) resumes.
+        end = back + timedelta(seconds=601)
+        assert await _step(hass, coord, freezer, end, "230") == "normal"
+    assert _sensor_on(coord) is False
+    assert coord._outage_active is False
+    assert calls["refreshes"] == 1
+    assert len(fake.write_log) == after_stop
+    assert coord.sends - sends_before == stop_sends
+    # Each state change was pushed to the entities without a refresh.
+    assert calls["notified"] >= 4
