@@ -55,11 +55,6 @@ def _drive(coordinator, monkeypatch, *, floor_hold: bool):
         ("own_mode_active", False),
     ):
         monkeypatch.setattr(live, name, value, raising=False)
-    monkeypatch.setattr(
-        coordinator,
-        "_hold_preconditions",
-        MagicMock(return_value={**_PRECONDITIONS, "readback_fresh": floor_hold}),
-    )
     coordinator._floor_hold = None
     return now
 
@@ -78,15 +73,8 @@ async def test_next_action_follows_a_changed_and_a_cleared_record(
     assert coordinator.hold_execution_record.decision == "model_self_consume"
     assert hass.states.get(ENTITY).state == "self_consume"
 
-    # Tick 2: even with every precondition met the hold is never written
-    # (D-0387), so the decision and the shown action stay the same.
-    coordinator._hold_preconditions.return_value = {
-        **_PRECONDITIONS,
-        "readback_fresh": True,
-    }
-    coordinator._hold_preconditions.return_value.update(
-        control_mode_active=True, inverter_cutoff_known=True
-    )
+    # Tick 2: the hold is never written (D-0387), so the decision and the shown
+    # action stay the same.
     coordinator._refresh_explicit_hold_row(now, None)
     await hass.async_block_till_done()
     assert coordinator.hold_execution_record.decision == "model_self_consume"

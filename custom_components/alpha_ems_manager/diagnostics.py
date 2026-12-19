@@ -18,7 +18,7 @@ import math
 import time
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
@@ -123,7 +123,7 @@ from .ems_bridge import (
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
-from .ems_plan_view import advice_action, charge_ceiling_report, iso_utc, quarter_floor
+from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
     _planner_power_limits,
@@ -201,21 +201,6 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["last_stop"] = getattr(coordinator, "last_stop", None)
     block["recent_stops"] = list(getattr(coordinator, "recent_stops", None) or [])
     return block
-
-
-def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
-    """Return the executed hold quarters and the running hold record (read only)."""
-    log = getattr(coordinator, "hold_quarter_log", None)
-    record = getattr(coordinator, "hold_execution_record", None)
-    running = iso_utc(quarter_floor(dt_util.utcnow()))
-    current = None
-    if record is not None and record.quarter_start == running:
-        current = {
-            "quarter_start": record.quarter_start,
-            "decision": record.decision,
-            "reason": record.reason,
-        }
-    return {"quarters": log.as_list() if log is not None else [], "current": current}
 
 
 QUARTER_HISTORY_LIMIT = 96
@@ -2232,13 +2217,24 @@ def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
     }
 
 
+#: Off-grid (EPS) supply safety of the raised reserve. A constant, not a
+#: measurement: no test or read-back proves that a raised reserve keeps
+#: off-grid supply safe, so it is ``False`` / ``"unproven"`` and never ``True``
+#: in this release.
+EPS_SAFE: Final = False
+EPS_SAFE_STATE: Final = "unproven"
+
+
 def backup_reserve_block(writer: Any) -> dict[str, Any]:
     """The one guard block: guard choice, reason and read-back.
 
     Intent and counters, never a register. A missing writer reports the unarmed
     shape with the reason ``option_off``.
     """
-    return _backup_reserve_snapshot(writer)
+    block = _backup_reserve_snapshot(writer)
+    block["eps_safe"] = EPS_SAFE
+    block["eps_safe_state"] = EPS_SAFE_STATE
+    return block
 
 
 def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
@@ -2261,7 +2257,15 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "readback_age_s": None,
         "last_write_at": None,
         "writes_today": 0,
+        "writes_today_emergency": 0,
+        "writes_today_financial": 0,
         "writes_total": 0,
+        "financial_target": None,
+        "financial_until": None,
+        "emergency_level": None,
+        "effective_level": None,
+        "last_decision_reason": None,
+        "last_return_to_emergency_at": None,
         "mismatch": False,
         "armed": False,
         "reason": "option_off",
@@ -2720,7 +2724,6 @@ async def async_get_config_entry_diagnostics(
         "execution": _execution_block(coordinator),
         # Executed explicit hold quarters: written command against the read-back
         # (#2718). In memory, at most 96, oldest first.
-        "hold_execution": _hold_execution_block(coordinator),
         "quarter_history": _quarter_history_block(coordinator),
         "register_probe": register_probe_block(
             getattr(coordinator, "register_probe", None)

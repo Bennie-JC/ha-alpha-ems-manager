@@ -1096,8 +1096,6 @@ class LearningStore:
         #: restart should reconstruct those from evidence, not trust a snapshot.
         self.execution_revisions: dict[str, dict[str, Any]] = {}
         self.execution_record: dict[str, Any] | None = None
-        #: The EMS's own floor hold, ``{floor_percent, written_at}`` and nothing else.
-        self.floor_hold: dict[str, Any] | None = None
         #: Whether the EMS commanded the PV switch off and has not restored it on.
         #: Additive key in the same ``execution`` section as the floor hold; a
         #: restart reads it to switch PV on before anything else.
@@ -1281,19 +1279,10 @@ class LearningStore:
                         self.execution_revisions[plan_id] = dict(value)
             record = execution.get("record")
             self.execution_record = dict(record) if isinstance(record, dict) else None
-            # Absent, malformed or from an older version: reads as no hold, never
-            # as an assertion of one. Only the restart memory of the fallback
-            # hold is kept; the coordinator still checks its age before use.
-            hold = execution.get("floor_hold")
-            percent = hold.get("floor_percent") if isinstance(hold, dict) else None
-            written = hold.get("written_at") if isinstance(hold, dict) else None
-            self.floor_hold = (
-                {"floor_percent": percent, "written_at": written}
-                if isinstance(percent, int)
-                and not isinstance(percent, bool)
-                and isinstance(written, str)
-                else None
-            )
+            # An older version stored an own ``floor_hold`` record here. Nothing
+            # reads or enforces it any more: ``execution.get("floor_hold")`` is
+            # deliberately ignored (no attribute), so an old record is discarded
+            # silently and never causes a write. It is not written back.
             # Only a literal True is a claim; anything else reads as none.
             self.pv_off = execution.get("pv_off") is True
             # Absent or invalid (non-numeric, bool, NaN, outside 0..100) reads as
@@ -1403,8 +1392,6 @@ class LearningStore:
             execution["revisions"] = self.execution_revisions
         if self.execution_record is not None:
             execution["record"] = self.execution_record
-        if self.floor_hold is not None:
-            execution["floor_hold"] = dict(self.floor_hold)
         if self.pv_off:
             execution["pv_off"] = True
         if self.last_inverter_cutoff_percent is not None:

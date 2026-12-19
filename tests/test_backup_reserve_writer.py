@@ -6,6 +6,8 @@ made-up number, never one of the forbidden inverter registers.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from custom_components.alpha_ems_manager import alphaess_device as device
@@ -425,6 +427,12 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "writes_today_emergency",
         "writes_today_financial",
         "writes_total",
+        "financial_target",
+        "financial_until",
+        "emergency_level",
+        "effective_level",
+        "last_decision_reason",
+        "last_return_to_emergency_at",
         "mismatch",
         "armed",
         "reason",
@@ -827,3 +835,58 @@ def test_a_ledger_without_financial_today_loads_and_round_trips() -> None:
     other2 = BackupReserveWriter()
     other2.restore(stored, day="d1", now=0.0, age_s=None)
     assert other2.snapshot()["writes_today_financial"] == 0
+
+
+async def test_snapshot_shows_the_financial_layer_and_the_return(
+    hub, armed_constants
+) -> None:
+    writer = _writer(hub)
+    start = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    async def step(t: float, target, until) -> None:
+        iso = (start + timedelta(seconds=t)).isoformat()
+        await writer.async_step(
+            now=t,
+            day="d0",
+            now_iso=iso,
+            option_on=True,
+            hub_set=True,
+            reserve_pct=20.0,
+            cutoff_pct=10.0,
+            outage_suspected=False,
+            financial_target=target,
+            financial_until=until,
+            soc_pct=90.0,
+        )
+
+    await step(0.0, 50.0, 3600.0)
+    snap = writer.snapshot()
+    assert snap["financial_target"] == 50.0
+    assert snap["financial_until"] == (start + timedelta(hours=1)).isoformat()
+    assert snap["emergency_level"] == 20
+    assert snap["effective_level"] == 50
+    assert snap["last_decision_reason"] == "written"
+    assert snap["last_return_to_emergency_at"] is None
+    await step(7200.0, None, None)  # the raise has ended
+    snap = writer.snapshot()
+    assert snap["financial_target"] is None
+    assert snap["effective_level"] == 20
+    assert (
+        snap["last_return_to_emergency_at"]
+        == (start + timedelta(seconds=7200)).isoformat()
+    )
+
+
+async def test_snapshot_names_a_soc_cap_and_a_held_back_change(
+    hub, armed_constants
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 80.0, soc=35.0)
+    assert driver.writer.snapshot()["last_decision_reason"] == "capped_by_soc"
+    await _fin(driver, 20.0, 80.0, soc=35.0)
+    assert driver.writer.snapshot()["last_decision_reason"] == "capped_by_soc"
+    held = Driver(_writer(hub))
+    await _fin(held, 20.0, 50.0, outage=None)
+    assert held.writer.snapshot()["last_decision_reason"] == (
+        "held_back:pending_outage"
+    )
