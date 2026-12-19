@@ -288,6 +288,22 @@ def _netting_block(coordinator: Any) -> dict[str, Any] | None:
     return {**report, "price_basis": list(report.get("price_basis") or [])}
 
 
+def _export_limit_shadow_block(coordinator: Any) -> dict[str, Any]:
+    """Shadow export limit: verdict now and today's counters (nothing is written)."""
+    shadow = getattr(coordinator, "ems_shadow", None)
+    tally = getattr(shadow, "export_limit_shadow", None)
+    if tally is None:
+        return {
+            "would_apply": None,
+            "reason": None,
+            "day": None,
+            "quarters": 0,
+            "kwh": 0.0,
+            "eur": 0.0,
+        }
+    return tally.as_dict()
+
+
 def _curtailment_block(coordinator: Any) -> dict[str, Any]:
     """Why PV curtailment is on or off in the last plan (``None`` before a plan)."""
     shadow = getattr(coordinator, "ems_shadow", None)
@@ -2835,6 +2851,7 @@ async def async_get_config_entry_diagnostics(
                 getattr(coordinator, "ems_shadow", None), "strategy_season", None
             ),
             "curtailment": _curtailment_block(coordinator),
+            "export_limit_shadow": _export_limit_shadow_block(coordinator),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())

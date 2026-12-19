@@ -442,6 +442,25 @@ eerdere versie is overgebleven, wordt nog wel opgeheven door PV aan te zetten. V
 | `allowed` | `true` als het plan PV mag afknijpen, anders `false`. |
 | `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `no_executable_curtail_path` (sturing is `ems_lp`). |
 
+## Zou een exportlimiet hebben gegolden?
+
+Het `price`-blok bevat een `export_limit_shadow`-blok naast `curtailment`. Het is alleen
+bewijsmateriaal: er wordt niets naar de omvormer geschreven. Elk geplande kwartier kijkt het
+EMS of een limiet op netexport zou hebben gegolden: de exportwaarde is negatief (inclusief
+exportkosten van de leverancier), er is een PV-overschot en de batterij kan dat niet opnemen.
+De tellers gelden voor de huidige dag en worden bij een dagwissel gereset; opnieuw plannen van
+hetzelfde kwartier telt het niet dubbel.
+Voordat het eerste plan gedraaid heeft zijn de oordeelwaarden `null` en de tellers 0.
+
+| Sleutel | Betekenis |
+|---|---|
+| `would_apply` | `true` als in het huidige kwartier een limiet zou gelden, anders `false`. |
+| `reason` | `negative_export_value_battery_full`, `export_value_not_negative`, `battery_can_absorb`, `no_surplus` of `unknown_input`. |
+| `day` | De lokale datum (`YYYY-MM-DD`) waar de tellers bij horen. |
+| `quarters` | Aantal kwartieren van die dag dat beperkt zou zijn. |
+| `kwh` | Geschat PV-overschot (kWh) in die kwartieren, de export die een limiet had vermeden. |
+| `eur` | Geschatte vermeden EUR: dat overschot maal de negatieve exportwaarde. |
+
 ---
 
 ## Wat is het entry-blok?
