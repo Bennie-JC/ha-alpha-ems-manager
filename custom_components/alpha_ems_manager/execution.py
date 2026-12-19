@@ -1622,9 +1622,7 @@ def carry_plan_verbose(
         # After a restart over our own run: the rest of the open quarter, at the
         # row's power and with no catch-up for the unknown part before it.
         candidate = resumed
-    elif (
-        now - candidate.starts_at
-    ).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
+    elif (now - candidate.starts_at).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
         # **Re-anchored rather than refused.** Only this one clause is turned into
         # an admission; every other refusal above and below is unchanged.
         moved = reanchored_target(run.target, now)

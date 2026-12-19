@@ -202,13 +202,26 @@ van Alpha EMS, niet alleen het starten van een volgende.
 
 ## Na een herstart
 
-Start Home Assistant opnieuw op terwijl er een opdracht liep, dan neemt Alpha EMS die over
-en **stopt hem** — hij gaat niet door.
+Start Home Assistant opnieuw op (of wordt de integratie herladen) terwijl er een laad- of
+ontlaadsessie van Alpha EMS liep, dan neemt Alpha EMS die over en gaat hij **niet verder**
+waar hij was.
 
-Dat klinkt streng, maar het alternatief is erger. De voortgang binnen het lopende kwartier
-wordt niet opgeslagen, dus na een herstart weet Alpha EMS niet hoeveel er al geleverd is.
-Doorgaan op een onbekende stand is gokken. De kosten van stoppen zijn begrensd: hooguit de
-rest van één kwartier, en bij het volgende kwartier maakt het plan gewoon een nieuwe.
+De voortgang binnen het lopende kwartier wordt niet opgeslagen, dus na een herstart weet
+Alpha EMS niet hoeveel er al geleverd is. Doorgaan op een onbekende stand is gokken, dus er
+wordt niets ingehaald. Laat het verse plan het lopende kwartier voor deze sessie nog toe,
+dan start Alpha EMS in de eerste verversing opnieuw, **alleen voor de rest van dat
+kwartier**, op het vermogen van het plan. De rest van het kwartier levert dan hooguit het
+vermogen van het plan maal de resterende tijd, en dat is nooit meer dan de geplande
+energie van het kwartier. Een opdracht die nog loopt wordt ter plekke overgenomen, zonder
+hem uit en weer aan te zetten; een opdracht waarvan de looptijd tijdens de herstart
+verliep wordt één keer gestart. De gewone stops blijven gelden: het doel, het einde van het
+venster en het plan. Zonder vers plan dat het lopende kwartier toelaat, tijdens een
+stroomstoring, of zonder sessie die van Alpha EMS is, wordt de opdracht gestopt en niet
+opnieuw gestart; het volgende toegelaten kwartier start een nieuwe.
+
+Tot die eerste verversing gedraaid heeft, laat de controle van elke minuut een overgenomen
+opdracht met rust: hij stopt of vernieuwt hem niet, zodat de eigen korte looptijd hem
+begrenst.
 
 **Niet elke overname is een herstart.** Loopt er een geldig plan dat precies deze opdracht
 noemt, dan is dat een normale kwartierovergang en blijft de voortgang bekend.
@@ -217,7 +230,7 @@ noemt, dan is dat een normale kwartierovergang en blijft de voortgang bekend.
 geen stopcommando gestuurd naar een opdracht van onbekende herkomst; die laat Alpha EMS aan
 de dodemansknop over.
 
-Een herladen van de integratie gedraagt zich als een koude start.
+Een herladen van de integratie gedraagt zich als een herstart.
 
 ---
 

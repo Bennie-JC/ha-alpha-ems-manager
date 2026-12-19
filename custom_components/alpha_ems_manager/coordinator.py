@@ -3226,6 +3226,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: reconstructed without guessing, so an adopted dispatch is **stopped**
         #: rather than continued -- see :meth:`_adopt_persisted_run`.
         self._quarter_progress_unknown: bool = False
+        #: Whether the quarter refresh (Stage B) has run since setup. Until it has,
+        #: the physical tick leaves an adopted dispatch alone: the first refresh
+        #: decides, with the plan, whether it is resumed or stopped.
+        self._stage_b_ran: bool = False
+        #: Set when the open quarter was resumed for its rest after a restart or
+        #: reload. The part delivered before it is still unknown, so the campaign
+        #: total is no longer a measurement -- see :meth:`_adopt_persisted_run`.
+        self._restart_resumed: bool = False
         #: The last setpoint actually written, for the deadband comparison. Never
         #: the last *calculated* one: the deadband exists to compare against what
         #: is on the wire.
@@ -4526,6 +4534,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now,
         )
         if quarter is None and run is None:
+            if owned_now and not getattr(self, "_stage_b_ran", True):
+                # **Before the first refresh, an adopted dispatch is left alone.
+                # 79.2.** No plan exists yet, so "no quarter" here means "not yet
+                # decided" rather than "no authority". The first refresh decides,
+                # with the fresh plan, the outage gate and ownership, whether the
+                # open quarter is resumed for its rest or stopped. Stopping here
+                # and re-arming one refresh later would be the very off/on toggle
+                # that resume avoids, and nothing renews the dispatch meanwhile:
+                # its own short dead-man still bounds it.
+                self._note_tick_return(now, snapshot, TICK_RETURN_NO_OPEN_QUARTER)
+                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                return
             if owned_now:
                 # **The orphan, stopped on the cadence that found it.** Routed
                 # through the one teardown helper, at abort scope, because an owned
@@ -8237,7 +8257,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_booking_row(
                 quarter.quarter_start, 0.0, BOOKING_SKIP_NO_OWNERSHIP
             )
-        if self._quarter_progress_unknown:
+        if self._quarter_progress_unknown or getattr(self, "_restart_resumed", False):
             # A restart lost a quarter of this campaign. The total is no longer a
             # measurement, and saying so is the honesty guard that outranks even a
             # met objective in the outcome precedence.
@@ -9841,6 +9861,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._plan = None
         self._reset_quarter_progress(None)
         self._quarter_progress_unknown = False
+        self._restart_resumed = False
         self._forward = None
 
     @callback
@@ -11035,7 +11056,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result["reason"] = "meter_boundary"
             return result
         booked_rows = [r for r in rows if r["skip_reason"] is None]
-        if self._quarter_progress_unknown:
+        if self._quarter_progress_unknown or getattr(self, "_restart_resumed", False):
             result["reason"] = "restart"
             return result
         if not booked_rows:
@@ -11468,6 +11489,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._plan = None
                 self._forward = None
                 self._quarter_progress_unknown = False
+                self._restart_resumed = False
             # **After the terminal, not before it. beta.43.**
             #
             # These two lines used to sit above the campaign branch, and between them
@@ -14386,11 +14408,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._adopted_this_refresh = False
         if self._carried is not None:
             return
-        if snapshot is None or not snapshot.dispatch_active:
-            return
-        if not snapshot.owner_marker:
+        if snapshot is None or not snapshot.owner_marker:
             return
         adopted = carried_from_record(self.store.execution_record)
+        if not snapshot.dispatch_active and not (
+            # **A run of ours that lapsed during the restart itself. 79.2.** Its
+            # dead-man (at most a few minutes) can run out while Home Assistant is
+            # down, so the first refresh finds the marker and the record but no
+            # dispatch. Only on that first refresh, and only while the record's
+            # own schedule has an executable row open now: that row is resumed
+            # below for the rest of its quarter, exactly as a still-running one is.
+            not getattr(self, "_stage_b_ran", True)
+            and adopted is not None
+            and any(
+                row.executable and row.covers(now)
+                for row in adopted.target.quarter_schedule
+            )
+        ):
+            return
         if adopted is not None:
             self._carried = adopted
             self._adopted_this_refresh = True
@@ -14432,6 +14467,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and adopted.run_id == plan.run_id
             )
             self._quarter_progress_unknown = not continuous
+            # **Resumed for the rest of the quarter, never continued. 79.2.** The
+            # rule above still holds: the open quarter's progress is unknown and is
+            # not caught up. But a fresh plan that still admits this run's open row
+            # starts it anew for the rest of that quarter only, at the row's power
+            # (see ``resumed_rest_of_quarter``), in this same refresh rather than at
+            # the next boundary. ``_stage_b_report`` clears the flag when it does;
+            # without such a plan the stop above stands.
 
     @callback
     def _stamp_dispatch_start(self, evidence: Any, now: datetime) -> bool:
@@ -14727,9 +14769,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # than a real doubt -- and the charge could be neither continued nor
         # stopped. Adopting first makes the run we are executing the run we started.
         #
-        # Only while a dispatch is actually running: a record left behind by a
-        # completed run must not resurrect it.
+        # Only while a dispatch is actually running -- or, on the very first
+        # refresh only, while the record's own executable row is still open: a
+        # record left behind by a completed run must not resurrect it.
         self._adopt_persisted_run(snapshot, now)
+        self._stage_b_ran = True
         # **Both executable intents, not just the charge.** ``carry_forward``
         # defaults to charge-only, and beta.27 left the default in place -- so a
         # ``net_export`` run was never carried at all. Two consequences on real
@@ -14797,6 +14841,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # **The whole schedule is carried; the row is derived.** See
         # ``_refresh_executing_quarter`` for why a carried row could not work.
         self._admission_refusal = None
+        resume = self._adopted_this_refresh and self._quarter_progress_unknown
         self._plan, refusal = carry_plan_verbose(
             self._plan,
             self.execution_targets,
@@ -14804,6 +14849,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             run=self._carried,
             frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
             executable_intents=self._executable_dispatch_intents(),
+            resume_open_row=resume,
         )
         self._admission_refusal = refusal
         self._note_admission_export_refusal(refusal, now)
@@ -14812,6 +14858,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the exact shape of both hardware incidents, and it must not read as "no
         # publication".
         self._refresh_executing_quarter(now)
+        if (
+            resume
+            and self._plan is not None
+            and self._plan.resumed
+            and self._quarter is not None
+        ):
+            # The fresh plan admits the open row for its rest: the run is started
+            # anew for that rest rather than stopped. See ``_adopt_persisted_run``.
+            self._quarter_progress_unknown = False
+            self._restart_resumed = True
         if previous_quarter is not None and (
             self._quarter is None
             or self._quarter.quarter_start != previous_quarter.quarter_start
@@ -20210,7 +20266,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         marker_is_stale = bool(
             (stage_b.get("ownership") or {}).get("clear_stale_marker")
         )
-        releasing = not resetting and not owned and marker_is_stale
+        # **Not over a resumed start. 79.2.** A run of ours that lapsed during a
+        # restart leaves the marker on with nothing behind it, which reads as
+        # stale; when the fresh plan resumes its open quarter, the arm below
+        # re-claims the marker in this same refresh instead.
+        restart_start = (
+            self._adopted_this_refresh
+            and not dispatch_active
+            and self._plan is not None
+            and self._plan.resumed
+        )
+        releasing = (
+            not resetting and not owned and marker_is_stale and not restart_start
+        )
 
         # **The action of the run being stopped, from the record of arming it.**
         # Never from ``command``, which is ``None`` on every stopping refresh -- that

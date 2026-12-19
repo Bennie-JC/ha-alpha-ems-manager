@@ -41,6 +41,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.backup_reserve import (
     GUARD_EMS_FALLBACK,
     GUARD_INVERTER,
+    BackupReserveWriter,
 )
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
@@ -131,6 +132,8 @@ class Run:
     objective_kwh: float
     purchase_class: str | None
     ends_at_target: bool = False
+    #: A row of the run Stage B may not arm (a rest inside the window).
+    rest_quarter: int | None = None
 
     def rows(self) -> tuple[QuarterRow, ...]:
         rows = []
@@ -177,7 +180,12 @@ class Run:
             grid_target_kwh=(
                 sum(row.grid_export_target_kwh for row in rows) if sell else None
             ),
-            quarter_schedule=[row.as_dict() for row in rows],
+            quarter_schedule=[
+                {**row.as_dict(), "not_executable": "synthetic"}
+                if index == self.rest_quarter
+                else row.as_dict()
+                for index, row in enumerate(rows)
+            ],
         )
 
     def site(self, hass: HomeAssistant) -> None:
@@ -578,3 +586,375 @@ def test_a_settling_start_owns_the_battery_only_inside_its_window(
     # A record without a write time never settles: the #2113 rule stands.
     coord.store.execution_record = {"run_id": "run-1"}
     assert coord._run_owns_battery(now, snapshot) is False
+
+
+# ---------------------------------------------------------------------------
+# 6. a restart or a reload mid-quarter resumes the rest of that quarter
+# ---------------------------------------------------------------------------
+
+#: The last tick before Home Assistant goes away, five minutes into the window.
+LAST_TICK = opens_at(0) + 5 * TICK
+#: Back after 10 s (the dispatch still runs) or after 200 s (its 180 s dead-man
+#: really ran out while Home Assistant was away).
+GAPS = [
+    pytest.param(timedelta(seconds=10), id="still-running"),
+    pytest.param(timedelta(seconds=200), id="lapsed"),
+]
+HOW = ["reload", "restart"]
+
+
+class Meter:
+    """A site that follows the commanded dispatch power, metered every sample.
+
+    The battery sensor reads the power helper while the dispatch runs and zero
+    otherwise, so what the inverter delivered is the integral of these samples.
+    """
+
+    def __init__(self, hass: HomeAssistant, run: Run) -> None:
+        self.hass = hass
+        self.house_w = 1300.0 if run.intent == EXECUTION_INTENT_NET_EXPORT else 500.0
+        self.samples: list[tuple] = []
+
+    def sample(self, moment) -> float:
+        running = read_snapshot(self.hass).dispatch_active
+        kw = float(self.hass.states.get(DISPATCH_POWER).state) if running else 0.0
+        battery_w = kw * 1000.0
+        set_sensor(self.hass, PV_POWER, 0.0, "W", "power")
+        set_sensor(self.hass, HOUSE_LOAD, self.house_w, "W", "power")
+        set_sensor(self.hass, BATTERY_POWER, battery_w, "W", "power")
+        set_sensor(self.hass, GRID_POWER, self.house_w - battery_w, "W", "power")
+        self.samples.append((moment, kw))
+        return kw
+
+    def kwh(self, start, end) -> float:
+        """Return the battery energy between ``start`` and ``end``, either sign."""
+        total = 0.0
+        points = [*self.samples, (end, 0.0)]
+        for (at, kw), (later, _) in pairwise(points):
+            low, high = max(at, start), min(later, end)
+            if high > low:
+                total += abs(kw) * (high - low).total_seconds() / 3600.0
+        return total
+
+
+async def _back_after(hass, coordinator, surface, monkeypatch, moment, *, how, targets):
+    """Reload or restart the entry at ``moment``; return the new coordinator.
+
+    A real unload and setup: the coordinator, the carried run, the plan and the
+    quarter progress are all gone, only the store and the device survive. A
+    restart also loses the in-process reload token, so it boots cold. The fresh
+    plan comes from ``targets``, published by every refresh from then on.
+    """
+    from .forecast_helpers import frozen
+
+    entry = coordinator.entry
+
+    async def live_targets(self, now, view, published_before=()):
+        return tuple(targets)
+
+    monkeypatch.setattr(
+        coord_mod.AlphaEmsCoordinator, "_async_live_targets", live_targets
+    )
+    options = {
+        **entry.options,
+        const.CONF_ALLOW_GRID_CHARGING: True,
+        const.CONF_ALLOW_BATTERY_EXPORT: True,
+    }
+    surface.at(moment)
+    with frozen(moment):
+        if how == "reload":
+            # The options flow: the update listener reloads the entry.
+            hass.config_entries.async_update_entry(entry, options=options)
+            await hass.async_block_till_done()
+        else:
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            await hass.async_block_till_done()
+            hass.data.get(const.RELOAD_TOKEN_DATA_KEY, {}).pop(entry.entry_id, None)
+            hass.config_entries.async_update_entry(entry, options=options)
+            assert await hass.config_entries.async_setup(entry.entry_id)
+            await hass.async_block_till_done()
+    fresh = entry.runtime_data
+    assert fresh is not coordinator
+    assert fresh.config.allow_grid_charging and fresh.config.allow_battery_export
+    return fresh
+
+
+async def _before_the_restart(
+    hass, config_data, frank, surface, monkeypatch, run, guard
+):
+    """Arm ``run`` under ``guard`` and keep it running to the last tick."""
+    monkeypatch.setattr(
+        BackupReserveWriter, "guard", lambda self, now=None: (guard, "synthetic")
+    )
+    meter = Meter(hass, run)
+    coordinator = await _running(hass, config_data, frank, surface, monkeypatch, run)
+    plan_kw = meter.sample(opens_at(0))
+    assert plan_kw != 0.0
+    for minute in range(1, 6):
+        await _tick(hass, coordinator, surface, opens_at(0) + minute * TICK)
+        meter.sample(opens_at(0) + minute * TICK)
+    assert read_snapshot(hass).dispatch_active
+    assert coordinator._inverter_guards_reserve() is (guard == GUARD_INVERTER)
+    return coordinator, meter, plan_kw
+
+
+@pytest.mark.parametrize("guard", [GUARD_INVERTER, GUARD_EMS_FALLBACK])
+@pytest.mark.parametrize("gap", GAPS)
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize(
+    "run",
+    [pytest.param(GRID_CHARGE, id="charge"), pytest.param(DISCHARGE, id="discharge")],
+)
+async def test_a_restart_resumes_the_rest_of_the_admitted_quarter(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LapsingSurface,
+    monkeypatch,
+    run: Run,
+    how: str,
+    gap: timedelta,
+    guard: str,
+) -> None:
+    coordinator, meter, plan_kw = await _before_the_restart(
+        hass, config_data, frank, live_surface, monkeypatch, run, guard
+    )
+    run_id = coordinator.store.execution_record["run_id"]
+    live_surface.calls.clear()
+    moment = LAST_TICK + gap
+    live_surface.at(moment)
+    lapsed = not read_snapshot(hass).dispatch_active
+    assert lapsed is (gap > timedelta(minutes=3)), live_surface.lapses
+    meter.sample(LAST_TICK + min(gap, timedelta(minutes=3)))
+
+    fresh = await _back_after(
+        hass,
+        coordinator,
+        live_surface,
+        monkeypatch,
+        moment,
+        how=how,
+        targets=(run.payload(),),
+    )
+
+    # The first refresh resumed the open quarter for its rest, in that refresh.
+    assert fresh._plan is not None and fresh._plan.resumed
+    assert fresh._quarter is not None
+    assert fresh._quarter.quarter_start == opens_at(0)
+    assert fresh._quarter_progress_unknown is False
+    assert read_snapshot(hass).dispatch_active
+    assert fresh.store.execution_record["run_id"] == run_id
+    enables = [call.service for call in live_surface.steps_of(DISPATCH_ENABLE)]
+    if lapsed:
+        # One fresh start: one enable, never an off before it.
+        assert enables == ["turn_on"], enables
+    else:
+        # Taken over in place: no off/on of the running dispatch.
+        assert enables == [], enables
+    meter.sample(moment)
+
+    # Renewed every tick until the window end; nothing lapses again.
+    lapses = len(live_surface.lapses)
+    end = opens_at(run.quarters)
+    stopped_at = None
+    for minute in range(6, run.quarters * 15 + 2):
+        if minute % 15 == 0:
+            await step_once(hass, fresh, live_surface, **step_clock(minute // 15))
+            meter.sample(opens_at(0) + minute * TICK)
+        at = opens_at(0) + minute * TICK + TICK_OFFSET
+        was_running = read_snapshot(hass).dispatch_active
+        writes = await _tick(hass, fresh, live_surface, at)
+        meter.sample(at)
+        if not read_snapshot(hass).dispatch_active:
+            stopped_at = at
+            break
+        assert was_running and writes == 1, (minute, writes, fresh._last_tick_reason)
+    assert len(live_surface.lapses) == lapses
+    assert stopped_at is not None and end <= stopped_at < end + TICK, stopped_at
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+
+    # Never more than the plan in the restarted quarter: no catch-up for the part
+    # whose delivery is unknown, never above the plan's power.
+    quarter = run.rows()[0]
+    delivered = meter.kwh(opens_at(0), opens_at(1))
+    assert delivered <= quarter.battery_kwh + 1e-9, (delivered, meter.samples)
+    after = [kw for at, kw in meter.samples if moment <= at < opens_at(1)]
+    assert after and all(abs(kw) <= abs(plan_kw) + 1e-9 for kw in after), (
+        plan_kw,
+        after,
+    )
+
+
+@pytest.mark.parametrize("guard", [GUARD_INVERTER, GUARD_EMS_FALLBACK])
+@pytest.mark.parametrize("gap", GAPS)
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize("why", ["no-plan", "not-admitted"])
+async def test_a_restart_without_an_admitted_quarter_never_rearms(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LapsingSurface,
+    monkeypatch,
+    why: str,
+    how: str,
+    gap: timedelta,
+    guard: str,
+) -> None:
+    if why == "no-plan":
+        # Stage A publishes nothing after the restart: there is no fresh plan.
+        run = GRID_CHARGE
+        quarter = 0
+        targets: tuple = ()
+    else:
+        # The restart lands in a rest row of the run: the open quarter is not
+        # one Stage B may arm, although the plan itself is still published.
+        run = dataclasses.replace(GRID_CHARGE, name="rest", rest_quarter=1)
+        quarter = 1
+        targets = (run.payload(),)
+    coordinator, _meter, _ = await _before_the_restart(
+        hass, config_data, frank, live_surface, monkeypatch, run, guard
+    )
+    if quarter:
+        for minute in range(6, 21):
+            if minute == 15:
+                await step_once(hass, coordinator, live_surface, **step_clock(1))
+            await _tick(hass, coordinator, live_surface, opens_at(0) + minute * TICK)
+    live_surface.calls.clear()
+    moment = opens_at(quarter) + 5 * TICK + gap
+
+    fresh = await _back_after(
+        hass, coordinator, live_surface, monkeypatch, moment, how=how, targets=targets
+    )
+
+    assert fresh._plan is None or not fresh._plan.resumed
+    for minute in range(6, 15):
+        at = opens_at(quarter) + minute * TICK + TICK_OFFSET
+        await _tick(hass, fresh, live_surface, at)
+    # Nothing re-armed it, in the refresh or in any tick: the dispatch is off,
+    # no enable was switched on and no dead-man was renewed.
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+    enables = [call.service for call in live_surface.steps_of(DISPATCH_ENABLE)]
+    assert "turn_on" not in enables, enables
+    renewals = [
+        call.data["value"]
+        for call in live_surface.steps_of(DISPATCH_DURATION)
+        if call.data["value"] in DISPATCH_DEADMAN_MINUTES
+    ]
+    assert renewals == [], renewals
+
+
+@pytest.mark.parametrize("minutes_in", [1, 5, 14])
+def test_the_resumed_quarter_is_the_rest_of_the_open_row_at_its_power(
+    minutes_in: int,
+) -> None:
+    from custom_components.alpha_ems_manager.execution import (
+        admit,
+        admit_plan,
+        carry_plan_verbose,
+        parse_target,
+        resumed_rest_of_quarter,
+    )
+
+    run = GRID_CHARGE
+    target = parse_target(run.payload())
+    carried = admit(target, opens_at(0) - TICK)
+    plan = admit_plan(target, run=carried, now=opens_at(0) - TICK)
+    now = opens_at(1) + minutes_in * TICK
+    rest = resumed_rest_of_quarter(plan, now)
+    assert rest is not None and rest.resumed
+    # The open row first, then every later row exactly as published.
+    assert rest.rows[0].start == opens_at(1)
+    assert rest.rows[1:] == plan.rows[2:]
+    share = (15 - minutes_in) / 15
+    open_row = plan.rows[1]
+    for field in (
+        "battery_kwh",
+        "grid_authorised_kwh",
+        "grid_export_target_kwh",
+        "grid_export_caused_kwh",
+    ):
+        assert getattr(rest.rows[0], field) == pytest.approx(
+            getattr(open_row, field) * share
+        )
+        assert getattr(rest.rows[0], field) <= getattr(open_row, field)
+    # The power is the row's own: energy and time shrink by the same share.
+    assert rest.rows[0].desired_grid_kw == open_row.desired_grid_kw
+
+    # Only on the refresh that adopted our run: otherwise the open row is never
+    # admitted for its rest (the next boundary, as before).
+    plain, _ = carry_plan_verbose(None, (), now, run=carried)
+    assert plain is None or not plain.resumed
+    resumed, refusal = carry_plan_verbose(
+        None, (), now, run=carried, resume_open_row=True
+    )
+    assert refusal is None and resumed is not None and resumed.resumed
+    assert resumed.row_covering(now).battery_kwh == pytest.approx(
+        rest.rows[0].battery_kwh
+    )
+
+
+def test_a_rest_row_is_never_resumed() -> None:
+    from custom_components.alpha_ems_manager.execution import (
+        admit,
+        admit_plan,
+        parse_target,
+        resumed_rest_of_quarter,
+    )
+
+    run = dataclasses.replace(GRID_CHARGE, name="rest", rest_quarter=1)
+    target = parse_target(run.payload())
+    carried = admit(target, opens_at(0) - TICK)
+    plan = admit_plan(target, run=carried, now=opens_at(0) - TICK)
+    assert resumed_rest_of_quarter(plan, opens_at(1) + 5 * TICK) is None
+    assert resumed_rest_of_quarter(plan, opens_at(4) + TICK) is None
+
+
+@pytest.mark.parametrize("refreshed", [False, True], ids=["before-refresh", "after"])
+async def test_a_tick_before_the_first_refresh_leaves_the_adopted_run_alone(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LapsingSurface,
+    monkeypatch,
+    refreshed: bool,
+) -> None:
+    """Point 4: the first refresh decides, not a tick that happens to run first.
+
+    The memory a restart loses is dropped by hand here, so a tick can run before
+    the first refresh (setup runs the refresh first, so it cannot otherwise).
+    """
+    from .forecast_helpers import refresh_at
+
+    run = GRID_CHARGE
+    coordinator = await _running(
+        hass, config_data, frank, live_surface, monkeypatch, run
+    )
+    await _tick(hass, coordinator, live_surface, opens_at(0) + TICK)
+    coordinator._carried = None
+    coordinator._plan = None
+    coordinator._quarter = None
+    coordinator._stage_b_ran = refreshed
+    live_surface.calls.clear()
+
+    moment = opens_at(0) + 2 * TICK
+    await _tick(hass, coordinator, live_surface, moment)
+
+    if refreshed:
+        # After a refresh "no quarter" means no authority: the orphan stop.
+        assert hass.states.get(DISPATCH_ENABLE).state == "off"
+        return
+    # Left alone: no write at all, the dispatch runs on its own dead-man.
+    assert live_surface.calls == []
+    assert read_snapshot(hass).dispatch_active
+    # The first refresh then resumes it in place, with no off/on.
+    publish(coordinator, monkeypatch, (run.payload(),))
+    live_surface.at(moment + TICK_OFFSET)
+    await refresh_at(coordinator, moment + TICK_OFFSET)
+    await hass.async_block_till_done()
+    assert coordinator._plan is not None and coordinator._plan.resumed
+    assert read_snapshot(hass).dispatch_active
+    assert live_surface.steps_of(DISPATCH_ENABLE) == []
+    assert await _tick(hass, coordinator, live_surface, moment + TICK) == 1
