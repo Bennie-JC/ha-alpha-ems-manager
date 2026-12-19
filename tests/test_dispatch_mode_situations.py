@@ -11,21 +11,23 @@ from custom_components.alpha_ems_manager.const import (
 # surplus is exported) and mode 1 charges from PV only with discharge blocked.
 
 
-def test_hold_store_pv_is_mode_1_not_executable():
+def test_hold_store_pv_is_never_mode_1_and_not_executable():
     m = d.mode_for_situation(d.SITUATION_HOLD_STORE_PV, floor_percent=35)
-    assert (m.mode, m.power_kw, m.cutoff_percent) == (1, 0.0, 35)
-    assert m.reason == "hold_store_pv_mode_1_cutoff_floor"
+    assert m.mode == 2 and m.mode != 1
+    assert (m.power_kw, m.cutoff_percent) == (0.0, 35)
+    assert m.reason == "hold_store_pv_disabled_eps_unproven"
     assert m.executable is False
     assert frozenset({2}) == CONTROL_EXECUTABLE_DISPATCH_MODES
 
 
-def test_hold_at_reserve_floor_differs_from_store_pv():
+def test_no_hold_situation_yields_mode_1():
     assert not hasattr(d, "SITUATION_RESERVE")
     hold = d.mode_for_situation(d.SITUATION_HOLD, floor_percent=40)
     store = d.mode_for_situation(d.SITUATION_HOLD_STORE_PV, floor_percent=40)
     assert (hold.mode, hold.power_kw, hold.cutoff_percent) == (2, 0.0, 40)
     assert hold.reason == "hold_mode_2_cutoff_floor"
-    assert store.mode == 1 and store.cutoff_percent == hold.cutoff_percent
+    assert hold.executable is True
+    assert store.mode == 2 and store.executable is False
 
 
 def test_unchanged_situations_and_missing_floor():

@@ -206,20 +206,21 @@ def _tick_coordinator(*, row_is_hold: bool, start: datetime, power: float | None
     return coord
 
 
-def test_refresh_explicit_hold_row_feeds_the_log_through_the_tick() -> None:
+def test_refresh_explicit_hold_row_logs_no_executed_quarter_and_names_the_reason() -> (
+    None
+):
+    # D-0387: an explicit hold row is never executed, so the executed-hold log
+    # stays empty and the record carries the disabled reason.
     q0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
     coord = _tick_coordinator(row_is_hold=True, start=q0, power=-100.0)
     coord._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
+    assert coord.hold_execution_record.reason == (
+        "financial_hold_disabled_eps_unproven"
+    )
     coord._refresh_explicit_hold_row(q0 + timedelta(minutes=2), None)
-    assert coord.hold_quarter_log.as_list() == []  # still open
-    # The hold row ends: the open quarter closes through the not-hold path.
     coord.ems_live.current_row_action = "self_consume"
     coord._refresh_explicit_hold_row(q0 + timedelta(minutes=16), None)
-    (entry,) = _hold_execution_block(coord)["quarters"]
-    assert entry["quarter_start"] == iso_utc(q0)
-    assert entry["readback_battery_power_w"] == 100.0
-    assert entry["written_cutoff_pct"] == 15
-    assert entry["held"] is True
+    assert _hold_execution_block(coord) == {"quarters": [], "current": None}
 
 
 def test_refresh_explicit_hold_row_closes_on_quarter_change() -> None:
@@ -229,9 +230,8 @@ def test_refresh_explicit_hold_row_closes_on_quarter_change() -> None:
     coord._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
     coord.ems_live.current_row_start = q1
     coord._refresh_explicit_hold_row(q1 + timedelta(minutes=1), None)
-    (entry,) = coord.hold_quarter_log.as_list()
-    assert entry["quarter_start"] == iso_utc(q0)
-    assert entry["held"] is False
+    assert coord.hold_quarter_log.as_list() == []
+    assert coord.hold_execution_record.quarter_start == iso_utc(q1)
     # Never a hold row: nothing is recorded.
     idle = _tick_coordinator(row_is_hold=False, start=q0, power=0.0)
     idle._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
@@ -293,9 +293,13 @@ def test_one_change_notifies_exactly_once() -> None:
     coord = _tick_coordinator(row_is_hold=True, start=q0, power=0.0)
     coord._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
     assert coord.async_update_listeners.call_count == 1
-    # New decision for the same quarter: one more call.
+    # The decision never changes inside a quarter any more: no call.
     coord._hold_preconditions.return_value["readback_fresh"] = False
     coord._refresh_explicit_hold_row(q0 + timedelta(minutes=2), None)
+    assert coord.async_update_listeners.call_count == 1
+    # A new quarter replaces the record: one more call.
+    coord.ems_live.current_row_start = q0 + timedelta(minutes=15)
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=16), None)
     assert coord.async_update_listeners.call_count == 2
     # Record cleared to None: one more call.
     coord.ems_live.current_row_action = "self_consume"

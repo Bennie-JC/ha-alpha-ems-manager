@@ -358,6 +358,7 @@ from .const import (
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_VERIFY_PV_SWITCH_ON,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     FLOOR_ENFORCE_ABOVE_FLOOR,
     FLOOR_ENFORCE_BACKOFF,
     FLOOR_ENFORCE_BUSY,
@@ -511,8 +512,6 @@ from .const import (
     QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION,
     QUARTER_TARGET_TOLERANCE_KWH,
     REALIZED_BENEFIT_BASIS_VERSION,
-    REASON_AT_RESERVE,
-    REASON_BELOW_RESERVE,
     REASON_VOCABULARY_CAMPAIGN_END,
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
@@ -577,12 +576,10 @@ from .const import (
 from .control import align_with_decision, decision_intent
 from .discharge_cutoff_read import discharge_cutoff_entity_pending
 from .dispatch import (
-    SITUATION_HOLD_STORE_PV,
     ChargeLimits,
     QuarterProgress,
     deadman_minutes,
     decide_for_intent,
-    mode_for_situation,
     permitted_sign,
     sign_matches_intent,
     tick_energy_cap_kw,
@@ -10157,13 +10154,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         wanted = self._held_floor_percent()
         if wanted is not None and (
             self._inverter_guards_reserve()
-            or (
-                not getattr(self, "_explicit_hold_row_now", False)
-                and not self._floor_hold_needed_now(wanted, True)
-            )
+            or getattr(self, "_explicit_hold_row_now", False)
+            or not self._floor_hold_needed_now(wanted, True)
         ):
-            # Under a guard inverter no hold is renewed, an explicit hold row
-            # included (one guard, never both). Well above the floor a power-0
+            # Under a guard inverter no hold is renewed, and never for an
+            # explicit hold row (D-0387: emergency power unproven, the row runs
+            # as self-consumption). Well above the floor a power-0
             # hold only blocks the battery while the house imports: release it,
             # the inverter supplies the house.
             await self._async_release_floor_hold(now, snapshot, active)
@@ -10391,46 +10387,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return False
 
     @callback
-    def _hold_row_stores_pv(self) -> bool:
-        """Return whether the current explicit hold row may store PV.
-
-        A plain hold (discharge blocked, PV surplus welcome): not a full hold
-        (SoC at or above the plan ceiling, or unknown) and not an
-        emergency-reserve hold (the row's reason is at or below the reserve).
-        """
-        if not getattr(self, "_explicit_hold_row_now", False):
-            return False
-        live = getattr(self, "ems_live", None)
-        if getattr(live, "current_row_reason", None) in (
-            REASON_AT_RESERVE,
-            REASON_BELOW_RESERVE,
-        ):
-            return False
-        limits = getattr(getattr(self.battery_plan, "state", None), "limits", None)
-        ceiling = getattr(limits, "max_soc_percent", None)
-        soc = self._read_soc_percent()
-        return ceiling is not None and soc is not None and soc < ceiling
-
-    @callback
     def _floor_hold_mode(self, floor: int | None) -> int:
         """Return the dispatch mode the floor hold is written in right now.
 
-        Mode 1 (power 0, cutoff at the floor) only for a PV-storing hold row
-        while the mode-1 gate is open, no outage is active and the SoC is above
-        the mode-1 floor refusal; every other case is the mode-2 hold. Arm and
-        renewal ask this one helper, so a renewal never resets the arm's mode and
-        a gate that closed in between falls back to mode 2 at once.
+        Always mode 2 (D-0387: no hold is written in mode 1, emergency power
+        unproven). Arm and renewal ask this one helper.
         """
-        if floor is None or getattr(self, "_outage_active", False):
-            return DISPATCH_MODE_SOC_CONTROL
-        if not getattr(self, "_mode1_open", False) or not self._hold_row_stores_pv():
-            return DISPATCH_MODE_SOC_CONTROL
-        choice = mode_for_situation(SITUATION_HOLD_STORE_PV, floor_percent=floor)
-        if choice.mode != DISPATCH_MODE_PV_ONLY_CHARGE:
-            return DISPATCH_MODE_SOC_CONTROL
-        if self.mode1_floor_refusal(self._read_soc_percent()) is not None:
-            return DISPATCH_MODE_SOC_CONTROL
-        return DISPATCH_MODE_PV_ONLY_CHARGE
+        return DISPATCH_MODE_SOC_CONTROL
 
     async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
         """Start the floor hold when the EMS is not steering; return the result.
@@ -10569,6 +10532,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if active:
                 await self._async_release_floor_hold(now, snapshot, True)
             return FLOOR_ENFORCE_INVERTER_GUARDS
+        if getattr(self, "_explicit_hold_row_now", False):
+            # D-0387: an explicit LP hold row writes no dispatch; an own one
+            # left behind is released.
+            if active:
+                await self._async_release_floor_hold(now, snapshot, True)
+            return FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
         # **A mode-1 row at its floor gets the hold instead.** The arm refused
         # mode 1 (the guard below is the same one), so the floor hold is written
         # here without waiting for an LP hold step.

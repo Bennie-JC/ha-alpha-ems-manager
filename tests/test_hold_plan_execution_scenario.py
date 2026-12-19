@@ -16,13 +16,10 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
-    DISPATCH_CUTOFF_SOC,
-    DISPATCH_POWER,
     NUMBER_DISCHARGE_CUTOFF_SOC,
 )
 from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
     DECISION_MODEL_SELF_CONSUME,
-    DECISION_WRITE_HOLD,
 )
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LpPlanView,
@@ -90,28 +87,27 @@ def _coordinator_at(hass, reserve, floor):
 
 
 @pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_plan_hold_is_executed_as_a_power_zero_hold(
+async def test_plan_hold_is_never_executed_and_shown_as_self_consume(
     hass: HomeAssistant, reserve, floor
 ) -> None:
+    # D-0387: no dispatch for a plain hold row, the plan shows self-consumption.
     fake = _fake(hass)
     fake.inverter_cutoff = INVERTER_CUTOFF
     fake.publish_inverter_cutoff()
     coord = _coordinator_at(hass, reserve, floor)
 
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    assert await _tick(coord, hass) == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
 
-    registers = fake.read_back()
-    expected = max(float(floor), INVERTER_CUTOFF)
-    assert fake.inverter_mode() == "dispatch"
-    assert registers[DISPATCH_POWER] == 0.0
-    assert registers[DISPATCH_CUTOFF_SOC] == expected
-    assert registers[DISPATCH_CUTOFF_SOC] >= reserve.write_floor_percent
+    assert fake.total_writes == 0
+    assert fake.inverter_mode() != "dispatch"
     assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
-    assert coord.hold_execution_record.decision == DECISION_WRITE_HOLD
+    assert coord.hold_execution_record.decision == DECISION_MODEL_SELF_CONSUME
+    assert coord.hold_execution_record.reason == (
+        const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
+    )
     row = _current_row(coord)
-    assert row["action"] == "hold"
-    assert row["battery_kw"] == 0.0
-    assert row["house_load_kw"] == HOUSE_LOAD_KW and row["pv_kw"] == 0.0
+    assert row["action"] == "self_consume"
+    assert row["battery_kw"] == -HOUSE_LOAD_KW
 
 
 @pytest.mark.parametrize("failure", ["cutoff_pending", "no_readback"])
@@ -137,7 +133,7 @@ async def test_unexecutable_plan_hold_is_shown_as_self_consume(
     assert coord._floor_hold is None
     record = coord.hold_execution_record
     assert record.decision == DECISION_MODEL_SELF_CONSUME
-    assert record.reason == const.FLOOR_ENFORCE_NO_READBACK
+    assert record.reason == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
     row = _current_row(coord)
     assert row["action"] == "self_consume"
     assert row["battery_kw"] == -HOUSE_LOAD_KW
