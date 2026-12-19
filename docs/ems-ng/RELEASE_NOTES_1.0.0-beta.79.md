@@ -40,8 +40,12 @@ gate's repository tests are green; it is synthetic proof, not live proof.
 
 ## Tests
 
-- tests/test_dispatch_deadman_short.py `test_no_inverter_register_0x0850_0x0712_0x084f_is_ever_written`
-- tests/test_register_probe.py
+- tests/test_dispatch_deadman_short.py `test_dispatch_paths_never_write_a_reserve_register`
+- tests/test_dispatch_deadman_short.py `test_only_the_managed_writer_writes_0x0850_with_an_allowed_level`
+- tests/test_backup_reserve_writer.py
+- tests/test_reserve_guard_choice.py
+- tests/test_register_probe_wiring.py
+- tests/test_options_advanced.py
 
 ## Safety (release gate conditions)
 
