@@ -379,3 +379,32 @@ def test_warm_waits_for_the_saved_migration_before_restarting(monkeypatch, tmp_p
     monkeypatch.setattr(scenarios, "_reserve", lambda a: "off")
     scenarios.warm(RestartResult("warm", "1", "1"), args)
     assert order == ["wait", "restart"]
+
+
+# --- reserve guard block ------------------------------------------------------
+
+
+@pytest.mark.parametrize("guard", seed.RESERVE_GUARDS)
+def test_plan_reads_the_guard_choice_in_both_guard_states(guard):
+    states = [
+        *_steering(),
+        _state("sensor.test_ems_reserve", "ok", reserve_guard=guard),
+    ]
+    assert checks.reserve_guard(states) == guard
+    assert checks.check_plan(states, 1, "off", expected_guard=guard).ok
+
+
+def test_plan_fails_on_a_guard_other_than_the_expected_or_unknown():
+    states = [
+        *_steering(),
+        _state("sensor.test_ems_reserve", "ok", reserve_guard="ems_fallback"),
+    ]
+    assert not checks.check_plan(states, 1, "off", expected_guard="inverter").ok
+    bad = [*_steering(), _state("sensor.test_ems_reserve", "ok", reserve_guard="x")]
+    assert not checks.check_plan(bad, 1, "off").ok
+
+
+def test_plan_without_a_guard_attribute_still_passes_unless_one_is_expected():
+    assert checks.reserve_guard(_steering()) is None
+    assert checks.check_plan(_steering(), 1, "off").ok
+    assert not checks.check_plan(_steering(), 1, "off", expected_guard="inverter").ok

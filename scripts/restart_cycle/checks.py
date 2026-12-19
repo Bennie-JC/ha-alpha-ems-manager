@@ -34,6 +34,7 @@ PLAN_RECOVERING = frozenset({"lp_recovering", "recovering", "recovery_timeout"})
 _PLAN_ATTRIBUTES = ("fallback_reason", "unavailable_reason", "reason")
 
 CUTOFF_ENTITY = f"number.{seed.SIM_OBJECT_PREFIX}dispatch_cutoff_soc"
+GUARD_ATTRIBUTE = "reserve_guard"
 RESERVE_PERCENT_SUFFIX = "_emergency_reserve_percent"
 #: Percentage points a written cutoff may sit under the reserve (rounding).
 CUTOFF_TOLERANCE = 0.5
@@ -123,15 +124,29 @@ def _reserve_percent(states: list[dict]) -> float | None:
     return None
 
 
+def reserve_guard(states: list[dict]) -> str | None:
+    """The guard choice a state carries in its ``reserve_guard`` attribute."""
+    for item in states:
+        value = _attrs(item).get(GUARD_ATTRIBUTE)
+        if value is not None:
+            return str(value)
+    return None
+
+
 def check_plan(
-    states: list[dict], cycles: int, emergency_reserve: str = "off"
+    states: list[dict],
+    cycles: int,
+    emergency_reserve: str = "off",
+    expected_guard: str | None = None,
 ) -> Check:
     """The plan is back and steers the simulated battery within the bound.
 
     ``cycles`` is the number of plan cycles it took to see a charge write on the
     simulated inverter. Fails on ``lp_missing``, on a plan still recovering, on
     no steering, and on more than ``PLAN_CYCLE_BOUND`` cycles. Raised reserve: the
-    reserve must sit above zero and no written cutoff may undercut it.
+    reserve must sit above zero and no written cutoff may undercut it. The guard
+    block's ``reserve_guard`` attribute, when present, must be one of the two
+    guard choices (and ``expected_guard``, when given).
     """
     if emergency_reserve not in seed.EMERGENCY_RESERVE_STATES:
         raise ValueError(f"unknown emergency reserve state {emergency_reserve!r}")
@@ -145,6 +160,11 @@ def check_plan(
         problems.append(f"{cycles} plan cycles, bound is {PLAN_CYCLE_BOUND}")
     writes = expect.write_problems(states)
     problems.extend(writes)
+    guard = reserve_guard(states)
+    if guard is not None and guard not in seed.RESERVE_GUARDS:
+        problems.append(f"unknown reserve guard {guard!r}")
+    elif expected_guard is not None and guard != expected_guard:
+        problems.append(f"reserve guard {guard!r}, expected {expected_guard!r}")
     if emergency_reserve == "on_raised":
         reserve = _reserve_percent(states)
         if reserve is None or reserve <= 0:

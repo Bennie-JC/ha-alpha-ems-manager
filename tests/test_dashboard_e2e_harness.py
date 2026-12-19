@@ -1321,3 +1321,14 @@ def test_seed_config_dir_puts_the_trough_on_the_current_quarter(tmp_path) -> Non
     cheapest = min(prices, key=lambda k: prices[k])
     assert prices[cheapest] == seed.WRITE_TROUGH_EUR_KWH
     assert cheapest <= datetime.now(cheapest.tzinfo) < cheapest + timedelta(minutes=15)
+
+
+def test_seed_options_follow_the_reserve_guard_choice():
+    assert seed.RESERVE_GUARDS == ("inverter", "ems_fallback")
+    base = seed.entry_options("confirmed")
+    assert seed.entry_options("confirmed", reserve_guard="inverter") == base
+    fallback = seed.entry_options("confirmed", reserve_guard="ems_fallback")
+    assert fallback["inverter_guards_reserve"] is False
+    assert "inverter_guards_reserve" not in base
+    with pytest.raises(ValueError, match="unknown reserve guard"):
+        seed.entry_options("confirmed", reserve_guard="nope")
