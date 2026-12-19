@@ -435,7 +435,7 @@ def lp_series_rows(
     prev_soc_kwh = float(view.soc0_kwh)
     delta_kwh = 0.0
     min_kwh = max_kwh = None
-    if limits is not None:
+    if callable(getattr(limits, "energy_for_soc", None)):
         min_kwh = float(limits.energy_for_soc(0.0))
         max_kwh = float(
             limits.energy_for_soc(getattr(limits, "max_soc_percent", 100.0))
