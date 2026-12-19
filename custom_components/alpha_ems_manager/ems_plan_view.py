@@ -13,8 +13,10 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, Final
 
 from .const import (
+    DECISION_MODEL_SELF_CONSUME,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
+    FLOOR_HOLD_REARM_MARGIN_PERCENT,
     PROJECTION_BASIS,
     PROJECTION_FLOOR_REACHED_TOLERANCE_KWH,
     PROJECTION_REASON_NOT_REACHED,
@@ -22,11 +24,21 @@ from .const import (
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
 from .ems.energy.expectation import EnergyExpectation, build_expectation
-from .ems.execution.hold_execution import (
-    DECISION_MODEL_SELF_CONSUME,
-    HoldExecutionRecord,
-)
-from .ems.execution.lp_floor_hold import FLOOR_HOLD_REARM_MARGIN_PERCENT
+
+
+@dataclass(frozen=True)
+class HoldExecutionRecord:
+    """The modelling decision for one plan quarter (display only).
+
+    ``quarter_start`` is the ISO UTC start of the plan quarter (the ``start``
+    format of ``lp_series_rows``). It is the only expiry key: a consumer
+    ignores a record whose ``quarter_start`` differs from the row it reads.
+    """
+
+    quarter_start: str
+    decision: str
+    reason: str
+
 
 #: ``plan_source`` attribute values: which planner the entity describes.
 PLAN_SOURCE_LP: Final = "lp"

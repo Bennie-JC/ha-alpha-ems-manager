@@ -37,9 +37,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     plan_dispatch_stop,
     plan_marker_claim,
 )
-from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
-    decide_hold_execution,
-)
 from custom_components.alpha_ems_manager.ems.outage.state import OutageState
 from tests.dispatch_labels import STANDARD_MODE_LABELS
 
@@ -194,51 +191,6 @@ async def test_the_gate_does_not_depend_on_the_executor_wiring() -> None:
     assert outage_const.OUTAGE_EXECUTOR_WIRED is False
     src = inspect.getsource(async_execute)
     assert "OUTAGE_EXECUTOR_WIRED" not in src
-
-
-# -- AC-4: the hold decision --------------------------------------------------
-
-
-@pytest.mark.parametrize(("reserve", "floor"), _STATES)
-@pytest.mark.parametrize("control_mode_active", [True, False])
-@pytest.mark.parametrize("readback_fresh", [True, False])
-@pytest.mark.parametrize("run_in_progress", [True, False])
-@pytest.mark.parametrize("dispatch_foreign", [True, False])
-def test_an_active_outage_models_self_consume_whatever_else(
-    reserve,
-    floor,
-    control_mode_active,
-    readback_fresh,
-    run_in_progress,
-    dispatch_foreign,
-) -> None:
-    decision = decide_hold_execution(
-        row_is_hold=True,
-        control_mode_active=control_mode_active,
-        readback_fresh=readback_fresh,
-        inverter_cutoff_known=True,
-        run_in_progress=run_in_progress,
-        dispatch_foreign=dispatch_foreign,
-        floor_percent=floor,
-        outage_active=True,
-    )
-    assert not decision.write
-    assert decision.decision == "model_self_consume"
-    assert decision.reason == const.FLOOR_ENFORCE_OUTAGE
-
-
-def test_a_non_hold_row_is_still_not_applicable_during_an_outage() -> None:
-    decision = decide_hold_execution(
-        row_is_hold=False,
-        control_mode_active=True,
-        readback_fresh=True,
-        inverter_cutoff_known=True,
-        run_in_progress=False,
-        dispatch_foreign=False,
-        floor_percent=20,
-        outage_active=True,
-    )
-    assert decision.reason == "not_a_hold"
 
 
 # -- the signal ---------------------------------------------------------------

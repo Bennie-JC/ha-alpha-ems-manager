@@ -289,7 +289,7 @@ def test_net_value_with_real_lp_series_rows():
 
 def test_plan_series_sensor_with_a_smoothed_and_an_overlaid_quarter(monkeypatch):
     """#3058: the series sensor publishes consistent real rows for both."""
-    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+    from custom_components.alpha_ems_manager.ems_plan_view import (
         HoldExecutionRecord,
     )
 

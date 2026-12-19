@@ -107,6 +107,7 @@ from .const import (
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
+    DECISION_MODEL_SELF_CONSUME,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
@@ -219,7 +220,6 @@ from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.decision import QuarterDecision, signed_power_kw
 from .ems.execution.decision import as_view as decision_view
-from .ems.execution.hold_execution import DECISION_MODEL_SELF_CONSUME
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,

@@ -73,10 +73,6 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     RiskAssessment,
     RiskLevel,
 )
-from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
-    FLOOR_HOLD_REARM_MARGIN_PERCENT,
-    FLOOR_HOLD_RELEASE_MARGIN_PERCENT,
-)
 from custom_components.alpha_ems_manager.execution import QuarterRow
 
 from .beta36_trace import (
@@ -114,6 +110,9 @@ NON_EXECUTABLE_REASON = "lp_other_intent"
 RUN_WINDOW = timedelta(hours=2)
 
 RESERVE_STATES = ("off", "on_not_raised", "on_raised")
+
+# Margin above the floor from which an own hold used to be released.
+FLOOR_HOLD_RELEASE_MARGIN_PERCENT = 5.0
 
 
 def reserve_decision(state: str) -> ReserveDecision | None:
@@ -305,11 +304,7 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
     assert float(hass.states.get(DISPATCH_POWER).state) == 0.0, trace
     assert coordinator._applied_setpoint_kw is None, trace
     assert all(float(c) >= 4 for c in cutoffs), trace
-    if soc <= floor + FLOOR_HOLD_REARM_MARGIN_PERCENT:
-        # The refresh's own reset may restore the resting cutoff first; the last
-        # write is the one that stays.
-        assert cutoffs and float(cutoffs[-1]) == floor, trace
-    elif soc > floor + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
+    if soc > floor + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
         assert hass.states.get(DISPATCH_ENABLE).state == "off", trace
         assert cutoffs and float(cutoffs[-1]) < floor, trace
 
