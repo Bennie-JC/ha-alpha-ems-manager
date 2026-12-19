@@ -1647,42 +1647,6 @@ def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
     return steps == plan_dispatch_cleanup(cutoffs[0].value)
 
 
-def plan_dispatch_floor_hold(
-    floor_soc_percent: int,
-    duration_minutes: int,
-    mode_labels: Mapping[int, str] | None = None,
-    pv_enabled: bool = True,
-    mode: int = DISPATCH_MODE_SOC_CONTROL,
-) -> tuple[CommandStep, ...]:
-    """Return the volatile dispatch writes that hold the battery at the floor.
-
-    ``pv_enabled`` False is the curtail command (PV switch off, battery idle at
-    the same floor); only the PV-switch flag lets it past :func:`dispatch_refusal`.
-
-    Mode 2 (``mode``, default), power 0, cutoff at the (already rounded) reserve
-    floor, PV on. ``mode`` 1 is the gated PV-storing hold (power 0 as well, so
-    discharge stays blocked while PV may charge); the caller sends it under the
-    gated intent and only while the mode-1 gate is open. Used at
-    a row end with no next row and on a stop instead of :func:`plan_dispatch_cleanup`
-    when a floor applies: after a dispatch expires AlphaESS returns to normal
-    operation and can self-consume below the reserve. Every step is a dispatch
-    register, never a flash-backed one.
-
-    **The owner marker is claimed first, as every own arm does** (#2113): stage
-    one, :func:`plan_marker_claim`, then the parameters with the enable last. A
-    hold written with the marker off read as somebody else's dispatch once the
-    in-memory hold was gone, and the next own run refused to start beside it.
-    """
-    return plan_marker_claim() + plan_dispatch_arm(
-        mode=mode,
-        mode_labels=mode_labels,
-        power_kw=0.0,
-        cutoff_soc_percent=floor_soc_percent,
-        duration_minutes=duration_minutes,
-        pv_enabled=pv_enabled,
-    )
-
-
 def plan_release_marker() -> tuple[CommandStep, ...]:
     """Return the single step that clears a stale marker.
 
