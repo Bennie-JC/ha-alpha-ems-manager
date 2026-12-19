@@ -362,14 +362,36 @@ def reserve_options(emergency_reserve: str) -> dict[str, Any]:
     raise ValueError(f"unknown emergency reserve state {emergency_reserve!r}")
 
 
-def entry_options(scenario: str, emergency_reserve: str = "off") -> dict[str, Any]:
+#: Reserve guard choices of the guard block (``reserve_guard``): the inverter
+#: holds the reserve once its read-back matches the target; otherwise the EMS
+#: fallback hold stays. A seeded setup can start with the release option off,
+#: which pins the guard to ``ems_fallback``.
+RESERVE_GUARDS = ("inverter", "ems_fallback")
+
+
+def guard_options(reserve_guard: str | None) -> dict[str, Any]:
+    """Options for one guard choice; ``None`` and ``inverter`` keep the default."""
+    if reserve_guard in (None, "inverter"):
+        return {}
+    if reserve_guard == "ems_fallback":
+        return {"inverter_guards_reserve": False}
+    raise ValueError(f"unknown reserve guard {reserve_guard!r}")
+
+
+def entry_options(
+    scenario: str,
+    emergency_reserve: str = "off",
+    reserve_guard: str | None = None,
+) -> dict[str, Any]:
     """Synthetic entry options: ``blocked`` (tariffs unset) or ``confirmed``.
 
-    ``emergency_reserve`` is one of ``EMERGENCY_RESERVE_STATES``.
+    ``emergency_reserve`` is one of ``EMERGENCY_RESERVE_STATES``;
+    ``reserve_guard`` is one of ``RESERVE_GUARDS`` or ``None`` (the default).
     """
     return {
         **_scenario_options(scenario),
         **reserve_options(emergency_reserve),
+        **guard_options(reserve_guard),
     }
 
 
