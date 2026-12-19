@@ -1072,3 +1072,54 @@ async def test_a_tick_before_the_first_refresh_leaves_the_adopted_run_alone(
     assert read_snapshot(hass).dispatch_active
     assert live_surface.steps_of(DISPATCH_ENABLE) == []
     assert await _tick(hass, coordinator, live_surface, moment + TICK) == 1
+
+
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "omits-run"])
+async def test_first_refresh_after_restart_keeps_or_withdraws_the_restored_run(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LapsingSurface,
+    monkeypatch,
+    empty: bool,
+) -> None:
+    """#3082 through the refresh path: restart memory dropped, first refresh runs."""
+    from .forecast_helpers import refresh_at
+
+    run = GRID_CHARGE
+    coordinator = await _running(
+        hass, config_data, frank, live_surface, monkeypatch, run
+    )
+    await _tick(hass, coordinator, live_surface, opens_at(0) + TICK)
+    run_id = coordinator._carried.run_id
+    coordinator._carried = None
+    coordinator._plan = None
+    coordinator._quarter = None
+    coordinator._stage_b_ran = False
+    coordinator._dispatch_gap_records.clear()
+
+    moment = opens_at(0) + 2 * TICK
+    if empty:
+        publish(coordinator, monkeypatch, ())
+    else:
+        other = dataclasses.replace(run, name="other").payload()
+        other["window_start"] = opens_at(9).isoformat()
+        other["window_end"] = opens_at(10).isoformat()
+        other["plan_id"] = "another"
+        publish(coordinator, monkeypatch, (other,))
+    live_surface.at(moment + TICK_OFFSET)
+    await refresh_at(coordinator, moment + TICK_OFFSET)
+    await hass.async_block_till_done()
+
+    reasons = [
+        r["reason"]
+        for r in coordinator.dispatch_gap_report
+        if r["kind"] == "restored_run"
+    ]
+    if empty:
+        assert coordinator._carried is not None
+        assert coordinator._carried.run_id == run_id
+        assert reasons == []
+    else:
+        assert reasons == [const.GAP_REASON_RESTORED_RUN_NOT_STARTED]
