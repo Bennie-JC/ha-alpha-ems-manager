@@ -1045,6 +1045,7 @@
         "no_finalised_days": "No finalised day is available yet, so there is no value to show.",
         "no_soc_source": "The battery state of charge or capacity is not available, so the net return cannot be accounted yet.",
         "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated.",
+        "legacy_baseline_pending": "The saved days predate the self-consumption comparison, so a value appears once a day has been sealed with it.",
         "no_self_consumption_baseline": "The battery could not be described when the days were sealed, so plain self-consumption cannot be rebuilt from the measured flows.",
         "no_flows_yet": "No energy flows have been measured yet.",
         "not_configured": "This is not configured, so there is no value to show.",

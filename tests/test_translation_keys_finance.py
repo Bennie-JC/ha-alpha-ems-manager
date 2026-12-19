@@ -30,6 +30,7 @@ from custom_components.alpha_ems_manager.const import (
     SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
 )
 from custom_components.alpha_ems_manager.data_provider.reasons import (
+    REASON_LEGACY_BASELINE_PENDING,
     REASON_NO_SELF_CONSUMPTION_BASELINE,
 )
 from tests.test_translations import EXPECTED_OPTIONS_FIELDS
@@ -85,6 +86,7 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "entity.sensor.payback_heat_pump.name",
     "entity.sensor.savings_vs_no_battery.name",
     "entity.sensor.savings_vs_self_consumption.name",
+    "selector.unavailable_reason.options.legacy_baseline_pending",
     "selector.unavailable_reason.options.no_self_consumption_baseline",
     "options.step.economics.data.battery_residual_value_percent",
     "options.step.economics.data.battery_expected_life_cycles",
@@ -150,6 +152,7 @@ def derived_keys(en: dict[str, Any]) -> set[str]:
     for sensor in FINANCE_SENSORS:
         keys |= set(_leaves(en["entity"]["sensor"][sensor], f"{SENSOR_PREFIX}{sensor}"))
     keys.add(f"{REASON_PREFIX}{REASON_NO_SELF_CONSUMPTION_BASELINE}")
+    keys.add(f"{REASON_PREFIX}{REASON_LEGACY_BASELINE_PENDING}")
     return keys
 
 

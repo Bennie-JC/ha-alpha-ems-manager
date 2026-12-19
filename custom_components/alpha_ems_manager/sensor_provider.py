@@ -36,6 +36,7 @@ from .data_provider.reasons import (
     REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
     REASON_LEARNING_IN_PROGRESS,
+    REASON_LEGACY_BASELINE_PENDING,
     REASON_NO_CHALLENGER_FORECAST,
     REASON_NO_CHANGE_PLANNED,
     REASON_NO_DAY_DATA,
@@ -280,6 +281,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_SELF_CONSUMPTION_BASELINE: (
         "The battery could not be described when the days were sealed, so "
         "plain self-consumption cannot be rebuilt from the measured flows."
+    ),
+    REASON_LEGACY_BASELINE_PENDING: (
+        "The saved days predate the self-consumption comparison, so a value "
+        "appears once a day has been sealed with it."
     ),
     REASON_NO_FLOWS_YET: "No energy flows have been measured yet.",
     REASON_NOT_CONFIGURED: "This is not configured, so there is no value to show.",
@@ -1158,11 +1163,18 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
         used = tuple(d for d in days if d.self_consumption_total_eur is not None)
     if not used:
         if days:
-            code = (
-                REASON_NO_SELF_CONSUMPTION_BASELINE
-                if key == SAVINGS_SELF_CONSUMPTION_KEY
-                else REASON_NO_DAY_DATA
-            )
+            code = REASON_NO_DAY_DATA
+            if key == SAVINGS_SELF_CONSUMPTION_KEY:
+                # Sealing sets the realised cash and the total together (both
+                # None when the battery is not describable). A day with the
+                # cash but no total is therefore a legacy day, written before
+                # the total existed; a new sealed day fixes it.
+                legacy = any(d.self_consumption_realized_eur is not None for d in days)
+                code = (
+                    REASON_LEGACY_BASELINE_PENDING
+                    if legacy
+                    else REASON_NO_SELF_CONSUMPTION_BASELINE
+                )
         else:
             code = _no_sealed_day_reason(coordinator)
         return reading(quantity, Kind.REALISED, None, "EUR", reason=code)
