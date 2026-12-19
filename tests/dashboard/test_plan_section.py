@@ -434,10 +434,8 @@ def test_upcoming_shows_a_modelled_hold_from_real_lp_series_rows():
     """A hold row modelled as self_consume feeds the "covers house load" line."""
     from datetime import UTC, datetime
 
-    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
-        HoldExecutionRecord,
-    )
     from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
         LpPlanView,
         lp_series_rows,
     )
@@ -496,10 +494,8 @@ def test_upcoming_card_follows_the_reserve_covered_row_from_real_rows(reserve):
     """#3107: a reserve-covered current quarter is hold, so it gets no block."""
     from datetime import UTC, datetime
 
-    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
-        HoldExecutionRecord,
-    )
     from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
         LpPlanView,
         lp_series_rows,
     )
@@ -570,10 +566,8 @@ def test_upcoming_card_with_real_rows_of_a_smoothed_and_an_overlaid_quarter():
     """#3058: a smoothed hold shows no block; the overlaid quarter does."""
     from datetime import UTC, datetime
 
-    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
-        HoldExecutionRecord,
-    )
     from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
         LpPlanView,
         lp_series_rows,
     )

@@ -123,7 +123,7 @@ from .ems_bridge import (
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
-from .ems_plan_view import advice_action, charge_ceiling_report, iso_utc, quarter_floor
+from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
     _planner_power_limits,
@@ -201,21 +201,6 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     block["last_stop"] = getattr(coordinator, "last_stop", None)
     block["recent_stops"] = list(getattr(coordinator, "recent_stops", None) or [])
     return block
-
-
-def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
-    """Return the executed hold quarters and the running hold record (read only)."""
-    log = getattr(coordinator, "hold_quarter_log", None)
-    record = getattr(coordinator, "hold_execution_record", None)
-    running = iso_utc(quarter_floor(dt_util.utcnow()))
-    current = None
-    if record is not None and record.quarter_start == running:
-        current = {
-            "quarter_start": record.quarter_start,
-            "decision": record.decision,
-            "reason": record.reason,
-        }
-    return {"quarters": log.as_list() if log is not None else [], "current": current}
 
 
 QUARTER_HISTORY_LIMIT = 96
@@ -2732,7 +2717,6 @@ async def async_get_config_entry_diagnostics(
         "execution": _execution_block(coordinator),
         # Executed explicit hold quarters: written command against the read-back
         # (#2718). In memory, at most 96, oldest first.
-        "hold_execution": _hold_execution_block(coordinator),
         "quarter_history": _quarter_history_block(coordinator),
         "register_probe": register_probe_block(
             getattr(coordinator, "register_probe", None)

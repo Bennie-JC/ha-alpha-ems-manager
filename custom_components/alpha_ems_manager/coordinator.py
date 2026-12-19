@@ -283,6 +283,7 @@ from .const import (
     DEADMAN_EXPECTED_END_TOLERANCE,
     DEADMAN_REVIEW_MIN_AGE,
     DEADMAN_SHORT_RETRY,
+    DECISION_MODEL_SELF_CONSUME,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
@@ -356,6 +357,9 @@ from .const import (
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_VERIFY_PV_SWITCH_ON,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
+    FLOOR_ENFORCE_OUTAGE,
+    FLOOR_HOLD_REARM_MARGIN_PERCENT,
     GAP_REASON_CAMPAIGN_ENDED_NO_START,
     GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
     GAP_REASON_RESTORED_RUN_NOT_STARTED,
@@ -597,12 +601,6 @@ from .ems.execution.export_gate import (
 )
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import financial_reserve_target
-from .ems.execution.hold_execution import (
-    HoldExecutionRecord,
-    HoldQuarterLog,
-    decide_hold_execution,
-)
-from .ems.execution.lp_floor_hold import FLOOR_HOLD_REARM_MARGIN_PERCENT
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -672,6 +670,7 @@ from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_plan_view import (
     PLAN_SOURCE_LP,
+    HoldExecutionRecord,
     LpPlanView,
     iso_utc,
     lp_plan_projection,
@@ -3319,7 +3318,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: when the current row is not a hold. Not persisted.
         self._hold_execution_record: HoldExecutionRecord | None = None
         #: Executed explicit hold quarters, at most 96, diagnostics only.
-        self.hold_quarter_log: HoldQuarterLog = HoldQuarterLog()
         #: The dispatch mode register as the physical tick last read it (shown
         #: read-only on the reserve status card; never used to decide anything).
         self.dispatch_register_mode: float | None = None
@@ -10124,49 +10122,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return getattr(self, "_hold_execution_record", None)
 
     @callback
-    def _hold_preconditions(self, now: datetime, snapshot: Any) -> dict[str, Any]:
-        """Live preconditions of ``decide_hold_execution``, without the row.
-
-        The single source for the per-row decision record and for
-        ``hold_executable`` so the two cannot drift apart.
-        """
-        active = bool(snapshot is not None and snapshot.dispatch_active)
-        wanted = self._floor_hold_percent()
-        return {
-            "control_mode_active": (
-                self.control_mode == CONTROL_MODE_ACTIVE
-                and bool(self.config.control_execution_enabled)
-            ),
-            "readback_fresh": snapshot is not None and wanted is not None,
-            "inverter_cutoff_known": (
-                self._known_inverter_cutoff()[0] is not None
-                and not self._inverter_cutoff_pending()
-            ),
-            "run_in_progress": self._run_owns_battery(now, snapshot),
-            "dispatch_foreign": (
-                active and not _ownership_is_ours(self._ownership_now(snapshot, now))
-            ),
-            "floor_percent": wanted,
-            "outage_active": getattr(self, "_outage_active", False),
-            "inverter_guards": self._inverter_guards_reserve(),
-        }
-
-    @callback
     def hold_executable(self, now: datetime, snapshot: Any = None) -> bool:
-        """Return whether a hold row could be written now (the row aside).
+        """Return whether a hold row could be written now: never.
 
-        Without ``snapshot`` the one of the last tick is used; with none the
-        answer is False. Read only.
+        No hold is written through the dispatch (the plan models it as
+        self-consumption), so this is always False.
         """
-        if snapshot is None:
-            snapshot = getattr(self, "_hold_snapshot", None)
-        try:
-            return decide_hold_execution(
-                row_is_hold=True, **self._hold_preconditions(now, snapshot)
-            ).write
-        except Exception:
-            _LOGGER.debug("hold_executable failed", exc_info=True)
-            return False
+        return False
 
     @callback
     def _refresh_explicit_hold_row(self, now: datetime, snapshot: Any) -> None:
@@ -10206,18 +10168,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         before = self._hold_record_identity()
         if not is_hold:
             self._hold_execution_record = None
-            self._observe_hold_execution(None)
             self._notify_if_hold_record_changed(before)
             return
-        decision = decide_hold_execution(
-            row_is_hold=True, **self._hold_preconditions(now, snapshot)
-        )
         self._hold_execution_record = HoldExecutionRecord(
             quarter_start=str(iso_utc(start)),
-            decision=decision.decision,
-            reason=decision.reason,
+            decision=DECISION_MODEL_SELF_CONSUME,
+            reason=(
+                FLOOR_ENFORCE_OUTAGE
+                if getattr(self, "_outage_active", False)
+                else FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
+            ),
         )
-        self._observe_hold_execution(self._hold_execution_record)
         self._notify_if_hold_record_changed(before)
 
     def _hold_record_identity(self) -> tuple[str, str] | None:
@@ -10231,18 +10192,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Notify listeners once when the record identity changed (next_action)."""
         if self._hold_record_identity() != before:
             self.async_update_listeners()
-
-    @callback
-    def _observe_hold_execution(self, record: HoldExecutionRecord | None) -> None:
-        """Feed the executed-hold log (diagnostics only).
-
-        No hold is written through the dispatch any more, so no quarter counts as
-        executed: the log is only told that nothing was held.
-        """
-        try:
-            self.hold_quarter_log.observe(None)
-        except Exception:
-            _LOGGER.debug("hold execution log failed", exc_info=True)
 
     @callback
     def _run_owns_battery(self, now: datetime, snapshot: Any) -> bool:
