@@ -22,7 +22,7 @@ from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
 )
 
 from .test_floor_enforcement_own_mode import NOW, _fake, _snapshot
-from .test_floor_hold_explicit_row import _row, _tick
+from .test_floor_hold_explicit_row import _arm_own_hold, _row, _tick
 
 # Registers the hold path must never write (D-0380): the persistent cutoff and
 # the reserve registers go through other writers only.
@@ -33,14 +33,23 @@ def _guard(coord, value: bool) -> None:
     coord._inverter_guards_reserve = lambda: value
 
 
+async def _own_hold_then_hold_row(hass):
+    """A hold of ours stands (written in own mode); then the row becomes a hold."""
+    fake = _fake(hass)
+    coord = _row(hass)
+    _arm_own_hold(coord)
+    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    assert fake.inverter_mode() == "dispatch"
+    coord.ems_live.own_mode_active = False
+    coord.ems_live.current_row_action = "hold"
+    return fake, coord
+
+
 async def test_guard_inverter_releases_an_own_hold_and_writes_no_new_one(
     hass: HomeAssistant,
 ) -> None:
     """AC-1 and AC-8: the active hold goes, nothing new is written."""
-    fake = _fake(hass)
-    coord = _row(hass)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    assert fake.inverter_mode() == "dispatch"
+    fake, coord = await _own_hold_then_hold_row(hass)
     _guard(coord, True)
     for minute in range(1, 6):
         await _tick(coord, hass, NOW + timedelta(minutes=minute))
@@ -70,16 +79,14 @@ async def test_guard_inverter_with_a_hold_row_and_no_hold_writes_nothing(
         assert fake.writes(name) == 0
     record = coord.hold_execution_record
     assert record.decision == DECISION_MODEL_SELF_CONSUME
-    assert record.reason == const.FLOOR_ENFORCE_INVERTER_GUARDS
+    assert record.reason == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
 
 
 async def test_guard_inverter_releases_a_restored_own_dispatch(
     hass: HomeAssistant,
 ) -> None:
     """A dispatch left behind by a restart (no in-memory hold) is released."""
-    fake = _fake(hass)
-    first = _row(hass)
-    assert await _tick(first, hass) == const.FLOOR_ENFORCE_WRITTEN
+    fake, _first = await _own_hold_then_hold_row(hass)
     fresh = _row(hass)
     _guard(fresh, True)
     await _tick(fresh, hass, NOW + timedelta(minutes=1))
@@ -87,27 +94,26 @@ async def test_guard_inverter_releases_a_restored_own_dispatch(
     assert fresh._floor_hold is None
 
 
-async def test_ems_fallback_still_writes_the_hold_row(hass: HomeAssistant) -> None:
-    """AC-3: a mismatch or stale read-back keeps the old hold path."""
+async def test_ems_fallback_writes_no_hold_for_a_hold_row(
+    hass: HomeAssistant,
+) -> None:
+    """D-0387: without the inverter guard a hold row still writes nothing."""
     fake = _fake(hass)
     coord = _row(hass)
     _guard(coord, False)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    assert fake.inverter_mode() == "dispatch"
-    # The renewal keeps the hold while the row holds.
+    assert await _tick(coord, hass) == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
     coord.ems_live.current_row_start = NOW + timedelta(minutes=15)
     await _tick(coord, hass, NOW + timedelta(minutes=20))
-    assert coord._floor_hold is not None
-    assert fake.inverter_mode() == "dispatch"
+    assert fake.total_writes == 0
+    assert coord._floor_hold is None
+    assert fake.inverter_mode() != "dispatch"
 
 
 async def test_outage_still_releases_under_a_guard_inverter(
     hass: HomeAssistant,
 ) -> None:
     """AC-4: the outage gate stops the hold and writes no new one."""
-    fake = _fake(hass)
-    coord = _row(hass)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    fake, coord = await _own_hold_then_hold_row(hass)
     _guard(coord, True)
     coord._outage_active = True
     snap = _snapshot(hass)
@@ -174,10 +180,8 @@ async def test_guard_inverter_leaves_the_dead_man_duration_alone(
     hass: HomeAssistant,
 ) -> None:
     """AC-4 dead-man: the hold carries a duration; under a guard none is written."""
-    fake = _fake(hass)
-    coord = _row(hass)
+    fake, coord = await _own_hold_then_hold_row(hass)
     _guard(coord, False)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
     assert fake.registers[DISPATCH_DURATION] > 0
     assert fake.writes(DISPATCH_DURATION) > 0
     _guard(coord, True)

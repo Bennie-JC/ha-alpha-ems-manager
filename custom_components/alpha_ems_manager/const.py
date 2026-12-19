@@ -1519,6 +1519,9 @@ FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 #: The inverter's own backup reserve is the one guard (fresh matching read-back):
 #: the EMS writes and renews no reserve or floor hold, an own hold is released.
 FLOOR_ENFORCE_INVERTER_GUARDS: Final = "inverter_guards_reserve"
+# D-0387: no dispatch mode is proven emergency-power-safe, so an explicit LP
+# hold row never writes or renews a dispatch (it runs as self-consumption).
+FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN: Final = "financial_hold_disabled_eps_unproven"
 #: The outage gate is open (suspected, partial, confirmed or recovering): no hold
 #: is written, and a running hold or run is stopped.
 FLOOR_ENFORCE_OUTAGE: Final = "outage_active"

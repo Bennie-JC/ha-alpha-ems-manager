@@ -170,11 +170,11 @@ def test_a_non_zero_power_of_the_wrong_sign_is_refused() -> None:
 
 @pytest.mark.parametrize("reserve", STATES)
 @pytest.mark.parametrize("gate", [True, False])
-def test_mode_choice_follows_gate_and_floor_refusal(reserve, gate) -> None:
+def test_mode_choice_is_always_mode_two(reserve, gate) -> None:
+    # D-0387: no hold is written in mode 1, also not with the gate open.
     coord = _coord(reserve, gate=gate)
     floor = _floor_of(reserve)
-    want = DISPATCH_MODE_PV_ONLY_CHARGE if gate else DISPATCH_MODE_SOC_CONTROL
-    assert coord._floor_hold_mode(floor) == want
+    assert coord._floor_hold_mode(floor) == DISPATCH_MODE_SOC_CONTROL
     coord._soc = float(floor)  # at the floor refusal
     assert coord._floor_hold_mode(floor) == DISPATCH_MODE_SOC_CONTROL
 
@@ -206,14 +206,8 @@ def _snap(active=True):
 
 
 @pytest.mark.parametrize("reserve", STATES)
-async def test_arm_writes_mode_one_under_the_gated_intent(reserve) -> None:
+async def test_arm_with_the_gate_open_still_writes_mode_two(reserve) -> None:
     coord = _coord(reserve, gate=True)
-    coord._floor_hold_percent = lambda: _floor_of(reserve)
-    coord._safe_dispatch_cutoff = lambda wanted: wanted
-    coord._plan_floor_percent = lambda: _floor_of(reserve)
-    coord._reserve_floor_percent = lambda: None
-    coord._known_inverter_cutoff = lambda: (10.0, None)
-    # drive the write path the arm uses
     floor = _floor_of(reserve)
     mode = coord._floor_hold_mode(floor)
     steps = plan_dispatch_floor_hold(floor, 20, LABELS, mode=mode)
@@ -221,9 +215,9 @@ async def test_arm_writes_mode_one_under_the_gated_intent(reserve) -> None:
         steps, floor, now=NOW, verify=None, mode=mode
     )
     ((sent, intent),) = coord.sent
-    assert _mode_of(sent) == 1
-    assert intent == EXECUTION_INTENT_PV_ONLY_CHARGE
-    assert coord._floor_hold_written_mode == 1
+    assert _mode_of(sent) == 2
+    assert intent is None
+    assert coord._floor_hold_written_mode == 2
     assert {s.value for s in sent if s.entity_id == DISPATCH_POWER} == {0.0}
 
 
@@ -237,8 +231,8 @@ async def test_a_mode_two_arm_sends_no_intent_override() -> None:
     assert coord._floor_hold_written_mode == 2
 
 
-def _renew_rig(reserve, *, gate: bool, held_mode: int):
-    coord = _coord(reserve, gate=gate, held_mode=held_mode)
+def _renew_rig(reserve, *, gate: bool, held_mode: int, row="self_consume"):
+    coord = _coord(reserve, gate=gate, held_mode=held_mode, row=row)
     floor = _floor_of(reserve)
     coord._floor_hold = (floor, NOW - timedelta(minutes=30))
     coord._set_floor_hold = lambda value: setattr(coord, "_floor_hold", value)
@@ -251,16 +245,16 @@ def _renew_rig(reserve, *, gate: bool, held_mode: int):
 
 
 @pytest.mark.parametrize("reserve", STATES)
-async def test_renewal_of_a_mode_one_hold_writes_mode_one(reserve) -> None:
-    coord = _renew_rig(reserve, gate=True, held_mode=1)
+async def test_renewal_with_the_gate_open_writes_mode_two(reserve) -> None:
+    coord = _renew_rig(reserve, gate=True, held_mode=2)
     await coord._async_renew_floor_hold(NOW, _snap())
     ((steps, intent),) = coord.sent
-    assert _mode_of(steps) == 1
-    assert intent == EXECUTION_INTENT_PV_ONLY_CHARGE
+    assert _mode_of(steps) == 2
+    assert intent is None
 
 
 @pytest.mark.parametrize("reserve", STATES)
-async def test_a_gate_closed_after_the_arm_makes_the_renewal_mode_two(reserve) -> None:
+async def test_a_leftover_mode_one_record_is_renewed_in_mode_two(reserve) -> None:
     coord = _renew_rig(reserve, gate=False, held_mode=1)
     # not yet due and the floor unchanged: the mode change alone forces the write
     coord._floor_hold = (_floor_of(reserve), NOW)
@@ -271,13 +265,36 @@ async def test_a_gate_closed_after_the_arm_makes_the_renewal_mode_two(reserve) -
     assert coord._floor_hold_written_mode == 2
 
 
-async def test_an_unchanged_mode_one_hold_is_not_resent_before_due() -> None:
+async def test_an_unchanged_mode_two_hold_is_not_resent_before_due() -> None:
     reserve = STATES[0].values[0]
-    coord = _renew_rig(reserve, gate=True, held_mode=1)
+    coord = _renew_rig(reserve, gate=True, held_mode=2)
     coord._floor_hold = (_floor_of(reserve), NOW)
     # beta.77.1: the renewal is due every 60 s, so 30 s after the write is early.
     await coord._async_renew_floor_hold(NOW + timedelta(seconds=30), _snap())
     assert coord.sent == []
+
+
+@pytest.mark.parametrize("reserve", STATES)
+async def test_renewal_for_an_explicit_hold_row_releases_and_never_writes_a_hold(
+    reserve,
+) -> None:
+    coord = _renew_rig(reserve, gate=True, held_mode=2, row="hold")
+    coord._resting_cutoff = lambda snapshot: 10.0
+    coord._release_receipt = None
+    coord._execution_identity = lambda: "run-1"
+    verifies: list = []
+    inner = coord._async_send_locked
+
+    async def send(steps, *, now, verify, intent=None):
+        verifies.append(verify)
+        return await inner(steps, now=now, verify=verify, intent=intent)
+
+    coord._async_send_locked = send
+    await coord._async_renew_floor_hold(NOW, _release_snap())
+    assert coord._floor_hold is None
+    # Only the stop (and the cleanup) went out, never a hold write.
+    assert verifies
+    assert set(verifies) <= {const.EXECUTION_VERIFY_DISPATCH_INACTIVE, None}
 
 
 # -- charging under a mode-1 hold is not a failure -----------------------------
@@ -330,18 +347,17 @@ def test_coordinator_feed_reports_the_written_mode_while_charging() -> None:
 
 
 @pytest.mark.parametrize("reserve", STATES)
-async def test_enforce_arms_mode_one_and_charging_is_no_failure(
+async def test_enforce_with_the_gate_open_writes_the_reserve_hold_in_mode_two(
     hass, reserve, monkeypatch
 ) -> None:
-    from .test_floor_enforcement_own_mode import _fake, _snapshot
-    from .test_floor_hold_explicit_row import _row, _tick
+    from .test_floor_enforcement_own_mode import _fake
+    from .test_floor_hold_explicit_row import _arm_own_hold, _row, _tick
 
     fake = _fake(hass)
     coord = _row(hass, reserve, soc=SOC)
+    _arm_own_hold(coord)
     coord._mode1_open = True
     coord._outage_active = False
-    plan = coord.data["battery_plan"]
-    plan.state = SimpleNamespace(limits=SimpleNamespace(max_soc_percent=95.0))
     monkeypatch.setattr(coord_mod, "read_discharge_cutoff_percent", lambda hass: 10.0)
     seen: list = []
     inner = coord._async_send_locked
@@ -352,18 +368,9 @@ async def test_enforce_arms_mode_one_and_charging_is_no_failure(
 
     coord._async_send_locked = send
     assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    assert coord._floor_hold_written_mode == 1
-    assert seen[0] == EXECUTION_INTENT_PV_ONLY_CHARGE
+    assert coord._floor_hold_written_mode == 2
+    assert seen[0] is None
     assert fake.registers[DISPATCH_POWER] == 0.0
-    writes = fake.total_writes
-    # PV is charging the battery: the next tick (before the 60 s renewal is due)
-    # neither resets nor fails.
-    coord._read_power = lambda entity: -2500.0
-    assert await _tick(coord, hass, now=NOW + timedelta(seconds=30)) == (
-        const.FLOOR_ENFORCE_HELD
-    )
-    assert fake.total_writes == writes
-    assert _snapshot(hass).dispatch_active
 
 
 # -- release receipt of a floor hold (#2900) -----------------------------------

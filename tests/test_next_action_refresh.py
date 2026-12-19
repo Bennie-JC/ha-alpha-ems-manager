@@ -78,7 +78,8 @@ async def test_next_action_follows_a_changed_and_a_cleared_record(
     assert coordinator.hold_execution_record.decision == "model_self_consume"
     assert hass.states.get(ENTITY).state == "self_consume"
 
-    # Tick 2: the preconditions hold, the decision changes to a written hold.
+    # Tick 2: even with every precondition met the hold is never written
+    # (D-0387), so the decision and the shown action stay the same.
     coordinator._hold_preconditions.return_value = {
         **_PRECONDITIONS,
         "readback_fresh": True,
@@ -88,7 +89,8 @@ async def test_next_action_follows_a_changed_and_a_cleared_record(
     )
     coordinator._refresh_explicit_hold_row(now, None)
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY).state == "hold"
+    assert coordinator.hold_execution_record.decision == "model_self_consume"
+    assert hass.states.get(ENTITY).state == "self_consume"
 
     # Tick 3: the row stops being a hold, the record clears to None.
     monkeypatch.setattr(coordinator.ems_live, "current_row_action", "self_consume")

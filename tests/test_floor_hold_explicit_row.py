@@ -1,4 +1,4 @@
-"""An explicit LP ``hold`` row above the floor gets the volatile power-0 hold (#2629).
+"""An explicit LP ``hold`` row never writes or renews a dispatch (D-0387, #3076).
 
 Synthetic values only; the fake-inverter harness of the other floor tests.
 """
@@ -13,15 +13,8 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
-from custom_components.alpha_ems_manager.alphaess_device import (
-    DISPATCH_CUTOFF_SOC,
-    DISPATCH_DURATION,
-    DISPATCH_POWER,
-    NUMBER_DISCHARGE_CUTOFF_SOC,
-)
 from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
     DECISION_MODEL_SELF_CONSUME,
-    DECISION_WRITE_HOLD,
     HoldExecutionRecord,
 )
 from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
@@ -63,43 +56,86 @@ async def _tick(coord, hass, now=NOW, snap=None):
     return result
 
 
+def _arm_own_hold(coord):
+    """A floor hold of ours in memory, as an own-mode enforcement wrote it."""
+    coord.ems_live.own_mode_active = True
+    coord.ems_live.current_row_action = "charge"
+    coord._explicit_hold_row_now = False
+    coord._read_soc_percent = lambda: None
+
+
+async def _own_mode_hold(hass, reserve):
+    fake = _fake(hass)
+    coord = _row(hass, reserve)
+    _arm_own_hold(coord)
+    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    assert coord._floor_hold is not None
+    return fake, coord
+
+
+@pytest.mark.parametrize(
+    "guard", [False, True], ids=["ems_fallback_or_none", "inverter"]
+)
 @pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_explicit_hold_above_floor_writes_power_zero_hold(
-    hass: HomeAssistant, reserve, floor
+async def test_explicit_hold_row_writes_nothing_under_any_guard(
+    hass: HomeAssistant, reserve, floor, guard
 ) -> None:
     fake = _fake(hass)
     coord = _row(hass, reserve)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    registers = fake.read_back()
-    assert registers[DISPATCH_POWER] == 0.0
-    assert registers[DISPATCH_CUTOFF_SOC] == float(floor)
-    assert fake.inverter_mode() == "dispatch"
-    # AC-2: the persistent cutoff register is never written.
-    assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
+    coord._inverter_guards_reserve = lambda: guard
+    expected = (
+        const.FLOOR_ENFORCE_INVERTER_GUARDS
+        if guard
+        else const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
+    )
+    for minute in range(0, 5):
+        assert await _tick(coord, hass, NOW + timedelta(minutes=minute)) == expected
+    assert fake.total_writes == 0
+    assert fake.inverter_mode() != "dispatch"
+    assert coord._floor_hold is None
+    record = coord.hold_execution_record
+    assert record.decision == DECISION_MODEL_SELF_CONSUME
+    assert record.reason == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
 
 
-@pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_explicit_hold_cutoff_is_max_of_write_floor_and_inverter_cutoff(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    fake = _fake(hass)
-    fake.inverter_cutoff = 45.0
-    fake.publish_inverter_cutoff()
-    coord = _row(hass, reserve)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == max(float(floor), 45.0)
-    assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
-
-
-async def test_explicit_hold_cutoff_uses_the_write_floor_not_the_policy_floor(
+async def test_explicit_hold_row_at_the_floor_writes_nothing_enforce_site(
     hass: HomeAssistant,
 ) -> None:
+    # SoC at the floor: decide_lp_floor_hold would write, only the enforce gate
+    # for an explicit hold row keeps it from doing so.
     fake = _fake(hass)
-    reserve = _reserve(10, 30)  # policy floor 10, write floor 30
-    coord = _row(hass, reserve)
-    await _tick(coord, hass)
-    assert reserve.effective_min_soc_percent != reserve.write_floor_percent
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == 31.0
+    coord = _row(hass, soc=31.0)
+    assert await _tick(coord, hass) == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
+    assert fake.total_writes == 0
+    assert coord._floor_hold is None
+
+
+async def test_enforce_site_releases_an_own_dispatch_left_behind(
+    hass: HomeAssistant,
+) -> None:
+    fake, _before = await _own_mode_hold(hass, _reserve(10, 30))
+    assert fake.inverter_mode() == "dispatch"
+    # A restart lost the in-memory claim; the dispatch of ours still runs.
+    fresh = _row(hass, soc=80.0)
+    assert await _tick(fresh, hass) == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
+    assert fake.inverter_mode() != "dispatch"
+
+
+@pytest.mark.parametrize(("reserve", "floor"), _STATES)
+async def test_renewal_site_releases_instead_of_renewing_for_a_hold_row(
+    hass: HomeAssistant, reserve, floor
+) -> None:
+    fake, coord = await _own_mode_hold(hass, reserve)
+    # The row turns into an explicit hold row while the hold of ours stands and
+    # is still needed (SoC unknown keeps the protection): it is released.
+    coord.ems_live.own_mode_active = False
+    coord.ems_live.current_row_action = "hold"
+    later = NOW + timedelta(minutes=2)
+    coord._refresh_explicit_hold_row(later, _snapshot(hass))
+    assert coord._explicit_hold_row_now is True
+    await coord._async_renew_floor_hold(later, _snapshot(hass))
+    assert coord._floor_hold is None
+    assert fake.inverter_mode() != "dispatch"
 
 
 async def _precondition_off(coord, hass, fake, name):
@@ -121,6 +157,13 @@ async def _precondition_off(coord, hass, fake, name):
     return snap
 
 
+async def _precondition_off_names(hass, name):
+    fake = _fake(hass)
+    coord = _row(hass)
+    snap = await _precondition_off(coord, hass, fake, name)
+    return fake, coord, snap
+
+
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
@@ -134,66 +177,13 @@ async def _precondition_off(coord, hass, fake, name):
 async def test_explicit_hold_each_failing_precondition_writes_nothing(
     hass: HomeAssistant, name, reason
 ) -> None:
-    fake = _fake(hass)
-    coord = _row(hass)
-    snap = await _precondition_off(coord, hass, fake, name)
+    fake, coord, snap = await _precondition_off_names(hass, name)
     writes = fake.total_writes
     assert await _tick(coord, hass, snap=snap) == reason
     assert fake.total_writes == writes
     record = coord.hold_execution_record
     assert record.decision == DECISION_MODEL_SELF_CONSUME
-    assert record.reason == reason
-
-
-async def test_explicit_hold_is_not_released_by_hysteresis_and_releases_after_the_row_changes(  # noqa: E501
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _row(hass)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    # Well above the release margin: the hold stays while the row is a hold.
-    for minute in range(1, 40):
-        coord.ems_live.current_row_start = NOW + timedelta(minutes=minute // 15 * 15)
-        await _tick(coord, hass, NOW + timedelta(minutes=minute))
-        assert coord._floor_hold is not None
-        assert fake.inverter_mode() == "dispatch"
-    # The row stops being a hold: the existing release applies, once.
-    coord.ems_live.current_row_action = "charge"
-    coord.ems_live.current_row_start = NOW + timedelta(minutes=30)
-    later = NOW + timedelta(minutes=40)
-    await _tick(coord, hass, later)
-    assert coord._floor_hold is None
-    assert coord.hold_execution_record is None
-    writes = fake.total_writes
-    for minute in range(41, 50):
-        result = await _tick(coord, hass, NOW + timedelta(minutes=minute))
-        assert result == const.FLOOR_ENFORCE_ABOVE_FLOOR
-    assert fake.total_writes == writes
-    assert coord._floor_hold is None
-
-
-async def test_explicit_hold_restart_and_expiry(hass: HomeAssistant) -> None:
-    fake = _fake(hass)
-    coord = _row(hass)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    # A restart in the middle: the in-memory hold is gone, the row still holds.
-    fresh = _row(hass)
-    again = NOW + timedelta(minutes=1)
-    assert await _tick(fresh, hass, again) == const.FLOOR_ENFORCE_WRITTEN
-    assert fake.inverter_mode() == "dispatch"
-    # An expired dispatch is written again.
-    fake.elapsed_minutes = float(fake.registers[DISPATCH_DURATION]) + 1.0
-    assert fake.inverter_mode() != "dispatch"
-    later = NOW + timedelta(minutes=40)
-    await _tick(fresh, hass, later)
-    assert fake.inverter_mode() == "dispatch"
-    assert fake.read_back()[DISPATCH_POWER] == 0.0
-    # A missing plan: no row, no write, a reason (the native mode is modelled).
-    gone = _row(hass, action=None, start=None)
-    stopped = fake.total_writes
-    assert await _tick(gone, hass, later) == const.FLOOR_ENFORCE_ABOVE_FLOOR
-    assert fake.total_writes == stopped
-    assert gone.hold_execution_record is None
+    assert record.reason == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
 
 
 async def test_hold_execution_record_lifecycle(hass: HomeAssistant) -> None:
@@ -203,8 +193,8 @@ async def test_hold_execution_record_lifecycle(hass: HomeAssistant) -> None:
     await _tick(coord, hass)
     assert coord.hold_execution_record == HoldExecutionRecord(
         quarter_start=iso_utc(NOW),
-        decision=DECISION_WRITE_HOLD,
-        reason=const.FLOOR_ENFORCE_WRITTEN,
+        decision=DECISION_MODEL_SELF_CONSUME,
+        reason=const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     )
     # The quarter changes: the record is replaced.
     nxt = NOW + timedelta(minutes=15)
@@ -233,63 +223,32 @@ async def test_a_stale_row_is_not_an_explicit_hold(hass: HomeAssistant) -> None:
 _BOUNDARY = NOW + timedelta(minutes=15)
 
 
-async def _armed_before_boundary(hass, reserve):
-    fake = _fake(hass)
-    coord = _row(hass, reserve)
-    # 30 s later than a whole minute: beta.77.1 renews the hold every 60 s, so the
-    # boundary tick 37 s after the write must still find no renewal due.
-    assert await _tick(coord, hass, NOW + timedelta(minutes=14, seconds=30)) == (
-        const.FLOOR_ENFORCE_WRITTEN
-    )
-    return fake, coord
-
-
-@pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_stale_hold_row_at_quarter_start_keeps_the_hold(
-    hass: HomeAssistant, reserve, floor
+async def test_stale_hold_row_at_quarter_start_keeps_the_flag_and_writes_nothing(
+    hass: HomeAssistant,
 ) -> None:
-    fake, coord = await _armed_before_boundary(hass, reserve)
-    writes = fake.total_writes
-    # Second 7 of the next quarter; ems_live still carries the quarter before.
+    fake = _fake(hass)
+    coord = _row(hass)
+    await _tick(coord, hass, NOW + timedelta(minutes=14, seconds=30))
     await _tick(coord, hass, _BOUNDARY + timedelta(seconds=7))
     assert coord._explicit_hold_row_now is True
-    assert coord._floor_hold is not None
-    assert fake.total_writes == writes  # no stop, no cleanup, no rewrite
-    assert fake.inverter_mode() == "dispatch"
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == float(floor)
-    assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
+    assert fake.total_writes == 0
 
 
-@pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_refreshed_non_hold_row_still_releases_after_the_grace(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    _fake_inv, coord = await _armed_before_boundary(hass, reserve)
-    await _tick(coord, hass, _BOUNDARY + timedelta(seconds=7))
-    assert coord._floor_hold is not None
-    coord.ems_live.current_row_action = "charge"
-    coord.ems_live.current_row_start = _BOUNDARY
-    await _tick(coord, hass, _BOUNDARY + timedelta(seconds=9))
-    assert coord._explicit_hold_row_now is False
-    assert coord._floor_hold is None
-
-
-@pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_the_grace_is_bounded(hass: HomeAssistant, reserve, floor) -> None:
-    _fake_inv, coord = await _armed_before_boundary(hass, reserve)
+async def test_the_grace_is_bounded(hass: HomeAssistant) -> None:
+    coord = _row(hass)
+    _fake(hass)
+    await _tick(coord, hass, NOW + timedelta(minutes=14, seconds=30))
     window = coord_mod._HOLD_ROW_REFRESH_GRACE_S
     await _tick(coord, hass, _BOUNDARY + timedelta(seconds=window - 1))
-    assert coord._floor_hold is not None
+    assert coord._explicit_hold_row_now is True
     await _tick(coord, hass, _BOUNDARY + timedelta(seconds=window))
     assert coord._explicit_hold_row_now is False
-    assert coord._floor_hold is None
 
 
-@pytest.mark.parametrize(("reserve", "floor"), _STATES)
-async def test_confirmed_outage_gets_no_grace(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    _fake_inv, coord = await _armed_before_boundary(hass, reserve)
+async def test_confirmed_outage_gets_no_grace(hass: HomeAssistant) -> None:
+    _fake(hass)
+    coord = _row(hass)
+    await _tick(coord, hass, NOW + timedelta(minutes=14, seconds=30))
     coord._outage_confirmed = True
     coord._refresh_explicit_hold_row(_BOUNDARY + timedelta(seconds=7), _snapshot(hass))
     assert coord._explicit_hold_row_now is False
@@ -301,8 +260,8 @@ async def test_a_flag_that_was_off_gets_no_grace(hass: HomeAssistant) -> None:
     coord = _row(hass)
     coord._hold_execution_record = HoldExecutionRecord(
         quarter_start=iso_utc(NOW),
-        decision=DECISION_WRITE_HOLD,
-        reason=const.FLOOR_ENFORCE_WRITTEN,
+        decision=DECISION_MODEL_SELF_CONSUME,
+        reason=const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     )
     coord._refresh_explicit_hold_row(_BOUNDARY + timedelta(seconds=7), _snapshot(hass))
     assert coord._explicit_hold_row_now is False

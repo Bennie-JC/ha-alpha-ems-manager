@@ -460,14 +460,13 @@ def mode_for_situation(
     if floor_percent is None:
         return SituationMode(None, None, None, "floor_unknown", False)
     if situation == SITUATION_HOLD_STORE_PV:
-        # Mode 1 is gated (CONTROL_GATED_DISPATCH_MODES), never in
-        # CONTROL_EXECUTABLE_DISPATCH_MODES, so this is not executable.
+        # D-0387: no hold situation yields mode 1 (emergency power unproven).
         return SituationMode(
-            DISPATCH_MODE_PV_ONLY_CHARGE,
+            DISPATCH_MODE_SOC_CONTROL,
             0.0,
             floor_percent,
-            "hold_store_pv_mode_1_cutoff_floor",
-            DISPATCH_MODE_PV_ONLY_CHARGE in CONTROL_EXECUTABLE_DISPATCH_MODES,
+            "hold_store_pv_disabled_eps_unproven",
+            False,
         )
     return SituationMode(
         DISPATCH_MODE_SOC_CONTROL,

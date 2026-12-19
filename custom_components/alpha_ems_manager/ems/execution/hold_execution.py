@@ -16,14 +16,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...const import (
-    FLOOR_ENFORCE_BUSY,
-    FLOOR_ENFORCE_INVERTER_GUARDS,
-    FLOOR_ENFORCE_NO_FLOOR,
-    FLOOR_ENFORCE_NO_READBACK,
-    FLOOR_ENFORCE_NOT_LIVE,
-    FLOOR_ENFORCE_NOT_OWNED,
+    FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     FLOOR_ENFORCE_OUTAGE,
-    FLOOR_ENFORCE_WRITTEN,
 )
 
 DECISION_WRITE_HOLD = "write_hold"
@@ -88,29 +82,21 @@ def decide_hold_execution(
     outage_active: bool = False,
     inverter_guards: bool = False,
 ) -> HoldExecutionDecision:
-    """Evaluation order: not a hold, outage active, not live, no read-back,
-    cutoff unknown (or pending), the inverter guards the reserve, foreign
-    dispatch, run in progress, no floor."""
+    """A plain LP hold row is never written (D-0387, emergency power unproven).
+
+    Every hold row is modelled as self-consumption with the reason
+    ``financial_hold_disabled_eps_unproven`` (an active outage keeps its own
+    reason). The other preconditions stay in the signature for the callers but
+    no longer change the outcome. Only the
+    reserve/floor hold (``decide_lp_floor_hold``) is still written."""
     if not row_is_hold:
         return HoldExecutionDecision(DECISION_NOT_APPLICABLE, REASON_NOT_A_HOLD)
     if outage_active:
+        # The outage gate keeps its own reason (the release is unchanged).
         return _model(FLOOR_ENFORCE_OUTAGE)
-    if not control_mode_active:
-        return _model(FLOOR_ENFORCE_NOT_LIVE)
-    if not readback_fresh:
-        return _model(FLOOR_ENFORCE_NO_READBACK)
-    if not inverter_cutoff_known:
-        return _model(FLOOR_ENFORCE_NO_READBACK)
-    if inverter_guards:
-        # One guard, never both: the inverter's reserve holds, no EMS hold.
-        return _model(FLOOR_ENFORCE_INVERTER_GUARDS)
-    if dispatch_foreign:
-        return _model(FLOOR_ENFORCE_NOT_OWNED)
-    if run_in_progress:
-        return _model(FLOOR_ENFORCE_BUSY)
-    if floor_percent is None or floor_percent <= 0:
-        return _model(FLOOR_ENFORCE_NO_FLOOR)
-    return HoldExecutionDecision(DECISION_WRITE_HOLD, FLOOR_ENFORCE_WRITTEN)
+    # D-0387: emergency power above money. No dispatch mode is proven safe for
+    # backup switching, so a plain LP hold row never writes a dispatch.
+    return _model(FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN)
 
 
 def hold_is_held(
