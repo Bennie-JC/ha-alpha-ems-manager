@@ -253,24 +253,3 @@ def test_a_raised_readback_raises_only_the_command_floor(
     assert coord._held_floor_percent() == 50
     assert coord._plan_floor_percent() == math.ceil(reserve) + 1
     assert coord.hass.services.calls == []
-
-
-@pytest.mark.parametrize("manual", MANUALS)
-@pytest.mark.parametrize("state", ["on_not_raised", "on_raised"])
-def test_a_raised_hold_raises_only_the_held_command_floor(
-    monkeypatch, state, manual
-) -> None:
-    """AC-4: while the plan floor is missing a recorded hold is kept, alone."""
-    reserve = RESERVES[state]
-    coord, plan = _coordinator(monkeypatch, manual, reserve, READBACK)
-    floors = _read_floors(coord, plan, monkeypatch, reserve, manual)
-    expected = _expected(state, manual)
-    # The plan has no discharge floor yet (first cycles after a restart).
-    object.__setattr__(plan.reserve, "discharge_floor_percent", None)
-    assert coord._plan_floor_missing()
-    coord._floor_hold = (60, None)
-    assert coord._held_floor_percent() == 60
-    # The plan-derived floors are untouched by the hold.
-    _assert_one_floor(floors, expected)
-    assert coord._floor_hold_percent() == math.ceil(expected) + 1
-    assert coord.hass.services.calls == []

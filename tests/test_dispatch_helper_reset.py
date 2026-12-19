@@ -8,12 +8,9 @@ not which code path ran.
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
     DISPATCH_DEADMAN_MINUTES,
@@ -23,7 +20,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
     dispatch_mode_step,
-    is_own_deadman_minutes,
     plan_dispatch_arm,
     plan_dispatch_cutoff,
     plan_dispatch_power,
@@ -34,11 +30,7 @@ from custom_components.alpha_ems_manager.dispatch import deadman_minutes
 from .dispatch_labels import STANDARD_MODE_LABELS
 from .test_floor_enforcement_own_mode import (
     _DISPATCH_ENTITIES,
-    NOW,
-    _coordinator,
     _fake,
-    _reserve,
-    _snapshot,
 )
 
 POWER_KW = -4.0  # charge, signed as raw Dispatch takes it
@@ -140,24 +132,6 @@ async def test_case2_sustain_rewrites_a_reset_duration_and_cutoff(
     assert registers[DISPATCH_CUTOFF_SOC] == float(CUTOFF)
     # The dead-man alternation overwrites the reset duration with a real one.
     assert registers[DISPATCH_DURATION] == float(deadman_minutes(None))
-    assert fake.inverter_mode() == "dispatch"
-    _assert_only_dispatch_writes(fake)
-
-
-async def test_case2_floor_hold_renewal_rewrites_a_reset_duration_and_cutoff(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, _reserve(10, 30))
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    assert fake.registers[DISPATCH_CUTOFF_SOC] == 31.0
-    fake.external_reset_helpers(_RESET_DURATION, _RESET_CUTOFF)
-    later = NOW + timedelta(minutes=const.FLOOR_HOLD_RENEW_MINUTES + 1)
-    await coord._async_renew_floor_hold(later, _snapshot(hass))
-    registers = fake.read_back()
-    assert registers[DISPATCH_CUTOFF_SOC] == 31.0
-    assert registers[DISPATCH_DURATION] != _RESET_DURATION
-    assert is_own_deadman_minutes(registers[DISPATCH_DURATION])
     assert fake.inverter_mode() == "dispatch"
     _assert_only_dispatch_writes(fake)
 

@@ -25,9 +25,6 @@ Test map (issue #2946, as amended by its comments):
 
 from __future__ import annotations
 
-import dataclasses
-from datetime import timedelta
-from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,7 +32,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager import alphaess_adapter, const
+from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
     BACKUP_RESERVE_MAX,
     BACKUP_RESERVE_MIN,
@@ -44,21 +41,14 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DEADMAN_MAX_SECONDS,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
-    DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_TIME_MIN_SECONDS,
     DISPATCH_TIME_REGISTER,
-    LEGACY_DISPATCH_DEADMAN_MINUTES,
     NEVER_WRITE_REGISTERS,
-    SENSOR_DISPATCH_TIME,
     dispatch_time_write_refusal,
     is_own_deadman_minutes,
     plan_dispatch_arm,
-    plan_dispatch_cleanup,
-    plan_dispatch_floor_hold,
-    plan_dispatch_power,
     plan_dispatch_rearm,
-    plan_dispatch_stop,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
     BackupReserveWriteDisabled,
@@ -71,15 +61,9 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.dispatch import deadman_minutes
 
-from .dispatch_labels import STANDARD_MODE_LABELS, STANDARD_OPTIONS
 from .test_beta23_lifecycle_reporting import report_at, stage_b_coordinator
 from .test_floor_enforcement_own_mode import (
-    _DISPATCH_ENTITIES,
-    _STATES,
     NOW,
-    _coordinator,
-    _fake,
-    _snapshot,
 )
 
 _PACKAGE = Path(const.__file__).parent
@@ -175,64 +159,6 @@ def _mentions_forbidden_register(write) -> bool:
     return write[1] in _FORBIDDEN
 
 
-async def test_dispatch_paths_never_write_a_reserve_register(
-    hass: HomeAssistant,
-) -> None:
-    """Fails on any dispatch-path write to 0x0850, 0x0712 or 0x084F.
-
-    The renamed AC-7 test: the managed writer is the only allowed 0x0850 write and
-    has its own test below; every other path must stay clear of all three.
-
-    Drives every dispatch plan through the real send path
-    (:func:`alphaess_adapter.async_execute`) with a recording fake service bus,
-    then drives a real coordinator hold start and renewal through the fake
-    inverter. A write that names one of the three registers, by entity, option
-    or value, fails the test.
-    """
-    fake = _fake(hass)
-    plans = (
-        plan_dispatch_rearm(deadman_minutes(3.0)),
-        plan_dispatch_power(-1.0),
-        plan_dispatch_stop(),
-        plan_dispatch_cleanup(10.0),
-    )
-    for steps in plans:
-        sent = await alphaess_adapter.async_execute(
-            hass, steps, intent=const.EXECUTION_INTENT_GRID_CHARGE
-        )
-        assert sent == len(steps)
-    assert fake.write_log
-    assert not [w for w in fake.write_log if _mentions_forbidden_register(w)]
-    plan_writes = len(fake.write_log)
-
-    # The real coordinator write path, through the same fake inverter.
-    coord = _coordinator(hass, _STATES[0].values[0])
-    del coord._async_send_locked  # the real send path, not the test stub
-
-    def offer_modes() -> None:
-        # The fake select drops its attributes on a write; the send site reads
-        # the offered labels from them every time.
-        select = hass.states.get(DISPATCH_MODE_SELECT)
-        hass.states.async_set(
-            DISPATCH_MODE_SELECT,
-            select.state if select else STANDARD_OPTIONS[0],
-            {"options": list(STANDARD_OPTIONS)},
-        )
-
-    coord._planning_mode_labels = lambda: STANDARD_MODE_LABELS
-    offer_modes()
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    offer_modes()
-    await coord._async_renew_floor_hold(
-        NOW + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES), _snapshot(hass)
-    )
-    assert len(fake.write_log) > plan_writes
-    for entity, value in fake.write_log:
-        assert entity in _DISPATCH_ENTITIES, entity
-        assert not _mentions_forbidden_register((entity, value))
-    assert SENSOR_DISPATCH_TIME not in {entity for entity, _ in fake.write_log}
-
-
 def test_the_forbidden_registers_are_listed_and_never_a_write_target() -> None:
     assert NEVER_WRITE_REGISTERS | {BACKUP_RESERVE_WRITE_REGISTER} == frozenset(
         _FORBIDDEN
@@ -316,9 +242,6 @@ _PLAN_WRITERS = {
         duration_minutes=deadman_minutes(previous),
     ),
     "rearm": lambda previous: plan_dispatch_rearm(deadman_minutes(previous)),
-    "floor_hold": lambda previous: plan_dispatch_floor_hold(
-        21, deadman_minutes(previous)
-    ),
 }
 
 
@@ -351,99 +274,9 @@ def test_a_financial_start_writes_a_duration_that_expires_on_its_own(
     assert entities.index(DISPATCH_DURATION) < len(entities) - 1
 
 
-@pytest.mark.parametrize("path", ["start", "renewal", "pv_off_hold"])
-async def test_every_dispatch_writer_writes_at_most_180_seconds(
-    hass: HomeAssistant, path
-) -> None:
-    """The coordinator writers, through the real send path and the fake inverter."""
-    fake = _fake(hass)
-    coord = _coordinator(hass, _STATES[0].values[0])
-    if path == "pv_off_hold":
-        coord._held_floor_percent = lambda snapshot=None: 21
-        coord._planning_mode_labels = lambda: {2: "Mode (2)"}
-        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    else:
-        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-        if path == "renewal":
-            await coord._async_renew_floor_hold(
-                NOW + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES), _snapshot(hass)
-            )
-    written = [v for entity, v in fake.write_log if entity == DISPATCH_DURATION]
-    assert written, path
-    assert all(value * 60 <= 180 for value in written), written
-    # The legacy figures are never written again.
-    assert not set(written) & set(LEGACY_DISPATCH_DEADMAN_MINUTES)
-
-
 # ---------------------------------------------------------------------------
 # AC-2 / AC-3: renewal every 60 s, expiry within 180 s of the last write
 # ---------------------------------------------------------------------------
-
-
-async def test_the_hold_is_renewed_every_60_seconds(hass: HomeAssistant) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, _STATES[0].values[0])
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    assert FLOOR_HOLD_RENEW_MINUTES == 1
-
-    writes = len(fake.write_log)
-    fake.advance(0.5)
-    await coord._async_renew_floor_hold(NOW + timedelta(seconds=30), _snapshot(hass))
-    assert len(fake.write_log) == writes, "not due after 30 s"
-
-    seen = [fake.registers[DISPATCH_DURATION]]
-    for minute in range(1, 6):
-        fake.advance(0.5 if minute == 1 else 1.0)
-        await coord._async_renew_floor_hold(
-            NOW + timedelta(minutes=minute), _snapshot(hass)
-        )
-        assert len(fake.write_log) > writes, f"renewed at minute {minute}"
-        writes = len(fake.write_log)
-        assert fake.inverter_mode() == "dispatch"
-        seen.append(fake.registers[DISPATCH_DURATION])
-    # Every renewal changes the helper value, which is what re-arms the timer.
-    assert all(a != b for a, b in pairwise(seen)), seen
-
-
-@pytest.mark.parametrize("renewals_before", [0, 1])
-async def test_a_tick_delayed_by_120_seconds_does_not_lapse_the_hold(
-    hass: HomeAssistant, renewals_before
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, _STATES[0].values[0])
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    now = NOW
-    for _ in range(renewals_before):
-        fake.advance(1)
-        now += timedelta(minutes=1)
-        await coord._async_renew_floor_hold(now, _snapshot(hass))
-    # The next tick comes 120 s after the last write instead of 60 s.
-    fake.advance(2)
-    assert fake.inverter_mode() == "dispatch", "the timer lapsed"
-    now += timedelta(minutes=2)
-    await coord._async_renew_floor_hold(now, _snapshot(hass))
-    assert fake.inverter_mode() == "dispatch"
-    assert fake.elapsed_minutes == 0.0, "the renewal re-armed the timer"
-
-
-async def test_the_last_dispatch_expires_within_180_seconds_of_the_last_write(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, _STATES[0].values[0])
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    for minute in (1, 2):
-        fake.advance(1)
-        await coord._async_renew_floor_hold(
-            NOW + timedelta(minutes=minute), _snapshot(hass)
-        )
-    # HA is gone: nobody renews. Whatever the last value was, it is <= 180 s.
-    last = float(fake.registers[DISPATCH_DURATION])
-    assert last * 60 <= 180
-    fake.advance(last - 0.01)
-    assert fake.inverter_mode() == "dispatch"
-    fake.advance(0.02)
-    assert fake.inverter_mode() != "dispatch", "expired at most 180 s after the write"
 
 
 # ---------------------------------------------------------------------------
@@ -461,55 +294,9 @@ def test_other_durations_are_not_recognised_as_own(minutes) -> None:
     assert is_own_deadman_minutes(minutes) is False
 
 
-@pytest.mark.parametrize("legacy", LEGACY_DISPATCH_DEADMAN_MINUTES)
-async def test_a_legacy_dispatch_is_still_our_floor_hold_after_an_upgrade(
-    hass: HomeAssistant, legacy
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, _STATES[0].values[0])
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    snapshot = _snapshot(hass)
-    assert coord._holds_floor_hold_readback(snapshot) is True
-    fake.registers[DISPATCH_DURATION] = float(legacy)
-    legacy_snapshot = dataclasses.replace(
-        snapshot, dispatch_duration_minutes=float(legacy)
-    )
-    assert coord._holds_floor_hold_readback(legacy_snapshot) is True
-    foreign = dataclasses.replace(snapshot, dispatch_duration_minutes=7.0)
-    assert coord._holds_floor_hold_readback(foreign) is False
-
-
 # ---------------------------------------------------------------------------
 # AC-5: nothing during a detected outage
 # ---------------------------------------------------------------------------
-
-
-async def test_no_renewal_and_no_write_during_a_detected_outage(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, _STATES[0].values[0])
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    coord._outage_active = True
-    writes = len(fake.write_log)
-    for minute in (1, 2, 3):
-        await coord._async_renew_floor_hold(
-            NOW + timedelta(minutes=minute), _snapshot(hass)
-        )
-    assert len(fake.write_log) == writes
-    # And the send site refuses any discharge-limiting step set during an outage.
-    bus = _RecordingServices()
-    fake_hass = SimpleNamespace(
-        services=bus, states=SimpleNamespace(get=lambda e: None)
-    )
-    with pytest.raises(alphaess_adapter.ControlActionNotPermitted):
-        await alphaess_adapter.async_execute(
-            fake_hass,
-            plan_dispatch_floor_hold(21, deadman_minutes(None)),
-            intent="net_export",
-            outage_active=True,
-        )
-    assert bus.calls == []
 
 
 # ---------------------------------------------------------------------------

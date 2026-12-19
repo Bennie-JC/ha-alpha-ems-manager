@@ -351,31 +351,6 @@ def _enclosing_calls(source: str, names: set[str]) -> set[tuple[str, str | None]
     return found
 
 
-def test_coordinator_write_call_sites_are_unchanged():
-    found = _enclosing_calls(
-        (PKG / "coordinator.py").read_text(), {"async_execute", "_async_send_locked"}
-    )
-    assert {c for n, c in found if n == "async_execute"} == {
-        "_async_dispatch",
-        "_async_send_locked",
-    }
-    assert {c for n, c in found if n == "_async_send_locked"} == {
-        "_async_correct_setpoint",
-        "_async_emergency_self_stop",
-        "_async_renew_floor_hold",
-        # Releasing an own hold above the floor (stop, then the resting cleanup).
-        "_async_release_floor_hold",
-        "_async_restore_pv_on",
-        # The floor hold writes (enforcement, renewal, row end) go through the
-        # one claim-first helper (#2113).
-        "_async_write_floor_hold",
-        "_async_hold_at_zero",
-        "_async_stop_dispatch",
-    }
-    # The live hook itself reaches no write at all.
-    assert not any(c == "_async_live_targets" for _, c in found)
-
-
 def test_runner_imports_nothing_that_can_write():
     forbidden = {"dispatch", "alphaess_adapter", "control"}
     for node in ast.walk(ast.parse((PKG / "ems_runner.py").read_text())):

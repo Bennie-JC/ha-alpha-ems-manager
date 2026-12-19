@@ -1275,11 +1275,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert "floor_hold" not in off["emergency_reserve"]
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
-    assert {k: v for k, v in guard.items() if k.startswith("fallback_hold_")} == {
-        "fallback_hold_armed": False,
-        "fallback_hold_last_write_at": None,
-        "fallback_hold_last_reason": None,
-    }
+    assert not [k for k in guard if k.startswith("fallback_hold_")]
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(

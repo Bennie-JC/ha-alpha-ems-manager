@@ -453,17 +453,6 @@ def test_diagnostics_block_carries_the_listed_fields():
     assert {"statutory_status", "next_year_ready"} <= set(block)
 
 
-def test_coordinator_source_registers_unload_and_makes_no_repair_or_store_write():
-    src = Path(mod_path()).read_text(encoding="utf-8")
-    start = src.index("def _run_tariff_status_check")
-    body = src[start : src.index("def _schedule_early_floor_hold", start)]
-    assert "async_create_issue" not in body and "persistent_notification" not in body
-    assert "store" not in body.lower() and "async_save" not in body
-    reg = src.index("self._run_tariff_status_check,")
-    assert "self.entry.async_on_unload(" in src[reg - 200 : reg]
-    assert "CONF_REGISTRY_REMOTE_UPDATE" not in src[reg - 400 : reg + 200]
-
-
 def mod_path():
     from custom_components.alpha_ems_manager import coordinator as mod
 

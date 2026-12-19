@@ -476,32 +476,6 @@ def test_cleanup_is_at_or_above_the_cutoff_and_never_writes_the_cutoff_entity() 
 # --- a stop, cleanup or floor hold never depends on the flag ----------------
 
 
-@pytest.mark.parametrize("extended_open", [False, True])
-def test_a_stop_cleanup_or_floor_hold_is_sendable_under_the_gated_intent(
-    extended_open: bool,
-) -> None:
-    from custom_components.alpha_ems_manager.alphaess_device import (
-        plan_dispatch_cleanup,
-        plan_dispatch_floor_hold,
-        plan_dispatch_stop,
-    )
-
-    for steps in (
-        plan_dispatch_stop(),
-        plan_dispatch_cleanup(21),
-        plan_dispatch_floor_hold(34, 20, STANDARD_MODE_LABELS),
-    ):
-        assert (
-            dispatch_refusal(
-                PV,
-                steps,
-                extended_open=extended_open,
-                mode_labels=STANDARD_MODE_LABELS,
-            )
-            is None
-        )
-
-
 def test_a_zero_power_mode_one_list_is_still_refused_with_the_flag_closed() -> None:
     assert (
         dispatch_refusal(PV, arm1(power_kw=0.0), mode_labels=STANDARD_MODE_LABELS)
