@@ -982,7 +982,10 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 def _pv_share(view: RefreshView) -> float | None:
     """Tomorrow's PV total relative to the best daily total held (``None``: unknown)."""
     totals: dict[date, float] = {}
+    horizon = (view.today, view.today + timedelta(days=1))
     for day, forecast in view.pv_forecasts.items():
+        if day not in horizon:
+            continue
         values = _day_values(forecast)
         if values is None or any(v is None for v in values):
             continue
@@ -2050,7 +2053,11 @@ def snapshot_from_refresh(
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         **_fill_detail(view, first, supplier_steps, len(imports)),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
-        pv_updated_at=_source_updated_at(view.pv_forecasts.values()),
+        pv_updated_at=_source_updated_at(
+            f
+            for d, f in view.pv_forecasts.items()
+            if d in (view.today, view.today + timedelta(days=1))
+        ),
         allow_grid_charging=bool(
             getattr(cfg, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)
         ),

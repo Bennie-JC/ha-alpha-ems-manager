@@ -486,10 +486,12 @@ from .const import (
     PV_SELECTION_ORIGIN_AUTO,
     PV_SELECTION_ORIGIN_STORED,
     PV_UNAVAILABLE_EMPTY_SELECTION,
+    PV_UNAVAILABLE_NO_ROWS,
     PV_UNAVAILABLE_NO_SITES_DISCOVERED,
     PV_UNAVAILABLE_NOT_CONFIGURED,
     PV_UNAVAILABLE_SERVICE_FAILED,
     PV_UNAVAILABLE_SERVICE_MISSING,
+    PV_UNAVAILABLE_UNUSABLE_ROWS,
     QUARTER_END_EXPIRED,
     QUARTER_END_EXPORT_UNDELIVERED,
     QUARTER_END_NEVER_OPENED,
@@ -17935,7 +17937,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         plan and the control layer all read paths that never touch this one, so a
         third party's integration being reloaded must not cost a refresh.
         """
-        tomorrow = today + timedelta(days=1)
+        days = tuple(today + timedelta(days=n) for n in range(3))
         try:
             return await self._async_pv_forecasts(today=today, tz=tz)
         except Exception:
@@ -17950,7 +17952,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("PV forecast build failed", exc_info=True)
             return {
                 day: self._pv_unavailable(day, tz, PV_UNAVAILABLE_SERVICE_FAILED)
-                for day in (today, tomorrow)
+                for day in days
             }
 
     def _pv_unavailable(
@@ -17973,15 +17975,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_pv_forecasts(
         self, *, today: date, tz: tzinfo
     ) -> dict[date, PvForecast]:
-        """Read today's and tomorrow's expected generation.
+        """Read the expected generation for today, tomorrow and day+2.
 
-        One request covers both days -- the source returns a contiguous series and
-        the same rows are mapped twice, once per civil day, by two different index
-        resolvers. Splitting it into two requests would double the work for
-        identical data.
+        One request covers all three days -- the source returns a contiguous
+        series and the same rows are mapped once per civil day, by separate index
+        resolvers. Splitting it would multiply the work for identical data. A
+        provider that returns nothing for day+2 leaves only that day unavailable
+        (``PV_UNAVAILABLE_NO_ROWS``); today and tomorrow are unaffected.
         """
-        tomorrow = today + timedelta(days=1)
-        days = (today, tomorrow)
+        day2 = today + timedelta(days=2)
+        days = (today, today + timedelta(days=1), day2)
 
         if not self.config.use_pv_forecast:
             reason = PV_UNAVAILABLE_NOT_CONFIGURED
@@ -18006,10 +18009,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         complete = bool(discovered) and set(selected) == set(discovered)
         start = utc_midnight(today, tz)
-        # Through the *start* of the day after tomorrow: the requested range is
+        # Through the *start* of the day after day+2: the requested range is
         # half-open, so a row beginning exactly at the end is not returned, which
-        # is what makes this cover both days exactly and neither more nor less.
-        end = utc_midnight(tomorrow + timedelta(days=1), tz)
+        # is what makes this cover the three days exactly and neither more nor less.
+        end = utc_midnight(day2 + timedelta(days=1), tz)
 
         if complete:
             # Every discovered site belongs here, so the source's own aggregate is
@@ -18039,8 +18042,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
 
         provenance = self._pv_provenance(facts, selected, discovered, complete, origin)
-        return {
-            day: build_pv_forecast(
+        built: dict[date, PvForecast] = {}
+        for day in days:
+            forecast = build_pv_forecast(
                 site_rows,
                 target_day=day,
                 tz_key=str(tz),
@@ -18049,8 +18053,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 daylight=self._daylight_window(day, tz),
                 provenance=provenance,
             )
-            for day in days
-        }
+            mapping = forecast.mapping
+            if (
+                not forecast.available
+                and forecast.unavailable_reason == PV_UNAVAILABLE_UNUSABLE_ROWS
+                and mapping is not None
+                and mapping.rows_out_of_range > 0
+                and not (
+                    mapping.rows_malformed
+                    or mapping.rows_duplicated
+                    or mapping.rows_non_monotonic
+                )
+            ):
+                # The series simply ends before this day (a provider without
+                # day+2): no rows for the day, not unusable rows.
+                forecast = self._pv_unavailable(
+                    day, tz, PV_UNAVAILABLE_NO_ROWS, provenance
+                )
+            built[day] = forecast
+        return built
 
     async def _async_resolve_site_selection(
         self, discovered: tuple[str, ...]
