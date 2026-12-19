@@ -85,7 +85,31 @@ is en het net het gebruikelijke venster stabiel is. Wait, Bypass en Fault gelden
 
 De numerieke code `2` telt standaard mee zodra er een werkstand-entiteit is. Zet "Numerieke
 UPS-code 2 gebruiken" uit in de opties om dit uit te zetten. De werkstand wordt nooit gebruikt om
-ontladen te beperken en de omvormer-afschakelgrens en reserves worden nooit geschreven.
+ontladen te beperken en de omvormer-afschakelgrens wordt nooit geschreven.
+
+## Beheerde back-upreserve (optie, standaard uit)
+
+Met de optie "Beheerde back-upreserve" (`managed_backup_reserve`, geavanceerde opties) aan en een
+probe-hub ingesteld, houdt Alpha EMS de eigen back-upreserve van de omvormer gelijk aan zijn
+noodreserve, zodat de omvormer de reserve zelf bewaakt, ook als Home Assistant uit is. De
+reserve-dispatchhold blijft daarnaast actief.
+
+- Het enige register dat wordt geschreven is de AlphaESS-back-upreserve, met precies het niveau
+  dat de noodreserve al bepaalt (seizoen, weerwaarschuwingen, aangekondigde uitval, agenda,
+  override en je eigen doelen), afgerond op een heel percentage tussen 10 en 100 en nooit onder de
+  eigen afschakelgrens van de omvormer. De schrijver heeft geen eigen niveaulogica. De twee andere
+  reserve- en tijdperiode-registers worden nooit geschreven.
+- Er wordt alleen geschreven als het niveau verandert ten opzichte van een verse uitlezing, hoogstens
+  6 keer per dag en minstens 15 minuten uit elkaar, nooit tijdens een uitval of zolang de
+  uitvalbron onbekend is. Na een herstart leest het eerst en schrijft het niet vanwege de herstart.
+- Een verhoging gaat voor een verlaging. Een door deze regels vertraagde wijziging blijft in
+  behandeling en wordt op het eerste toegestane moment geschreven. De laatste schrijfactie van de
+  dag is voor verhogingen, dus een verlaging gebruikt die nooit; bij het dagmaximum blijft de
+  reserve-dispatchhold het vangnet tot het register klopt.
+- Na een schrijfactie wordt het register eenmaal teruggelezen. Staat de oude waarde er nog (sommige
+  omvormers negeren de schrijfactie zolang de tijdperiode-vlag uit staat), dan is de status
+  `mismatch`: geen nieuwe poging en geen schrijfactie tot het niveau weer verandert. Alpha EMS
+  schrijft de vlag nooit om dit te omzeilen. Zie het `backup_reserve`-blok in de diagnostiek.
 
 ## Standaard schaduw
 

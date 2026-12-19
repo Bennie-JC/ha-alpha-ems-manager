@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager import alphaess_device as device
 from custom_components.alpha_ems_manager.const import (
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_PROBE_HUB,
@@ -60,8 +61,12 @@ async def test_saved_entry_without_the_option_loads_unchanged(
 
 
 async def test_option_on_with_the_register_unconfirmed_never_touches_the_hub(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+    monkeypatch,
 ) -> None:
+    monkeypatch.setattr(device, "BACKUP_RESERVE_WRITE_REGISTER", None)
     hub = FakeHub()
     options = {
         **mock_config_entry.options,
