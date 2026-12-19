@@ -158,13 +158,16 @@ battery.**
 ⚠️ This is the plan's own convention and is unrelated to your configured *battery power
 sign convention*. It is also an *average*, not a setpoint.
 
-In a `self_consume` quarter (the inverter's own discharge for the house load, no
-command) the value shows the plan's expected discharge as a negative number instead of
-0.0, and `basis` names it as expected inverter-native discharge, not a command. This is
-display only; nothing executes it.
+The state is the power of the executed decision: 0.0 in a `hold` and in a
+`self_consume` quarter (the inverter's own discharge for the house load, no command).
+The modelled inverter-native discharge of a `self_consume` quarter is not shown as the
+state; it is in the attribute `estimated_self_consume_kw` (negative, `None` in any other
+quarter), which is a model estimate, not the plan and not a command.
+`estimated_self_consume_basis` says so. `basis` is unchanged and names the plan.
 
 **Attributes:** `requested_mode`, `requested_power_kw`, `allowed_energy_kwh`,
-`limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`.
+`limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`,
+`estimated_self_consume_kw`, `estimated_self_consume_basis`.
 
 ### Usable Battery Energy
 

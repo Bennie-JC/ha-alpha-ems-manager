@@ -1227,9 +1227,6 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     decision = _quarter_decision(coordinator)
     if decision is None:
         return None
-    expected = _self_consume_power_kw(coordinator)
-    if expected is not None:
-        return expected
     return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
 
 
@@ -1242,19 +1239,13 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
-    expected = _self_consume_power_kw(coordinator)
-    power = (
-        expected
-        if expected is not None
-        else _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
-    )
     return {
-        "planned_power_kw": power,
+        "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
         "step_start": decision.start.isoformat(),
         "sign_convention": _SIGN_CONVENTION,
         **_plan_meta(coordinator),
-        # Last: names the value as the plan's expectation, not a command.
-        **({} if expected is None else {"basis": _SELF_CONSUME_POWER_BASIS}),
+        "estimated_self_consume_kw": _self_consume_power_kw(coordinator),
+        "estimated_self_consume_basis": _SELF_CONSUME_POWER_BASIS,
         "decision": decision_view(decision),
         **_display_only_meta(coordinator),
     }
@@ -1440,8 +1431,9 @@ def _plan_limits_and_executed_floor(
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
-    Display only. ``signed_power_kw`` stays 0 for self_consume because that value
-    feeds execution; the LP series row keeps the real discharge power.
+    Display only: feeds the ``estimated_self_consume_kw`` attribute, never the
+    sensor state. ``signed_power_kw`` stays 0 for self_consume because that value
+    feeds execution; the LP series row keeps the modelled discharge power.
     """
     view = coordinator.display_plan_view()
     k = _lp_current_index(view)
@@ -2640,8 +2632,8 @@ _PLANNED_POWER_BASIS: str = (
 )
 
 _SELF_CONSUME_POWER_BASIS: str = (
-    "expected inverter-native discharge of a self_consume quarter, from the LP "
-    "plan; not a command. Display only: nothing executes it"
+    "modelled inverter-native discharge of a self_consume quarter, an estimate; "
+    "not the plan, not a command. Display only: nothing executes it"
 )
 
 _USABLE_ENERGY_BASIS: str = (
