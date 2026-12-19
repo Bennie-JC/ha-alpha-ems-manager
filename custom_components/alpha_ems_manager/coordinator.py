@@ -111,7 +111,11 @@ from .alphaess_recognition import (
     summarize_phase_voltage_discovery,
 )
 from .api import load_forecast_from
-from .backup_reserve import BackupReserveWriter
+from .backup_reserve import (
+    BackupReserveWriter,
+    async_write_backup_reserve,
+    reserve_target_source,
+)
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
 from .confidence import ConfidenceBreakdown, compute_confidence
@@ -3373,7 +3377,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """One managed backup reserve cycle. Never raises, never blocks a refresh.
 
         The target is the emergency-reserve component, not the effective minimum
-        SoC. Nothing is written while the register constant is unset.
+        SoC. Armed only with the option on and a probe hub set.
         """
         writer = getattr(self, "backup_reserve", None)
         if writer is None:
@@ -3381,7 +3385,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hub = self.config.probe_hub
         if hub and writer._read is None:
             reader = HubHoldingReader(self.hass, hub, self.config.probe_unit)
-            writer._read = reader.read_holding_registers
+            unit = self.config.probe_unit
+
+            async def _write(register: int, level: int) -> None:
+                await async_write_backup_reserve(self.hass, hub, unit, register, level)
+
+            writer.bind(reader.read_holding_registers, _write)
         before = (writer.to_dict()["total"], writer.mismatch)
         try:
             await writer.async_step(
@@ -3391,6 +3400,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 option_on=self.config.managed_backup_reserve,
                 hub_set=bool(hub),
                 reserve_pct=self._reserve_percent_now(),
+                target_source=reserve_target_source(
+                    self.emergency_reserve,
+                    self.config.emergency_reserve_override_percent,
+                ),
                 cutoff_pct=read_discharge_cutoff_percent(self.hass),
                 outage_suspected=bool(
                     getattr(self, "_outage_active", False)

@@ -2221,7 +2221,11 @@ def backup_reserve_block(writer: Any) -> dict[str, Any]:
         except Exception:
             pass
     return {
+        "resolved_level": None,
         "target_pct": None,
+        "target_source": None,
+        "last_written_pct": None,
+        "pending_pct": None,
         "intended_write_pct": None,
         "readback_pct": None,
         "readback_age_s": None,
@@ -2231,6 +2235,7 @@ def backup_reserve_block(writer: Any) -> dict[str, Any]:
         "mismatch": False,
         "armed": False,
         "reason": "option_off",
+        "time_period_flag": None,
     }
 
 

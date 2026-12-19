@@ -1,25 +1,38 @@
 """Managed backup reserve writer: a state machine behind a hard guard.
 
 The writer keeps the inverter's own backup reserve level in line with the EMS
-emergency-reserve component of the floor. In this release it can never write:
-the target register is unconfirmed (``BACKUP_RESERVE_WRITE_REGISTER is None``),
-so the writer never arms, computes only the intended action, and makes no call
-of any kind. The write function is a stub that raises; a later, reviewed change
-replaces it once the register and its scaling are confirmed.
+emergency-reserve component of the floor (D-0380). The one write is the Home
+Assistant core service ``modbus.write_register`` on the single register in
+``BACKUP_RESERVE_WRITE_REGISTER``, called only from
+:func:`async_write_backup_reserve` after ``backup_reserve_write_refusal`` passes.
+The option is off by default; unarmed, the writer computes only the intended
+action and makes no call. The two registers in ``NEVER_WRITE_REGISTERS`` are
+refused, and the EMS never writes the time-period enable to work around an
+ignored write: that case ends in ``mismatch`` with no retry.
 
 Rules, each tested against a recording fake hub:
 
-* the target is the reserve component, never ``effective_min_soc_percent``,
-  rounded up to the next allowed level and never below the read cutoff;
+* one source: the target is the level the emergency-reserve system already
+  resolved (season, weather warnings, announced outages, agenda, override, user
+  targets, hysteresis), rounded to an integer and clamped to 10..100 and to the
+  read protection value. The writer has no level logic of its own, and never
+  reads ``effective_min_soc_percent``;
 * a write is intended only on a level change, never during an outage or while
   the outage source is unknown, at most ``MAX_WRITES_PER_DAY`` per day and at
   least ``MIN_WRITE_INTERVAL_S`` apart;
+* an increase always has priority over a decrease: the last daily slot is kept
+  for increases, so a decrease is never the sixth write of a day. A held-back
+  change stays pending and is written at the first allowed moment;
+* a write needs a fresh read-back that differs from the target, so a restart
+  alone never causes a write;
 * one read-back after a write; a mismatch, failure or stale read-back sets
-  ``mismatch`` and blocks further writes until the next level change.
+  ``mismatch`` (reason ``readback_mismatch``) and blocks further writes until
+  the next level change. The reserve dispatch hold is not touched here.
 """
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -39,8 +52,17 @@ REASON_SCALE_UNCONFIRMED: Final = "scale_unconfirmed"
 REASON_REGISTER_FORBIDDEN: Final = "register_forbidden"
 REASON_NO_HUB: Final = "no_hub"
 REASON_ARMED: Final = "armed"
+REASON_READBACK_MISMATCH: Final = "readback_mismatch"
+REASON_PENDING_OUTAGE: Final = "pending_outage"
+REASON_PENDING_INTERVAL: Final = "pending_interval"
+REASON_PENDING_DAILY_CAP: Final = "pending_daily_cap"
+REASON_PENDING_BUDGET: Final = "pending_budget_for_increase"
+REASON_READBACK_MISMATCH_FLAG_OFF: Final = "readback_mismatch_flag_off"
+#: Pause between a write and its read-back, so the inverter can apply it.
+READBACK_SETTLE_S: Final = 2.0
 
 ReadFn = Callable[[int, int], Awaitable[list[int]]]
+#: ``(register, level_percent)``; the scale is applied at the write site.
 WriteFn = Callable[[int, int], Awaitable[None]]
 
 
@@ -48,28 +70,75 @@ class BackupReserveWriteDisabled(RuntimeError):
     """Raised by the stub write: no inverter write exists in this release."""
 
 
-async def write_backup_reserve_register_disabled(register: int, raw: int) -> None:
-    """Stub of the one write. It always raises and never reaches a hub."""
-    raise BackupReserveWriteDisabled("backup reserve write is not enabled")
+async def write_backup_reserve_register_disabled(register: int, level: int) -> None:
+    """Default write of a writer with no write bound: it always raises."""
+    raise BackupReserveWriteDisabled("no backup reserve write is bound")
+
+
+async def async_write_backup_reserve(
+    hass: Any, hub: str, slave: int, register: int, level: int
+) -> None:
+    """Write one backup reserve level through ``modbus.write_register``.
+
+    The only inverter write of this module. Refused (``BackupReserveWriteDisabled``)
+    unless ``backup_reserve_write_refusal`` passes: the register must be the
+    confirmed one and not forbidden, the level an integer in 10..100. The raw
+    value is ``level * BACKUP_RESERVE_SCALE``.
+    """
+    refusal = device.backup_reserve_write_refusal(register, level)
+    scale = device.BACKUP_RESERVE_SCALE
+    if refusal is not None or not scale or not hub:
+        raise BackupReserveWriteDisabled(refusal or "write refused")
+    await hass.services.async_call(
+        "modbus",
+        "write_register",
+        # A one-element list makes the hub use function code 16; some inverters
+        # do not answer function code 6.
+        {"hub": hub, "slave": slave, "address": register, "value": [level * scale]},
+        blocking=True,
+    )
+
+
+def reserve_target_source(decision: Any, override_percent: float | None) -> str | None:
+    """Where the resolved reserve target comes from, for diagnostics only.
+
+    One of ``override``, ``season``, ``weather``, ``outage``, ``agenda`` or
+    ``normal``; ``None`` without an enabled reserve decision. It never changes
+    the level: the level is the decision's own.
+    """
+    if decision is None or not getattr(decision, "enabled", False):
+        return None
+    risk = decision.risk
+    level = int(risk.level)
+    code = str(getattr(risk, "reason_code", "") or "")
+    if level == 0:
+        return "override" if override_percent is not None else "normal"
+    if level == 1:
+        return "season"
+    if code.startswith("warning_") or level in (2, 3):
+        return "weather"
+    if "calendar" in code:
+        return "agenda"
+    return "outage"
 
 
 def target_level(reserve_pct: float | None, cutoff_pct: float | None) -> int | None:
-    """Round the reserve component up to the next allowed level, or ``None``.
+    """The level to write for a resolved reserve percent, or ``None``.
 
-    ``None`` without a finite reserve. A readable cutoff above the reserve lifts
-    the target to it; the cutoff is never hardcoded.
+    The resolved reserve rounded to an integer, never below the read protection
+    value (ceiling), clamped to 10..100. ``None`` without a finite reserve (the
+    feature is off or there is no decision).
     """
     if reserve_pct is None or isinstance(reserve_pct, bool):
         return None
     if not math.isfinite(reserve_pct):
         return None
     wanted = float(reserve_pct)
+    low = float(device.BACKUP_RESERVE_MIN)
     if cutoff_pct is not None and math.isfinite(cutoff_pct):
-        wanted = max(wanted, float(cutoff_pct))
-    for level in device.BACKUP_RESERVE_ALLOWED:
-        if level >= wanted:
-            return level
-    return device.BACKUP_RESERVE_ALLOWED[-1]
+        low = max(low, math.ceil(float(cutoff_pct)))
+    level = round(max(wanted, low))
+    return min(device.BACKUP_RESERVE_MAX, max(device.BACKUP_RESERVE_MIN, level))
 
 
 @dataclass
@@ -109,14 +178,23 @@ class BackupReserveWriter:
         *,
         read: ReadFn | None = None,
         write: WriteFn = write_backup_reserve_register_disabled,
+        settle_s: float = READBACK_SETTLE_S,
     ) -> None:
         self._read = read
         self._write = write
+        self._settle_s = settle_s
+        #: Raw time-period flag register, read only; ``None`` when unread.
+        self.time_period_flag: int | None = None
         # Real writes (persisted) and the simulated intents of an unarmed writer
         # (memory only), so an unarmed writer still shows one intent per change.
         self._real = _Ledger()
         self._sim = _Ledger()
         self.target_pct: int | None = None
+        #: The resolved reserve percent before rounding, and where it came from.
+        self.resolved_level: float | None = None
+        self.target_source: str | None = None
+        #: The target when a change is held back by a rule (written when allowed).
+        self.pending_pct: int | None = None
         self.intended_write_pct: int | None = None
         self.readback_pct: float | None = None
         self._readback_at: float | None = None
@@ -174,6 +252,11 @@ class BackupReserveWriter:
         if self._mismatch_level is None:
             self.mismatch = False
 
+    def bind(self, read: ReadFn, write: WriteFn) -> None:
+        """Bind the read and write functions (once, when a hub is configured)."""
+        self._read = read
+        self._write = write
+
     # -- arming ---------------------------------------------------------------
 
     def _arming(self, option_on: bool, hub_set: bool) -> tuple[bool, str]:
@@ -203,12 +286,20 @@ class BackupReserveWriter:
         reserve_pct: float | None,
         cutoff_pct: float | None,
         outage_suspected: bool | None,
+        target_source: str | None = None,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back."""
         self._now = now
         self.armed, self.reason = self._arming(option_on, hub_set)
         self.target_pct = target_level(reserve_pct, cutoff_pct)
+        self.resolved_level = (
+            round(float(reserve_pct), 1)
+            if isinstance(reserve_pct, int | float) and math.isfinite(reserve_pct)
+            else None
+        )
+        self.target_source = target_source
         self.intended_write_pct = None
+        self.pending_pct = None
         if not option_on:
             return
         ledger = self._real if self.armed else self._sim
@@ -218,13 +309,21 @@ class BackupReserveWriter:
             self._mismatch_level = None
         if self.armed:
             await self._refresh_readback(now)
+        if self.mismatch:
+            self.reason = self._mismatch_reason()
         target = self.target_pct
-        if target is None or self.mismatch or outage_suspected is not False:
+        if target is None or self.mismatch:
             return
         reference = self._reference_level(ledger)
+        if self.armed and reference is None:
+            return  # no fresh read-back: read first, never write blind
         if target == reference:
             return
-        if not ledger.allows(now):
+        held = self._held_back(ledger, now, outage_suspected, target, reference)
+        if held is not None:
+            self.pending_pct = target
+            if self.armed:
+                self.reason = held
             return
         self.intended_write_pct = target
         if not self.armed:
@@ -232,11 +331,35 @@ class BackupReserveWriter:
             return
         await self._write_and_verify(ledger, now, now_iso, target)
 
+    @staticmethod
+    def _held_back(
+        ledger: _Ledger,
+        now: float,
+        outage_suspected: bool | None,
+        target: int,
+        reference: int | None,
+    ) -> str | None:
+        """Why the change waits, or ``None`` when it may be written now.
+
+        An increase may use every daily slot; a decrease never takes the last
+        one, so a held-back increase always has a slot left.
+        """
+        if outage_suspected is not False:
+            return REASON_PENDING_OUTAGE
+        if ledger.today >= MAX_WRITES_PER_DAY:
+            return REASON_PENDING_DAILY_CAP
+        increase = reference is None or target > reference
+        if not increase and ledger.today >= MAX_WRITES_PER_DAY - 1:
+            return REASON_PENDING_BUDGET
+        if not ledger.allows(now):
+            return REASON_PENDING_INTERVAL
+        return None
+
     def _reference_level(self, ledger: _Ledger) -> int | None:
-        """Last fresh read-back when there is one, else the last level written."""
+        """The fresh read-back if armed; else the last intended level."""
         if self.readback_pct is not None and self._readback_fresh():
             return round(self.readback_pct)
-        return ledger.last_level
+        return None if self.armed else ledger.last_level
 
     def _readback_fresh(self) -> bool:
         return (
@@ -266,6 +389,23 @@ class BackupReserveWriter:
             PROBE_INTERVAL_SECONDS
         ):
             await self._read_register(now)
+            await self._read_flag()
+
+    async def _read_flag(self) -> None:
+        """Read the time-period flag (read only); it is never written."""
+        if self._read is None:
+            return
+        try:
+            values = await self._read(device.BACKUP_RESERVE_FLAG_READ_REGISTER, 1)
+            self.time_period_flag = int(values[0])
+        except Exception:
+            self.time_period_flag = None
+
+    def _mismatch_reason(self) -> str:
+        flag = self.time_period_flag
+        if flag is not None and not flag & device.BACKUP_RESERVE_FLAG_BIT:
+            return REASON_READBACK_MISMATCH_FLAG_OFF
+        return REASON_READBACK_MISMATCH
 
     async def _write_and_verify(
         self, ledger: _Ledger, now: float, now_iso: str, level: int
@@ -278,19 +418,24 @@ class BackupReserveWriter:
             self.reason = refusal or REASON_REGISTER_UNCONFIRMED
             self.armed = False
             return
+        await self._read_flag()  # before the write; read only
         ledger.record(now, now_iso, level)
         try:
-            await self._write(register, level * scale)
+            await self._write(register, level)
         except Exception:
             self._set_mismatch(level)
             return
+        if self._settle_s > 0:
+            await asyncio.sleep(self._settle_s)
         ok = await self._read_register(now)
+        await self._read_flag()
         if not ok or self.readback_pct is None or round(self.readback_pct) != level:
             self._set_mismatch(level)
 
     def _set_mismatch(self, level: int) -> None:
         self.mismatch = True
         self._mismatch_level = level
+        self.reason = self._mismatch_reason()
 
     # -- diagnostics ----------------------------------------------------------
 
@@ -303,7 +448,11 @@ class BackupReserveWriter:
             else None
         )
         return {
+            "resolved_level": self.resolved_level,
             "target_pct": self.target_pct,
+            "target_source": self.target_source,
+            "last_written_pct": self._real.last_level,
+            "pending_pct": self.pending_pct,
             "intended_write_pct": self.intended_write_pct,
             "readback_pct": self.readback_pct,
             "readback_age_s": age,
@@ -313,4 +462,5 @@ class BackupReserveWriter:
             "mismatch": self.mismatch,
             "armed": self.armed,
             "reason": self.reason,
+            "time_period_flag": self.time_period_flag,
         }
