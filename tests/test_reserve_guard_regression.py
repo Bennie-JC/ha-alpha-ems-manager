@@ -175,6 +175,88 @@ async def test_the_tick_that_changes_the_level_writes_only_the_register(
     assert result != const.FLOOR_ENFORCE_WRITTEN
 
 
+async def test_the_mismatch_tick_keeps_the_hold_it_already_had(
+    hass: HomeAssistant, clock
+) -> None:
+    """The one tick where the register write and the hold writes meet (AC-5).
+
+    The writer cycle of the refresh writes 0x0850 and the read-back differs. The
+    hold that was already running (the guard was ``ems_fallback`` before the
+    write) must stay: it is neither released nor rewritten by the enforcement of
+    that tick, and its own renewal keeps the dead-man alive afterwards ("on a
+    mismatch the hold stays", rule 96e321a8). A hold that is not running yet is
+    written in that tick as well, next to the 0x0850 write: the register write
+    did not take effect, so the EMS hold is the only guard (see
+    ``test_a_mismatch_with_no_hold_yet_writes_the_hold_next_to_the_register``).
+    A write that takes effect never meets a hold write
+    (``test_the_tick_that_changes_the_level_writes_only_the_register``).
+    """
+    fake = _fake(hass)
+    coord = _coordinator(hass, _reserve(10, None))
+    coord._outage_active = False
+    coord.outage_status = _status("phase_voltage", "good")
+    hub = _Hub(30, ignore_writes=True)
+    writer = br.BackupReserveWriter(read=hub.read, write=hub.write, settle_s=0)
+    writer.probe_interval_s = INTERVAL
+    coord.backup_reserve = writer
+    # Arming: before the cycle the EMS hold is already the guard and is written.
+    hub.read_fails = True
+    await _step(coord, writer, clock)
+    assert _guard(writer) == EMS
+    assert (
+        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+        == const.FLOOR_ENFORCE_WRITTEN
+    )
+    hub.read_fails = False
+    clock.now += INTERVAL
+
+    start = len(fake.write_log)
+    await _step(coord, writer, clock)
+    later = NOW + timedelta(minutes=1)
+    result = await coord._async_enforce_floor_hold(later, _snapshot(hass))
+    assert hub.writes == [(device.BACKUP_RESERVE_WRITE_REGISTER, TARGET)]
+    assert backup_reserve_block(writer)["reserve_guard"] == EMS
+    assert backup_reserve_block(writer)["reserve_guard_reason"] == (
+        br.GUARD_REASON_MISMATCH
+    )
+    # The hold running is kept, not released and not rewritten by the
+    # enforcement; its own renewal (the dead-man) is what writes next.
+    assert result == const.FLOOR_ENFORCE_HELD
+    assert _hold_writes(fake, start) == []
+    assert fake.inverter_mode() == "dispatch"
+    await coord._async_renew_floor_hold(later, _snapshot(hass))
+    assert _hold_writes(fake, start)
+    assert fake.inverter_mode() == "dispatch"
+
+
+async def test_a_mismatch_with_no_hold_yet_writes_the_hold_next_to_the_register(
+    hass: HomeAssistant, clock
+) -> None:
+    """The decided exception to "never both" (AC-5): a failed write.
+
+    No hold runs and the read-back differs after the write. The register is not
+    guarding, so the EMS hold is written in the same tick; leaving the reserve
+    unguarded would break rule 96e321a8. Pinned so a cleanup cannot change it
+    silently.
+    """
+    fake = _fake(hass)
+    coord = _coordinator(hass, _reserve(10, None))
+    coord._outage_active = False
+    coord.outage_status = _status("phase_voltage", "good")
+    hub = _Hub(30, ignore_writes=True)
+    writer = br.BackupReserveWriter(read=hub.read, write=hub.write, settle_s=0)
+    writer.probe_interval_s = INTERVAL
+    coord.backup_reserve = writer
+    start = len(fake.write_log)
+    await _step(coord, writer, clock)
+    result = await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+    assert hub.writes == [(device.BACKUP_RESERVE_WRITE_REGISTER, TARGET)]
+    assert _guard(writer) == EMS
+    assert result == const.FLOOR_ENFORCE_WRITTEN
+    assert _hold_writes(fake, start)
+    assert fake.inverter_mode() == "dispatch"
+
+
 async def test_a_mismatch_keeps_the_ems_hold_and_is_not_retried(
     hass: HomeAssistant, clock
 ) -> None:
