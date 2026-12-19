@@ -9303,7 +9303,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         **The gate has to guard a real value, and the two paths write different
         ones.** A live Dispatch arm or re-arm writes ``deadman_minutes()`` -- the
-        alternating twenty/twenty-five that makes the vendor automation fire at all
+        alternating 180/150 s pair that makes the vendor automation fire at all
         -- while the advisory helper-family command carries its own figure. Feeding
         the safety gate the second while the first is what reaches the inverter
         would leave ``INHIBIT_DURATION_OUT_OF_RANGE`` guarding a number nobody
@@ -11694,7 +11694,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # The duration verdict is computed here because the permitted dead-man set
         # belongs to the device layer. It asks whether the live duration is one Alpha
         # EMS is willing to command -- not whether it equals the claim's, which the
-        # 20/25-minute alternation makes false at every re-arm.
+        # 180/150 s alternation makes false at every re-arm.
         duration = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration_permitted = (
             None if duration is None else is_own_deadman_minutes(duration)

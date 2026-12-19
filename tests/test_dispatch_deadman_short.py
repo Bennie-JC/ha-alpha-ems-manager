@@ -46,6 +46,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DURATION,
     DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
+    DISPATCH_TIME_MIN_SECONDS,
     DISPATCH_TIME_REGISTER,
     LEGACY_DISPATCH_DEADMAN_MINUTES,
     NEVER_WRITE_REGISTERS,
@@ -327,6 +328,27 @@ def test_every_dispatch_plan_writes_at_most_180_seconds(writer, previous) -> Non
     written = _durations(_PLAN_WRITERS[writer](previous))
     assert len(written) == 1
     assert 60 <= written[0] * 60 <= DISPATCH_DEADMAN_MAX_SECONDS <= 180
+
+
+@pytest.mark.parametrize("power_kw", [2.0, -2.0], ids=["charge", "discharge"])
+@pytest.mark.parametrize("previous", [None, 3.0, 2.5])
+def test_a_financial_start_writes_a_duration_that_expires_on_its_own(
+    power_kw, previous
+) -> None:
+    """A charge and a discharge start both carry the self-expiring dead-man."""
+    steps = plan_dispatch_arm(
+        mode=DISPATCH_MODE_SOC_CONTROL,
+        power_kw=power_kw,
+        cutoff_soc_percent=21,
+        duration_minutes=deadman_minutes(previous),
+    )
+    written = _durations(steps)
+    assert len(written) == 1
+    seconds = written[0] * 60
+    assert DISPATCH_TIME_MIN_SECONDS <= seconds <= DISPATCH_DEADMAN_MAX_SECONDS
+    # The duration is settled before the enable, so the run never starts unbounded.
+    entities = [step.entity_id for step in steps]
+    assert entities.index(DISPATCH_DURATION) < len(entities) - 1
 
 
 @pytest.mark.parametrize("path", ["start", "renewal", "pv_off_hold"])
