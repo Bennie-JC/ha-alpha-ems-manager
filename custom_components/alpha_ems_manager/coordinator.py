@@ -3440,7 +3440,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.emergency_reserve,
                 self.config.emergency_reserve_override_percent,
             ),
-            cutoff_pct=read_discharge_cutoff_percent(self.hass),
+            # The cutoff read-back is the register this writer sets itself: it
+            # is never a floor for the emergency level (the fixed 10 % is).
+            cutoff_pct=None,
             outage_suspected=self._outage_gate_open(),
             **financial,
         )
@@ -3459,6 +3461,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or not self.config.control_execution_enabled
             or self._outage_gate_open()
         ):
+            self._financial_anchor = None
             return {}
         rows = lp_series_rows(
             self.lp_plan_view(),
@@ -3474,8 +3477,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             FINANCIAL_MAX_RAISE_S,
         )
         if result is None:
+            self._financial_anchor = None
             return {}
         target, until = result
+        # The 12 h cap counts from the start of the continuous raise, not from
+        # every round, and a spent cap holds until the plan stops holding.
+        anchor = getattr(self, "_financial_anchor", None)
+        if anchor is None:
+            anchor = self._financial_anchor = now
+        cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+        if now >= cap:
+            return {}
+        until = min(until, cap)
         return {
             "financial_target": float(target),
             "financial_until": time.monotonic() + (until - now).total_seconds(),
