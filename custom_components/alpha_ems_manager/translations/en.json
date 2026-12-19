@@ -632,7 +632,7 @@
           "outage_automatic_control": "Switching this on only works after a shadow export exists and you approved the private simulation. Off by default.",
           "outage_private_simulation_approved": "Your consent that the shadow simulation was checked. Required before automatic control can be switched on.",
           "outage_work_mode_bad_values": "Work-mode values (text or codes) that mean a grid outage. Empty uses the default list.",
-          "outage_numeric_ups_code_enabled": "Also treat numeric UPS code 2 as an outage. Unconfirmed source, so off by default."
+          "outage_numeric_ups_code_enabled": "Also treat numeric UPS code 2 as an outage. On by default; it only releases a hold."
         }
       },
       "outage_priorities": {
@@ -749,6 +749,8 @@
           "own_price_source_order": "Price source order",
           "entsoe_token": "ENTSO-E token (optional)",
           "price_retention_days": "Keep price history (days)",
+          "probe_hub": "Register probe hub (optional, read-only)",
+          "probe_unit": "Register probe slave id",
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_import_energy_entity": "Cumulative grid import counter",
           "grid_export_energy_entity": "Cumulative grid export counter",
@@ -793,6 +795,8 @@
           "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
           "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
           "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400.",
+          "probe_hub": "Name of a Home Assistant core modbus hub to read a few inverter registers from, read-only (function code 03). Leave empty for no probe and no traffic.",
+          "probe_unit": "Modbus slave id used by the register probe. Default 1.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control.",
@@ -1003,6 +1007,8 @@
     },
     "unavailable_reason": {
       "options": {
+        "outage_disabled": "Outage detection is set up, but outage handling is switched off.",
+        "no_decision_yet": "Outage handling is on, but no decision has been made yet.",
         "no_plan_yet": "No plan has been made yet.",
         "not_reached_within_horizon": "The plan does not take the battery to the minimum state of charge within its horizon.",
         "no_price_data": "No day-ahead prices have been stored yet.",
@@ -1540,16 +1546,52 @@
     },
     "sensor": {
       "outage_mode": {
-        "name": "Outage mode"
+        "name": "Outage mode",
+        "state": {
+          "normal": "Normal",
+          "comfort": "Comfort",
+          "saving": "Saving",
+          "survival": "Survival",
+          "vital": "Vital",
+          "no_decision": "No decision"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "outage_autonomy": {
-        "name": "Outage autonomy"
+        "name": "Outage autonomy",
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "outage_savings": {
-        "name": "Outage savings"
+        "name": "Outage savings",
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "outage_status": {
-        "name": "Outage status"
+        "name": "Outage status",
+        "state": {
+          "normal": "Normal",
+          "comfort": "Comfort",
+          "saving": "Saving",
+          "survival": "Survival",
+          "vital": "Vital",
+          "no_decision": "No decision"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       },
       "ng_decision_reason": {
         "name": "Decision reason",
@@ -1628,6 +1670,11 @@
           "mixed_buy": "Mixed Buy",
           "curtail_pv": "Curtail",
           "idle": "Idle"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Held at reserve"
+          }
         }
       },
       "ng_next_action": {
@@ -1638,6 +1685,11 @@
           "hold": "Hold",
           "curtail": "Curtail",
           "self_consume": "Self-consume"
+        },
+        "state_attributes": {
+          "held_at_reserve": {
+            "name": "Held at reserve"
+          }
         }
       },
       "ng_active_strategy": {
@@ -1922,6 +1974,9 @@
           },
           "level_source": {
             "name": "Level source"
+          },
+          "held_at_reserve": {
+            "name": "Held at reserve"
           }
         }
       },
@@ -2024,7 +2079,20 @@
         "name": "Outage state"
       },
       "outage_shadow_decision": {
-        "name": "Outage shadow decision"
+        "name": "Outage shadow decision",
+        "state": {
+          "normal": "Normal",
+          "comfort": "Comfort",
+          "saving": "Saving",
+          "survival": "Survival",
+          "vital": "Vital",
+          "no_decision": "No decision"
+        },
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
       }
     },
     "binary_sensor": {

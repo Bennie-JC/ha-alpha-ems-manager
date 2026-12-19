@@ -362,3 +362,71 @@ def summarize_phase_voltage_discovery(
         else:
             dropped[number] = "none"
     return {"scope": scope, "candidates": candidates, "dropped": dropped}
+
+
+#: The inverter work mode entity: a ``work_mode`` token in the object id.
+_WORK_MODE_TOKEN = re.compile(r"(?:^|_)work_?mode(?:_|$)")
+_WORK_MODE_DOMAINS = ("sensor.", "select.")
+
+
+def _is_work_mode_id(entity_id: str, prefix: str) -> bool:
+    if not entity_id.startswith(_WORK_MODE_DOMAINS):
+        return False
+    object_id = entity_id.split(".", 1)[1].lower()
+    return (
+        object_id.split("_", 1)[0] == prefix
+        and _WORK_MODE_TOKEN.search(object_id) is not None
+    )
+
+
+def _work_mode_from(entries: Iterable[er.RegistryEntry], prefix: str) -> list[str]:
+    return sorted(
+        e.entity_id
+        for e in entries
+        if e.disabled_by is None and _is_work_mode_id(e.entity_id, prefix)
+    )
+
+
+@callback
+def discover_work_mode(hass: HomeAssistant, anchor_entity_id: str | None) -> str | None:
+    """Return the inverter work-mode entity next to the SoC entity, else None.
+
+    Same scopes as the phase voltages (device, config entry, states): the object
+    id shares the SoC object id's prefix and carries a ``work_mode`` token. Two
+    candidates in the first scope that yields any stay ambiguous: None.
+    """
+    if not anchor_entity_id or "." not in anchor_entity_id:
+        return None
+    prefix = anchor_entity_id.split(".", 1)[1].lower().split("_", 1)[0]
+    if not prefix:
+        return None
+    registry = er.async_get(hass)
+    anchor = registry.async_get(anchor_entity_id)
+    found: list[str] = []
+    if anchor is not None and anchor.device_id:
+        found = _work_mode_from(
+            er.async_entries_for_device(registry, anchor.device_id), prefix
+        )
+    if not found and anchor is not None and anchor.config_entry_id:
+        found = _work_mode_from(
+            (
+                e
+                for e in er.async_entries_for_config_entry(
+                    registry, anchor.config_entry_id
+                )
+                if e.platform == anchor.platform
+            ),
+            prefix,
+        )
+    if not found and (
+        anchor is None or (not anchor.device_id and not anchor.config_entry_id)
+    ):
+        for state in hass.states.async_all():
+            if not _is_work_mode_id(state.entity_id, prefix):
+                continue
+            reg = registry.async_get(state.entity_id)
+            if reg is not None and (anchor is None or reg.platform != anchor.platform):
+                continue
+            found.append(state.entity_id)
+        found.sort()
+    return found[0] if len(found) == 1 else None

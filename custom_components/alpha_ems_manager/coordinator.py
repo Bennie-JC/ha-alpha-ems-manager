@@ -105,6 +105,7 @@ from .alphaess_device import (
 )
 from .alphaess_recognition import (
     discover_phase_voltages,
+    discover_work_mode,
     read_recognition_inputs,
     recognise,
     summarize_phase_voltage_discovery,
@@ -225,6 +226,8 @@ from .const import (
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
+    CONF_PROBE_HUB,
+    CONF_PROBE_UNIT,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
@@ -300,7 +303,7 @@ from .const import (
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     DISPATCH_POWER_STEP_KW,
-    DOMAIN,  # noqa: F401  (patched by tests)
+    DOMAIN,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ANNOUNCE_LEAD_MINUTES,
@@ -650,6 +653,7 @@ from .ems.outage.const import (
 from .ems.outage.publisher import (
     OutagePublisher,
     effective_phases,
+    effective_work_mode,
     outage_detection_configured,
 )
 from .ems.outage.state import OutageState
@@ -875,6 +879,7 @@ from .realized import (
     realized_window,
     soc_series_to_energy,
 )
+from .register_probe import PROBE_INTERVAL_SECONDS, HubHoldingReader, ProbeRunner
 from .safety import (
     ControlContext,
     ExecutionDecision,
@@ -1199,6 +1204,19 @@ def _price_source_order(raw: Any) -> tuple[str, ...]:
     return DEFAULT_OWN_PRICE_SOURCE_ORDER
 
 
+#: Upper bound for one probe round (eleven reads of 10 s each, plus slack).
+_REGISTER_PROBE_ROUND_TIMEOUT = 150.0
+
+
+def _probe_unit(raw: Any) -> int:
+    """Return the probe slave id; anything unusable falls back to 1."""
+    try:
+        unit = int(raw)
+    except (TypeError, ValueError):
+        return 1
+    return unit if 1 <= unit <= 247 else 1
+
+
 def _retention_days(raw: Any) -> int:
     """Return the stored retention in days (0 = unlimited), default if invalid."""
     value = _optional_number(raw)
@@ -1363,6 +1381,10 @@ class SourceConfig:
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
     #: Secret: never log it or put it in diagnostics.
     entsoe_token: str = field(default="", repr=False)
+    #: Optional read-only register probe: core modbus hub name and slave id.
+    #: An empty hub name means no source and no traffic.
+    probe_hub: str = ""
+    probe_unit: int = 1
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -1568,6 +1590,8 @@ class SourceConfig:
                 value(CONF_OWN_PRICE_SOURCE_ORDER)
             ),
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
+            probe_hub=str(value(CONF_PROBE_HUB) or "").strip(),
+            probe_unit=_probe_unit(value(CONF_PROBE_UNIT)),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             auto_dashboard=bool(value(CONF_AUTO_DASHBOARD, DEFAULT_AUTO_DASHBOARD)),
@@ -2437,6 +2461,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.priced_quarters_error: str | None = None
         self._priced_quarters_cache: tuple[Any, Any] | None = None
         self.price_service: PriceService | None = None
+        #: Read-only register probe (never writes); its ``result`` is for diagnostics.
+        self.register_probe: ProbeRunner | None = None
+        self._register_probe_task: asyncio.Task[None] | None = None
         self.store = LearningStore(hass, entry.entry_id)
         #: Holds the forecast error trend across restarts.
         self.runtime_store = EmsRuntimeStore(hass, entry.entry_id)
@@ -2556,9 +2583,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Light outage step on phase-voltage changes (listener, debounce, rate limit).
         self._outage_voltage_unsub: Callable[[], None] | None = None
         self._outage_voltage_entities: tuple[str, ...] = ()
+        self._outage_work_mode_unsub: Callable[[], None] | None = None
+        self._outage_work_mode_entity: str | None = None
+        self._outage_work_mode_found: str | None = None
+        self._outage_work_mode_found_at: float | None = None
         self._outage_registry_dirty = False
         self._outage_registry_unsub: Callable[[], None] | None = None
         self._outage_voltage_last_run: float | None = None
+        #: Read-only diagnostics of the voltage listener (wall clock, no ids).
+        self._outage_voltage_last_trigger_at: datetime | None = None
+        self._outage_voltage_last_result: str | None = None
+        self._outage_voltage_steps: int = 0
         #: Discovery summary of the fallback search (no entity ids) and the
         #: ``now.timestamp()`` it was taken at; read by diagnostics.
         self._outage_discovery: dict[str, Any] | None = None
@@ -3272,6 +3307,46 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # -- lifecycle -------------------------------------------------------
 
+    def _start_register_probe(self) -> None:
+        """Start the read-only probe in its own task; it never blocks a refresh.
+
+        Without a configured hub there is no reader and no task, so no call is
+        ever made. Later rounds go through the runner's own 900 s gate.
+        """
+        hub = self.config.probe_hub
+        reader = (
+            HubHoldingReader(self.hass, hub, self.config.probe_unit) if hub else None
+        )
+        runner = ProbeRunner(reader, time.monotonic)
+        self.register_probe = runner
+        if reader is None:
+            return
+        self._register_probe_task = self.entry.async_create_background_task(
+            self.hass,
+            self._async_register_probe_loop(runner),
+            name=f"{DOMAIN}_register_probe_{self.entry.entry_id}",
+        )
+        self.entry.async_on_unload(self._cancel_register_probe)
+
+    @callback
+    def _cancel_register_probe(self) -> None:
+        task, self._register_probe_task = self._register_probe_task, None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _async_register_probe_loop(self, runner: ProbeRunner) -> None:
+        """Run a round now, then re-check at the runner's interval."""
+        while True:
+            try:
+                await asyncio.wait_for(
+                    runner.async_maybe_run(), _REGISTER_PROBE_ROUND_TIMEOUT
+                )
+            except TimeoutError:
+                _LOGGER.debug("Register probe round timed out")
+            except Exception:
+                _LOGGER.debug("Register probe round failed", exc_info=True)
+            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
 
@@ -3281,6 +3356,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        self._start_register_probe()
         await self.runtime_store.async_load()
         self.achievable_power = AchievablePowerState.from_dict(
             self.runtime_store.get("achievable_power")
@@ -3442,6 +3518,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(self._outage_autodetect.listen())
         self.entry.async_on_unload(self._stop_outage_voltage_watch)
         self._resubscribe_outage_voltage()
+        self.entry.async_on_unload(self._stop_outage_work_mode_watch)
+        self._resubscribe_outage_work_mode()
         self.entry.async_on_unload(self._stop_price_watch)
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
@@ -9998,6 +10076,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
         }
 
+    def battery_held_at_floor(self) -> bool:
+        """Return True while the battery sits on the emergency-reserve floor.
+
+        Display only: an armed floor-hold, or a known SoC at or below the
+        threshold ``floor_hold_report`` publishes. It does not claim to equal
+        the full arming decision, and it never reads, calls or writes.
+        """
+        if self._floor_hold is not None:
+            return True
+        soc = self._read_soc_percent()
+        floor = self._floor_hold_percent()
+        if soc is None or floor is None:
+            return False
+        return soc <= floor + self._floor_hold_margin_percent()
+
     @callback
     def _note_soc_within_margin(self) -> None:
         """Count a tick with a known SoC inside the margin and no armed hold."""
@@ -12542,6 +12635,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _on_outage_registry_event(self) -> None:
         """Flag only: arm one debounce timer; the recompute runs when it fires."""
         self._outage_registry_dirty = True
+        self._outage_work_mode_found_at = None
         if getattr(self, "_outage_registry_unsub", None) is None:
             self._outage_registry_unsub = async_call_later(
                 self.hass, OUTAGE_VOLTAGE_WINDOW_S, self._handle_outage_registry_timer
@@ -12554,6 +12648,66 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._outage_registry_dirty = False
         self._resubscribe_outage_voltage()
+        self._resubscribe_outage_work_mode()
+
+    def _discovered_work_mode(self, now_s: float) -> str | None:
+        """The discovered work-mode entity; cached, re-read on registry events."""
+        at = getattr(self, "_outage_work_mode_found_at", None)
+        found = getattr(self, "_outage_work_mode_found", None)
+        if at is not None and 0 <= now_s - at < (600 if found else 60):
+            return found
+        anchor = getattr(getattr(self, "config", None), "battery_soc_entity", None)
+        try:
+            found = discover_work_mode(self.hass, anchor)
+        except Exception as err:
+            _LOGGER.debug("Work-mode discovery failed (%s)", type(err).__name__)
+            found = None
+        self._outage_work_mode_found = found
+        self._outage_work_mode_found_at = now_s
+        return found
+
+    def _effective_work_mode(self) -> tuple[str | None, str]:
+        """The work-mode entity and scope (manual, discovered or none)."""
+        try:
+            return effective_work_mode(
+                entry_options(self),
+                self._discovered_work_mode(dt_util.utcnow().timestamp()),
+            )
+        except Exception as err:
+            _LOGGER.debug("Work-mode entity failed (%s)", type(err).__name__)
+            return None, "none"
+
+    def _resubscribe_outage_work_mode(self) -> None:
+        """(Re)subscribe the work-mode listener only when the entity changed."""
+        entity, _scope = self._effective_work_mode()
+        unsub = getattr(self, "_outage_work_mode_unsub", None)
+        if entity == getattr(self, "_outage_work_mode_entity", None) and (
+            unsub is not None or entity is None
+        ):
+            return
+        if unsub is not None:
+            unsub()
+            self._outage_work_mode_unsub = None
+        self._outage_work_mode_entity = entity
+        if entity:
+            self._outage_work_mode_unsub = async_track_state_change_event(
+                self.hass, [entity], self._handle_outage_work_mode
+            )
+
+    @callback
+    def _stop_outage_work_mode_watch(self) -> None:
+        if getattr(self, "_outage_work_mode_unsub", None) is not None:
+            self._outage_work_mode_unsub()
+            self._outage_work_mode_unsub = None
+        self._outage_work_mode_entity = None
+
+    @callback
+    def _handle_outage_work_mode(self, event: Event) -> None:
+        """Run the light outage step at once on a work-mode change."""
+        old, new = event.data.get("old_state"), event.data.get("new_state")
+        if old is not None and new is not None and old.state == new.state:
+            return
+        self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
 
     def _outage_voltage_set(self) -> tuple[str, ...]:
         """The effective phase-voltage entities: configured, else discovered."""
@@ -12630,13 +12784,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             return
         self._outage_voltage_last_run = mono
+        self._outage_voltage_last_trigger_at = dt_util.utcnow()
         self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
 
     async def _async_outage_voltage_update(self, now: datetime) -> None:
         """Detect, publish and stop a running hold; no solve, no refresh."""
+        result = "ok"
+        self._outage_voltage_steps = getattr(self, "_outage_voltage_steps", 0) + 1
         try:
             outage = self._publish_outage(now)
             self._resubscribe_outage_voltage()
+            self._resubscribe_outage_work_mode()
             if (
                 getattr(self, "_outage_active", False)
                 and self.control_mode == CONTROL_MODE_ACTIVE
@@ -12645,9 +12803,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 async with self._execution_lock:
                     snapshot = read_snapshot(self.hass, options=self._schedule_options)
                     await self._async_outage_stop(now, snapshot)
+                result = "stopped_hold"
             self._push_outage_state(outage)
         except Exception:
+            result = "error"
             _LOGGER.exception("The voltage-triggered outage step failed")
+        self._outage_voltage_last_result = result
+
+    def outage_listener_state(self) -> dict[str, Any]:
+        """Read-only listener state for diagnostics (no entity ids, no values)."""
+        trigger = getattr(self, "_outage_voltage_last_trigger_at", None)
+        return {
+            "subscribed": getattr(self, "_outage_voltage_unsub", None) is not None,
+            "watched_inputs": len(getattr(self, "_outage_voltage_entities", ()) or ()),
+            "last_trigger_at": trigger.isoformat() if trigger is not None else None,
+            "last_step_result": getattr(self, "_outage_voltage_last_result", None),
+            "steps_handled": getattr(self, "_outage_voltage_steps", 0),
+        }
 
     def _push_outage_state(self, outage: dict[str, Any] | None) -> None:
         """Show the new outage state on the entities without a refresh.
@@ -12742,15 +12914,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass, anchor
                 )
                 self._refresh_outage_discovery(now, anchor)
-            if not outage_detection_configured(options, discovered):
+            work_mode = self._discovered_work_mode(now.timestamp())
+            if not outage_detection_configured(options, discovered, work_mode):
                 self._outage_publisher = None
                 return None
             publisher = getattr(self, "_outage_publisher", None)
             if publisher is None:
                 publisher = self._outage_publisher = OutagePublisher(
-                    options, discovered
+                    options, discovered, work_mode
                 )
             publisher.discovered_phases = discovered
+            publisher.discovered_work_mode = work_mode
             return publisher.update(self.hass.states, now)
         except Exception as err:
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
@@ -14582,7 +14756,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "dispatch_active": None if snapshot is None else snapshot.dispatch_active,
             "dispatch_mode": getattr(snapshot, "dispatch_mode", None),
             "dispatch_power_w": getattr(snapshot, "dispatch_power_w", None),
-            "dispatch_time_s": getattr(snapshot, "dispatch_start", None),
+            "dispatch_time_s": getattr(snapshot, "dispatch_time_s", None),
             # The two halves a reader needs side by side: what we are about to
             # write, and what the device currently holds. During a Live run these
             # alternate 20 / 25 as each re-arm lands; between runs the readback
@@ -20481,7 +20655,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "capability": capability.as_dict(),
-            "device": snapshot.as_dict(),
+            # ``read_at`` stamps the refresh moment so the diagnostics can age
+            # this stored block when a fresh read is not possible.
+            "device": {**snapshot.as_dict(), "read_at": now.isoformat()},
             "intent": None if intent is None else intent.as_dict(),
             "command": None if command is None else command.as_dict(),
             "commands": [step.as_dict() for step in commands],

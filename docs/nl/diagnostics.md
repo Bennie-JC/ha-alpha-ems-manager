@@ -480,6 +480,20 @@ Rapportageblok naast `emergency_reserve.enforcement`, zonder gedragswijziging. H
 - `soc_within_margin_without_hold`: teller (in geheugen, na herstart op nul) van handhavingsticks met bekende SoC op of onder `threshold_percent` zonder actieve vasthouding. Ticks met onbekende SoC of ondergrens tellen nooit mee.
 - `soc_within_margin_without_hold_active`: waar zolang de laatste handhavingstick zo'n tick was.
 
+## Wat las de register-probe? (`register_probe`-blok)
+
+Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit een schrijfactie). Eén ronde bij het opstarten, daarna hooguit één per 900 s. Sleutels: `enabled`, `last_read_at`, `interval_seconds`, `registers` en `blocks`.
+
+`blocks` bevat per configuratieblok één regel (elf, belangrijkste blokken eerst), elk in zijn geheel met één lezing gelezen. Wijzig één instelling in de leveranciersapp, wacht op de volgende ronde en kijk naar `changed`:
+
+- `name`, `start` (hex), `count`: het blok en het aantal registers.
+- `status`: `ok` of `unavailable`; `reason`: `timeout`, `hub_error`, `illegal_address` of `no_source` bij unavailable, anders `null`.
+- `values`: de ruwe registerwaarden, of `null` als de lezing mislukte.
+- `changed`: een lijst `{address, previous, current}` voor elk adres waarvan de ruwe waarde afwijkt van de vorige geslaagde lezing van dat blok. `null` tot het blok twee geslaagde lezingen heeft, en `null` bij een mislukte lezing (de eerdere waarden blijven bewaard voor de volgende ronde). `[]` betekent: niets veranderd.
+- `read_at`: ISO-tijd van de proberonde.
+
+Een falend blok stopt de andere niet. De probestatus staat alleen in het geheugen en wordt bij een herstart gewist.
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

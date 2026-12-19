@@ -77,6 +77,8 @@ async def test_advanced_page_has_only_optional_fields(
         "own_price_source_order",
         "entsoe_token",
         "price_retention_days",
+        "probe_hub",
+        "probe_unit",
     }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 

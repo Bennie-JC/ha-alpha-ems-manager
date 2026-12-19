@@ -40,7 +40,7 @@ Arguments (`--help` lists them):
   `--current-snapshot` instead. The two forms cannot be mixed.
 - `--snapshot-time` (required): when the snapshot was taken. ISO with offset; a
   naive value means Europe/Amsterdam.
-- `--plan-snapshot-time` (optional): default 17:30 local on the day of
+- `--plan-snapshot-time` (optional): default 16:30 local (30 min before the window start; the output states the offset) on the day of
   `plan_meta.generated_at`.
 - `--report-out`, `--chart-out` (required): markdown table and chart JSON. The
   chart holds `dates` and `series` with `actual`, `baseline`, `plain`,

@@ -674,7 +674,9 @@ def test_decision_explanation_follows_the_ha_language(language, word) -> None:
         "recovery_mode",
         "reserve_level",
         "level_source",
+        "held_at_reserve",
     }
+    assert attrs["held_at_reserve"] is False
     assert attrs["recovery_mode"] is None
     assert attrs["reserve_level"] is None and attrs["level_source"] is None
 
@@ -719,7 +721,9 @@ def _explained_action(step_args, insight_action, recovery=None):
     return _explained(step_args, insight_action, recovery).action
 
 
-def _explained(step_args, insight_action, recovery=None, confirmed=True):
+def _explained(
+    step_args, insight_action, recovery=None, confirmed=True, held=None, targets=()
+):
     """The explanation ``_set_decision_explanation`` publishes for a head step."""
     from custom_components.alpha_ems_manager import ems_runner
     from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
@@ -740,7 +744,10 @@ def _explained(step_args, insight_action, recovery=None, confirmed=True):
         emergency_reserve=None,
         decision_explanation=None,
         config=SimpleNamespace(allow_grid_charging=True),
+        execution_targets=list(targets),
     )
+    if held is not None:
+        coordinator.battery_held_at_floor = lambda: held
     runner = SimpleNamespace(
         tariff_assessment=TariffAssessment(confirmed),
         _emergency=SimpleNamespace(reserve_source=None),
@@ -916,3 +923,160 @@ def test_battery_throughput_shows_estimated_quarters_only_when_positive() -> Non
         )
         attrs = _battery_throughput(snap, plan).extra_state_attributes
         assert "estimated_quarters" not in attrs
+
+
+# --- held at the emergency reserve (#2988) ---------------------------------
+
+_RAW_DISCHARGE = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+_CHARGE_ROW = (0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+_LP_TARGET = {
+    "plan_source": "lp",
+    "intent": "grid_charge",
+    "window_start": "2030-01-10T03:00:00+00:00",
+}
+
+
+def _soc_coordinator(soc, floor, hold=None):
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    fake = SimpleNamespace(
+        _floor_hold=hold,
+        _read_soc_percent=lambda: soc,
+        _floor_hold_percent=lambda: floor,
+        _floor_hold_margin_percent=lambda: 2.0,
+    )
+    return AlphaEmsCoordinator.battery_held_at_floor(fake)
+
+
+@pytest.mark.parametrize(
+    ("soc", "floor", "hold", "expected"),
+    [
+        (30.2, 30, None, True),
+        (32.0, 30, None, True),
+        (32.1, 30, None, False),
+        (None, 30, None, False),
+        (30.2, None, None, False),
+        (60.0, 30, (None, datetime(2030, 1, 10, tzinfo=UTC)), True),
+    ],
+)
+def test_battery_held_at_floor_follows_the_published_threshold(
+    soc, floor, hold, expected
+) -> None:
+    assert _soc_coordinator(soc, floor, hold) is expected
+
+
+@pytest.mark.parametrize("insight", [Action.DISCHARGE, Action.HOLD])
+def test_held_discharge_row_is_explained_as_held_at_the_reserve(insight) -> None:
+    found = _explained(_RAW_DISCHARGE, insight, held=True)
+    assert found.action == "hold" and found.held_at_reserve is True
+    assert found.alternative == "hold" and found.benefit_eur is None
+    for text in (found.text_en, found.text_nl):
+        assert len(text) <= 255 and "ontlaadt" not in text
+    assert "discharg" not in found.text_en
+    assert "emergency reserve" in found.text_en
+    assert "Next planned" not in found.text_en
+
+
+def test_held_explanation_names_the_next_executable_moment() -> None:
+    found = _explained(
+        _RAW_DISCHARGE, Action.DISCHARGE, held=True, targets=[_LP_TARGET]
+    )
+    assert "Next planned battery action: 2030-01-" in found.text_en
+    assert "Volgende geplande batterijactie" in found.text_nl
+    past = {**_LP_TARGET, "window_start": "2030-01-09T03:00:00+00:00"}
+    found = _explained(_RAW_DISCHARGE, Action.DISCHARGE, held=True, targets=[past])
+    assert "Next planned" not in found.text_en
+
+
+def test_held_charge_row_keeps_its_explanation() -> None:
+    held = _explained(_CHARGE_ROW, Action.CHARGE, held=True)
+    free = _explained(_CHARGE_ROW, Action.CHARGE, held=False)
+    assert held == free and held.held_at_reserve is False
+
+
+def test_not_held_discharge_keeps_the_self_consume_text() -> None:
+    found = _explained(_RAW_DISCHARGE, Action.DISCHARGE, held=False)
+    assert found.action == "self_consume" and found.held_at_reserve is False
+    assert "own consumption" in found.text_en
+
+
+def _next_action_coordinator(triple, *, held, targets=()):
+    from tests.test_battery_plan_lp_parity import ANCHOR, _coordinator, _view
+
+    view = _view(triple)
+    coordinator = _coordinator(view)
+    coordinator.display_plan_view = lambda: view
+    coordinator.battery_held_at_floor = lambda: held
+    coordinator.execution_targets = list(targets)
+    coordinator.hold_execution_record = None
+    coordinator.ems_live = SimpleNamespace(own_mode_active=False, reason=None)
+    return coordinator, ANCHOR
+
+
+@pytest.fixture
+def _frozen_now(monkeypatch):
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+    from tests.test_battery_plan_lp_parity import ANCHOR
+
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+
+
+@pytest.mark.parametrize("triple", [(0, 0.8, 0), (0, 0.8, 0.5)])
+@pytest.mark.usefixtures("_frozen_now")
+def test_next_action_is_hold_while_held(triple) -> None:
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    coordinator, _ = _next_action_coordinator(triple, held=True)
+    assert sensor_module._ng_next_action_value(coordinator) == "hold"
+    attrs = sensor_module._ng_next_action_attributes(coordinator)
+    assert attrs == {"planned_battery_kw": None, "held_at_reserve": True}
+
+
+@pytest.mark.usefixtures("_frozen_now")
+def test_next_action_charge_is_unchanged_while_held() -> None:
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    coordinator, _ = _next_action_coordinator((1, 0, 0), held=True)
+    assert sensor_module._ng_next_action_value(coordinator) == "charge"
+    assert (
+        sensor_module._ng_next_action_attributes(coordinator)["held_at_reserve"]
+        is False
+    )
+
+
+@pytest.mark.usefixtures("_frozen_now")
+def test_next_action_not_held_keeps_the_self_consume_power() -> None:
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    coordinator, _ = _next_action_coordinator((0, 0.8, 0), held=False)
+    assert sensor_module._ng_next_action_value(coordinator) == "self_consume"
+    attrs = sensor_module._ng_next_action_attributes(coordinator)
+    assert attrs["held_at_reserve"] is False
+    assert attrs["planned_battery_kw"] is not None
+
+
+def test_next_action_attributes_without_a_plan_view() -> None:
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    assert sensor_module._ng_next_action_attributes(SimpleNamespace()) == {
+        "planned_battery_kw": None,
+        "held_at_reserve": False,
+    }
+
+
+@pytest.mark.usefixtures("_frozen_now")
+def test_next_planned_action_skips_self_consume_while_held() -> None:
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    target = {
+        **_LP_TARGET,
+        "window_end": "2030-01-10T04:00:00+00:00",
+        "battery_target_kwh": 3.0,
+    }
+    for held, state in ((False, "discharge"), (True, "idle")):
+        coordinator, _ = _next_action_coordinator((0, 0.8, 0), held=held)
+        assert sensor_module._next_planned_action_value(coordinator) == state
+        attrs = sensor_module._next_planned_action_attributes(coordinator)
+        assert attrs["held_at_reserve"] is held
+    coordinator, _ = _next_action_coordinator((0, 0.8, 0), held=True, targets=[target])
+    assert sensor_module._next_planned_action_value(coordinator) == "charge"
