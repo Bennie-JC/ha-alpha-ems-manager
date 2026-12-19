@@ -431,12 +431,11 @@ weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
 plan PV mocht afknijpen bij negatieve terugleverprijzen, en waarom. Onder `ems_lp`-sturing
-blijft curtailment uit zolang de PV-schakelaarvlag dicht is (pas dan bestaat er een
-uitvoerbaar curtail-commando); met de vlag open gaat PV alleen uit in een kwartier waarin
-het plan afknijpt bij een negatieve exportwaarde en de batterij de energie niet kan
-opnemen, en daarna, na een herstart en bij elke fout gaat PV weer aan. Het plan
-vermijdt export tegen een negatieve prijs door de batterij te laden en belasting te
-verschuiven. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
+staat curtailment altijd uit, wat de PV-schakelaarvlag ook zegt, met de reden
+`no_executable_curtail_path`: er wordt geen PV-uit-commando geschreven, dus een gepland
+curtail zou niet uitgevoerd kunnen worden. Het plan vermijdt export tegen een negatieve
+prijs door de batterij te laden en belasting te verschuiven. Een PV-uit-claim die uit een
+eerdere versie is overgebleven, wordt nog wel opgeheven door PV aan te zetten. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
 
 | Sleutel | Betekenis |
 |---|---|
