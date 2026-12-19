@@ -466,17 +466,13 @@ Het blok houdt de reserve, het model, de toestand, de prognose en de bruikbare e
 onder `published`. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
-## Is de ondergrensvasthouding actief? (blok `emergency_reserve.floor_hold`)
+## Is de ondergrensvasthouding actief? (guardblok `backup_reserve`)
 
-Rapportageblok naast `emergency_reserve.enforcement`, zonder gedragswijziging. Het laat zien of de eigen 0 kW-vasthouding bestaat, zodat een ontbrekende of geblokkeerde vasthouding te onderscheiden is van een gezonde. Zeven sleutels:
+Er is één guardblok, `backup_reserve`. Het noemt de actieve guard (`reserve_guard`: `inverter` of `ems_fallback`), de reden (`reserve_guard_reason`) en de teruglezing (`readback_pct`, `mismatch`). De aparte blokken `emergency_reserve.floor_hold` en `emergency_reserve.enforcement` bestaan niet meer. Is de guard `ems_fallback`, dan is de eigen 0 kW-vasthouding de guard, en drie sleutels in hetzelfde blok tonen die, zodat een ontbrekende of geblokkeerde vasthouding te onderscheiden is van een gezonde:
 
-- `armed`: waar zolang een vasthouding is vastgelegd.
-- `threshold_percent`: de SoC waarop of waaronder een vasthouding nodig is (`floor_percent` plus de herinschakelmarge); `null` zonder bekende ondergrens.
-- `floor_percent`: de ondergrens waarop de vasthouding wordt geschreven (de schrijfondergrens: planondergrens, noodreserve en teruggelezen omvormergrens, de hoogste telt); `null` als onbekend.
-- `last_write_at`: ISO-tijd waarop de actieve vasthouding voor het laatst is geschreven, of `null`.
-- `last_reason`: resultaat van de laatste handhavingspoging (bijvoorbeeld `written` of een blokkeerreden), of `null`.
-- `soc_within_margin_without_hold`: teller (in geheugen, na herstart op nul) van handhavingsticks met bekende SoC op of onder `threshold_percent` zonder actieve vasthouding. Ticks met onbekende SoC of ondergrens tellen nooit mee.
-- `soc_within_margin_without_hold_active`: waar zolang de laatste handhavingstick zo'n tick was.
+- `fallback_hold_armed`: waar zolang een vasthouding is vastgelegd.
+- `fallback_hold_last_write_at`: ISO-tijd waarop de actieve vasthouding voor het laatst is geschreven, of `null`.
+- `fallback_hold_last_reason`: resultaat van de laatste handhavingspoging (bijvoorbeeld `written` of een blokkeerreden), of `null`.
 
 ## Wat las de register-probe? (`register_probe`-blok)
 

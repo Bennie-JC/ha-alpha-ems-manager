@@ -439,12 +439,8 @@ def test_call_site_passes_capacity_and_discharge_limit(
 
 _HOLD_KEYS = {
     "armed",
-    "threshold_percent",
-    "floor_percent",
     "last_write_at",
     "last_reason",
-    "soc_within_margin_without_hold",
-    "soc_within_margin_without_hold_active",
 }
 
 # Policy floor 15 (effective_min_soc_percent) versus the real write floor.
@@ -477,86 +473,30 @@ def test_the_report_of_a_fresh_coordinator_is_empty_and_serialisable() -> None:
     assert set(report) == _HOLD_KEYS
     assert report == {
         "armed": False,
-        "threshold_percent": None,
-        "floor_percent": None,
         "last_write_at": None,
         "last_reason": None,
-        "soc_within_margin_without_hold": 0,
-        "soc_within_margin_without_hold_active": False,
     }
     assert json.loads(json.dumps(report)) == report
 
 
 @pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
-async def test_report_shows_the_write_floor_not_the_policy_floor(
+async def test_hold_floor_is_the_write_floor_and_the_report_tracks_the_hold(
     hass: HomeAssistant, decision, floor
 ) -> None:
     import json
 
-    coord = _report_coordinator(hass, decision, 99.0)
-    report = coord.floor_hold_report()
-    assert set(report) == _HOLD_KEYS
-    assert report["floor_percent"] == coord._floor_hold_percent() == floor
-    assert report["floor_percent"] != 15  # never effective_min_soc_percent
-    margin = coord._floor_hold_margin_percent()
-    assert report["threshold_percent"] == floor + margin
-    assert json.loads(json.dumps(report)) == report
-
-
-@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
-async def test_counter_counts_within_margin_ticks_without_a_hold(
-    hass: HomeAssistant, decision, floor
-) -> None:
-    coord = _report_coordinator(hass, decision, float(floor + 2))
-    coord.control_mode = const.CONTROL_MODE_TRIAL  # nothing is written
-    for tick in (1, 2):
-        await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-        report = coord.floor_hold_report()
-        assert report["soc_within_margin_without_hold"] == tick
-        assert report["soc_within_margin_without_hold_active"] is True
-        assert report["armed"] is False
-        assert report["last_reason"] == const.FLOOR_ENFORCE_NOT_LIVE
-    # Above the threshold: no count, the flag clears.
-    coord._read_soc_percent = lambda: floor + coord._floor_hold_margin_percent() + 1
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    report = coord.floor_hold_report()
-    assert report["soc_within_margin_without_hold"] == 2
-    assert report["soc_within_margin_without_hold_active"] is False
-
-
-@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
-async def test_counter_ignores_an_armed_hold_and_unknown_soc(
-    hass: HomeAssistant, decision, floor
-) -> None:
     coord = _report_coordinator(hass, decision, float(floor))
-    # The live tick writes the hold: armed, so it does not count.
+    assert coord._floor_hold_percent() == floor
+    assert coord._floor_hold_percent() != 15  # never effective_min_soc_percent
+    assert coord.floor_hold_report()["armed"] is False
     result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
     assert result == const.FLOOR_ENFORCE_WRITTEN
     report = coord.floor_hold_report()
+    assert set(report) == _HOLD_KEYS
     assert report["armed"] is True
     assert report["last_write_at"] == NOW.isoformat()
     assert report["last_reason"] == const.FLOOR_ENFORCE_WRITTEN
-    assert report["soc_within_margin_without_hold"] == 0
-    assert report["soc_within_margin_without_hold_active"] is False
-    # Unknown SoC never counts.
-    coord._floor_hold = None
-    coord._read_soc_percent = lambda: None
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord.floor_hold_report()["soc_within_margin_without_hold"] == 0
-
-
-async def test_counter_ignores_an_unknown_floor(hass: HomeAssistant) -> None:
-    coord = _report_coordinator(hass, None, 12.0)
-    coord._floor_hold_percent = lambda: None
-    coord.control_mode = const.CONTROL_MODE_TRIAL
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    report = coord.floor_hold_report()
-    assert report["floor_percent"] is None
-    assert report["threshold_percent"] is None
-    assert report["soc_within_margin_without_hold"] == 0
-
-
-# --- unknown LP command within the re-arm margin (#2542) --------------------
+    assert json.loads(json.dumps(report)) == report
 
 
 def _lp_unknown(hass, decision, soc, *, kw=None):
