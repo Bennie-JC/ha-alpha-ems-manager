@@ -76,6 +76,7 @@ from .ems_runtime.dashboard_sync import (
     async_track_registry_changes,
     clear_dashboard_issue,
     dashboard_store,
+    drop_sync_lock,
 )
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
@@ -774,6 +775,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     # user's).
     await dashboard_store(hass, entry.entry_id).async_remove()
     await async_remove_marker(hass, entry.entry_id)
+    drop_sync_lock(entry.entry_id)
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()
