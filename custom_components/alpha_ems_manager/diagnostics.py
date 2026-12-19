@@ -2241,6 +2241,14 @@ def backup_reserve_block(writer: Any) -> dict[str, Any]:
     }
 
 
+def _probe_interval_seconds(probe: Any) -> int:
+    """Configured probe interval; the default when there is no probe."""
+    interval = getattr(probe, "interval", None)
+    if isinstance(interval, (int, float)) and not isinstance(interval, bool):
+        return int(interval)
+    return int(PROBE_INTERVAL_SECONDS)
+
+
 def register_probe_block(probe: Any) -> dict[str, Any]:
     """Read-only register probe snapshot; hex addresses only, no writes.
 
@@ -2250,7 +2258,7 @@ def register_probe_block(probe: Any) -> dict[str, Any]:
     block: dict[str, Any] = {
         "enabled": False,
         "last_read_at": None,
-        "interval_seconds": int(PROBE_INTERVAL_SECONDS),
+        "interval_seconds": _probe_interval_seconds(probe),
         "registers": {},
         "blocks": [],
     }

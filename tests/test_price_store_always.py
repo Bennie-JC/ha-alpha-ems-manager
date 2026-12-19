@@ -196,6 +196,7 @@ def test_prepare_always_creates_store() -> None:
             entsoe_token="",
             probe_hub="",
             probe_unit=1,
+            probe_interval=900.0,
         )
         c.price_store = c.price_service = None
         loaded = []

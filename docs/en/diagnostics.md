@@ -511,7 +511,7 @@ Report-only block next to `emergency_reserve.enforcement`. It shows whether the 
 
 ## What did the register probe read? (`register_probe` block)
 
-Read-only probe of the inverter registers (Modbus function code 03 only, never a write). One round at start-up, then at most one per 900 s. Keys: `enabled`, `last_read_at`, `interval_seconds`, `registers` and `blocks`.
+Read-only probe of the inverter registers (Modbus function code 03 only, never a write). One round at start-up, then at most one per interval (option `probe_interval`, 60 to 900 s, default 900 s; `interval_seconds` reports the configured value). Set a low interval while you compare inverter settings. Keys: `enabled`, `last_read_at`, `interval_seconds`, `registers` and `blocks`.
 
 `blocks` holds one entry per configuration block (eleven, important blocks first), each read whole with one read. Change one setting in the vendor app, wait for the next round, and look at `changed`:
 

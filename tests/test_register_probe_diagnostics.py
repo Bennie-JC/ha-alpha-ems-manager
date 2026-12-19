@@ -60,6 +60,13 @@ def test_ok_and_unavailable_registers() -> None:
     json.dumps(block)
 
 
+def test_interval_seconds_follows_the_configured_interval() -> None:
+    probe = _probe((), time.monotonic())
+    probe.interval = 60.0
+    assert register_probe_block(probe)["interval_seconds"] == 60
+    assert set(register_probe_block(probe)) == KEYS
+
+
 def test_disabled_probe_not_run_and_missing() -> None:
     off = tuple(
         RegisterResult(a, STATUS_UNAVAILABLE, None, REASON_NO_SOURCE)

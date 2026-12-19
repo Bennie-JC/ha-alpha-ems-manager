@@ -2829,3 +2829,46 @@ async def test_options_advanced_probe_fields_serialise_and_submit_defaults(
     assert setup_integration.options["probe_hub"] == ""
     assert setup_integration.options["probe_unit"] == 1
     assert setup_integration.options["keep_me"] == "x"
+
+
+async def test_advanced_probe_interval_field_and_clamped_prefill(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import voluptuous as vol
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    field = next(f for f in fields if f["name"] == "probe_interval")
+    assert field["default"] == 900
+    schema = result["data_schema"]
+    for bad in (59, 901):
+        try:
+            schema({"probe_interval": bad})
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError(bad)
+    assert schema({"probe_interval": 60})["probe_interval"] == 60
+
+    for stored, expected in ((30, 60), (3600, 900)):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            options={**setup_integration.options, "probe_interval": stored},
+        )
+        result = await open_options(hass, setup_integration.entry_id, "advanced")
+        fields = voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+        assert (
+            next(f for f in fields if f["name"] == "probe_interval")["default"]
+            == expected
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options["probe_interval"] == expected

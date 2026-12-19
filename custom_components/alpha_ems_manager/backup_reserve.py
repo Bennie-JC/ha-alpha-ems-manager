@@ -218,6 +218,8 @@ class BackupReserveWriter:
         self._now: float | None = None
         #: Kill switch of the automatic hold release (set each step).
         self.release_enabled = True
+        #: Configured probe interval; the read-back is fresh for two of them.
+        self.probe_interval_s: float = PROBE_INTERVAL_SECONDS
 
     # -- persistence ----------------------------------------------------------
 
@@ -383,7 +385,7 @@ class BackupReserveWriter:
         return (
             self._readback_at is not None
             and ref is not None
-            and 0 <= ref - self._readback_at <= READBACK_MAX_AGE_S
+            and 0 <= ref - self._readback_at <= 2 * self.probe_interval_s
         )
 
     def guard(self, now: float | None = None) -> tuple[str, str]:
@@ -432,7 +434,7 @@ class BackupReserveWriter:
 
     async def _refresh_readback(self, now: float) -> None:
         if self._readback_at is None or now - self._readback_at >= (
-            PROBE_INTERVAL_SECONDS
+            self.probe_interval_s
         ):
             await self._read_register(now)
             await self._read_flag()

@@ -397,3 +397,14 @@ def test_the_writer_and_the_hold_share_one_outage_evaluation() -> None:
     assert coord._outage_gate_open() is False
     coord._outage_active = True
     assert coord._outage_gate_open() is True
+
+
+def test_readback_age_limit_follows_the_configured_probe_interval() -> None:
+    writer = _writer(age=2 * 60 + 1)
+    writer.probe_interval_s = 60.0
+    assert writer.guard(CLOCK)[0] == GUARD_EMS_FALLBACK
+    writer = _writer(age=2 * 60)
+    writer.probe_interval_s = 60.0
+    assert writer.guard(CLOCK)[0] == GUARD_INVERTER
+    # The default interval keeps the module constant.
+    assert BackupReserveWriter().probe_interval_s * 2 == READBACK_MAX_AGE_S
