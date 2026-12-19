@@ -57,6 +57,7 @@ WRITE_MODULES = {
     "easee_write",
     "ev_adapter",
     "outage_write",
+    "backup_reserve",
     "airco_write",
     "boiler_write",
     "alphaess_adapter",
