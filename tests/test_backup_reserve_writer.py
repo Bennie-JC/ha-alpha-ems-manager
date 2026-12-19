@@ -429,6 +429,9 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "writes_total",
         "financial_target",
         "financial_until",
+        "raised_reserve_active",
+        "raised_reserve_until",
+        "raised_reserve_stays_if_ha_down",
         "emergency_level",
         "effective_level",
         "last_decision_reason",
@@ -890,3 +893,86 @@ async def test_snapshot_names_a_soc_cap_and_a_held_back_change(
     assert held.writer.snapshot()["last_decision_reason"] == (
         "held_back:pending_outage"
     )
+
+
+_RAISED = (
+    "raised_reserve_active",
+    "raised_reserve_until",
+    "raised_reserve_stays_if_ha_down",
+)
+
+
+def _raised(writer) -> tuple:
+    snap = writer.snapshot()
+    return tuple(snap[k] for k in _RAISED)
+
+
+async def test_raised_reserve_keys_follow_the_written_raise(
+    hub, armed_constants
+) -> None:
+    writer = _writer(hub)
+    start = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    async def step(t: float, target, until) -> None:
+        await writer.async_step(
+            now=t,
+            day="d0",
+            now_iso=(start + timedelta(seconds=t)).isoformat(),
+            option_on=True,
+            hub_set=True,
+            reserve_pct=20.0,
+            cutoff_pct=10.0,
+            outage_suspected=False,
+            financial_target=target,
+            financial_until=until,
+            soc_pct=90.0,
+        )
+
+    await step(0.0, None, None)
+    assert _raised(writer) == (False, None, False)  # no raise
+    await step(3600.0, 50.0, 7200.0)
+    snap = writer.snapshot()
+    assert snap["last_written_pct"] == 50
+    until = (start + timedelta(seconds=7200)).isoformat()
+    assert snap["financial_until"] == until
+    assert _raised(writer) == (True, until, True)
+    await step(10800.0, None, None)  # the raise ends
+    assert _raised(writer) == (False, None, False)
+
+
+async def test_raised_reserve_keys_idle_after_drop_financial(
+    hub, armed_constants
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 50.0)
+    assert _raised(driver.writer)[0] is True
+    driver.writer.drop_financial()
+    await _fin(driver, 20.0, None, until=None)
+    assert _raised(driver.writer) == (False, None, False)
+
+
+def test_a_restored_raise_before_the_first_step_is_not_active() -> None:
+    writer = BackupReserveWriter()
+    until = datetime(2026, 1, 1, 13, 0, tzinfo=UTC)
+    writer.restore(
+        {
+            "financial_target": 50.0,
+            "financial_until": until.isoformat(),
+            "last_level": 50,
+        },
+        day="d0",
+        now=0.0,
+        age_s=None,
+        now_utc=until.timestamp() - 600,
+    )
+    assert writer._fin_raised is True
+    assert writer.snapshot()["financial_until"] is not None
+    assert _raised(writer) == (False, None, False)
+
+
+async def test_a_held_back_raise_is_not_active(hub, armed_constants) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 50.0, outage=None)  # held back: pending outage
+    snap = driver.writer.snapshot()
+    assert snap["last_decision_reason"] == "held_back:pending_outage"
+    assert _raised(driver.writer) == (False, None, False)
