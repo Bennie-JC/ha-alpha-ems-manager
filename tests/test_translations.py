@@ -314,6 +314,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_residual_value_percent",
         "calendar_life_years",
         "marginal_wear_floor",
+        "battery_wear_basis",
         "other_one_time_credit_eur",
         "battery_investment_date",
         "boiler_investment_eur",

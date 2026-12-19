@@ -1931,6 +1931,9 @@ async def test_wear_cost_block_shape_and_value(
         "calendar_life_years_source",
         "marginal_wear_floor",
         "marginal_wear_floor_source",
+        "wear_basis",
+        "expected_cycles_over_warranty",
+        "wear_basis_eur_per_dc_kwh",
         "expected_life_cycles",
         "capacity_kwh",
         "value_per_kwh_throughput",
@@ -1999,6 +2002,27 @@ async def _wear_options(hass, entry, investment=9750.0):
             "battery_warranty_cycles": 10000,
         },
     )
+
+
+async def test_wear_cost_shows_the_wear_basis(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The basis, the expected cycles and the basis value are published."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+            "battery_wear_basis": "throughput_bound",
+        },
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert block["wear_basis"] == "throughput_bound"
+    assert block["expected_cycles_over_warranty"] > 0
+    assert block["wear_basis_eur_per_dc_kwh"] is not None
 
 
 async def test_wear_cost_publishes_both_units_consistently(

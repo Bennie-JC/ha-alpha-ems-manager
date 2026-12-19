@@ -2945,6 +2945,19 @@ MAX_MARGINAL_WEAR_FLOOR: Final = 1.0
 MARGINAL_WEAR_FLOOR_SOURCE: Final = (
     "assumption: calendar ageing and residual value always apply"
 )
+#: Wear basis: how the average wear is turned into the planning value.
+#: ``current`` keeps the calendar marginal factor, ``marginal`` uses the expected
+#: throughput over the warranty, ``throughput_bound`` the full-warranty bound.
+CONF_BATTERY_WEAR_BASIS: Final = "battery_wear_basis"
+WEAR_BASIS_CURRENT: Final = "current"
+WEAR_BASIS_MARGINAL: Final = "marginal"
+WEAR_BASIS_THROUGHPUT_BOUND: Final = "throughput_bound"
+WEAR_BASES: Final = (
+    WEAR_BASIS_CURRENT,
+    WEAR_BASIS_MARGINAL,
+    WEAR_BASIS_THROUGHPUT_BOUND,
+)
+DEFAULT_BATTERY_WEAR_BASIS: Final = WEAR_BASIS_CURRENT
 #: Wear in EUR per DC kWh, used only when no net investment is known.
 FALLBACK_WEAR_EUR_PER_DC_KWH: Final = 0.06
 WEAR_SOURCE_DERIVED: Final = "derived"
