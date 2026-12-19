@@ -14,7 +14,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md`](docs/ems-ng/R
 ### Safety
 
 - Emergency power safety: a charge or discharge run is started only in dispatch mode 2 with a dead-man of at most 180 s. No run starts when the inverter fallback is 5 or 10 min (reason `deadman_not_short`), and a running run is stopped at once if that condition is lost. Runs are renewed without interruption. (#3077, #3078; PR #3094, #3095)
-- Fail-safe for a financially raised backup reserve: the raise has a bounded end time, is persisted, is enforced again on startup and is released on unload. When the EMS or Home Assistant fails while the reserve is raised, it returns to the emergency level. A failing financial handover never blocks the emergency reserve write. (#3083; PR #3106, #3110)
+- Fail-safe for a financially raised backup reserve: the raise has a bounded end time, is persisted, is enforced again on startup and is released on unload. When the EMS or Home Assistant fails while the reserve is raised, it returns to the emergency level. A failing financial handover never blocks the emergency reserve write (repair PR #3110). (#3083; PR #3106, #3110)
 - No HOLD via dispatch is written any more: the coordinator callers, timers, dispatch situations, helper modules and the stored `floor_hold` record are removed, with a tolerant read of old data. (#3086, #3088, #3089; PR #3112)
 
 ### Reserve control
@@ -33,14 +33,14 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md`](docs/ems-ng/R
 ### Finance
 
 - Post-netting quarters are gated by the tariff gate when no supplier profile is resolved, so no silent default tariff is used. (#3098; PR #3099)
-- Days with a bounded number of gap quarters are sealed. Gap quarters are excluded from every benefit term and the coverage is published in diagnostics. (#3100, #3103; the helper is merged as PR #3105, the sealing wiring is in PR #3113 and not merged yet, it will be before the release)
+- Days with a bounded number of gap quarters are sealed. Gap quarters are excluded from every benefit term and the coverage is published in diagnostics. (#3100, #3103; PR #3105, PR #3113)
 - The LP computes `hold_value_eur` per plain hold row and publishes it. Information only. (#3072)
 - Added the unavailable reason `legacy_baseline_pending` for `savings_vs_self_consumption`. (#3067)
 
 ### Diagnostics and UI
 
 - Diagnostics for the financial reserve layer: writer snapshot keys, the unarmed fallback shape, and the new `eps_safe` (false until proven) and `eps_safe_state` (`unproven`) fields. Per-dispatch diagnostics show mode, `eps_safe` and the dead-man applied. (#3087; PR #3112, #3095)
-- The `lp_plan_series` quarter series is computed once per plan revision instead of on every state write, and is recomputed when the reserve or the plan changes. (#3102; PR #3108)
+- The `lp_plan_series` quarter series is computed once per plan revision instead of on every state write, and is recomputed only when the plan view (a new solve), the plan limits, the grid-charging setting, the maximum discharge power, the executed floor or the effective reserve change. (#3102; PR #3108)
 - The plan series shows the reserve-covered current quarter as hold and carries the modelled SoC shift into the following rows. (#3107; PR #3109)
 
 ### Fixes
