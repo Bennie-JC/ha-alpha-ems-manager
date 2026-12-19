@@ -641,8 +641,9 @@ Realised figure over the sealed days kept; see
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
-The net return after wear of the system minus that of plain self-consumption over the same
-flows.
+The total of the system (net return after wear plus the value of its change in stored
+energy) minus the total of plain self-consumption over the same flows. Sealed days without a
+stored baseline total are left out and counted in `legacy_baseline_days_excluded`.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
