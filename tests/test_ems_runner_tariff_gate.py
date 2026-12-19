@@ -319,6 +319,20 @@ def test_builder_fills_the_gate_state_and_the_runner_keeps_it(monkeypatch):
     assert short.tariff_gate.safe_behaviour == "block_arbitrage"
 
 
+def test_no_supplier_blocks_post_netting_quarters_with_the_new_reason(monkeypatch):
+    tl = _timeline(_profile(1, "2026-01-01", "2027-01-01"))
+    snap, days, _view = _boundary_window(
+        monkeypatch, tl, datetime(2026, 12, 30, 10, 7, tzinfo=AMS), supplier=("", "")
+    )
+    blocked = snap.tariff_blocked_steps
+    assert {d.year for d, b in zip(days, blocked, strict=True) if b} == {2027}
+    assert "no_supplier_profile" in snap.tariff_reasons
+    gate = snap.tariff_gate
+    assert gate.safe_behaviour == "truncate_horizon"
+    assert "no_supplier_profile" in gate.reasons
+    assert gate.tariff_status == "missing"
+
+
 # --- restart around 31-12/1-1 with the real calculator on every supplier ------
 
 _AUTOMATIC = {

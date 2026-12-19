@@ -2865,6 +2865,34 @@ def test_tariff_gate_block_truncates_with_96_confirmed_quarters() -> None:
     assert block["regime_window_end"] == "post_netting_2027"
 
 
+def test_tariff_gate_block_carries_no_supplier_profile_without_new_key() -> None:
+    from datetime import date, datetime, timedelta
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=tz)
+    starts = [start + timedelta(minutes=15 * i) for i in range(288)]
+    blocked = [s.astimezone(tz).year >= 2027 for s in starts]
+    gate = build_tariff_gate(
+        starts, tz, {}, ["no_supplier_profile"], blocked, False, 96, False
+    )
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=gate),
+        config=SimpleNamespace(supplier_id="", contract_id=""),
+    )
+    block = _tariff_gate_block(coordinator, date(2026, 12, 30))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert "no_supplier_profile" in block["reasons"]
+    assert block["tariff_status"] == "missing"
+    assert block["safe_behaviour"] == "truncate_horizon"
+
+
 def test_tariff_gate_block_blocks_arbitrage_with_48_confirmed_quarters() -> None:
     from datetime import date, datetime
     from zoneinfo import ZoneInfo
