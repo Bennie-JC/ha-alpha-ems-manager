@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
 from tests.test_ems_bridge_terminal import T0, _fc, _problem, _snap
@@ -110,8 +111,19 @@ def test_soc_never_below_the_reserve(variant, sunny, cloudy):
     assert (np.asarray(sol.soc_kwh) >= reserve - 1e-3).all()
 
 
-def test_short_horizon_keeps_a_terminal_and_the_reserve():
+def _assert_short_horizon_terminal_and_reserve() -> None:
     problem, sol = _solve(48, SUNNY_KW, soc=3.0)
     assert problem.terminal is not None
     assert problem.terminal_basis == "horizon_tail_filled"
     assert sol.end_soc_kwh >= RESERVE_KWH - 1e-3
+
+
+def test_short_horizon_keeps_a_terminal_and_the_reserve():
+    _assert_short_horizon_terminal_and_reserve()
+
+
+def test_counter_proof_without_the_filled_terminal_case_d_goes_red(monkeypatch):
+    # Reverting P-1566 is equivalent to terminal_for_horizon returning None.
+    monkeypatch.setattr(b, "terminal_for_horizon", lambda *a, **k: None)
+    with pytest.raises(AssertionError):
+        _assert_short_horizon_terminal_and_reserve()
