@@ -35,6 +35,7 @@ from .const import (
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
@@ -302,7 +303,7 @@ class BridgeSnapshot:
     # Days of measured use behind ``wear_usage_ratio`` (None: unknown).
     wear_evidence_days: int | None = None
     # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
-    battery_export_margin_eur_per_kwh: float = 0.0
+    battery_export_margin_eur_per_kwh: float = DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
@@ -1692,7 +1693,10 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         wear_capacity_raise=capacity_raise_for(coordinator),
         wear_usage_ratio=usage_ratio_for(coordinator, options),
         wear_evidence_days=evidence_days_for(coordinator),
-        battery_export_margin_eur_per_kwh=c("battery_export_margin_eur_per_kwh", 0.0),
+        battery_export_margin_eur_per_kwh=c(
+            "battery_export_margin_eur_per_kwh",
+            DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+        ),
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
     )
 

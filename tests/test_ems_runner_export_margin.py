@@ -8,6 +8,9 @@ from __future__ import annotations
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.const import (
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+)
 from tests.test_ems_shadow_runner import NOW, _coordinator, _view
 
 
@@ -32,5 +35,7 @@ def test_runner_snapshot_carries_the_margin_into_the_problem(margin) -> None:
     assert _problem_margin(margin) == (margin, margin)
 
 
-def test_runner_snapshot_without_the_attribute_gives_no_margin() -> None:
-    assert _problem_margin(None) == (0.0, 0.0)
+def test_runner_snapshot_without_the_attribute_gives_the_default_margin() -> None:
+    default = DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH
+    assert default == 0.02
+    assert _problem_margin(None) == (default, default)

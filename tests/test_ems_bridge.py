@@ -1205,6 +1205,29 @@ def test_export_margin_is_read_from_the_coordinator_config():
     assert b.snapshot_from_coordinator(SimpleNamespace(), NOW) is not None
 
 
+def test_export_margin_defaults_to_the_const_without_an_option():
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH as default,
+    )
+
+    assert (
+        b.BridgeSnapshot.__dataclass_fields__[
+            "battery_export_margin_eur_per_kwh"
+        ].default
+        == default
+    )
+    snap = b.snapshot_from_coordinator(SimpleNamespace(config=SimpleNamespace()), NOW)
+    assert snap.battery_export_margin_eur_per_kwh == default
+    r = b.build_problem_inputs(_snap())
+    assert r.inputs.problem.export_margin_eur_kwh == default
+
+
+def test_export_margin_explicit_zero_stays_zero_from_the_config():
+    cfg = SimpleNamespace(battery_export_margin_eur_per_kwh=0.0)
+    snap = b.snapshot_from_coordinator(SimpleNamespace(config=cfg), NOW)
+    assert snap.battery_export_margin_eur_per_kwh == 0.0
+
+
 def _wide(n: int, v: float) -> ForecastSeries:
     return ForecastSeries(T0, T0, 15, (v * 0.0,) * n, (v,) * n, (v * 2.0,) * n)
 
