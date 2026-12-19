@@ -45,7 +45,7 @@ def test_ac1_table_is_3_by_5_and_deterministic(synthetic_output):
 
 
 def test_ac2_wear_ordering():
-    """AC-2 read as: marginal vs throughput_bound (the current basis is the baseline)."""
+    """AC-2 read as marginal vs throughput_bound; current is the baseline."""
     low = m.wear_for
     w100 = {b: low(b, 100) for b in m.WEAR_BASES}
     # throughput_bound is the highest of all three at 100 cycles/year.
