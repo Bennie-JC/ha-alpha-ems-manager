@@ -441,7 +441,7 @@ verschuiven. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
 | Sleutel | Betekenis |
 |---|---|
 | `allowed` | `true` als het plan PV mag afknijpen, anders `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp` en de PV-schakelaarvlag is dicht). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `no_executable_curtail_path` (sturing is `ems_lp`). |
 
 ---
 

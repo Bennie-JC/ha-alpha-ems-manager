@@ -1462,22 +1462,23 @@ def solve_joint_gated(
 
 CURTAIL_ALLOWED = "allowed"
 CURTAIL_NOT_SUPPORTED = "pv_curtail_not_supported"
-CURTAIL_EMS_LP_NO_COMMAND = "steering_ems_lp_no_executable_command"
+CURTAIL_NO_EXECUTABLE_PATH = "no_executable_curtail_path"
 
 
 def curtail_decision(snap: BridgeSnapshot) -> tuple[bool, str]:
     """Whether the LP may plan curtailment, with the reason for the answer.
 
-    With ``ems_lp`` steering the plan is executed, so the LP may plan a curtail
-    only while an executable command exists: the PV-switch flag is open. No profit
-    threshold applies; the decision belongs to the LP. Otherwise the option is
-    ignored. Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
-    ``steering_ems_lp_no_executable_command``.
+    Under ``ems_lp`` steering the plan is executed by us, and no PV-off command is
+    written any more, so a planned curtail would count on PV=0 while the real PV
+    keeps producing: the LP never plans one, whatever the PV-switch flag says.
+    ``alphaess_own`` is unchanged (the inverter's own logic runs). Reasons:
+    ``allowed``, ``pv_curtail_not_supported`` (option off) and
+    ``no_executable_curtail_path`` (``ems_lp``).
     """
     if snap.pv_curtail_supported is not True:
         return False, CURTAIL_NOT_SUPPORTED
-    if parse_steering(snap.steering) is Steering.EMS_LP and not snap.pv_switch_open:
-        return False, CURTAIL_EMS_LP_NO_COMMAND
+    if parse_steering(snap.steering) is Steering.EMS_LP:
+        return False, CURTAIL_NO_EXECUTABLE_PATH
     return True, CURTAIL_ALLOWED
 
 

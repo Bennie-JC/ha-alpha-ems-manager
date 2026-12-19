@@ -3110,7 +3110,7 @@ CURTAILMENT_KEYS = ("allowed", "reason")
         (None, None),
         ("allowed", True),
         ("pv_curtail_not_supported", False),
-        ("steering_ems_lp_no_executable_command", False),
+        ("no_executable_curtail_path", False),
     ],
 )
 def test_curtailment_block_has_exactly_the_documented_keys(reason, allowed) -> None:
@@ -3141,7 +3141,7 @@ def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
     reasons = (
         "allowed",
         "pv_curtail_not_supported",
-        "steering_ems_lp_no_executable_command",
+        "no_executable_curtail_path",
     )
     missing = [k for k in (*CURTAILMENT_KEYS, *reasons) if f"`{k}`" not in text]
     assert not missing

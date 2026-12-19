@@ -428,18 +428,17 @@ enters the wear value per kWh or the LP.
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
 last plan was allowed to curtail PV at negative feed-in prices, and why. Under `ems_lp`
-steering curtailment stays off unless the PV-switch flag is open (only then does an
-executable curtail command exist), with the reason `steering_ems_lp_no_executable_command`;
-the plan avoids negative-price export by charging the battery and shifting load instead.
-With the flag open, PV is switched off only for a quarter in which the plan curtails at a
-negative export value and the battery cannot take the energy, and it is switched on again
-afterwards, after a restart and on any failure. Before
+steering curtailment is always off, whatever the PV-switch flag says, with the reason
+`no_executable_curtail_path`: no PV-off command is written, so a planned curtail could not
+be executed. The plan avoids negative-price export by charging the battery and shifting
+load instead. A PV-off claim left over from an earlier version is still released.
+Before
 the first plan has run, both values are `null`.
 
 | Key | Meaning |
 |---|---|
 | `allowed` | `true` when the plan may curtail PV, otherwise `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp` and the PV-switch flag is closed). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `no_executable_curtail_path` (steering is `ems_lp`). |
 
 ---
 

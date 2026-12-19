@@ -603,7 +603,6 @@ from .ems.execution.export_gate import (
 )
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import financial_reserve_target
-from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -3280,7 +3279,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: read-back differs from it.
         self._last_pv_command: bool | None = None
         #: The first PV-off failed its read-back: no further PV-off, ever.
-        self._pv_first_use_failed = False
         #: A restart found a PV-off claim: PV on is sent before any other write.
         self._pv_restore_pending = False
         # The snapshot the last dispatch-field read-back took, so a failed mode-1
@@ -9682,45 +9680,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not landed:
             _LOGGER.warning("PV could not be switched back on; retrying next tick")
         return landed
-
-    @callback
-    def _curtail_row(self, now: datetime) -> tuple[float, float] | None:
-        """The LP's own curtail row for this quarter: ``(export value, surplus kW)``."""
-        live = getattr(self, "ems_live", None)
-        rows = getattr(live, "curtail_rows", None)
-        if getattr(live, "source", None) != SOURCE_LP or not isinstance(rows, dict):
-            return None
-        start = now.astimezone(UTC).replace(
-            minute=now.minute // 15 * 15, second=0, microsecond=0
-        )
-        return rows.get(start)
-
-    @callback
-    def _pv_off_refusal(
-        self, now: datetime, snapshot: Any, row: tuple[float, float] | None
-    ) -> str | None:
-        """Why PV must not be off now, or ``None`` when the LP's curtail row asks.
-
-        Needs the PV flag, the LP's own curtail row for this quarter at a negative
-        export value, and a battery that cannot take the surplus by the read-back
-        limits and SoC. Anything unreadable refuses.
-        """
-        flag = self._pv_switch_gate(snapshot, self._mode1_gate(snapshot)).open
-        self._pv_switch_open = flag
-        limits = getattr(getattr(self.battery_plan, "state", None), "limits", None)
-        unable = battery_unable_to_take(
-            self._read_soc_percent(),
-            getattr(limits, "max_soc_percent", None),
-            getattr(limits, "max_charge_kw", None),
-            None if row is None else row[1],
-        )
-        return pv_off_refusal(
-            flag_open=flag,
-            curtail_row=row is not None,
-            export_value_eur_kwh=None if row is None else row[0],
-            unable=unable,
-            first_use_failed=self._pv_first_use_failed,
-        )
 
     async def _async_pv_switch(self, now: datetime, snapshot: Any) -> None:
         """Restore PV on when an earlier PV-off claim is still held.
