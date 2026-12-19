@@ -179,6 +179,7 @@ from .ems.insight.decision_text import (
     MAX_STATE_CHARS,
     explain_decision,
     explain_held_at_reserve,
+    with_holding_benefit,
 )
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.evidence_sections import (
@@ -191,7 +192,7 @@ from .ems.insight.evidence_sections import (
     plan_entry,
     quarter_key,
 )
-from .ems.insight.explain import Action
+from .ems.insight.explain import Action, holding_benefit_explanation
 from .ems.insight.plan_execution import PlanExecutionTrace, UnplannedQuarter
 from .ems.insight.recovery_label import (
     RecoveryContext,
@@ -305,6 +306,7 @@ from .ems_bridge import (
     entry_options,
     ev_phase_indices,
     evidence_days_for,
+    holding_benefit_report,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
     shadow_pv_only_problem,
@@ -2737,6 +2739,7 @@ class ShadowRunner:
             )
         self._set_insight(coordinator, now, result.inputs, outcome, view)
         self._set_trading_gain(coordinator, inputs, outcome)
+        self._set_holding_benefit(coordinator, inputs, outcome)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
         if outcome.status != "idle":
@@ -2870,6 +2873,31 @@ class ShadowRunner:
                 reports["trading_gain"] = gain
         except Exception:
             _LOGGER.debug("Trading gain failed", exc_info=True)
+
+    def _set_holding_benefit(self, coordinator: Any, inputs: Any, outcome: Any) -> None:
+        """Publish ``what_if.holding`` for a holding plan; never raises.
+
+        Idle cycles keep the previous figure; any other cycle without a holding
+        plan removes it, and a plan that does not hold costs no second solve.
+        """
+        try:
+            if outcome.status == "idle":
+                return
+            report = None
+            if (
+                outcome.status == STATUS_OK
+                and outcome.plan is not None
+                and not outcome.horizon_fallback
+            ):
+                report = holding_benefit_report(
+                    inputs.problem,
+                    outcome.plan,
+                    self.tariff_assessment or TariffAssessment(False),
+                    soc_value_eur_kwh=self.net_return.stored_value_now(),
+                )
+            coordinator.holding_benefit = report
+        except Exception:
+            _LOGGER.debug("Holding benefit failed", exc_info=True)
 
     def _set_insight(
         self,
@@ -3005,6 +3033,17 @@ class ShadowRunner:
                 reserve_level=mode.level.name.lower(),
                 level_source=mode.source,
             )
+        held_benefit = getattr(coordinator, "holding_benefit", None)
+        if action is Action.HOLD and isinstance(held_benefit, dict):
+            value = held_benefit.get("benefit_eur")
+            if isinstance(value, (int, float)) and holding_benefit_explanation(
+                action, float(value)
+            ):
+                explanation = replace(
+                    explanation,
+                    text_en=with_holding_benefit(explanation.text_en, value, "en"),
+                    text_nl=with_holding_benefit(explanation.text_nl, value, "nl"),
+                )
         coordinator.decision_explanation = explanation
 
     def feed_net_return(self, coordinator: Any, now: datetime, view: Any) -> None:

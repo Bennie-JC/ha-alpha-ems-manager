@@ -1097,7 +1097,8 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
             ),
         }
 
-    payload = plan_as_dict(plan, tz)
+    holding = getattr(coordinator, "holding_benefit", None)
+    payload = plan_as_dict(plan, tz, holding if isinstance(holding, dict) else None)
     payload["hardware_configured"] = configured
     payload["lp_intent"] = _lp_intent(coordinator)
     payload["policy_catalogue"] = {

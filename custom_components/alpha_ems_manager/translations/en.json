@@ -1629,7 +1629,8 @@
           "reserve_source_fresh": "Reserve floor from current data",
           "reserve_source_last_good": "Reserve floor from the last good data",
           "reserve_source_fallback": "Reserve floor from the configured normal reserve (fallback)",
-          "lp_not_steering": "Not steering: the battery runs in its own mode"
+          "lp_not_steering": "Not steering: the battery runs in its own mode",
+          "holding_benefit": "Holding: keeping the energy is worth more than plain self-consumption"
         }
       },
       "control_state": {

@@ -39,6 +39,7 @@ REASON_KEYS: tuple[str, ...] = (
     "reserve_source_last_good",
     "reserve_source_fallback",
     "lp_not_steering",
+    "holding_benefit",
 )
 
 
@@ -113,3 +114,16 @@ def explain_step(
     if lam > import_price:
         return out("hold_value_above_price", price)
     return out("hold_no_spread", price)
+
+
+def holding_benefit_explanation(
+    action: Action, benefit_eur: float | None
+) -> Explanation | None:
+    """The ``holding_benefit`` reason, only while holding earns a positive euro figure.
+
+    Runner-produced: ``explain_step`` never returns it. ``None`` for any other
+    action, an unknown benefit or a benefit of zero or less.
+    """
+    if action is not Action.HOLD or benefit_eur is None or benefit_eur <= 0:
+        return None
+    return Explanation(action, "holding_benefit", (("benefit", benefit_eur),), ())

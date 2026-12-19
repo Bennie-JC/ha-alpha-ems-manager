@@ -99,6 +99,7 @@ RUNNER_PRODUCED = {
     "reserve_source_last_good",
     "reserve_source_fallback",
     "lp_not_steering",
+    "holding_benefit",
 }
 
 
@@ -140,3 +141,37 @@ def test_recovery_row_is_reserve_recovery_buy_with_its_mode(mode):
 def test_a_trade_row_keeps_charge_cheap_vs_future_without_a_mode():
     e = explain_step(plan(charge_ac_kwh=1.0), import_price=0.3, export_price=0.05)
     assert e.reason_key == "charge_cheap_vs_future" and e.mode is None
+
+
+def test_holding_benefit_named_only_when_holding_with_a_positive_benefit():
+    from custom_components.alpha_ems_manager.ems.insight.explain import (
+        holding_benefit_explanation,
+    )
+
+    e = holding_benefit_explanation(Action.HOLD, 0.42)
+    assert e is not None
+    assert e.reason_key == "holding_benefit"
+    assert dict(e.params) == {"benefit": 0.42}
+    assert e.reason_key in REASON_KEYS
+    for action, value in (
+        (Action.HOLD, 0.0),
+        (Action.HOLD, -0.1),
+        (Action.HOLD, None),
+        (Action.CHARGE, 0.42),
+        (Action.DISCHARGE, 0.42),
+    ):
+        assert holding_benefit_explanation(action, value) is None
+
+
+def test_decision_text_names_the_holding_benefit_only_when_positive():
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        MAX_STATE_CHARS,
+        with_holding_benefit,
+    )
+
+    assert "€0.42" in with_holding_benefit("Now: holding.", 0.42, "en")
+    assert "€0,42" in with_holding_benefit("Nu: vasthouden.", 0.42, "nl")
+    assert with_holding_benefit("Now: holding.", 0.0, "en") == "Now: holding."
+    assert with_holding_benefit("Now: holding.", None, "en") == "Now: holding."
+    long = with_holding_benefit("x" * 400, 1.0, "en")
+    assert len(long) <= MAX_STATE_CHARS and "€1.00" in long

@@ -75,3 +75,19 @@ def decision_benefit(
         return DecisionBenefit(0.0, best.name, (CLAMPED_REASON,))
     # Chosen is clearly worse: report it instead of hiding it as 0.
     return DecisionBenefit(benefit, best.name, (NEGATIVE_BENEFIT_REASON,))
+
+
+PLAIN_SELF_CONSUMPTION = "self_consumption"
+
+
+def holding_payload(benefit: DecisionBenefit) -> dict[str, object]:
+    """The ``what_if.holding`` sub-dict: at most three scalar keys, no series."""
+    out: dict[str, object] = {
+        "benefit_eur": None
+        if benefit.benefit_eur is None
+        else round(benefit.benefit_eur, 2),
+        "basis": benefit.alternative or PLAIN_SELF_CONSUMPTION,
+    }
+    if benefit.benefit_eur is None:
+        out["reasons"] = ",".join(benefit.reasons)
+    return out
