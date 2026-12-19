@@ -297,9 +297,9 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     (
         "F3: a beta.47 metric leaks into a module outside the coordinator",
         "dispatch.py",
-        "def deadman_minutes(previous: float | None) -> int:",
+        "def deadman_minutes(previous: float | None, *, fallback: bool = False) -> float:",
         "claim_to_write_latency_s = None\n\n\n"
-        "def deadman_minutes(previous: float | None) -> int:",
+        "def deadman_minutes(previous: float | None, *, fallback: bool = False) -> float:",
         f"{OBS}::test_no_decision_path_reads_a_beta47_metric",
     ),
 ]
