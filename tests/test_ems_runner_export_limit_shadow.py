@@ -114,8 +114,8 @@ def test_no_problem_leaves_the_tally_untouched() -> None:
 
 def test_select_publishes_the_shadow_for_a_limited_quarter() -> None:
     """The runner path (``select``) feeds the tally, not only the helper."""
-    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
     from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 
     problem, plan = _solved(-0.10, 1.0)
     assert "soc_max" in plan.steps[0].binding
