@@ -38,10 +38,8 @@ TITLES: dict[str, dict[str, str]] = {
         "card_reserve_status": "Status noodreserve",
         "reserve_row_level": "Niveau",
         "reserve_row_reason": "Reden",
-        "reserve_row_enforcement": "Handhaving",
+        "reserve_row_guard": "Reservebewaking",
         "reserve_row_dispatch_mode": "Dispatchmodus",
-        "reserve_row_hold_renewal": "Volgende vernieuwing van de vloerhold",
-        "reserve_hold_none": "geen vloerhold actief",
         "reserve_floor_unavailable": (
             "**Geen reservegrens gemeld:** de beslissing heeft nog geen "
             "reserveniveau doorgegeven. Er is nu niets om te tonen."
@@ -157,10 +155,8 @@ TITLES: dict[str, dict[str, str]] = {
         "card_reserve_status": "Emergency reserve status",
         "reserve_row_level": "Level",
         "reserve_row_reason": "Reason",
-        "reserve_row_enforcement": "Enforcement",
+        "reserve_row_guard": "Reserve guard",
         "reserve_row_dispatch_mode": "Dispatch mode",
-        "reserve_row_hold_renewal": "Next floor hold renewal",
-        "reserve_hold_none": "no floor hold active",
         "reserve_floor_unavailable": (
             "**No reserve floor reported:** the decision has not passed on a "
             "reserve level yet. There is nothing to show now."
