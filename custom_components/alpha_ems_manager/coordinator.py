@@ -10102,8 +10102,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def battery_held_at_floor(self) -> bool:
         """Return True while the battery sits on the emergency-reserve floor.
 
-        Display only: an armed floor-hold, or a known SoC at or below the
-        threshold of the arming decision. It does not claim to equal
+        Display only: a known SoC at or below the threshold of the arming
+        decision. It does not claim to equal
         the full arming decision, and it never reads, calls or writes.
         """
         soc = self._read_soc_percent()

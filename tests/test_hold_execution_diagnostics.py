@@ -123,11 +123,8 @@ def test_coordinator_feeds_log_and_diagnostics_block() -> None:
     coord._observe_hold_execution(_rec(_q(0)))
     coord._observe_hold_execution(None)
     block = _hold_execution_block(coord)
-    (entry,) = block["quarters"]
-    assert entry["readback_battery_power_w"] == 200.0
-    assert entry["written_cutoff_pct"] == 15
-    assert entry["soc_end_pct"] == 40.0
-    assert entry["held"] is True
+    # Holding through dispatch is removed: nothing is ever reported as held.
+    assert block["quarters"] == []
 
 
 _NOW = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)

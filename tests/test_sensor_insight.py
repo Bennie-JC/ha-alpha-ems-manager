@@ -936,11 +936,10 @@ _LP_TARGET = {
 }
 
 
-def _soc_coordinator(soc, floor, hold=None):
+def _soc_coordinator(soc, floor):
     from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 
     fake = SimpleNamespace(
-        _floor_hold=hold,
         _read_soc_percent=lambda: soc,
         _floor_hold_percent=lambda: floor,
         _floor_hold_margin_percent=lambda: 2.0,
@@ -949,20 +948,20 @@ def _soc_coordinator(soc, floor, hold=None):
 
 
 @pytest.mark.parametrize(
-    ("soc", "floor", "hold", "expected"),
+    ("soc", "floor", "expected"),
     [
-        (30.2, 30, None, True),
-        (32.0, 30, None, True),
-        (32.1, 30, None, False),
-        (None, 30, None, False),
-        (30.2, None, None, False),
-        (60.0, 30, (None, datetime(2030, 1, 10, tzinfo=UTC)), True),
+        (30.2, 30, True),
+        (32.0, 30, True),
+        (32.1, 30, False),
+        (None, 30, False),
+        (30.2, None, False),
+        (60.0, 30, False),
     ],
 )
 def test_battery_held_at_floor_follows_the_published_threshold(
-    soc, floor, hold, expected
+    soc, floor, expected
 ) -> None:
-    assert _soc_coordinator(soc, floor, hold) is expected
+    assert _soc_coordinator(soc, floor) is expected
 
 
 @pytest.mark.parametrize("insight", [Action.DISCHARGE, Action.HOLD])
