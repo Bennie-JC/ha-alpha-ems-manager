@@ -7657,6 +7657,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             tick_reason = TICK_LOAD_ABOVE_FORECAST_PAUSED
         else:
             tick_reason = TICK_HELD_RATE_BELOW_RESOLUTION
+        if self._quarter is None:
+            # **No quarter, no rest.** A zero write (and its dead-man renewal)
+            # only belongs to a row that is still open; once the quarter has
+            # ended the dispatch is released through the stop/cleanup plans on
+            # this very tick instead of waiting for its dead-man to lapse.
+            self._hold_reason = None
+            scope = self._completion_scope(now)
+            if await self._async_stop_dispatch(
+                now,
+                snapshot,
+                self._campaign_stop_reason(EXECUTION_STOP_QUARTER_EXPIRED)
+                if scope == STOP_SCOPE_CAMPAIGN
+                else EXECUTION_STOP_QUARTER_EXPIRED,
+                scope=scope or STOP_SCOPE_ROW,
+            ):
+                self._flush_unrecorded_end()
+            self._note_tick(now, TICK_STOPPED_QUARTER_EXPIRED, wrote=True)
+            return
         self._hold_reason = hold_reason
         # A rest inside the run is still the run: its dead-man is renewed on this
         # tick exactly as a moving run's is, after the zero when one is written.
