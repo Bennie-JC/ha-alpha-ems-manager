@@ -3485,9 +3485,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer is None:
             return
         try:
-            await self._async_run_backup_reserve_step(
-                writer, now, **self._financial_reserve_handover(now)
-            )
+            try:
+                financial = self._financial_reserve_handover(now)
+            except Exception:
+                # The emergency level always wins: a failing financial target
+                # must never keep the emergency reserve from being written.
+                _LOGGER.debug("Financial reserve handover failed", exc_info=True)
+                financial = {}
+            await self._async_run_backup_reserve_step(writer, now, **financial)
         except Exception:
             _LOGGER.debug("Backup reserve step failed", exc_info=True)
 
