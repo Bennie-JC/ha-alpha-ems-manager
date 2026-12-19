@@ -279,16 +279,80 @@ def test_extended_horizon_build_uses_scenario_terminal():
 
 
 @pytest.mark.parametrize("n", [8, 48, 95])
-def test_horizons_below_96_steps_carry_no_terminal(n):
-    snap = _snap(n, terminal_enabled=True)
-    assert _problem(snap).steps == n
-    assert _problem(snap).terminal is None
-    assert (
-        b.terminal_for_horizon(
-            [0.3] * n, [0.1] * n, [0.2] * n, [0.1] * n, _battery(), 0.25
-        )
-        is None
+def test_horizons_below_96_steps_carry_a_filled_terminal(n):
+    p = _problem(_snap(n, terminal_enabled=True))
+    assert p.steps == n
+    assert p.terminal is not None
+    assert p.terminal_basis == "horizon_tail_filled"
+
+
+@pytest.mark.parametrize("n", [8, 48, 95])
+def test_filled_terminal_switches_and_unusable_series(n):
+    off = _problem(_snap(n, terminal_enabled=False))
+    assert off.terminal is None and off.terminal_basis == "none"
+    unc = _problem(_snap(n, tariffs_confirmed=False))
+    assert unc.terminal is None and unc.terminal_basis == "none_unconfirmed_tariffs"
+
+
+def test_filled_terminal_needs_equal_length_series_of_min_steps():
+    args = ([0.3] * 20, [0.1] * 20, [0.2] * 20, [0.1] * 20)
+    assert b.terminal_for_horizon(*args, _battery(), 0.25) is not None
+    for k in range(4):
+        odd = [list(s) for s in args]
+        odd[k] = odd[k][:19]
+        assert b.terminal_for_horizon(*odd, _battery(), 0.25) is None
+    empty = ([],) * 4
+    assert b.terminal_for_horizon(*empty, _battery(), 0.25) is None
+    short = ([0.3] * 7, [0.1] * 7, [0.2] * 7, [0.1] * 7)
+    assert b.terminal_for_horizon(*short, _battery(), 0.25) is None
+
+
+@pytest.mark.parametrize("n", [96, 192])
+def test_full_horizons_keep_the_horizon_tail_terminal(n):
+    imp = _day_night(n)
+    p = _problem(_snap(n=n, imp=imp))
+    assert p.terminal_basis == "horizon_tail"
+    ref = b.terminal_for_horizon(
+        list(p.import_price)[-96:],
+        list(p.export_price)[-96:],
+        list(p.load_kwh)[-96:],
+        list(p.pv_kwh)[-96:],
+        p.battery,
+        0.25,
     )
+    assert ref is not None and p.terminal is not None
+    assert p.terminal.slopes_eur_kwh == pytest.approx(ref.slopes_eur_kwh)
+
+
+def test_first_filled_slope_is_capped_by_the_conservative_price():
+    n = 20
+    imp = _day_night(n)
+    cycled = [imp[i % n] for i in range(96)]
+    t = _problem(_snap(n=n, imp=imp)).terminal
+    assert t is not None
+    assert t.slopes_eur_kwh[0] <= b.conservative_import_price(cycled, cycled) + 1e-9
+
+
+def test_filled_terminal_keeps_the_battery_above_the_reserve():
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+    n = 95
+    prices = _day_night(n)
+    snap = _snap(
+        n=n,
+        soc_kwh=9.0,
+        imp=prices,
+        exp=[0.05] * n,
+        load_forecast=_fc(n, 0.05),
+        pv_forecast=_fc(n, 0.0),
+    )
+    p = _problem(snap)
+    assert p.terminal is not None
+    with_t = build_and_solve(p)
+    bare = build_and_solve(replace(p, terminal=None))
+    reserve = p.battery.capacity_kwh * p.battery.min_soc_frac
+    assert bare.end_soc_kwh == pytest.approx(reserve, abs=1e-3)
+    assert with_t.end_soc_kwh > reserve + 1.0
 
 
 def _day_night(n: int) -> list[float]:
@@ -420,9 +484,13 @@ def test_basis_per_path():
     )
     assert _problem(_snap(n=96)).terminal_basis == "horizon_tail"
     assert _problem(_snap(n=96, terminal_enabled=False)).terminal_basis == "none"
-    # Too short a horizon (under 24 h) builds no terminal value.
+    # A horizon under 24 h gets a terminal value from a cycled stand-in day.
     short = _problem(_snap(n=16))
-    assert short.terminal is None and short.terminal_basis == "none"
+    assert short.terminal is not None
+    assert short.terminal_basis == "horizon_tail_filled"
+    # The outlook path keeps its own basis on a short horizon.
+    out = _problem(_snap(n=16, later_outlook=_outlook()))
+    assert out.terminal_basis == "conservative_outlook"
     bad = _problem(_snap(n=96, later_outlook=_outlook(import_prices=())))
     assert bad.terminal is None and bad.terminal_basis == "none"
 

@@ -224,7 +224,7 @@ class Problem:
     # adds no objective term and no price: only a column bound and a cap row.
     recovery_grid_charge_kwh: float = 0.0
     # Where ``terminal`` came from (insight only, ignored by the LP model):
-    # conservative_outlook, horizon_tail, scenario_tail,
+    # conservative_outlook, horizon_tail, horizon_tail_filled, scenario_tail,
     # none_unconfirmed_tariffs or none.
     terminal_basis: str = "none"
     # Insight only (ignored by the LP): why the horizon is shorter than asked

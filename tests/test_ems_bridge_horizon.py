@@ -300,7 +300,8 @@ def test_remaining_day_prices_still_plan(n: int) -> None:
     result = b.build_problem_inputs(_local_snap(now, n))
     assert result.reason == b.OK and result.inputs is not None
     assert result.inputs.problem.steps == n
-    assert result.inputs.problem.terminal is None
+    assert result.inputs.problem.terminal is not None
+    assert result.inputs.problem.terminal_basis == "horizon_tail_filled"
 
 
 def test_floor_boundary_is_eight_quarters() -> None:

@@ -642,11 +642,23 @@ def terminal_for_horizon(
 ) -> TerminalValue | None:
     """Terminal value from the trailing 24 h window of the horizon itself.
 
-    The window is a crude stand-in for the "later period". Returns ``None``
-    (no terminal term) when any series is shorter than the window.
+    The window is a crude stand-in for the "later period". When all four
+    series share one length ``L`` with ``MIN_STEPS <= L < n``, the window is
+    the known part cycled from its first quarter (``w[i] = x[i % L]``), a
+    full-day stand-in without time-of-day alignment. Returns ``None`` (no
+    terminal term) for unequal, empty or too short series.
     """
     n = round(24 / step_h)
-    if n <= 0 or any(len(s) < n for s in (imports, exports, load, pv)):
+    if n <= 0:
+        return None
+    lengths = {len(imports), len(exports), len(load), len(pv)}
+    if len(lengths) == 1:
+        known = lengths.pop()
+        if MIN_STEPS <= known < n:
+            imports, exports, load, pv = (
+                [s[i % known] for i in range(n)] for s in (imports, exports, load, pv)
+            )
+    if any(len(s) < n for s in (imports, exports, load, pv)):
         return None
     w_load, w_pv = load[-n:], pv[-n:]
     expected_load = sum(max(0.0, d - p) for d, p in zip(w_load, w_pv, strict=True))
@@ -1030,7 +1042,11 @@ def _make_problem(
                 terminal = None
         elif scenario_bands is None:
             terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
-            terminal_basis = "horizon_tail"
+            terminal_basis = (
+                "horizon_tail"
+                if len(imports) >= round(24 / STEP_H)
+                else "horizon_tail_filled"
+            )
         else:
             terminal = terminal_from_scenario_tail(
                 imports, exports, *scenario_bands, battery, STEP_H, steps
