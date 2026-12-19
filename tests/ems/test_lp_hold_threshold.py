@@ -1,0 +1,97 @@
+"""Minimum net benefit for financial holding (invented data).
+
+The LP stores energy for later only when the benefit per stored kWh beats
+``Problem.hold_threshold_eur_kwh``. The cost sits on every ``charge_ac`` kWh,
+next to (not instead of) the grid-charge hurdle, and is not wear.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+from custom_components.alpha_ems_manager.ems.optimizer.model import _objective
+
+from .lp_scenario_helpers import STEPS_PER_DAY, battery, make_problem
+
+N = STEPS_PER_DAY
+HALF = N // 2
+LOW, HIGH = 0.10, 0.20
+# Net value of one AC kWh bought at LOW and used at HIGH (eta 0.95 each, no wear).
+GAIN = HIGH * 0.95 * 0.95 - LOW  # 0.0805
+
+
+def _problem(pv=0.0, export=0.0, **extra):
+    imp = [LOW] * HALF + [HIGH] * HALF
+    return make_problem(
+        imp,
+        [export] * N,
+        [0.0] * HALF + [0.25] * HALF,
+        [pv] * HALF + [0.0] * HALF,
+        battery(wear=0.0),
+        0.0,
+        **extra,
+    )
+
+
+def _stored(problem) -> float:
+    sol = build_and_solve(problem)
+    assert sol.status == "Optimal"
+    return float(sum(sol.charge_ac_kwh))
+
+
+def test_zero_threshold_is_today_s_plan() -> None:
+    assert _stored(_problem()) == pytest.approx(
+        _stored(_problem(hold_threshold_eur_kwh=0.0))
+    )
+    assert _stored(_problem()) > 1.0
+
+
+def test_stores_when_the_gain_exceeds_the_threshold() -> None:
+    assert _stored(_problem(hold_threshold_eur_kwh=GAIN - 0.03)) > 1.0
+
+
+def test_does_not_store_when_the_gain_is_below_the_threshold() -> None:
+    assert _stored(_problem(hold_threshold_eur_kwh=GAIN + 0.01)) == pytest.approx(
+        0.0, abs=1e-6
+    )
+
+
+def test_pv_surplus_is_taxed_too() -> None:
+    # PV surplus exports at 0; storing it is worth HIGH * eta^2 per AC kWh.
+    pv_gain = HIGH * 0.95 * 0.95
+    assert _stored(_problem(pv=0.5, hold_threshold_eur_kwh=pv_gain - 0.03)) > 1.0
+    assert _stored(
+        _problem(pv=0.5, hold_threshold_eur_kwh=pv_gain + 0.01)
+    ) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_adds_to_the_grid_charge_hurdle() -> None:
+    # Each alone leaves the run profitable; the sum does not.
+    assert _stored(_problem(hurdle_eur_kwh=0.03, hold_threshold_eur_kwh=0.0)) > 1.0
+    assert _stored(_problem(hurdle_eur_kwh=0.0, hold_threshold_eur_kwh=0.06)) > 1.0
+    assert _stored(_problem(hurdle_eur_kwh=0.03, hold_threshold_eur_kwh=0.04)) > 1.0
+    assert _stored(
+        _problem(hurdle_eur_kwh=0.03, hold_threshold_eur_kwh=0.06)
+    ) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_cost_vector_is_separate_from_wear_and_hurdle() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.model import _index
+
+    problem = _problem(hurdle_eur_kwh=0.03, hold_threshold_eur_kwh=0.04)
+    idx = _index(problem)
+    terms = _objective(problem, idx)
+    assert (terms["hold_threshold"][idx["charge_ac"]] == 0.04).all()
+    assert terms["hold_threshold"].sum() == pytest.approx(0.04 * N)
+    assert terms["margin"][idx["grid_charge"]] == pytest.approx(0.03)
+    assert not terms["wear"][idx["charge_ac"]].any()
+    zero = _objective(_problem(hurdle_eur_kwh=0.03), idx)
+    assert (zero["wear"] == terms["wear"]).all()
+    assert not zero["hold_threshold"].any()
+
+
+@pytest.mark.parametrize("bad", [-0.01, float("nan"), float("inf")])
+def test_invalid_threshold_is_rejected(bad) -> None:
+    with pytest.raises(ValueError, match="hold_threshold_eur_kwh"):
+        build_and_solve(_problem(hold_threshold_eur_kwh=bad))
