@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Development line for 1.0.0-beta.80.
 
+- Docs: the reserve-hold sections are rewritten for the single guard. The inverter guards the reserve when the 0x0850 read-back is fresh and matching; otherwise the EMS hold is the fallback. The dispatch dead-man is one simple financial timer (3 and 2.5 minutes, with the legacy 20 and 25 minutes recognised only as ownership evidence). English and Dutch docs and the dispatch reference are updated; no code change. (#3020)
+
 ## [1.0.0-beta.79.2]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.2.md). All proof is synthetic; nothing is yet proven on a live installation.

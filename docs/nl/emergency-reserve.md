@@ -203,17 +203,31 @@ een schatting: het echte verbruik tijdens een storing kan afwijken.
 - De storingsfeed krijgt alleen de postcode van 4 cijfers, verder niets.
 - De agenda wordt lokaal uit Home Assistant gelezen.
 
-## De ondergrens-hold en wanneer die wordt losgelaten
+## De reservebewaking: eerst de omvormer, de EMS-hold als terugval
 
-Als er geen actie wordt uitgevoerd (besturing geblokkeerd, niets te commanderen, een
-geweigerde start), wordt de reserve gedragen door een vluchtige ondergrens-hold: een
-dispatch op 0 kW met als afkapwaarde het hoogste van de reservegrens en de eigen
-ontlaadgrens van de omvormer. Die hold heeft alleen zin dicht bij de ondergrens. Zolang de
-batterij meer dan 5 procentpunt boven de ondergrens zit, laat Alpha EMS zijn eigen hold
-los (stop, daarna de rustwaarden), zodat de omvormer het huis zelf voedt. De hold wordt
-opnieuw geschreven zodra de batterij op of binnen 2 punten boven de ondergrens zit; ertussen
-verandert er niets, zodat een laadtoestand die rond een drempel schommelt geen herhaalde
-writes veroorzaakt. De eigen afkapinstelling van de omvormer wordt nooit geschreven.
+Er draagt op elk moment precies één bewaker de reserve.
+
+- **Bewaking door de omvormer.** Met de optie "Beheerde back-upreserve" aan schrijft Alpha EMS
+  het bepaalde reserveniveau naar de back-upreserve van de omvormer (register 0x0850). Zolang
+  de teruglezing vers is en gelijk aan dat niveau, zonder `mismatch` en zonder openstaande
+  schrijfactie, bewaakt de omvormer de reserve zelf en schrijft Alpha EMS geen hold. Zie
+  [Noodstroom](emergency-power.md).
+- **EMS-hold (terugval).** In alle andere gevallen (optie uit, nog geen teruglezing, een oude of
+  afwijkende teruglezing, een mismatch, of de noodschakelaar `inverter_guards_reserve` uit) wordt
+  de reserve gedragen door een vluchtige ondergrens-hold: een dispatch op 0 kW met als
+  afkapwaarde het hoogste van de reservegrens en de eigen ontlaadgrens van de omvormer. Die hold
+  heeft alleen zin dicht bij de ondergrens. Zolang de batterij meer dan 5 procentpunt boven de
+  ondergrens zit, laat Alpha EMS zijn eigen hold los (stop, daarna de rustwaarden), zodat de
+  omvormer het huis zelf voedt. De hold wordt opnieuw geschreven zodra de batterij op of binnen
+  2 punten boven de ondergrens zit; ertussen verandert er niets, zodat een laadtoestand die rond
+  een drempel schommelt geen herhaalde writes veroorzaakt.
+
+De eigen afkapinstelling van de omvormer wordt nooit geschreven. Het `backup_reserve`-blok in de
+diagnostiek toont de actieve bewaker (`reserve_guard`: `inverter` of `ems_fallback`).
+
+De looptijd van een dispatch (de dead-man) is één eenvoudige timer voor elke run en de
+terugval-hold: 3 en 2,5 minuut, elke minuut vernieuwd. Zie
+[Besturing en veiligheid](control-and-safety.md#de-dodemansknop).
 
 ### Tijdens een stroomuitval
 

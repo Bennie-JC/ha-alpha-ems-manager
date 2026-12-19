@@ -51,7 +51,7 @@ price. The coordinator (`_floor_hold_mode`) applies the gate and the fallback.
 | Full hold (SoC at the ceiling, discharge does not pay) | 2 | 0 | floor |
 | Hold and store PV (PV-storing hold row) | 1 behind the gate, else 2 | 0 | floor |
 | Normal self-consumption | none: no dispatch, the inverter's normal mode | n/a | n/a |
-| Emergency reserve (the hold situation at the effective write floor) | 2 | 0 | effective write floor |
+| Emergency reserve (the hold situation at the effective write floor; only while the EMS hold is the guard, i.e. the 0x0850 read-back is not fresh and matching) | 2 | 0 | effective write floor |
 
 Fallback rules: the hold is mode 2 whenever the mode-1 gate is closed, the floor
 is unknown, the SoC is unreadable or at or below the mode-1 floor refusal, the
@@ -93,7 +93,7 @@ negative power, the mode label the select itself offers and the PV switch on
 sustain, and the sixty-second tick) the floor guard reads
 `max(rounded_write_floor_percent, read-back discharge cutoff)`; an unreadable
 cutoff, SoC or write floor refuses. At or below that floor mode 1 is not sent:
-a start arms nothing and the existing floor hold (mode 2 at zero) takes the
+a start arms nothing and the EMS fallback hold (mode 2 at zero, used when the inverter does not guard the reserve) takes the
 battery, and a running mode-1 run is stopped and cleaned up. After a mode-1
 send the read-back also checks the PV field (on) and the power sign
 (negative); a mismatch after the one retry stops the dispatch and cleans up.
