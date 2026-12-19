@@ -436,26 +436,24 @@ Entiteit-id's staan er zoals ingesteld.
 
 ## Welke vloer gebruikt de reserve? (`emergency_reserve` vloervelden)
 
-Het blok `emergency_reserve` meldt het ingestelde minimum, de eigen cutoff van de omvormer en de bepalende waarde apart. De vloerwaarde zelf is ongewijzigd.
+Het blok `emergency_reserve` meldt het ingestelde minimum, de eigen cutoff van de omvormer en de bepalende waarde apart. De vloer komt nooit uit de cutoff: met de reserve uit is het het handmatige minimum, nooit onder de vaste 10 % bescherming (`OWNER_PROTECTION_FLOOR_PERCENT`), en met de reserve aan precies die bescherming.
 
 - `manual_min_soc_stored_percent`: de opgeslagen EMS-optie `battery_min_soc_percent` (het handmatige minimum). De bepalende vloer staat in het plan-blok als `resolved_floor_percent`.
 - `inverter_cutoff_percent`: de uit de omvormer gelezen ontlaadcutoff, of null als die niet te lezen is.
 - `inverter_cutoff_entity_class`: `number`, `sensor` of null. Nooit een entiteit-id.
-- `binding`: welke waarde `protection_floor_percent` bepaalt: `configured_min`, `inverter_cutoff` of `hard_minimum`.
-- `floor_source`: `inverter_register` alleen als de gelezen cutoff de bepalende waarde is; `configured_minimum` als de optie bepaalt; `hard_minimum` als het beschermingsminimum bepaalt; `default` als de cutoff niet te lezen was.
+- `binding`: welke waarde `protection_floor_percent` bepaalt: `configured_min` of `hard_minimum`.
+- `floor_source`: `configured_minimum` als de optie bepaalt; `hard_minimum` als de vaste bescherming bepaalt; `default` als de cutoff niet te lezen was. `inverter_register` wordt niet meer gemeld: de cutoff staat alleen in `inverter_cutoff_percent` en is nooit een vloer (met de beheerde back-upreserve is het de eigen schrijfactie van de EMS).
 - `floor_confirmed`: true als de cutoff leesbaar was.
 
-Met c het ingestelde minimum, v de gelezen cutoff en H het beschermingsminimum; bij gelijkstand wint `configured_min`:
+Met c het ingestelde minimum en H de vaste 10 % bescherming (de cutoff is geen invoer):
 
 | Reserve | Cutoff | Binding | `floor_source` | Bevestigd | Percentage |
 |---|---|---|---|---|---|
-| uit | onleesbaar | `configured_min` | `default` | false | c |
-| uit | leesbaar, max(v, H) boven c, v minstens H | `inverter_cutoff` | `inverter_register` | true | v |
-| uit | leesbaar, max(v, H) boven c, v onder H | `hard_minimum` | `hard_minimum` | true | H |
-| uit | leesbaar, max(v, H) hoogstens c | `configured_min` | `configured_minimum` | true | c |
+| uit | onleesbaar | `configured_min` | `default` | false | max(c, H) |
+| uit | leesbaar, H boven c | `hard_minimum` | `hard_minimum` | true | H |
+| uit | leesbaar, H hoogstens c | `configured_min` | `configured_minimum` | true | c |
 | aan | onleesbaar | `hard_minimum` | `default` | false | H |
-| aan | leesbaar, v minstens H | `inverter_cutoff` | `inverter_register` | true | v |
-| aan | leesbaar, v onder H | `hard_minimum` | `hard_minimum` | true | H |
+| aan | leesbaar | `hard_minimum` | `hard_minimum` | true | H |
 
 Met de reserve aan voedt het ingestelde minimum de vloer niet, dus `configured_min` kan alleen bepalen met de reserve uit. Verhoogd of niet verhoogd geeft dezelfde binding en bron.
 

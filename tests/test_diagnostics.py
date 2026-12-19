@@ -1470,19 +1470,21 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     on = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "emergency_reserve"
     ]
-    assert on["protection_floor_percent"] == 12.0
-    assert on["floor_source"] == "inverter_register"
-    assert on["binding"] == "inverter_cutoff"
+    # The read-back is reported but never the floor: it is the fixed protection.
+    assert on["protection_floor_percent"] == 10.0
+    assert on["floor_source"] == "hard_minimum"
+    assert on["binding"] == "hard_minimum"
     assert on["manual_min_soc_stored_percent"] == 15.0
     assert on["inverter_cutoff_percent"] == 12.0
-    # A cutoff above the option is followed as well.
+    # A cutoff above the option is not followed either.
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "30", {"unit_of_measurement": "%"}
     )
     high = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "emergency_reserve"
     ]
-    assert high["protection_floor_percent"] == 30.0
+    assert high["protection_floor_percent"] == 10.0
+    assert high["inverter_cutoff_percent"] == 30.0
 
 
 @pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
@@ -1562,7 +1564,7 @@ async def test_manual_min_soc_is_reported_ignored_while_the_reserve_is_on(
     assert section["protection_floor_percent"] == expected.percent
     assert section["floor_source"] == expected.source
     if reserve_on:
-        assert expected.percent == 12.0  # read-back, not the stored 20
+        assert expected.percent == 10.0  # fixed protection, not the read-back 12
     else:
         assert expected.percent == 20.0
 

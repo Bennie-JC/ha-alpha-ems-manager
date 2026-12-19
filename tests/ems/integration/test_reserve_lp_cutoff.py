@@ -114,7 +114,7 @@ def test_device_cutoff_uses_the_physical_floor_never_the_emergency_floor() -> No
     physical_percent = physical_floor_percent(
         configured_percent, {CONF_EMERGENCY_RESERVE_ENABLED: True}
     )
-    assert physical_percent == pytest.approx(4.0)
+    assert physical_percent == pytest.approx(10.0)
     # Reserve off: the manual minimum sets the floor.
     assert physical_floor_percent(configured_percent, {}) == pytest.approx(
         configured_percent

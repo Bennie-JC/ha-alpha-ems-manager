@@ -1483,6 +1483,10 @@ CONTROL_MAX_DURATION_MINUTES: Final = 480
 
 #: Accepted range of the cutoff state-of-charge helper, in percent.
 CONTROL_CUTOFF_MIN_PERCENT: Final = 4
+#: The owner's fixed protection in the inverter, in percent. With the managed
+#: backup reserve on, this is the physical floor instead of the cutoff read-back
+#: (the read-back is then the EMS's own reserve write).
+OWNER_PROTECTION_FLOOR_PERCENT: Final = 10
 CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 
 #: How often the floor hold left after a row end or stop is renewed (every 60 s tick;

@@ -1,6 +1,6 @@
 # Installing or updating EMS Next Generation
 
-EMS Next Generation is part of Alpha EMS Manager `1.0.0-beta.79`. It is a
+EMS Next Generation is part of Alpha EMS Manager `1.0.0-beta.79.1`. It is a
 full release with a beta version name, so HACS offers it without any setting.
 
 ## Install through HACS
@@ -11,7 +11,7 @@ full release with a beta version name, so HACS offers it without any setting.
    - **Repository:** `https://github.com/Bennie-JC/ha-alpha-ems-manager`
    - **Type:** `Integration`
 4. Click **Add**, search HACS for **Alpha EMS Manager** and open it.
-5. Pick `1.0.0-beta.79` and click **Download**.
+5. Pick `1.0.0-beta.79.1` and click **Download**.
 6. **Restart Home Assistant.**
 7. Add the integration under **Settings → Devices & services** and continue
    with [`CONFIGURATION.md`](CONFIGURATION.md).
@@ -22,7 +22,7 @@ Before you update, make a backup: see
 [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
 
 1. Open **HACS** → **Alpha EMS Manager**.
-2. Choose **Update information** or reload the page so HACS sees `1.0.0-beta.79`.
+2. Choose **Update information** or reload the page so HACS sees `1.0.0-beta.79.1`.
 3. Click **Update** (or **Download** with that version selected) and restart
    Home Assistant.
 
@@ -32,7 +32,7 @@ Your existing options carry over. The config entry moves from version 2.1 to
 
 ## Optional: register probe source
 
-Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.79.md`](RELEASE_NOTES_1.0.0-beta.79.md).
+Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.79.1.md`](RELEASE_NOTES_1.0.0-beta.79.1.md).
 
 The advanced options step has two optional settings for a read-only register
 probe: the name of a Home Assistant Modbus hub and the unit id (default 1).

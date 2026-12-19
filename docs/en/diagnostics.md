@@ -435,26 +435,24 @@ configured.
 
 ## Which floor does the reserve use? (`emergency_reserve` floor fields)
 
-The `emergency_reserve` block reports the configured minimum, the inverter's own cutoff and the binding value separately. The floor value itself is unchanged.
+The `emergency_reserve` block reports the configured minimum, the inverter's own cutoff and the binding value separately. The floor never comes from the cutoff: it is the manual minimum with the reserve off, never below the fixed 10 % protection (`OWNER_PROTECTION_FLOOR_PERCENT`), and exactly that protection with the reserve on.
 
 - `manual_min_soc_stored_percent`: the stored EMS option `battery_min_soc_percent` (the manual minimum). The resolved floor lives in the plan block as `resolved_floor_percent`.
 - `inverter_cutoff_percent`: the discharge cutoff read from the inverter, or null when it cannot be read.
 - `inverter_cutoff_entity_class`: `number`, `sensor` or null. Never an entity id.
-- `binding`: which value sets `protection_floor_percent`: `configured_min`, `inverter_cutoff` or `hard_minimum`.
-- `floor_source`: `inverter_register` only when the read cutoff is the binding value; `configured_minimum` when the option binds; `hard_minimum` when the protection minimum binds; `default` when the cutoff could not be read.
+- `binding`: which value sets `protection_floor_percent`: `configured_min` or `hard_minimum`.
+- `floor_source`: `configured_minimum` when the option binds; `hard_minimum` when the fixed protection binds; `default` when the cutoff could not be read. `inverter_register` is no longer reported: the cutoff is only shown in `inverter_cutoff_percent`, never used as a floor (with the managed backup reserve it is the EMS's own write).
 - `floor_confirmed`: true when the cutoff was readable.
 
-With c the configured minimum, v the read cutoff and H the protection minimum, ties go to `configured_min`:
+With c the configured minimum and H the fixed 10 % protection (the cutoff is not an input):
 
 | Reserve | Cutoff | Binding | `floor_source` | Confirmed | Percent |
 |---|---|---|---|---|---|
-| off | unreadable | `configured_min` | `default` | false | c |
-| off | readable, max(v, H) above c, v at least H | `inverter_cutoff` | `inverter_register` | true | v |
-| off | readable, max(v, H) above c, v below H | `hard_minimum` | `hard_minimum` | true | H |
-| off | readable, max(v, H) at most c | `configured_min` | `configured_minimum` | true | c |
+| off | unreadable | `configured_min` | `default` | false | max(c, H) |
+| off | readable, H above c | `hard_minimum` | `hard_minimum` | true | H |
+| off | readable, H at most c | `configured_min` | `configured_minimum` | true | c |
 | on | unreadable | `hard_minimum` | `default` | false | H |
-| on | readable, v at least H | `inverter_cutoff` | `inverter_register` | true | v |
-| on | readable, v below H | `hard_minimum` | `hard_minimum` | true | H |
+| on | readable | `hard_minimum` | `hard_minimum` | true | H |
 
 With the reserve on, the configured minimum does not feed the floor, so `configured_min` can only bind with the reserve off. Raised or not raised gives the same binding and source.
 

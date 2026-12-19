@@ -1,15 +1,15 @@
-"""With the reserve on, the physical floor ignores the manual minimum SoC."""
+"""The floor ignores the cutoff read-back; reserve on ignores the manual minimum."""
 
 from __future__ import annotations
 
 import pytest
 
-from custom_components.alpha_ems_manager.const import CONTROL_CUTOFF_MIN_PERCENT
+from custom_components.alpha_ems_manager.const import OWNER_PROTECTION_FLOOR_PERCENT
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime
 from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
     FLOOR_SOURCE_CONFIGURED_MINIMUM,
     FLOOR_SOURCE_DEFAULT,
-    FLOOR_SOURCE_INVERTER_REGISTER,
+    FLOOR_SOURCE_HARD_MINIMUM,
     physical_floor,
     physical_floor_percent,
 )
@@ -36,13 +36,12 @@ def _check_switch():
 def test_readback_below_manual(state, manual):
     floor = physical_floor(manual, _options(state), 12.0)
     if state == "off":
-        # The configured minimum is above the read-back cutoff, so it binds
-        # (#2520: inverter_register only when the cutoff binds).
         assert floor.percent == manual
         assert floor.source == FLOOR_SOURCE_CONFIGURED_MINIMUM
     else:
-        assert floor.percent == 12.0
-        assert floor.source == FLOOR_SOURCE_INVERTER_REGISTER
+        # The read-back is never a floor input: the fixed protection floor.
+        assert floor.percent == float(OWNER_PROTECTION_FLOOR_PERCENT)
+        assert floor.source == FLOOR_SOURCE_HARD_MINIMUM
     assert floor.confirmed is True
 
 
@@ -51,9 +50,9 @@ def test_readback_below_manual(state, manual):
 def test_unreadable_device_limit(state, manual):
     floor = physical_floor(manual, _options(state), None)
     if state == "off":
-        assert floor.percent == manual
+        assert floor.percent == max(manual, float(OWNER_PROTECTION_FLOOR_PERCENT))
     else:
-        assert floor.percent == float(CONTROL_CUTOFF_MIN_PERCENT)
+        assert floor.percent == float(OWNER_PROTECTION_FLOOR_PERCENT)
     assert floor.source == FLOOR_SOURCE_DEFAULT
     assert floor.confirmed is False
 
@@ -61,8 +60,9 @@ def test_unreadable_device_limit(state, manual):
 @pytest.mark.parametrize("manual", [5.0, 12.0, 25.0])
 def test_off_unchanged(manual):
     floor = physical_floor(manual, {}, 12.0)
-    assert floor.percent == max(manual, 12.0)
-    assert physical_floor_percent(manual, {}, 12.0) == max(manual, 12.0)
+    # The read-back (12) is no input; the manual minimum, never below 10.
+    assert floor.percent == max(manual, 10.0)
+    assert physical_floor_percent(manual, {}, 12.0) == max(manual, 10.0)
 
 
 def test_on_states_identical_and_manual_independent():
