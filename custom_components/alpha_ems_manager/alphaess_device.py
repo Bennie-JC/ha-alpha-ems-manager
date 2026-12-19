@@ -449,6 +449,37 @@ DISPATCH_TIME_MAX_SECONDS: int = 300
 #: SOC pair and the time-period discharge enable).
 NEVER_WRITE_REGISTERS: frozenset[int] = frozenset({0x0850, 0x0712, 0x084F})
 
+#: Managed backup reserve (pre-build, disabled). The register the managed writer
+#: would write. It stays ``None`` until the register comparison confirms the target
+#: and the director approves; with ``None`` the writer can never arm and nothing is
+#: written. Code constants, never options.
+BACKUP_RESERVE_WRITE_REGISTER: int | None = None
+#: The only levels (percent) the managed writer may ever write.
+BACKUP_RESERVE_ALLOWED: tuple[int, ...] = (30, 40, 60, 80, 100)
+#: Raw register units per percent. ``None`` until the scaling is confirmed; the
+#: writer does not arm without it.
+BACKUP_RESERVE_SCALE: int | None = None
+
+BACKUP_RESERVE_REFUSE_UNCONFIRMED = "register_unconfirmed"
+BACKUP_RESERVE_REFUSE_FORBIDDEN = "register_forbidden"
+BACKUP_RESERVE_REFUSE_LEVEL = "level_not_allowed"
+
+
+def backup_reserve_write_refusal(register: int | None, percent: int) -> str | None:
+    """Return why a managed backup reserve write is refused, or ``None``.
+
+    Fail closed: an unset register, any register in ``NEVER_WRITE_REGISTERS`` and
+    any level outside ``BACKUP_RESERVE_ALLOWED`` are refused. Reads the module
+    constants at call time.
+    """
+    if register in NEVER_WRITE_REGISTERS:
+        return BACKUP_RESERVE_REFUSE_FORBIDDEN
+    if register is None or register != BACKUP_RESERVE_WRITE_REGISTER:
+        return BACKUP_RESERVE_REFUSE_UNCONFIRMED
+    if isinstance(percent, bool) or percent not in BACKUP_RESERVE_ALLOWED:
+        return BACKUP_RESERVE_REFUSE_LEVEL
+    return None
+
 
 def dispatch_time_write_refusal(
     register: int,

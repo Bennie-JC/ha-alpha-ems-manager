@@ -145,6 +145,7 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
     CONF_MIN_CHARGE_NET_BENEFIT_EUR,
@@ -242,6 +243,7 @@ from .const import (
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
+    DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
@@ -3752,6 +3754,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
+                vol.Optional(
+                    CONF_MANAGED_BACKUP_RESERVE,
+                    default=bool(
+                        current(
+                            CONF_MANAGED_BACKUP_RESERVE,
+                            DEFAULT_MANAGED_BACKUP_RESERVE,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -3795,6 +3806,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ).strip()
                 if CONF_PROBE_UNIT in user_input:
                     merged[CONF_PROBE_UNIT] = int(user_input[CONF_PROBE_UNIT])
+                if CONF_MANAGED_BACKUP_RESERVE in user_input:
+                    merged[CONF_MANAGED_BACKUP_RESERVE] = bool(
+                        user_input[CONF_MANAGED_BACKUP_RESERVE]
+                    )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(
                         user_input[CONF_PRICE_RETENTION_DAYS]

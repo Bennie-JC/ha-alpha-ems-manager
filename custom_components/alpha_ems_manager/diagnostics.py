@@ -2209,6 +2209,31 @@ def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
     }
 
 
+def backup_reserve_block(writer: Any) -> dict[str, Any]:
+    """Managed backup reserve snapshot: intent and counters, never a register.
+
+    A missing writer reports the unarmed shape with the reason ``option_off``.
+    """
+    snapshot = getattr(writer, "snapshot", None)
+    if callable(snapshot):
+        try:
+            return dict(snapshot())
+        except Exception:
+            pass
+    return {
+        "target_pct": None,
+        "intended_write_pct": None,
+        "readback_pct": None,
+        "readback_age_s": None,
+        "last_write_at": None,
+        "writes_today": 0,
+        "writes_total": 0,
+        "mismatch": False,
+        "armed": False,
+        "reason": "option_off",
+    }
+
+
 def register_probe_block(probe: Any) -> dict[str, Any]:
     """Read-only register probe snapshot; hex addresses only, no writes.
 
@@ -2313,6 +2338,7 @@ async def async_get_config_entry_diagnostics(
             "health": None,
             "installation_profile": None,
             "register_probe": register_probe_block(None),
+            "backup_reserve": backup_reserve_block(None),
         }
 
     config = coordinator.config
@@ -2655,6 +2681,9 @@ async def async_get_config_entry_diagnostics(
         "quarter_history": _quarter_history_block(coordinator),
         "register_probe": register_probe_block(
             getattr(coordinator, "register_probe", None)
+        ),
+        "backup_reserve": backup_reserve_block(
+            getattr(coordinator, "backup_reserve", None)
         ),
         "pv": {
             "enabled": config.use_pv_forecast,
