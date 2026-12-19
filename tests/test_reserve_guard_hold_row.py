@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_DURATION,
     NUMBER_DISCHARGE_CUTOFF_SOC,
 )
 from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
@@ -139,3 +140,49 @@ async def test_precondition_foreign_is_true_for_everything_else(
     coord._ownership_now = lambda s, n: ownership
     snap = SimpleNamespace(dispatch_active=True, dispatch_duration_minutes=30.0)
     assert coord._hold_preconditions(NOW, snap)["dispatch_foreign"] is True
+
+
+@pytest.mark.parametrize(
+    ("ownership", "foreign"),
+    [
+        (const.OWNERSHIP_OWNED, False),
+        (const.OWNERSHIP_OWN_HOLD, False),
+        (const.OWNERSHIP_FOREIGN, True),
+        (const.OWNERSHIP_UNPROVEN, True),
+        (const.OWNERSHIP_RELEASING, True),
+    ],
+)
+async def test_enforce_path_foreign_follows_the_ownership_helper(
+    hass: HomeAssistant, ownership, foreign
+) -> None:
+    """AC-6 at the enforce-path site: no in-memory hold, an active dispatch."""
+    _fake(hass)
+    coord = _row(hass)
+    _guard(coord, False)
+    coord._ownership_now = lambda s, n: ownership
+    snap = SimpleNamespace(
+        dispatch_active=True,
+        dispatch_duration_minutes=30.0,
+        dispatch_setpoint_kw=0.0,
+    )
+    assert coord._floor_hold is None
+    result = await coord._async_enforce_floor_hold(NOW, snap)
+    assert (result == const.FLOOR_ENFORCE_NOT_OWNED) is foreign
+
+
+async def test_guard_inverter_leaves_the_dead_man_duration_alone(
+    hass: HomeAssistant,
+) -> None:
+    """AC-4 dead-man: the hold carries a duration; under a guard none is written."""
+    fake = _fake(hass)
+    coord = _row(hass)
+    _guard(coord, False)
+    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    assert fake.registers[DISPATCH_DURATION] > 0
+    assert fake.writes(DISPATCH_DURATION) > 0
+    _guard(coord, True)
+    await _tick(coord, hass, NOW + timedelta(minutes=1))  # releases the hold
+    released = fake.writes(DISPATCH_DURATION)
+    for minute in range(2, 8):
+        await _tick(coord, hass, NOW + timedelta(minutes=minute))
+    assert fake.writes(DISPATCH_DURATION) == released
