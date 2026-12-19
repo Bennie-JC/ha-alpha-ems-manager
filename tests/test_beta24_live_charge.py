@@ -172,14 +172,12 @@ async def test_a_charge_reaches_the_wire_and_a_discharge_does_not(
     """Both halves on the same boundary, which is the only honest comparison."""
     charge = plan_commands(charge_command())
 
-    assert await async_execute(
-        hass, charge, intent=EXECUTION_INTENT_GRID_CHARGE
-    ) == len(charge)
-    assert [call.data["entity_id"] for call in writes] == [
-        step.entity_id for step in charge
-    ]
-
-    writes.clear()
+    # #3026: the legacy Force Charging family is permitted by entity (a stop of an
+    # older run switches it off) but never armed: Dispatch mode 2 is the only live
+    # actuator. Both the charge and the discharge arm are refused before any write.
+    with pytest.raises(ControlActionNotPermitted, match="entity_not_executable"):
+        await async_execute(hass, charge, intent=EXECUTION_INTENT_GRID_CHARGE)
+    assert writes == []
     with pytest.raises(ControlActionNotPermitted, match="entity_not_executable"):
         await async_execute(
             hass,
@@ -187,6 +185,11 @@ async def test_a_charge_reaches_the_wire_and_a_discharge_does_not(
             intent=EXECUTION_INTENT_GRID_CHARGE,
         )
     assert writes == []
+    # Stopping an older run (zero the parameters, switch it off) stays permitted.
+    reset = plan_reset(ACTION_CHARGE)
+    assert await async_execute(hass, reset, intent=EXECUTION_INTENT_GRID_CHARGE) == len(
+        reset
+    )
 
 
 # ===========================================================================
