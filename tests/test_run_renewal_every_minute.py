@@ -637,6 +637,19 @@ class Meter:
         return total
 
 
+def _force_charging_writes(surface) -> list[tuple[str, str]]:
+    """Return every recorded call that targets a legacy Force Charging helper."""
+    found = []
+    for call in surface.calls:
+        entities = call.data.get("entity_id") or []
+        if isinstance(entities, str):
+            entities = [entities]
+        for entity in entities:
+            if "helper_force_charging" in entity:
+                found.append((f"{call.domain}.{call.service}", entity))
+    return found
+
+
 async def _back_after(hass, coordinator, surface, monkeypatch, moment, *, how, targets):
     """Reload or restart the entry at ``moment``; return the new coordinator.
 
@@ -843,6 +856,7 @@ async def test_a_restart_without_an_admitted_quarter_never_rearms(
         if call.data["value"] in DISPATCH_DEADMAN_MINUTES
     ]
     assert renewals == [], renewals
+    assert _force_charging_writes(live_surface) == []
 
 
 @pytest.mark.parametrize("minutes_in", [1, 5, 14])
