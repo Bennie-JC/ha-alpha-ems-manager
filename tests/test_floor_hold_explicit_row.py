@@ -46,11 +46,12 @@ def _row(hass, reserve=None, *, action="hold", soc=_HIGH_SOC, start=NOW):
 
 
 async def _tick(coord, hass, now=NOW, snap=None):
-    snap = snap or _snapshot(hass)
-    coord._refresh_explicit_hold_row(now, snap)
-    result = await coord._async_enforce_floor_hold(now, snap)
-    await coord._async_renew_floor_hold(now, snap)
-    return result
+    """One refresh of the explicit hold row.
+
+    Nothing enforces or renews a hold through the dispatch any more (#3086): the
+    row is only recognised, and the executor writes nothing for it.
+    """
+    coord._refresh_explicit_hold_row(now, snap or _snapshot(hass))
 
 
 def _arm_own_hold(coord):
@@ -59,15 +60,6 @@ def _arm_own_hold(coord):
     coord.ems_live.current_row_action = "charge"
     coord._explicit_hold_row_now = False
     coord._read_soc_percent = lambda: None
-
-
-async def _own_mode_hold(hass, reserve):
-    fake = _fake(hass)
-    coord = _row(hass, reserve)
-    _arm_own_hold(coord)
-    assert await _tick(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    assert coord._floor_hold is not None
-    return fake, coord
 
 
 async def _precondition_off(coord, hass, fake, name):
