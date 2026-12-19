@@ -1185,7 +1185,7 @@ def test_the_clamp_reaches_no_activity_entry() -> None:
 
 
 def test_the_service_caller_set_did_not_grow() -> None:
-    """Seven modules call a service, and none of them is the clamp."""
+    """Nine modules call a service, and none of them is the clamp."""
     import ast
     from pathlib import Path
 
@@ -1213,6 +1213,7 @@ def test_the_service_caller_set_did_not_grow() -> None:
         "boiler_write",
         "airco_write",
         "outage_write",
+        "backup_reserve",
         "weather_source",
     }
 

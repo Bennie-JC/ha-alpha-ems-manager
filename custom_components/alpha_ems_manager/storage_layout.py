@@ -38,6 +38,7 @@ RUNTIME_LEARNING_KEYS = (
     "advice_state",
     "bias_correction",
     "reserve_raise",
+    "backup_reserve",
 )
 
 

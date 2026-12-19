@@ -195,6 +195,7 @@ def test_only_the_adapter_solcast_and_easee_call_services():
     modules = {i.split("::")[0] for i, c in sites if c == "service"}
     assert modules == {
         "alphaess_adapter.py",
+        "backup_reserve.py",
         "solcast_source.py",
         "easee_write.py",
         "ev_adapter.py",

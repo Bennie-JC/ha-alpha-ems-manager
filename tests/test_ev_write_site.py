@@ -33,6 +33,7 @@ ALLOWED = {
     "easee_write",
     "ev_adapter",
     "outage_write",
+    "backup_reserve",
     "boiler_write",
     "airco_write",
     "weather_source",

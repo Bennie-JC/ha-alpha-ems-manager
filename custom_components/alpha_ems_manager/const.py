@@ -12,6 +12,8 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Final
 
+from .register_probe import PROBE_INTERVAL_SECONDS
+
 DOMAIN: Final = "alpha_ems_manager"
 NAME: Final = "Alpha EMS Manager"
 
@@ -6135,6 +6137,21 @@ CONF_PROBE_HUB: Final = "probe_hub"
 CONF_PROBE_UNIT: Final = "probe_unit"
 DEFAULT_PROBE_HUB: Final = ""
 DEFAULT_PROBE_UNIT: Final = 1
+#: Seconds between two probe rounds (advanced option, read only). The default is
+#: the single constant of the probe module.
+CONF_PROBE_INTERVAL: Final = "probe_interval"
+DEFAULT_PROBE_INTERVAL: Final = PROBE_INTERVAL_SECONDS
+PROBE_INTERVAL_MIN: Final = 60
+PROBE_INTERVAL_MAX: Final = 900
+#: Managed AlphaESS backup reserve writer. Off by default. In this release the
+#: writer can never arm (the target register is unconfirmed), so the option only
+#: shows the intended action in diagnostics.
+CONF_MANAGED_BACKUP_RESERVE: Final = "managed_backup_reserve"
+DEFAULT_MANAGED_BACKUP_RESERVE: Final = False
+#: Kill switch for the automatic release of the reserve hold while the inverter
+#: guards the reserve (fresh matching read-back). On by default.
+CONF_INVERTER_GUARDS_RESERVE: Final = "inverter_guards_reserve"
+DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

@@ -482,7 +482,7 @@ Rapportageblok naast `emergency_reserve.enforcement`, zonder gedragswijziging. H
 
 ## Wat las de register-probe? (`register_probe`-blok)
 
-Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit een schrijfactie). Eén ronde bij het opstarten, daarna hooguit één per 900 s. Sleutels: `enabled`, `last_read_at`, `interval_seconds`, `registers` en `blocks`.
+Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit een schrijfactie). Eén ronde bij het opstarten, daarna hooguit één per interval (optie `probe_interval`, 60 tot 900 s, standaard 900 s; `interval_seconds` meldt de ingestelde waarde). Stel een laag interval in terwijl je omvormerinstellingen vergelijkt. Sleutels: `enabled`, `last_read_at`, `interval_seconds`, `registers` en `blocks`.
 
 `blocks` bevat per configuratieblok één regel (elf, belangrijkste blokken eerst), elk in zijn geheel met één lezing gelezen. Wijzig één instelling in de leveranciersapp, wacht op de volgende ronde en kijk naar `changed`:
 
@@ -493,6 +493,12 @@ Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit
 - `read_at`: ISO-tijd van de proberonde.
 
 Een falend blok stopt de andere niet. De probestatus staat alleen in het geheugen en wordt bij een herstart gewist.
+
+## Wat deed de beheerde back-upreserve? (`backup_reserve`-blok)
+
+Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen).
+
+`reason` is `option_off`, `no_hub`, `armed`, of na een mislukte controle `readback_mismatch` (de uitlezing wijkt af van het geschreven niveau) of `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` of `pending_outage` (een wijziging wacht), `readback_mismatch_flag_off` (hetzelfde, met de tijdperiode-vlag uit: de omvormer negeerde de schrijfactie waarschijnlijk). Bij een mismatch wordt niets meer geschreven tot het doel verandert. De tellers overleven een herstart.
 
 ## Wat er níet in de diagnostiek staat
 

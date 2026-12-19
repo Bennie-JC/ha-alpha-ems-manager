@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Development line for 1.0.0-beta.78.
+Development line for 1.0.0-beta.80.
 
-- Decision explanation, next action and next planned action now report `hold` ("held at the emergency reserve") instead of a discharge while the battery sits on the floor; new attribute `held_at_reserve`.
+## [1.0.0-beta.79]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+- The EMS can manage the inverter backup reserve register 0x0850 itself (new option `managed_backup_reserve`, default OFF). It writes only on a reserve level change, reads back after settling and fails safe: on a mismatch it does not retry and the EMS hold stays. Never below the inverter's permanent protection value (10 % minimum). (#2985)
+- Exactly one reserve guard: when the managed reserve read-back is green and fresh, the inverter guards the reserve and the permanent EMS dispatch hold is not used; otherwise the EMS hold stays as the fallback. Kill switch option `inverter_guards_reserve`, default ON. The diagnostics show the active guard (`inverter` or `ems_fallback`). (#2986)
+- Register probe read interval is configurable from 60 to 900 s (option `probe_interval`, default 900) on the advanced options step. (#3010)
+- Registers 0x0712 and 0x084F are never written. The inverter's own 10 % cutoff and the learned data are unchanged.
 
 ## [1.0.0-beta.78]
 

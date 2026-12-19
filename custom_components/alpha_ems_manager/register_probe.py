@@ -201,7 +201,7 @@ def _all_unavailable(reason: str) -> tuple[RegisterResult, ...]:
 
 
 class ProbeRunner:
-    """Runs one probe round at start-up, then at most one per 900 s."""
+    """Runs one probe round at start-up, then at most one per interval."""
 
     def __init__(
         self,
@@ -227,6 +227,11 @@ class ProbeRunner:
             last_read=None,
             blocks=_blocks_unavailable(REASON_NO_SOURCE, None),
         )
+
+    @property
+    def interval(self) -> float:
+        """Configured seconds between two rounds (read only)."""
+        return self._interval
 
     @property
     def result(self) -> ProbeResult:

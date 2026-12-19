@@ -308,6 +308,7 @@ def test_the_service_caller_set_is_unchanged_by_the_fix() -> None:
         "easee_write",
         "ev_adapter",
         "outage_write",
+        "backup_reserve",
         "boiler_write",
         "airco_write",
         "weather_source",

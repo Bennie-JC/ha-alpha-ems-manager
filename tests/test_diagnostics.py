@@ -115,6 +115,8 @@ async def test_diagnostics_report_every_documented_section(
         "finance_days",
         # Read-only inverter register probe: hex addresses, status, raw value.
         "register_probe",
+        # Managed backup reserve writer: intent and counters (disabled, no write).
+        "backup_reserve",
     }
 
 

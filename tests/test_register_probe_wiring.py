@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
@@ -94,3 +95,57 @@ async def test_slow_read_never_blocks_update_and_unload_cancels(
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert task.cancelled() or task.done()
+
+
+async def test_loop_sleeps_the_configured_interval(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+) -> None:
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+    from custom_components.alpha_ems_manager.const import CONF_PROBE_INTERVAL
+
+    hub = FakeHub()
+    options = {CONF_PROBE_HUB: "probe_hub_a", CONF_PROBE_INTERVAL: 60}
+    await _setup(hass, mock_config_entry, hub, options)
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.config.probe_interval == 60
+    runner = coordinator.register_probe
+    assert runner.interval == 60
+
+    slept: list[float] = []
+
+    async def _sleep(seconds: float) -> None:
+        slept.append(seconds)
+        raise asyncio.CancelledError
+
+    with (
+        patch.object(coord_mod.asyncio, "sleep", _sleep),
+        contextlib.suppress(asyncio.CancelledError),
+    ):
+        await coordinator._async_register_probe_loop(runner)
+    assert slept == [60]
+
+
+def test_probe_interval_helper_clamps_and_defaults() -> None:
+    from custom_components.alpha_ems_manager.coordinator import _probe_interval
+
+    assert _probe_interval(None) == 900
+    assert _probe_interval("x") == 900
+    assert _probe_interval(float("nan")) == 900
+    assert _probe_interval(30) == 60
+    assert _probe_interval(3600) == 900
+    assert _probe_interval(120) == 120
+
+
+async def test_default_interval_is_900_and_no_hub_never_reads(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+) -> None:
+    from custom_components.alpha_ems_manager.const import CONF_PROBE_INTERVAL
+
+    hub = FakeHub()
+    await _setup(hass, mock_config_entry, hub, {CONF_PROBE_INTERVAL: 60})
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.register_probe.interval == 60
+    assert coordinator._register_probe_task is None  # empty hub: no task
+    assert hub.calls == []

@@ -511,7 +511,7 @@ Report-only block next to `emergency_reserve.enforcement`. It shows whether the 
 
 ## What did the register probe read? (`register_probe` block)
 
-Read-only probe of the inverter registers (Modbus function code 03 only, never a write). One round at start-up, then at most one per 900 s. Keys: `enabled`, `last_read_at`, `interval_seconds`, `registers` and `blocks`.
+Read-only probe of the inverter registers (Modbus function code 03 only, never a write). One round at start-up, then at most one per interval (option `probe_interval`, 60 to 900 s, default 900 s; `interval_seconds` reports the configured value). Set a low interval while you compare inverter settings. Keys: `enabled`, `last_read_at`, `interval_seconds`, `registers` and `blocks`.
 
 `blocks` holds one entry per configuration block (eleven, important blocks first), each read whole with one read. Change one setting in the vendor app, wait for the next round, and look at `changed`:
 
@@ -522,6 +522,12 @@ Read-only probe of the inverter registers (Modbus function code 03 only, never a
 - `read_at`: ISO time of the probe round.
 
 A failing block never stops the others. The probe state is in memory only and resets on restart.
+
+## What did the managed backup reserve do? (`backup_reserve` block)
+
+Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only).
+
+`reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart.
 
 ## What is not in diagnostics
 

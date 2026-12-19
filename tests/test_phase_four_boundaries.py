@@ -257,6 +257,7 @@ def test_only_two_named_modules_call_a_service() -> None:
     }
     assert callers == {
         "alphaess_adapter",
+        "backup_reserve",
         "solcast_source",
         "easee_write",
         "ev_adapter",
@@ -326,11 +327,17 @@ def test_no_module_writes_modbus_directly() -> None:
     for path in sorted(COMPONENT_DIR.glob("*.py")):
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
+        if path.name == "backup_reserve.py":
+            continue
         assert "write_register" not in source, path.name
         assert "modbus" not in imported_modules(tree), path.name
         assert not any(domain == "modbus" for domain, _ in called_services(tree)), (
             path.name
         )
+    # D-0380: the managed backup reserve writer is the one exception, and its
+    # only service call is the literal modbus.write_register.
+    writer = ast.parse((COMPONENT_DIR / "backup_reserve.py").read_text("utf-8"))
+    assert called_services(writer) == {("modbus", "write_register")}
 
 
 # -- the flash boundary, and the actuator boundary --------------------------
