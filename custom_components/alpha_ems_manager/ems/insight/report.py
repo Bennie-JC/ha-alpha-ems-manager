@@ -18,6 +18,7 @@ TERMINAL_BASES = frozenset(
     {
         "conservative_outlook",
         "horizon_tail",
+        "horizon_tail_filled",
         "scenario_tail",
         "none_unconfirmed_tariffs",
         "none",

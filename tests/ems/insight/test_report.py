@@ -71,6 +71,9 @@ def test_values_are_passed_through() -> None:
     assert out["active_strategy"] == "lp"
     assert out["plan_terminal_slope_eur_kwh"] == 0.21
     assert out["plan_terminal_basis"] == "scenario_tail"
+    snap.plan_terminal_basis = "horizon_tail_filled"
+    out = insight_report(snap, q, m)
+    assert out["plan_terminal_basis"] == "horizon_tail_filled"
     assert out["plan_horizon_h"] == 24.0
     assert out["plan_horizon_steps"] == 96.0
     assert out["plan_horizon_limit_reason"] == "prices_short"
