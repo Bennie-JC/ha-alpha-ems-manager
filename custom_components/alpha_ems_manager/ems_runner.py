@@ -304,6 +304,7 @@ from .ems_bridge import (
     efficiency_evidence_fields,
     entry_options,
     ev_phase_indices,
+    evidence_days_for,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
     shadow_pv_only_problem,
@@ -2070,6 +2071,7 @@ def snapshot_from_refresh(
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
         wear_usage_ratio=usage_ratio_for(coordinator, options),
+        wear_evidence_days=evidence_days_for(coordinator),
         battery_export_margin_eur_per_kwh=getattr(
             cfg,
             "battery_export_margin_eur_per_kwh",

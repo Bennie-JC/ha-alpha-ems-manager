@@ -135,8 +135,15 @@ def wear_for(basis: str, cycles: float) -> float:
         CONF_BATTERY_RESIDUAL_VALUE_PERCENT: RESIDUAL_PERCENT,
         CONF_BATTERY_EXPECTED_LIFE_CYCLES: EXPECTED_LIFE_CYCLES,
     }
+    # The scenario cycles stand for a full year of measured use.
     return resolve_wear_dc(
-        opts, CAPACITY_KWH, "generic", ETA, ETA, cpy_est=float(cycles)
+        opts,
+        CAPACITY_KWH,
+        "generic",
+        ETA,
+        ETA,
+        cpy_est=float(cycles),
+        evidence_days=365,
     ).eur_per_dc_kwh
 
 

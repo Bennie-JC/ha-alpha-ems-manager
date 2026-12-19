@@ -1799,11 +1799,9 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]
-    capacity = block["wear"]["inputs"]["capacity_kwh"]
-    # No history: the 365 cycles per year prior over 10000 / 15 per year.
-    assert block["wear"]["value"] == pytest.approx(
-        9750.0 / (10000 * capacity * 2) * (365 / (10000 / 15))
-    )
+    capacity = block["wear"]["inputs"]["used_capacity_kwh"]
+    # No history: too few evidence days, so the factor is 1.0 on usable capacity.
+    assert block["wear"]["value"] == pytest.approx(9750.0 / (10000 * capacity * 2))
     assert block["wear"]["unit"] == "EUR/kWh throughput"
     assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
@@ -1876,13 +1874,11 @@ async def test_parameter_provenance_reports_the_derived_wear(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]["wear"]
-    capacity = block["inputs"]["capacity_kwh"]
+    capacity = block["inputs"]["used_capacity_kwh"]
     assert block["source"] == "derived"
     assert block["inputs"]["capacity_source"] in ("system", "option")
     assert block["unit"] == "EUR/kWh throughput"
-    assert block["value"] == pytest.approx(
-        10000.0 / (10000 * capacity * 2) * (365 / (10000 / 15))
-    )
+    assert block["value"] == pytest.approx(10000.0 / (10000 * capacity * 2))
 
 
 async def test_wear_cost_block_shape_and_value(
@@ -1919,6 +1915,10 @@ async def test_wear_cost_block_shape_and_value(
         "warranty_basis",
         "inputs",
         "base_value",
+        "undiscounted_eur_per_dc_kwh",
+        "applied_eur_per_dc_kwh",
+        "stress_eur_per_dc_kwh",
+        "evidence_days",
         "marginal_factor",
         "cpy_est",
         "days_of_data",
@@ -1960,7 +1960,7 @@ async def test_wear_cost_block_shape_and_value(
     assert block["eur_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
     assert block["throughput_unit"] == "EUR/kWh throughput"
     cap = block["inputs"]
-    assert cap["used_capacity_kwh"] == cap["capacity_kwh"]
+    assert 0 < cap["used_capacity_kwh"] < cap["capacity_kwh"]
     assert cap["nominal_capacity_kwh"] > 0
     assert cap["learned_capacity_kwh"] is None or cap["learned_capacity_kwh"] > 0
     assert cap["capacity_range_frac"] == [0.7, 1.05]
@@ -2132,7 +2132,7 @@ async def test_wear_cost_inputs_show_nominal_learned_used_capacity(
     )
     assert inputs["nominal_capacity_kwh"] > 0
     assert "learned_capacity_kwh" in inputs
-    assert inputs["used_capacity_kwh"] == inputs["capacity_kwh"]
+    assert 0 < inputs["used_capacity_kwh"] < inputs["capacity_kwh"]
     assert inputs["capacity_range_frac"] == [0.7, 1.05]
 
 
@@ -2514,7 +2514,9 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
     assert block["cpy_est"] == pytest.approx(365.0)
     assert block["days_of_data"] == 0
-    assert block["marginal_factor"] == pytest.approx(365 / (10000 / 15))
+    assert block["evidence_days"] == 0
+    # Below the minimum evidence days the measured estimate is not used.
+    assert block["marginal_factor"] == 1.0
     assert block["calendar_life_years"] == 15
     assert block["calendar_life_years_source"].startswith("assumption")
     assert block["value"] == pytest.approx(
@@ -2522,7 +2524,7 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     )
     assert block["value_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
     assert block["cost_per_full_cycle"] == pytest.approx(
-        block["value"] * block["capacity_kwh"]
+        block["value"] * block["inputs"]["used_capacity_kwh"]
     )
     json.dumps(block)
 

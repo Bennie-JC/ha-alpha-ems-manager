@@ -300,6 +300,8 @@ class BridgeSnapshot:
     wear_capacity_raise: float | None = None
     # Learned usage ratio (history over the warranty terms); None: plain average.
     wear_usage_ratio: float | None = None
+    # Days of measured use behind ``wear_usage_ratio`` (None: unknown).
+    wear_evidence_days: int | None = None
     # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
     battery_export_margin_eur_per_kwh: float = DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
@@ -539,6 +541,8 @@ def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResoluti
         band.eta_discharge,
         snap.wear_capacity_raise,
         snap.wear_usage_ratio,
+        usable_capacity_kwh=battery.usable_kwh,
+        evidence_days=snap.wear_evidence_days,
         nominal_capacity_kwh=snap.battery_capacity_kwh,
         learned_capacity_kwh=snap.battery_capacity_learned_kwh,
     )
@@ -1506,6 +1510,29 @@ def capacity_raise_for(coordinator: Any, today: date | None = None) -> float | N
     return None
 
 
+def _cpy_estimate(coordinator: Any) -> tuple[float | None, int | None]:
+    """The cycles-per-year estimate and its counted days (never raises)."""
+    try:
+        days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
+        if not isinstance(days, dict):
+            return None, None
+        cfg = getattr(coordinator, "config", None)
+        learned = getattr(
+            getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+        )
+        cap, _source = _system_first_capacity(
+            getattr(cfg, "battery_capacity_kwh", None), learned
+        )
+        return cycles_per_year_estimate(days, cap if _fin(cap) else None)
+    except Exception:
+        return None, None
+
+
+def evidence_days_for(coordinator: Any) -> int | None:
+    """Counted days behind the cycles-per-year estimate (None: no window)."""
+    return _cpy_estimate(coordinator)[1]
+
+
 def usage_ratio_for(
     coordinator: Any, options: Mapping[str, Any] | None = None
 ) -> float | None:
@@ -1515,20 +1542,24 @@ def usage_ratio_for(
     uses (learned when in range). ``None`` without a window, without a usable
     capacity or on garbage: the wear then stays the plain average.
     """
+    return _cpy_estimate(coordinator)[0]
+
+
+def _usable_capacity(coordinator: Any, cap: Any) -> float | None:
+    """Capacity times the SoC window the LP battery spec uses (None: unknown)."""
+    if not (_fin(cap) and cap > 0):
+        return None
     try:
-        days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
-        if not isinstance(days, dict):
-            return None
         cfg = getattr(coordinator, "config", None)
-        learned = getattr(
-            getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+        mn = physical_floor_percent(
+            getattr(cfg, "battery_min_soc_percent", 0.0),
+            entry_options(coordinator),
+            read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         )
-        cap, _source = _system_first_capacity(
-            getattr(cfg, "battery_capacity_kwh", None), learned
-        )
-        return cycles_per_year_estimate(days, cap if _fin(cap) else None)[0]
+        usable = cap * (BATTERY_MAX_SOC_PERCENT - mn) / 100.0
     except Exception:
         return None
+    return usable if _fin(usable) and usable > 0 else None
 
 
 def resolved_wear_dc(
@@ -1561,6 +1592,8 @@ def resolved_wear_dc(
         usage_ratio_for(coordinator),
         nominal_capacity_kwh=getattr(cfg, "battery_capacity_kwh", None),
         learned_capacity_kwh=learned,
+        usable_capacity_kwh=_usable_capacity(coordinator, cap),
+        evidence_days=evidence_days_for(coordinator),
     )
 
 
@@ -1659,6 +1692,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
         wear_usage_ratio=usage_ratio_for(coordinator, options),
+        wear_evidence_days=evidence_days_for(coordinator),
         battery_export_margin_eur_per_kwh=c(
             "battery_export_margin_eur_per_kwh",
             DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
