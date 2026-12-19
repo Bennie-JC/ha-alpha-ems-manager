@@ -164,7 +164,8 @@ def test_every_activity_reason_is_reachable_from_production_code(table: str) -> 
 
     Reachability is established by finding the constant's *name* in a production
     **assignment** -- ``stop_reason=X``, ``ended=X``, ``reason = X``, ``return X``
-    or the ``else`` arm of a conditional. Naming it in a comparison is deliberately
+    or the ``else`` arm of a conditional, and the keep-the-first-reason form
+    ``stop_reason = stop_reason or X``. Naming it in a comparison is deliberately
     not enough: ``if reason == X`` proves a branch reads the value, not that
     anything ever produces it, and that distinction is exactly what beta.31 got
     wrong -- five mappings named values nothing wrote.
@@ -187,7 +188,7 @@ def test_every_activity_reason_is_reachable_from_production_code(table: str) -> 
         )
         assert name is not None, f"{value!r} is not a declared stop reason"
         assigned = re.search(
-            rf"(?<![=!<>])=\s*\(?\s*{name}\b"
+            rf"(?<![=!<>])=\s*\(?\s*(?:\w+\s+or\s+)?{name}\b"
             rf"|\belse\s+{name}\b"
             rf"|\breturn\s+{name}\b",
             source,
