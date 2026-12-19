@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Development line for 1.0.0-beta.80.
 
+## [1.0.0-beta.79.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.1.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+- Fix for a reserve feedback loop with `managed_backup_reserve`. The EMS took the inverter's discharge-cutoff read-back as the physical floor, but in managed mode that read-back is the backup reserve the EMS itself writes to 0x0850. It then added a 4 h load margin on top (target 40 became a reserve of 52.6 %), which caused an unneeded grid charge and could raise the written reserve in steps.
+- The physical/protection floor is now always the fixed 10 % (`OWNER_PROTECTION_FLOOR_PERCENT`), never the 0x0850 read-back or the cutoff sensor, also with the option off. In managed mode the EMS reserve equals the target written to the inverter, with no load margin; sensor, LP floor, `battery_plan` and recovery use that one figure. New loop tests show no second write, also after a restart or an options reload.
+- Diagnostics: `emergency_reserve.floor_source` is now `hard_minimum` or `configured_minimum` (or `default` when the cutoff is unreadable); `inverter_register` is no longer reported. The cutoff stays visible in `inverter_cutoff_percent`.
+- No change to which registers are written: 0x0850 only by the managed writer, never 0x0712 or 0x084F. The inverter's own 10 % cutoff and the learned data are unchanged.
+
 ## [1.0.0-beta.79]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.md). All proof is synthetic; nothing is yet proven on a live installation.
