@@ -45,9 +45,9 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_PV_SWITCH,
     CommandStep,
     plan_dispatch_arm,
-    plan_dispatch_floor_hold,
     plan_dispatch_power,
     plan_dispatch_rearm,
+    plan_marker_claim,
 )
 from custom_components.alpha_ems_manager.const import (
     CONF_ALLOW_GRID_CHARGING,
@@ -204,7 +204,14 @@ class Driver:
         elif not self._holding and self.soc_kwh >= FLOOR_KWH - 1e-6:
             self._holding = True
             await _apply(
-                self.hass, plan_dispatch_floor_hold(cutoff, deadman_minutes(None))
+                self.hass,
+                plan_marker_claim()
+                + plan_dispatch_arm(
+                    mode=DISPATCH_MODE_SOC_CONTROL,
+                    power_kw=0.0,
+                    cutoff_soc_percent=cutoff,
+                    duration_minutes=deadman_minutes(None),
+                ),
             )
         before = self.soc_kwh
         # beta.77.1: the dead-man is 180 s, renewed on every 60 s tick, so the
@@ -503,31 +510,6 @@ async def test_ha_restart_mid_charge_resumes_from_the_measured_soc(
     assert driver.powers[1] > 0
     assert fake.writes(DISPATCH_MODE_SELECT) <= 2  # no second arm sequence
     assert fake.writes(DISPATCH_CUTOFF_SOC) <= 2
-    _no_persistent_write(fake)
-
-
-@pytest.mark.usefixtures("confirmed_tariffs")
-@pytest.mark.parametrize("state", STATES)
-async def test_ha_restart_after_the_charge_finished_charges_nothing(
-    hass: HomeAssistant, entry: MockConfigEntry, state: str
-) -> None:
-    fake, driver = _make(hass, state)
-    await driver.run(["elevated_risk"] * 4)
-    assert driver.soc_kwh == pytest.approx(FLOOR_KWH, abs=1e-3)
-    charged = driver.charged_kwh
-    writes_before = fake.total_writes
-    await restart_entry(hass, entry, fake, driver)
-    await driver.run(["elevated_risk"] * 4)
-    assert driver.charged_kwh == pytest.approx(charged, abs=1e-6)
-    assert all(kw == 0.0 for kw in driver.powers[4:])
-    # Only the volatile floor hold is re-issued (power 0), never a charge arm.
-    hold = plan_dispatch_floor_hold(
-        math.ceil(FLOOR_KWH / CAP * 100.0), deadman_minutes(None)
-    )
-    # beta.77.1: plus one dead-man renewal write per minute of the four quarters.
-    renewals = 4 * QUARTER_MIN
-    assert fake.total_writes <= writes_before + len(hold) + renewals
-    assert fake.registers[DISPATCH_POWER] == 0.0
     _no_persistent_write(fake)
 
 

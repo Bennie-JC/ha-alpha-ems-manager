@@ -643,7 +643,9 @@ EMERGENCY_STATES = [
 ]
 
 
-async def _fin(driver, reserve, target, soc=90.0, until=None, outage=False):
+async def _fin(driver, reserve, target, soc=90.0, until="auto", outage=False):
+    if until == "auto":  # a raise needs an end time (P-1540)
+        until = driver.t + 3600.0
     await driver.writer.async_step(
         now=driver.t,
         day=f"d{int(driver.t // 86400)}",
@@ -756,10 +758,8 @@ async def test_the_return_to_emergency_is_written_with_both_caps_spent(
     driver.writer._real.today = MAX_WRITES_PER_DAY
     driver.t -= CYCLE_S - 1  # well inside the minimum interval
     await _fin(driver, reserve, None)
-    low = emergency if emergency is not None else None
-    if low is None:
-        assert driver.writer.target_pct is None  # no level to return to
-        return
+    # With no resolved emergency level the raise still ends, at the 10 % floor.
+    low = emergency if emergency is not None else device.BACKUP_RESERVE_MIN
     assert len(hub.writes) == writes_before + 1
     assert hub.writes[-1] == (FAKE_REGISTER, low)
     snap = driver.writer.snapshot()

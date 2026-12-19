@@ -24,7 +24,6 @@ from custom_components.alpha_ems_manager.const import (
     OWNERSHIP_OWNED,
     STOP_SCOPE_ABORT,
     STOP_SCOPE_ROW,
-    TICK_HELD_QUARTER_SATISFIED,
     TICK_LOAD_ABOVE_FORECAST_PAUSED,
     TICK_LOAD_ABOVE_FORECAST_REDUCED,
 )
@@ -332,53 +331,6 @@ async def test_diagnostics_block_exposes_stops_without_republish(
     assert block["recent_stops"] == [block["last_stop"]]
     listeners.assert_not_called()
     assert coordinator.data is data
-
-
-async def test_rearm_then_first_tick_keeps_the_new_row_running(
-    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
-) -> None:
-    """Row A completes, row B (1.2 kW) is armed at the refresh, the tick follows."""
-    from .forecast_helpers import refresh_at
-
-    coordinator = await owned_live_charge(
-        hass, config_data, frank, live_surface, quarters=5
-    )
-    rows = list(coordinator._plan.rows)
-    index = next(
-        i for i, r in enumerate(rows) if r.start == coordinator._quarter.quarter_start
-    )
-    # Row B: a 1.2 kW charge (0.3 kWh per quarter) on top of the 2 kW house plan.
-    rows[index + 1] = replace(
-        rows[index + 1], battery_kwh=0.3, grid_authorised_kwh=0.8, desired_grid_kw=3.2
-    )
-    coordinator._plan = replace(coordinator._plan, rows=tuple(rows))
-    site(hass, pv_kw=0.0, house_kw=2.0, battery_charge_kw=0.0)
-    satisfy(coordinator, total=0.6)
-    live_surface.calls.clear()
-
-    await coordinator._async_physical_tick(local(NORMAL, 11, 5))
-    # A row with a successor rests at zero: held, not stopped.
-    assert power_writes(live_surface) == [0.0]
-    assert coordinator.last_stop is None
-    assert coordinator._last_tick_reason == TICK_HELD_QUARTER_SATISFIED
-    live_surface.at(local(NORMAL, 11, 15))
-    await refresh_at(coordinator, local(NORMAL, 11, 15))
-    await hass.async_block_till_done()
-    assert coordinator._quarter.battery_target_kwh == 0.3
-    assert coordinator._applied_setpoint_kw == pytest.approx(-1.2)
-    live_surface.calls.clear()
-    site(hass, pv_kw=0.0, house_kw=2.0, battery_charge_kw=1.2)
-    await coordinator._async_physical_tick(local(NORMAL, 11, 15, 12))
-    assert coordinator.last_stop is None
-    assert coordinator._applied_setpoint_kw == pytest.approx(-1.2)
-    # No stop, no floor hold and no new setpoint on the first tick: its only write
-    # is the per-minute dead-man renewal of the running run.
-    assert [call.data["entity_id"] for call in live_surface.calls] == [
-        "input_number.alphaess_helper_dispatch_duration"
-    ]
-    assert hass.states.get(DISPATCH_ENABLE).state == "on"
-    assert coordinator.store.execution_record is not None
-    assert coordinator._floor_hold is None
 
 
 def test_stops_round_trip_through_the_counters_block() -> None:

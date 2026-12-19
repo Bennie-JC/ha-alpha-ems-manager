@@ -3078,6 +3078,11 @@ SEAL_TERMINAL_REFUSALS: Final = (
     SEAL_REFUSED_PRICES_LOST,
 )
 
+#: Most incomplete quarters a past day may have and still be sealed: two hours.
+#: Enough for a few restarts, small enough that the day stays a measurement.
+#: A policy default, not an option.
+SEAL_MAX_GAP_QUARTERS: Final = 8
+
 #: How many holed days are published individually beside their counts. beta.51.
 #:
 #: The counts stay complete; only the per-day detail is trimmed. Attributes are

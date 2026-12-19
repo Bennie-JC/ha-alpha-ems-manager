@@ -341,6 +341,10 @@ def advice_action(row_action: str) -> str:
 
 #: Row reason of a hold quarter kept at 0 kW because it sits on the executed floor.
 REASON_RESERVE_FLOOR_HOLD: Final = "reserve_floor_hold"
+#: Row reason of the current quarter the raised backup reserve holds at 0 kW.
+REASON_RESERVE_HOLD: Final = "reserve_hold"
+#: Row reason of the current quarter shown with the modelled self-consume discharge.
+REASON_SELF_CONSUME_ESTIMATE: Final = "self_consume_estimate"
 
 
 def _modelled_discharge_kw(
@@ -364,6 +368,7 @@ def lp_series_rows(
     hold_execution: HoldExecutionRecord | None = None,
     max_discharge_kw: float | None = None,
     executed_floor_percent: float | None = None,
+    effective_reserve_percent: float | None = None,
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
@@ -382,11 +387,24 @@ def lp_series_rows(
     margin stays ``hold`` at 0 kW with reason ``reserve_floor_hold``; above it
     the modelled discharge is capped to the energy above the executed floor.
 
+    ``effective_reserve_percent`` (the resolved backup reserve, display only,
+    applies to the overlay row only) tells whether the battery really holds
+    through the reserve: when the overlay row starts at or below it, the row
+    stays ``hold`` at 0 kW with reason ``reserve_hold``; otherwise the modelled
+    discharge keeps its row and gets reason ``self_consume_estimate``. Without
+    it (None) the overlay behaves as before.
+
     The rows this function rewrites (modelled overlay, dwell-smoothed hold,
     floor hold) stay consistent: ``import_kw``/``export_kw`` come from
     ``load - pv + battery_kw`` and ``soc`` is the start SoC plus
     ``battery_kw * step_h`` (start = ``view.soc0_kwh`` for the first row, else
-    the previous row's SoC). Rows after a rewritten row are not recomputed.
+    the previous row's SoC). Rows after a rewritten row keep their LP action, power
+    and grid flows; only their SoC is carried: each emitted SoC is the LP step's
+    SoC plus the constant shift ``delta`` (emitted minus LP SoC of the last
+    rewritten row), so a row starts at the previous row's end SoC. A shifted SoC
+    is clamped to the limits' energy range (0 to the max SoC); after a clamp
+    ``delta`` is recomputed from the clamped value. Without a rewrite
+    ``delta`` is 0 and the SoC is the LP's.
 
     An ``export`` row below the minimum delivery is published as
     ``self_consume`` (``battery_kw`` unchanged, negative); ``reason`` carries the
@@ -415,6 +433,13 @@ def lp_series_rows(
             )
         )
     prev_soc_kwh = float(view.soc0_kwh)
+    delta_kwh = 0.0
+    min_kwh = max_kwh = None
+    if callable(getattr(limits, "energy_for_soc", None)):
+        min_kwh = float(limits.energy_for_soc(0.0))
+        max_kwh = float(
+            limits.energy_for_soc(getattr(limits, "max_soc_percent", 100.0))
+        )
     for k, (step, row) in enumerate(zip(steps, rows, strict=True)):
         soc = float(step.soc_kwh)
         # Energy before this step: the view's start for k=0, else the previous
@@ -440,7 +465,16 @@ def lp_series_rows(
                 else:
                     modelled_kw = max(modelled_kw, -(start_kwh - floor_kwh) / h)
             if modelled_kw is not None:
-                action = "self_consume"
+                if (
+                    effective_reserve_percent is not None
+                    and limits is not None
+                    and limits.soc_for_energy(start_kwh) <= effective_reserve_percent
+                ):
+                    modelled_kw = None
+                    hold_reason = REASON_RESERVE_HOLD
+                else:
+                    action = "self_consume"
+                    hold_reason = REASON_SELF_CONSUME_ESTIMATE
         # A sub-minimum export trades nothing (execution skips it): show the
         # battery covering the house, with the reason, not a sale.
         if action == "export" and row.not_executable == BELOW_MINIMUM:
@@ -471,6 +505,11 @@ def lp_series_rows(
             import_kw = round(max(net, 0.0), 3) + 0.0
             export_kw = round(max(-net, 0.0), 3) + 0.0
             soc = start_kwh + rewritten_kw * h
+        elif delta_kwh:
+            soc += delta_kwh
+            if min_kwh is not None and max_kwh is not None:
+                soc = min(max(soc, min_kwh), max_kwh)
+        delta_kwh = soc - float(step.soc_kwh)
         prev_soc_kwh = soc
         out.append(
             {

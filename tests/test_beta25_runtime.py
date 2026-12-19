@@ -42,11 +42,8 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     OWNERSHIP_DEGRADED,
     OWNERSHIP_OWNED,
-    TICK_SKIPPED_DISPATCH_INACTIVE,
     TICK_SKIPPED_LOCK_HELD,
-    TICK_SKIPPED_NO_QUARTER,
     TICK_SKIPPED_NOT_LIVE,
-    TICK_SKIPPED_OWNERSHIP,
 )
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
@@ -332,64 +329,6 @@ async def test_the_tick_writes_nothing_outside_live(
 
     assert live_surface.calls == []
     assert coordinator._last_tick_reason == TICK_SKIPPED_NOT_LIVE
-
-
-async def test_the_tick_writes_nothing_without_an_owned_run(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities: None,
-    frank,
-    live_surface: LiveSurface,
-) -> None:
-    """No run, no correction -- and never a write against something foreign."""
-    coordinator, _trace = await drive_live_charge(
-        hass, config_data, frank, live_surface, quarters=1
-    )
-    live_surface.calls.clear()
-    from .conftest import BATTERY_SOC, set_sensor
-
-    # Near the reserve: well above it no hold is written (#2417).
-    set_sensor(hass, BATTERY_SOC, 5, "%", "battery")
-
-    await coordinator._async_physical_tick(local(NORMAL, 10, 1))
-
-    # The setup is Live: control mode ``active`` plus the command-sending permit
-    # (``CONF_CONTROL_EXECUTION_ENABLED``), with no run and no quarter. That is
-    # exactly where the volatile floor hold (#1837) is allowed to write: dispatch
-    # mode 2, power 0, the floor as cutoff, the dead-man duration, PV on and the
-    # dispatch switch on, after claiming the owner marker as every own arm does
-    # (#2113). Nothing else may be written: no marker release, no persistent
-    # (flash) cutoff, no correction of a setpoint.
-    floor, _written_at = coordinator._floor_hold
-    assert [(c.service, c.data["entity_id"]) for c in live_surface.calls] == [
-        ("turn_on", "input_boolean.alpha_ems_dispatch_owner"),
-        ("select_option", "input_select.alphaess_helper_dispatch_mode"),
-        ("set_value", "input_number.alphaess_helper_dispatch_power"),
-        ("set_value", "input_number.alphaess_helper_dispatch_cutoff_soc"),
-        ("set_value", "input_number.alphaess_helper_dispatch_duration"),
-        ("turn_on", "input_boolean.alphaess_helper_dispatch_pv_switch"),
-        ("turn_on", "input_boolean.alphaess_helper_dispatch"),
-    ]
-    by_entity = {c.data["entity_id"]: c.data for c in live_surface.calls}
-    assert (
-        by_entity["input_select.alphaess_helper_dispatch_mode"]["option"]
-        == (DISPATCH_MODE_LABELS[2])
-    )
-    assert by_entity["input_number.alphaess_helper_dispatch_power"]["value"] == 0.0
-    assert by_entity["input_number.alphaess_helper_dispatch_cutoff_soc"]["value"] == (
-        float(floor)
-    )
-    # **The three reasons beta.27 split out of ``no_owned_run``.** That one string
-    # covered "nothing is admitted", "nothing is armed" and "we cannot prove this
-    # is ours" -- and reporting them as one is what made the live beta.26
-    # observation unreadable. Any of them is a correct answer here; what matters is
-    # that nothing was written.
-    assert coordinator._last_tick_reason in (
-        TICK_SKIPPED_NO_QUARTER,
-        TICK_SKIPPED_DISPATCH_INACTIVE,
-        TICK_SKIPPED_OWNERSHIP,
-        TICK_SKIPPED_NOT_LIVE,
-    )
 
 
 # == 3. the sixty-second correction ==========================================

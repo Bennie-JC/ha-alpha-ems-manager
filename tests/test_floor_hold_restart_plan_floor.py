@@ -9,9 +9,6 @@ for (the 13.09 plan floor rounds up to 15, the one rounding rule of the reserve)
 
 from __future__ import annotations
 
-from datetime import timedelta
-
-import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
@@ -33,56 +30,6 @@ async def _held_then_restarted(hass: HomeAssistant):
     # Restart: the hold is restored from storage, the plan is not computed yet.
     coord.data = {}
     return fake, coord
-
-
-async def test_renewal_while_the_plan_is_loading_keeps_the_floor(
-    hass: HomeAssistant,
-) -> None:
-    fake, coord = await _held_then_restarted(hass)
-    later = NOW + timedelta(minutes=const.FLOOR_HOLD_RENEW_MINUTES + 1)
-    await coord._async_renew_floor_hold(later, _snapshot(hass))
-    assert coord._floor_hold is not None
-    assert coord._floor_hold[0] >= 15
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] >= 15.0
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
-
-
-async def test_a_known_plan_with_no_floor_does_not_keep_the_hold(
-    hass: HomeAssistant,
-) -> None:
-    from types import SimpleNamespace
-
-    _, coord = await _held_then_restarted(hass)
-    coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(2, None))}
-    # The plan is known and says no floor applies: only then may the hold end.
-    assert coord._held_floor_percent() is None
-
-
-async def test_no_recorded_hold_and_no_plan_writes_nothing(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _lp(hass, _reserve(10, 13.09), soc=12.4)
-    coord.data = {}
-    writes = fake.total_writes
-    result = await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    assert result == const.FLOOR_ENFORCE_NO_FLOOR
-    assert fake.total_writes == writes
-
-
-@pytest.mark.parametrize("plan_loading", [True, False])
-def test_the_held_floor_is_never_below_the_readback(
-    hass: HomeAssistant, plan_loading
-) -> None:
-    coord = _lp(hass, _reserve(10, 13.09), soc=12.4)
-    _fake(hass)
-    coord._floor_hold = (15, NOW)
-    if plan_loading:
-        coord.data = {}
-    held = coord._held_floor_percent()
-    assert held is not None
-    assert held >= coord._discharge_cutoff_readback()
-    assert held >= 15
 
 
 # ---------------------------------------------------------------------------
@@ -134,24 +81,6 @@ def _recording(coord) -> list:
     return written
 
 
-@pytest.mark.parametrize("scope", [const.STOP_SCOPE_ROW, const.STOP_SCOPE_CAMPAIGN])
-async def test_a_stop_while_the_plan_loads_holds_the_active_cutoff(scope) -> None:
-    from custom_components.alpha_ems_manager.alphaess_device import (
-        plan_dispatch_floor_hold,
-        plan_dispatch_stop,
-    )
-
-    coord = _stop_coordinator([])
-    written = _recording(coord)
-    await coord._async_stop_dispatch(NOW, _active(35.0), "row", scope=scope)
-    assert written[0] == plan_dispatch_stop()
-    # Not the resting cleanup at the read-back (10): a hold at the active cutoff.
-    # A legacy 20-minute reading alternates to the first current dead-man (3 min).
-    assert written[1] == plan_dispatch_floor_hold(35, 3.0)
-    assert min(_cutoffs(written)) >= 35.0
-    assert coord._floor_hold is not None and coord._floor_hold[0] == 35
-
-
 async def test_an_abort_while_the_plan_loads_never_lowers_the_cutoff() -> None:
     coord = _stop_coordinator([])
     written = _recording(coord)
@@ -193,23 +122,3 @@ def test_the_resting_cutoff_never_lowers_the_register_while_the_plan_loads() -> 
     assert coord._resting_cutoff(_active(4.0)) == 10
     assert coord._resting_cutoff(_active(float("nan"))) == 10
     assert coord._resting_cutoff(None) == 10
-
-
-async def test_once_the_plan_is_known_the_hold_moves_to_the_plan_floor(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _lp(hass, _reserve(10, 34), soc=33.0)
-    assert (
-        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-        == const.FLOOR_ENFORCE_WRITTEN
-    )
-    assert coord._floor_hold[0] == 35
-    # The plan arrives with a lower floor: the renewal re-sends it at once.
-    from types import SimpleNamespace
-
-    coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(10, 13.09))}
-    coord._read_soc_percent = lambda: 16.0  # within the re-arm margin of 15
-    await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), _snapshot(hass))
-    assert coord._floor_hold[0] == 15
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == 15.0

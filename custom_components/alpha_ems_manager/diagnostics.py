@@ -2225,24 +2225,13 @@ def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
     }
 
 
-def backup_reserve_block(writer: Any, hold_report: Any = None) -> dict[str, Any]:
-    """The one guard block: guard choice, reason and read-back, plus the hold.
+def backup_reserve_block(writer: Any) -> dict[str, Any]:
+    """The one guard block: guard choice, reason and read-back.
 
     Intent and counters, never a register. A missing writer reports the unarmed
-    shape with the reason ``option_off``. ``hold_report`` is the coordinator's
-    ``floor_hold_report``; the fallback hold's ``armed``, ``last_write_at`` and
-    ``last_reason`` appear as ``fallback_hold_*`` keys.
+    shape with the reason ``option_off``.
     """
-    block = _backup_reserve_snapshot(writer)
-    hold: dict[str, Any] = {}
-    if callable(hold_report):
-        try:
-            hold = dict(hold_report())
-        except Exception:
-            hold = {}
-    for key in ("armed", "last_write_at", "last_reason"):
-        block[f"fallback_hold_{key}"] = hold.get(key)
-    return block
+    return _backup_reserve_snapshot(writer)
 
 
 def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
@@ -2730,8 +2719,7 @@ async def async_get_config_entry_diagnostics(
             getattr(coordinator, "register_probe", None)
         ),
         "backup_reserve": backup_reserve_block(
-            getattr(coordinator, "backup_reserve", None),
-            getattr(coordinator, "floor_hold_report", None),
+            getattr(coordinator, "backup_reserve", None)
         ),
         "pv": {
             "enabled": config.use_pv_forecast,
