@@ -288,6 +288,13 @@ your battery trades. See [Configuration](configuration.md#economics).
 The attributes `unsealed_past_days`, `unsealed_by_reason` and `sealed_through` say which
 days have not been counted and why — useful when the figure appears to be standing still.
 
+**Wear rate per sealed day.** Each sealed day stores the wear rate (EUR per DC kWh) it was
+sealed with. A sum over days adds each day's wear as sealed, at its own sealed rate; stored
+days are never re-rated when the configured rate changes. The attributes
+`wear_rate_min_eur_per_dc_kwh` and `wear_rate_max_eur_per_dc_kwh` show the range of rates
+across the summed days, so a mixed-rate sum is visible. They are empty (unknown, never 0)
+for days sealed before the rate was recorded.
+
 ---
 
 ## One ledger behind the financial sensors
@@ -429,10 +436,12 @@ A missing override file is normal and is not an error.
 
 ---
 
+**Wear basis (`battery_wear_basis`).** `current` (default) keeps the calendar marginal factor. `marginal` uses the marginal throughput wear: the expected cycles over the warranty (estimated cycles per year x 10 warranty years, 3,650 without usage history) against the warranty throughput of 3,110 cycles. Up to the knee the value is a fixed share of the throughput-bound wear, then it rises linearly to it. `throughput_bound` spreads the net investment over all 3,110 warranty cycles. The capacity trend and a higher stored floor still apply, and the fallback is unchanged. A missing or invalid value counts as `current`.
+
 ## Battery warranty source
 
 The default expected life (10,000 cycles, `battery_expected_life_cycles`) is a technical
-figure used as the wear divisor, not a warranty. The warranty terms (3,110 cycles, 10 years,
+figure used as the wear divisor, not a warranty. The legacy key `battery_warranty_cycles` (now labelled "Battery expected life, legacy (cycles)") is still read when the new key is unset; there is no migration and the stored value is kept. The warranty terms (3,110 cycles, 10 years,
 70% end-of-warranty capacity) come from the AlphaESS document "Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series
 (EU, systems installed from 2026-01-01)":
 <https://www.alphaess.com//Public/Uploads/files/20260115/20260115044658444_1083101_685473.pdf>

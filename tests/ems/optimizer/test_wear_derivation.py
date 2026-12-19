@@ -11,6 +11,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    CONF_BATTERY_WEAR_BASIS,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
@@ -600,3 +601,84 @@ def test_wear_value_unchanged_by_capacity_inputs() -> None:
     )
 
     assert provenance_report(OPTS)["wear"]["inputs"]["learned_capacity_kwh"] is None
+
+
+def _bound_and_marginal(cpy: float) -> tuple[float, float]:
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        marginal_throughput_wear_eur_per_dc_kwh,
+        throughput_bound_wear_eur_per_dc_kwh,
+    )
+
+    return (
+        throughput_bound_wear_eur_per_dc_kwh(10000.0, 0.0, 20.0, 3110),
+        marginal_throughput_wear_eur_per_dc_kwh(cpy * 10, 10000.0, 0.0, 20.0, 3110),
+    )
+
+
+@pytest.mark.parametrize("cpy", [100, 140, 250, 311, 400])
+def test_marginal_and_throughput_bound_bases_use_the_p1520_values(cpy) -> None:
+    bound, marginal = _bound_and_marginal(cpy)
+    got = _resolve({**OPTS, CONF_BATTERY_WEAR_BASIS: "marginal"}, ratio=cpy)
+    assert got.eur_per_dc_kwh == pytest.approx(marginal)
+    assert got.inputs["wear_basis"] == "marginal"
+    assert got.inputs["expected_cycles_over_warranty"] == cpy * 10
+    assert got.inputs["wear_basis_eur_per_dc_kwh"] == pytest.approx(marginal)
+    got = _resolve({**OPTS, CONF_BATTERY_WEAR_BASIS: "throughput_bound"}, ratio=cpy)
+    assert got.eur_per_dc_kwh == pytest.approx(bound)
+    assert got.inputs["wear_basis"] == "throughput_bound"
+
+
+def test_new_bases_without_cpy_use_the_one_cycle_per_day_prior() -> None:
+    got = _resolve({**OPTS, CONF_BATTERY_WEAR_BASIS: "marginal"})
+    assert got.inputs["expected_cycles_over_warranty"] == 3650
+    assert got.eur_per_dc_kwh == pytest.approx(_bound_and_marginal(365)[1])
+
+
+def test_new_bases_still_take_the_capacity_raise() -> None:
+    options = {**OPTS, CONF_BATTERY_WEAR_BASIS: "throughput_bound"}
+    plain = _resolve(options, ratio=100)
+    raised = _resolve(options, ratio=100, raise_=1.5)
+    assert raised.eur_per_dc_kwh == pytest.approx(plain.eur_per_dc_kwh * 1.5)
+
+
+@pytest.mark.parametrize("bad", [None, "", "gone", 3, True, ["marginal"]])
+def test_an_invalid_or_missing_basis_is_current(bad) -> None:
+    reference = _resolve(OPTS, ratio=100)
+    got = _resolve({**OPTS, CONF_BATTERY_WEAR_BASIS: bad}, ratio=100)
+    assert got.inputs["wear_basis"] == "current"
+    assert got.eur_per_dc_kwh == reference.eur_per_dc_kwh
+    assert got == _resolve(
+        {**OPTS, CONF_BATTERY_WEAR_BASIS: "current"}, ratio=100
+    )._replace(inputs=got.inputs)
+
+
+@pytest.mark.parametrize("basis", ["marginal", "throughput_bound"])
+def test_the_stored_floor_wins_over_the_new_bases_only_when_above(basis) -> None:
+    options = {**OPTS, CONF_BATTERY_WEAR_BASIS: basis}
+    derived = _resolve(options, ratio=100).eur_per_dc_kwh
+    high = _resolve(
+        {**options, CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: derived * 4}, ratio=100
+    )
+    assert high.source == "floor"
+    assert high.inputs["floor_binding"] is True
+    assert high.eur_per_dc_kwh > derived
+    low = _resolve(
+        {**options, CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: derived / 4}, ratio=100
+    )
+    assert low.source == "derived"
+    assert low.inputs["floor_binding"] is False
+    assert low.eur_per_dc_kwh == pytest.approx(derived)
+
+
+def test_the_new_bases_leave_the_fallback_branch_unchanged() -> None:
+    got = resolve_wear_dc(
+        {**OPTS, CONF_BATTERY_WEAR_BASIS: "marginal"},
+        0.0,
+        "option",
+        1.0,
+        1.0,
+        None,
+        100,
+    )
+    assert got.eur_per_dc_kwh == FALLBACK_WEAR_EUR_PER_DC_KWH
+    assert got.source == "fallback"

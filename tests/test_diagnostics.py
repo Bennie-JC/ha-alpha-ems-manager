@@ -1269,17 +1269,16 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "manual_min_soc_stored_percent": (
             setup_integration.runtime_data.config.battery_min_soc_percent
         ),
-        "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
-        "floor_hold": setup_integration.runtime_data.floor_hold_report(),
     }
-    assert set(off["emergency_reserve"]["floor_hold"]) == {
-        "armed",
-        "threshold_percent",
-        "floor_percent",
-        "last_write_at",
-        "last_reason",
-        "soc_within_margin_without_hold",
-        "soc_within_margin_without_hold_active",
+    # One guard block: the duplicate hold and enforcement blocks are gone.
+    assert "enforcement" not in off["emergency_reserve"]
+    assert "floor_hold" not in off["emergency_reserve"]
+    guard = off["backup_reserve"]
+    assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
+    assert {k: v for k, v in guard.items() if k.startswith("fallback_hold_")} == {
+        "fallback_hold_armed": False,
+        "fallback_hold_last_write_at": None,
+        "fallback_hold_last_reason": None,
     }
 
     now = dt_util.utcnow()
@@ -1335,24 +1334,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     }
     assert section["reason_kind"] == "risk"
     assert section["unavailable_sources"] == []
-    from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
-        ReserveEnforcementStatus,
-    )
-
-    assert section["enforcement"] == {
-        "status": "ok",
-        "block_reason": None,
-        "attempts": 0,
-    }
-    setup_integration.runtime_data.reserve_enforcement = ReserveEnforcementStatus(
-        "failed", "readback_mismatch", 3
-    )
-    failed = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert failed["emergency_reserve"]["enforcement"] == {
-        "status": "failed",
-        "block_reason": "readback_mismatch",
-        "attempts": 3,
-    }
+    assert "enforcement" not in section and "floor_hold" not in section
     # A source-health reason code is a label: kind and unavailable names only.
     health = replace(
         setup_integration.runtime_data.emergency_reserve,
@@ -1949,6 +1931,9 @@ async def test_wear_cost_block_shape_and_value(
         "calendar_life_years_source",
         "marginal_wear_floor",
         "marginal_wear_floor_source",
+        "wear_basis",
+        "expected_cycles_over_warranty",
+        "wear_basis_eur_per_dc_kwh",
         "expected_life_cycles",
         "capacity_kwh",
         "value_per_kwh_throughput",
@@ -2017,6 +2002,27 @@ async def _wear_options(hass, entry, investment=9750.0):
             "battery_warranty_cycles": 10000,
         },
     )
+
+
+async def test_wear_cost_shows_the_wear_basis(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The basis, the expected cycles and the basis value are published."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+            "battery_wear_basis": "throughput_bound",
+        },
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert block["wear_basis"] == "throughput_bound"
+    assert block["expected_cycles_over_warranty"] > 0
+    assert block["wear_basis_eur_per_dc_kwh"] is not None
 
 
 async def test_wear_cost_publishes_both_units_consistently(
@@ -2931,6 +2937,7 @@ async def test_diagnostics_price_block_carries_the_tariff_status_check(
         "profile_status",
         "missing_kinds",
         "unconfirmed_kinds",
+        "condition_pending_kinds",
         "statutory_status",
         "next_year_ready",
     )
@@ -2950,6 +2957,7 @@ async def test_diagnostics_price_block_carries_the_all_supplier_check(
             "profile_status",
             "missing_kinds",
             "unconfirmed_kinds",
+            "condition_pending_kinds",
             "next_year_ready",
         )
 

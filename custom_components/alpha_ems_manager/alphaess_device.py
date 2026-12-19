@@ -441,6 +441,9 @@ def is_own_deadman_minutes(duration: float | None) -> bool:
 #: the dispatch time register (seconds). Nothing in the package calls a raw write
 #: service today; the dead-man goes through the duration helper. The guard exists
 #: so a raw write, if ever needed, is fail-closed by construction.
+#: Whether 0x0888 is the low word of a 32-bit duration is unconfirmed (no evidence
+#: in this repository, see ``docs/ems-ng/ALPHAESS_DISPATCH.md``); 0x0888 is never
+#: written.
 DISPATCH_TIME_REGISTER: int = 0x0887
 DISPATCH_TIME_MIN_SECONDS: int = 60
 DISPATCH_TIME_MAX_SECONDS: int = 300

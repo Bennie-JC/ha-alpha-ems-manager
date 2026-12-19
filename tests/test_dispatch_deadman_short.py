@@ -26,7 +26,7 @@ Test map (issue #2946, as amended by its comments):
 from __future__ import annotations
 
 import dataclasses
-from datetime import datetime, timedelta
+from datetime import timedelta
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,6 +46,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DURATION,
     DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
+    DISPATCH_TIME_MIN_SECONDS,
     DISPATCH_TIME_REGISTER,
     LEGACY_DISPATCH_DEADMAN_MINUTES,
     NEVER_WRITE_REGISTERS,
@@ -69,7 +70,6 @@ from custom_components.alpha_ems_manager.const import (
     FLOOR_HOLD_RENEW_MINUTES,
 )
 from custom_components.alpha_ems_manager.dispatch import deadman_minutes
-from custom_components.alpha_ems_manager.sensor import _floor_hold_attributes
 
 from .dispatch_labels import STANDARD_MODE_LABELS, STANDARD_OPTIONS
 from .test_beta23_lifecycle_reporting import report_at, stage_b_coordinator
@@ -330,6 +330,27 @@ def test_every_dispatch_plan_writes_at_most_180_seconds(writer, previous) -> Non
     assert 60 <= written[0] * 60 <= DISPATCH_DEADMAN_MAX_SECONDS <= 180
 
 
+@pytest.mark.parametrize("power_kw", [2.0, -2.0], ids=["charge", "discharge"])
+@pytest.mark.parametrize("previous", [None, 3.0, 2.5])
+def test_a_financial_start_writes_a_duration_that_expires_on_its_own(
+    power_kw, previous
+) -> None:
+    """A charge and a discharge start both carry the self-expiring dead-man."""
+    steps = plan_dispatch_arm(
+        mode=DISPATCH_MODE_SOC_CONTROL,
+        power_kw=power_kw,
+        cutoff_soc_percent=21,
+        duration_minutes=deadman_minutes(previous),
+    )
+    written = _durations(steps)
+    assert len(written) == 1
+    seconds = written[0] * 60
+    assert DISPATCH_TIME_MIN_SECONDS <= seconds <= DISPATCH_DEADMAN_MAX_SECONDS
+    # The duration is settled before the enable, so the run never starts unbounded.
+    entities = [step.entity_id for step in steps]
+    assert entities.index(DISPATCH_DURATION) < len(entities) - 1
+
+
 @pytest.mark.parametrize("path", ["start", "renewal", "pv_off_hold"])
 async def test_every_dispatch_writer_writes_at_most_180_seconds(
     hass: HomeAssistant, path
@@ -492,18 +513,11 @@ async def test_no_renewal_and_no_write_during_a_detected_outage(
 
 
 # ---------------------------------------------------------------------------
-# AC-6: the next-renewal sensor and the diagnostics key
+# AC-6: the renewal interval and the diagnostics key
 # ---------------------------------------------------------------------------
 
 
-def test_the_next_renewal_sensor_follows_the_per_minute_renewal() -> None:
-    written = datetime(2026, 12, 14, 12, 0, 0)
-    coordinator = SimpleNamespace(_floor_hold=(35, written), dispatch_register_mode=2)
-    attributes = _floor_hold_attributes(coordinator)
-    assert (
-        attributes["floor_hold_next_renewal"]
-        == (written + timedelta(seconds=60)).isoformat()
-    )
+def test_renewal_is_due_inside_the_shortest_deadman() -> None:
     # Renewal is due well inside the shortest dead-man this version writes.
     assert min(DISPATCH_DEADMAN_MINUTES) * 60 > FLOOR_HOLD_RENEW_MINUTES * 60
 

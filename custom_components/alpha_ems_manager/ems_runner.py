@@ -2836,7 +2836,11 @@ class ShadowRunner:
                 and raw is not None
                 and not outcome.horizon_fallback
             ):
-                gain = trading_gain_vs_self_consumption_eur(inputs.problem, raw)
+                gain = trading_gain_vs_self_consumption_eur(
+                    inputs.problem,
+                    raw,
+                    soc_value_eur_kwh=self.net_return.stored_value_now(),
+                )
             if gain is None:
                 reports.pop("trading_gain", None)
             else:

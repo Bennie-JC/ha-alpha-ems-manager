@@ -35,6 +35,7 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_statu
     BLOCK_READBACK_MISMATCH,
     ENFORCEMENT_FAILED,
     MAX_ATTEMPTS,
+    REASON_WORDS,
     ReserveEnforcementStatus,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import RiskLevel
@@ -456,20 +457,23 @@ async def test_failed_enforcement_shows_block_reason_and_repair_everywhere(
         == ("reserve_enforcement_failed")
     )
     assert issue.severity == ir.IssueSeverity.WARNING
-    # Sensor attributes carry the state and the reason.
+    # The repair issue carries the block reason in words.
+    assert issue.translation_placeholders == {
+        "reason": REASON_WORDS.get(reason, "an unknown fault")
+    }
+    # The reason sensor no longer carries loose enforcement attributes (#3014);
+    # it and the dashboard card show the one reserve guard instead.
     attributes = _sensor(
         const.SENSOR_EMERGENCY_RESERVE_REASON, _decision(), status
     ).extra_state_attributes
-    assert attributes["enforcement_status"] == ENFORCEMENT_FAILED
-    assert attributes["enforcement_block_reason"] == reason
-    # Dashboard card reads exactly those two attributes.
+    assert "enforcement_status" not in attributes
+    assert "enforcement_block_reason" not in attributes
     ids = {k: f"sensor.x_{k}" for k in _requested_keys(FULL)}
     config = build_dashboard(FULL, lambda key: ids.get(key))
     cards = [c for v in config["views"] for s in v["sections"] for c in s["cards"]]
     card = next(c for c in cards if c.get("title") == "Emergency reserve status")
     entity = ids[const.SENSOR_EMERGENCY_RESERVE_REASON]
-    for attribute in ("enforcement_status", "enforcement_block_reason"):
-        assert f"state_attr('{entity}', '{attribute}')" in card["content"]
+    assert f"state_attr('{entity}', 'reserve_guard')" in card["content"]
 
 
 # --- Upgrade from beta.63 and beta.64 stored entries ---------------------------

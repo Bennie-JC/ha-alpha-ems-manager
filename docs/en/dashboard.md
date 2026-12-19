@@ -45,7 +45,7 @@ entities:
 
 ## Reserve floor and decision reason
 
-The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The "Emergency reserve status" card also shows the dispatch mode the inverter reports and the time of the next floor hold renewal (the hold is renewed every minute while the EMS is not steering). Both come from attributes of the emergency reserve reason sensor (`dispatch_mode`, `floor_hold_next_renewal`; also `floor_hold_percent` and `floor_hold_written_at`) and are read-only. Without a floor hold the card says so instead of showing an unknown value.
+The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The "Emergency reserve status" card also shows the reserve guard (`inverter` or `ems_fallback`) and the dispatch mode the inverter reports. Both come from attributes of the emergency reserve reason sensor (`reserve_guard`, `dispatch_mode`) and are read-only.
 
 ## Devices by area
 

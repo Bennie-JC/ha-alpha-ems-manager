@@ -637,6 +637,19 @@ class Meter:
         return total
 
 
+def _force_charging_writes(surface) -> list[tuple[str, str]]:
+    """Return every recorded call that targets a legacy Force Charging helper."""
+    found = []
+    for call in surface.calls:
+        entities = call.data.get("entity_id") or []
+        if isinstance(entities, str):
+            entities = [entities]
+        for entity in entities:
+            if "helper_force_charging" in entity:
+                found.append((f"{call.domain}.{call.service}", entity))
+    return found
+
+
 async def _back_after(hass, coordinator, surface, monkeypatch, moment, *, how, targets):
     """Reload or restart the entry at ``moment``; return the new coordinator.
 
@@ -843,6 +856,85 @@ async def test_a_restart_without_an_admitted_quarter_never_rearms(
         if call.data["value"] in DISPATCH_DEADMAN_MINUTES
     ]
     assert renewals == [], renewals
+    assert _force_charging_writes(live_surface) == []
+
+
+def _publish_outage(monkeypatch, state: str) -> None:
+    """Make every outage detection of the rebuilt coordinator publish ``state``."""
+
+    def detect(self, now):
+        return {"state": state, "source": "synthetic"}
+
+    monkeypatch.setattr(coord_mod.AlphaEmsCoordinator, "_detect_outage", detect)
+
+
+@pytest.mark.parametrize("outage", ["confirmed", "suspected", "normal"])
+@pytest.mark.parametrize("guard", [GUARD_INVERTER, GUARD_EMS_FALLBACK])
+@pytest.mark.parametrize("gap", GAPS)
+@pytest.mark.parametrize("how", HOW)
+@pytest.mark.parametrize(
+    "run",
+    [pytest.param(GRID_CHARGE, id="charge"), pytest.param(DISCHARGE, id="discharge")],
+)
+async def test_a_restart_during_an_outage_never_resumes_or_rearms_the_run(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LapsingSurface,
+    monkeypatch,
+    run: Run,
+    how: str,
+    gap: timedelta,
+    guard: str,
+    outage: str,
+) -> None:
+    coordinator, _meter, _ = await _before_the_restart(
+        hass, config_data, frank, live_surface, monkeypatch, run, guard
+    )
+    live_surface.calls.clear()
+    moment = LAST_TICK + gap
+    # The outage is detected on the rebuilt coordinator, in its first refresh,
+    # with the admitted quarter still open and the plan republished.
+    _publish_outage(monkeypatch, outage)
+
+    fresh = await _back_after(
+        hass,
+        coordinator,
+        live_surface,
+        monkeypatch,
+        moment,
+        how=how,
+        targets=(run.payload(),),
+    )
+
+    # Known gap, kept out of the suite (#3027): during the outage the rebuilt
+    # plan still reads ``resumed`` (``_plan.resumed`` / ``_restart_resumed``), so
+    # "no resume" is asserted on what is written, which the outage gate stops.
+    blocked = outage != "normal"
+    assert fresh._outage_active is blocked
+    assert fresh._outage_gate_open() is blocked
+    if not blocked:
+        # The control: with the outage clear the same restart resumes the run, so
+        # the gate is what stopped it above.
+        assert fresh._plan is not None and fresh._plan.resumed
+        assert read_snapshot(hass).dispatch_active
+    for minute in range(6, 15):
+        at = opens_at(0) + minute * TICK + TICK_OFFSET
+        await _tick(hass, fresh, live_surface, at)
+
+    enables = [call.service for call in live_surface.steps_of(DISPATCH_ENABLE)]
+    renewals = [
+        call.data["value"]
+        for call in live_surface.steps_of(DISPATCH_DURATION)
+        if call.data["value"] in DISPATCH_DEADMAN_MINUTES
+    ]
+    if blocked:
+        # Nothing re-armed it, in the refresh or in any later tick.
+        assert "turn_on" not in enables, enables
+        assert renewals == [], renewals
+        assert hass.states.get(DISPATCH_ENABLE).state == "off"
+    assert _force_charging_writes(live_surface) == []
 
 
 @pytest.mark.parametrize("minutes_in", [1, 5, 14])

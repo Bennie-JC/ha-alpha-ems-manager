@@ -382,6 +382,12 @@ def lp_series_rows(
     margin stays ``hold`` at 0 kW with reason ``reserve_floor_hold``; above it
     the modelled discharge is capped to the energy above the executed floor.
 
+    The rows this function rewrites (modelled overlay, dwell-smoothed hold,
+    floor hold) stay consistent: ``import_kw``/``export_kw`` come from
+    ``load - pv + battery_kw`` and ``soc`` is the start SoC plus
+    ``battery_kw * step_h`` (start = ``view.soc0_kwh`` for the first row, else
+    the previous row's SoC). Rows after a rewritten row are not recomputed.
+
     An ``export`` row below the minimum delivery is published as
     ``self_consume`` (``battery_kw`` unchanged, negative); ``reason`` carries the
     row's ``not_executable`` reason, else None.
@@ -390,7 +396,11 @@ def lp_series_rows(
     if view is None or not steps or view.step_h <= 0:
         return []
     # Imported here: the translation layer is not needed by the rest of this module.
-    from .ems.execution.translate import BELOW_MINIMUM, plan_to_quarter_rows
+    from .ems.execution.translate import (
+        BELOW_MINIMUM,
+        DWELL_SMOOTHED,
+        plan_to_quarter_rows,
+    )
 
     rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
     h = view.step_h
@@ -404,8 +414,12 @@ def lp_series_rows(
                 executed_floor_percent + FLOOR_HOLD_REARM_MARGIN_PERCENT
             )
         )
+    prev_soc_kwh = float(view.soc0_kwh)
     for k, (step, row) in enumerate(zip(steps, rows, strict=True)):
         soc = float(step.soc_kwh)
+        # Energy before this step: the view's start for k=0, else the previous
+        # emitted row's (unrounded) SoC.
+        start_kwh = prev_soc_kwh
         hold_reason: str | None = None
         start = iso_utc(view.anchor + timedelta(hours=h * k))
         action = row.action
@@ -420,7 +434,6 @@ def lp_series_rows(
                 view.load_kwh[k] / h, view.pv_kwh[k] / h, max_discharge_kw
             )
             if modelled_kw is not None and floor_kwh is not None:
-                start_kwh = float(steps[k - 1].soc_kwh) if k > 0 else soc
                 if start_kwh <= band_kwh:
                     modelled_kw = None
                     hold_reason = REASON_RESERVE_FLOOR_HOLD
@@ -432,6 +445,33 @@ def lp_series_rows(
         # battery covering the house, with the reason, not a sale.
         if action == "export" and row.not_executable == BELOW_MINIMUM:
             action = "self_consume"
+        load_kw = view.load_kwh[k] / h
+        pv_kw = view.pv_kwh[k] / h
+        battery_kw = (
+            round(modelled_kw, 3) + 0.0
+            if modelled_kw is not None
+            else 0.0
+            if row.action in _ZERO_POWER_ACTIONS
+            else round(
+                (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h,
+                3,
+            )
+        )
+        import_kw = round(float(step.import_kwh) / h, 3)
+        export_kw = round(float(step.export_kwh) / h, 3)
+        # Rewritten rows (overlay, dwell-smoothed hold, floor hold) show one
+        # energy flow: grid and SoC follow the rewritten battery power ``m``.
+        rewritten_kw: float | None = None
+        if modelled_kw is not None:
+            rewritten_kw = modelled_kw
+        elif hold_reason is not None or row.not_executable == DWELL_SMOOTHED:
+            rewritten_kw = 0.0
+        if rewritten_kw is not None:
+            net = load_kw - pv_kw + rewritten_kw
+            import_kw = round(max(net, 0.0), 3) + 0.0
+            export_kw = round(max(-net, 0.0), 3) + 0.0
+            soc = start_kwh + rewritten_kw * h
+        prev_soc_kwh = soc
         out.append(
             {
                 "start": start,
@@ -439,20 +479,11 @@ def lp_series_rows(
                     None if limits is None else round(limits.soc_for_energy(soc), 3)
                 ),
                 "soc_kwh": round(soc, 3),
-                "battery_kw": (
-                    round(modelled_kw, 3) + 0.0
-                    if modelled_kw is not None
-                    else 0.0
-                    if row.action in _ZERO_POWER_ACTIONS
-                    else round(
-                        (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h,
-                        3,
-                    )
-                ),
-                "house_load_kw": round(view.load_kwh[k] / h, 3),
-                "pv_kw": round(view.pv_kwh[k] / h, 3),
-                "import_kw": round(float(step.import_kwh) / h, 3),
-                "export_kw": round(float(step.export_kwh) / h, 3),
+                "battery_kw": battery_kw,
+                "house_load_kw": round(load_kw, 3),
+                "pv_kw": round(pv_kw, 3),
+                "import_kw": import_kw,
+                "export_kw": export_kw,
                 "import_price": round(view.import_price[k], 5),
                 "export_price": round(view.export_price[k], 5),
                 "action": action,

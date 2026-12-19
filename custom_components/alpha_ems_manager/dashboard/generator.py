@@ -159,17 +159,9 @@ _RESERVE_STATUS_TEMPLATE = """\
 
 **@LABEL_REASON@:** {{ state_attr('@E@', 'reason_code') | default('-', true) }}
 
-**@LABEL_ENFORCEMENT@:** \
-{{ state_attr('@E@', 'enforcement_status') | default('-', true) }}\
-{% if state_attr('@E@', 'enforcement_block_reason') %} \
-({{ state_attr('@E@', 'enforcement_block_reason') }}){% endif %}
+**@LABEL_GUARD@:** {{ state_attr('@E@', 'reserve_guard') | default('-', true) }}
 
-**@LABEL_MODE@:** {{ state_attr('@E@', 'dispatch_mode') | default('-', true) }}
-
-{% set due = state_attr('@E@', 'floor_hold_next_renewal') -%}
-**@LABEL_RENEWAL@:** \
-{% if due %}{{ as_timestamp(due) | timestamp_custom('%H:%M') }}\
-{% else %}@NO_HOLD@{% endif %}"""
+**@LABEL_MODE@:** {{ state_attr('@E@', 'dispatch_mode') | default('-', true) }}"""
 
 _SOC = (
     "{% if r['soc_pct'] is number %}"
@@ -825,7 +817,7 @@ def build_dashboard(
         )
         reason_entity = e(const.SENSOR_EMERGENCY_RESERVE_REASON)
         if reason_entity is not None:
-            # Level, reason code and floor enforcement status come from the
+            # Level, reason code and the reserve guard come from the
             # reason sensor's attributes (no extra entities).
             safety.append(
                 {
@@ -837,10 +829,8 @@ def build_dashboard(
                             "E": reason_entity,
                             "LABEL_LEVEL": t("reserve_row_level"),
                             "LABEL_REASON": t("reserve_row_reason"),
-                            "LABEL_ENFORCEMENT": t("reserve_row_enforcement"),
+                            "LABEL_GUARD": t("reserve_row_guard"),
                             "LABEL_MODE": t("reserve_row_dispatch_mode"),
-                            "LABEL_RENEWAL": t("reserve_row_hold_renewal"),
-                            "NO_HOLD": t("reserve_hold_none"),
                         },
                     ),
                 }

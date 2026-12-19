@@ -159,3 +159,11 @@ def test_configuration_docs_match_the_translations() -> None:
                 assert field in fields, (lang, step, field)
             if step not in ("supplier_terms", "supplier_terms_next", "advanced"):
                 assert fields <= documented[step], (lang, step, fields)
+
+
+def test_warranty_source_stated_in_both_languages() -> None:
+    en = (DOCS / "en" / "economics.md").read_text(encoding="utf-8")
+    nl = (DOCS / "nl" / "economics.md").read_text(encoding="utf-8")
+    assert "3,110 cycles" in en and "10 years" in en and "alphaess.com" in en
+    assert "3.110 cycli" in nl and "10 jaar" in nl and "alphaess.com" in nl
+    assert "battery_warranty_cycles" in en and "battery_warranty_cycles" in nl

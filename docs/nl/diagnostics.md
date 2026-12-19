@@ -466,17 +466,13 @@ Het blok houdt de reserve, het model, de toestand, de prognose en de bruikbare e
 onder `published`. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
-## Is de ondergrensvasthouding actief? (blok `emergency_reserve.floor_hold`)
+## Is de ondergrensvasthouding actief? (guardblok `backup_reserve`)
 
-Rapportageblok naast `emergency_reserve.enforcement`, zonder gedragswijziging. Het laat zien of de eigen 0 kW-vasthouding bestaat, zodat een ontbrekende of geblokkeerde vasthouding te onderscheiden is van een gezonde. Zeven sleutels:
+Er is één guardblok, `backup_reserve`. Het noemt de actieve guard (`reserve_guard`: `inverter` of `ems_fallback`), de reden (`reserve_guard_reason`) en de teruglezing (`readback_pct`, `mismatch`). De aparte blokken `emergency_reserve.floor_hold` en `emergency_reserve.enforcement` bestaan niet meer. Is de guard `ems_fallback`, dan is de eigen 0 kW-vasthouding de guard, en drie sleutels in hetzelfde blok tonen die, zodat een ontbrekende of geblokkeerde vasthouding te onderscheiden is van een gezonde:
 
-- `armed`: waar zolang een vasthouding is vastgelegd.
-- `threshold_percent`: de SoC waarop of waaronder een vasthouding nodig is (`floor_percent` plus de herinschakelmarge); `null` zonder bekende ondergrens.
-- `floor_percent`: de ondergrens waarop de vasthouding wordt geschreven (de schrijfondergrens: planondergrens, noodreserve en teruggelezen omvormergrens, de hoogste telt); `null` als onbekend.
-- `last_write_at`: ISO-tijd waarop de actieve vasthouding voor het laatst is geschreven, of `null`.
-- `last_reason`: resultaat van de laatste handhavingspoging (bijvoorbeeld `written` of een blokkeerreden), of `null`.
-- `soc_within_margin_without_hold`: teller (in geheugen, na herstart op nul) van handhavingsticks met bekende SoC op of onder `threshold_percent` zonder actieve vasthouding. Ticks met onbekende SoC of ondergrens tellen nooit mee.
-- `soc_within_margin_without_hold_active`: waar zolang de laatste handhavingstick zo'n tick was.
+- `fallback_hold_armed`: waar zolang een vasthouding is vastgelegd.
+- `fallback_hold_last_write_at`: ISO-tijd waarop de actieve vasthouding voor het laatst is geschreven, of `null`.
+- `fallback_hold_last_reason`: resultaat van de laatste handhavingspoging (bijvoorbeeld `written` of een blokkeerreden), of `null`.
 
 ## Wat las de register-probe? (`register_probe`-blok)
 
@@ -520,14 +516,16 @@ jaar + 1; op 1 januari schuift het naar het jaar erna). Er is geen netwerk nodig
 werkt ook met de optie voor het bijwerken van de registry op afstand uit, en het maakt
 geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `year`,
 `supplier_id`, `contract_id`, `profile_status` (`ready`, `no_profile` of `no_supplier`),
-`missing_kinds`, `unconfirmed_kinds`, `statutory_status` (status per wettelijk veld) en
-`next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
+`missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds`, `statutory_status` (status per
+wettelijk veld) en `next_year_ready`. `condition_pending_kinds` is het deel van
+`unconfirmed_kinds` waarvan de cataloguswaarde bevestigd is maar de gebruikersvoorwaarde (bijv. een
+terugleverbonus) niet; bevestig je de voorwaarde, dan verdwijnt de soort uit beide lijsten. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
 gedraaid heeft is het hele blok `null`.
 
 Het `price`-blok bevat ook `tariff_status_check_all`: dezelfde controle voor elk
 leverancierscontract in de catalogus, niet alleen het actieve, berekend samen met
 `tariff_status_check`. Het is een lijst met per contract `supplier_id`, `contract_id`,
-`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds` en
+`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds` en
 `next_year_ready`. Een contract zonder profiel voor volgend jaar is `no_profile` en nooit
 gereed. Alleen namen, nooit bedragen; vóór de eerste controle is het `null`.
 

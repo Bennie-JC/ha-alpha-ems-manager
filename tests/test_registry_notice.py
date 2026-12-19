@@ -758,6 +758,7 @@ def test_health_override_confirms_only_that_field(at):
         "kind": "feed_in_bonus",
         "status": "confirmed",
         "source": "override",
+        "reason": "override",
     }
     assert any(r["status"] == "unconfirmed" for r in rows)
 
