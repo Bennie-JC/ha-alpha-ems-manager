@@ -4799,6 +4799,9 @@ EXECUTION_STOP_TARGET_REACHED: Final = "target_reached"
 EXECUTION_STOP_BATTERY_CEILING: Final = "battery_ceiling"
 EXECUTION_STOP_WINDOW_ENDED: Final = "window_ended"
 EXECUTION_STOP_STAGE_A_HOLD: Final = "stage_a_hold"
+#: Dispatch-gap reason: a run restored after a restart ended on its first refresh
+#: without its planned charge row having started (#3082).
+GAP_REASON_RESTORED_RUN_NOT_STARTED: Final = "restored_run_not_started"
 EXECUTION_STOP_PLAN_REPLACED: Final = "plan_replaced"
 EXECUTION_STOP_SAFETY: Final = "safety"
 EXECUTION_STOP_STALE_PLAN: Final = "stale_plan"
