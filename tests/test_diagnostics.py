@@ -2937,6 +2937,7 @@ async def test_diagnostics_price_block_carries_the_tariff_status_check(
         "profile_status",
         "missing_kinds",
         "unconfirmed_kinds",
+        "condition_pending_kinds",
         "statutory_status",
         "next_year_ready",
     )
@@ -2956,6 +2957,7 @@ async def test_diagnostics_price_block_carries_the_all_supplier_check(
             "profile_status",
             "missing_kinds",
             "unconfirmed_kinds",
+            "condition_pending_kinds",
             "next_year_ready",
         )
 
