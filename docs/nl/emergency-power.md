@@ -92,7 +92,14 @@ ontladen te beperken en de omvormer-afschakelgrens wordt nooit geschreven.
 Met de optie "Beheerde back-upreserve" (`managed_backup_reserve`, geavanceerde opties) aan en een
 probe-hub ingesteld, houdt Alpha EMS de eigen back-upreserve van de omvormer gelijk aan zijn
 noodreserve, zodat de omvormer de reserve zelf bewaakt, ook als Home Assistant uit is. De
-reserve-dispatchhold blijft daarnaast actief.
+reserve-dispatchhold wordt alleen automatisch losgelaten zolang de omvormer de reserve beheert: de
+schrijver is actief, de laatste uitlezing is gelijk aan het bepaalde niveau en hoogstens twee
+probe-intervallen oud, er is geen `mismatch` en er staat geen schrijfactie open. In alle andere
+gevallen (ook direct na een herstart, vóór de eerste uitlezing) blijft de hold als terugvaloptie
+staan, zodat precies één bewaker actief is. De geavanceerde optie "Hold los als omvormer reserve
+bewaakt" (`inverter_guards_reserve`, standaard aan) is de noodschakelaar: uit blijft de hold altijd
+staan. De uitvalafhandeling blijft ongewijzigd. Het `backup_reserve`-blok in de diagnostiek toont
+`reserve_guard` (`inverter` of `ems_fallback`) en `reserve_guard_reason`.
 
 - Het enige register dat wordt geschreven is de AlphaESS-back-upreserve, met precies het niveau
   dat de noodreserve al bepaalt (seizoen, weerwaarschuwingen, aangekondigde uitval, agenda,
