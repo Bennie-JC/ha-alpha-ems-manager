@@ -5,6 +5,7 @@ All data is synthetic. The figures are derived by hand in the comments.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -40,6 +41,7 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     SAVINGS_SELF_CONSUMPTION_KEY,
     UNAVAILABLE_REASONS,
     realised_savings,
+    sealed_wear_rate_range,
     unavailable_reason,
 )
 
@@ -61,8 +63,13 @@ def _flow(load, pv, imp=0.0, exp=0.0, soc_end=5.0, dt_h=1.0, start=T0):
     return StepFlow(start, dt_h, load, pv, imp, exp, 0.0, soc_end)
 
 
-def _day(date, imp, exp, wear, sc=None, complete=True):
-    return SealedDay(date, imp, exp, wear, 0.0, imp + exp + wear, 96, 0.0, complete, sc)
+def _day(date, imp, exp, wear, sc=None, complete=True, soc_adjust=0.0, sc_total=...):
+    # The baseline total defaults to its cash (no SoC change); ``None`` = legacy.
+    total = sc if sc_total is ... else sc_total
+    return SealedDay(
+        date, imp, exp, wear, soc_adjust, imp + exp + wear + soc_adjust,
+        96, 0.0, complete, sc, None, None, total,
+    )  # fmt: skip
 
 
 def _coordinator(days, *, plan=None, no_soc=False):
@@ -122,8 +129,38 @@ def test_realised_by_day_chains_the_measured_soc():
     assert set(by_day) == {"2026-03-10", "2026-03-11"}
     # Day 2 starts from the measured SoC 4.0, not from the simulated 2.78.
     expected = 0.6 - WEAR * 2.0 / 0.9
-    assert by_day["2026-03-10"] == pytest.approx(expected)
-    assert by_day["2026-03-11"] == pytest.approx(expected)
+    assert by_day["2026-03-10"].realized_eur == pytest.approx(expected)
+    assert by_day["2026-03-11"].realized_eur == pytest.approx(expected)
+    # Default stored value 0: the total is the cash.
+    assert by_day["2026-03-11"].total_eur == pytest.approx(expected)
+
+
+def test_realised_by_day_total_adds_the_simulated_soc_change_at_the_value():
+    day2 = T0 + timedelta(days=1)
+    flows = [
+        _flow(2.0, 0.0, soc_end=4.0, start=T0),
+        _flow(2.0, 0.0, soc_end=3.0, start=day2),
+    ]
+    prices = [(0.30, 0.10)] * 2
+    value = 0.25
+    by_day = self_consumption_realised_by_day(flows, prices, SPEC, 5.0, WEAR, TZ, value)
+    sim1 = simulate_self_consumption_flows(flows[:1], SPEC, 5.0)[-1].soc_end_kwh
+    sim2 = simulate_self_consumption_flows(flows[1:], SPEC, 4.0)[-1].soc_end_kwh
+    d1, d2 = by_day["2026-03-10"], by_day["2026-03-11"]
+    assert d1.total_eur == pytest.approx(d1.realized_eur + (sim1 - 5.0) * value)
+    # Day 2 starts from the measured SoC 4.0.
+    assert d2.total_eur == pytest.approx(d2.realized_eur + (sim2 - 4.0) * value)
+    assert d1.total_eur < d1.realized_eur
+
+
+def test_net_return_default_stored_value_keeps_the_cash_only_behaviour():
+    flows = [_flow(2.0, 0.0)]
+    prices = [(0.30, 0.10)]
+    default = self_consumption_net_return(flows, prices, SPEC, 5.0, WEAR)
+    assert default.soc_adjust_eur == 0.0
+    valued = self_consumption_net_return(flows, prices, SPEC, 5.0, WEAR, 0.5)
+    assert valued.soc_adjust_eur < 0.0
+    assert valued.realized_eur == pytest.approx(default.realized_eur)
 
 
 # --- the readings --------------------------------------------------------------
@@ -144,6 +181,30 @@ def test_savings_values_by_hand():
     # (3.5 + 2.25) system after wear, minus 3.0 plain self-consumption.
     assert plain.value == pytest.approx(5.75 - 3.0)
     assert plain.basis == "self_consumption"
+
+
+def test_savings_compare_totals_a_day_that_keeps_more_energy_is_not_negative():
+    # System kept 7 kWh more: +2.1 EUR of SoC value on its side, and the
+    # baseline total is its cash minus the same value of its drain.
+    day = _day("2026-03-01", 3.0, 1.0, -0.5, sc=3.0, soc_adjust=2.1, sc_total=0.9)
+    result = realised_savings(_coordinator([day]), SAVINGS_SELF_CONSUMPTION_KEY)
+    assert result.value == pytest.approx((3.5 + 2.1) - 0.9)
+
+
+def test_legacy_days_without_a_total_are_excluded_and_counted():
+    days = [
+        _day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0, sc_total=None),
+        _day("2026-03-02", 2.0, 0.5, -0.25, sc=1.0, soc_adjust=0.5, sc_total=0.8),
+        _day("2026-03-03", 2.0, 0.5, -0.25, sc=1.0, sc_total=None),
+    ]
+    coord = _coordinator(days)
+    result = realised_savings(coord, SAVINGS_SELF_CONSUMPTION_KEY)
+    assert result.value == pytest.approx((2.25 + 0.5) - 0.8)
+    attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
+    assert attrs["legacy_baseline_days_excluded"] == 2
+    assert attrs["sealed_days"] == 1
+    other = SENSOR_BY_KEY[SAVINGS_NO_BATTERY_KEY].attributes_fn(coord)
+    assert other["legacy_baseline_days_excluded"] == 0
 
 
 def test_self_consumption_counts_only_days_with_a_baseline_on_both_sides():
@@ -236,6 +297,12 @@ def test_sealed_day_round_trips_with_and_without_a_baseline():
     bad = {**day.to_dict(), "self_consumption_realized_eur": float("nan")}
     with pytest.raises(ValueError, match="not finite"):
         SealedDay.from_dict(bad)
+    assert day.to_dict()["self_consumption_total_eur"] == 2.0
+    assert "self_consumption_total_eur" not in old.to_dict()
+    assert SealedDay.from_dict(old.to_dict()).self_consumption_total_eur is None
+    bad = {**day.to_dict(), "self_consumption_total_eur": float("inf")}
+    with pytest.raises(ValueError, match="not finite"):
+        SealedDay.from_dict(bad)
 
 
 def _feed(accumulator, battery_fn):
@@ -271,6 +338,12 @@ def test_sealing_stores_the_baseline_when_a_battery_is_known():
     # The system imported everything (no battery use); plain self-consumption
     # discharged the battery for the load, so it earned more than the system.
     assert all(day.self_consumption_realized_eur > day.realized_eur for day in sealed)
+    # The baseline drained the battery, so its total sits below its cash.
+    assert all(
+        day.self_consumption_total_eur is not None
+        and day.self_consumption_total_eur <= day.self_consumption_realized_eur
+        for day in sealed
+    )
 
 
 @pytest.mark.parametrize("battery_fn", [None, lambda: None, lambda: 1 / 0])
@@ -280,3 +353,45 @@ def test_sealing_without_a_usable_battery_stores_no_baseline(battery_fn):
     sealed = accumulator.sealed_days()
     assert sealed
     assert all(day.self_consumption_realized_eur is None for day in sealed)
+
+
+# --- wear rate per sealed day --------------------------------------------------
+
+
+def _rated(date, rate, wear=-0.1):
+    day = _day(date, 1.0, 0.5, wear, sc=0.5)
+    return replace(day, wear_rate_eur_per_dc_kwh=rate)
+
+
+def test_sum_over_mixed_rates_keeps_sealed_wear_and_shows_both_rates():
+    days = [_rated("2026-03-01", 0.053, -1.0), _rated("2026-03-02", 0.021, -0.4)]
+    coordinator = _coordinator(days)
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coordinator)
+        assert attrs["wear_rate_min_eur_per_dc_kwh"] == 0.021
+        assert attrs["wear_rate_max_eur_per_dc_kwh"] == 0.053
+    net = SENSOR_BY_KEY["net_return_after_wear"].attributes_fn(coordinator)
+    assert net["wear_eur"] == pytest.approx(-1.4)
+
+
+def test_unknown_rates_are_none_not_zero():
+    days = [_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)]
+    coordinator = _coordinator(days)
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coordinator)
+        assert attrs["wear_rate_min_eur_per_dc_kwh"] is None
+        assert attrs["wear_rate_max_eur_per_dc_kwh"] is None
+    assert sealed_wear_rate_range([]) == (None, None)
+    mixed = [days[0], _rated("2026-03-02", 0.03)]
+    assert sealed_wear_rate_range(mixed) == (0.03, 0.03)
+
+
+def test_net_return_after_wear_attributes_show_the_rate_range():
+    days = [_rated("2026-03-01", 0.053), _rated("2026-03-02", 0.021)]
+    attrs = SENSOR_BY_KEY["net_return_after_wear"].attributes_fn(_coordinator(days))
+    assert attrs["wear_rate_min_eur_per_dc_kwh"] == 0.021
+    assert attrs["wear_rate_max_eur_per_dc_kwh"] == 0.053
+    old = SENSOR_BY_KEY["net_return_after_wear"].attributes_fn(
+        _coordinator([_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)])
+    )
+    assert old["wear_rate_min_eur_per_dc_kwh"] is None

@@ -126,7 +126,6 @@ from .const import (
     EXPORT_BASIS_MARGINAL_NETTING_BLEND,
     EXPORT_BASIS_NETTING_IMPORT_PRICE,
     EXPORT_BASIS_SUPPLIER_FEED_IN,
-    FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
@@ -273,6 +272,7 @@ from .sensor_provider import (
     payback_reading,
     realised_savings,
     realised_savings_attributes,
+    sealed_wear_rate_range,
     unavailable_reason,
     unconfirmed_components,
 )
@@ -1227,9 +1227,6 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     decision = _quarter_decision(coordinator)
     if decision is None:
         return None
-    expected = _self_consume_power_kw(coordinator)
-    if expected is not None:
-        return expected
     return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
 
 
@@ -1242,19 +1239,13 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
-    expected = _self_consume_power_kw(coordinator)
-    power = (
-        expected
-        if expected is not None
-        else _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
-    )
     return {
-        "planned_power_kw": power,
+        "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
         "step_start": decision.start.isoformat(),
         "sign_convention": _SIGN_CONVENTION,
         **_plan_meta(coordinator),
-        # Last: names the value as the plan's expectation, not a command.
-        **({} if expected is None else {"basis": _SELF_CONSUME_POWER_BASIS}),
+        "estimated_self_consume_kw": _self_consume_power_kw(coordinator),
+        "estimated_self_consume_basis": _SELF_CONSUME_POWER_BASIS,
         "decision": decision_view(decision),
         **_display_only_meta(coordinator),
     }
@@ -1440,8 +1431,9 @@ def _plan_limits_and_executed_floor(
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
-    Display only. ``signed_power_kw`` stays 0 for self_consume because that value
-    feeds execution; the LP series row keeps the real discharge power.
+    Display only: feeds the ``estimated_self_consume_kw`` attribute, never the
+    sensor state. ``signed_power_kw`` stays 0 for self_consume because that value
+    feeds execution; the LP series row keeps the modelled discharge power.
     """
     view = coordinator.display_plan_view()
     k = _lp_current_index(view)
@@ -2640,8 +2632,8 @@ _PLANNED_POWER_BASIS: str = (
 )
 
 _SELF_CONSUME_POWER_BASIS: str = (
-    "expected inverter-native discharge of a self_consume quarter, from the LP "
-    "plan; not a command. Display only: nothing executes it"
+    "modelled inverter-native discharge of a self_consume quarter, an estimate; "
+    "not the plan, not a command. Display only: nothing executes it"
 )
 
 _USABLE_ENERGY_BASIS: str = (
@@ -3027,8 +3019,11 @@ def _net_return_after_wear_attributes(
     days = measured_sealed_days(coordinator) or ()
     # Flat attributes: the parts of the figure, never a nested mapping.
     parts = result.basis if isinstance(result.basis, dict) else {}
+    rate_min, rate_max = sealed_wear_rate_range(days)
     attrs = {
         "basis": "import_saving + export_gain + wear",
+        "wear_rate_min_eur_per_dc_kwh": rate_min,
+        "wear_rate_max_eur_per_dc_kwh": rate_max,
         "import_saving_eur": parts.get("import_saving_eur"),
         "export_gain_eur": parts.get("export_gain_eur"),
         "wear_eur": parts.get("wear_eur"),
@@ -4256,22 +4251,15 @@ def _dispatch_mode_label(raw: Any) -> str | None:
     return {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}.get(mode, str(mode))
 
 
-def _floor_hold_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Read-only dispatch mode and floor-hold renewal (from the dispatch state)."""
-    hold = getattr(coordinator, "_floor_hold", None)
-    written = None if hold is None else hold[1]
-    renewal = (
-        None
-        if written is None
-        else written + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES)
-    )
+def _guard_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Read-only dispatch mode and the one reserve guard choice."""
+    writer = getattr(coordinator, "backup_reserve", None)
+    guard = getattr(writer, "guard", None)
     return {
         "dispatch_mode": _dispatch_mode_label(
             getattr(coordinator, "dispatch_register_mode", None)
         ),
-        "floor_hold_percent": None if hold is None else hold[0],
-        "floor_hold_written_at": _iso(written),
-        "floor_hold_next_renewal": _iso(renewal),
+        "reserve_guard": guard()[0] if callable(guard) else None,
     }
 
 
@@ -4280,7 +4268,6 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     if decision is None:
         return {}
     risk = decision.risk
-    enforcement = getattr(coordinator, "reserve_enforcement", None)
     # Read only: the same decision fields the retired next-change sensor read.
     _, next_change_reason, _ = next_change_status(decision)
     return {
@@ -4290,9 +4277,7 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "window_end": _iso(risk.window_end),
         "next_change_at": _iso(decision.next_change_at),
         "next_change_reason": next_change_reason,
-        "enforcement_status": getattr(enforcement, "state", None),
-        "enforcement_block_reason": getattr(enforcement, "block_reason", None),
-        **_floor_hold_attributes(coordinator),
+        **_guard_attributes(coordinator),
     }
 
 

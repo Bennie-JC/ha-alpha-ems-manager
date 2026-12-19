@@ -143,13 +143,16 @@ batterij in.**
 ⚠️ Dit is de eigen conventie van het plan en staat los van je ingestelde
 *battery power sign convention*. Het is bovendien een *gemiddelde*, geen setpoint.
 
-In een `self_consume`-kwartier (de eigen ontlading van de omvormer voor het huisverbruik,
-zonder commando) toont de waarde de verwachte ontlading van het plan als negatief getal
-in plaats van 0,0; `basis` noemt het verwachte omvormer-eigen ontlading, geen commando.
-Dit is alleen weergave; er wordt niets door uitgevoerd.
+De waarde is het vermogen van het uitgevoerde besluit: 0,0 in een `hold`- en in een
+`self_consume`-kwartier (de eigen ontlading van de omvormer voor het huisverbruik,
+zonder commando). De gemodelleerde omvormer-eigen ontlading van een `self_consume`-kwartier
+staat niet in de waarde, maar in het attribuut `estimated_self_consume_kw` (negatief,
+`None` in elk ander kwartier); dat is een modelschatting, niet het plan en geen commando.
+`estimated_self_consume_basis` zegt dat. `basis` is ongewijzigd en benoemt het plan.
 
 **Attributen:** `requested_mode`, `requested_power_kw`, `allowed_energy_kwh`,
-`limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`.
+`limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`,
+`estimated_self_consume_kw`, `estimated_self_consume_basis`.
 
 ### Usable Battery Energy
 
@@ -622,8 +625,10 @@ vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
-Het nettorendement na slijtage van het systeem min dat van gewone eigenverbruikssturing
-over dezelfde stromen.
+Het totaal van het systeem (nettorendement na slijtage plus de waarde van de verandering in
+opgeslagen energie) min het totaal van gewone eigenverbruikssturing over dezelfde stromen.
+Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
+`legacy_baseline_days_excluded`.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 

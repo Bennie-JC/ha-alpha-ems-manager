@@ -46,7 +46,7 @@ entities:
 
 ## Reservegrens en reden van de beslissing
 
-De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De kaart "Status noodreserve" toont ook de dispatchmodus die de omvormer meldt en het tijdstip van de volgende vernieuwing van de vloerhold (de hold wordt elke minuut vernieuwd zolang de EMS niet stuurt). Beide komen uit attributen van de redensensor van de noodreserve (`dispatch_mode`, `floor_hold_next_renewal`; ook `floor_hold_percent` en `floor_hold_written_at`) en zijn alleen-lezen. Is er geen vloerhold, dan zegt de kaart dat in plaats van een onbekende waarde te tonen.
+De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De kaart "Status noodreserve" toont ook de reservebewaking (`inverter` of `ems_fallback`) en de dispatchmodus die de omvormer meldt. Beide komen uit attributen van de redensensor van de noodreserve (`reserve_guard`, `dispatch_mode`) en zijn alleen-lezen.
 
 ## Apparaten per ruimte
 

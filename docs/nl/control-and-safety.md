@@ -140,7 +140,8 @@ vanzelf terug naar normaal gedrag. Dat is je vangnet als Home Assistant of Alpha
 stoppen.
 
 Alpha EMS zet die looptijd afwisselend op 3 en 2,5 minuut (180 en 150 seconden) en
-vernieuwt hem elke minuut zolang een hold of sessie actief is. De afwisseling lijkt
+vernieuwt hem elke minuut zolang de terugval-hold of een sessie actief is. Het is één
+eenvoudige timer voor beide; de bewaking door de omvormer heeft geen timer nodig. De afwisseling lijkt
 willekeurig maar is het niet: het AlphaESS-pakket ververst de looptijd op een
 *verandering* van de waarde. Twee keer 3 achter elkaar schrijven verandert niets, en dan
 zou de opdracht midden in een laadsessie stilletjes aflopen. De looptijd is nooit langer

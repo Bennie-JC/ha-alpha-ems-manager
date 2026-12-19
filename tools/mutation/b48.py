@@ -147,9 +147,9 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     (
         "V4: an audit figure leaks into a module outside the coordinator",
         "dispatch.py",
-        "def deadman_minutes(previous: float | None) -> int:",
+        "def deadman_minutes(previous: float | None, *, fallback: bool = False) -> float:",
         "unexplained_kwh = None\n\n\n"
-        "def deadman_minutes(previous: float | None) -> int:",
+        "def deadman_minutes(previous: float | None, *, fallback: bool = False) -> float:",
         f"{RESET}::test_no_decision_path_reads_a_beta48_audit_figure",
     ),
     (

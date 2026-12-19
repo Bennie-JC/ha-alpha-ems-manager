@@ -324,3 +324,28 @@ async def test_outage_priorities_phase_voltage_fields_serialise_and_submit(
             result["flow_id"], payload
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_economics_form_with_only_the_legacy_key_changes_no_stored_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Only the legacy life key is stored: the form shows it and saving adds nothing."""
+    options = dict(setup_integration.options)
+    options.pop("battery_expected_life_cycles", None)
+    options["battery_warranty_cycles"] = 4000
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _open(hass, setup_integration.entry_id, "economics")
+    fields = _serialise(result)
+    by_name = {f["name"]: f for f in fields}
+    assert by_name["battery_warranty_cycles"]["description"]["suggested_value"] == 4000
+    before = dict(setup_integration.options)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _defaults(fields)
+    )
+    assert not result.get("errors"), result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    after = dict(setup_integration.options)
+    assert after["battery_warranty_cycles"] == 4000
+    assert after.get("battery_expected_life_cycles") == before.get(
+        "battery_expected_life_cycles"
+    )

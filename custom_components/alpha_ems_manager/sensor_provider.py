@@ -1155,7 +1155,7 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
         )
     used = days
     if key == SAVINGS_SELF_CONSUMPTION_KEY:
-        used = tuple(d for d in days if d.self_consumption_realized_eur is not None)
+        used = tuple(d for d in days if d.self_consumption_total_eur is not None)
     if not used:
         if days:
             code = (
@@ -1176,20 +1176,42 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
     period = f"{used[0].date}/{used[-1].date}"
     if key != SAVINGS_SELF_CONSUMPTION_KEY:
         return savings_vs_baseline(net, period=period)
-    # Only ``realized_eur`` of the baseline is compared, so it carries the whole
-    # baseline return (after wear) in one component.
-    plain_total = math.fsum(d.self_consumption_realized_eur or 0.0 for d in used)
+    # Only ``total_eur`` of the baseline is compared, so it carries the whole
+    # baseline total (cash plus SoC value) in one component.
+    plain_total = math.fsum(d.self_consumption_total_eur or 0.0 for d in used)
     plain = NetReturn(plain_total, 0.0, 0.0, 0.0, plain_total)
     return savings_vs_baseline(net, plain, period=period)
+
+
+def sealed_wear_rate_range(days: Any) -> tuple[float | None, float | None]:
+    """``(min, max)`` sealed wear rate over days that know it; else ``(None, None)``.
+
+    ``None`` means unknown, never 0.
+    """
+    rates = [
+        d.wear_rate_eur_per_dc_kwh
+        for d in days
+        if getattr(d, "wear_rate_eur_per_dc_kwh", None) is not None
+    ]
+    if not rates:
+        return None, None
+    return min(rates), max(rates)
 
 
 def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     """Basis, sealed days and period of a realised savings figure."""
     days = measured_sealed_days(coordinator) or ()
+    legacy = 0
     if key == SAVINGS_SELF_CONSUMPTION_KEY:
-        days = tuple(d for d in days if d.self_consumption_realized_eur is not None)
+        kept = tuple(d for d in days if d.self_consumption_total_eur is not None)
+        legacy = len(days) - len(kept)
+        days = kept
     result = realised_savings(coordinator, key)
+    rate_min, rate_max = sealed_wear_rate_range(days)
     return {
+        "wear_rate_min_eur_per_dc_kwh": rate_min,
+        "wear_rate_max_eur_per_dc_kwh": rate_max,
+        "legacy_baseline_days_excluded": legacy,
         "basis": result.basis,
         "sealed_days": len(days),
         "period": result.period,

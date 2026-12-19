@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -284,6 +285,43 @@ def test_net_value_with_real_lp_series_rows():
     assert attrs["net_value_eur"] == pytest.approx(
         attrs["expected_value_eur"] - cost, abs=1e-3
     )
+
+
+def test_plan_series_sensor_with_a_smoothed_and_an_overlaid_quarter(monkeypatch):
+    """#3058: the series sensor publishes consistent real rows for both."""
+    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+        HoldExecutionRecord,
+    )
+
+    steps = [
+        _sc_step(0, charge=1.0, imp=1.0, grid_charge=1.0),
+        _sc_step(1, discharge=1.0, exp=1.0),
+        _sc_step(2, charge=1.0, imp=1.0, grid_charge=1.0),
+        _sc_step(3, discharge=1.0, exp=1.0),
+    ]
+    view = _custom_view(steps)
+    coord = _sc_coord(view)
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=3.0
+    )
+    coord.hold_execution_record = HoldExecutionRecord(
+        quarter_start=(ANCHOR + timedelta(minutes=30)).isoformat(),
+        decision="model_self_consume",
+        reason="not_live",
+    )
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda c: (None, None)
+    )
+    rows = sensor_module._lp_series(coord)
+    assert [r["action"] for r in rows] == ["charge", "hold", "self_consume", "export"]
+    smoothed, overlaid = rows[1], rows[2]
+    assert smoothed["battery_kw"] == 0.0
+    assert smoothed["import_kw"] == pytest.approx(0.8)  # load 0.2 kWh / 0.25 h
+    assert smoothed["export_kw"] == 0.0
+    assert overlaid["battery_kw"] == pytest.approx(-0.8)
+    assert overlaid["import_kw"] == 0.0 and overlaid["export_kw"] == 0.0
+    assert overlaid["soc_pct"] is None
+    assert sensor_module._lp_plan_series_value(coord) == 4
 
 
 def test_targets_before_the_anchor_are_ignored_and_earliest_wins():
@@ -1511,21 +1549,29 @@ def test_an_earlier_command_target_wins_over_a_later_self_consume_stretch(
     assert coord.execution_targets == (target,)
 
 
-def test_planned_power_shows_the_self_consume_discharge_as_negative(monkeypatch):
+def test_planned_power_state_is_the_decision_and_the_self_consume_is_an_estimate(
+    monkeypatch,
+):
     # 0.1 kWh in a quarter = 0.4 kW out; real lp_series_rows output is the source.
     view = _sc_view([0.1, 0, 0])
     coord = _sc_coord(view)
+    # The execution decision of a self_consume quarter is a hold (0 kW).
+    coord.ems_live.quarter_decisions = tuple(
+        dataclasses.replace(d, action="hold", power_kw=0.0)
+        for d in coord.ems_live.quarter_decisions
+    )
     power = _description("battery_planned_power")
     _at(monkeypatch, ANCHOR + timedelta(minutes=5))
     from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
 
     series = lp_series_rows(view, None)
     assert series[0]["action"] == "self_consume" and series[0]["battery_kw"] == -0.4
-    assert power.value_fn(coord) == -0.4
+    assert power.value_fn(coord) == 0.0
     attrs = power.attributes_fn(coord)
-    assert attrs["planned_power_kw"] == -0.4
-    assert attrs["basis"] == sensor_module._SELF_CONSUME_POWER_BASIS
-    assert "not a command" in attrs["basis"]
+    assert attrs["planned_power_kw"] == 0.0
+    assert attrs["estimated_self_consume_kw"] == -0.4
+    assert attrs["basis"] == "lp_plan"
+    assert "not the plan" in attrs["estimated_self_consume_basis"]
 
 
 def test_planned_power_of_a_hold_quarter_stays_zero_with_the_normal_basis(
@@ -1539,3 +1585,4 @@ def test_planned_power_of_a_hold_quarter_stays_zero_with_the_normal_basis(
     attrs = power.attributes_fn(coord)
     assert attrs["planned_power_kw"] == 0.0
     assert attrs["basis"] == "lp_plan"
+    assert attrs["estimated_self_consume_kw"] is None

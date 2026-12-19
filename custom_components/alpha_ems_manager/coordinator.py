@@ -185,6 +185,7 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_WARRANTY_CYCLES,
+    CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_DEVICE,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_INVESTMENT_EUR,
@@ -294,6 +295,7 @@ from .const import (
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
+    DEFAULT_BATTERY_WEAR_BASIS,
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -568,6 +570,7 @@ from .const import (
     TICK_STOPPED_ORPHAN_DISPATCH,
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
+    WEAR_BASES,
     resolve_battery_investment,
 )
 from .control import align_with_decision, decision_intent
@@ -1369,6 +1372,7 @@ class SourceConfig:
     battery_residual_value_percent: float = DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT
     calendar_life_years: float = DEFAULT_CALENDAR_LIFE_YEARS
     marginal_wear_floor: float = DEFAULT_MARGINAL_WEAR_FLOOR
+    battery_wear_basis: str = DEFAULT_BATTERY_WEAR_BASIS
     #: Optional per-device amounts (None = unknown, never 0).
     boiler_investment_eur: float | None = None
     pv_investment_eur: float | None = None
@@ -1600,6 +1604,11 @@ class SourceConfig:
             ),
             marginal_wear_floor=_number(
                 value(CONF_MARGINAL_WEAR_FLOOR), DEFAULT_MARGINAL_WEAR_FLOOR
+            ),
+            battery_wear_basis=(
+                wear_basis
+                if (wear_basis := value(CONF_BATTERY_WEAR_BASIS)) in WEAR_BASES
+                else DEFAULT_BATTERY_WEAR_BASIS
             ),
             other_one_time_credit_eur=_optional_number(
                 value(CONF_OTHER_ONE_TIME_CREDIT_EUR)
@@ -3325,10 +3334,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.dispatch_register_mode: float | None = None
         #: The result of the last own-mode floor enforcement attempt, and when.
         self._floor_enforcement: tuple[str, datetime] | None = None
-        #: Diagnostics only (in memory): ticks with SoC within the hold margin of
-        #: the floor and no armed hold, and whether the last tick was such a tick.
-        self._soc_within_margin_without_hold = 0
-        self._soc_within_margin_without_hold_active = False
         #: What the pending write would do, held between building and sending.
         self._pending_deadline: datetime | None = None
         self._pending_run_id: str | None = None
@@ -9298,7 +9303,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         **The gate has to guard a real value, and the two paths write different
         ones.** A live Dispatch arm or re-arm writes ``deadman_minutes()`` -- the
-        alternating twenty/twenty-five that makes the vendor automation fire at all
+        alternating 180/150 s pair that makes the vendor automation fire at all
         -- while the advisory helper-family command carries its own figure. Feeding
         the safety gate the second while the first is what reaches the inverter
         would leave ``INHIBIT_DURATION_OUT_OF_RANGE`` guarding a number nobody
@@ -10006,13 +10011,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         restore the hold; ownership still needs the exact read-back match.
         """
         self._floor_hold = value
-        if value is None:
-            self.store.floor_hold = None
-        else:
-            self.store.floor_hold = {
+        record = (
+            None
+            if value is None
+            else {
                 "floor_percent": int(value[0]),
                 "written_at": value[1].isoformat(),
             }
+        )
+        if record == self.store.floor_hold:
+            return
+        self.store.floor_hold = record
         self.store.schedule_save()
 
     def _restore_floor_hold(self, now: datetime) -> None:
@@ -10026,6 +10035,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         record = self.store.floor_hold
         if record is None:
             return
+        # An unreadable or stale record is ignored, never an error and never armed.
         hold: tuple[int, datetime] | None = None
         try:
             percent = record["floor_percent"]
@@ -10259,31 +10269,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     def floor_hold_report(self) -> dict[str, Any]:
-        """Return the read-only floor-hold diagnostics block."""
+        """Return what the guard diagnostics block shows of the fallback hold."""
         hold = self._floor_hold
         enforcement = self._floor_enforcement
-        floor = self._floor_hold_percent()
         return {
             "armed": hold is not None,
-            "threshold_percent": (
-                None if floor is None else floor + self._floor_hold_margin_percent()
-            ),
-            "floor_percent": floor,
             "last_write_at": None if hold is None else hold[1].isoformat(),
             "last_reason": None if enforcement is None else enforcement[0],
-            "soc_within_margin_without_hold": getattr(
-                self, "_soc_within_margin_without_hold", 0
-            ),
-            "soc_within_margin_without_hold_active": getattr(
-                self, "_soc_within_margin_without_hold_active", False
-            ),
         }
 
     def battery_held_at_floor(self) -> bool:
         """Return True while the battery sits on the emergency-reserve floor.
 
         Display only: an armed floor-hold, or a known SoC at or below the
-        threshold ``floor_hold_report`` publishes. It does not claim to equal
+        threshold of the arming decision. It does not claim to equal
         the full arming decision, and it never reads, calls or writes.
         """
         if self._floor_hold is not None:
@@ -10293,23 +10292,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if soc is None or floor is None:
             return False
         return soc <= floor + self._floor_hold_margin_percent()
-
-    @callback
-    def _note_soc_within_margin(self) -> None:
-        """Count a tick with a known SoC inside the margin and no armed hold."""
-        soc = self._read_soc_percent()
-        floor = self._floor_hold_percent()
-        within = (
-            soc is not None
-            and floor is not None
-            and self._floor_hold is None
-            and soc <= floor + self._floor_hold_margin_percent()
-        )
-        if within:
-            self._soc_within_margin_without_hold = (
-                getattr(self, "_soc_within_margin_without_hold", 0) + 1
-            )
-        self._soc_within_margin_without_hold_active = bool(within)
 
     async def _async_release_floor_hold(
         self, now: datetime, snapshot: Any, active: bool
@@ -10464,12 +10446,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not attempt_due(
             self.reserve_enforcement, self._reserve_enforcement_tried, now
         ):
-            self._note_soc_within_margin()
             return FLOOR_ENFORCE_BACKOFF
         result = await self._floor_enforcement_attempt(now, snapshot)
         self._floor_enforcement = (result, now)
         self._note_reserve_enforcement(result, now)
-        self._note_soc_within_margin()
         return result
 
     @callback
@@ -11714,7 +11694,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # The duration verdict is computed here because the permitted dead-man set
         # belongs to the device layer. It asks whether the live duration is one Alpha
         # EMS is willing to command -- not whether it equals the claim's, which the
-        # 20/25-minute alternation makes false at every re-arm.
+        # 180/150 s alternation makes false at every re-arm.
         duration = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration_permitted = (
             None if duration is None else is_own_deadman_minutes(duration)

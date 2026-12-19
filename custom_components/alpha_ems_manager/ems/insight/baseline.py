@@ -12,6 +12,7 @@ curtailment are not modelled. Pure: no Home Assistant.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import tzinfo
 
 from ..assets.battery import BatterySpec
@@ -76,11 +77,25 @@ def self_consumption_net_return(
     battery: BatterySpec,
     soc_start_kwh: float,
     wear_eur_per_dc_kwh: float,
+    stored_value_eur_kwh: float = 0.0,
 ) -> NetReturn:
-    """``NetReturn`` of plain self-consumption over the same flows and prices."""
+    """``NetReturn`` of plain self-consumption over the same flows and prices.
+
+    ``stored_value_eur_kwh`` values the simulated change in battery content
+    (``total_eur``); the default 0 keeps the realised-only behaviour.
+    """
     simulated = simulate_self_consumption_flows(flows, battery, soc_start_kwh)
-    # The SoC revaluation is not part of the realised return, so it is valued at 0.
-    return net_return(simulated, prices, wear_eur_per_dc_kwh, soc_start_kwh, 0.0)
+    return net_return(
+        simulated, prices, wear_eur_per_dc_kwh, soc_start_kwh, stored_value_eur_kwh
+    )
+
+
+@dataclass(frozen=True)
+class BaselineDay:
+    """Plain self-consumption of one day: cash and cash plus SoC value."""
+
+    realized_eur: float
+    total_eur: float
 
 
 def self_consumption_realised_by_day(
@@ -90,8 +105,12 @@ def self_consumption_realised_by_day(
     soc_start_kwh: float,
     wear_eur_per_dc_kwh: float,
     tz: tzinfo,
-) -> dict[str, float]:
-    """Realised self-consumption return per local day (``YYYY-MM-DD``).
+    stored_value_eur_kwh: float = 0.0,
+) -> dict[str, BaselineDay]:
+    """Plain self-consumption return per local day (``YYYY-MM-DD``).
+
+    ``total_eur`` is ``realized_eur`` plus (simulated end SoC - measured start
+    SoC of the day) x ``stored_value_eur_kwh``.
 
     Every day starts at the measured SoC at the end of the previous day (the
     one chain ``accounting.aggregate`` uses), so a day never inherits the
@@ -103,10 +122,12 @@ def self_consumption_realised_by_day(
         fl, pr = buckets.setdefault(key, ([], []))
         fl.append(flow)
         pr.append(price)
-    result: dict[str, float] = {}
+    result: dict[str, BaselineDay] = {}
     soc = soc_start_kwh
     for key, (fl, pr) in buckets.items():
-        net = self_consumption_net_return(fl, pr, battery, soc, wear_eur_per_dc_kwh)
-        result[key] = net.realized_eur
+        net = self_consumption_net_return(
+            fl, pr, battery, soc, wear_eur_per_dc_kwh, stored_value_eur_kwh
+        )
+        result[key] = BaselineDay(net.realized_eur, net.total_eur)
         soc = fl[-1].soc_end_kwh
     return result

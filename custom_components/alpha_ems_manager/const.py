@@ -2870,6 +2870,19 @@ WARRANTY_TERMS: Final = {
         "status": WARRANTY_STATUS_ASSUMPTION,
     },
 }
+#: Marginal throughput wear model (D-0385), modelling assumptions, not warranty
+#: terms. Share of the cost per cycle that counts even when throughput stays
+#: low: the capacity the warranty allows to fade, 1 - the confirmed 70 % end
+#: capacity. Bounds 0.0-1.0.
+MARGINAL_FADE_SHARE_DEFAULT: Final = 0.30
+MIN_MARGINAL_FADE_SHARE: Final = 0.0
+MAX_MARGINAL_FADE_SHARE: Final = 1.0
+#: Share of the warranty cycles (1,555 of 3,110) below which only the fade share
+#: counts; above it the cost rises linearly to the throughput bound at 100 %.
+#: assumption. Bounds 0.0-0.99.
+MARGINAL_THROUGHPUT_KNEE_SHARE: Final = 0.5
+MIN_MARGINAL_THROUGHPUT_KNEE_SHARE: Final = 0.0
+MAX_MARGINAL_THROUGHPUT_KNEE_SHARE: Final = 0.99
 #: Share of the net, non-residual battery cost that ages with calendar time
 #: regardless of cycling. Display only: it never enters the LP wear coefficient.
 CALENDAR_AGEING_SHARE: Final = {
@@ -2932,6 +2945,19 @@ MAX_MARGINAL_WEAR_FLOOR: Final = 1.0
 MARGINAL_WEAR_FLOOR_SOURCE: Final = (
     "assumption: calendar ageing and residual value always apply"
 )
+#: Wear basis: how the average wear is turned into the planning value.
+#: ``current`` keeps the calendar marginal factor, ``marginal`` uses the expected
+#: throughput over the warranty, ``throughput_bound`` the full-warranty bound.
+CONF_BATTERY_WEAR_BASIS: Final = "battery_wear_basis"
+WEAR_BASIS_CURRENT: Final = "current"
+WEAR_BASIS_MARGINAL: Final = "marginal"
+WEAR_BASIS_THROUGHPUT_BOUND: Final = "throughput_bound"
+WEAR_BASES: Final = (
+    WEAR_BASIS_CURRENT,
+    WEAR_BASIS_MARGINAL,
+    WEAR_BASIS_THROUGHPUT_BOUND,
+)
+DEFAULT_BATTERY_WEAR_BASIS: Final = WEAR_BASIS_CURRENT
 #: Wear in EUR per DC kWh, used only when no net investment is known.
 FALLBACK_WEAR_EUR_PER_DC_KWH: Final = 0.06
 WEAR_SOURCE_DERIVED: Final = "derived"

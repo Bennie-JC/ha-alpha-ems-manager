@@ -63,6 +63,10 @@ def test_savings_vs_no_battery_and_self_consumption():
     r = returns.savings_vs_baseline(NET, sc)
     assert r.quantity == "savings_vs_self_consumption"
     assert r.value == pytest.approx(37.0 - 30.0)
+    # Totals are compared: the SoC adjust of both sides counts.
+    system = NetReturn(20.0, 10.0, -3.0, 2.0, 29.0)
+    baseline = NetReturn(0.0, 0.0, 0.0, 0.0, 26.5)
+    assert returns.savings_vs_baseline(system, baseline).value == pytest.approx(2.5)
 
 
 def test_residual_default_and_user_life_with_provenance():

@@ -25,7 +25,7 @@ from .ems.insight.accounting import (
     stored_value_eur_kwh,
     throughput_from_soc_step,
 )
-from .ems.insight.baseline import self_consumption_realised_by_day
+from .ems.insight.baseline import BaselineDay, self_consumption_realised_by_day
 from .ems.insight.battery_flow_meter import MeasuredQuarter
 
 _LOGGER = logging.getLogger(__name__)
@@ -89,10 +89,19 @@ class SealedDay:
     the day then misses flows that could not be integrated. A day is sealed
     once, with the wear rate and stored-energy value of the sealing refresh.
 
+    ``wear_rate_eur_per_dc_kwh`` (optional, ``None`` in older documents) is
+    that wear rate. Rule for sums over days: each day keeps its sealed rate,
+    sums add the sealed ``wear_eur`` as stored (no re-rating of stored days),
+    and the rate range over the summed days is published next to the sum.
+
     ``self_consumption_realized_eur`` (optional, absent in older documents) is
     the realised return, after wear, of plain self-consumption over the same
     measured flows (``ems.insight.baseline``); ``None`` when the battery could
     not be described at sealing time. It is never replaced by a guess.
+    ``self_consumption_total_eur`` (optional, ``None`` in older documents,
+    which are cash-only) is that baseline's cash plus the value of its change
+    in battery content over the day (simulated end SoC minus measured start
+    SoC) at the stored-energy value the system side uses.
 
     ``throughput_dc_kwh`` (DC charge plus discharge of the day, refresh-gap
     quarters included) and ``estimated_quarters`` (how many of those quarters
@@ -112,6 +121,8 @@ class SealedDay:
     self_consumption_realized_eur: float | None = None
     throughput_dc_kwh: float | None = None
     estimated_quarters: int | None = None
+    self_consumption_total_eur: float | None = None
+    wear_rate_eur_per_dc_kwh: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -122,6 +133,10 @@ class SealedDay:
         extra: dict[str, Any] = {}
         if self.self_consumption_realized_eur is not None:
             extra["self_consumption_realized_eur"] = self.self_consumption_realized_eur
+        if self.self_consumption_total_eur is not None:
+            extra["self_consumption_total_eur"] = self.self_consumption_total_eur
+        if self.wear_rate_eur_per_dc_kwh is not None:
+            extra["wear_rate_eur_per_dc_kwh"] = self.wear_rate_eur_per_dc_kwh
         if self.throughput_dc_kwh is not None:
             extra["throughput_dc_kwh"] = self.throughput_dc_kwh
         if self.estimated_quarters is not None:
@@ -167,6 +182,12 @@ class SealedDay:
         baseline = data.get("self_consumption_realized_eur")
         if baseline is not None and not _finite(baseline):
             raise ValueError("sealed day self-consumption return is not finite")
+        baseline_total = data.get("self_consumption_total_eur")
+        if baseline_total is not None and not _finite(baseline_total):
+            raise ValueError("sealed day self-consumption total is not finite")
+        wear_rate = data.get("wear_rate_eur_per_dc_kwh")
+        if wear_rate is not None and (not _finite(wear_rate) or wear_rate < 0):
+            raise ValueError("sealed day wear rate is not valid")
         throughput = data.get("throughput_dc_kwh")
         if throughput is not None and (not _finite(throughput) or throughput < 0):
             raise ValueError("sealed day throughput is not valid")
@@ -184,6 +205,8 @@ class SealedDay:
             None if baseline is None else float(baseline),
             None if throughput is None else float(throughput),
             quarters,
+            None if baseline_total is None else float(baseline_total),
+            None if wear_rate is None else float(wear_rate),
         )
 
 
@@ -524,7 +547,8 @@ class NetReturnAccumulator:
         battery_fn: Callable[[], BatterySpec | None] | None,
         wear: float,
         tz: tzinfo,
-    ) -> dict[str, float]:
+        stored_value: float = 0.0,
+    ) -> dict[str, BaselineDay]:
         """Plain-self-consumption return per local day; empty without a battery."""
         if battery_fn is None or self._soc_start is None:
             return {}
@@ -533,7 +557,13 @@ class NetReturnAccumulator:
             if battery is None:
                 return {}
             return self_consumption_realised_by_day(
-                self._flows, self._prices, battery, self._soc_start, wear, tz
+                self._flows,
+                self._prices,
+                battery,
+                self._soc_start,
+                wear,
+                tz,
+                stored_value,
             )
         except Exception:
             _LOGGER.debug("Self-consumption baseline failed", exc_info=True)
@@ -544,6 +574,12 @@ class NetReturnAccumulator:
         return stored_value_eur_kwh(
             price[1], self._round_trip_pct, self._terminal_slope
         )
+
+    def stored_value_now(self) -> float:
+        """The stored-energy value at the last fed price (0.0 before any price)."""
+        if self._last_price is None:
+            return 0.0
+        return self._stored_value(self._last_price)
 
     def _seal_finished_days(
         self,
@@ -571,16 +607,17 @@ class NetReturnAccumulator:
             return
         self._day = today
         sealed = {d.date for d in self._sealed_days}
+        stored_value = self._stored_value(price)
         days = aggregate(
             self._flows,
             self._prices,
             wear,
             self._soc_start,
-            self._stored_value(price),
+            stored_value,
             tz,
             "day",
         )
-        baseline = self._self_consumption_by_day(battery_fn, wear, tz)
+        baseline = self._self_consumption_by_day(battery_fn, wear, tz, stored_value)
         new = []
         for key, period in days.items():
             if key >= today or key in sealed:
@@ -588,6 +625,7 @@ class NetReturnAccumulator:
             missing = self._incomplete_minutes.get(key, 0.0)
             net = period.net
             gap = self._gap_tally.get(key, {})
+            base = baseline.get(key)
             new.append(
                 SealedDay(
                     key,
@@ -599,9 +637,11 @@ class NetReturnAccumulator:
                     period.steps,
                     missing,
                     missing <= 0,
-                    baseline.get(key),
+                    None if base is None else base.realized_eur,
                     (net.throughput_dc_kwh or 0.0) + gap.get("throughput_dc_kwh", 0.0),
                     int(gap.get("estimated_quarters", 0.0)),
+                    None if base is None else base.total_eur,
+                    wear,
                 )
             )
         if new:

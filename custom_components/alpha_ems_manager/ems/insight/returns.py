@@ -90,15 +90,15 @@ def savings_vs_baseline(
 
     Without ``self_consumption``: versus no battery and no smart boiler, i.e.
     import saving plus export gain (gross of wear). With it: the realised
-    return of ``net`` minus that of plain self-consumption over the same
-    flows, both after wear.
+    total of ``net`` (cash after wear plus SoC value) minus that of plain
+    self-consumption over the same flows.
     """
     if self_consumption is None:
         value = net.import_saving_eur + net.export_gain_eur
         return _realised(
             "savings_vs_no_battery", value, period=period, basis="no_battery"
         )
-    value = net.realized_eur - self_consumption.realized_eur
+    value = net.total_eur - self_consumption.total_eur
     return _realised(
         "savings_vs_self_consumption",
         value,

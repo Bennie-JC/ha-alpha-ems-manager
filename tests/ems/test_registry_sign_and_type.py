@@ -55,6 +55,7 @@ COMPENSATION_WORDS = ("vergoeding",)
 Key = tuple[str, str, str]  # supplier_id, valid_from, kind
 WORDING_ALLOW_LIST: dict[Key, tuple[str, str]] = {
     ("tibber", "2026-09-01", "feed_in_fee_per_kwh"): ("settled", "minus"),
+    ("tibber", "2027-01-01", "feed_in_fee_per_kwh"): ("settled", "minus"),
 }
 
 # Stored incl_vat flag of every feed-in component, pinned per supplier. The live

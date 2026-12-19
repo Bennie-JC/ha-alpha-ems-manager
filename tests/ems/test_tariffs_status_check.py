@@ -26,7 +26,10 @@ from custom_components.alpha_ems_manager.ems.tariffs.status_check import (
     check_all_suppliers,
     check_next_year,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+    ProfileConfirmation,
+    UserTerms,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -122,6 +125,47 @@ def test_missing_unconfirmed_and_ready_are_told_apart():
     assert result.next_year_ready is False
 
 
+def _bonus_registry():
+    bonus = _comp("feed_in_bonus", 0.01)
+    bonus["condition"] = "slim"
+    return _registry(2027, [_comp("purchase_markup", 0.01, confirmed=False), bonus])
+
+
+def _bonus_timeline(conditions):
+    terms = UserTerms(
+        confirmations=(
+            ProfileConfirmation(
+                1, date(2027, 1, 1), frozenset({"purchase_markup"}), conditions
+            ),
+        )
+    )
+    return ProfileTimeline.build(_bonus_registry(), terms, "s", "c", AMS)
+
+
+def test_condition_pending_kinds_name_only_condition_caused_kinds():
+    today = date(2026, 6, 1)
+    # The profile is not confirmed by the user yet, so it is the pending one.
+    plain = check_next_year(_timeline(_bonus_registry()), DUTCH_RULES, today)
+    assert plain.unconfirmed_kinds == ("feed_in_bonus", "purchase_markup")
+    assert plain.condition_pending_kinds == ("feed_in_bonus",)
+    assert set(plain.condition_pending_kinds) <= set(plain.unconfirmed_kinds)
+    assert plain.next_year_ready is False
+
+
+def test_confirming_the_condition_clears_both_lists():
+    done = check_next_year(
+        _bonus_timeline(frozenset({"slim"})), DUTCH_RULES, date(2026, 6, 1)
+    )
+    assert done.unconfirmed_kinds == () and done.condition_pending_kinds == ()
+
+
+def test_all_suppliers_row_carries_condition_pending_kinds():
+    rows = check_all_suppliers(_bonus_registry(), DUTCH_RULES, date(2026, 6, 1))
+    assert rows[0].condition_pending_kinds == ("feed_in_bonus",)
+    assert set(rows[0].condition_pending_kinds) <= set(rows[0].unconfirmed_kinds)
+    assert rows[0].as_dict()["condition_pending_kinds"] == ["feed_in_bonus"]
+
+
 def test_ready_needs_a_confirmed_profile_and_confirmed_statutory_fields():
     full = _registry(2027, [_comp("purchase_markup", 0.01)])
     result = check_next_year(_timeline(full), DUTCH_RULES, date(2026, 6, 1))
@@ -171,6 +215,7 @@ def test_result_is_frozen_and_dict_has_the_documented_keys():
         "profile_status",
         "missing_kinds",
         "unconfirmed_kinds",
+        "condition_pending_kinds",
         "statutory_status",
         "next_year_ready",
     ]
@@ -324,6 +369,7 @@ def test_all_suppliers_diagnostics_block():
         "profile_status",
         "missing_kinds",
         "unconfirmed_kinds",
+        "condition_pending_kinds",
         "next_year_ready",
     ]
 

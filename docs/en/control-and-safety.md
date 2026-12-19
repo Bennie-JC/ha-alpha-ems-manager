@@ -140,7 +140,8 @@ An AlphaESS dispatch has a duration; when it expires your installation returns t
 behaviour by itself. That is your fail-safe if Home Assistant or Alpha EMS stops running.
 
 Alpha EMS sets that duration alternately to 3 and 2.5 minutes (180 and 150 seconds), and
-renews it every minute while a hold or run is active. The alternation looks arbitrary and
+renews it every minute while the fallback hold or a run is active. It is one simple timer for
+both; the inverter guard of the reserve needs no timer. The alternation looks arbitrary and
 is not: the AlphaESS package refreshes the duration on a *change* of the value. Writing 3
 twice in a row changes nothing, and the dispatch would then expire silently mid-charge.
 The dead-man is never longer than 180 seconds, so a hold cannot outlive Home Assistant by

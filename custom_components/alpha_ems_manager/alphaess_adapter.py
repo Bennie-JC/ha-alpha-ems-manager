@@ -834,6 +834,21 @@ async def async_execute(
     outside = steps_outside_capability(steps)
     if outside:
         raise ControlActionNotPermitted(CONTROL_REFUSE_ACTION_NOT_EXECUTABLE, outside)
+    # **The legacy Force Charging family is never armed. #3026.** The subset test
+    # above still permits its entities, because stopping an older run has to be
+    # able to zero its parameters and switch it off. Arming it is another matter:
+    # Dispatch mode 2 is the only live actuator. An arm always ends in a turn-on of
+    # the activation boolean, so a step list that holds one is refused whole, before
+    # its parameters are written either.
+    if any(
+        step.service == "turn_on"
+        and step.entity_id in (CHARGE_FAMILY.activate, CHARGE_FAMILY.hold)
+        for step in steps
+    ):
+        raise ControlActionNotPermitted(
+            CONTROL_REFUSE_ACTION_NOT_EXECUTABLE,
+            tuple(s.entity_id for s in steps if s.entity_id in CHARGE_FAMILY.entities),
+        )
     # The value half of the same boundary: a positive dispatch power or a mode
     # outside the executable set, refused here whatever built the list.
     refusal = dispatch_refusal(

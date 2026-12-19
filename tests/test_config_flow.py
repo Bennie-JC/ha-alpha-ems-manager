@@ -779,6 +779,43 @@ async def test_options_economics_form_serialises_with_expected_life(
 
 @pytest.mark.parametrize(
     "stored",
+    [
+        {},
+        {"battery_wear_basis": None},
+        {"battery_wear_basis": "marginal"},
+        {"battery_wear_basis": "gone"},
+    ],
+)
+async def test_options_economics_wear_basis_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The wear basis select serialises like the frontend and submits the defaults."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "battery_wear_basis")
+    assert field["optional"] is True
+    assert field["selector"]["select"]["options"] == [
+        "current",
+        "marginal",
+        "throughput_bound",
+    ]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    "stored",
     [{}, {"min_charge_net_benefit_eur": None}, {"min_charge_net_benefit_eur": 0.5}],
 )
 async def test_min_charge_net_benefit_serialises_and_submits(

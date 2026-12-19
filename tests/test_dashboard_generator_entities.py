@@ -270,14 +270,14 @@ def test_expected_card_has_no_ev_entries_without_ev():
     ]
 
 
-def test_reserve_card_shows_level_reason_and_enforcement_status():
+def test_reserve_card_shows_level_reason_and_guard():
     ids = {k: f"sensor.x_{k}" for k in _requested_keys(FULL)}
     config = build_dashboard(FULL, lambda key: ids.get(key))
     reason = ids[const.SENSOR_EMERGENCY_RESERVE_REASON]
     cards = [c for v in config["views"] for s in v["sections"] for c in s["cards"]]
     card = next(c for c in cards if c.get("title") == "Emergency reserve status")
     assert card["type"] == "markdown"
-    for attribute in ("level", "reason_code", "enforcement_status"):
+    for attribute in ("level", "reason_code", "reserve_guard"):
         assert f"state_attr('{reason}', '{attribute}')" in card["content"]
     assert "@" not in card["content"]
 
