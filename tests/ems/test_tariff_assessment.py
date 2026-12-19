@@ -311,9 +311,7 @@ def test_unconfirmed_profile_quarters_block_only_those_quarters() -> None:
     assert out.reasons == ("profile_needs_confirmation",)
 
 
-def test_missing_profiles_without_supplier_block_only_from_netting_end() -> (
-    None
-):
+def test_missing_profiles_without_supplier_block_only_from_netting_end() -> None:
     out = assess_tariffs_by_step(
         _TAXED, [_NONE] * 3, _WIN, AMS, supplier_configured=False
     )
