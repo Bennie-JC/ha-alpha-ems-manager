@@ -152,6 +152,7 @@ from .const import (
     CAMPAIGN_MEASUREMENT_RESOLUTION_PERCENT,
     CAMPAIGN_ORPHAN_GRACE_MINUTES,
     CAMPAIGN_REACHABILITY_RULE,
+    CAMPAIGN_RESTART_MAX_S,
     CAMPAIGN_SUCCESS_TOLERANCE_FRACTION,
     CAMPAIGN_SUCCESS_TOLERANCE_PER_QUARTER_KWH,
     CAMPAIGN_TARGET_UNAVAILABLE,
@@ -355,6 +356,8 @@ from .const import (
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_VERIFY_PV_SWITCH_ON,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    GAP_REASON_CAMPAIGN_ENDED_NO_START,
+    GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
     GAP_REASON_RESTORED_RUN_NOT_STARTED,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
@@ -488,6 +491,7 @@ from .const import (
     QUARTER_END_NEVER_OPENED,
     QUARTER_END_SAFETY,
     QUARTER_END_TARGET_REACHED,
+    QUARTER_EXPIRED_MIN_AGE_S,
     QUARTER_MINUTES,
     QUARTER_SECONDS,
     QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION,
@@ -2817,6 +2821,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: they recognise a run continuing into the next window (#2113).
         self._last_start_action: str | None = None
         self._last_start_window_end: datetime | None = None
+        #: When the last campaign-scoped stop landed (#3084); read by the start
+        #: cooldown so the next campaign's row is not refused as a flap.
+        self._last_campaign_end_at: datetime | None = None
         self._last_own_stop: tuple[str | None, datetime] | None = None
         #: The last verified owned stop and the ten before it, for diagnostics.
         self._last_stop: dict[str, Any] | None = None
@@ -4557,6 +4564,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # dispatch with no row to aim it is ended here, at the scope a finished
             # row has, and an unverified stop keeps its evidence for the next tick.
             pending = self._unrecorded_end
+            if self._quarter_expired_is_premature(now):
+                # A run that has just started is not stopped for an expired row
+                # while no row of its own plan has reached its window end (#3084).
+                self._note_early_quarter_stop(now, "tick_orphan", prevented=True)
+                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                return
+            self._note_early_quarter_stop(now, "tick_orphan")
             if pending is not None:
                 self._accrue_unrecorded_end(now)
             scope = self._completion_scope(
@@ -4877,6 +4891,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # mechanism: a double call is already harmless.
         self._accrue_campaign_progress(row, self._row_objective_kwh(row))
         if stop:
+            self._note_early_quarter_stop(now, "end_row")
             # **Which scope, and beta.36 is the first release that asks. **
             #
             # ``stop`` means "no row covers *this instant*", which is not the same
@@ -4995,6 +5010,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``_campaign_id = None`` in between. The 2026-08-30 terminal reported
         # 0.27 kWh where its own three rows had realised 0.548.
         self._accrue_campaign_progress(finished, self._row_objective_kwh(finished))
+        if stop_reason == EXECUTION_STOP_QUARTER_EXPIRED:
+            self._note_early_quarter_stop(now, "end_quarter")
         await self._async_stop_dispatch(now, snapshot, stop_reason, scope=scope)
         (
             self._quarter_battery_kwh,
@@ -10400,6 +10417,65 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         del self._dispatch_gap_records[MAX_CONTROL_EVENTS_REPORTED:]
 
     @callback
+    def _run_age_seconds(self, now: datetime) -> float | None:
+        """Return the seconds since the last own start, or ``None`` without one."""
+        started = getattr(self, "_last_start_write", None)
+        if started is None:
+            return None
+        return (now - started).total_seconds()
+
+    @callback
+    def _quarter_expired_is_early(self, now: datetime) -> bool:
+        """Return whether the run is younger than the minimum expiry age."""
+        age = self._run_age_seconds(now)
+        return age is not None and 0.0 <= age < QUARTER_EXPIRED_MIN_AGE_S
+
+    @callback
+    def _quarter_expired_is_premature(self, now: datetime) -> bool:
+        """Return whether the run is young and no plan row has ended (#3084)."""
+        plan = self._plan
+        if plan is None or not self._quarter_expired_is_early(now):
+            return False
+        return not any(row.end <= now for row in plan.rows)
+
+    @callback
+    def _note_early_quarter_stop(
+        self, now: datetime, site: str, *, prevented: bool = False
+    ) -> None:
+        """Record a ``quarter_expired`` stop younger than the minimum age (#3084)."""
+        if not self._quarter_expired_is_early(now):
+            return
+        self._note_dispatch_gap(
+            {
+                "kind": "early_stop",
+                "at": now.isoformat(),
+                "reason": GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+                "site": site,
+                "age_seconds": round(self._run_age_seconds(now) or 0.0, 1),
+                "prevented": prevented,
+            }
+        )
+
+    @callback
+    def _note_campaign_ended_no_start(self, now: datetime, refusal: str) -> None:
+        """Record a start refused within one tick of a campaign ending (#3084)."""
+        ended = getattr(self, "_last_campaign_end_at", None)
+        if ended is None:
+            return
+        elapsed = (now - ended).total_seconds()
+        if not 0.0 <= elapsed <= CAMPAIGN_RESTART_MAX_S:
+            return
+        self._note_dispatch_gap(
+            {
+                "kind": "campaign_end",
+                "at": now.isoformat(),
+                "reason": GAP_REASON_CAMPAIGN_ENDED_NO_START,
+                "refusal": refusal,
+                "seconds_since_campaign_end": round(elapsed, 1),
+            }
+        )
+
+    @callback
     def _note_restored_run_not_started(self, outcome: Any, now: datetime) -> None:
         """Record a restored run that ended on its first refresh without starting."""
         if not self._adopted_this_refresh or outcome.ended is None:
@@ -10916,6 +10992,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._sustained_run_id = None
             self._carried = None
             if scope == STOP_SCOPE_CAMPAIGN:
+                self._last_campaign_end_at = now
                 # **Published before the terminal, and only at campaign scope.**
                 # ``STOP_SCOPE_ROW`` reaches the shared ``_note_lifecycle`` calls
                 # above and deliberately not this one: that scope means the row is
@@ -20301,6 +20378,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 self._note_quarter_refusal(outcome_reason)
         self._record_control_event(now, state, verdict, decision)
+        if decision.refusal is not None:
+            self._note_campaign_ended_no_start(now, decision.refusal)
         # Held for the one async method that would send them. Not published and
         # not read anywhere else: the report already carries the step list for
         # diagnostics, and a second reader of the live tuple would be a second
@@ -20520,6 +20599,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             last_start_window_end=getattr(self, "_last_start_window_end", None),
             last_stop_reason=None if last_stop is None else last_stop[0],
             last_stop_at=None if last_stop is None else last_stop[1],
+            last_campaign_end_at=getattr(self, "_last_campaign_end_at", None),
         ):
             return None
         return (now - last_start).total_seconds()
