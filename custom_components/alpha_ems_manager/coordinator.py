@@ -10011,13 +10011,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         restore the hold; ownership still needs the exact read-back match.
         """
         self._floor_hold = value
-        if value is None:
-            self.store.floor_hold = None
-        else:
-            self.store.floor_hold = {
+        record = (
+            None
+            if value is None
+            else {
                 "floor_percent": int(value[0]),
                 "written_at": value[1].isoformat(),
             }
+        )
+        if record == self.store.floor_hold:
+            return
+        self.store.floor_hold = record
         self.store.schedule_save()
 
     def _restore_floor_hold(self, now: datetime) -> None:
@@ -10031,6 +10035,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         record = self.store.floor_hold
         if record is None:
             return
+        # An unreadable or stale record is ignored, never an error and never armed.
         hold: tuple[int, datetime] | None = None
         try:
             percent = record["floor_percent"]
