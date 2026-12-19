@@ -20,8 +20,8 @@
       "tax_reduction_eur_year": 519.58,
       "status": "announced",
       "source_url": "https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027",
-      "source_date": "2026-12-14",
-      "note": "Belastingplan 2027 (bill 37.022): passed the Tweede Kamer on 2026-11-12; the Eerste Kamer vote is not yet confirmed in a primary source (Rijksoverheid, eerstekamer.nl or Staatsblad), so this stays announced. Per connection, excl. VAT. The reduction of 519.58 is confirmed excl. VAT by https://www.rijksoverheid.nl/documenten/vraag-en-antwoord/energie-thuis/opbouw-energierekening. The energy tax of 0.088 was seen in the fiscal key table via a search result and not opened directly. Re-check against the Belastingdienst table."
+      "source_date": "2026-12-15",
+      "note": "Belastingplan 2027 (bill 37.022): passed the Tweede Kamer on 2026-11-12 and was adopted by the Eerste Kamer on 2026-12-15 (https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027 and https://www.eerstekamer.nl/nieuws/20261215/senaat_stemt_voor_pakket). The energy tax figure is not yet seen in the Staatsblad, Rijksoverheid or the Belastingdienst table, so this stays announced. Per connection, excl. VAT. The reduction of 519.58 is confirmed excl. VAT by https://www.rijksoverheid.nl/documenten/vraag-en-antwoord/energie-thuis/opbouw-energierekening. The energy tax of 0.088 was seen in the fiscal key table via a search result and not opened directly. Re-check against the Belastingdienst table."
     }
   ],
   "profiles": [
