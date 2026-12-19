@@ -34,6 +34,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_MODE_LABELS,
     DISPATCH_MODE_SELECT,
     DISPATCH_POWER,
+    is_own_deadman_minutes,
 )
 from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_TRIAL,
@@ -568,17 +569,19 @@ async def test_the_tick_writes_nothing_for_a_sub_deadband_wobble(
     assert live_surface.steps_of(DISPATCH_POWER) == []
 
 
-async def test_the_tick_never_rearms_the_dead_man(
+async def test_the_tick_renews_the_dead_man_and_never_touches_the_enable(
     hass: HomeAssistant,
     config_data: dict,
     source_entities: None,
     frank,
     live_surface: LiveSurface,
 ) -> None:
-    """**A power cadence must never become a run-length cadence.**
+    """**A power cadence keeps a running run alive; it never starts or ends one.**
 
-    Re-arming every sixty seconds would extend the run on a schedule the
-    economics never chose, which is the one thing a dead-man exists to prevent.
+    Since the dead-man is 180/150 s, a run renewed only on the quarter refresh
+    lapsed minutes into every quarter. So each tick of an owned, active run
+    renews the duration once, alternating so the vendor automation fires, and
+    still never writes the enable: the run's end stays an economic decision.
     """
     from .conftest import PV_POWER, set_sensor
 
@@ -592,7 +595,12 @@ async def test_the_tick_never_rearms_the_dead_man(
         live_surface.at(moment)
         await coordinator._async_physical_tick(moment)
 
-    assert live_surface.steps_of(DISPATCH_DURATION) == []
+    renewals = [call.data["value"] for call in live_surface.steps_of(DISPATCH_DURATION)]
+    assert len(renewals) == 3, renewals
+    # Own dead-man values only. The fixture's fixed dispatch-time register (90 s)
+    # makes the review switch to the 5/10 minute fallback after a 3-minute write.
+    assert all(is_own_deadman_minutes(value) for value in renewals), renewals
+    assert all(a != b for a, b in pairwise(renewals)), renewals
     assert live_surface.steps_of(DISPATCH_ENABLE) == []
 
 

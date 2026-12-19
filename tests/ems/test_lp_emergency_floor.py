@@ -127,16 +127,14 @@ def test_pv_only_flagged_pre_window_step_caps_reach_to_pv() -> None:
     assert free.emergency_floor_kwh[1] > sol.emergency_floor_kwh[1]
 
 
-PROTECTED_PERCENT = 20.0
+PROTECTED_PERCENT = 10.0
 
 
 def _protected_problem(floors) -> Problem:
-    # Reserve on, synthetic read-back cutoff 20 %: the floor is
-    # max(cutoff, 4 %), taken from the real runtime helper (the manual
-    # minimum is ignored).
-    percent = physical_floor_percent(
-        5.0, {CONF_EMERGENCY_RESERVE_ENABLED: True}, PROTECTED_PERCENT
-    )
+    # Reserve on, synthetic read-back cutoff 20 %: the read-back is no floor
+    # input, the floor is the fixed 10 % protection, taken from the real helper
+    # (the manual minimum is ignored).
+    percent = physical_floor_percent(5.0, {CONF_EMERGENCY_RESERVE_ENABLED: True}, 20.0)
     assert percent == pytest.approx(PROTECTED_PERCENT)
     return _problem(
         emergency_floor_frac=floors,

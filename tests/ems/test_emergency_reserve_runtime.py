@@ -133,16 +133,22 @@ def test_physical_floor_follows_the_manual_value_only_when_off():
     assert (
         rt.physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: False}) == 20.0
     )
-    assert rt.physical_floor_percent(20.0, ON) == 4.0
+    assert rt.physical_floor_percent(20.0, ON) == 10.0
 
 
-def test_physical_floor_with_reserve_on_is_max_of_cutoff_and_protection():
-    assert rt.physical_floor_percent(20.0, ON) == 4.0
-    assert rt.physical_floor_percent(90.0, ON, 30.0) == 30.0
-    assert rt.physical_floor_percent(15.0, ON, 30.0) == 30.0
-    assert rt.physical_floor_percent(0.0, ON) == 4.0
-    assert rt.physical_floor_percent(2.0, ON) == 4.0
-    assert rt.physical_floor_percent(2.0, ON, 1.0) == 4.0
+def test_physical_floor_with_reserve_on_is_the_fixed_protection():
+    # The cutoff read-back is never a floor input (#2985 feedback loop).
+    assert rt.physical_floor_percent(20.0, ON) == 10.0
+    assert rt.physical_floor_percent(90.0, ON, 30.0) == 10.0
+    assert rt.physical_floor_percent(15.0, ON, 30.0) == 10.0
+    assert rt.physical_floor_percent(0.0, ON) == 10.0
+    assert rt.physical_floor_percent(2.0, ON) == 10.0
+    assert rt.physical_floor_percent(2.0, ON, 1.0) == 10.0
+
+
+def test_physical_floor_reserve_off_ignores_a_cutoff_read_back():
+    assert rt.physical_floor_percent(2.0, {}, 40.0) == 10.0
+    assert rt.physical_floor_percent(15.0, {}, 40.0) == 15.0
 
 
 async def test_feature_off_leaves_inputs_and_decision_untouched():
@@ -886,22 +892,22 @@ _RAISED = {**ON, CONF_EMERGENCY_TARGET_NORMAL: 0.5}  # on, reserve above the flo
 _STATES = {"off": {}, "on_not_raised": ON, "on_raised": _RAISED}
 
 
-_H = 4.0  # CONTROL_CUTOFF_MIN_PERCENT
+_H = 10.0  # OWNER_PROTECTION_FLOOR_PERCENT
 
 
 def _reference_percent(configured, device, reserve_on):
-    """The pre-change formula for the floor percent."""
+    """The floor percent: the fixed protection, never the cutoff read-back."""
     if reserve_on:
-        return max([_H] + ([device] if device is not None else []))
-    if device is None:
-        return configured
-    return max(configured, max(device, _H))
+        return _H
+    return max(configured, _H)
 
 
 @pytest.mark.parametrize("state", sorted(_STATES))
 @pytest.mark.parametrize("configured", [2.0, 4.0, 10.0, 15.0, 30.0])
 @pytest.mark.parametrize("device", [None, 1.0, 4.0, 10.0, 12.0, 30.0])
-def test_physical_floor_percent_is_unchanged_over_the_grid(state, configured, device):
+def test_physical_floor_percent_ignores_the_cutoff_over_the_grid(
+    state, configured, device
+):
     expected = _reference_percent(configured, device, state != "off")
     floor = rt.physical_floor(configured, _STATES[state], device)
     assert floor.percent == expected
@@ -912,8 +918,10 @@ def test_physical_floor_percent_is_unchanged_over_the_grid(state, configured, de
     ("configured", "device", "percent", "binding", "source", "confirmed"),
     [
         (15.0, None, 15.0, "configured_min", "default", False),
-        (2.0, 30.0, 30.0, "inverter_cutoff", "inverter_register", True),
-        (2.0, 1.0, 4.0, "hard_minimum", "hard_minimum", True),
+        (2.0, None, 10.0, "configured_min", "default", False),
+        (2.0, 30.0, 10.0, "hard_minimum", "hard_minimum", True),
+        (2.0, 1.0, 10.0, "hard_minimum", "hard_minimum", True),
+        (15.0, 30.0, 15.0, "configured_min", "configured_minimum", True),
         (15.0, 10.0, 15.0, "configured_min", "configured_minimum", True),
         (10.0, 10.0, 10.0, "configured_min", "configured_minimum", True),
     ],
@@ -935,10 +943,10 @@ def test_physical_floor_binding_and_source_reserve_off(
 @pytest.mark.parametrize(
     ("device", "percent", "binding", "source", "confirmed"),
     [
-        (None, 4.0, "hard_minimum", "default", False),
-        (1.0, 4.0, "hard_minimum", "hard_minimum", True),
-        (10.0, 10.0, "inverter_cutoff", "inverter_register", True),
-        (30.0, 30.0, "inverter_cutoff", "inverter_register", True),
+        (None, 10.0, "hard_minimum", "default", False),
+        (1.0, 10.0, "hard_minimum", "hard_minimum", True),
+        (10.0, 10.0, "hard_minimum", "hard_minimum", True),
+        (30.0, 10.0, "hard_minimum", "hard_minimum", True),
     ],
 )
 def test_physical_floor_binding_and_source_reserve_on(
@@ -972,9 +980,9 @@ def test_inverter_register_source_only_when_the_cutoff_binds():
 
 
 def test_missing_register_keeps_the_previous_floor_per_state():
-    assert rt.physical_floor(2.0, {}, None).percent == 2.0
-    assert rt.physical_floor(2.0, ON, None).percent == 4.0
-    assert rt.physical_floor(20.0, ON, None).percent == 4.0
+    assert rt.physical_floor(2.0, {}, None).percent == 10.0
+    assert rt.physical_floor(2.0, ON, None).percent == 10.0
+    assert rt.physical_floor(20.0, ON, None).percent == 10.0
 
 
 @pytest.mark.parametrize(
@@ -1030,8 +1038,8 @@ async def test_outage_layer_releases_the_reserve_to_the_physical_floor(
         assert decision.outage_hours is None
         return
     eta = out.problem.battery.bands[0].eta_discharge
-    # Only the protection floor (4 %) counts, never the economic floor.
-    expected = (0.5 - 0.04) * 10.0 * eta
+    # Only the protection floor (10 %) counts, never the economic floor.
+    expected = (0.5 - 0.10) * 10.0 * eta
     assert decision.outage_available_kwh == pytest.approx(expected, abs=1e-3)
     assert decision.outage_hours == pytest.approx(expected / critical, abs=0.06)
 

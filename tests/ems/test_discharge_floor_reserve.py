@@ -94,9 +94,9 @@ def test_coordinator_reads_the_reserve_only_when_enabled() -> None:
         ("off", {}, None, 20.0, 20.0),
         # ON, not raised: the manual minimum is ignored (protection floor);
         # the higher level floor is the floor in force.
-        ("on_not_raised", {CONF_EMERGENCY_RESERVE_ENABLED: True}, 30.0, 4.0, 30.0),
+        ("on_not_raised", {CONF_EMERGENCY_RESERVE_ENABLED: True}, 30.0, 10.0, 30.0),
         # ON, raised: the higher level floor wins.
-        ("on_raised", {CONF_EMERGENCY_RESERVE_ENABLED: True}, 80.0, 4.0, 80.0),
+        ("on_raised", {CONF_EMERGENCY_RESERVE_ENABLED: True}, 80.0, 10.0, 80.0),
     ],
 )
 def test_one_floor_rule_over_the_three_reserve_states(

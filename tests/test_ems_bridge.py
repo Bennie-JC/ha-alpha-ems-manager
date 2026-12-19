@@ -641,11 +641,12 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
 # (reserve switched on, level floor now in percent or None, expected LP floor,
 # expected enforced floor). The manual minimum in the fixture is 20 %; with the
 # automatic reserve on it is dropped from the physical floor (#2513), leaving the
-# 4 % protection floor (no inverter cutoff is read back in this fixture).
+# fixed 10 % protection floor. The inverter cutoff read-back is never a floor
+# input (it is the EMS's own reserve write when the managed reserve is on).
 _FLOOR_RULE_CASES = [
     pytest.param(False, None, 20.0, 20.0, id="reserve-off"),
-    pytest.param(True, 30.0, 4.0, 30.0, id="reserve-on-not-raised"),
-    pytest.param(True, 60.0, 4.0, 60.0, id="reserve-on-raised"),
+    pytest.param(True, 30.0, 10.0, 30.0, id="reserve-on-not-raised"),
+    pytest.param(True, 60.0, 10.0, 60.0, id="reserve-on-raised"),
 ]
 
 
@@ -661,9 +662,9 @@ def test_lp_floor_and_enforced_floor_follow_the_one_reserve_rule(
 
     opts = {"emergency_reserve_enabled": True} if enabled else {}
     snap = b.snapshot_from_coordinator(_coordinator_with_options(opts), NOW)
-    # Reserve off: max(manual minimum, read-back cutoff, protection floor).
-    # Reserve on: the manual minimum is dropped (#2513). The higher level floor
-    # is enforced.
+    # Reserve off: the manual minimum, never below the fixed protection floor.
+    # Reserve on: the manual minimum is dropped (#2513), the fixed 10 % protection
+    # is the floor. The higher level floor is enforced. No cutoff read-back.
     assert snap.battery_min_soc_percent == lp_floor
     p = b.build_problem_inputs(snap).inputs.problem
     assert p.battery.min_soc_frac == pytest.approx(lp_floor / 100.0)

@@ -798,6 +798,7 @@ from .energy_balance import (
 from .execution import (
     ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
+    OWNERSHIP_CLAIM_WINDOW_SECONDS,
     TARGET_TOLERANCE_KWH,
     AdmittedPlan,
     CarriedQuarter,
@@ -3225,6 +3226,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: reconstructed without guessing, so an adopted dispatch is **stopped**
         #: rather than continued -- see :meth:`_adopt_persisted_run`.
         self._quarter_progress_unknown: bool = False
+        #: Whether the quarter refresh (Stage B) has run since setup. Until it has,
+        #: the physical tick leaves an adopted dispatch alone: the first refresh
+        #: decides, with the plan, whether it is resumed or stopped.
+        self._stage_b_ran: bool = False
+        #: Set when the open quarter was resumed for its rest after a restart or
+        #: reload. The part delivered before it is still unknown, so the campaign
+        #: total is no longer a measurement -- see :meth:`_adopt_persisted_run`.
+        self._restart_resumed: bool = False
         #: The last setpoint actually written, for the deadband comparison. Never
         #: the last *calculated* one: the deadband exists to compare against what
         #: is on the wire.
@@ -4347,9 +4356,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         **The narrowest write path in the integration.** It reads the frozen grid
         target for the quarter it is in and moves the setpoint toward it. It does
-        not re-run prices, admit a run, re-rank a window, alter an economic target
-        or re-arm the dead-man -- the last of those matters most, because a re-arm
-        on a power cadence would extend a run the economics never extended.
+        not re-run prices, admit a run, re-rank a window or alter an economic
+        target. It does re-arm the dead-man of our own running run on every tick
+        (:meth:`_own_run_rearm`), because the 180/150 s dead-man would
+        otherwise lapse inside every quarter -- but that renewal never extends a
+        run: the run still ends at its target, its window end or a plan decision,
+        exactly where the economics end it.
 
         Every refusal is recorded rather than silent: a controller that did
         nothing and said nothing is indistinguishable from one that is not running.
@@ -4522,6 +4534,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now,
         )
         if quarter is None and run is None:
+            if owned_now and not getattr(self, "_stage_b_ran", True):
+                # **Before the first refresh, an adopted dispatch is left alone.
+                # 79.2.** No plan exists yet, so "no quarter" here means "not yet
+                # decided" rather than "no authority". The first refresh decides,
+                # with the fresh plan, the outage gate and ownership, whether the
+                # open quarter is resumed for its rest or stopped. Stopping here
+                # and re-arming one refresh later would be the very off/on toggle
+                # that resume avoids, and nothing renews the dispatch meanwhile:
+                # its own short dead-man still bounds it.
+                self._note_tick_return(now, snapshot, TICK_RETURN_NO_OPEN_QUARTER)
+                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                return
             if owned_now:
                 # **The orphan, stopped on the cadence that found it.** Routed
                 # through the one teardown helper, at abort scope, because an owned
@@ -4727,11 +4751,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._record_physical_decision(now, decision, coherence)
         reduced = decision.limited_by == DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED
+        # The run's dead-man is renewed on this tick (``_own_run_rearm``), after
+        # the power step when there is one: the order the sustain writes them in.
+        rearm = self._own_run_rearm(now, snapshot)
         if not decision.update_needed:
+            await self._async_send_locked(
+                rearm, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+            )
             self._note_tick(now, decision.update_reason)
             return
         await self._async_send_locked(
-            plan_dispatch_power(decision.applied_kw),
+            plan_dispatch_power(decision.applied_kw) + rearm,
             now=now,
             verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
         )
@@ -5053,8 +5083,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "cadence_rule": (
                 "the economic target is refreshed every quarter; the physical "
                 "setpoint is corrected every sixty seconds against it. one "
-                "power write per tick at most, and the duration is re-armed "
-                "only on the economic cadence"
+                "power write per tick at most. the duration of an own running "
+                "run is re-armed every tick, and a run still ends only at its "
+                "target, its window end or a plan decision"
             ),
         }
         if setpoint is None:
@@ -7639,12 +7670,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             tick_reason = TICK_HELD_RATE_BELOW_RESOLUTION
         self._hold_reason = hold_reason
+        # A rest inside the run is still the run: its dead-man is renewed on this
+        # tick exactly as a moving run's is, after the zero when one is written.
+        rearm = self._own_run_rearm(now, snapshot)
         if self._applied_setpoint_kw == 0.0:
             self._quarter_hold_failures = 0
+            await self._async_send_locked(
+                rearm, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+            )
             self._note_tick(now, tick_reason)
             return
         landed = await self._async_send_locked(
-            plan_dispatch_power(0.0),
+            plan_dispatch_power(0.0) + rearm,
             now=now,
             verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
         )
@@ -7671,6 +7708,46 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_hold_failures = 0
         self._note_quarter_write()
         self._note_tick(now, tick_reason, wrote=True)
+
+    @callback
+    def _own_run_rearm(self, now: datetime, snapshot: Any) -> tuple[Any, ...]:
+        """Return the dead-man re-arm for our own running run, or nothing.
+
+        **The 180/150 s dead-man needs a renewal every tick** (beta.77.1). The
+        quarter refresh re-arms a running run once per quarter, so a run renewed
+        only there lapsed two and a half to five minutes into every quarter: the
+        dispatch went inactive, ownership with it, and the tick returned
+        ``dispatch_not_active`` for the rest of the quarter.
+
+        The renewal keeps a run alive; it never decides one. The run still ends
+        at its target, at its window end or on a plan decision, on the paths that
+        already end it. Only the duration is written -- the same step and the
+        same choice point (:meth:`_deadman_minutes`) as the quarter refresh's
+        sustain and hold -- so mode, power and cutoff stay exactly as the
+        refresh and the tick's own correction left them. The caller sends it in
+        the write it already makes (after its power step, the order the sustain
+        uses), so there is no new write site.
+
+        Empty, so the fail-safe stays, unless every condition holds: the
+        dispatch is active (a lapsed timer is never restarted), the persisted
+        record names the run the executing authority names, ownership is proven,
+        the measurements may re-arm the dead-man, and no outage is active. It
+        does not depend on which guard holds the reserve or on a floor hold.
+        """
+        coherence = getattr(self, "_coherence", None)
+        recorded = self._owned_run_id()
+        if (
+            snapshot is None
+            or not snapshot.dispatch_active
+            or recorded is None
+            or recorded != self._authority_run_id()
+            or coherence is None
+            or not coherence.may_rearm_deadman
+            or getattr(self, "_outage_active", False)
+            or self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+        ):
+            return ()
+        return plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
 
     @callback
     @callback
@@ -8180,7 +8257,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_booking_row(
                 quarter.quarter_start, 0.0, BOOKING_SKIP_NO_OWNERSHIP
             )
-        if self._quarter_progress_unknown:
+        if self._quarter_progress_unknown or getattr(self, "_restart_resumed", False):
             # A restart lost a quarter of this campaign. The total is no longer a
             # measurement, and saying so is the honesty guard that outranks even a
             # met objective in the outcome precedence.
@@ -9784,6 +9861,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._plan = None
         self._reset_quarter_progress(None)
         self._quarter_progress_unknown = False
+        self._restart_resumed = False
         self._forward = None
 
     @callback
@@ -10019,16 +10097,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dispatch is left at mode 2, power 0 and the floor cutoff; when its duration
         runs out AlphaESS returns to self-consumption and can drain below the
         reserve. So the physical tick re-decides the floor and re-writes the volatile
-        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- well inside the
-        20/25-minute dead-man, and at most a handful of writes per quarter. If the
+        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- inside the
+        180/150 s dead-man, as the tick renews a running run. If the
         dispatch is found inactive the whole hold is written again.
 
         The hold ends when a run takes over (its record exists and its dispatch
-        is active) or when no floor applies any more, which is when the resting
-        cleanup runs. An admitted run that has not armed yet -- its window still
-        closed, or its start not landed -- leaves the hold in place: the start is
-        decided while the hold is in memory (``own_floor_hold``) and replaces it
-        (#2113).
+        is active, or its start is still settling) or when no floor applies any
+        more, which is when the resting cleanup runs. An admitted run that has
+        not armed yet -- its window still closed, or its start not landed --
+        leaves the hold in place: the start is decided while the hold is in
+        memory (``own_floor_hold``) and replaces it (#2113).
         """
         hold = getattr(self, "_floor_hold", None)
         if hold is None or getattr(self, "_outage_active", False):
@@ -10044,9 +10122,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return
         if self._run_owns_battery(now, snapshot):
-            # A run commanding the battery is never overwritten. A record whose
-            # dispatch is not active (a start that failed or is unverified)
-            # commands nothing, so the hold keeps being renewed below.
+            # A run commanding the battery is never overwritten, nor a start
+            # whose register has not gone active yet (``_run_owns_battery``). A
+            # record whose dispatch stays inactive past that window (a start that
+            # failed or is unverified) commands nothing, so the hold keeps being
+            # renewed below.
             self._set_floor_hold(None)
             return
         active = bool(snapshot is not None and snapshot.dispatch_active)
@@ -10710,13 +10790,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         behind when its write raised or did not read back and no dispatch runs:
         neither may keep the floor hold away (#2113). When a run arms, its start
         replaces the hold. Without a read-back the record is trusted, so a run
-        that may be running is never overwritten. ``now`` is kept for the
-        callers' symmetry.
+        that may be running is never overwritten.
+
+        **A start that is still settling owns the battery too.** The vendor's
+        dispatch-start register goes active tens of seconds after the arm
+        (37-45 s measured), so a tick a few seconds after a start reads
+        ``dispatch_active`` false beside a record we have just written. Without
+        this the hold path took that for a failed start and wrote the hold over
+        the run (an off/on of the run right after it started). Bounded twice: the
+        enable we wrote is on, and the record is younger than the ownership claim
+        window. A start that really failed loses the battery to the hold once
+        that window has passed.
         """
-        del now
-        if self.store.execution_record is None:
+        record = self.store.execution_record
+        if record is None:
             return False
-        return snapshot is None or bool(snapshot.dispatch_active)
+        if snapshot is None or bool(snapshot.dispatch_active):
+            return True
+        return self._run_start_settling(record, snapshot, now)
+
+    @staticmethod
+    def _run_start_settling(record: Any, snapshot: Any, now: datetime) -> bool:
+        """Return whether a fresh own arm is still waiting for the start register."""
+        if getattr(snapshot, "dispatch_enabled", None) is not True:
+            return False
+        written = (
+            instant_of(record.get("written_at")) if isinstance(record, dict) else None
+        )
+        if written is None:
+            return False
+        age = (now - written).total_seconds()
+        return 0.0 <= age <= OWNERSHIP_CLAIM_WINDOW_SECONDS
 
     @callback
     def _plan_floor_percent(self) -> int | None:
@@ -10952,7 +11056,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result["reason"] = "meter_boundary"
             return result
         booked_rows = [r for r in rows if r["skip_reason"] is None]
-        if self._quarter_progress_unknown:
+        if self._quarter_progress_unknown or getattr(self, "_restart_resumed", False):
             result["reason"] = "restart"
             return result
         if not booked_rows:
@@ -11385,6 +11489,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._plan = None
                 self._forward = None
                 self._quarter_progress_unknown = False
+                self._restart_resumed = False
             # **After the terminal, not before it. beta.43.**
             #
             # These two lines used to sit above the campaign branch, and between them
@@ -14303,11 +14408,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._adopted_this_refresh = False
         if self._carried is not None:
             return
-        if snapshot is None or not snapshot.dispatch_active:
-            return
-        if not snapshot.owner_marker:
+        if snapshot is None or not snapshot.owner_marker:
             return
         adopted = carried_from_record(self.store.execution_record)
+        if not snapshot.dispatch_active and not (
+            # **A run of ours that lapsed during the restart itself. 79.2.** Its
+            # dead-man (at most a few minutes) can run out while Home Assistant is
+            # down, so the first refresh finds the marker and the record but no
+            # dispatch. Only on that first refresh, and only while the record's
+            # own schedule has an executable row open now: that row is resumed
+            # below for the rest of its quarter, exactly as a still-running one is.
+            not getattr(self, "_stage_b_ran", True)
+            and adopted is not None
+            and any(
+                row.executable and row.covers(now)
+                for row in adopted.target.quarter_schedule
+            )
+        ):
+            return
         if adopted is not None:
             self._carried = adopted
             self._adopted_this_refresh = True
@@ -14349,6 +14467,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and adopted.run_id == plan.run_id
             )
             self._quarter_progress_unknown = not continuous
+            # **Resumed for the rest of the quarter, never continued. 79.2.** The
+            # rule above still holds: the open quarter's progress is unknown and is
+            # not caught up. But a fresh plan that still admits this run's open row
+            # starts it anew for the rest of that quarter only, at the row's power
+            # (see ``resumed_rest_of_quarter``), in this same refresh rather than at
+            # the next boundary. ``_stage_b_report`` clears the flag when it does;
+            # without such a plan the stop above stands.
 
     @callback
     def _stamp_dispatch_start(self, evidence: Any, now: datetime) -> bool:
@@ -14644,9 +14769,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # than a real doubt -- and the charge could be neither continued nor
         # stopped. Adopting first makes the run we are executing the run we started.
         #
-        # Only while a dispatch is actually running: a record left behind by a
-        # completed run must not resurrect it.
+        # Only while a dispatch is actually running -- or, on the very first
+        # refresh only, while the record's own executable row is still open: a
+        # record left behind by a completed run must not resurrect it.
         self._adopt_persisted_run(snapshot, now)
+        self._stage_b_ran = True
         # **Both executable intents, not just the charge.** ``carry_forward``
         # defaults to charge-only, and beta.27 left the default in place -- so a
         # ``net_export`` run was never carried at all. Two consequences on real
@@ -14714,6 +14841,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # **The whole schedule is carried; the row is derived.** See
         # ``_refresh_executing_quarter`` for why a carried row could not work.
         self._admission_refusal = None
+        resume = self._adopted_this_refresh and self._quarter_progress_unknown
         self._plan, refusal = carry_plan_verbose(
             self._plan,
             self.execution_targets,
@@ -14721,6 +14849,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             run=self._carried,
             frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
             executable_intents=self._executable_dispatch_intents(),
+            resume_open_row=resume,
         )
         self._admission_refusal = refusal
         self._note_admission_export_refusal(refusal, now)
@@ -14729,6 +14858,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the exact shape of both hardware incidents, and it must not read as "no
         # publication".
         self._refresh_executing_quarter(now)
+        if (
+            resume
+            and self._plan is not None
+            and self._plan.resumed
+            and self._quarter is not None
+        ):
+            # The fresh plan admits the open row for its rest: the run is started
+            # anew for that rest rather than stopped. See ``_adopt_persisted_run``.
+            self._quarter_progress_unknown = False
+            self._restart_resumed = True
         if previous_quarter is not None and (
             self._quarter is None
             or self._quarter.quarter_start != previous_quarter.quarter_start
@@ -20127,7 +20266,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         marker_is_stale = bool(
             (stage_b.get("ownership") or {}).get("clear_stale_marker")
         )
+        # **Not over a resumed start. 79.2.** A run of ours that lapsed during a
+        # restart leaves the marker on with nothing behind it, which reads as
+        # stale; when the fresh plan resumes its open quarter, the arm below
+        # re-claims the marker in this same refresh instead.
+        restart_start = (
+            self._adopted_this_refresh
+            and not dispatch_active
+            and self._plan is not None
+            and self._plan.resumed
+        )
         releasing = not resetting and not owned and marker_is_stale
+        releasing = releasing and not restart_start
 
         # **The action of the run being stopped, from the record of arming it.**
         # Never from ``command``, which is ``None`` on every stopping refresh -- that
@@ -20235,10 +20385,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_no_readback(now, "sustaining")
             else:
                 stage_two += plan_dispatch_cutoff(safe_cutoff)
-            # **The dead-man cadence, and only here.** A sixty-second correction
-            # never re-arms: that would extend a run on a cadence the economics
-            # never chose. The alternation is what makes the vendor automation
-            # fire at all -- it triggers on the helper changing state.
+            # **The dead-man, re-armed with the run's other fields.** The
+            # sixty-second tick re-arms it too, between refreshes, from the same
+            # choice point (``_own_run_rearm``): the 180/150 s dead-man
+            # would lapse inside the quarter otherwise. Neither renewal extends a
+            # run past its target, window end or a plan stop. The alternation is
+            # what makes the vendor automation fire at all -- it triggers on the
+            # helper changing state.
             stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
         elif live_intent not in self._executable_dispatch_intents():
             # **The advisory path, and the branch that must not be keyed on the
