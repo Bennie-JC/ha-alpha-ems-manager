@@ -126,7 +126,6 @@ from .const import (
     EXPORT_BASIS_MARGINAL_NETTING_BLEND,
     EXPORT_BASIS_NETTING_IMPORT_PRICE,
     EXPORT_BASIS_SUPPLIER_FEED_IN,
-    FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
@@ -4256,22 +4255,15 @@ def _dispatch_mode_label(raw: Any) -> str | None:
     return {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}.get(mode, str(mode))
 
 
-def _floor_hold_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Read-only dispatch mode and floor-hold renewal (from the dispatch state)."""
-    hold = getattr(coordinator, "_floor_hold", None)
-    written = None if hold is None else hold[1]
-    renewal = (
-        None
-        if written is None
-        else written + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES)
-    )
+def _guard_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Read-only dispatch mode and the one reserve guard choice."""
+    writer = getattr(coordinator, "backup_reserve", None)
+    guard = getattr(writer, "guard", None)
     return {
         "dispatch_mode": _dispatch_mode_label(
             getattr(coordinator, "dispatch_register_mode", None)
         ),
-        "floor_hold_percent": None if hold is None else hold[0],
-        "floor_hold_written_at": _iso(written),
-        "floor_hold_next_renewal": _iso(renewal),
+        "reserve_guard": guard()[0] if callable(guard) else None,
     }
 
 
@@ -4280,7 +4272,6 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     if decision is None:
         return {}
     risk = decision.risk
-    enforcement = getattr(coordinator, "reserve_enforcement", None)
     # Read only: the same decision fields the retired next-change sensor read.
     _, next_change_reason, _ = next_change_status(decision)
     return {
@@ -4290,9 +4281,7 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "window_end": _iso(risk.window_end),
         "next_change_at": _iso(decision.next_change_at),
         "next_change_reason": next_change_reason,
-        "enforcement_status": getattr(enforcement, "state", None),
-        "enforcement_block_reason": getattr(enforcement, "block_reason", None),
-        **_floor_hold_attributes(coordinator),
+        **_guard_attributes(coordinator),
     }
 
 

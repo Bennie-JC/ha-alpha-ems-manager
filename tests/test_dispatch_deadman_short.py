@@ -26,7 +26,7 @@ Test map (issue #2946, as amended by its comments):
 from __future__ import annotations
 
 import dataclasses
-from datetime import datetime, timedelta
+from datetime import timedelta
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -69,7 +69,6 @@ from custom_components.alpha_ems_manager.const import (
     FLOOR_HOLD_RENEW_MINUTES,
 )
 from custom_components.alpha_ems_manager.dispatch import deadman_minutes
-from custom_components.alpha_ems_manager.sensor import _floor_hold_attributes
 
 from .dispatch_labels import STANDARD_MODE_LABELS, STANDARD_OPTIONS
 from .test_beta23_lifecycle_reporting import report_at, stage_b_coordinator
@@ -492,18 +491,11 @@ async def test_no_renewal_and_no_write_during_a_detected_outage(
 
 
 # ---------------------------------------------------------------------------
-# AC-6: the next-renewal sensor and the diagnostics key
+# AC-6: the renewal interval and the diagnostics key
 # ---------------------------------------------------------------------------
 
 
-def test_the_next_renewal_sensor_follows_the_per_minute_renewal() -> None:
-    written = datetime(2026, 12, 14, 12, 0, 0)
-    coordinator = SimpleNamespace(_floor_hold=(35, written), dispatch_register_mode=2)
-    attributes = _floor_hold_attributes(coordinator)
-    assert (
-        attributes["floor_hold_next_renewal"]
-        == (written + timedelta(seconds=60)).isoformat()
-    )
+def test_renewal_is_due_inside_the_shortest_deadman() -> None:
     # Renewal is due well inside the shortest dead-man this version writes.
     assert min(DISPATCH_DEADMAN_MINUTES) * 60 > FLOOR_HOLD_RENEW_MINUTES * 60
 
