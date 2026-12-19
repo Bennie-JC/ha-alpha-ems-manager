@@ -89,6 +89,11 @@ class SealedDay:
     the day then misses flows that could not be integrated. A day is sealed
     once, with the wear rate and stored-energy value of the sealing refresh.
 
+    ``wear_rate_eur_per_dc_kwh`` (optional, ``None`` in older documents) is
+    that wear rate. Rule for sums over days: each day keeps its sealed rate,
+    sums add the sealed ``wear_eur`` as stored (no re-rating of stored days),
+    and the rate range over the summed days is published next to the sum.
+
     ``self_consumption_realized_eur`` (optional, absent in older documents) is
     the realised return, after wear, of plain self-consumption over the same
     measured flows (``ems.insight.baseline``); ``None`` when the battery could
@@ -117,6 +122,7 @@ class SealedDay:
     throughput_dc_kwh: float | None = None
     estimated_quarters: int | None = None
     self_consumption_total_eur: float | None = None
+    wear_rate_eur_per_dc_kwh: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -129,6 +135,8 @@ class SealedDay:
             extra["self_consumption_realized_eur"] = self.self_consumption_realized_eur
         if self.self_consumption_total_eur is not None:
             extra["self_consumption_total_eur"] = self.self_consumption_total_eur
+        if self.wear_rate_eur_per_dc_kwh is not None:
+            extra["wear_rate_eur_per_dc_kwh"] = self.wear_rate_eur_per_dc_kwh
         if self.throughput_dc_kwh is not None:
             extra["throughput_dc_kwh"] = self.throughput_dc_kwh
         if self.estimated_quarters is not None:
@@ -177,6 +185,9 @@ class SealedDay:
         baseline_total = data.get("self_consumption_total_eur")
         if baseline_total is not None and not _finite(baseline_total):
             raise ValueError("sealed day self-consumption total is not finite")
+        wear_rate = data.get("wear_rate_eur_per_dc_kwh")
+        if wear_rate is not None and (not _finite(wear_rate) or wear_rate < 0):
+            raise ValueError("sealed day wear rate is not valid")
         throughput = data.get("throughput_dc_kwh")
         if throughput is not None and (not _finite(throughput) or throughput < 0):
             raise ValueError("sealed day throughput is not valid")
@@ -195,6 +206,7 @@ class SealedDay:
             None if throughput is None else float(throughput),
             quarters,
             None if baseline_total is None else float(baseline_total),
+            None if wear_rate is None else float(wear_rate),
         )
 
 
@@ -629,6 +641,7 @@ class NetReturnAccumulator:
                     (net.throughput_dc_kwh or 0.0) + gap.get("throughput_dc_kwh", 0.0),
                     int(gap.get("estimated_quarters", 0.0)),
                     None if base is None else base.total_eur,
+                    wear,
                 )
             )
         if new:

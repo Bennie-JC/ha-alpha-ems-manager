@@ -272,6 +272,7 @@ from .sensor_provider import (
     payback_reading,
     realised_savings,
     realised_savings_attributes,
+    sealed_wear_rate_range,
     unavailable_reason,
     unconfirmed_components,
 )
@@ -3026,8 +3027,11 @@ def _net_return_after_wear_attributes(
     days = measured_sealed_days(coordinator) or ()
     # Flat attributes: the parts of the figure, never a nested mapping.
     parts = result.basis if isinstance(result.basis, dict) else {}
+    rate_min, rate_max = sealed_wear_rate_range(days)
     attrs = {
         "basis": "import_saving + export_gain + wear",
+        "wear_rate_min_eur_per_dc_kwh": rate_min,
+        "wear_rate_max_eur_per_dc_kwh": rate_max,
         "import_saving_eur": parts.get("import_saving_eur"),
         "export_gain_eur": parts.get("export_gain_eur"),
         "wear_eur": parts.get("wear_eur"),
