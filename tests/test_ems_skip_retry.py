@@ -117,3 +117,41 @@ def test_last_round_at_ignores_skipped_rounds_and_records_real_ones(rig):
     rig.skip = False
     _round(rig, 5)
     assert runner.last_round_at == NOW + timedelta(seconds=5)
+
+
+def _skip_records(caplog):
+    return [r for r in caplog.records if "plan round skipped" in r.getMessage()]
+
+
+def test_first_no_forecast_skip_before_any_round_logs_info(rig, caplog):
+    caplog.set_level("DEBUG")
+    runner = rig.coord.ems_shadow
+    assert runner._last_round_at is None
+    runner._note_skip("no_forecast")
+    assert [r.levelname for r in _skip_records(caplog)] == ["INFO"]
+
+
+def test_first_no_forecast_skip_after_a_round_logs_warning(rig, caplog):
+    caplog.set_level("DEBUG")
+    runner = rig.coord.ems_shadow
+    runner._last_round_at = NOW
+    runner._note_skip("no_forecast")
+    assert [r.levelname for r in _skip_records(caplog)] == ["WARNING"]
+
+
+def test_first_other_skip_before_any_round_logs_warning(rig, caplog):
+    caplog.set_level("DEBUG")
+    runner = rig.coord.ems_shadow
+    runner._note_skip("no_soc")
+    assert [r.levelname for r in _skip_records(caplog)] == ["WARNING"]
+
+
+def test_third_skip_is_error_when_first_was_info(rig, caplog):
+    caplog.set_level("DEBUG")
+    runner = rig.coord.ems_shadow
+    for _ in range(ems_runner.SKIP_ERROR_ROUNDS):
+        runner._note_skip("no_forecast")
+    levels = [r.levelname for r in _skip_records(caplog)]
+    assert levels[0] == "INFO"
+    assert levels[-1] == "ERROR"
+    assert "WARNING" not in levels

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Added the unavailable reason `legacy_baseline_pending` for `savings_vs_self_consumption`, shown when only days sealed before the comparison existed are saved.
+- The first plan round skipped with `no_forecast` after a Home Assistant start, before any round has succeeded, is now logged at INFO instead of WARNING.
 
 ## [1.0.0-beta.80]
 
