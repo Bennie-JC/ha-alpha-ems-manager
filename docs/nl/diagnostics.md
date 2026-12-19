@@ -516,14 +516,16 @@ jaar + 1; op 1 januari schuift het naar het jaar erna). Er is geen netwerk nodig
 werkt ook met de optie voor het bijwerken van de registry op afstand uit, en het maakt
 geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `year`,
 `supplier_id`, `contract_id`, `profile_status` (`ready`, `no_profile` of `no_supplier`),
-`missing_kinds`, `unconfirmed_kinds`, `statutory_status` (status per wettelijk veld) en
-`next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
+`missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds`, `statutory_status` (status per
+wettelijk veld) en `next_year_ready`. `condition_pending_kinds` is het deel van
+`unconfirmed_kinds` waarvan de cataloguswaarde bevestigd is maar de gebruikersvoorwaarde (bijv. een
+terugleverbonus) niet; bevestig je de voorwaarde, dan verdwijnt de soort uit beide lijsten. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
 gedraaid heeft is het hele blok `null`.
 
 Het `price`-blok bevat ook `tariff_status_check_all`: dezelfde controle voor elk
 leverancierscontract in de catalogus, niet alleen het actieve, berekend samen met
 `tariff_status_check`. Het is een lijst met per contract `supplier_id`, `contract_id`,
-`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds` en
+`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds` en
 `next_year_ready`. Een contract zonder profiel voor volgend jaar is `no_profile` en nooit
 gereed. Alleen namen, nooit bedragen; vóór de eerste controle is het `null`.
 

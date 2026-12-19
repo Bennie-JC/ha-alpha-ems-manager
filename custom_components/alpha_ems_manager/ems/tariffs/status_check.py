@@ -35,6 +35,7 @@ class TariffStatusCheck:
     profile_status: str
     missing_kinds: tuple[str, ...]
     unconfirmed_kinds: tuple[str, ...]
+    condition_pending_kinds: tuple[str, ...]
     statutory_status: tuple[tuple[str, str], ...]
     next_year_ready: bool
 
@@ -47,6 +48,7 @@ class TariffStatusCheck:
             "profile_status": self.profile_status,
             "missing_kinds": list(self.missing_kinds),
             "unconfirmed_kinds": list(self.unconfirmed_kinds),
+            "condition_pending_kinds": list(self.condition_pending_kinds),
             "statutory_status": dict(self.statutory_status),
             "next_year_ready": self.next_year_ready,
         }
@@ -55,6 +57,20 @@ class TariffStatusCheck:
 def next_year_start(local_today: date) -> date:
     """First day of the year after ``local_today``'s local year."""
     return date(local_today.year + 1, 1, 1)
+
+
+def _condition_pending(rows: list[dict[str, str]]) -> tuple[str, ...]:
+    """Kinds that are unconfirmed only because a user condition is not confirmed."""
+    return tuple(
+        sorted(
+            {
+                r["kind"]
+                for r in rows
+                if r["status"] == "unconfirmed"
+                and r.get("reason") == "condition_not_confirmed"
+            }
+        )
+    )
 
 
 def check_next_year(
@@ -75,7 +91,7 @@ def check_next_year(
     ):
         return TariffStatusCheck(
             local_today, target.year, timeline.supplier_id, timeline.contract_id,
-            PROFILE_NO_SUPPLIER, (), (), statutory, False,
+            PROFILE_NO_SUPPLIER, (), (), (), statutory, False,
         )  # fmt: skip
     resolution = timeline.at_local_date(target)
     # A profile valid on the date but not yet confirmed by the user is the one
@@ -84,16 +100,17 @@ def check_next_year(
     if profile is None:
         return TariffStatusCheck(
             local_today, target.year, timeline.supplier_id, timeline.contract_id,
-            PROFILE_NO_PROFILE, (), (), statutory, False,
+            PROFILE_NO_PROFILE, (), (), (), statutory, False,
         )  # fmt: skip
     rows = (field_status(profile, timeline.user_terms) or {}).get("fields", [])
     missing = tuple(sorted({r["kind"] for r in rows if r["status"] == "missing"}))
     unconfirmed = tuple(
         sorted({r["kind"] for r in rows if r["status"] == "unconfirmed"})
     )
+    pending = _condition_pending(rows)
     return TariffStatusCheck(
         local_today, target.year, timeline.supplier_id, timeline.contract_id,
-        PROFILE_READY, missing, unconfirmed, statutory,
+        PROFILE_READY, missing, unconfirmed, pending, statutory,
         not missing and not unconfirmed and statutory_ok,
     )  # fmt: skip
 
@@ -107,6 +124,7 @@ class SupplierNextYear:
     profile_status: str
     missing_kinds: tuple[str, ...]
     unconfirmed_kinds: tuple[str, ...]
+    condition_pending_kinds: tuple[str, ...]
     next_year_ready: bool
 
     def as_dict(self) -> dict[str, object]:
@@ -116,6 +134,7 @@ class SupplierNextYear:
             "profile_status": self.profile_status,
             "missing_kinds": list(self.missing_kinds),
             "unconfirmed_kinds": list(self.unconfirmed_kinds),
+            "condition_pending_kinds": list(self.condition_pending_kinds),
             "next_year_ready": self.next_year_ready,
         }
 
@@ -148,7 +167,9 @@ def check_all_suppliers(
         profile = resolution.pending or resolution.profile
         if profile is None:
             out.append(
-                SupplierNextYear(supplier, contract, PROFILE_NO_PROFILE, (), (), False)
+                SupplierNextYear(
+                    supplier, contract, PROFILE_NO_PROFILE, (), (), (), False
+                )
             )
             continue
         rows = (field_status(profile, terms) or {}).get("fields", [])
@@ -163,6 +184,7 @@ def check_all_suppliers(
                 PROFILE_READY,
                 missing,
                 unconfirmed,
+                _condition_pending(rows),
                 not missing and not unconfirmed and statutory_ok,
             )
         )
