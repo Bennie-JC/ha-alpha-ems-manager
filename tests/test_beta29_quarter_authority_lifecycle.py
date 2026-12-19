@@ -547,18 +547,15 @@ def battery_at_the_floor(hass: HomeAssistant) -> None:
 
 
 def assert_resting_at_the_floor(hass: HomeAssistant, coordinator) -> None:
-    """The stop ended the quarter and left the volatile floor hold, not the cleanup.
+    """The stop ended the quarter with a clean release, not a dispatch hold.
 
-    These setups are Live (mode ``active`` plus the command-sending permit) and a
-    reserve floor applies, so a row end with no next row writes the floor hold
-    (#1972): dispatch stays on at power 0 with the floor as cutoff, and the
-    ownership marker stays because the hold is still ours. The dispatch is not
-    left running a charge or export.
+    Holding the floor through dispatch is removed (#3086/#3106): dispatch is off,
+    the power is 0, the ownership marker is off and no ``_floor_hold`` is kept.
     """
-    assert coordinator._floor_hold is not None
-    assert hass.states.get(DISPATCH_ENABLE).state == "on"
+    assert getattr(coordinator, "_floor_hold", None) is None
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
     assert float(hass.states.get(DISPATCH_POWER).state) == 0.0
-    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "on"
+    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "off"
 
 
 async def test_the_quarter_still_ends_at_its_own_end_with_no_run(

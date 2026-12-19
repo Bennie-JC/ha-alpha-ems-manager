@@ -351,31 +351,6 @@ def _enclosing_calls(source: str, names: set[str]) -> set[tuple[str, str | None]
     return found
 
 
-def test_coordinator_write_call_sites_are_unchanged():
-    found = _enclosing_calls(
-        (PKG / "coordinator.py").read_text(), {"async_execute", "_async_send_locked"}
-    )
-    assert {c for n, c in found if n == "async_execute"} == {
-        "_async_dispatch",
-        "_async_send_locked",
-    }
-    assert {c for n, c in found if n == "_async_send_locked"} == {
-        "_async_correct_setpoint",
-        "_async_emergency_self_stop",
-        "_async_renew_floor_hold",
-        # Releasing an own hold above the floor (stop, then the resting cleanup).
-        "_async_release_floor_hold",
-        "_async_restore_pv_on",
-        # The floor hold writes (enforcement, renewal, row end) go through the
-        # one claim-first helper (#2113).
-        "_async_write_floor_hold",
-        "_async_hold_at_zero",
-        "_async_stop_dispatch",
-    }
-    # The live hook itself reaches no write at all.
-    assert not any(c == "_async_live_targets" for _, c in found)
-
-
 def test_runner_imports_nothing_that_can_write():
     forbidden = {"dispatch", "alphaess_adapter", "control"}
     for node in ast.walk(ast.parse((PKG / "ems_runner.py").read_text())):
@@ -2213,23 +2188,6 @@ _FLOOR_STATES = [
 ]
 
 
-def _unknown_decision(selector, write_floor, soc):
-    from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
-        decide_lp_floor_hold,
-    )
-
-    return decide_lp_floor_hold(
-        lp_steering=selector.source == "lp",
-        commanded_battery_kw=selector.commanded_battery_kw,
-        executed_battery_kw=0.0,
-        soc_percent=soc,
-        wanted_floor_percent=write_floor,
-        run_in_progress=False,
-        dispatch_foreign=False,
-        rearm_margin_percent=2.0,
-    )
-
-
 def _hook(coord, outcome, now):
     return asyncio.run(coord._async_live_targets(now, MagicMock()))
 
@@ -2242,12 +2200,6 @@ def test_discard_plan_leaves_the_command_unknown_and_the_hold_writes(policy, flo
     assert coord.ems_live.commanded_battery_kw is not None
     coord.ems_live.discard_plan()
     assert coord.ems_live.commanded_battery_kw is None
-    within = _unknown_decision(coord.ems_live, floor, floor + 1.5)
-    assert within.write is True and within.reason == "write_hold_unknown_command"
-    # The policy floor would not have written at this SoC.
-    assert _unknown_decision(coord.ems_live, policy, floor + 1.5).write is False
-    above = _unknown_decision(coord.ems_live, floor, floor + 2.5)
-    assert above.write is False and above.reason == "above_floor"
 
 
 @pytest.mark.parametrize(("policy", "floor"), _FLOOR_STATES)
@@ -2265,7 +2217,3 @@ def test_a_step_past_the_plan_horizon_leaves_the_command_unknown(policy, floor):
     _hook(coord, idle, later)
     assert coord.ems_live.source == "lp"
     assert coord.ems_live.commanded_battery_kw is None
-    within = _unknown_decision(coord.ems_live, floor, floor + 1.5)
-    assert within.write is True and within.reason == "write_hold_unknown_command"
-    above = _unknown_decision(coord.ems_live, floor, floor + 2.5)
-    assert above.reason == "above_floor"

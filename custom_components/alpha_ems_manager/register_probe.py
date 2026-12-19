@@ -13,9 +13,12 @@ Failures are reported with a fixed reason code, never free text.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
+
+_LOGGER = logging.getLogger(__name__)
 
 # Registers read by the probe. 0x0729-0x072B is one read of count 3. The last
 # three (decimal 2128, 1810, 2127: UPS reserve) are read-only here, FC03 only.
@@ -220,6 +223,9 @@ class ProbeRunner:
         self._deadline = 0.0
         # Previous successful values per block, in memory only.
         self._previous: dict[str, tuple[int, ...]] = {}
+        # Block name -> reason of the first rejected read, in memory only. A
+        # block the inverter rejects is not read again in this session.
+        self._skipped: dict[str, str] = {}
         self._last_round: float | None = None
         self._running = False
         self._result = ProbeResult(
@@ -259,12 +265,35 @@ class ProbeRunner:
             for address, count in _READ_PLAN:
                 by_address.update(await self._read_one(address, count))
             blocks = tuple([await self._read_block(*b, now) for b in PROBE_BLOCKS])
+            self._remember_rejected(by_address, blocks)
             self._result = ProbeResult(
                 tuple(by_address[a] for a in PROBE_REGISTERS), self._clock(), blocks
             )
             return True
         finally:
             self._running = False
+
+    def _remember_rejected(
+        self, by_address: dict[int, RegisterResult], blocks: tuple[BlockResult, ...]
+    ) -> None:
+        """Skip rejected blocks from now on, but only when the hub answers."""
+        answered = any(r.status == STATUS_OK for r in by_address.values()) or any(
+            b.status == STATUS_OK for b in blocks
+        )
+        if not answered:
+            return
+        for b in blocks:
+            if (
+                b.status == STATUS_UNAVAILABLE
+                and b.reason in (REASON_HUB_ERROR, REASON_ILLEGAL_ADDRESS)
+                and b.name not in self._skipped
+            ):
+                self._skipped[b.name] = b.reason
+                _LOGGER.debug(
+                    "Register probe block %s skipped for this session: %s",
+                    b.name,
+                    b.reason,
+                )
 
     async def _read_one(self, address: int, count: int) -> dict[int, RegisterResult]:
         reader = self._reader
@@ -307,6 +336,11 @@ class ProbeRunner:
         """Read one block; a failure keeps the previous successful values."""
         reader = self._reader
         assert reader is not None
+        skipped = self._skipped.get(name)
+        if skipped is not None:
+            return BlockResult(
+                name, start, count, STATUS_UNAVAILABLE, skipped, None, None, read_at
+            )
         values, reason = await self._fetch(reader, start, count)
         if values is None:
             return BlockResult(

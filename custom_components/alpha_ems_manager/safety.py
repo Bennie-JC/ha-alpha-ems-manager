@@ -1069,6 +1069,7 @@ def start_continues_previous_window(
     last_start_window_end: datetime | None,
     last_stop_reason: str | None,
     last_stop_at: datetime | None,
+    last_campaign_end_at: datetime | None = None,
 ) -> bool:
     """Return whether a start continues the previous own run into the next window.
 
@@ -1090,9 +1091,22 @@ def start_continues_previous_window(
     Two starts in one window, a reversal of direction, a start after a stop for
     any other reason and a power increase in the same window stay under the
     cooldown.
+
+    **A campaign that genuinely ended is not flapping either (#3084).** When the
+    last campaign-scoped end (``last_campaign_end_at``) came after the last start,
+    the next campaign's planned charge row starts in the same direction whatever
+    reason the campaign ended with and whichever window the new row is in; the
+    new row's own window is the one that counts, not the closed campaign's.
     """
     if action is None or action != last_start_action:
         return False
+    if (
+        last_campaign_end_at is not None
+        and last_start_at is not None
+        and last_campaign_end_at >= last_start_at
+        and now >= last_campaign_end_at
+    ):
+        return True
     if last_start_at is None or last_stop_at is None or last_start_window_end is None:
         return False
     if last_stop_reason != EXECUTION_STOP_WINDOW_ENDED or last_stop_at < last_start_at:

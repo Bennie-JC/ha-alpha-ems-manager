@@ -110,6 +110,7 @@ from .const import (
     EXECUTION_STOP_BATTERY_CEILING,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_COHERENCE_LOST,
+    EXECUTION_STOP_DEADMAN_NOT_SHORT,
     EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_EXTERNAL_WRITER,
     EXECUTION_STOP_GRID_CEILING,
@@ -266,6 +267,7 @@ _STOPPED_REASONS: frozenset[str] = frozenset(
 _ERROR_REASONS: dict[str, str] = {
     EXECUTION_STOP_EXECUTION_ERROR: "Command Failed",
     EXECUTION_STOP_TIMER_NOT_REFRESHED: "Timer Not Refreshed",
+    EXECUTION_STOP_DEADMAN_NOT_SHORT: "Short Timer Not Confirmed",
     # **Two reasons the controller has always produced and no map ever named.**
     # Both fell through to "Plan Replaced", which described a marker vanishing
     # under a live dispatch and a restart losing a quarter's measurement as the

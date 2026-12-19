@@ -14,6 +14,7 @@ import pytest
 
 from custom_components.alpha_ems_manager.data_provider.reasons import (
     REASON_CODES,
+    REASON_LEGACY_BASELINE_PENDING,
     REASON_NO_DAY_DATA,
     REASON_NO_LEDGER_YET,
     REASON_NO_SELF_CONSUMPTION_BASELINE,
@@ -262,6 +263,39 @@ def test_sealed_days_without_any_baseline_explain_themselves():
     assert unavailable_reason(coord, SAVINGS_SELF_CONSUMPTION_KEY)["code"] == (
         REASON_NO_SELF_CONSUMPTION_BASELINE
     )
+
+
+def _self_consumption_reason(days):
+    result = realised_savings(_coordinator(days), SAVINGS_SELF_CONSUMPTION_KEY)
+    assert result.value is None
+    return result.reason
+
+
+def test_only_legacy_days_give_legacy_baseline_pending():
+    # Legacy: realised cash present, total absent.
+    days = [_day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0, sc_total=None)]
+    assert _self_consumption_reason(days) == REASON_LEGACY_BASELINE_PENDING
+
+
+def test_only_undescribed_days_keep_no_self_consumption_baseline():
+    # Undescribed: realised and total both absent.
+    days = [_day("2026-03-01", 3.0, 1.0, -0.5, sc=None)]
+    assert _self_consumption_reason(days) == REASON_NO_SELF_CONSUMPTION_BASELINE
+
+
+def test_mixed_legacy_and_undescribed_days_give_legacy_baseline_pending():
+    days = [
+        _day("2026-03-01", 3.0, 1.0, -0.5, sc=None),
+        _day("2026-03-02", 3.0, 1.0, -0.5, sc=2.0, sc_total=None),
+    ]
+    assert _self_consumption_reason(days) == REASON_LEGACY_BASELINE_PENDING
+
+
+def test_legacy_reason_leaves_the_other_saving_and_the_counter_alone():
+    coord = _coordinator([_day("2026-03-01", 3.0, 1.0, -0.5, sc=2.0, sc_total=None)])
+    assert realised_savings(coord, SAVINGS_NO_BATTERY_KEY).value is not None
+    attrs = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coord)
+    assert attrs["legacy_baseline_days_excluded"] == 1
 
 
 def test_reason_for_a_missing_soc_source_and_a_missing_ledger():

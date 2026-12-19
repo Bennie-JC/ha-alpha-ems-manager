@@ -17,9 +17,7 @@ from custom_components.alpha_ems_manager import alphaess_adapter as adapter
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_device import (
-    BOOLEAN_EXECUTION_OWNER,
     DISPATCH_CUTOFF_SOC,
-    DISPATCH_DURATION,
     DISPATCH_ENABLE,
     DISPATCH_MODE_SELECT,
     DISPATCH_POWER,
@@ -27,11 +25,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     device_charge_cutoff_percent,
     device_cutoff_percent,
     device_power_kw,
-    plan_dispatch_cleanup,
-    plan_dispatch_floor_hold,
-    plan_dispatch_stop,
 )
-from custom_components.alpha_ems_manager.dispatch import deadman_minutes
 from custom_components.alpha_ems_manager.ems.execution.executability import (
     PlanLimits,
     ViolationCode,
@@ -300,18 +294,6 @@ def test_a_failed_stop_keeps_the_pv_switch_untouched_until_it_lands() -> None:
     coord._abandon_execution.assert_not_called()
 
 
-def test_the_restore_plans_are_pure_and_write_no_flash_backed_register() -> None:
-    assert plan_dispatch_stop() == plan_dispatch_stop()
-    assert plan_dispatch_cleanup(4.0) == plan_dispatch_cleanup(4.0)
-    assert plan_dispatch_floor_hold(20, 20) == plan_dispatch_floor_hold(20, 20)
-    for step in (
-        plan_dispatch_stop()
-        + plan_dispatch_cleanup(4.0)
-        + plan_dispatch_floor_hold(20, 20)
-    ):
-        assert not step.entity_id.endswith("max_feed_to_grid")
-
-
 def _reserve(configured: float, discharge_floor: float | None):
     from custom_components.alpha_ems_manager.battery import BatteryReserve
 
@@ -331,51 +313,6 @@ _RESERVES = [
     pytest.param(_reserve(10, None), 11, id="on-not-raised"),
     pytest.param(_reserve(10, 30), 31, id="on-raised"),
 ]
-
-
-@pytest.mark.parametrize("scope", [const.STOP_SCOPE_ROW, const.STOP_SCOPE_CAMPAIGN])
-@pytest.mark.parametrize(("reserve", "expected_floor"), _RESERVES)
-def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
-    reserve, expected_floor, scope
-) -> None:
-    sent: list = []
-    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
-    coord.data = (
-        {} if reserve is None else {"battery_plan": SimpleNamespace(reserve=reserve)}
-    )
-    written: list = []
-    base_send = coord._async_send_locked
-
-    async def send(steps, *, now, verify):
-        written.append(steps)
-        return await base_send(steps, now=now, verify=verify)
-
-    coord._async_send_locked = send
-    asyncio.run(
-        coord._async_stop_dispatch(
-            NOW, MagicMock(dispatch_duration_minutes=20.0), "row", scope=scope
-        )
-    )
-    assert len(written) == 2
-    assert written[0] == plan_dispatch_stop()
-    second = written[1]
-    if expected_floor is None:
-        assert second == plan_dispatch_cleanup(4.0)
-        return
-    # A hold: mode 2, power 0, cutoff at the floor, enable last, volatile only.
-    # A legacy 20-minute reading alternates to the first current dead-man (3 min).
-    assert second == plan_dispatch_floor_hold(expected_floor, 3.0)
-    by_entity = {s.entity_id: s for s in second}
-    assert by_entity[DISPATCH_POWER].value == 0.0
-    assert by_entity[DISPATCH_CUTOFF_SOC].value == float(expected_floor)
-    assert by_entity[DISPATCH_DURATION].value == 3.0
-    assert DISPATCH_MODE_SELECT in by_entity
-    assert second[-1].entity_id == DISPATCH_ENABLE
-    # The owner marker is claimed first, as every own arm does (#2113).
-    assert second[0].entity_id == BOOLEAN_EXECUTION_OWNER
-    assert second[0].service == "turn_on"
-    assert len(second) <= 7  # bounded writes per stop: the marker plus six
-    assert all(not s.entity_id.endswith("max_feed_to_grid") for s in second)
 
 
 # -- the floor hold is renewed, so it never lapses ---------------------------
@@ -400,120 +337,6 @@ def _hold_snapshot(*, active: bool, duration: float):
         dispatch_duration_minutes=duration,
         dispatch_cutoff_percent=None,
     )
-
-
-@pytest.mark.parametrize(("reserve", "expected_floor"), _RESERVES)
-def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
-    reserve, expected_floor
-) -> None:
-    from datetime import timedelta
-
-    sent: list = []
-    coord = _holding_coordinator(sent, reserve)
-    asyncio.run(
-        coord._async_stop_dispatch(
-            NOW,
-            _hold_snapshot(active=True, duration=20.0),
-            "row",
-            scope=const.STOP_SCOPE_ROW,
-        )
-    )
-    del sent[:]
-    if expected_floor is None:
-        # No floor applies: the cleanup ran, nothing is held and nothing renews.
-        assert coord._floor_hold is None
-        asyncio.run(
-            coord._async_renew_floor_hold(
-                NOW + timedelta(minutes=30), _hold_snapshot(active=False, duration=0)
-            )
-        )
-        assert sent == []
-        return
-    duration = deadman_minutes(None)  # beta.77.1: 3 min, renewed every minute
-    writes_per_quarter = 0
-    # Every minute for an hour: the written duration is never allowed to run out.
-    expires = NOW + timedelta(minutes=duration)
-    for minute in range(1, 61):
-        t = NOW + timedelta(minutes=minute)
-        before = len(sent)
-        asyncio.run(
-            coord._async_renew_floor_hold(
-                t, _hold_snapshot(active=True, duration=duration)
-            )
-        )
-        if len(sent) > before:
-            step_ids = [s[0] for s in sent[-1]]
-            assert DISPATCH_DURATION in step_ids
-            assert DISPATCH_CUTOFF_SOC in step_ids
-            assert DISPATCH_ENABLE not in step_ids  # volatile re-arm only
-            # The marker is re-claimed first (#2113), then mode and power.
-            assert step_ids[:3] == [
-                BOOLEAN_EXECUTION_OWNER,
-                DISPATCH_MODE_SELECT,
-                DISPATCH_POWER,
-            ]
-            duration = deadman_minutes(duration)
-            expires = t + timedelta(minutes=duration)
-            if minute <= 15:
-                writes_per_quarter += 1
-        assert t < expires, "the hold would have lapsed"
-    assert writes_per_quarter == 15  # one renewal per minute
-
-
-def test_an_expired_hold_is_written_again_in_full_at_the_floor() -> None:
-    sent: list = []
-    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
-    coord.store = SimpleNamespace(
-        execution_record=None, floor_hold=None, schedule_save=lambda: None
-    )
-    coord._carried = None
-    coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(10, 30))}
-    coord._floor_hold = (31, NOW)
-    asyncio.run(
-        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=False, duration=0.0))
-    )
-    assert sent == [
-        tuple((s.entity_id, s.service) for s in plan_dispatch_floor_hold(31, 20))
-    ]
-
-
-def test_a_run_taking_over_ends_the_hold_without_writing() -> None:
-    sent: list = []
-    coord = _holding_coordinator(sent, _reserve(10, None))
-    coord._floor_hold = (11, NOW)
-    coord.store = SimpleNamespace(
-        execution_record={"intent": "x"}, floor_hold=None, schedule_save=lambda: None
-    )
-    asyncio.run(
-        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
-    )
-    assert coord._floor_hold is None
-    assert sent == []
-
-
-def test_the_hold_ends_with_the_resting_cleanup_once_no_floor_applies() -> None:
-    sent: list = []
-    # A *known* plan without a floor; a plan still loading keeps the hold.
-    coord = _holding_coordinator(sent, _reserve(0, None))
-    coord._floor_hold = (31, NOW)
-    asyncio.run(
-        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
-    )
-    assert sent == []  # not due yet: nothing is written
-    assert coord._floor_hold is not None
-    # due now: floor gone -> stop then cleanup
-    from datetime import timedelta
-
-    coord._floor_hold = (31, NOW - timedelta(minutes=11))
-    del sent[:]
-    asyncio.run(
-        coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
-    )
-    assert sent[0] == ((DISPATCH_ENABLE, "turn_off"),)
-    assert sent[1] == tuple(
-        (s.entity_id, s.service) for s in plan_dispatch_cleanup(4.0)
-    )
-    assert coord._floor_hold is None
 
 
 # -- the PV curtail actuator --------------------------------------------------
@@ -708,16 +531,6 @@ def _arm(fake, situation, floor, power=None):
     return choice
 
 
-def test_the_situation_table_selects_mode_two_at_the_floor() -> None:
-    from custom_components.alpha_ems_manager import dispatch as d
-
-    hold = d.mode_for_situation(d.SITUATION_HOLD, floor_percent=15)
-    assert (hold.mode, hold.power_kw, hold.cutoff_percent) == (2, 0.0, 15)
-    dis = d.mode_for_situation(d.SITUATION_DISCHARGE_TO_FLOOR, floor_percent=15)
-    assert (dis.mode, dis.cutoff_percent, dis.executable) == (2, 15, True)
-    assert d.mode_for_situation(d.SITUATION_GRID_CHARGE, floor_percent=None).mode == 2
-
-
 def test_self_consumption_above_the_floor_stays_unconfirmed() -> None:
     from custom_components.alpha_ems_manager import dispatch as d
 
@@ -725,28 +538,6 @@ def test_self_consumption_above_the_floor_stays_unconfirmed() -> None:
     assert c.mode is None and c.executable is False
     assert "unconfirmed" in c.reason
     assert frozenset({2}) == const.CONTROL_EXECUTABLE_DISPATCH_MODES
-
-
-def test_no_floor_or_unknown_situation_selects_nothing() -> None:
-    from custom_components.alpha_ems_manager import dispatch as d
-
-    assert d.mode_for_situation(d.SITUATION_HOLD, floor_percent=None).mode is None
-    assert d.mode_for_situation("bogus", floor_percent=15).mode is None
-    assert d.mode_for_situation(None, floor_percent=15).executable is False
-
-
-async def test_hold_commands_zero_power_so_the_house_uses_the_grid(hass) -> None:
-    from custom_components.alpha_ems_manager import dispatch as d
-    from tests.fakes import FakeAlphaEss
-
-    fake = FakeAlphaEss(hass)
-    _arm(fake, d.SITUATION_HOLD, 15)
-    regs = fake.read_back()
-    # Dispatching at zero battery power: the battery neither charges nor
-    # discharges, so the house load is served by the grid (and PV).
-    assert fake.inverter_mode() == "dispatch"
-    assert regs[DISPATCH_POWER] == 0.0
-    assert regs[DISPATCH_CUTOFF_SOC] == 15.0
 
 
 async def test_discharge_never_goes_below_the_floor_cutoff(hass) -> None:

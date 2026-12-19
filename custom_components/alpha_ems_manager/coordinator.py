@@ -26,8 +26,6 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
 )
@@ -71,13 +69,13 @@ from .alphaess_device import (
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_MODE_MAP,
     DISPATCH_MODE_PV_ONLY_CHARGE,
     DISPATCH_MODE_SELECT,
-    DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
+    EPS_SAFE_SOURCE_UNPROVEN,
     FAMILIES,
-    LEGACY_DISPATCH_DEADMAN_MINUTES,
     SENSOR_DISPATCH_START,
     SERVICE_TURN_ON,
     CommandStep,
@@ -95,7 +93,6 @@ from .alphaess_device import (
     plan_dispatch_arm,
     plan_dispatch_cleanup,
     plan_dispatch_cutoff,
-    plan_dispatch_floor_hold,
     plan_dispatch_power,
     plan_dispatch_rearm,
     plan_dispatch_stop,
@@ -112,6 +109,7 @@ from .alphaess_recognition import (
 )
 from .api import load_forecast_from
 from .backup_reserve import (
+    FINANCIAL_MAX_RAISE_S,
     GUARD_INVERTER,
     BackupReserveWriter,
     async_write_backup_reserve,
@@ -154,6 +152,7 @@ from .const import (
     CAMPAIGN_MEASUREMENT_RESOLUTION_PERCENT,
     CAMPAIGN_ORPHAN_GRACE_MINUTES,
     CAMPAIGN_REACHABILITY_RULE,
+    CAMPAIGN_RESTART_MAX_S,
     CAMPAIGN_SUCCESS_TOLERANCE_FRACTION,
     CAMPAIGN_SUCCESS_TOLERANCE_PER_QUARTER_KWH,
     CAMPAIGN_TARGET_UNAVAILABLE,
@@ -284,6 +283,7 @@ from .const import (
     DEADMAN_EXPECTED_END_TOLERANCE,
     DEADMAN_REVIEW_MIN_AGE,
     DEADMAN_SHORT_RETRY,
+    DECISION_MODEL_SELF_CONSUME,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
@@ -331,10 +331,10 @@ from .const import (
     EXECUTION_FAILED_STOP_REASONS,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
-    EXECUTION_INTENT_PV_ONLY_CHARGE,
     EXECUTION_OWNER_STOP_REASONS,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_COHERENCE_LOST,
+    EXECUTION_STOP_DEADMAN_NOT_SHORT,
     EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_EXTERNAL_WRITER,
     EXECUTION_STOP_MANUAL_TAKEOVER,
@@ -346,7 +346,6 @@ from .const import (
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
     EXECUTION_STOP_SAFETY,
-    EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
@@ -358,21 +357,12 @@ from .const import (
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_VERIFY_PV_SWITCH_ON,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
-    FLOOR_ENFORCE_ABOVE_FLOOR,
-    FLOOR_ENFORCE_BACKOFF,
-    FLOOR_ENFORCE_BUSY,
-    FLOOR_ENFORCE_FAILED,
-    FLOOR_ENFORCE_HELD,
-    FLOOR_ENFORCE_NO_FLOOR,
-    FLOOR_ENFORCE_NO_READBACK,
-    FLOOR_ENFORCE_NOT_LIVE,
-    FLOOR_ENFORCE_NOT_OWN_MODE,
-    FLOOR_ENFORCE_NOT_OWNED,
+    FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     FLOOR_ENFORCE_OUTAGE,
-    FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE,
-    FLOOR_ENFORCE_WRITTEN,
-    FLOOR_HOLD_RENEW_MINUTES,
-    FLOOR_HOLD_RENEW_SLACK_SECONDS,
+    FLOOR_HOLD_REARM_MARGIN_PERCENT,
+    GAP_REASON_CAMPAIGN_ENDED_NO_START,
+    GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+    GAP_REASON_RESTORED_RUN_NOT_STARTED,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -505,13 +495,12 @@ from .const import (
     QUARTER_END_NEVER_OPENED,
     QUARTER_END_SAFETY,
     QUARTER_END_TARGET_REACHED,
+    QUARTER_EXPIRED_MIN_AGE_S,
     QUARTER_MINUTES,
     QUARTER_SECONDS,
     QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION,
     QUARTER_TARGET_TOLERANCE_KWH,
     REALIZED_BENEFIT_BASIS_VERSION,
-    REASON_AT_RESERVE,
-    REASON_BELOW_RESERVE,
     REASON_VOCABULARY_CAMPAIGN_END,
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
@@ -576,12 +565,10 @@ from .const import (
 from .control import align_with_decision, decision_intent
 from .discharge_cutoff_read import discharge_cutoff_entity_pending
 from .dispatch import (
-    SITUATION_HOLD_STORE_PV,
     ChargeLimits,
     QuarterProgress,
     deadman_minutes,
     decide_for_intent,
-    mode_for_situation,
     permitted_sign,
     sign_matches_intent,
     tick_energy_cap_kw,
@@ -599,8 +586,6 @@ from .ems.emergency_reserve.enforcement_status import (
     BLOCK_ENTITY_UNAVAILABLE,
     BLOCK_READBACK_MISMATCH,
     ReserveEnforcementStatus,
-    attempt_due,
-    next_status,
 )
 from .ems.emergency_reserve.learned import ReserveSuggestion
 from .ems.emergency_reserve.runtime import (
@@ -615,18 +600,7 @@ from .ems.execution.export_gate import (
     option_block_reason,
 )
 from .ems.execution.external_writes import ExternalWriteTracker
-from .ems.execution.hold_execution import (
-    DECISION_WRITE_HOLD,
-    HoldExecutionRecord,
-    HoldQuarterLog,
-    decide_hold_execution,
-)
-from .ems.execution.lp_floor_hold import (
-    REASON_ABOVE_FLOOR,
-    decide_lp_floor_hold,
-    floor_hold_needed,
-    floor_hold_rearm_margin,
-)
+from .ems.execution.financial_reserve_target import financial_reserve_target
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -696,9 +670,11 @@ from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
 from .ems_plan_view import (
     PLAN_SOURCE_LP,
+    HoldExecutionRecord,
     LpPlanView,
     iso_utc,
     lp_plan_projection,
+    lp_series_rows,
 )
 from .ems_price_backfill import PriceBackfill
 from .ems_price_client import PriceHttpClient
@@ -770,7 +746,6 @@ from .ems_runtime.registry_notice import (
     effective_rules,
     resolve_timeline,
 )
-from .ems_runtime.reserve_enforcement_notice import sync_reserve_enforcement_issue
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -913,6 +888,7 @@ from .safety import (
     safe_discharge_power_kw,
     start_continues_previous_window,
 )
+from .seal_gaps import classify_day_gaps
 from .sensor_provider import (
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_SEALING_PENDING,
@@ -1003,6 +979,14 @@ _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
 DISPATCH_WRITE_FULL = "full"
 DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
+
+_OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
+
+
+def _ownership_is_ours(ownership: str) -> bool:
+    """Return whether a dispatch is ours: a run of ours or our own hold."""
+    return ownership in _OUR_DISPATCH_STATES
+
 
 _DISPATCH_WRITE_REFUSED_STATES = frozenset(
     {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING, OWNERSHIP_OWN_HOLD}
@@ -1220,6 +1204,9 @@ def _price_source_order(raw: Any) -> tuple[str, ...]:
     return DEFAULT_OWN_PRICE_SOURCE_ORDER
 
 
+#: Bound of the best-effort return to the emergency level on unload.
+_RELEASE_FINANCIAL_TIMEOUT_S = 15.0
+
 #: Upper bound for one probe round (eleven reads of 10 s each, plus slack).
 _REGISTER_PROBE_ROUND_TIMEOUT = 150.0
 
@@ -1235,7 +1222,11 @@ def _restore_backup_reserve(coordinator: Any) -> None:
     if isinstance(last, str) and (when := dt_util.parse_datetime(last)):
         age = (dt_util.utcnow() - when).total_seconds()
     writer.restore(
-        raw, day=dt_util.now().date().isoformat(), now=time.monotonic(), age_s=age
+        raw,
+        day=dt_util.now().date().isoformat(),
+        now=time.monotonic(),
+        age_s=age,
+        now_utc=dt_util.utcnow().timestamp(),
     )
 
 
@@ -2830,6 +2821,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: they recognise a run continuing into the next window (#2113).
         self._last_start_action: str | None = None
         self._last_start_window_end: datetime | None = None
+        #: When the last campaign-scoped stop landed (#3084); read by the start
+        #: cooldown so the next campaign's row is not refused as a flap.
+        self._last_campaign_end_at: datetime | None = None
         self._last_own_stop: tuple[str | None, datetime] | None = None
         #: The last verified owned stop and the ten before it, for diagnostics.
         self._last_stop: dict[str, Any] | None = None
@@ -2873,7 +2867,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # before the enable, and a correction landing between them would arm a
         # dispatch against half-written values.
         self._execution_lock = asyncio.Lock()
-        self._soc_evaluation_pending = False
         # --- beta.27: the per-quarter execution envelope ---------------------
         #: The quarter currently authorised for execution. Carried in its own
         #: right, because a run that ends at a boundary used to leave the quarter
@@ -3176,6 +3169,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: previous process would be worse than an absence.
         self._last_seal_attempt_at: str | None = None
         self._last_seal_count: int | None = None
+        self._last_seal_gap_days: list[dict[str, Any]] = []
         self._last_seal_blocked_reason: str | None = None
         #: Memo for :meth:`unsealed_day_reasons`, on the same terms. beta.51.
         self._unsealed_reasons_cache: tuple[Any, dict[str, Any]] | None = None
@@ -3313,22 +3307,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._deadman_pending: tuple[float, datetime] | None = None
         self._deadman_fallback_since: datetime | None = None
         self._deadman_warned = False
-        #: The floor hold left running after a row end or stop: the rounded floor
-        #: it was written at and when it was last written. It is renewed by the
-        #: physical tick until a run takes over or no floor applies any more.
-        self._floor_hold: tuple[int, datetime] | None = None
+        #: Diagnostics only: the last read-back verdict (``None`` = nothing read back
+        #: yet), when the last short write was made and the last applied duration
+        #: read back (seconds).
+        self._deadman_verdict: bool | None = None
+        self._deadman_written_at: datetime | None = None
+        self._deadman_readback_s: float | None = None
         #: Whether the current LP row is an explicit ``hold`` (set each physical
         #: tick). While set, the above-floor hysteresis does not release the hold.
         self._explicit_hold_row_now: bool = False
-        #: Dispatch mode of the floor hold last written (2, or 1 for the gated
-        #: PV-storing hold). Not persisted: after a restart the first renewal
-        #: re-decides and, when the decision is mode 1, writes it once.
-        self._floor_hold_written_mode: int = DISPATCH_MODE_SOC_CONTROL
         #: The hold-execution decision for the current plan quarter; ``None``
         #: when the current row is not a hold. Not persisted.
         self._hold_execution_record: HoldExecutionRecord | None = None
         #: Executed explicit hold quarters, at most 96, diagnostics only.
-        self.hold_quarter_log: HoldQuarterLog = HoldQuarterLog()
         #: The dispatch mode register as the physical tick last read it (shown
         #: read-only on the reserve status card; never used to decide anything).
         self.dispatch_register_mode: float | None = None
@@ -3414,15 +3405,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Register probe round failed", exc_info=True)
             await asyncio.sleep(runner.interval)
 
-    async def _async_backup_reserve_step(self, now: datetime) -> None:
-        """One managed backup reserve cycle. Never raises, never blocks a refresh.
-
-        The target is the emergency-reserve component, not the effective minimum
-        SoC. Armed only with the option on and a probe hub set.
-        """
+    def _bind_backup_reserve_writer(self) -> Any:
+        """Bind the hub read and write once and return the writer (or ``None``)."""
         writer = getattr(self, "backup_reserve", None)
         if writer is None:
-            return
+            return None
         hub = self.config.probe_hub
         if hub and writer._read is None:
             reader = HubHoldingReader(self.hass, hub, self.config.probe_unit)
@@ -3433,27 +3420,105 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             writer.bind(reader.read_holding_registers, _write)
         writer.probe_interval_s = self.config.probe_interval
-        before = (writer.to_dict()["total"], writer.mismatch)
+        return writer
+
+    async def _async_run_backup_reserve_step(
+        self, writer: Any, now: datetime, **financial: Any
+    ) -> None:
+        """Run one writer step and persist the writer when its state changed."""
+        before = writer.to_dict()
+        before_mismatch = writer.mismatch
+        await writer.async_step(
+            now=time.monotonic(),
+            day=now.date().isoformat(),
+            now_iso=now.isoformat(),
+            option_on=self.config.managed_backup_reserve,
+            release_enabled=self.config.inverter_guards_reserve,
+            hub_set=bool(self.config.probe_hub),
+            reserve_pct=self._reserve_percent_now(),
+            target_source=reserve_target_source(
+                self.emergency_reserve,
+                self.config.emergency_reserve_override_percent,
+            ),
+            cutoff_pct=read_discharge_cutoff_percent(self.hass),
+            outage_suspected=self._outage_gate_open(),
+            **financial,
+        )
+        if writer.to_dict() != before or writer.mismatch != before_mismatch:
+            self.runtime_store.set_section("backup_reserve", writer.to_dict())
+
+    def _financial_reserve_handover(self, now: datetime) -> dict[str, Any]:
+        """The financial target and its end for the writer, from the live plan.
+
+        Computed every cycle from the current SoC. Nothing (an empty dict) when
+        control is not active, during an outage or with an unknown outage
+        source, without a steering LP plan or without a hold-worthy row now.
+        """
+        if (
+            self.control_mode != CONTROL_MODE_ACTIVE
+            or not self.config.control_execution_enabled
+            or self._outage_gate_open()
+        ):
+            return {}
+        rows = lp_series_rows(
+            self.lp_plan_view(),
+            None,
+            bool(getattr(self.config, "allow_grid_charging", True)),
+        )
+        soc = self._read_soc_percent()
+        result = financial_reserve_target(
+            rows,
+            soc,
+            self._reserve_percent_now(),
+            now,
+            FINANCIAL_MAX_RAISE_S,
+        )
+        if result is None:
+            return {}
+        target, until = result
+        return {
+            "financial_target": float(target),
+            "financial_until": time.monotonic() + (until - now).total_seconds(),
+            "soc_pct": soc,
+        }
+
+    async def _async_backup_reserve_step(self, now: datetime) -> None:
+        """One managed backup reserve cycle. Never raises, never blocks a refresh.
+
+        The target is the emergency-reserve component, not the effective minimum
+        SoC. Armed only with the option on and a probe hub set.
+        """
+        writer = self._bind_backup_reserve_writer()
+        if writer is None:
+            return
         try:
-            await writer.async_step(
-                now=time.monotonic(),
-                day=now.date().isoformat(),
-                now_iso=now.isoformat(),
-                option_on=self.config.managed_backup_reserve,
-                release_enabled=self.config.inverter_guards_reserve,
-                hub_set=bool(hub),
-                reserve_pct=self._reserve_percent_now(),
-                target_source=reserve_target_source(
-                    self.emergency_reserve,
-                    self.config.emergency_reserve_override_percent,
-                ),
-                cutoff_pct=read_discharge_cutoff_percent(self.hass),
-                outage_suspected=self._outage_gate_open(),
-            )
-            if (writer.to_dict()["total"], writer.mismatch) != before:
-                self.runtime_store.set_section("backup_reserve", writer.to_dict())
+            try:
+                financial = self._financial_reserve_handover(now)
+            except Exception:
+                # The emergency level always wins: a failing financial target
+                # must never keep the emergency reserve from being written.
+                _LOGGER.debug("Financial reserve handover failed", exc_info=True)
+                financial = {}
+            await self._async_run_backup_reserve_step(writer, now, **financial)
         except Exception:
             _LOGGER.debug("Backup reserve step failed", exc_info=True)
+
+    async def async_release_financial_reserve(self) -> None:
+        """Return a financially raised reserve to the emergency level (unload).
+
+        Best effort and bounded: it never raises and waits at most
+        ``_RELEASE_FINANCIAL_TIMEOUT_S``. With no raise active it writes nothing.
+        The end time of the raise and the startup check cover a failed write.
+        """
+        writer = self._bind_backup_reserve_writer()
+        if writer is None or not writer.financial_active:
+            return
+        try:
+            writer.drop_financial()
+            async with asyncio.timeout(_RELEASE_FINANCIAL_TIMEOUT_S):
+                await self._async_run_backup_reserve_step(writer, dt_util.now())
+        except Exception:
+            _LOGGER.debug("Financial reserve release failed", exc_info=True)
 
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
@@ -3512,7 +3577,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # whereas progress must be re-measured from evidence rather than trusted
         # from a snapshot taken before the lights went out.
         self._execution_revisions = dict(self.store.execution_revisions)
-        self._restore_floor_hold(dt_util.utcnow())
         self._restore_pv_off_claim()
         self._restore_diagnostics_counters()
 
@@ -3681,15 +3745,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-        # The floor hold is armed on an SoC change inside the re-arm margin, not
-        # only on the 60 s tick: the SoC can cross the threshold between samples.
-        if self.config.battery_soc_entity:
-            self.entry.async_on_unload(
-                async_track_state_change_event(
-                    self.hass, [self.config.battery_soc_entity], self._handle_soc_change
-                )
-            )
-
         start_weather_refresh(self)
         self.entry.async_on_unload(
             async_track_time_interval(
@@ -3738,7 +3793,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # value is deliberately not restored, so those seconds accrue no energy and
         # no coverage: the gap is reported, never filled in.
         self._sample(dt_util.now())
-        self._schedule_early_floor_hold()
         self._arm_quarter_watchdog()
 
     @callback
@@ -3756,24 +3810,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         registry, terms = catalogue_and_terms(self.config)
         self.tariff_status_check_all = check_all_suppliers(
             registry, effective_rules(), today, terms
-        )
-
-    @callback
-    def _schedule_early_floor_hold(self) -> None:
-        """Run one physical tick right after load, so the floor hold is re-asserted.
-
-        **The own floor hold does not wait for the first sixty-second tick.**
-        The hold is renewed and enforced only inside the physical tick
-        (``_async_correct_setpoint``), whose first run is a full
-        ``SAFETY_SAMPLE_SECONDS`` after load. After an HA restart a reset that
-        turned the dispatch off left the volatile hold missing for that long.
-        One tick now runs the same path: the same snapshot, locked send site and
-        gates (live controller, own mode or LP hold step, no run owning the
-        battery, a floor applies, a running dispatch is ours), so a hold already
-        active in read-back writes nothing and no new snapshot read is added.
-        """
-        self.hass.async_create_task(
-            self._async_physical_tick(dt_util.as_local(dt_util.now()))
         )
 
     @callback
@@ -4280,58 +4316,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self.async_refresh())
 
     @callback
-    def _handle_soc_change(self, event: Event) -> None:
-        """Arm the floor hold on an SoC change inside the re-arm margin.
-
-        Writes nothing itself. It returns when control is not active, a hold is
-        already in memory, the new state is unknown, the SoC is above
-        ``floor + margin``, the execution lock is held or an evaluation is
-        already pending; otherwise it schedules one evaluation of the tick's
-        floor-hold path. The 60 s tick stays as the fallback.
-        """
-        if self.control_mode != CONTROL_MODE_ACTIVE:
-            return
-        if not self.config.control_execution_enabled:
-            return
-        if getattr(self, "_floor_hold", None) is not None:
-            return
-        if getattr(self, "_soc_evaluation_pending", False):
-            return
-        if self._inverter_guards_reserve():
-            return  # the inverter is the one guard: no hold evaluation to trigger
-        new_state = event.data.get("new_state")
-        if new_state is None or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
-            return
-        soc = self._read_soc_percent()
-        wanted = self._floor_hold_percent()
-        if soc is None or wanted is None:
-            return
-        if soc > wanted + self._floor_hold_margin_percent():
-            return
-        if self._execution_lock.locked():
-            return
-        self._soc_evaluation_pending = True
-        self.hass.async_create_task(self._async_soc_evaluation(dt_util.utcnow()))
-
-    async def _async_soc_evaluation(self, now: datetime) -> None:
-        """Run the tick's floor-hold path once for an SoC event (lock, no queue)."""
-        try:
-            if self._execution_lock.locked():
-                return
-            async with self._execution_lock:
-                snapshot = read_snapshot(self.hass, options=self._schedule_options)
-                self._refresh_known_inverter_cutoff()
-                self._refresh_explicit_hold_row(now, snapshot)
-                await self._async_enforce_floor_hold(now, snapshot)
-        except Exception:
-            _LOGGER.exception(
-                "The SoC-triggered floor-hold evaluation failed; the next tick "
-                "will retry"
-            )
-        finally:
-            self._soc_evaluation_pending = False
-
-    @callback
     def _handle_safety_sample(self, now: datetime) -> None:
         """Advance integration even while the source is quiet, then correct.
 
@@ -4449,19 +4433,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._schedule_counters_save()
         await self._async_pv_switch(now, snapshot)
         await self._async_outage_stop(now, snapshot)
-        await self._async_renew_floor_hold(now, snapshot)
-        # A run that has not armed commands nothing -- its window still closed,
-        # or open with nothing commanded -- so neither it nor its open quarter
-        # keeps the floor hold away; its own start replaces the hold (#2113).
-        # Without a record no step below acts on the battery (every correction
-        # and stop needs an owned dispatch, and ownership needs the record).
-        if ended is None and not self._run_owns_battery(now, snapshot):
-            await self._async_enforce_floor_hold(now, snapshot)
-            if getattr(self, "_floor_hold", None) is not None:
-                # The hold is the authority for what is running; the orphan stop
-                # below must not turn it back into the 4 % cleanup.
-                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
-                return
 
         if ended is not None:
             # The row that was being executed has finished. Close it whatever
@@ -4593,6 +4564,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # dispatch with no row to aim it is ended here, at the scope a finished
             # row has, and an unverified stop keeps its evidence for the next tick.
             pending = self._unrecorded_end
+            if self._quarter_expired_is_premature(now):
+                # A run that has just started is not stopped for an expired row
+                # while no row of its own plan has reached its window end (#3084).
+                self._note_early_quarter_stop(now, "tick_orphan", prevented=True)
+                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                return
+            self._note_early_quarter_stop(now, "tick_orphan")
             if pending is not None:
                 self._accrue_unrecorded_end(now)
             scope = self._completion_scope(
@@ -4701,6 +4679,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_stop_dispatch(
                 now, snapshot, EXECUTION_STOP_SAFETY, scope=STOP_SCOPE_ABORT
             )
+            return
+        if await self._async_stop_unconfirmed_deadman(now, snapshot):
             return
         decision = self._dispatch_setpoint(now)
         if decision is None:
@@ -4911,6 +4891,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # mechanism: a double call is already harmless.
         self._accrue_campaign_progress(row, self._row_objective_kwh(row))
         if stop:
+            self._note_early_quarter_stop(now, "end_row")
             # **Which scope, and beta.36 is the first release that asks. **
             #
             # ``stop`` means "no row covers *this instant*", which is not the same
@@ -5029,6 +5010,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``_campaign_id = None`` in between. The 2026-08-30 terminal reported
         # 0.27 kWh where its own three rows had realised 0.548.
         self._accrue_campaign_progress(finished, self._row_objective_kwh(finished))
+        if stop_reason == EXECUTION_STOP_QUARTER_EXPIRED:
+            self._note_early_quarter_stop(now, "end_quarter")
         await self._async_stop_dispatch(now, snapshot, stop_reason, scope=scope)
         (
             self._quarter_battery_kwh,
@@ -7677,6 +7660,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._hold_reason = hold_reason
         # A rest inside the run is still the run: its dead-man is renewed on this
         # tick exactly as a moving run's is, after the zero when one is written.
+        if await self._async_stop_unconfirmed_deadman(now, snapshot):
+            return
         rearm = self._own_run_rearm(now, snapshot)
         if self._applied_setpoint_kw == 0.0:
             self._quarter_hold_failures = 0
@@ -7751,6 +7736,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or getattr(self, "_outage_active", False)
             or self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
         ):
+            return ()
+        if not self._deadman_confirmed_short(snapshot, now):
+            # D-0387: never renew a run on an unconfirmed short timer; the tick
+            # stops it (``deadman_not_short``) instead.
             return ()
         return plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
 
@@ -9228,7 +9217,73 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         minutes = deadman_minutes(previous, fallback=fallback)
         if now is not None:
             self._deadman_pending = None if fallback else (minutes, now)
+            if not fallback:
+                self._deadman_written_at = now
         return minutes
+
+    @staticmethod
+    def _deadman_readback(snapshot: Any, written_at: datetime | None) -> float | None:
+        """Return the applied dead-man seconds the inverter reports, else ``None``.
+
+        The dispatch-time register first, else the timer end minus the write time
+        (the inputs of :meth:`_deadman_not_applied`). Never an invented value.
+        """
+        register = getattr(snapshot, "dispatch_time_s", None)
+        if isinstance(register, int | float) and not isinstance(register, bool):
+            return float(register)
+        finishes = getattr(snapshot, "dispatch_timer_finishes_at", None)
+        if isinstance(finishes, datetime) and written_at is not None:
+            return (finishes - written_at).total_seconds()
+        return None
+
+    def dispatch_diagnostics(self, snapshot: Any = None) -> dict[str, Any]:
+        """Return the per-dispatch mode and dead-man diagnostics (read only).
+
+        ``eps_safe`` comes from ``DISPATCH_MODE_MAP`` (False, unproven: D-0387).
+        ``deadman_applied`` follows the last read-back and is ``False`` while the
+        fallback is active; ``deadman_s`` is the read-back duration, ``None``
+        without one.
+        """
+        if snapshot is not None:
+            mode = getattr(snapshot, "dispatch_mode", None)
+            readback = self._deadman_readback(
+                snapshot, getattr(self, "_deadman_written_at", None)
+            )
+        else:
+            mode = getattr(self, "dispatch_register_mode", None)
+            readback = getattr(self, "_deadman_readback_s", None)
+        info = DISPATCH_MODE_MAP.get(mode) if isinstance(mode, int) else None
+        fallback = getattr(self, "_deadman_fallback_since", None) is not None
+        verdict = getattr(self, "_deadman_verdict", None)
+        return {
+            "dispatch_mode": mode,
+            "eps_safe": False if info is None else info.eps_safe,
+            "eps_safe_source": (
+                EPS_SAFE_SOURCE_UNPROVEN if info is None else info.eps_safe_source
+            ),
+            "deadman_s": readback,
+            "deadman_applied": False if fallback else verdict,
+        }
+
+    @callback
+    def _deadman_confirmed_short(self, snapshot: Any, now: datetime) -> bool:
+        """Return whether the inverter is established to apply the short dead-man.
+
+        D-0387: a run (charge/discharge dispatch) is only started, renewed or kept
+        while this holds; unproven is unsafe. It is False while the helper-native
+        5/10 minute fallback is active (``_deadman_fallback_since``), which a
+        read-back mismatch in :meth:`_deadman_review` sets, so there is no separate
+        flag. The review runs first, so the hourly retry that clears the fallback
+        and a fresh mismatch are both seen.
+
+        **Recovery.** The hourly retry only clears ``_deadman_fallback_since``;
+        nothing re-verifies by itself. The first run arm after the retry is the
+        verification: it writes 180 s and sets ``_deadman_pending``, and the review
+        reads it back after ``DEADMAN_REVIEW_MIN_AGE``. A mismatch re-enters the
+        fallback and the run is stopped at once (``deadman_not_short``).
+        """
+        self._deadman_review(snapshot, now)
+        return getattr(self, "_deadman_fallback_since", None) is None
 
     @callback
     def _deadman_review(self, snapshot: Any, now: datetime) -> bool:
@@ -9244,6 +9299,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         entered = False
         pending = getattr(self, "_deadman_pending", None)
+        if snapshot is not None:
+            self._deadman_readback_s = self._deadman_readback(
+                snapshot, getattr(self, "_deadman_written_at", None)
+            )
         if pending is not None and snapshot is not None:
             minutes, written_at = pending
             age = now - written_at
@@ -9252,6 +9311,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif age >= DEADMAN_REVIEW_MIN_AGE:
                 self._deadman_pending = None
                 if self._deadman_not_applied(snapshot, minutes, written_at):
+                    self._deadman_verdict = False
                     self._deadman_fallback_since = now
                     entered = True
                     if not getattr(self, "_deadman_warned", False):
@@ -9263,10 +9323,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             minutes,
                         )
                 else:
+                    self._deadman_verdict = True
                     self._deadman_warned = False
         since = getattr(self, "_deadman_fallback_since", None)
         if since is not None and not entered and now - since >= DEADMAN_SHORT_RETRY:
             self._deadman_fallback_since = None
+            self._deadman_verdict = None
         return entered
 
     @staticmethod
@@ -9641,50 +9703,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_pv_switch(self, now: datetime, snapshot: Any) -> None:
-        """Command PV off for an LP curtail row, and restore it on otherwise.
+        """Restore PV on when an earlier PV-off claim is still held.
 
-        Called first in the physical tick, with the execution lock held. A held
-        claim whose conditions ended (end of the window, a missing plan, a closed
-        flag) is restored first. PV-off is the floor hold written with PV off: mode
-        2, power 0 and the cutoff at ``max(write floor, read-back cutoff)``, which
-        this never lowers. **First use:** while no PV command is recorded the
-        PV-off is sent once as a controlled command; it counts only if the
-        read-back matches, otherwise PV is switched on again and no further PV-off
-        is sent.
+        Called first in the physical tick, with the execution lock held. No PV-off
+        is written any more: it was a power-0 hold sent through the dispatch, and
+        dispatch is now only active charge and discharge. A claim left over from
+        before (a restart, an older version) is released by switching PV on.
         """
-        row = self._curtail_row(now)
-        if row is None and not self._holds_pv_off_claim():
-            return
-        refusal = self._pv_off_refusal(now, snapshot, row)
         if self._holds_pv_off_claim():
-            if refusal is not None or self._pv_restore_pending:
-                await self._async_restore_pv_on(now)
-            return
-        if refusal is not None or self.config.dry_run:
-            return
-        if self._run_owns_battery(now, snapshot):
-            return
-        wanted = self._held_floor_percent(snapshot)
-        floor = None if wanted is None else self._safe_dispatch_cutoff(wanted)
-        if floor is None:
-            self._note_no_readback(now, "pv_off")
-            return
-        duration = self._deadman_minutes(snapshot, now)
-        steps = plan_dispatch_floor_hold(
-            floor, duration, self._planning_mode_labels(), pv_enabled=False
-        )
-        # Claimed before the write, like every own arm: a PV-off that half landed
-        # is still restored by the claim.
-        self._set_pv_off_claim(True)
-        if await self._async_write_floor_hold(
-            steps, floor, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
-        ):
-            self._last_pv_command = False
-            return
-        if self._last_pv_command is None:
-            self._pv_first_use_failed = True
-        _LOGGER.warning("PV-off did not read back; PV is switched on again")
-        await self._async_restore_pv_on(now)
+            await self._async_restore_pv_on(now)
 
     async def _async_send_locked(
         self,
@@ -10004,63 +10031,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self._async_stop_dispatch(now, snapshot, reason, scope=STOP_SCOPE_ABORT)
 
-    def _set_floor_hold(self, value: tuple[int, datetime] | None) -> None:
-        """Set or clear the floor hold and persist its minimal record.
+    async def _async_stop_unconfirmed_deadman(
+        self, now: datetime, snapshot: Any
+    ) -> bool:
+        """Stop our own run at once when the short dead-man is not confirmed.
 
-        Only the held percent and the write time are stored, so a restart can
-        restore the hold; ownership still needs the exact read-back match.
+        Returns whether the run was stopped. Nothing is written for a hold or
+        when no run of ours owns the battery; no 5/10 minute duration is written
+        for the run (D-0387).
         """
-        self._floor_hold = value
-        record = (
-            None
-            if value is None
-            else {
-                "floor_percent": int(value[0]),
-                "written_at": value[1].isoformat(),
-            }
+        if not self._run_owns_battery(now, snapshot):
+            return False
+        if self._deadman_confirmed_short(snapshot, now):
+            return False
+        await self._async_stop_dispatch(
+            now, snapshot, EXECUTION_STOP_DEADMAN_NOT_SHORT, scope=STOP_SCOPE_ABORT
         )
-        if record == self.store.floor_hold:
-            return
-        self.store.floor_hold = record
-        self.store.schedule_save()
-
-    def _restore_floor_hold(self, now: datetime) -> None:
-        """Restore the persisted floor hold when it is still inside its dead-man.
-
-        The window is the longest dead-man ever written (the 20/25 minute legacy pair
-        included), so a hold the inverter has already let lapse is still *ours*:
-        the renewal then finds the dispatch inactive and writes the whole hold again
-        in the same tick, instead of leaving the reserve unprotected after a restart.
-        """
-        record = self.store.floor_hold
-        if record is None:
-            return
-        # An unreadable or stale record is ignored, never an error and never armed.
-        hold: tuple[int, datetime] | None = None
-        try:
-            percent = record["floor_percent"]
-            written = datetime.fromisoformat(record["written_at"])
-            if (
-                isinstance(percent, int)
-                and not isinstance(percent, bool)
-                and written.tzinfo is not None
-                and timedelta(0)
-                <= now - written
-                < timedelta(
-                    minutes=max(
-                        *DISPATCH_DEADMAN_MINUTES,
-                        *DEADMAN_FALLBACK_MINUTES,
-                        *LEGACY_DISPATCH_DEADMAN_MINUTES,
-                    )
-                )
-            ):
-                hold = (percent, written)
-        except (KeyError, TypeError, ValueError):
-            hold = None
-        if hold is None:
-            self._set_floor_hold(None)
-        else:
-            self._floor_hold = hold
+        return True
 
     async def _async_outage_stop(self, now: datetime, snapshot: Any) -> bool:
         """Stop a running hold or run once the outage gate is open.
@@ -10072,13 +10059,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if not getattr(self, "_outage_active", False):
             return False
-        active = bool(snapshot is not None and snapshot.dispatch_active)
         if self._run_owns_battery(now, snapshot):
             return await self._async_stop_dispatch(
                 now, snapshot, EXECUTION_STOP_SAFETY, scope=STOP_SCOPE_ABORT
             )
-        if getattr(self, "_floor_hold", None) is not None:
-            return await self._async_release_floor_hold(now, snapshot, active)
         return False
 
     def _outage_gate_open(self) -> bool:
@@ -10100,131 +10084,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         return grid.get("source", "none") != "none" and grid.get("status") == "unknown"
 
-    async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
-        """Renew the floor hold before its dead-man expires, with the lock held.
-
-        **A one-shot hold would lapse.** After a row end with no next row the
-        dispatch is left at mode 2, power 0 and the floor cutoff; when its duration
-        runs out AlphaESS returns to self-consumption and can drain below the
-        reserve. So the physical tick re-decides the floor and re-writes the volatile
-        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- inside the
-        180/150 s dead-man, as the tick renews a running run. If the
-        dispatch is found inactive the whole hold is written again.
-
-        The hold ends when a run takes over (its record exists and its dispatch
-        is active, or its start is still settling) or when no floor applies any
-        more, which is when the resting cleanup runs. An admitted run that has
-        not armed yet -- its window still closed, or its start not landed --
-        leaves the hold in place: the start is decided while the hold is in
-        memory (``own_floor_hold``) and replaces it (#2113).
-        """
-        hold = getattr(self, "_floor_hold", None)
-        if hold is None or getattr(self, "_outage_active", False):
-            # While the outage gate is open nothing is renewed: the stop path
-            # (``_async_outage_stop``) owns the hold and retries a failed stop.
-            return
-        if self._outage_source_blind():
-            # A configured source is blind: the hold lapses. It is stopped with
-            # the existing release path and never renewed (the cleanup carries
-            # the read-back cutoff only).
-            await self._async_release_floor_hold(
-                now, snapshot, bool(snapshot is not None and snapshot.dispatch_active)
-            )
-            return
-        if self._run_owns_battery(now, snapshot):
-            # A run commanding the battery is never overwritten, nor a start
-            # whose register has not gone active yet (``_run_owns_battery``). A
-            # record whose dispatch stays inactive past that window (a start that
-            # failed or is unverified) commands nothing, so the hold keeps being
-            # renewed below.
-            self._set_floor_hold(None)
-            return
-        active = bool(snapshot is not None and snapshot.dispatch_active)
-        held_floor, written_at = hold
-        due = (
-            (now - written_at).total_seconds()
-            >= FLOOR_HOLD_RENEW_MINUTES * 60 - FLOOR_HOLD_RENEW_SLACK_SECONDS
-        )
-        wanted = self._held_floor_percent()
-        if (
-            wanted is not None
-            and not getattr(self, "_explicit_hold_row_now", False)
-            and not self._floor_hold_needed_now(wanted, True)
-        ):
-            # Well above the floor a power-0 hold only blocks the battery while
-            # the house imports: release it, the inverter supplies the house.
-            await self._async_release_floor_hold(now, snapshot, active)
-            return
-        # A moved floor (a level change, an outage confirmed, the grid back) is
-        # re-sent at once; an unchanged one waits for the renewal. Both are
-        # volatile dispatch registers, never the persistent cutoff.
-        moved = wanted is not None and wanted != held_floor
-        mode = self._floor_hold_mode(wanted)
-        if mode != getattr(self, "_floor_hold_written_mode", mode):
-            # The chosen mode changed (the gate closed, the PV row ended): the
-            # new mode goes out at once, not at the next renewal.
-            moved = True
-        if active and not due and not moved:
-            return
-        if self._inverter_cutoff_pending():
-            # The restart window: no known inverter cutoff, so no write at the
-            # held (possibly low) floor and the hold record stays as it is.
-            self._note_no_readback(now, "restored_hold")
-            return
-        if wanted is None:
-            # No floor applies any more: the stop and the resting values.
-            if active and not await self._async_send_locked(
-                plan_dispatch_stop(),
-                now=now,
-                verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
-            ):
-                return
-            # The plain read-back, not ``_resting_cutoff``: a hold is in memory
-            # here, so ``wanted`` is ``None`` only when the plan is known and has
-            # no floor, or when the read-back is unreadable -- and in both cases
-            # ``_resting_cutoff`` would return the read-back itself.
-            await self._async_send_locked(
-                plan_dispatch_cleanup(self._discharge_cutoff_readback()),
-                now=now,
-                verify=None,
-            )
-            self._set_floor_hold(None)
-            return
-        safe_floor = self._safe_dispatch_cutoff(wanted)
-        if safe_floor is None:
-            self._note_no_readback(now, "floor_hold")
-            return
-        wanted = safe_floor
-        mode = self._floor_hold_mode(wanted)
-        if self.store.execution_record is not None:
-            # A record with nothing running (a start that raised or did not read
-            # back): the hold's claim replaces it, as in the enforcement path.
-            self._clear_execution_record()
-        duration = self._deadman_minutes(snapshot, now)
-        if active:
-            # The marker, then mode 2, power 0, cutoff, duration: every volatile
-            # register a reset could change, as the full hold writes them (minus
-            # enable and PV). The marker is re-claimed because a reset may have
-            # cleared it, and an unmarked hold reads as somebody else's (#2113).
-            steps = (
-                *plan_marker_claim(),
-                dispatch_mode_step(mode, self._planning_mode_labels()),
-                *plan_dispatch_power(0.0),
-                *plan_dispatch_cutoff(wanted),
-                *plan_dispatch_rearm(duration),
-            )
-        else:
-            steps = plan_dispatch_floor_hold(
-                wanted, duration, self._planning_mode_labels(), mode=mode
-            )
-        await self._async_write_floor_hold(
-            steps,
-            wanted,
-            now=now,
-            verify=EXECUTION_VERIFY_DISPATCH_FIELDS,
-            mode=mode,
-        )
-
     def _inverter_guards_reserve(self) -> bool:
         """Whether the inverter's backup reserve is the one guard right now.
 
@@ -10240,87 +10099,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:
             return False
 
-    @callback
-    def _floor_hold_needed_now(self, floor: int, holding: bool) -> bool:
-        """Return whether a power-0 hold may exist at the current SoC (hysteresis).
-
-        Never while the inverter guards the reserve (one guard, never both).
-        """
-        if self._inverter_guards_reserve():
-            return False
-        return floor_hold_needed(
-            soc_percent=self._read_soc_percent(),
-            floor_percent=floor,
-            holding=holding,
-            rearm_margin_percent=self._floor_hold_margin_percent(),
-            commanded_battery_kw=getattr(
-                getattr(self, "ems_live", None), "commanded_battery_kw", None
-            ),
-            capacity_kwh=getattr(self.config, "battery_capacity_kwh", None),
-            horizon_hours=QUARTER_MINUTES / 60.0,
-        )
-
-    def _floor_hold_margin_percent(self) -> float:
-        """Return the re-arm margin shared by the hold decision and the report."""
-        return floor_hold_rearm_margin(
-            capacity_kwh=getattr(self.config, "battery_capacity_kwh", None),
-            max_discharge_kw=getattr(self.config, "battery_max_discharge_kw", None),
-            tick_hours=QUARTER_MINUTES / 60.0,
-        )
-
-    def floor_hold_report(self) -> dict[str, Any]:
-        """Return what the guard diagnostics block shows of the fallback hold."""
-        hold = self._floor_hold
-        enforcement = self._floor_enforcement
-        return {
-            "armed": hold is not None,
-            "last_write_at": None if hold is None else hold[1].isoformat(),
-            "last_reason": None if enforcement is None else enforcement[0],
-        }
-
     def battery_held_at_floor(self) -> bool:
         """Return True while the battery sits on the emergency-reserve floor.
 
-        Display only: an armed floor-hold, or a known SoC at or below the
-        threshold of the arming decision. It does not claim to equal
+        Display only: a known SoC at or below the threshold of the arming
+        decision. It does not claim to equal
         the full arming decision, and it never reads, calls or writes.
         """
-        if self._floor_hold is not None:
-            return True
         soc = self._read_soc_percent()
         floor = self._floor_hold_percent()
         if soc is None or floor is None:
             return False
-        return soc <= floor + self._floor_hold_margin_percent()
-
-    async def _async_release_floor_hold(
-        self, now: datetime, snapshot: Any, active: bool
-    ) -> bool:
-        """Release our own hold: stop, then the resting cleanup, claim cleared.
-
-        The volatile dispatch is ended (never a discharge-capable dispatch) and
-        the resting values carry the read-back inverter cutoff, so no write is
-        below it; the persistent cutoff is not written. Returns whether the
-        claim was cleared; a stop that does not verify keeps the claim so the
-        next tick retries.
-        """
-        if active and not await self._async_send_locked(
-            plan_dispatch_stop(),
-            now=now,
-            verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
-        ):
-            return False
-        if active:
-            # Only a verified stop of a running dispatch: the receipt lets the
-            # release tail be read as our own, never as a foreign dispatch.
-            self._note_release_receipt(snapshot, now)
-        await self._async_send_locked(
-            plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
-            now=now,
-            verify=None,
-        )
-        self._set_floor_hold(None)
-        return True
+        return soc <= floor + FLOOR_HOLD_REARM_MARGIN_PERCENT
 
     def _planning_mode_labels(self) -> Any:
         """Return the labels to plan mode steps with: the select's own spelling.
@@ -10333,340 +10123,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None if hass is None else read_dispatch_mode_labels(hass)
         )
 
-    async def _async_write_floor_hold(
-        self,
-        steps: tuple[Any, ...],
-        floor: int,
-        *,
-        now: datetime,
-        verify: str | None,
-        mode: int = DISPATCH_MODE_SOC_CONTROL,
-    ) -> bool:
-        """Write the own floor hold, claim first, and return whether it landed.
-
-        **Like every own arm** (#2113): the claim is recorded before the first
-        write, so no read in between finds a running hold nothing names as ours,
-        and the steps claim the owner marker first. The claim of a hold is the
-        hold record (``_floor_hold`` and its persisted copy), never a run's
-        execution record: a hold must not look like an armed run. A write that
-        does not land restores the previous claim, so the next tick retries.
-        """
-        if self.reserve_gate_state == "closed":
-            return False  # no floor-hold command before the reserve attempt
-        if self._outage_source_blind():
-            return False  # a blind outage source: no new hold is written
-        previous = getattr(self, "_floor_hold", None)
-        previous_mode = getattr(
-            self, "_floor_hold_written_mode", DISPATCH_MODE_SOC_CONTROL
-        )
-        self._set_floor_hold((floor, now))
-        self._floor_hold_written_mode = mode
-        if mode == DISPATCH_MODE_PV_ONLY_CHARGE:
-            # The gated intent lets the adapter accept mode 1 (power 0 only).
-            sent = await self._async_send_locked(
-                steps,
-                now=now,
-                verify=verify,
-                intent=EXECUTION_INTENT_PV_ONLY_CHARGE,
-            )
-        else:
-            sent = await self._async_send_locked(steps, now=now, verify=verify)
-        if sent:
-            return True
-        self._set_floor_hold(previous)
-        self._floor_hold_written_mode = previous_mode
-        return False
-
-    @callback
-    def _hold_row_stores_pv(self) -> bool:
-        """Return whether the current explicit hold row may store PV.
-
-        A plain hold (discharge blocked, PV surplus welcome): not a full hold
-        (SoC at or above the plan ceiling, or unknown) and not an
-        emergency-reserve hold (the row's reason is at or below the reserve).
-        """
-        if not getattr(self, "_explicit_hold_row_now", False):
-            return False
-        live = getattr(self, "ems_live", None)
-        if getattr(live, "current_row_reason", None) in (
-            REASON_AT_RESERVE,
-            REASON_BELOW_RESERVE,
-        ):
-            return False
-        limits = getattr(getattr(self.battery_plan, "state", None), "limits", None)
-        ceiling = getattr(limits, "max_soc_percent", None)
-        soc = self._read_soc_percent()
-        return ceiling is not None and soc is not None and soc < ceiling
-
-    @callback
-    def _floor_hold_mode(self, floor: int | None) -> int:
-        """Return the dispatch mode the floor hold is written in right now.
-
-        Mode 1 (power 0, cutoff at the floor) only for a PV-storing hold row
-        while the mode-1 gate is open, no outage is active and the SoC is above
-        the mode-1 floor refusal; every other case is the mode-2 hold. Arm and
-        renewal ask this one helper, so a renewal never resets the arm's mode and
-        a gate that closed in between falls back to mode 2 at once.
-        """
-        if floor is None or getattr(self, "_outage_active", False):
-            return DISPATCH_MODE_SOC_CONTROL
-        if not getattr(self, "_mode1_open", False) or not self._hold_row_stores_pv():
-            return DISPATCH_MODE_SOC_CONTROL
-        choice = mode_for_situation(SITUATION_HOLD_STORE_PV, floor_percent=floor)
-        if choice.mode != DISPATCH_MODE_PV_ONLY_CHARGE:
-            return DISPATCH_MODE_SOC_CONTROL
-        if self.mode1_floor_refusal(self._read_soc_percent()) is not None:
-            return DISPATCH_MODE_SOC_CONTROL
-        return DISPATCH_MODE_PV_ONLY_CHARGE
-
-    async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
-        """Start the floor hold when the EMS is not steering; return the result.
-
-        Also when the LP steers a hold step that has reached the floor.
-
-        **The floor must hold when the planner cannot steer.** In own mode
-        (fallback, ``lp_missing``, and the first cycles after an HA restart, when
-        the in-memory hold is gone) nothing arms a dispatch, so AlphaESS runs
-        its native mode and may drain below the reserve. This writes the same
-        volatile floor hold as a row end does (mode 2, power 0, cutoff at the
-        rounded active floor), through the same locked send site, and
-        :meth:`_async_renew_floor_hold` keeps it alive from then on. It never
-        writes the persistent discharge cutoff.
-
-        Gates, in order: the controller is live (off and trial refuse), own mode
-        is active or the LP steers a hold step at the floor (a step the quarter
-        decision does not execute counts as a hold), no run record exists and no
-        admitted run has its window open (a run waiting for its window does not
-        block the hold; its start replaces it), a floor applies, and a dispatch
-        that is running is ours. The write is read back (enabled, and the cutoff
-        as sent). Idempotent: with a
-        hold in place this writes nothing, the renewal owns it. Retry and block
-        reasons are not decided here; the caller gets the result of this attempt.
-        """
-        if not attempt_due(
-            self.reserve_enforcement, self._reserve_enforcement_tried, now
-        ):
-            return FLOOR_ENFORCE_BACKOFF
-        result = await self._floor_enforcement_attempt(now, snapshot)
-        self._floor_enforcement = (result, now)
-        self._note_reserve_enforcement(result, now)
-        return result
-
-    @callback
-    def _note_reserve_enforcement(self, result: str, now: datetime) -> None:
-        """Fold one attempt into :attr:`reserve_enforcement` and the notice.
-
-        Only an attempt that wrote counts as a success or a failure. Off and
-        trial clear a stale failure; every other refusal to attempt (neither own
-        mode nor an LP-steered hold step at the floor,
-        a run in progress, no floor) leaves the status as it was.
-        """
-        if result in (FLOOR_ENFORCE_WRITTEN, FLOOR_ENFORCE_HELD):
-            new = next_status(self.reserve_enforcement, True, None)
-        elif result == FLOOR_ENFORCE_FAILED:
-            new = next_status(self.reserve_enforcement, False, self._send_failure)
-            self._reserve_enforcement_tried = now
-        elif result == FLOOR_ENFORCE_NOT_LIVE:
-            new = ReserveEnforcementStatus()
-        else:
-            return
-        if result != FLOOR_ENFORCE_FAILED:
-            self._reserve_enforcement_tried = None
-        if new != self.reserve_enforcement:
-            self.reserve_enforcement = new
-            sync_reserve_enforcement_issue(self.hass, new)
-
-    async def _async_stop_run_for_raised_reserve(
-        self, now: datetime, snapshot: Any
-    ) -> bool:
-        """Stop a running run whose cutoff the reserve has risen above.
-
-        A run keeps the cutoff it was armed with, and the hold is not written
-        while it runs. When the wanted floor is above that recorded cutoff and
-        SoC is within the re-arm margin of the wanted floor, the run is stopped
-        with the existing volatile stop (row scope: the plan survives); the
-        hold then takes over, at ``_safe_dispatch_cutoff``. A run's cutoff is
-        never lowered or re-written, and nothing persistent is written.
-        Returns whether a run was stopped.
-        """
-        record = self.store.execution_record
-        recorded = None if record is None else record.get("cutoff_soc_percent")
-        wanted = self._floor_hold_percent()
-        if recorded is None or wanted is None or wanted <= recorded:
-            return False
-        if not self._floor_hold_needed_now(wanted, False):
-            return False
-        return await self._async_stop_dispatch(
-            now, snapshot, EXECUTION_STOP_STAGE_A_HOLD, scope=STOP_SCOPE_ROW
-        )
-
-    async def _floor_enforcement_attempt(self, now: datetime, snapshot: Any) -> str:
-        if self.control_mode != CONTROL_MODE_ACTIVE:
-            return FLOOR_ENFORCE_NOT_LIVE
-        if not self.config.control_execution_enabled:
-            return FLOOR_ENFORCE_NOT_LIVE
-        if getattr(self, "_outage_active", False):
-            # The outage gate: no hold is written, a running one is stopped.
-            await self._async_outage_stop(now, snapshot)
-            return FLOOR_ENFORCE_OUTAGE
-        if self._outage_source_blind():
-            # A blind configured source: a hold of ours lapses, none is written.
-            if getattr(self, "_floor_hold", None) is not None:
-                await self._async_release_floor_hold(
-                    now,
-                    snapshot,
-                    bool(snapshot is not None and snapshot.dispatch_active),
-                )
-            return FLOOR_ENFORCE_OUTAGE
-        live = getattr(self, "ems_live", None)
-        own_mode = bool(getattr(live, "own_mode_active", False))
-        lp_steering = getattr(live, "source", None) == SOURCE_LP
-        if not own_mode and not lp_steering:
-            return FLOOR_ENFORCE_NOT_OWN_MODE
-        # Only a run that armed and runs (its record exists and its dispatch is
-        # active) is busy. An admitted run or an open quarter without a record,
-        # or a record a failed or unverified start left behind with nothing
-        # running, commands nothing, so it never keeps the hold away (#2113).
-        if self._run_owns_battery(now, snapshot):
-            if await self._async_stop_run_for_raised_reserve(now, snapshot):
-                return FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE
-            return FLOOR_ENFORCE_BUSY
-        if getattr(self, "_floor_hold", None) is not None:
-            return FLOOR_ENFORCE_HELD
-        wanted = self._floor_hold_percent()
-        if wanted is None:
-            if (
-                self._plan_floor_percent() is not None
-                or self._reserve_floor_percent() is not None
-            ):
-                return FLOOR_ENFORCE_NO_READBACK
-            return FLOOR_ENFORCE_NO_FLOOR
-        explicit_above = False
-        active = bool(snapshot is not None and snapshot.dispatch_active)
-        # Reached only with no in-memory hold (the ``_floor_hold`` check above
-        # returns first), so an own hold never lands here: this is the restart
-        # case, restored by the hold-restart work, not by ownership.
-        foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
-        if foreign:
-            return FLOOR_ENFORCE_NOT_OWNED
-        # **A mode-1 row at its floor gets the hold instead.** The arm refused
-        # mode 1 (the guard below is the same one), so the floor hold is written
-        # here without waiting for an LP hold step.
-        quarter = getattr(self, "_quarter", None)
-        mode1_at_floor = (
-            quarter is not None and self._mode1_send_refusal(quarter.intent) is not None
-        )
-        if not own_mode and not mode1_at_floor:
-            # LP steering: write only for a hold step that has reached the floor.
-            # What runs is read back, not taken from the quarter decision: a
-            # charge the decision plans but whose start was refused commands
-            # nothing, so it must not keep the hold away (#2113). A running
-            # dispatch reaching here is ours (the foreign check returned above).
-            running_kw = 0.0
-            if active:
-                running_kw = float(snapshot.dispatch_setpoint_kw or 0.0)
-            decision = decide_lp_floor_hold(
-                lp_steering=lp_steering,
-                commanded_battery_kw=getattr(live, "commanded_battery_kw", None),
-                executed_battery_kw=running_kw,
-                soc_percent=self._read_soc_percent(),
-                wanted_floor_percent=wanted,
-                run_in_progress=self._run_owns_battery(now, snapshot),
-                dispatch_foreign=foreign,
-                rearm_margin_percent=self._floor_hold_margin_percent(),
-            )
-            explicit = getattr(self, "_explicit_hold_row_now", False)
-            if not decision.write and not (
-                explicit and decision.reason == REASON_ABOVE_FLOOR
-            ):
-                return decision.reason
-            if not decision.write:
-                # An explicit hold row above the floor: the volatile hold is the
-                # plan's decision, so the shared decision says write or why not.
-                held = getattr(self, "_hold_execution_record", None)
-                if held is None or held.decision != DECISION_WRITE_HOLD:
-                    return FLOOR_ENFORCE_NO_READBACK if held is None else held.reason
-                explicit_above = True
-        if not explicit_above and not self._floor_hold_needed_now(wanted, False):
-            # Above the re-arm margin no hold is written; an own dispatch left
-            # behind (a restart lost the in-memory claim) is released now.
-            if active:
-                await self._async_release_floor_hold(now, snapshot, True)
-            return FLOOR_ENFORCE_ABOVE_FLOOR
-        if self.store.execution_record is not None:
-            # A record with nothing running (a start that raised or did not read
-            # back): the hold's claim replaces it, so the renewal and the
-            # ownership rule see the hold, not a run that never armed.
-            self._clear_execution_record()
-        safe_floor = self._safe_dispatch_cutoff(wanted)
-        if safe_floor is None:
-            self._note_no_readback(now, "floor_hold")
-            return FLOOR_ENFORCE_NO_READBACK
-        wanted = safe_floor
-        duration = self._deadman_minutes(snapshot, now)
-        mode = self._floor_hold_mode(wanted)
-        if not await self._async_write_floor_hold(
-            plan_dispatch_floor_hold(
-                wanted, duration, self._planning_mode_labels(), mode=mode
-            ),
-            wanted,
-            now=now,
-            verify=EXECUTION_VERIFY_FLOOR_HOLD,
-            mode=mode,
-        ):
-            # Either the send was refused or it did not read back; the claim is
-            # withdrawn, so the next tick attempts again.
-            return FLOOR_ENFORCE_FAILED
-        return FLOOR_ENFORCE_WRITTEN
-
     @property
     def hold_execution_record(self) -> HoldExecutionRecord | None:
         """Return the hold-execution decision of the current plan quarter, if any."""
         return getattr(self, "_hold_execution_record", None)
 
     @callback
-    def _hold_preconditions(self, now: datetime, snapshot: Any) -> dict[str, Any]:
-        """Live preconditions of ``decide_hold_execution``, without the row.
-
-        The single source for the per-row decision record and for
-        ``hold_executable`` so the two cannot drift apart.
-        """
-        active = bool(snapshot is not None and snapshot.dispatch_active)
-        wanted = self._floor_hold_percent()
-        return {
-            "control_mode_active": (
-                self.control_mode == CONTROL_MODE_ACTIVE
-                and bool(self.config.control_execution_enabled)
-            ),
-            "readback_fresh": snapshot is not None and wanted is not None,
-            "inverter_cutoff_known": (
-                self._known_inverter_cutoff()[0] is not None
-                and not self._inverter_cutoff_pending()
-            ),
-            "run_in_progress": self._run_owns_battery(now, snapshot),
-            "dispatch_foreign": (
-                active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
-            ),
-            "floor_percent": wanted,
-            "outage_active": getattr(self, "_outage_active", False),
-        }
-
-    @callback
     def hold_executable(self, now: datetime, snapshot: Any = None) -> bool:
-        """Return whether a hold row could be written now (the row aside).
+        """Return whether a hold row could be written now: never.
 
-        Without ``snapshot`` the one of the last tick is used; with none the
-        answer is False. Read only.
+        No hold is written through the dispatch (the plan models it as
+        self-consumption), so this is always False.
         """
-        if snapshot is None:
-            snapshot = getattr(self, "_hold_snapshot", None)
-        try:
-            return decide_hold_execution(
-                row_is_hold=True, **self._hold_preconditions(now, snapshot)
-            ).write
-        except Exception:
-            _LOGGER.debug("hold_executable failed", exc_info=True)
-            return False
+        return False
 
     @callback
     def _refresh_explicit_hold_row(self, now: datetime, snapshot: Any) -> None:
@@ -10706,18 +10175,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         before = self._hold_record_identity()
         if not is_hold:
             self._hold_execution_record = None
-            self._observe_hold_execution(None)
             self._notify_if_hold_record_changed(before)
             return
-        decision = decide_hold_execution(
-            row_is_hold=True, **self._hold_preconditions(now, snapshot)
-        )
         self._hold_execution_record = HoldExecutionRecord(
             quarter_start=str(iso_utc(start)),
-            decision=decision.decision,
-            reason=decision.reason,
+            decision=DECISION_MODEL_SELF_CONSUME,
+            reason=(
+                FLOOR_ENFORCE_OUTAGE
+                if getattr(self, "_outage_active", False)
+                else FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
+            ),
         )
-        self._observe_hold_execution(self._hold_execution_record)
         self._notify_if_hold_record_changed(before)
 
     def _hold_record_identity(self) -> tuple[str, str] | None:
@@ -10731,33 +10199,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Notify listeners once when the record identity changed (next_action)."""
         if self._hold_record_identity() != before:
             self.async_update_listeners()
-
-    @callback
-    def _observe_hold_execution(self, record: HoldExecutionRecord | None) -> None:
-        """Feed the executed-hold log with this tick's read-back (diagnostics only).
-
-        A quarter counts as executed once the hold decision is to write and the
-        own hold is claimed (written); the cutoff is the one written.
-        """
-        try:
-            held = getattr(self, "_floor_hold", None)
-            if record is None or record.decision != DECISION_WRITE_HOLD or not held:
-                self.hold_quarter_log.observe(None)
-                return
-            charge_w, discharge_w = split_battery_power(
-                self._read_power(self.config.battery_power_entity),
-                self.config.battery_power_sign,
-            )
-            power = None if charge_w is None else charge_w - (discharge_w or 0.0)
-            self.hold_quarter_log.observe(
-                record.quarter_start,
-                written_cutoff_pct=held[0],
-                power_w=power,
-                soc_pct=self._read_soc_percent(),
-                mode=getattr(self, "_floor_hold_written_mode", None),
-            )
-        except Exception:
-            _LOGGER.debug("hold execution log failed", exc_info=True)
 
     @callback
     def _run_owns_battery(self, now: datetime, snapshot: Any) -> bool:
@@ -10925,6 +10366,81 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Add one record to the bounded dispatch-gap trail, newest first."""
         self._dispatch_gap_records.insert(0, record)
         del self._dispatch_gap_records[MAX_CONTROL_EVENTS_REPORTED:]
+
+    @callback
+    def _run_age_seconds(self, now: datetime) -> float | None:
+        """Return the seconds since the last own start, or ``None`` without one."""
+        started = getattr(self, "_last_start_write", None)
+        if started is None:
+            return None
+        return (now - started).total_seconds()
+
+    @callback
+    def _quarter_expired_is_early(self, now: datetime) -> bool:
+        """Return whether the run is younger than the minimum expiry age."""
+        age = self._run_age_seconds(now)
+        return age is not None and 0.0 <= age < QUARTER_EXPIRED_MIN_AGE_S
+
+    @callback
+    def _quarter_expired_is_premature(self, now: datetime) -> bool:
+        """Return whether the run is young and no plan row has ended (#3084)."""
+        plan = self._plan
+        if plan is None or not self._quarter_expired_is_early(now):
+            return False
+        return not any(row.end <= now for row in plan.rows)
+
+    @callback
+    def _note_early_quarter_stop(
+        self, now: datetime, site: str, *, prevented: bool = False
+    ) -> None:
+        """Record a ``quarter_expired`` stop younger than the minimum age (#3084)."""
+        if not self._quarter_expired_is_early(now):
+            return
+        self._note_dispatch_gap(
+            {
+                "kind": "early_stop",
+                "at": now.isoformat(),
+                "reason": GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+                "site": site,
+                "age_seconds": round(self._run_age_seconds(now) or 0.0, 1),
+                "prevented": prevented,
+            }
+        )
+
+    @callback
+    def _note_campaign_ended_no_start(self, now: datetime, refusal: str) -> None:
+        """Record a start refused within one tick of a campaign ending (#3084)."""
+        ended = getattr(self, "_last_campaign_end_at", None)
+        if ended is None:
+            return
+        elapsed = (now - ended).total_seconds()
+        if not 0.0 <= elapsed <= CAMPAIGN_RESTART_MAX_S:
+            return
+        self._note_dispatch_gap(
+            {
+                "kind": "campaign_end",
+                "at": now.isoformat(),
+                "reason": GAP_REASON_CAMPAIGN_ENDED_NO_START,
+                "refusal": refusal,
+                "seconds_since_campaign_end": round(elapsed, 1),
+            }
+        )
+
+    @callback
+    def _note_restored_run_not_started(self, outcome: Any, now: datetime) -> None:
+        """Record a restored run that ended on its first refresh without starting."""
+        if not self._adopted_this_refresh or outcome.ended is None:
+            return
+        ended = outcome.ended_run
+        self._note_dispatch_gap(
+            {
+                "kind": "restored_run",
+                "at": now.isoformat(),
+                "reason": GAP_REASON_RESTORED_RUN_NOT_STARTED,
+                "ended": outcome.ended,
+                "run_id": None if ended is None else ended.run_id,
+            }
+        )
 
     @callback
     def _note_tick_return(self, now: datetime, snapshot: Any, reason: str) -> None:
@@ -11262,9 +10778,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if readback is None:
             return None
         known = [readback] if wanted is None else [wanted, readback]
-        hold = getattr(self, "_floor_hold", None)
-        if hold is not None:
-            return max(hold[0], *known)
         if snapshot is not None and snapshot.dispatch_active:
             current = self._dispatch_cutoff_register(snapshot)
             if current is not None:
@@ -11401,41 +10914,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_stop(now, reason, scope, authority)
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
-            floor = (
-                None
-                if scope == STOP_SCOPE_ABORT
-                else self._held_floor_percent(snapshot)
+            # Resting values only: no hold is written through the dispatch. The
+            # backup reserve (and the inverter's own cutoff) guards the floor.
+            await self._async_send_locked(
+                plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
+                now=now,
+                verify=None,
             )
-            if floor is not None and not self._floor_hold_needed_now(
-                floor, getattr(self, "_floor_hold", None) is not None
-            ):
-                # Well above the floor: release, no blocking power-0 hold.
-                floor = None
-            if floor is not None and self._safe_dispatch_cutoff(floor) is None:
-                # Cutoff pending: nothing is written at an unverified floor.
-                self._note_no_readback(now, "floor_hold")
-            elif floor is not None:
-                floor = self._safe_dispatch_cutoff(floor)
-                # **A floor hold, not the 4 % cleanup.** Resting values would let
-                # AlphaESS fall back to self-consumption and drain below the
-                # reserve once the dispatch expires.
-                await self._async_write_floor_hold(
-                    plan_dispatch_floor_hold(
-                        floor,
-                        self._deadman_minutes(snapshot, now),
-                        self._planning_mode_labels(),
-                    ),
-                    floor,
-                    now=now,
-                    verify=None,
-                )
-            else:
-                self._set_floor_hold(None)
-                await self._async_send_locked(
-                    plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
-                    now=now,
-                    verify=None,
-                )
             self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
         if scope == STOP_SCOPE_ABORT:
@@ -11458,6 +10943,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._sustained_run_id = None
             self._carried = None
             if scope == STOP_SCOPE_CAMPAIGN:
+                self._last_campaign_end_at = now
                 # **Published before the terminal, and only at campaign scope.**
                 # ``STOP_SCOPE_ROW`` reaches the shared ``_note_lifecycle`` calls
                 # above and deliberately not this one: that scope means the row is
@@ -11731,32 +11217,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             dispatch_timer_finishes_at=(
                 None if snapshot is None else snapshot.dispatch_timer_finishes_at
             ),
-            own_floor_hold=self._holds_floor_hold_readback(snapshot),
-        )
-
-    def _holds_floor_hold_readback(self, snapshot: Any) -> bool:
-        """Return whether the read-back is exactly our in-memory floor hold.
-
-        The held floor comes from the recorded ``_floor_hold``, never from the
-        read-back alone. No run record may exist (a record means the run path
-        decides ownership); a carried run may, because a start is decided while the
-        hold is still in memory and the hold is dropped only once it arms.
-        """
-        hold = getattr(self, "_floor_hold", None)
-        if hold is None or snapshot is None or not snapshot.dispatch_active:
-            return False
-        if self.store.execution_record is not None:
-            return False
-        setpoint = snapshot.dispatch_setpoint_kw
-        cutoff = snapshot.dispatch_cutoff_percent
-        duration = snapshot.dispatch_duration_minutes
-        if setpoint is None or cutoff is None or duration is None:
-            return False
-        return (
-            snapshot.dispatch_selected_mode == DISPATCH_MODE_SOC_CONTROL
-            and abs(setpoint) == 0
-            and abs(cutoff - hold[0]) <= 0.5
-            and is_own_deadman_minutes(duration)
         )
 
     @callback
@@ -13548,7 +13008,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 target_day=day,
                 start_index=index,
                 built_at=now,
-                gated_open=getattr(self, "_mode1_open", False),
+                gated_open=False,  # D-0387: no run in mode 1
             )
         return control_intent_for(
             decision,
@@ -13791,6 +13251,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "device": snapshot.as_dict(),
             "ownership": {"state": ownership},
             "write_boundary": {
+                **self.dispatch_diagnostics(snapshot),
                 "action": reset_action if source == "off_reset" else None,
                 "source": source,
                 "stage_one": [step.as_dict() for step in stage_one],
@@ -13887,13 +13348,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _executable_dispatch_intents(self) -> frozenset[str]:
         """The intents a dispatch may be admitted and armed for right now.
 
-        The static live set, plus the gated ``pv_only_charge`` while the mode-1
-        flag of the last control refresh is open. Closed, nothing changes.
+        The static live set only (D-0387): the gated ``pv_only_charge`` is never
+        admitted or armed, also not while the mode-1 flag is open, because no
+        dispatch mode but the short-dead-man mode 2 is emergency-power-proven.
         """
-        if getattr(self, "_mode1_open", False):
-            return CONTROL_LIVE_DISPATCH_INTENTS | frozenset(
-                CONTROL_GATED_DISPATCH_SIGNS
-            )
         return CONTROL_LIVE_DISPATCH_INTENTS
 
     @callback
@@ -13901,7 +13359,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Why a mode-1 send or renewal for ``intent`` must not happen now.
 
         ``None`` for every intent that does not run in mode 1, and for a mode-1
-        intent whose SoC is above its floor (:meth:`mode1_floor_refusal`).
+        intent whose SoC is above its floor (:meth:`mode1_floor_refusal`). Since
+        D-0387 no intent runs in mode 1, so this is always ``None``; the callers
+        keep the (inert) branch.
         """
         if dispatch_mode_for_intent(intent) != DISPATCH_MODE_PV_ONLY_CHARGE:
             return None
@@ -14803,7 +14263,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
             reserve_breach=reserve_breach,
+            restored=self._adopted_this_refresh,
         )
+        self._note_restored_run_not_started(outcome, now)
         self._carried = outcome.carried
         self._carry_refusal = outcome.refused
         # **The quarter is carried in its own right, and after the run.** After,
@@ -14962,6 +14424,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # two numbers that could not agree. That misreading is what sent the
             # beta.32 configuration audit down a false trail.
             "deadman_duration_minutes": self._duration_to_command(None, snapshot),
+            **self.dispatch_diagnostics(snapshot),
             "deadman_duration_basis": (
                 "alternating_vendor_deadman"
                 if self._executing_intent() in CONTROL_LIVE_DISPATCH_INTENTS
@@ -16985,6 +16448,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "last_seal_attempt_at": self._last_seal_attempt_at,
             "days_sealed_last_pass": self._last_seal_count,
             "seal_pass_blocked_reason": self._last_seal_blocked_reason,
+            "gap_days_sealed_last_pass": [
+                dict(item) for item in self._last_seal_gap_days[:7]
+            ],
         }
 
     @callback
@@ -17330,6 +16796,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # an unavailable return deserves to be told that rather than left to
             # infer it from a figure that never appears.
             self._last_seal_count = 0
+            self._last_seal_gap_days = []
             self._last_seal_blocked_reason = SEAL_PASS_BLOCKED_NO_PLAN
             return 0
         self._last_seal_blocked_reason = None
@@ -17348,6 +16815,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         limits = plan.state.limits if plan.state is not None else None
         stamp = dt_util.utcnow().isoformat()
         sealed = 0
+        gap_days: list[dict[str, Any]] = []
         for day in sorted(self.store.days):
             record = self.store.days[day]
             if record.final_benefit is not None:
@@ -17358,17 +16826,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             benefit = self._day_benefit_eur(record, day, limits)
             if benefit is None:
                 continue
+            gap_verdict = classify_day_gaps(record.measured, record.interval_count)
             if record.note_final_benefit(
                 finalized_at=stamp,
                 benefit_eur=benefit,
                 basis_version=REALIZED_BENEFIT_BASIS_VERSION,
+                gap_quarters=gap_verdict.gap_count,
             ):
                 sealed += 1
+                if gap_verdict.gap_count:
+                    gap_days.append(
+                        {
+                            "d": day.isoformat(),
+                            "excluded_quarters": gap_verdict.gap_count,
+                            "coverage_percent": gap_verdict.coverage_percent,
+                        }
+                    )
                 await self._dual_write_sealed(day, record)
                 self._seal_finance_row(day, record, limits)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
+        self._last_seal_gap_days = gap_days[-7:]
         return sealed
 
     def _seal_finance_row(self, day: date, record: Any, limits: Any) -> None:
@@ -17494,7 +16973,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         buy, sell, _basis = resolved
         return self._realized_window_for(
-            self._realized_series(record, (buy, sell), limits), limits
+            self._realized_series(
+                record,
+                (buy, sell),
+                limits,
+                exclude=frozenset(self._day_gap_indexes(record)),
+            ),
+            limits,
         )
 
     @callback
@@ -17641,6 +17126,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._day_value_complete(record, day, count)
 
     @callback
+    def _day_gap_indexes(self, record: Any) -> tuple[int, ...]:
+        """Return the incomplete quarters of one day, excluded from its benefit."""
+        return classify_day_gaps(record.measured, record.interval_count).gap_indexes
+
+    @callback
     def _day_data_complete(self, record: Any) -> tuple[bool, str]:
         """Return whether one day's own measurements are complete, and why not.
 
@@ -17650,14 +17140,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never provoke one.
         """
         count = record.interval_count
-        if any(record.measured[index] is None for index in range(count)):
+        verdict = classify_day_gaps(record.measured, count)
+        if not verdict.sealable:
             return False, "intervals_missing"
+        gaps = frozenset(verdict.gap_indexes)
         # Separate from the clause above, because they fail for different reasons
         # and only one of them is fixable. ``total_load_at`` is also ``None`` when a
         # flexible load was expected and never recorded -- the whole-house figure is
         # then unknown by exactly the amount nobody measured, which is not a smaller
         # day, it is an unpriceable one.
-        if any(record.total_load_at(index) is None for index in range(count)):
+        if any(
+            record.total_load_at(index) is None
+            for index in range(count)
+            if index not in gaps
+        ):
             return False, "load_boundary_incomplete"
         return True, "data_complete"
 
@@ -17730,15 +17226,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         buy, _sell, _basis = resolved
         if any(buy[index] is None for index in range(count)):
             return False, "price_hole"
+        # Gap quarters are excluded from the benefit, so the two figures below are
+        # not required there. The price check above is not skipped.
+        gaps = frozenset(self._day_gap_indexes(record))
         if (
             self.config.has_pv
             and self.config.pv_power_entity
-            and any(record.pv_at(index) is None for index in range(count))
+            and any(
+                record.pv_at(index) is None
+                for index in range(count)
+                if index not in gaps
+            )
         ):
             return False, "production_incomplete"
         if any(
             record.grid_import_at(index) is None or record.grid_export_at(index) is None
             for index in range(count)
+            if index not in gaps
         ):
             return False, "grid_flows_incomplete"
         return True, "finalizable"
@@ -17975,8 +17479,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         record: Any,
         prices: tuple[list[float | None], list[float | None]],
         limits: Any,
+        exclude: frozenset[int] = frozenset(),
     ) -> dict[str, list[Any]]:
         """Return one day's measured series, aligned and priced by interval index.
+
+        ``exclude`` masks quarters (every measured series becomes ``None`` there)
+        so an excluded gap quarter counts in neither the actual nor the
+        counterfactual legs.
 
         Extracted so the single-day and multi-day views cannot drift apart: they
         are the same arithmetic over a longer list.
@@ -18009,7 +17518,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 discharge_series[index] = max(0.0, -delta)
             if energy is not None:
                 previous = energy
-        return {
+        series: dict[str, list[Any]] = {
             "grid_import_kwh": [record.grid_import_at(i) for i in range(count)],
             "grid_export_kwh": [record.grid_export_at(i) for i in range(count)],
             "import_price_eur_kwh": buy,
@@ -18030,6 +17539,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_charge_kwh": charge_series,
             "battery_discharge_kwh": discharge_series,
         }
+        if exclude:
+            for key in (
+                "grid_import_kwh",
+                "grid_export_kwh",
+                "load_kwh",
+                "production_kwh",
+                "battery_charge_kwh",
+                "battery_discharge_kwh",
+            ):
+                series[key] = [
+                    None if i in exclude else v for i, v in enumerate(series[key])
+                ]
+        return series
 
     @callback
     def _realized_window_for(self, series: dict[str, list[Any]], limits: Any) -> Any:
@@ -20334,7 +19856,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_no_readback(now, "holding")
             else:
                 stage_two += plan_dispatch_cutoff(safe_cutoff)
-            stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            if self._deadman_confirmed_short(snapshot, now):
+                stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            else:
+                # D-0387: no renewal on an unconfirmed short timer; stop the run.
+                resetting = True
+                stop_reason = stop_reason or EXECUTION_STOP_DEADMAN_NOT_SHORT
+                stage_one = plan_dispatch_stop()
+                stage_two = plan_dispatch_cleanup(self._resting_cutoff(snapshot))
+                verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
+                verify_stage_two = None
         elif sustaining:
             verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
             # **A running run is always sustained.** Whether the commanded power
@@ -20372,7 +19903,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # run past its target, window end or a plan stop. The alternation is
             # what makes the vendor automation fire at all -- it triggers on the
             # helper changing state.
-            stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            if self._deadman_confirmed_short(snapshot, now):
+                stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            else:
+                # D-0387: no renewal on an unconfirmed short timer; stop the run.
+                resetting = True
+                stop_reason = stop_reason or EXECUTION_STOP_DEADMAN_NOT_SHORT
+                stage_one = plan_dispatch_stop()
+                stage_two = plan_dispatch_cleanup(self._resting_cutoff(snapshot))
+                verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
+                verify_stage_two = None
         elif live_intent not in self._executable_dispatch_intents():
             # **The advisory path, and the branch that must not be keyed on the
             # action.** It used to read ``command.action != ACTION_CHARGE``, which
@@ -20418,6 +19958,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if safe_cutoff is None:
                 # Cutoff pending: nothing is armed and nothing is written.
                 self._note_no_readback(now, "start")
+            elif not self._deadman_confirmed_short(snapshot, now):
+                # **D-0387: no run without a confirmed short dead-man.** While the
+                # 5/10 minute fallback is active nothing is armed, not even for one
+                # renewal.
+                self._note_start_refusal(now, EXECUTION_STOP_DEADMAN_NOT_SHORT)
             elif mode1_refusal is not None:
                 # **Mode 1 at or below its floor (or the floor unreadable).**
                 # Nothing is armed; with no run armed the physical tick's floor
@@ -20568,6 +20113,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stage_b["admitted_plan"] = None if self._plan is None else self._plan.as_dict()
         stage_b["physical_decisions"] = list(self._physical_decisions)
         stage_b["write_boundary"] = {
+            **self.dispatch_diagnostics(snapshot),
             "refusal": refusal,
             # **The two stages, published separately.** A reader has to be able
             # to see that the activation is not in the same stage as the claim,
@@ -20666,7 +20212,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             "reset_action": reset_action,
             "stop_reason": stop_reason,
-            "deadman_minutes": (None if command is None else command.duration_minutes),
+            # The live Dispatch dead-man is what the refresh writes (3 / 2.5, or
+            # the 5 / 10 fallback), never the advisory helper command's figure.
+            "deadman_minutes": (
+                self._deadman_minutes(snapshot) if self._duration_is_deadman() else None
+            ),
+            "advisory_command_minutes": (
+                None if command is None else command.duration_minutes
+            ),
             "timer_finishes_at": (
                 None
                 if snapshot is None or snapshot.charge_timer_finishes_at is None
@@ -20835,6 +20388,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 self._note_quarter_refusal(outcome_reason)
         self._record_control_event(now, state, verdict, decision)
+        if decision.refusal is not None:
+            self._note_campaign_ended_no_start(now, decision.refusal)
         # Held for the one async method that would send them. Not published and
         # not read anywhere else: the report already carries the step list for
         # diagnostics, and a second reader of the live tuple would be a second
@@ -21054,6 +20609,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             last_start_window_end=getattr(self, "_last_start_window_end", None),
             last_stop_reason=None if last_stop is None else last_stop[0],
             last_stop_at=None if last_stop is None else last_stop[1],
+            last_campaign_end_at=getattr(self, "_last_campaign_end_at", None),
         ):
             return None
         return (now - last_start).total_seconds()

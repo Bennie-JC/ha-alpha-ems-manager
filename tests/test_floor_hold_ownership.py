@@ -26,18 +26,11 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager.alphaess_adapter import DeviceSnapshot
-from custom_components.alpha_ems_manager.alphaess_device import (
-    BOOLEAN_EXECUTION_OWNER,
-    DISPATCH_ENABLE,
-    plan_dispatch_floor_hold,
-    plan_marker_claim,
-)
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_STATE_UNPROVEN,
     OWNERSHIP_OWN_HOLD,
     OWNERSHIP_OWNED,
-    OWNERSHIP_STATES,
 )
 from custom_components.alpha_ems_manager.coordinator import (
     _DISPATCH_WRITE_REFUSED_STATES,
@@ -115,16 +108,6 @@ def _decide(evidence):
     )
 
 
-def test_the_floor_hold_claims_the_marker_first_and_enables_last() -> None:
-    steps = plan_dispatch_floor_hold(20, 20)
-    assert steps[: len(plan_marker_claim())] == plan_marker_claim()
-    assert steps[-1].entity_id == DISPATCH_ENABLE
-    assert steps[-1].service == "turn_on"
-    # The marker is claimed once and never released by the hold itself.
-    markers = [step for step in steps if step.entity_id == BOOLEAN_EXECUTION_OWNER]
-    assert [step.service for step in markers] == ["turn_on"]
-
-
 def test_a_restart_floor_hold_with_no_record_is_foreign_and_blocks_a_start() -> None:
     coordinator = _coordinator(record=None)
     evidence = coordinator._evidence_for(_snapshot(), NOW)
@@ -171,30 +154,6 @@ def test_recorded_causation_is_what_yields_degraded() -> None:
 
 def _hold_evidence(coordinator, **over):
     return coordinator._evidence_for(_snapshot(**over), NOW)
-
-
-def test_the_in_memory_hold_is_own_hold_and_does_not_block_a_start() -> None:
-    coordinator = _own_hold_coordinator()
-    evidence = _hold_evidence(coordinator)
-    assert evidence.own_floor_hold is True
-    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
-    assert OWNERSHIP_OWN_HOLD in OWNERSHIP_STATES
-    decision = _decide(evidence)
-    assert decision.inhibit_reason != "foreign_dispatch"
-    assert decision.ownership == OWNERSHIP_OWN_HOLD
-    assert decision.stop_reason is None
-
-
-def test_the_marked_in_memory_hold_is_own_hold_and_does_not_block_a_start() -> None:
-    """The hold as it is written now: marker on, no record, exact read-back."""
-    evidence = _hold_evidence(_own_hold_coordinator(), owner_marker=True)
-    assert evidence.marker_on is True
-    assert evidence.own_floor_hold is True
-    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
-    decision = _decide(evidence)
-    assert decision.ownership == OWNERSHIP_OWN_HOLD
-    assert decision.state != EXECUTION_STATE_INHIBITED
-    assert decision.stop_reason is None
 
 
 @pytest.mark.parametrize(
@@ -269,11 +228,6 @@ def test_a_readback_mismatch_stays_foreign(over) -> None:
     assert ownership_of(evidence) == OWNERSHIP_FOREIGN
 
 
-def test_a_cutoff_within_half_a_percent_still_matches() -> None:
-    evidence = _hold_evidence(_own_hold_coordinator(), dispatch_cutoff_percent=20.5)
-    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
-
-
 def test_without_the_in_memory_hold_it_stays_foreign() -> None:
     carried = SimpleNamespace(intent=EXECUTION_INTENT_GRID_CHARGE, run_id="run-1")
     evidence = _hold_evidence(_coordinator(hold=None, carried=carried))
@@ -290,19 +244,6 @@ def test_a_run_record_means_the_hold_is_not_claimed() -> None:
 def test_an_inactive_dispatch_is_not_a_hold() -> None:
     evidence = _hold_evidence(_own_hold_coordinator(), dispatch_active=False)
     assert evidence.own_floor_hold is False
-
-
-@pytest.mark.parametrize("reserve_state", ["off", "on_not_raised", "on_raised"])
-def test_own_hold_is_identical_across_emergency_reserve_states(reserve_state) -> None:
-    """Ownership reads the hold record and the read-back, never the reserve."""
-    floor = {"off": 20, "on_not_raised": 20, "on_raised": 35}[reserve_state]
-    coordinator = _coordinator(
-        hold=(floor, NOW),
-        carried=SimpleNamespace(intent=EXECUTION_INTENT_GRID_CHARGE, run_id="r"),
-    )
-    evidence = _hold_evidence(coordinator, dispatch_cutoff_percent=float(floor))
-    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
-    assert _decide(evidence).inhibit_reason != "foreign_dispatch"
 
 
 # ---------------------------------------------------------------------------
@@ -332,30 +273,6 @@ def _cutoff_steps(commands) -> list[float]:
     )
 
     return [c.value for c in commands if c.entity_id == DISPATCH_CUTOFF_SOC]
-
-
-@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
-@pytest.mark.parametrize("readback", ["4", "20", "35"])
-async def test_the_takeover_start_cutoff_is_not_below_the_inverter_readback(
-    hass, setup_integration, frank, readback
-) -> None:
-    from custom_components.alpha_ems_manager.alphaess_device import (
-        NUMBER_DISCHARGE_CUTOFF_SOC,
-    )
-    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
-
-    from .test_stage_b_command_path import CAMPAIGN, sweep
-    from .test_stage_b_runtime import prepared
-
-    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
-    hass.states.async_set(
-        NUMBER_DISCHARGE_CUTOFF_SOC, readback, {"unit_of_measurement": "%"}
-    )
-    # The EMS's own hold is in memory while the start is decided.
-    coordinator._floor_hold = (int(readback), NOW)
-    await sweep(coordinator, CAMPAIGN[:2])
-    for value in _cutoff_steps(coordinator._pending_commands):
-        assert value >= float(readback)
 
 
 @pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
@@ -405,98 +322,38 @@ async def _restart(hass, hass_storage, hold, now):
     return first, second
 
 
-@pytest.mark.parametrize("reserve", ["off", "on-not-raised", "on-raised"])
-async def test_a_restored_hold_is_own_hold_and_does_not_inhibit_a_start(
-    hass, hass_storage, reserve
-) -> None:
-    # The persisted record carries only percent and time, whatever the reserve
-    # state that produced the floor.
-    percent = {"off": 11, "on-not-raised": 11, "on-raised": 31}[reserve]
-    _, second = await _restart(hass, hass_storage, (percent, NOW), NOW)
-    assert second._floor_hold == (percent, NOW)
-    key = "alpha_ems_manager.entry-restart.learning"
-    hold_doc = hass_storage[key]["data"]["execution"]["floor_hold"]
-    assert set(hold_doc) == {"floor_percent", "written_at"}
-
-    snap = _snapshot(dispatch_cutoff_percent=float(percent))
-    evidence = second._evidence_for(snap, NOW)
-    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
-    assert _decide(evidence).inhibit_reason != "foreign_dispatch"
-    # The cutoff written is never below the read-back one.
-    assert second._floor_hold[0] >= snap.dispatch_cutoff_percent
+def _mode_hold_coordinator(written: int, **kw) -> AlphaEmsCoordinator:
+    coordinator = _own_hold_coordinator(**kw)
+    coordinator._floor_hold_written_mode = written
+    return coordinator
 
 
-async def test_a_restored_hold_with_a_non_matching_readback_stays_foreign(
-    hass, hass_storage
-) -> None:
-    _, second = await _restart(hass, hass_storage, (20, NOW), NOW)
-    assert second._floor_hold is not None
-    for over in (
-        {"dispatch_cutoff_percent": 35.0},
-        {"dispatch_setpoint_kw": -4.0},
-        {"dispatch_selected_mode": 1},
-    ):
-        evidence = second._evidence_for(_snapshot(**over), NOW)
-        assert ownership_of(evidence) == OWNERSHIP_FOREIGN
+_MODE1 = {"dispatch_selected_mode": 1, "dispatch_duration_minutes": 3.0}
 
 
-async def test_no_persisted_record_stays_foreign(hass, hass_storage) -> None:
-    _, second = await _restart(hass, hass_storage, None, NOW)
-    assert second._floor_hold is None
-    evidence = second._evidence_for(_snapshot(), NOW)
-    assert ownership_of(evidence) == OWNERSHIP_FOREIGN
+def test_written_mode_2_with_a_mode_1_readback_is_not_own() -> None:
+    evidence = _hold_evidence(_mode_hold_coordinator(2), **_MODE1)
+    assert evidence.own_floor_hold is False
 
 
-async def test_an_old_or_future_record_is_dropped_and_cleared(
-    hass, hass_storage
-) -> None:
-    from datetime import timedelta
-
-    _, second = await _restart(
-        hass, hass_storage, (20, NOW), NOW + timedelta(minutes=25)
+def test_written_mode_1_with_a_mode_2_readback_is_not_own() -> None:
+    evidence = _hold_evidence(
+        _mode_hold_coordinator(1),
+        dispatch_selected_mode=2,
+        dispatch_duration_minutes=3.0,
     )
-    assert second._floor_hold is None
-    assert second.store.floor_hold is None
-
-    _, third = await _restart(hass, hass_storage, (20, NOW), NOW - timedelta(minutes=1))
-    assert third._floor_hold is None
-    assert third.store.floor_hold is None
+    assert evidence.own_floor_hold is False
 
 
 @pytest.mark.parametrize(
-    "bad",
+    "over",
     [
-        {},
-        {"floor_percent": "x", "written_at": NOW.isoformat()},
-        {"floor_percent": 20, "written_at": "nonsense"},
-        {"floor_percent": 20, "written_at": "2027-01-12T10:00:00"},
-        {"floor_percent": True, "written_at": NOW.isoformat()},
+        {"dispatch_setpoint_kw": 2.0},
+        {"dispatch_cutoff_percent": 20.6},
+        {"dispatch_cutoff_percent": 19.4},
+        {"dispatch_duration_minutes": 7.0},
     ],
 )
-async def test_a_malformed_record_is_ignored(hass, bad) -> None:
-    from custom_components.alpha_ems_manager.storage import LearningStore
-
-    coordinator = object.__new__(AlphaEmsCoordinator)
-    coordinator.store = LearningStore(hass, "entry-malformed")
-    coordinator._floor_hold = None
-    coordinator.store.floor_hold = bad
-    coordinator._restore_floor_hold(NOW)
-    assert coordinator._floor_hold is None
-    assert coordinator.store.floor_hold is None
-
-
-def test_setting_and_clearing_the_hold_updates_the_store_and_saves() -> None:
-    saves: list[int] = []
-    coordinator = object.__new__(AlphaEmsCoordinator)
-    coordinator.store = SimpleNamespace(
-        floor_hold=None, schedule_save=lambda: saves.append(1)
-    )
-    coordinator._set_floor_hold((20, NOW))
-    assert coordinator.store.floor_hold == {
-        "floor_percent": 20,
-        "written_at": NOW.isoformat(),
-    }
-    coordinator._set_floor_hold(None)
-    assert coordinator.store.floor_hold is None
-    assert coordinator._floor_hold is None
-    assert len(saves) == 2
+def test_a_mode_1_hold_with_another_mismatch_is_not_own(over) -> None:
+    evidence = _hold_evidence(_mode_hold_coordinator(1), **{**_MODE1, **over})
+    assert evidence.own_floor_hold is False

@@ -184,6 +184,19 @@ def clear_stale_dashboard_issues(hass: Any) -> None:
             ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
+async def _save_config_and_hash(
+    backend: Any, store: Any, generated: Any, version: str, language: str
+) -> None:
+    await backend.async_save(generated)
+    await store.async_save(
+        {
+            "hash": config_hash(generated),
+            "version": version,
+            "language": language,
+        }
+    )
+
+
 async def async_sync_dashboard(
     hass: Any,
     entry_id: str,
@@ -237,13 +250,10 @@ async def async_sync_dashboard(
             # Our own output, only the record is gone (store removed): adopt it.
             action = DashboardAction.UPDATE
         if action in (DashboardAction.INSTALL, DashboardAction.UPDATE):
-            await backend.async_save(generated)
-            await store.async_save(
-                {
-                    "hash": config_hash(generated),
-                    "version": version,
-                    "language": language,
-                }
+            # Shielded as one step: a cancel (unload) between the config save
+            # and the hash write would leave a false OWNER_MODIFIED behind.
+            await asyncio.shield(
+                _save_config_and_hash(backend, store, generated, version, language)
             )
     except DashboardUnavailable as err:
         _LOGGER.info("Alpha EMS dashboard not managed: %s", err)
@@ -310,14 +320,19 @@ def _device_views(coordinator: Any, hass: Any) -> tuple[DeviceView, ...]:
     )
 
 
-def _sync_lock(coordinator: Any) -> asyncio.Lock:
-    """The per-entry lock that serialises dashboard syncs (created lazily)."""
-    lock = getattr(coordinator, "_dashboard_sync_lock", None)
-    if not isinstance(lock, asyncio.Lock):
-        lock = asyncio.Lock()
-        with contextlib.suppress(AttributeError):
-            coordinator._dashboard_sync_lock = lock
-    return lock
+#: Sync locks per entry id. Module level so a reload (a new coordinator) keeps
+#: the lock of the old instance: both then exclude each other (#3090).
+_SYNC_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _sync_lock(entry: Any) -> asyncio.Lock:
+    """The lock that serialises dashboard syncs of one entry id, across reloads."""
+    return _SYNC_LOCKS.setdefault(entry.entry_id, asyncio.Lock())
+
+
+def drop_sync_lock(entry_id: str) -> None:
+    """Forget the sync lock of a removed entry (not of a reload)."""
+    _SYNC_LOCKS.pop(entry_id, None)
 
 
 def dashboard_state(coordinator: Any) -> dict[str, Any]:
@@ -362,7 +377,7 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
 
     try:
         clear_stale_dashboard_issues(hass)
-        async with _sync_lock(entry.runtime_data):
+        async with _sync_lock(entry):
             await _run_locked(hass, entry, async_get_integration)
     except Exception as err:
         _LOGGER.warning("Alpha EMS dashboard sync failed: %s", err)
@@ -438,7 +453,12 @@ def async_track_registry_changes(hass: Any, entry: Any) -> Callable[[], None]:
     def _fire(_now: Any) -> None:
         nonlocal cancel_timer
         cancel_timer = None
-        hass.async_create_task(_refresh_and_sync())
+        # Tied to the entry: HA cancels it at unload.
+        entry.async_create_background_task(
+            hass,
+            _refresh_and_sync(),
+            name=f"{DOMAIN}_registry_dashboard_sync_{entry.entry_id}",
+        )
 
     @callback
     def _schedule() -> None:
@@ -506,8 +526,14 @@ def async_track_language_change(hass: Any, entry: Any) -> Callable[[], None]:
     dashboard may follow (only while it is still our own output).
     """
 
-    async def _on_core_config_update(event: Any) -> None:
+    @callback
+    def _on_core_config_update(event: Any) -> None:
         if "language" in (event.data or {}):
-            await async_run_dashboard_sync(hass, entry)
+            # Tied to the entry: HA cancels it at unload.
+            entry.async_create_background_task(
+                hass,
+                async_run_dashboard_sync(hass, entry),
+                name=f"{DOMAIN}_language_dashboard_sync_{entry.entry_id}",
+            )
 
     return hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, _on_core_config_update)

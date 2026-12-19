@@ -299,6 +299,10 @@ DISPATCH_STATUS_PARTLY_CONFIRMED = "partly_confirmed"
 DISPATCH_STATUS_UNCONFIRMED = "unconfirmed"
 
 
+#: Where the emergency-power (EPS) verdict of every dispatch mode comes from.
+EPS_SAFE_SOURCE_UNPROVEN = "unproven: docs/ems-ng/ALPHAESS_DISPATCH.md"
+
+
 @dataclass(frozen=True)
 class DispatchModeInfo:
     """One dispatch mode as documented externally. Data only, never executed.
@@ -313,6 +317,9 @@ class DispatchModeInfo:
     cutoff_honoured: bool | None
     status: str
     note: str
+    #: D-0387: unproven is unsafe, so no mode is emergency-power-safe for now.
+    eps_safe: bool = False
+    eps_safe_source: str = EPS_SAFE_SOURCE_UNPROVEN
 
 
 #: Data-only map of every dispatch mode (register ``0x0880`` block, 0x0880-0x088A)
@@ -379,13 +386,13 @@ DISPATCH_MODE_PV_ONLY_CHARGE: int = 1
 
 
 def dispatch_mode_for_intent(intent: str | None) -> int:
-    """Return the dispatch mode an intent runs in: mode 1 for the gated intent.
+    """Return the dispatch mode an intent runs in: always mode 2 (D-0387).
 
-    Every other intent (and ``None``) stays on mode 2. This only names the mode;
-    whether it may be sent is :func:`dispatch_refusal`'s question.
+    No dispatch mode is confirmed emergency-power-safe except the SoC-control
+    mode 2 with a short dead-man, so no run is written in mode 1, not even for the
+    gated ``pv_only_charge`` intent (it executes as no dispatch). This only names
+    the mode; whether it may be sent is :func:`dispatch_refusal`'s question.
     """
-    if intent in CONTROL_GATED_DISPATCH_SIGNS:
-        return DISPATCH_MODE_PV_ONLY_CHARGE
     return DISPATCH_MODE_SOC_CONTROL
 
 
@@ -1638,42 +1645,6 @@ def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
     if len(cutoffs) != 1 or cutoffs[0].value is None:
         return False
     return steps == plan_dispatch_cleanup(cutoffs[0].value)
-
-
-def plan_dispatch_floor_hold(
-    floor_soc_percent: int,
-    duration_minutes: int,
-    mode_labels: Mapping[int, str] | None = None,
-    pv_enabled: bool = True,
-    mode: int = DISPATCH_MODE_SOC_CONTROL,
-) -> tuple[CommandStep, ...]:
-    """Return the volatile dispatch writes that hold the battery at the floor.
-
-    ``pv_enabled`` False is the curtail command (PV switch off, battery idle at
-    the same floor); only the PV-switch flag lets it past :func:`dispatch_refusal`.
-
-    Mode 2 (``mode``, default), power 0, cutoff at the (already rounded) reserve
-    floor, PV on. ``mode`` 1 is the gated PV-storing hold (power 0 as well, so
-    discharge stays blocked while PV may charge); the caller sends it under the
-    gated intent and only while the mode-1 gate is open. Used at
-    a row end with no next row and on a stop instead of :func:`plan_dispatch_cleanup`
-    when a floor applies: after a dispatch expires AlphaESS returns to normal
-    operation and can self-consume below the reserve. Every step is a dispatch
-    register, never a flash-backed one.
-
-    **The owner marker is claimed first, as every own arm does** (#2113): stage
-    one, :func:`plan_marker_claim`, then the parameters with the enable last. A
-    hold written with the marker off read as somebody else's dispatch once the
-    in-memory hold was gone, and the next own run refused to start beside it.
-    """
-    return plan_marker_claim() + plan_dispatch_arm(
-        mode=mode,
-        mode_labels=mode_labels,
-        power_kw=0.0,
-        cutoff_soc_percent=floor_soc_percent,
-        duration_minutes=duration_minutes,
-        pv_enabled=pv_enabled,
-    )
 
 
 def plan_release_marker() -> tuple[CommandStep, ...]:

@@ -14,28 +14,18 @@ the real LP and run through the real ``LiveSelector`` for its decisions.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
 
 from custom_components.alpha_ems_manager import const, ems_runner
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
     DISPATCH_POWER,
-    device_cutoff_percent,
 )
-from custom_components.alpha_ems_manager.dashboard import build_dashboard
 from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
-    BLOCK_COMMAND_FAILED,
-    BLOCK_READBACK_MISMATCH,
-    ENFORCEMENT_FAILED,
-    MAX_ATTEMPTS,
-    REASON_WORDS,
     ReserveEnforcementStatus,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import RiskLevel
@@ -50,24 +40,17 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
     PlanResult,
     StepPlan,
 )
-from custom_components.alpha_ems_manager.ems.planner.fallback import FallbackReason
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from . import upgrade_fixtures as uf
 from .fakes import FakeAlphaEss
-from .test_dashboard_generator_entities import FULL, _requested_keys
-from .test_emergency_reserve_sensors import _decision, _sensor
 from .test_floor_enforcement_own_mode import (
     _DISPATCH_ENTITIES,
     NOW,
-    _coordinator,
-    _fake,
     _reserve,
-    _snapshot,
 )
 from .test_floor_yoyo_regression import (
-    CAP,
     FLOOR_KWH,
     QN,
     TOL,
@@ -75,7 +58,7 @@ from .test_floor_yoyo_regression import (
     _planner_inputs,
 )
 from .test_lp_recovery_charge import STATES, _prepare_state, _prepare_state_quiet
-from .test_reserve_enforcement_notice import _failing, _issue, _tick
+from .test_reserve_enforcement_notice import _issue
 
 # The reserve states at the inverter: (reserve, rounded cutoff the hold writes).
 # The manual minimum is 10 %; raised, the reserve floor of 30 % wins.
@@ -112,80 +95,7 @@ def _held(fake: FakeAlphaEss, floor: int) -> None:
 # --- Enforcement: the enforced floor, read back, in every state and level -------
 
 
-@pytest.mark.parametrize("level", list(RiskLevel), ids=lambda lvl: lvl.name.lower())
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_each_level_is_enforced_and_read_back(
-    hass: HomeAssistant, reserve, floor, level
-) -> None:
-    fake = _fake(hass)
-    asked = LEVEL_FLOORS[level]
-    # A level that asks for a floor raises the reserve; the higher floor wins.
-    if asked is not None:
-        reserve = _reserve(10, max(asked, reserve.discharge_floor_percent or 0))
-    expected = device_cutoff_percent(reserve.write_floor_percent)
-    assert expected >= floor
-    coord = _coordinator(hass, reserve)
-    assert await coord._async_enforce_floor_hold(NOW, _snapshot(hass)) == (
-        const.FLOOR_ENFORCE_WRITTEN
-    )
-    _held(fake, expected)
-    _assert_write_budget(fake)
-
-
 # --- Rev 8 scenarios, each with its own test -----------------------------------
-
-
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_restart_enforces_the_floor_again_without_a_manual_step(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, reserve)
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    # HA restarts while the inverter's dispatch runs out: the in-memory hold is
-    # gone and the inverter is back in its native mode.
-    fake.expire()
-    fake.restart_ha(hass)
-    assert fake.inverter_mode() == "self_consumption"
-    restarted = _coordinator(hass, reserve)
-    later = NOW + timedelta(minutes=5)
-    result = await restarted._async_enforce_floor_hold(later, _snapshot(hass))
-    assert result == const.FLOOR_ENFORCE_WRITTEN
-    _held(fake, floor)
-    assert restarted.reserve_enforcement == ReserveEnforcementStatus()
-    _assert_write_budget(fake)
-
-
-@pytest.mark.parametrize("reason", [FallbackReason.LP_TIMEOUT, FallbackReason.LP_ERROR])
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_fallback_still_holds_the_floor(
-    hass: HomeAssistant, reserve, floor, reason
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, reserve)
-    coord.ems_live = SimpleNamespace(own_mode_active=True, reason=str(reason))
-    result = await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    assert result == const.FLOOR_ENFORCE_WRITTEN
-    _held(fake, floor)
-    _assert_write_budget(fake)
-
-
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_missing_plan_still_holds_the_floor(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, reserve)
-    # The real selector with no plan at all: own mode with reason lp_missing.
-    selector = ems_runner.LiveSelector()
-    out = selector.select(const.STEERING_EMS_LP, None, NOW)
-    assert out == () and selector.own_mode_active
-    assert selector.reason == str(FallbackReason.LP_MISSING)
-    coord.ems_live = selector
-    result = await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    assert result == const.FLOOR_ENFORCE_WRITTEN
-    _held(fake, floor)
-    _assert_write_budget(fake)
 
 
 # --- Planner side: below the floor and above the floor -------------------------
@@ -341,139 +251,7 @@ def test_extreme_price_keeps_the_recovery_bounded_and_trades_nothing(state) -> N
 # --- Fake inverter: reserve reached, outage, grid back, communication ----------
 
 
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_reserve_reached_the_battery_stays_on_the_floor(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    fake = _fake(hass)
-    fake.house_load_kw = 1.0
-    fake.battery_capacity_kwh = CAP
-    fake.cutoff_enforced = True
-    fake.soc = floor + 1.0
-    coord = _coordinator(hass, reserve)
-    for quarter in range(12):
-        now = NOW + timedelta(minutes=15 * quarter)
-        snapshot = _snapshot(hass)
-        await coord._async_renew_floor_hold(now, snapshot)
-        if coord._floor_hold is None:
-            await coord._async_enforce_floor_hold(now, snapshot)
-        # beta.77.1: the dead-man is 180 s and the hold is renewed on every 60 s
-        # tick, so the quarter is walked minute by minute with a renewal each.
-        fake.advance(1)
-        assert fake.soc >= floor - 1e-9
-        for minute in range(1, 15):
-            tick = now + timedelta(minutes=minute)
-            await coord._async_renew_floor_hold(tick, _snapshot(hass))
-            assert fake.inverter_mode() == "dispatch", "the hold lapsed"
-            fake.advance(1)
-            assert fake.soc >= floor - 1e-9
-    # Power 0 under the hold: the battery idles at its level and never goes
-    # under the cutoff the inverter reads back.
-    assert fake.soc == pytest.approx(floor + 1.0)
-    _held(fake, floor)
-    assert coord.reserve_enforcement == ReserveEnforcementStatus()
-    _assert_write_budget(fake)
-
-
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_real_outage_holds_the_protection_floor_and_grid_back_restores(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, reserve)
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    protection = device_cutoff_percent(reserve.configured_min_soc_percent)
-    outage = SimpleNamespace(reserve=_reserve(10, None))
-    coord.data = {"battery_plan": outage}
-    await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), _snapshot(hass))
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == float(protection)
-    assert fake.inverter_mode() == "dispatch"
-    coord.data = {"battery_plan": SimpleNamespace(reserve=reserve)}
-    await coord._async_renew_floor_hold(NOW + timedelta(minutes=2), _snapshot(hass))
-    _held(fake, floor)
-    _assert_write_budget(fake)
-
-
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_communication_failure_is_retried_then_reported_and_recovers(
-    hass: HomeAssistant, reserve, floor
-) -> None:
-    fake = _fake(hass)
-    coord = _coordinator(hass, reserve)
-    real = _failing(coord, hass)
-    for attempt in range(MAX_ATTEMPTS):
-        assert await _tick(coord, hass, attempt * 30) == const.FLOOR_ENFORCE_FAILED
-    # Nothing reached the inverter, and the failure is named, not hidden.
-    assert fake.total_writes == 0
-    status = coord.reserve_enforcement
-    assert (status.state, status.block_reason) == (
-        ENFORCEMENT_FAILED,
-        BLOCK_COMMAND_FAILED,
-    )
-    assert _issue(hass) is not None
-    # The link comes back: the floor is enforced by itself and the notice clears.
-    coord._async_send_locked = real
-    assert await _tick(coord, hass, 300) == const.FLOOR_ENFORCE_WRITTEN
-    _held(fake, floor)
-    assert coord.reserve_enforcement == ReserveEnforcementStatus()
-    assert _issue(hass) is None
-    _assert_write_budget(fake)
-
-
 # --- A failed enforcement shows the block reason and the repair ----------------
-
-
-@pytest.mark.parametrize("failure", ["command", "readback"])
-@pytest.mark.parametrize(("reserve", "floor"), RESERVE_STATES)
-async def test_failed_enforcement_shows_block_reason_and_repair_everywhere(
-    hass: HomeAssistant, reserve, floor, failure
-) -> None:
-    _fake(hass)
-    coord = _coordinator(hass, reserve)
-    if failure == "command":
-        _failing(coord, hass)
-        reason = BLOCK_COMMAND_FAILED
-    else:
-
-        def wrong() -> None:
-            hass.states.async_set(
-                DISPATCH_CUTOFF_SOC,
-                "77",
-                hass.states.get(DISPATCH_CUTOFF_SOC).attributes,
-            )
-
-        _failing(coord, hass, apply=True, tweak=wrong)
-        reason = BLOCK_READBACK_MISMATCH
-    for attempt in range(MAX_ATTEMPTS):
-        await _tick(coord, hass, attempt * 30)
-    status = coord.reserve_enforcement
-    assert (status.state, status.block_reason) == (ENFORCEMENT_FAILED, reason)
-    # Repair issue: raised once, under the agreed id.
-    issue = _issue(hass)
-    assert issue is not None
-    assert (
-        issue.issue_id
-        == const.RESERVE_ENFORCEMENT_ISSUE_ID
-        == ("reserve_enforcement_failed")
-    )
-    assert issue.severity == ir.IssueSeverity.WARNING
-    # The repair issue carries the block reason in words.
-    assert issue.translation_placeholders == {
-        "reason": REASON_WORDS.get(reason, "an unknown fault")
-    }
-    # The reason sensor no longer carries loose enforcement attributes (#3014);
-    # it and the dashboard card show the one reserve guard instead.
-    attributes = _sensor(
-        const.SENSOR_EMERGENCY_RESERVE_REASON, _decision(), status
-    ).extra_state_attributes
-    assert "enforcement_status" not in attributes
-    assert "enforcement_block_reason" not in attributes
-    ids = {k: f"sensor.x_{k}" for k in _requested_keys(FULL)}
-    config = build_dashboard(FULL, lambda key: ids.get(key))
-    cards = [c for v in config["views"] for s in v["sections"] for c in s["cards"]]
-    card = next(c for c in cards if c.get("title") == "Emergency reserve status")
-    entity = ids[const.SENSOR_EMERGENCY_RESERVE_REASON]
-    assert f"state_attr('{entity}', 'reserve_guard')" in card["content"]
 
 
 # --- Upgrade from beta.63 and beta.64 stored entries ---------------------------

@@ -256,6 +256,35 @@ async def test_numeric_keys_are_kept_when_absent(
             assert data[key] == value
 
 
+@pytest.mark.parametrize(
+    ("page", "key", "odd"),
+    [
+        ("economics", CONF_BATTERY_WARRANTY_CYCLES, 0.5),
+        ("economics", CONF_BATTERY_WARRANTY_CYCLES, "abc"),
+        ("economics", CONF_BATTERY_WARRANTY_CYCLES, 10**9),
+        ("advanced", CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, "x"),
+        ("advanced", CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, 5.0),
+    ],
+)
+async def test_odd_stored_value_save_keeps_every_other_key(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    page: str,
+    key: str,
+    odd: Any,
+) -> None:
+    """A stale value is not suggested, the save passes and other keys survive."""
+    _seed_numeric(hass, setup_integration)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, key: odd}
+    )
+    data = await _submit(hass, setup_integration, page)
+    for stored in NUMERIC_KEPT_KEYS.values():
+        for other, value in stored.items():
+            if other != key:
+                assert data[other] == value, other
+
+
 @pytest.mark.parametrize(("page", "key"), _NUMERIC_CASES)
 async def test_numeric_key_submitted_value_replaces_stored(
     hass: HomeAssistant, setup_integration: MockConfigEntry, page: str, key: str

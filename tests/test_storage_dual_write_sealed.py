@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, ClassVar
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -203,3 +203,47 @@ async def test_sealing_pass_hook_skips_missing_stores_and_survives_errors(
     monkeypatch.setattr(stores[0], "async_save_now", boom)
     await coord._dual_write_sealed(D1, record)  # raises inside: swallowed
     assert stores[2].sealed_through is None
+
+
+async def test_the_gap_marker_travels_through_the_dual_write(
+    hass: HomeAssistant, hass_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as coordinator_module
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    stores = await _setup(hass)
+    record = stores[0].get_or_create(D1, TZ)
+    record.note_final_benefit(
+        finalized_at="t", benefit_eur=0.5, basis_version="v1", gap_quarters=3
+    )
+    coord = object.__new__(AlphaEmsCoordinator)
+    for name, value in vars(_coord(stores, verified=True)).items():
+        object.__setattr__(coord, name, value)
+    seen: dict[str, Any] = {}
+
+    async def capture(**kwargs: Any) -> bool:
+        seen.update(kwargs)
+        return True
+
+    monkeypatch.setattr(coordinator_module, "dual_write_sealed_day", capture)
+    await coord._dual_write_sealed(D1, record)
+    assert seen["sealed_row"]["bf"]["gq"] == 3
+    # and the restart convergence mirrors the same dict
+    stores[0].seal_day(D1, 0.5)
+    mirrored: list[Any] = []
+
+    class _Flow:
+        loaded: ClassVar[dict[str, Any]] = {}
+
+        def seal_daily_day(self, day: str, row: dict[str, Any]) -> bool:
+            mirrored.append(row)
+            return True
+
+        def schedule_save(self, _data: Any) -> None:
+            return None
+
+    assert (
+        dw.converge_sealed_cursor(learning=stores[0], flow_store=_Flow(), coord=coord)
+        == 1
+    )
+    assert mirrored[0]["bf"]["gq"] == 3

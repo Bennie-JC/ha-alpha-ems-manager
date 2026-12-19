@@ -359,6 +359,8 @@ def _price_segments(
             _, margin, adjustment, profile_fee, _, floor_fraction = (
                 options.profile_terms[row]
             )
+        # Assumed fallbacks: the tariff gate blocks such quarters
+        # (no_supplier_profile / unconfirmed profile), see assessment.py.
         if margin is None:
             margin = _UNSET_PURCHASE_MARGIN_EUR_KWH
         if adjustment is None:

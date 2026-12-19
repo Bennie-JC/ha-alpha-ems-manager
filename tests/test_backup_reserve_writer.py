@@ -6,14 +6,19 @@ made-up number, never one of the forbidden inverter registers.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from custom_components.alpha_ems_manager import alphaess_device as device
 from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_MAX_WRITES_PER_DAY,
+    FINANCIAL_MIN_HOLD_S,
     MAX_WRITES_PER_DAY,
     MIN_WRITE_INTERVAL_S,
     BackupReserveWriteDisabled,
     BackupReserveWriter,
+    effective_reserve,
     target_level,
     write_backup_reserve_register_disabled,
 )
@@ -419,7 +424,15 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "readback_age_s",
         "last_write_at",
         "writes_today",
+        "writes_today_emergency",
+        "writes_today_financial",
         "writes_total",
+        "financial_target",
+        "financial_until",
+        "emergency_level",
+        "effective_level",
+        "last_decision_reason",
+        "last_return_to_emergency_at",
         "mismatch",
         "armed",
         "reason",
@@ -625,3 +638,255 @@ async def test_an_increase_during_an_outage_stays_pending(hub, armed_constants) 
     assert driver.writer.reason == "pending_outage"
     await driver.step(reserve=100.0, outage=False)
     assert hub.writes[-1] == (FAKE_REGISTER, 100)
+
+
+# -- financial target: effective = max(emergency, min(target, soc)) --------------
+
+# The three emergency-reserve states [7f243f0f]: off (no reserve), on and not
+# raised (the normal floor), on and raised (a higher level).
+EMERGENCY_STATES = [
+    pytest.param(None, None, id="off"),
+    pytest.param(20.0, 20, id="on-not-raised"),
+    pytest.param(60.0, 60, id="on-raised"),
+]
+
+
+async def _fin(driver, reserve, target, soc=90.0, until="auto", outage=False):
+    if until == "auto":  # a raise needs an end time (P-1540)
+        until = driver.t + 3600.0
+    await driver.writer.async_step(
+        now=driver.t,
+        day=f"d{int(driver.t // 86400)}",
+        now_iso=f"t{int(driver.t)}",
+        option_on=True,
+        hub_set=True,
+        reserve_pct=reserve,
+        cutoff_pct=10.0,
+        outage_suspected=outage,
+        financial_target=target,
+        financial_until=until,
+        soc_pct=soc,
+    )
+    driver.t += CYCLE_S
+
+
+def test_effective_reserve_is_the_max_capped_at_soc() -> None:
+    assert effective_reserve(20, None, 50.0) == 20
+    assert effective_reserve(20, 70.0, 90.0) == 70
+    assert effective_reserve(60, 40.0, 90.0) == 60
+    assert effective_reserve(20, 70.0, 45.0) == 45
+    assert effective_reserve(20, 70.0, 5.0) == 20
+    assert effective_reserve(20, 70.0, None) == 20
+    assert effective_reserve(None, 150.0, 120.0) == 100
+    assert effective_reserve(None, None, 50.0) is None
+    assert effective_reserve(None, 5.0, 50.0) == 10
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_the_higher_of_emergency_and_target_wins(
+    hub, armed_constants, reserve, emergency
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, reserve, 50.0)
+    expected = max(emergency or 0, 50)
+    assert driver.writer.target_pct == expected
+    assert hub.writes[-1] == (FAKE_REGISTER, expected)
+    assert driver.writer.snapshot()["writes_today_financial"] == (
+        1 if expected == 50 else 0
+    )
+    assert driver.writer.snapshot()["writes_today_emergency"] == (
+        0 if expected == 50 else 1
+    )
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_the_target_never_exceeds_the_soc(
+    hub, armed_constants, reserve, emergency
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, reserve, 80.0, soc=35.0)
+    assert driver.writer.target_pct == max(emergency or 0, 35)
+    assert all(level <= max(emergency or 0, 35) for _, level in hub.writes)
+    # No SoC: the target is ignored.
+    other = Driver(_writer(FakeHub()))
+    await _fin(other, reserve, 80.0, soc=None)
+    assert other.writer.target_pct == emergency
+
+
+async def test_a_change_inside_the_band_or_the_hold_writes_nothing(
+    hub, armed_constants
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 50.0)
+    assert len(hub.writes) == 1
+    await _fin(driver, 20.0, 51.0)  # inside the band
+    await _fin(driver, 20.0, 49.0)
+    assert len(hub.writes) == 1
+    driver.t -= 2 * CYCLE_S  # back to 15 min after the first move
+    await _fin(driver, 20.0, 70.0)  # past the band, inside the hold
+    assert len(hub.writes) == 1
+    driver.t += FINANCIAL_MIN_HOLD_S
+    await _fin(driver, 20.0, 70.0)  # past both
+    assert hub.writes[-1] == (FAKE_REGISTER, 70)
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_financial_writes_never_use_the_emergency_budget(
+    hub, armed_constants, reserve, emergency
+) -> None:
+    driver = Driver(_writer(hub))
+    base = max(emergency or 0, 0)
+    for i in range(FINANCIAL_MAX_WRITES_PER_DAY + 2):
+        driver.t += FINANCIAL_MIN_HOLD_S
+        await _fin(driver, reserve, float(40 + 10 * (i % 2) * 3 + i))
+    snap = driver.writer.snapshot()
+    assert snap["writes_today_emergency"] <= 1
+    assert snap["writes_today_financial"] <= FINANCIAL_MAX_WRITES_PER_DAY
+    assert snap["writes_today"] == (
+        snap["writes_today_emergency"] + snap["writes_today_financial"]
+    )
+    assert base == (emergency or 0)
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_the_return_to_emergency_is_written_with_both_caps_spent(
+    hub, armed_constants, reserve, emergency
+) -> None:
+    driver = Driver(_writer(hub))
+    # Spend the financial cap (alternating raises well past band and hold).
+    for target in (70.0, 80.0, 70.0, 80.0, 70.0):
+        driver.t += FINANCIAL_MIN_HOLD_S
+        await _fin(driver, reserve, target)
+    writes_before = len(hub.writes)
+    assert driver.writer.snapshot()["writes_today_financial"] == (
+        FINANCIAL_MAX_WRITES_PER_DAY
+    )
+    assert driver.writer.pending_pct is not None  # the fifth was held back
+    # Spend the emergency budget too, then end the target inside the interval.
+    driver.writer._real.today = MAX_WRITES_PER_DAY
+    driver.t -= CYCLE_S - 1  # well inside the minimum interval
+    await _fin(driver, reserve, None)
+    # With no resolved emergency level the raise still ends, at the 10 % floor.
+    low = emergency if emergency is not None else device.BACKUP_RESERVE_MIN
+    assert len(hub.writes) == writes_before + 1
+    assert hub.writes[-1] == (FAKE_REGISTER, low)
+    snap = driver.writer.snapshot()
+    assert snap["writes_today_financial"] == FINANCIAL_MAX_WRITES_PER_DAY + 1
+    assert snap["writes_today_emergency"] == MAX_WRITES_PER_DAY
+
+
+async def test_an_expired_target_ends_the_raise(hub, armed_constants) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 60.0, until=driver.t + 10)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    await _fin(driver, 20.0, 60.0, until=driver.t - CYCLE_S)
+    assert hub.writes[-1] == (FAKE_REGISTER, 20)
+
+
+async def test_a_return_still_waits_for_an_outage_to_clear(
+    hub, armed_constants
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 60.0)
+    n = len(hub.writes)
+    await _fin(driver, 20.0, None, outage=True)
+    assert len(hub.writes) == n
+    await _fin(driver, 20.0, None)
+    assert hub.writes[-1] == (FAKE_REGISTER, 20)
+
+
+async def test_the_financial_levels_never_touch_a_forbidden_register(
+    hub, armed_constants
+) -> None:
+    driver = Driver(_writer(hub))
+    for target in (30.0, 5.0, 100.0, 60.0):
+        driver.t += FINANCIAL_MIN_HOLD_S
+        await _fin(driver, 20.0, target)
+    assert {a for a, _ in hub.writes} <= {FAKE_REGISTER}
+    assert all(10 <= level <= 100 for _, level in hub.writes)
+    assert not set(device.NEVER_WRITE_REGISTERS) & {a for a, _ in hub.writes}
+
+
+async def test_the_unarmed_writer_counts_financial_intents(hub, unconfirmed) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 60.0)
+    assert driver.writer.intended_write_pct == 60
+    assert hub.writes == []
+
+
+def test_a_ledger_without_financial_today_loads_and_round_trips() -> None:
+    writer = BackupReserveWriter()
+    writer.restore(
+        {"day": "d0", "today": 2, "total": 5, "last_level": 30},
+        day="d0",
+        now=0.0,
+        age_s=None,
+    )
+    snap = writer.snapshot()
+    assert snap["writes_today_emergency"] == 2
+    assert snap["writes_today_financial"] == 0
+    writer._real.financial_today = 3
+    stored = writer.to_dict()
+    assert stored["financial_today"] == 3
+    other = BackupReserveWriter()
+    other.restore(stored, day="d0", now=0.0, age_s=None)
+    assert other.snapshot()["writes_today_financial"] == 3
+    assert other.snapshot()["writes_today_emergency"] == 2
+    other2 = BackupReserveWriter()
+    other2.restore(stored, day="d1", now=0.0, age_s=None)
+    assert other2.snapshot()["writes_today_financial"] == 0
+
+
+async def test_snapshot_shows_the_financial_layer_and_the_return(
+    hub, armed_constants
+) -> None:
+    writer = _writer(hub)
+    start = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+    async def step(t: float, target, until) -> None:
+        iso = (start + timedelta(seconds=t)).isoformat()
+        await writer.async_step(
+            now=t,
+            day="d0",
+            now_iso=iso,
+            option_on=True,
+            hub_set=True,
+            reserve_pct=20.0,
+            cutoff_pct=10.0,
+            outage_suspected=False,
+            financial_target=target,
+            financial_until=until,
+            soc_pct=90.0,
+        )
+
+    await step(0.0, 50.0, 3600.0)
+    snap = writer.snapshot()
+    assert snap["financial_target"] == 50.0
+    assert snap["financial_until"] == (start + timedelta(hours=1)).isoformat()
+    assert snap["emergency_level"] == 20
+    assert snap["effective_level"] == 50
+    assert snap["last_decision_reason"] == "written"
+    assert snap["last_return_to_emergency_at"] is None
+    await step(7200.0, None, None)  # the raise has ended
+    snap = writer.snapshot()
+    assert snap["financial_target"] is None
+    assert snap["effective_level"] == 20
+    assert (
+        snap["last_return_to_emergency_at"]
+        == (start + timedelta(seconds=7200)).isoformat()
+    )
+
+
+async def test_snapshot_names_a_soc_cap_and_a_held_back_change(
+    hub, armed_constants
+) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 80.0, soc=35.0)
+    assert driver.writer.snapshot()["last_decision_reason"] == "capped_by_soc"
+    await _fin(driver, 20.0, 80.0, soc=35.0)
+    assert driver.writer.snapshot()["last_decision_reason"] == "capped_by_soc"
+    held = Driver(_writer(hub))
+    await _fin(held, 20.0, 50.0, outage=None)
+    assert held.writer.snapshot()["last_decision_reason"] == (
+        "held_back:pending_outage"
+    )

@@ -319,6 +319,11 @@ def _gate(first_local: datetime, count: int, rules: RuleSet = DUTCH_RULES):
     starts = _quarters(first_local, count)
     options = _options()
     resolution = Resolution(None, False, ())
+    # A configured supplier with a confirmed profile: only the announced tax is
+    # under test here, not the missing supplier (no_supplier_profile).
+    from tests.ems.test_tariff_assessment import _comp, _resolution
+
+    confirmed = _resolution(_comp("purchase_markup", True))
     assessment = assess_tariffs(
         options,
         resolution,
@@ -329,12 +334,13 @@ def _gate(first_local: datetime, count: int, rules: RuleSet = DUTCH_RULES):
     )
     by_step = assess_tariffs_by_step(
         options,
-        [resolution] * count,
+        [confirmed] * count,
         starts,
         AMS,
         rule_set=rules,
         import_prices=[0.3] * count,
         export_prices=[0.1] * count,
+        supplier_configured=True,
     )
     prefix = confirmed_prefix_steps(by_step.blocked)
     window_wide = bool(by_step.global_reasons) or bool(

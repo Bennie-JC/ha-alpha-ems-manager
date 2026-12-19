@@ -163,6 +163,7 @@ async def test_unload_leaves_a_token_and_a_failed_unload_does_not():
     for ok in (True, False):
         coordinator = MagicMock()
         coordinator.async_shutdown = AsyncMock()
+        coordinator.async_release_financial_reserve = AsyncMock()
         coordinator.async_shutdown_store = AsyncMock()
         coordinator.net_return_store = None
         coordinator.price_store = None

@@ -27,7 +27,6 @@ from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import read_snapshot
 from custom_components.alpha_ems_manager.alphaess_device import (
-    DEADMAN_FALLBACK_MINUTES,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
@@ -72,8 +71,8 @@ from .test_beta24_live_charge import (
     live_coordinator,
     step_once,
 )
-from .test_floor_enforcement_own_mode import NOW, _fake
-from .test_floor_hold_gap import FLOOR, _enforce, _lp, _run, _tick_ready
+from .test_floor_enforcement_own_mode import NOW
+from .test_floor_hold_gap import FLOOR, _lp
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
@@ -311,7 +310,6 @@ async def _drive(hass, coordinator, surface, run: Run):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fallback", [False, True], ids=["short", "fallback"])
 @pytest.mark.parametrize("run", RUNS)
 async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
     hass: HomeAssistant,
@@ -321,16 +319,10 @@ async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
     live_surface: LapsingSurface,
     monkeypatch,
     run: Run,
-    fallback: bool,
 ) -> None:
     coordinator = await _running(
         hass, config_data, frank, live_surface, monkeypatch, run
     )
-    if fallback:
-        # The inverter did not apply the short value: the 5/10 minute pair, held
-        # for the whole run (the hourly retry of the short pair is not under test).
-        coordinator._deadman_fallback_since = opens_at(0)
-        monkeypatch.setattr(coordinator, "_deadman_review", lambda *_: False)
     live_surface.calls.clear()
 
     renewals, stopped_at, reasons, history = await _drive(
@@ -345,8 +337,7 @@ async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
     assert renewals and all(len(tick) == 1 for tick in renewals), (renewals, reasons)
     # Only own dead-man values were written by the ticks, alternating.
     values = [tick[0] for tick in renewals]
-    allowed = DEADMAN_FALLBACK_MINUTES if fallback else DISPATCH_DEADMAN_MINUTES
-    assert set(values) <= set(allowed), values
+    assert set(values) <= set(DISPATCH_DEADMAN_MINUTES), values
     # Every duration write while the run ran (the quarter refresh's included)
     # differs from the one before it, so the vendor automation re-armed each.
     assert all(a != b for a, b in pairwise(history)), history
@@ -360,67 +351,41 @@ async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
     assert hass.states.get(DISPATCH_ENABLE).state == "off"
 
 
-# ---------------------------------------------------------------------------
-# 2. renewal is independent of the reserve guard and the floor hold, and it
-#    survives the in-memory state a reload or a restart loses
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("hold", [True, False], ids=["hold-active", "hold-inactive"])
-@pytest.mark.parametrize("guard", [GUARD_INVERTER, GUARD_EMS_FALLBACK])
-async def test_renewal_survives_a_reload_in_every_guard_and_hold_state(
+@pytest.mark.parametrize("run", RUNS)
+async def test_an_own_run_is_stopped_at_once_while_the_fallback_is_active(
     hass: HomeAssistant,
     config_data: dict,
     source_entities: None,
     frank,
     live_surface: LapsingSurface,
     monkeypatch,
-    guard: str,
-    hold: bool,
+    run: Run,
 ) -> None:
-    run = GRID_CHARGE
+    """D-0387: the inverter did not apply the short value, so no run goes on."""
     coordinator = await _running(
         hass, config_data, frank, live_surface, monkeypatch, run
     )
-    for minute in range(1, 6):
-        await _tick(hass, coordinator, live_surface, opens_at(0) + minute * TICK)
+    coordinator._deadman_fallback_since = opens_at(0)
+    monkeypatch.setattr(coordinator, "_deadman_review", lambda *_: False)
+    live_surface.calls.clear()
 
-    # Mid-quarter reload: everything the renewal kept in memory is gone. The
-    # persisted record survives, and the floor hold comes back from the store
-    # when one was held. The run is still admitted by the same plan.
-    moment = opens_at(0) + 6 * TICK
-    coordinator._deadman_pending = None
-    coordinator._deadman_fallback_since = None
-    coordinator._coherence = None
-    coordinator._applied_setpoint_kw = None
-    coordinator.backup_reserve = SimpleNamespace(
-        guard=lambda now=None: (guard, "synthetic")
+    await _tick_values(
+        hass, coordinator, live_surface, opens_at(0) + TICK + TICK_OFFSET
     )
-    assert coordinator._inverter_guards_reserve() is (guard == GUARD_INVERTER)
-    if hold:
-        coordinator._set_floor_hold((FLOOR, moment - TICK))
-        coordinator._floor_hold = None
-        coordinator._restore_floor_hold(moment)
-        assert coordinator._floor_hold is not None
-    else:
-        coordinator._set_floor_hold(None)
-    enables = len(live_surface.steps_of(DISPATCH_ENABLE))
 
-    # The first tick after the reload renews the run; it neither resets nor
-    # drops it.
-    assert await _tick(hass, coordinator, live_surface, moment) == 1
-    assert read_snapshot(hass).dispatch_active
-    assert coordinator.store.execution_record is not None
-    assert coordinator._floor_hold is None
-    for minute in range(7, 25):
-        if minute % 15 == 0:
-            await step_once(hass, coordinator, live_surface, **step_clock(1))
-        at = opens_at(0) + minute * TICK + TICK_OFFSET
-        assert await _tick(hass, coordinator, live_surface, at) == 1, minute
-        assert read_snapshot(hass).dispatch_active, minute
-    assert live_surface.lapses == []
-    # No off/on of the run: nothing wrote the enable after the reload.
-    assert len(live_surface.steps_of(DISPATCH_ENABLE)) == enables
+    # The stop (enable off) comes first: no renewal, no 5/10 minute duration was
+    # written for the run before it. (The stop's own cleanup writes come after.)
+    entities = [call.data["entity_id"] for call in live_surface.calls]
+    assert DISPATCH_ENABLE in entities, entities
+    assert DISPATCH_DURATION not in entities[: entities.index(DISPATCH_ENABLE)]
+    assert not read_snapshot(hass).dispatch_active
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+
+
+# ---------------------------------------------------------------------------
+# 2. renewal is independent of the reserve guard and the floor hold, and it
+#    survives the in-memory state a reload or a restart loses
+# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -511,54 +476,6 @@ async def _start_over_the_hold(hass, coord, *, written_at) -> None:
         "run_id": "run-1",
         "written_at": written_at.isoformat(),
     }
-
-
-@pytest.mark.parametrize("hold_in_memory", [True, False], ids=["renewal", "enforce"])
-async def test_the_hold_never_writes_over_a_start_still_settling(
-    hass: HomeAssistant, monkeypatch, hold_in_memory: bool
-) -> None:
-    fake = _fake(hass)
-    coord = _lp(hass, kw=0.0)
-    coord._carried = _run(opens=NOW)
-    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    del coord._ownership_now
-    coord._plan = None
-    coord._release_receipt = None
-    await _start_over_the_hold(hass, coord, written_at=NOW)
-    if not hold_in_memory:
-        coord._set_floor_hold(None)
-    ticks = _tick_ready(coord, monkeypatch, fake)
-    _lagging_start(monkeypatch)
-    sends = coord.sends
-
-    # Six seconds after the start: the register still reads inactive.
-    await coord._async_correct_setpoint(NOW + timedelta(seconds=6))
-
-    assert coord.sends == sends, "the hold wrote over the run that just started"
-    assert fake.read_back()[DISPATCH_POWER] == -3.0
-    assert coord.store.execution_record is not None
-    assert ticks == [const.TICK_SKIPPED_DISPATCH_INACTIVE]
-
-
-async def test_a_start_that_never_goes_active_gets_the_hold_after_the_window(
-    hass: HomeAssistant, monkeypatch
-) -> None:
-    """The #2113 path is kept: a start that never ran loses the battery to the hold."""
-    fake = _fake(hass)
-    coord = _lp(hass, kw=0.0)
-    coord._carried = _run(opens=NOW)
-    await _start_over_the_hold(hass, coord, written_at=NOW)
-    coord._set_floor_hold(None)
-    ticks = _tick_ready(coord, monkeypatch, fake)
-    _lagging_start(monkeypatch)
-    later = NOW + timedelta(seconds=OWNERSHIP_CLAIM_WINDOW_SECONDS + 1)
-
-    await coord._async_correct_setpoint(later)
-
-    assert fake.read_back()[DISPATCH_POWER] == 0.0
-    assert coord._floor_hold == (FLOOR, later)
-    assert coord.store.execution_record is None
-    assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
 
 
 @pytest.mark.parametrize(
@@ -1050,3 +967,62 @@ async def test_a_tick_before_the_first_refresh_leaves_the_adopted_run_alone(
     assert read_snapshot(hass).dispatch_active
     assert live_surface.steps_of(DISPATCH_ENABLE) == []
     assert await _tick(hass, coordinator, live_surface, moment + TICK) == 1
+
+
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "omits-run"])
+async def test_first_refresh_after_restart_keeps_or_withdraws_the_restored_run(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LapsingSurface,
+    monkeypatch,
+    empty: bool,
+) -> None:
+    """#3082 through the refresh path: restart memory dropped, first refresh runs."""
+    from .forecast_helpers import refresh_at
+
+    run = GRID_CHARGE
+    coordinator = await _running(
+        hass, config_data, frank, live_surface, monkeypatch, run
+    )
+    await _tick(hass, coordinator, live_surface, opens_at(0) + TICK)
+    coordinator._carried = None
+    coordinator._plan = None
+    coordinator._quarter = None
+    coordinator._stage_b_ran = False
+    coordinator._dispatch_gap_records.clear()
+
+    seen: list[bool] = []
+    real_carry = coord_mod.carry_forward
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("restored"))
+        return real_carry(*args, **kwargs)
+
+    monkeypatch.setattr(coord_mod, "carry_forward", spy)
+    moment = opens_at(0) + 2 * TICK
+    if empty:
+        publish(coordinator, monkeypatch, ())
+    else:
+        other = dataclasses.replace(run, name="other").payload()
+        other["window_start"] = opens_at(9).isoformat()
+        other["window_end"] = opens_at(10).isoformat()
+        other["plan_id"] = "another"
+        publish(coordinator, monkeypatch, (other,))
+    live_surface.at(moment + TICK_OFFSET)
+    await refresh_at(coordinator, moment + TICK_OFFSET)
+    await hass.async_block_till_done()
+
+    reasons = [
+        r["reason"]
+        for r in coordinator.dispatch_gap_report
+        if r["kind"] == "restored_run"
+    ]
+    # The refresh path passes the restart fact to the carry machine.
+    assert seen and seen[0] is True
+    if empty:
+        # An open row covers now: the restart rules apply, not the keep rule.
+        assert reasons == [const.GAP_REASON_RESTORED_RUN_NOT_STARTED]
+    else:
+        assert reasons == [const.GAP_REASON_RESTORED_RUN_NOT_STARTED]

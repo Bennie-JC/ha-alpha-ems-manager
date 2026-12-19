@@ -1222,6 +1222,92 @@ def _ev_schema(
     )
 
 
+#: Numeric economics keys and the bounds their selectors enforce. A stored value
+#: outside them (or not a number) must not become a suggested/default value: the
+#: frontend would send it back unchanged and the selector would refuse the save.
+_ECONOMICS_BOUNDS: dict[str, tuple[float, float]] = {
+    CONF_MINIMUM_TRADE_GAIN_EUR: (
+        MIN_MINIMUM_TRADE_GAIN_EUR,
+        MAX_MINIMUM_TRADE_GAIN_EUR,
+    ),
+    CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: (
+        MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+        MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    ),
+    CONF_MIN_CHARGE_NET_BENEFIT_EUR: (
+        MIN_MIN_CHARGE_NET_BENEFIT_EUR,
+        MAX_MIN_CHARGE_NET_BENEFIT_EUR,
+    ),
+    CONF_MAX_EXPORT_KW: (0, 50),
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: (
+        MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+        MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    ),
+    CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: (
+        MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+        MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    ),
+    CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: (
+        MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+        MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    ),
+    CONF_BATTERY_INVESTMENT_EUR: (0.0, MAX_BATTERY_INVESTMENT_EUR),
+    CONF_BATTERY_SUBSIDY_EUR: (0.0, MAX_BATTERY_INVESTMENT_EUR),
+    CONF_OTHER_ONE_TIME_CREDIT_EUR: (0.0, MAX_BATTERY_INVESTMENT_EUR),
+    CONF_BOILER_INVESTMENT_EUR: (0.0, MAX_BATTERY_INVESTMENT_EUR),
+    CONF_PV_INVESTMENT_EUR: (0.0, MAX_BATTERY_INVESTMENT_EUR),
+    CONF_HEAT_PUMP_INVESTMENT_EUR: (0.0, MAX_BATTERY_INVESTMENT_EUR),
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES: (
+        MIN_BATTERY_EXPECTED_LIFE_CYCLES,
+        MAX_BATTERY_EXPECTED_LIFE_CYCLES,
+    ),
+    CONF_BATTERY_WARRANTY_CYCLES: (
+        MIN_BATTERY_WARRANTY_CYCLES,
+        MAX_BATTERY_WARRANTY_CYCLES,
+    ),
+    CONF_BATTERY_RESIDUAL_VALUE_PERCENT: (
+        MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+        MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
+    ),
+    CONF_CALENDAR_LIFE_YEARS: (
+        MIN_CALENDAR_LIFE_YEARS,
+        MAX_CALENDAR_LIFE_YEARS,
+    ),
+    CONF_MARGINAL_WEAR_FLOOR: (
+        MIN_MARGINAL_WEAR_FLOOR,
+        MAX_MARGINAL_WEAR_FLOOR,
+    ),
+}
+
+
+def _sane_numeric(
+    current: Callable[..., Any],
+    bounds: dict[str, tuple[float, float]] = _ECONOMICS_BOUNDS,
+) -> Callable[..., Any]:
+    """Wrap ``current`` so a stale stored number never reaches the form.
+
+    A bounded key whose stored value is not a real number (bool and str
+    excluded, NaN too) or lies outside its bounds yields the caller's default
+    (``None`` for a suggestion: the field shows empty). Nothing is written to
+    the entry, and ``vol.UNDEFINED`` is never returned.
+    """
+
+    def sane(key: str, default: Any = None) -> Any:
+        value = current(key, default)
+        limits = bounds.get(key)
+        if limits is None or value is None:
+            return value
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not limits[0] <= value <= limits[1]
+        ):
+            return default
+        return value
+
+    return sane
+
+
 def _economics_schema(
     current: Callable[[str, Any], Any],
     registry: Registry | None = None,
@@ -1245,6 +1331,7 @@ def _economics_schema(
     who turns grid charging on sees the economic action, the value forgone and the
     per-run diagnostics move, all without a command being sent.
     """
+    current = _sane_numeric(current)
     profiles = () if registry is None else registry.profiles
     return vol.Schema(
         {
@@ -3761,7 +3848,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 **_learned_override_schema(current).schema,
                 **_optional_fields(
                     _page_schema(_economics_schema(current), _ADVANCED_MOVED_KEYS),
-                    current,
+                    _sane_numeric(current),
                 ).schema,
             }
         )

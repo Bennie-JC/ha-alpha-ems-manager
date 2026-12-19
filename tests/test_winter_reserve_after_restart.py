@@ -8,9 +8,6 @@ discharge cutoff is a read-back value here and is never written.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from unittest.mock import patch
-
 import pytest
 
 from custom_components.alpha_ems_manager.const import CONF_EMERGENCY_RESERVE_ENABLED
@@ -115,74 +112,3 @@ async def test_failed_reserve_attempt_falls_back_to_the_normal_floors_never_zero
     assert normal == pytest.approx(NORMAL_FRAC)
     assert floors == (pytest.approx(NORMAL_FRAC),) * out.problem.steps
     assert all(f > 0.0 for f in floors)
-
-
-@pytest.mark.parametrize("state", STATES)
-async def test_idle_floor_hold_writes_the_winter_write_floor_after_restart(
-    monkeypatch, setup_integration, state
-):
-    """AC-3: the hold the idle coordinator writes follows the winter floor."""
-    from custom_components.alpha_ems_manager.ems.reserve_model.rounding import (
-        rounded_cutoff_percent,
-    )
-    from custom_components.alpha_ems_manager.plan import build_plan
-
-    now, temp = SCENARIOS["mild_in_window"]
-    prepared, _runtime, _out, options = await _cold_start(monkeypatch, state, now, temp)
-    coord = setup_integration.runtime_data
-    coord.emergency_reserve = prepared.emergency_reserve
-    decision = coord.emergency_reserve
-    reserve_now = (
-        decision.current_reserve_frac * 100.0 if decision is not None else None
-    )
-    physical = rt.physical_floor_percent(0.0, options, float(READBACK_CUTOFF))
-    resolved = rt.effective_discharge_floor_percent(physical, reserve_now)
-    plan = build_plan(
-        soc_percent=50.0,
-        capacity_kwh=10.0,
-        max_charge_kw=5.0,
-        max_discharge_kw=5.0,
-        round_trip_efficiency_percent=90.0,
-        configured_min_soc_percent=resolved,
-        today_forecast=None,
-        tomorrow_forecast=None,
-        elapsed_intervals=0,
-        today=now.date(),
-        discharge_floor_percent=resolved,
-        reserve_binds=resolved > physical,
-    )
-    coord.data = {"battery_plan": plan}
-    sent: list[tuple] = []
-
-    async def send(steps, *, now, verify):
-        sent.append((steps, now))
-        return True
-
-    with (
-        patch.object(coord, "_discharge_cutoff_readback", lambda: READBACK_CUTOFF),
-        patch.object(coord, "_async_send_locked", side_effect=send),
-    ):
-        wanted = coord._floor_hold_percent()
-        if state == "off":
-            # No reserve: the hold stays on the policy floor, never the winter one.
-            assert wanted == plan.reserve.rounded_write_floor_percent
-            assert READBACK_CUTOFF <= wanted < WINTER_FRAC * 100.0
-            return
-        write_floor = plan.reserve.write_floor_percent
-        assert write_floor == pytest.approx(
-            max(physical, decision.current_reserve_frac * 100.0)
-        )
-        assert write_floor >= READBACK_CUTOFF
-        assert wanted == plan.reserve.rounded_write_floor_percent
-        assert wanted == rounded_cutoff_percent(write_floor)
-        if state == "on_not_raised":
-            assert write_floor == pytest.approx(WINTER_FRAC * 100.0)
-        else:
-            assert write_floor >= WINTER_FRAC * 100.0
-        assert wanted >= READBACK_CUTOFF
-        landed = await coord._async_write_floor_hold(
-            (SimpleNamespace(),), wanted, now=now, verify=None
-        )
-    assert landed is True
-    assert len(sent) == 1
-    assert coord._floor_hold[0] == wanted

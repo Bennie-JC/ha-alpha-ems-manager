@@ -179,7 +179,9 @@ def assess_tariffs_by_step(
     whose local date is in ``options.unresolved_profile_dates`` (no profile, or
     a profile lacking a mandatory component) is blocked by
     ``no_profile_for_quarter``, whatever the resolution says: it never trades
-    through another period's profile. Window-wide reasons stay global.
+    through another period's profile. Without a configured supplier, a step on
+    or after the netting end with no profile is blocked by
+    ``no_supplier_profile``. Window-wide reasons stay global.
     """
     if len(resolutions) != len(starts):
         raise ValueError("resolutions and starts must have the same length")
@@ -195,6 +197,14 @@ def assess_tariffs_by_step(
         if profile is None:
             if supplier_configured and pending is None:
                 reasons.add("no_profile_for_date")
+            elif (
+                not supplier_configured
+                and pending is None
+                and not netting_active_at(day, rule_set)
+            ):
+                # Past the netting end the markups drive prices: never plan
+                # on the assumed fallbacks of the tariff builder.
+                reasons.add("no_supplier_profile")
         else:
             reasons.update(
                 f"unconfirmed_supplier_profile:{k}"

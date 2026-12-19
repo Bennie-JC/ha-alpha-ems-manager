@@ -129,6 +129,28 @@ that is the rolling horizon.
 
 ---
 
+## Which dispatch mode ran, and was its dead-man applied?
+
+Every dispatch record carries five fields: in the `execution` block, in its
+`write_boundary` and in `safety`.
+
+- `dispatch_mode`: the mode the inverter reports (register 0x0880).
+- `eps_safe` (bool) and `eps_safe_source`: whether the mode is proven safe for emergency
+  power. For every mode this is `false` with the source `unproven:
+  docs/ems-ng/ALPHAESS_DISPATCH.md`, because unproven is treated as unsafe.
+- `deadman_s`: the dead-man duration the inverter actually applied, in seconds, read back
+  from the dispatch-time register or the timer end. `null` without a read-back; nothing
+  is invented. Expect 180 or 150 on the short timer and 300 or 600 in the fallback.
+- `deadman_applied`: `true` when the written short value was read back as matching,
+  `false` on a mismatch or while the 5/10 minute fallback is active, `null` when
+  nothing was read back yet.
+
+`write_boundary.deadman_minutes` is the live Dispatch dead-man (3 or 2.5, or 5/10 in the
+fallback), `null` when the command is advisory; the advisory helper command's own
+duration is `advisory_command_minutes`.
+
+---
+
 ## Whose dispatch was it?
 
 **Look in:** `execution` → `ownership` → `state`
@@ -523,7 +545,7 @@ A failing block never stops the others. The probe state is in memory only and re
 
 ## What did the managed backup reserve do? (`backup_reserve` block)
 
-Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only).
+Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only). Financial layer: `financial_target`, `financial_until` (end time), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reason>`, `capped_by_soc`, `unchanged` or `none`), `writes_today_emergency`, `writes_today_financial` and `last_return_to_emergency_at`. `eps_safe` is a constant, not a measurement: it is always `false` and `eps_safe_state` is `unproven`, because nothing proves that the raised reserve keeps off-grid supply safe.
 
 `reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart.
 

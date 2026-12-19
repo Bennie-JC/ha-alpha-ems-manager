@@ -44,8 +44,10 @@ their *states* are translated. Their translation blocks deliberately carry no
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -105,6 +107,7 @@ from .const import (
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
+    DECISION_MODEL_SELF_CONSUME,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
@@ -217,7 +220,6 @@ from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.decision import QuarterDecision, signed_power_kw
 from .ems.execution.decision import as_view as decision_view
-from .ems.execution.hold_execution import DECISION_MODEL_SELF_CONSUME
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -1428,6 +1430,18 @@ def _plan_limits_and_executed_floor(
     return limits, float(reserve.rounded_write_floor_percent)
 
 
+def _effective_reserve_percent(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the resolved backup reserve percent, or None (display only).
+
+    Reads ``backup_reserve.target_pct`` (emergency level or the financial layer's
+    effective reserve), never ``effective_min_soc_percent``.
+    """
+    value = getattr(getattr(coordinator, "backup_reserve", None), "target_pct", None)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
@@ -1448,6 +1462,7 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
         hold_execution=getattr(coordinator, "hold_execution_record", None),
         max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
         executed_floor_percent=floor,
+        effective_reserve_percent=_effective_reserve_percent(coordinator),
     )
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
@@ -1925,21 +1940,48 @@ def _minimum_soc_forecast_attributes(
     }
 
 
+#: One ``(inputs, rows)`` entry per coordinator: the series is rebuilt only when
+#: an input of ``lp_series_rows`` changes, not on every state write (#3102).
+_LP_SERIES_MEMO: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], list]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
-    """Return the per-quarter LP series, empty without a plan view (#530)."""
+    """Return the per-quarter LP series, empty without a plan view (#530).
+
+    Memoised per coordinator on all seven ``lp_series_rows`` inputs: the plan view
+    by identity (a new solve replaces it), the others by equality. Callers only
+    read the returned list.
+    """
     view = coordinator.display_plan_view()
     if view is None:
         return []
     config = getattr(coordinator, "config", None)
     limits, floor = _plan_limits_and_executed_floor(coordinator)
-    return lp_series_rows(
+    allow_grid = bool(getattr(config, "allow_grid_charging", True))
+    hold = getattr(coordinator, "hold_execution_record", None)
+    max_kw = getattr(config, "battery_max_discharge_kw", None)
+    reserve = _effective_reserve_percent(coordinator)
+    inputs = (limits, allow_grid, hold, max_kw, floor, reserve)
+    try:
+        cached = _LP_SERIES_MEMO.get(coordinator)
+    except TypeError:  # not weak-referenceable (a bare stub): no memo
+        cached = None
+    if cached is not None and cached[0][0] is view and cached[0][1:] == inputs:
+        return cached[1]
+    rows = lp_series_rows(
         view,
         limits,
-        bool(getattr(config, "allow_grid_charging", True)),
-        hold_execution=getattr(coordinator, "hold_execution_record", None),
-        max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
+        allow_grid,
+        hold_execution=hold,
+        max_discharge_kw=max_kw,
         executed_floor_percent=floor,
+        effective_reserve_percent=reserve,
     )
+    with contextlib.suppress(TypeError):
+        _LP_SERIES_MEMO[coordinator] = ((view, *inputs), rows)
+    return rows
 
 
 def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:

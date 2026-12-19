@@ -21,11 +21,7 @@ from custom_components.alpha_ems_manager.alphaess_adapter import (
     read_snapshot,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
-    DISPATCH_CUTOFF_SOC,
-    DISPATCH_ENABLE,
     DISPATCH_PV_SWITCH,
-    NUMBER_DISCHARGE_CUTOFF_SOC,
-    SENSOR_DISCHARGE_CUTOFF_SOC,
     plan_dispatch_cleanup,
 )
 from custom_components.alpha_ems_manager.ems.execution.pv_curtail import (
@@ -270,89 +266,6 @@ async def test_pv_off_is_refused_when_the_battery_can_take_it_or_data_is_unreada
     assert rig.pv_calls() == []
 
 
-@pytest.mark.parametrize("cutoff", list(CUTOFFS.values()), ids=list(CUTOFFS))
-@pytest.mark.parametrize("reserve", list(RESERVES), ids=list(RESERVES))
-async def test_the_first_pv_off_is_recorded_only_with_a_matching_read_back(
-    hass,
-    config_data,
-    source_entities,
-    frank,
-    live_surface,
-    monkeypatch,
-    reserve,
-    cutoff,
-) -> None:
-    rig = await _rig(
-        hass, config_data, frank, live_surface, monkeypatch, reserve=reserve
-    )
-    rig.world.cutoff = cutoff
-    coordinator = rig.coordinator
-    assert coordinator._last_pv_command is None
-    await rig.tick()
-    assert [c.service for c in rig.pv_calls()] == ["turn_off"]
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "off"
-    assert hass.states.get(DISPATCH_ENABLE).state == "on"
-    assert coordinator._last_pv_command is False
-    assert coordinator._holds_pv_off_claim() is True
-    assert coordinator.store.pv_off is True
-    # The cutoff written is the higher of the write floor and the read-back cutoff,
-    # and the cutoff entity itself is never written.
-    assert _written(rig, DISPATCH_CUTOFF_SOC) == [rig.world.floor]
-    written = {c.data["entity_id"] for c in rig.surface.calls}
-    assert NUMBER_DISCHARGE_CUTOFF_SOC not in written
-    assert SENSOR_DISCHARGE_CUTOFF_SOC not in written
-
-
-async def test_a_first_pv_off_that_does_not_read_back_restores_pv_and_stops(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch)
-    real_apply = live_surface._apply
-
-    def ignore_pv_off(call, value):
-        if call.data["entity_id"] == DISPATCH_PV_SWITCH and value == "off":
-            live_surface.calls.append(call)  # accepted, but the state stays on
-            return
-        real_apply(call, value)
-
-    monkeypatch.setattr(live_surface, "_apply", ignore_pv_off)
-    coordinator = rig.coordinator
-    await rig.tick()
-    assert coordinator._last_pv_command is not False
-    assert coordinator._pv_first_use_failed is True
-    assert [c.service for c in rig.pv_calls()][-1] == "turn_on"
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "on"
-    assert coordinator._holds_pv_off_claim() is False
-    # No further PV-off, however many ticks the curtail row lasts.
-    live_surface.calls.clear()
-    for _ in range(3):
-        await rig.tick()
-    assert [c for c in rig.pv_calls() if c.service == "turn_off"] == []
-
-
-async def test_after_a_restart_with_the_record_pv_is_switched_on_before_anything_else(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch)
-    coordinator = rig.coordinator
-    await rig.tick()
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "off"
-    # A restart: in-memory state gone, the persisted claim stays, PV still off.
-    coordinator._last_pv_command = None
-    coordinator._pv_restore_pending = False
-    coordinator._restore_pv_off_claim()
-    assert coordinator._pv_restore_pending is True
-    live_surface.calls.clear()
-    # The very first write of the new run is some other command.
-    other = plan_dispatch_cleanup(21)
-    assert await coordinator._async_send_locked(other, now=rig.now, verify=None)
-    assert live_surface.calls[0].data["entity_id"] == DISPATCH_PV_SWITCH
-    assert live_surface.calls[0].service == "turn_on"
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "on"
-    assert coordinator._holds_pv_off_claim() is False
-    assert coordinator._pv_restore_pending is False
-
-
 async def test_a_restart_without_the_record_restores_nothing(
     hass, config_data, source_entities, frank, live_surface, monkeypatch
 ) -> None:
@@ -364,80 +277,6 @@ async def test_a_restart_without_the_record_restores_nothing(
         (plan_dispatch_cleanup(21)[0],), now=rig.now, verify=None
     )
     assert rig.pv_calls() == []
-
-
-async def test_a_restart_tick_sends_pv_on_while_the_row_still_asks_for_off(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch)
-    await rig.tick()
-    coordinator = rig.coordinator
-    coordinator._last_pv_command = None
-    coordinator._restore_pv_off_claim()
-    live_surface.calls.clear()
-    await rig.tick()
-    assert next(c.service for c in rig.pv_calls()) == "turn_on"
-    assert live_surface.calls[0].data["entity_id"] == DISPATCH_PV_SWITCH
-
-
-async def test_a_missing_plan_or_the_end_of_the_window_ends_in_pv_on(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch)
-    await rig.tick()
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "off"
-    rig.coordinator.ems_live.source = "alphaess_own"  # missing plan: own mode
-    await rig.tick()
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "on"
-    assert rig.coordinator._holds_pv_off_claim() is False
-    # End of the window: a new quarter without a curtail row.
-    rig.row()
-    rig.coordinator._pv_first_use_failed = False
-    await rig.tick()
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "off"
-    rig.row(None)
-    await rig.tick()
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "on"
-    assert rig.coordinator._holds_pv_off_claim() is False
-
-
-async def test_the_existing_cleanup_clears_the_claim_with_pv_on(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    """A connection loss ends in the existing cleanup, whose PV-on step ends it."""
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch)
-    await rig.tick()
-    coordinator = rig.coordinator
-    assert coordinator._holds_pv_off_claim() is True
-    assert await coordinator._async_send_locked(
-        plan_dispatch_cleanup(21), now=rig.now, verify=None
-    )
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "on"
-    assert coordinator._holds_pv_off_claim() is False
-    assert coordinator._last_pv_command is True
-
-
-async def test_a_pv_on_that_does_not_read_back_keeps_the_claim(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch)
-    await rig.tick()
-    real_apply = live_surface._apply
-
-    def ignore_pv_on(call, value):
-        if call.data["entity_id"] == DISPATCH_PV_SWITCH and value == "on":
-            live_surface.calls.append(call)
-            return
-        real_apply(call, value)
-
-    monkeypatch.setattr(live_surface, "_apply", ignore_pv_on)
-    rig.row(None)
-    await rig.tick()
-    assert rig.coordinator._holds_pv_off_claim() is True
-    # The restore is retried on the next tick.
-    live_surface.calls.clear()
-    await rig.tick()
-    assert [c.service for c in rig.pv_calls()] == ["turn_on"]
 
 
 async def test_a_dry_run_sends_and_records_no_pv_off(
@@ -562,39 +401,3 @@ def test_the_lp_may_plan_a_curtail_under_live_steering_only_with_the_pv_flag(
         pv_curtail_supported=False, steering="ems_lp", pv_switch_open=flag
     )
     assert bridge.curtail_decision(off) == (False, "pv_curtail_not_supported")
-
-
-async def test_the_send_site_passes_the_pv_flag_to_the_adapter(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch)
-    seen: list[bool] = []
-    real = coord_mod.async_execute
-
-    async def spy(*args, **kwargs):
-        seen.append(kwargs.get("pv_switch_open"))
-        return await real(*args, **kwargs)
-
-    monkeypatch.setattr(coord_mod, "async_execute", spy)
-    await rig.tick()
-    assert seen and all(flag is True for flag in seen)
-    # A flag that is closed at the moment of the send refuses the PV-off there.
-    rig.coordinator._pv_first_use_failed = False
-    rig.row(None)
-    await rig.tick()
-    assert hass.states.get(DISPATCH_PV_SWITCH).state == "on"
-
-
-async def test_a_closed_flag_is_refused_at_the_send_site_too(
-    hass, config_data, source_entities, frank, live_surface, monkeypatch
-) -> None:
-    from custom_components.alpha_ems_manager.alphaess_device import (
-        plan_dispatch_floor_hold,
-    )
-
-    rig = await _rig(hass, config_data, frank, live_surface, monkeypatch, flag=False)
-    coordinator = rig.coordinator
-    steps = plan_dispatch_floor_hold(21, 20, None, pv_enabled=False)
-    coordinator._pv_switch_open = False
-    assert not await coordinator._async_send_locked(steps, now=rig.now, verify=None)
-    assert rig.pv_calls() == []
