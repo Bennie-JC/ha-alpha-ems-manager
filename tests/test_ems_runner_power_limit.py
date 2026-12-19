@@ -154,7 +154,7 @@ def test_floor_is_unchanged_and_the_bound_applied(options, min_soc):
     assert problem.battery.max_charge_kw == pytest.approx(3.0 * KEEP)
     assert problem.battery.max_discharge_kw == 2.5
     if options and min_soc == 2.0:
-        assert expected == 4.0  # raised above the configured minimum
+        assert expected == 10.0  # raised above the configured minimum
 
 
 def test_committed_step_rerun_sees_the_same_bounds(monkeypatch):

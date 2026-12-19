@@ -36,7 +36,6 @@ from ...const import (
     CONF_EMERGENCY_WINTER_END_MONTH,
     CONF_EMERGENCY_WINTER_START_MONTH,
     CONF_MANAGED_BACKUP_RESERVE,
-    CONTROL_CUTOFF_MIN_PERCENT,
     DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
@@ -50,7 +49,6 @@ from ...const import (
     EMERGENCY_LAST_GOOD_TTL_HOURS,
     OWNER_PROTECTION_FLOOR_PERCENT,
 )
-from ...discharge_cutoff_read import read_discharge_cutoff_percent
 from ..optimizer.model import Problem, build_and_solve, recovery_shortfall_kwh
 from ..planner.loop import PlannerInputs, PlannerOutcome
 from ..reserve_model import EmergencyState, build_reserve_snapshot
@@ -135,44 +133,15 @@ def managed_reserve_enabled(options: Mapping[str, Any] | None) -> bool:
     )
 
 
-def _managed_cutoff_view(
-    options: Mapping[str, Any] | None, device_limit_percent: float | None
-) -> float | None:
-    """The cutoff read-back as a physical-floor input.
+def _reserve_on_protection() -> float:
+    """The protection floor: the owner's fixed minimum, never a read-back.
 
-    With the managed backup reserve on, the reserve register is written by the EMS
-    itself and the discharge cutoff follows it, so the read-back is the EMS's
-    own reserve, not the inverter's permanent protection. Counting it as the
-    floor would add the reserve on top of itself (a feedback loop). A readable
-    cutoff is then reduced to the owner's fixed minimum
-    (``OWNER_PROTECTION_FLOOR_PERCENT``); an unreadable one stays ``None``.
+    The discharge cutoff read-back is not an input: the managed backup reserve
+    makes it the EMS's own reserve write, and a user-set value there is not
+    the battery's permanent protection either. Using it as the floor added the
+    reserve on top of itself. The manual minimum SoC does not feed it.
     """
-    if device_limit_percent is None or not managed_reserve_enabled(options):
-        return device_limit_percent
     return float(OWNER_PROTECTION_FLOOR_PERCENT)
-
-
-def _reserve_on_protection(device_limit_percent: float | None) -> float:
-    """Reserve ON protection floor: max(read-back cutoff, protection default).
-
-    The manual minimum SoC does not feed it. The cutoff is only read, never
-    written.
-    """
-    values = [float(CONTROL_CUTOFF_MIN_PERCENT)]
-    if isinstance(device_limit_percent, (int, float)) and not isinstance(
-        device_limit_percent, bool
-    ):
-        values.append(float(device_limit_percent))
-    return max(values)
-
-
-def _cutoff_floor(percent: float, cutoff: float) -> PhysicalFloor:
-    """A confirmed floor whose value is the max of the cutoff and the hard minimum."""
-    if cutoff >= float(CONTROL_CUTOFF_MIN_PERCENT):
-        return PhysicalFloor(
-            percent, FLOOR_SOURCE_INVERTER_REGISTER, True, BINDING_INVERTER_CUTOFF
-        )
-    return PhysicalFloor(percent, FLOOR_SOURCE_HARD_MINIMUM, True, BINDING_HARD_MINIMUM)
 
 
 def physical_floor(
@@ -182,44 +151,43 @@ def physical_floor(
 ) -> PhysicalFloor:
     """The physical SoC floor in percent that the LP and the inverter use.
 
-    One rule. Reserve OFF: the manual minimum, raised to the inverter's own
-    discharge cutoff when that is readable (never below
-    ``CONTROL_CUTOFF_MIN_PERCENT``). Reserve ON: the same lower bound,
-    max(read-back inverter cutoff, protection floor); the manual minimum
-    is ignored. The automatic level floors sit above it and the higher floor
-    wins. An unreadable device limit (``None``) gives source ``default``,
-    unconfirmed. ``source`` and ``binding`` say which value is the binding
-    one; ties go to the configured minimum. The cutoff is only read, never
-    written.
+    One rule. The floor never comes from the discharge cutoff read-back (it is
+    the EMS's own reserve write when the managed backup reserve is on). Reserve
+    OFF: the manual minimum, never below ``OWNER_PROTECTION_FLOOR_PERCENT``.
+    Reserve ON: that fixed protection floor; the manual minimum is ignored. The
+    automatic level floors sit above it and the higher floor wins. The
+    ``device_limit_percent`` argument only says whether the cutoff entity is
+    readable: ``None`` gives source ``default``, unconfirmed. An unreadable
+    cutoff still gets the fixed floor (10, not the 4 of the hard range), as the
+    floor no longer depends on it.
     """
-    device_limit_percent = _managed_cutoff_view(options, device_limit_percent)
+    hard = float(OWNER_PROTECTION_FLOOR_PERCENT)
+    readable = device_limit_percent is not None
     if emergency_enabled(options):
-        # Reserve ON: max(read-back cutoff, protection); manual min ignored.
-        # The read-back is the inverter's own cutoff entity; the enforced
-        # level floor is written to the dispatch helper, never to it.
+        # Reserve ON: the protection floor; the manual minimum is ignored.
         snapshot = build_reserve_snapshot(
             manual_min_percent=None,
             emergency_state=EmergencyState.ON_NOT_RAISED,
-            protection_floor_percent=_reserve_on_protection(device_limit_percent),
+            protection_floor_percent=_reserve_on_protection(),
         )
         percent = float(snapshot.physical.floor_percent)
-        if device_limit_percent is None:
+        if not readable:
             return PhysicalFloor(
                 percent, FLOOR_SOURCE_DEFAULT, False, BINDING_HARD_MINIMUM
             )
-        return _cutoff_floor(percent, float(device_limit_percent))
-    configured = configured_min_soc_percent
-    if device_limit_percent is None:
+        return PhysicalFloor(
+            percent, FLOOR_SOURCE_HARD_MINIMUM, True, BINDING_HARD_MINIMUM
+        )
+    configured = max(configured_min_soc_percent, hard)
+    if not readable:
         return PhysicalFloor(
             configured, FLOOR_SOURCE_DEFAULT, False, BINDING_CONFIGURED_MIN
         )
-    cutoff = float(device_limit_percent)
-    device = max(cutoff, float(CONTROL_CUTOFF_MIN_PERCENT))
-    if device <= configured:
+    if hard <= configured_min_soc_percent:
         return PhysicalFloor(
             configured, FLOOR_SOURCE_CONFIGURED_MINIMUM, True, BINDING_CONFIGURED_MIN
         )
-    return _cutoff_floor(device, cutoff)
+    return PhysicalFloor(hard, FLOOR_SOURCE_HARD_MINIMUM, True, BINDING_HARD_MINIMUM)
 
 
 def physical_floor_percent(
@@ -865,11 +833,19 @@ class EmergencyReserveRuntime:
         load_below_target = (
             options.get(CONF_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET) is True
         )
+        # Managed backup reserve: the level target is written to the inverter,
+        # which guards it itself, so the reserve is that target and the
+        # expected load adds no margin on top of it.
+        sizing_load = (
+            [0.0] * len(problem.load_kwh)
+            if managed_reserve_enabled(options)
+            else list(problem.load_kwh)
+        )
         floors, percent_basis = size_reserve_with_basis(
             assessment,
             targets_with_normal(configured, normal),
             step_starts=starts,
-            load_kwh_per_step=list(problem.load_kwh),
+            load_kwh_per_step=sizing_load,
             capacity_kwh=battery.capacity_kwh,
             physical_floor_frac=battery.min_soc_frac,
             max_soc_frac=battery.max_soc_frac,
@@ -905,11 +881,7 @@ class EmergencyReserveRuntime:
             discharge_efficiency=eta,
             critical_load_kw=critical,
             backup_max_kw=backup_max,
-            protection_floor_percent=_reserve_on_protection(
-                _managed_cutoff_view(
-                    options, read_discharge_cutoff_percent(coordinator.hass)
-                )
-            ),
+            protection_floor_percent=_reserve_on_protection(),
         )
         change_at, change_frac = _next_change(starts, floors)
         window_end = assessment.window_end

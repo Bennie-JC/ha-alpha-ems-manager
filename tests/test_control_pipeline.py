@@ -1374,7 +1374,7 @@ def test_no_reported_figure_is_a_nan() -> None:
 
 
 def test_the_written_discharge_cutoff_comes_from_the_physical_floor() -> None:
-    """Reserve on: max(cutoff, 4); the manual 20 % applies only when off."""
+    """Reserve on: fixed 10; the manual 20 % applies only when off."""
     from custom_components.alpha_ems_manager.const import (
         CONF_EMERGENCY_RESERVE_ENABLED,
     )
@@ -1386,8 +1386,8 @@ def test_the_written_discharge_cutoff_comes_from_the_physical_floor() -> None:
     # A minimum below the protection floor leaves the protection floor.
     floor = physical_floor_percent(2.0, options)
     command = build_command(make_intent(floor_soc_percent=floor))
-    assert floor == 4.0
-    assert command.cutoff_soc_percent == device_cutoff_percent(4.0)
+    assert floor == 10.0
+    assert command.cutoff_soc_percent == device_cutoff_percent(10.0)
     assert command.cutoff_soc_percent != device_cutoff_percent(20.0)
     # The value that is actually written to the cutoff helper.
     written = [
@@ -1395,9 +1395,9 @@ def test_the_written_discharge_cutoff_comes_from_the_physical_floor() -> None:
         for step in plan_commands(command)
         if step.entity_id == DISCHARGE_FAMILY.cutoff_soc
     ]
-    assert written == [float(device_cutoff_percent(4.0))]
+    assert written == [float(device_cutoff_percent(10.0))]
     # Reserve on with a 20 % minimum: the manual minimum is ignored.
-    assert physical_floor_percent(20.0, options) == 4.0
+    assert physical_floor_percent(20.0, options) == 10.0
     # Off: the manual minimum sets the cutoff, as before.
     off = build_command(make_intent(floor_soc_percent=physical_floor_percent(20.0, {})))
     assert off.cutoff_soc_percent == device_cutoff_percent(20.0)

@@ -1,4 +1,8 @@
-"""Guard: no minimum-SoC consumer may sit below the read-back inverter cutoff."""
+"""Guard: every minimum-SoC consumer uses the fixed protection floor.
+
+The read-back discharge cutoff is never a floor input: with the managed backup
+reserve it is the EMS's own write, and the floor is the owner's fixed minimum.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.battery import static_reserve
 from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_RESERVE_ENABLED,
-    CONTROL_CUTOFF_MIN_PERCENT,
+    OWNER_PROTECTION_FLOOR_PERCENT,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
     physical_floor,
@@ -47,13 +51,16 @@ OPTIONS = [5.0, 50.0]
 
 
 def _bound(cutoff: float | None) -> float:
-    return float(CONTROL_CUTOFF_MIN_PERCENT) if cutoff is None else cutoff
+    """The lower bound of every consumer: fixed, whatever the cutoff reads."""
+    return float(OWNER_PROTECTION_FLOOR_PERCENT)
 
 
 @pytest.mark.parametrize("state", STATES)
 @pytest.mark.parametrize("cutoff", CUTOFFS)
 @pytest.mark.parametrize("option", OPTIONS)
-def test_no_floor_consumer_is_below_the_cutoff(monkeypatch, state, cutoff, option):
+def test_no_floor_consumer_is_below_the_protection_floor(
+    monkeypatch, state, cutoff, option
+):
     enabled, emergency, level = STATES[state]
     options = {CONF_EMERGENCY_RESERVE_ENABLED: enabled}
     bound = _bound(cutoff)
@@ -98,10 +105,10 @@ def test_no_floor_consumer_is_below_the_cutoff(monkeypatch, state, cutoff, optio
 
 
 @pytest.mark.parametrize("cutoff", [12.0, 30.0])
-def test_reserve_on_floor_ignores_the_manual_option(cutoff):
+def test_reserve_on_floor_ignores_the_manual_option_and_the_cutoff(cutoff):
     on = {CONF_EMERGENCY_RESERVE_ENABLED: True}
-    assert physical_floor_percent(5.0, on, cutoff) == cutoff
-    assert physical_floor_percent(50.0, on, cutoff) == cutoff
+    assert physical_floor_percent(5.0, on, cutoff) == 10.0
+    assert physical_floor_percent(50.0, on, cutoff) == 10.0
     assert physical_floor(5.0, on, cutoff).confirmed is True
     assert physical_floor(5.0, on, None).confirmed is False
 
@@ -151,13 +158,10 @@ def test_bridge_and_runner_lp_floor(state, cutoff, option):
     ).battery_min_soc_percent
     expected = physical_floor_percent(option, options, cutoff)
     assert via_bridge == via_runner == expected
-    # The same rule on both paths: the known cutoff is the lower bound. With
-    # the reserve off an unreadable cutoff leaves the raw option.
+    # The same rule on both paths: the fixed protection floor, never the cutoff.
     floor = via_bridge
-    # Reserve on: the manual option is ignored, only the cutoff bounds it.
-    assert floor >= (option if not enabled else _bound(cutoff))
-    if cutoff is not None:
-        assert floor >= cutoff
+    # Reserve on: the manual option is ignored.
+    assert floor == (max(option, 10.0) if not enabled else 10.0)
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -255,8 +259,6 @@ ALLOWED_CUTOFF_MIN_REFERENCES = {
     "ems/reserve_model/rounding.py": "helper-range clamp of the device cutoff",
     "ems/reserve_model/snapshot.py": "minimum of the protection floor, always "
     "combined with the read-back cutoff",
-    "ems/emergency_reserve/runtime.py": "device clamp and minimum of the "
-    "reserve-ON protection floor, combined with the cutoff",
     "ems/execution/capability.py": "capability range of the dispatch helper",
     "alphaess_device.py": "dispatch-range checks",
     "safety.py": "dispatch-range check",
