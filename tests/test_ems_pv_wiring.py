@@ -394,3 +394,58 @@ def test_coordinator_without_learned_store_gives_copy_fallback(caplog):
     extended, how = ems_runner._extended_load(load, COUNT, NOW, view, history)
     assert how == ems_runner.LOAD_EXTENSION_COPY
     assert len(extended.p50) == COUNT + 192
+
+
+# --- day +2 from the provider (#3130) ---------------------------------------
+
+
+def test_a_three_day_series_leaves_history_updated_at_and_keys_unchanged():
+    from datetime import UTC, datetime
+
+    def stamped(day, when):
+        base = _pv(day)
+        prov = dataclasses.replace(base.provenance, source_updated_at=when)
+        return dataclasses.replace(base, provenance=prov)
+
+    new = datetime(2026, 6, 1, 6, 0, tzinfo=UTC)
+    old = datetime(2026, 5, 20, 6, 0, tzinfo=UTC)
+    two = {TODAY: stamped(TODAY, new), TOMORROW: stamped(TOMORROW, new)}
+    day2 = dataclasses.replace(
+        stamped(DAY2, old), intervals=(0.9,) * COUNT, available=False
+    )
+    three = {**two, DAY2: day2}
+    view2 = dataclasses.replace(_view(), pv_forecasts=two)
+    view3 = dataclasses.replace(_view(), pv_forecasts=three)
+
+    assert ems_history.issued_pv_by_quarter(
+        view3, TZ
+    ) == ems_history.issued_pv_by_quarter(view2, TZ)
+    assert ems_runner._pv_share(view3) == ems_runner._pv_share(view2)
+    snap2 = _snapshot_for(view2)
+    snap3 = _snapshot_for(view3)
+    assert snap3.pv_updated_at == snap2.pv_updated_at == new
+    # An unavailable day+2 adds no outlook, so the whole snapshot is identical.
+    assert snap3 == snap2
+
+
+def _snapshot_for(view):
+    coord = _coordinator()
+    coord.config = SimpleNamespace(**ems_runner_config())
+    coord.entry = SimpleNamespace(data={}, options={"horizon_extended_enabled": False})
+    return ems_runner.snapshot_from_refresh(coord, NOW, view)
+
+
+def test_available_day2_gives_an_outlook_when_not_extended():
+    assert _outlook_snapshot(_day2(0.5)).later_outlook is not None
+
+
+def test_available_day2_is_appended_to_the_extended_pv_series():
+    view = dataclasses.replace(
+        _view(),
+        pv_forecasts={TODAY: _pv(TODAY), TOMORROW: _pv(TOMORROW), DAY2: _day2(0.5)},
+    )
+    midnight = datetime(TODAY.year, TODAY.month, TODAY.day, tzinfo=TZ)
+    base = ems_runner._make(midnight, NOW, [0.3] * 192)
+    extended = ems_runner._extended_pv(base, view, NOW)
+    assert extended is not None
+    assert len(extended.p50) > len(base.p50)

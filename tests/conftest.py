@@ -484,6 +484,8 @@ class FakeSolcast:
             VOORKANT: 3.0,
         }
         self.aggregate_power = 5.0
+        #: Cap on the returned series (exclusive), for a provider without day+2.
+        self.series_end: datetime | None = None
 
     def register(self, hass: HomeAssistant) -> None:
         """Register both actions on the fake domain."""
@@ -537,6 +539,8 @@ class FakeSolcast:
         kw = self.aggregate_power if site is None else self.power_by_site.get(site, 0.0)
         start = datetime.fromisoformat(call.data["start_date_time"])
         end = datetime.fromisoformat(call.data["end_date_time"])
+        if self.series_end is not None:
+            end = min(end, self.series_end)
         rows: list[dict[str, Any]] = []
         moment = start
         while moment < end:

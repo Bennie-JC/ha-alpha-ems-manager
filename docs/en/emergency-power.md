@@ -89,7 +89,8 @@ and the inverter's own discharge cutoff is never written.
 
 With the option "Managed backup reserve" (`managed_backup_reserve`, advanced options) on and a
 probe hub set, Alpha EMS keeps the inverter's own backup reserve in line with its emergency
-reserve, so the inverter itself guards the reserve even when Home Assistant is down. The reserve
+reserve, so the inverter itself holds the reserve level it was last given, also while Home Assistant
+is down. The reserve
 dispatch hold is released automatically only while the inverter manages the reserve: the writer
 is armed, the last read-back equals the resolved level, it is at most two probe intervals old,
 there is no mismatch and no write is pending. In every other case (including right after a
@@ -115,6 +116,19 @@ on by default) is the kill switch: off, the hold always stays. Outage handling i
   ignore the write while the time-period discharge flag is off), the state is `mismatch`: no
   retry, no further write until the level changes again. Alpha EMS never writes the flag to work
   around this. See the `backup_reserve` block in the diagnostics.
+
+**While Home Assistant is down.** The inverter keeps the last level written. The emergency level
+stays in the inverter. A financially raised level is kept as well until Home Assistant is running
+again: the end of a financial raise (at most 12 hours) is enforced only by Alpha EMS in Home
+Assistant, and no inverter-side timer is known. This is safe for backup power, but the battery
+cannot discharge below the raised level in that time, so that income is lost. Do not read it as a
+guarantee that the level stays forever: it stays until Alpha EMS writes a new value.
+
+- On a clean unload or reload of the integration, Alpha EMS returns a raised level to the
+  emergency level (best effort, bounded wait; if the write fails, the stored end time and the
+  startup check cover it).
+- If Home Assistant stops without a clean unload, or the integration fails to load, nothing is
+  written and the raise stays until Alpha EMS runs again and writes the level.
 
 ## Shadow by default
 
