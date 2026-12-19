@@ -225,10 +225,10 @@ async def test_a_reload_mid_quarter_does_not_cost_the_day_its_seal_forever(
 ) -> None:
     """**A reload must not make an interval missing in the first place.**
 
-    This does not contradict ``test_one_missing_interval_withholds_the_seal``,
-    which pins that a *genuinely* missing interval withholds the seal and must
-    keep passing. The claim here is upstream of it: the interval was measured, and
-    only the lifecycle lost it.
+    This does not contradict ``test_gaps_over_the_limit_withhold_the_seal``,
+    which pins that a day with more than ``SEAL_MAX_GAP_QUARTERS`` genuinely
+    missing intervals withholds the seal and must keep passing. The claim here
+    is upstream of it: the interval was measured, and only the lifecycle lost it.
 
     Permanence is asserted rather than assumed. The day is offered to the
     predicate again on thirty successive civil days, which is what the

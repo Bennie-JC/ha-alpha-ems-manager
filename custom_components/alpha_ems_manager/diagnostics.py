@@ -1981,7 +1981,14 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "rows": [],
         "aggregates": {by: {} for by in AGGREGATE_BY},
         "reason": None,
+        "seal_gap_days": [],
     }
+    report_fn = getattr(coordinator, "_seal_pass_report", None)
+    if callable(report_fn):
+        with contextlib.suppress(Exception):
+            block["seal_gap_days"] = list(
+                report_fn().get("gap_days_sealed_last_pass") or []
+            )
     store = getattr(coordinator, "finance_day_store", None)
     if store is None:
         block["reason"] = "finance day store not available"

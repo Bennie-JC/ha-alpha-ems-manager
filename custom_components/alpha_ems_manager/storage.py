@@ -577,6 +577,7 @@ class DayRecord:
         finalized_at: str,
         benefit_eur: float,
         basis_version: str,
+        gap_quarters: int = 0,
     ) -> bool:
         """Seal this day's realised battery benefit, once. Returns whether it wrote.
 
@@ -596,6 +597,12 @@ class DayRecord:
             "v": round(float(benefit_eur), 6),
             "bv": str(basis_version),
         }
+        if (
+            isinstance(gap_quarters, int)
+            and not isinstance(gap_quarters, bool)
+            and gap_quarters > 0
+        ):
+            self.final_benefit["gq"] = gap_quarters
         return True
 
     @property
@@ -613,6 +620,16 @@ class DayRecord:
             return None
         value = self.final_benefit.get("at")
         return value if isinstance(value, str) else None
+
+    @property
+    def benefit_gap_quarters(self) -> int:
+        """Return how many quarters the sealed benefit excludes (0 when none)."""
+        if not self.final_benefit:
+            return 0
+        value = self.final_benefit.get("gq")
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return 0
+        return value
 
     @property
     def benefit_basis_version(self) -> str | None:
@@ -815,7 +832,15 @@ def _final_benefit(raw: Any) -> dict[str, Any] | None:
     value = float(value)
     if value != value or abs(value) == float("inf"):
         return None
-    return {"at": at, "v": value, "bv": basis}
+    sealed: dict[str, Any] = {"at": at, "v": value, "bv": basis}
+    gap_quarters = raw.get("gq")
+    if (
+        isinstance(gap_quarters, int)
+        and not isinstance(gap_quarters, bool)
+        and gap_quarters > 0
+    ):
+        sealed["gq"] = gap_quarters
+    return sealed
 
 
 def _numeric_list(raw: Any, count: int) -> list[float | None]:
