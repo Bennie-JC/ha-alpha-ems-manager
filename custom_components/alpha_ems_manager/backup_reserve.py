@@ -60,6 +60,12 @@ KIND_FINANCIAL_END: Final = "financial_end"
 #: A read-back older than two probe rounds is stale.
 READBACK_MAX_AGE_S: Final = 2 * PROBE_INTERVAL_SECONDS
 
+DECISION_NONE: Final = "none"
+DECISION_UNCHANGED: Final = "unchanged"
+DECISION_WRITTEN: Final = "written"
+DECISION_HELD_BACK: Final = "held_back"
+DECISION_CAPPED_BY_SOC: Final = "capped_by_soc"
+
 REASON_OPTION_OFF: Final = "option_off"
 REASON_REGISTER_UNCONFIRMED: Final = "register_unconfirmed"
 REASON_SCALE_UNCONFIRMED: Final = "scale_unconfirmed"
@@ -263,6 +269,14 @@ class BackupReserveWriter:
         #: persisted, so a restart can enforce its end.
         self._fin_target: float | None = None
         self._fin_until_utc: float | None = None
+        #: The SoC cap lowered the financial level in the last cycle.
+        self._fin_capped = False
+        #: The emergency level of the last cycle (before any financial raise).
+        self._emergency_level: int | None = None
+        #: Why the last cycle did or did not write; and when the reserve last
+        #: returned to the emergency level (a ``financial_end`` write).
+        self.last_decision_reason: str | None = None
+        self.last_return_to_emergency_at: str | None = None
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -297,12 +311,13 @@ class BackupReserveWriter:
             "mismatch": self.mismatch,
             "mismatch_level": self._mismatch_level,
             "financial_target": self._fin_target,
-            "financial_until": (
-                datetime.fromtimestamp(self._fin_until_utc, UTC).isoformat()
-                if self._fin_target is not None and self._fin_until_utc is not None
-                else None
-            ),
+            "financial_until": self._financial_until_iso(),
         }
+
+    def _financial_until_iso(self) -> str | None:
+        if self._fin_target is None or self._fin_until_utc is None:
+            return None
+        return datetime.fromtimestamp(self._fin_until_utc, UTC).isoformat()
 
     @property
     def financial_active(self) -> bool:
@@ -448,6 +463,7 @@ class BackupReserveWriter:
         self._now = now
         self.release_enabled = release_enabled
         self.armed, self.reason = self._arming(option_on, hub_set)
+        self.last_decision_reason = DECISION_NONE
         emergency = target_level(reserve_pct, cutoff_pct)
         if emergency is None and self._fin_raised:
             # No emergency level resolved, but a raise is in force: it ends at
@@ -456,6 +472,7 @@ class BackupReserveWriter:
         fin = self._financial_level(
             now, emergency, financial_target, financial_until, soc_pct, now_iso
         )
+        self._emergency_level = emergency
         self.target_pct = (
             emergency if fin is None else effective_reserve(emergency, fin, fin)
         )
@@ -488,6 +505,9 @@ class BackupReserveWriter:
         if self.armed and reference is None:
             return  # no fresh read-back: read first, never write blind
         if target == reference:
+            self.last_decision_reason = (
+                DECISION_CAPPED_BY_SOC if self._fin_capped else DECISION_UNCHANGED
+            )
             self._fin_raised = fin_wins
             return
         if fin_wins:
@@ -498,11 +518,17 @@ class BackupReserveWriter:
             kind = KIND_EMERGENCY
         held = self._held_back(ledger, now, outage_suspected, target, reference, kind)
         if held is not None:
+            self.last_decision_reason = f"{DECISION_HELD_BACK}:{held}"
             self.pending_pct = target
             if self.armed:
                 self.reason = held
             return
         self.intended_write_pct = target
+        self.last_decision_reason = (
+            DECISION_CAPPED_BY_SOC if self._fin_capped else DECISION_WRITTEN
+        )
+        if kind == KIND_FINANCIAL_END:
+            self.last_return_to_emergency_at = now_iso
         if not self.armed:
             ledger.record(now, now_iso, target, kind)
             self._fin_raised = fin_wins
@@ -555,6 +581,7 @@ class BackupReserveWriter:
             and now < until  # type: ignore[operator]
             and until - now <= FINANCIAL_MAX_RAISE_S  # type: ignore[operator]
         )
+        self._fin_capped = False
         if not active:
             self._fin_level = None
             self._fin_at = None
@@ -574,7 +601,9 @@ class BackupReserveWriter:
             if held != wanted:
                 self._fin_at = now
             held = wanted
-        held = min(held, effective_reserve(None, soc, soc) or held)
+        cap = effective_reserve(None, soc, soc) or held
+        self._fin_capped = float(target) > float(soc) or cap < held  # type: ignore[arg-type]
+        held = min(held, cap)
         self._fin_level = held
         return held
 
@@ -752,6 +781,12 @@ class BackupReserveWriter:
             "writes_today_emergency": self._real.today,
             "writes_today_financial": self._real.financial_today,
             "writes_total": self._real.total,
+            "financial_target": self._fin_target,
+            "financial_until": self._financial_until_iso(),
+            "emergency_level": self._emergency_level,
+            "effective_level": self.target_pct,
+            "last_decision_reason": self.last_decision_reason,
+            "last_return_to_emergency_at": self.last_return_to_emergency_at,
             "mismatch": self.mismatch,
             "armed": self.armed,
             "reason": self.reason,

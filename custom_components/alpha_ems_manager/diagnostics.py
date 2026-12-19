@@ -18,7 +18,7 @@ import math
 import time
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
@@ -2225,13 +2225,24 @@ def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
     }
 
 
+#: Off-grid (EPS) supply safety of the raised reserve. A constant, not a
+#: measurement: no test or read-back proves that a raised reserve keeps
+#: off-grid supply safe, so it is ``False`` / ``"unproven"`` and never ``True``
+#: in this release.
+EPS_SAFE: Final = False
+EPS_SAFE_STATE: Final = "unproven"
+
+
 def backup_reserve_block(writer: Any) -> dict[str, Any]:
     """The one guard block: guard choice, reason and read-back.
 
     Intent and counters, never a register. A missing writer reports the unarmed
     shape with the reason ``option_off``.
     """
-    return _backup_reserve_snapshot(writer)
+    block = _backup_reserve_snapshot(writer)
+    block["eps_safe"] = EPS_SAFE
+    block["eps_safe_state"] = EPS_SAFE_STATE
+    return block
 
 
 def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
@@ -2254,7 +2265,15 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "readback_age_s": None,
         "last_write_at": None,
         "writes_today": 0,
+        "writes_today_emergency": 0,
+        "writes_today_financial": 0,
         "writes_total": 0,
+        "financial_target": None,
+        "financial_until": None,
+        "emergency_level": None,
+        "effective_level": None,
+        "last_decision_reason": None,
+        "last_return_to_emergency_at": None,
         "mismatch": False,
         "armed": False,
         "reason": "option_off",
