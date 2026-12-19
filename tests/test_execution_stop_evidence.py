@@ -109,12 +109,14 @@ async def test_load_guard_with_real_shaped_numbers_reduces_and_records(
     """
     coordinator = await _guard_setup(hass, config_data, frank, live_surface)
     site(hass, pv_kw=0.0, house_kw=1.074, battery_charge_kw=0.0)
+    live_surface.at(local(NORMAL, 10, 46))
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
     live_surface.calls.clear()
     coordinator._applied_setpoint_kw = None
 
     site(hass, pv_kw=0.0, house_kw=1.191, battery_charge_kw=0.0)
     tick = local(NORMAL, 10, 47)
+    live_surface.at(tick)
     await coordinator._async_physical_tick(tick)
 
     coordinator._async_stop_dispatch.assert_not_awaited()
@@ -138,11 +140,13 @@ async def test_load_guard_inside_the_deadband_holds_the_row_and_records_the_tick
     """A 0.066 kW reduction is below the 0.2 kW deadband: held, still recorded."""
     coordinator = await _guard_setup(hass, config_data, frank, live_surface)
     site(hass, pv_kw=0.0, house_kw=1.074, battery_charge_kw=0.0)
+    live_surface.at(local(NORMAL, 10, 46))
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
     live_surface.calls.clear()
 
     site(hass, pv_kw=0.0, house_kw=1.191, battery_charge_kw=0.0)
     tick = local(NORMAL, 10, 47)
+    live_surface.at(tick)
     await coordinator._async_physical_tick(tick)
 
     coordinator._async_stop_dispatch.assert_not_awaited()

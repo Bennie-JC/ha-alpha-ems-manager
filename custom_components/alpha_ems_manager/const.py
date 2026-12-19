@@ -4818,6 +4818,9 @@ EXECUTION_STOP_GRID_CEILING: Final = "grid_energy_ceiling"
 #: the honest conclusion is that the run is about to end whatever the controller
 #: believes, so it is ended deliberately and said out loud.
 EXECUTION_STOP_TIMER_NOT_REFRESHED: Final = "deadman_not_refreshed"
+#: A run is never started, renewed or kept while the EMS cannot establish that the
+#: inverter applies the short (at most 180 s) dead-man (D-0387: unproven is unsafe).
+EXECUTION_STOP_DEADMAN_NOT_SHORT: Final = "deadman_not_short"
 #: The Stage-A headroom cap reduced the request to nothing.
 #:
 #: Distinguished from ``target_reached`` since beta.24, because they are different
@@ -4887,6 +4890,7 @@ EXECUTION_STOP_REASONS: Final = (
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_BATTERY_CEILING,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
+    EXECUTION_STOP_DEADMAN_NOT_SHORT,
     EXECUTION_STOP_HEADROOM_REACHED,
     EXECUTION_STOP_GRID_CEILING,
     EXECUTION_STOP_TARGET_REACHED,
@@ -4994,6 +4998,7 @@ EXECUTION_WITHDRAWAL_STOP_REASONS: Final = (
 #: :data:`EXECUTION_COMPLETION_STOP_REASONS`.
 EXECUTION_ABORT_STOP_REASONS: Final = (
     EXECUTION_STOP_SAFETY,
+    EXECUTION_STOP_DEADMAN_NOT_SHORT,
     EXECUTION_STOP_OWNERSHIP_CONFLICT,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
