@@ -54,6 +54,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     SENSOR_DISPATCH_ACTIVE_POWER,
     SENSOR_DISPATCH_MODE,
     SENSOR_DISPATCH_START,
+    SENSOR_DISPATCH_TIME,
     build_command,
     plan_commands,
     plan_release_marker,
@@ -1221,6 +1222,9 @@ class LiveSurface:
         """Set the Dispatch dead-man, as writing the duration helper does."""
         self.timer_finishes_at = self._now + timedelta(minutes=minutes)
         self.deadlines.append(self.timer_finishes_at)
+        # The applied duration the vendor package reads back (seconds), so the
+        # dead-man review confirms a short value that was really applied.
+        self.hass.states.async_set(SENSOR_DISPATCH_TIME, str(minutes * 60.0))
         self.hass.states.async_set(
             DISPATCH_TIMER,
             "active",

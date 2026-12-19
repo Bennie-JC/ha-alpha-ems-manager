@@ -27,7 +27,6 @@ from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import read_snapshot
 from custom_components.alpha_ems_manager.alphaess_device import (
-    DEADMAN_FALLBACK_MINUTES,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
@@ -311,7 +310,6 @@ async def _drive(hass, coordinator, surface, run: Run):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("fallback", [False, True], ids=["short", "fallback"])
 @pytest.mark.parametrize("run", RUNS)
 async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
     hass: HomeAssistant,
@@ -321,16 +319,10 @@ async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
     live_surface: LapsingSurface,
     monkeypatch,
     run: Run,
-    fallback: bool,
 ) -> None:
     coordinator = await _running(
         hass, config_data, frank, live_surface, monkeypatch, run
     )
-    if fallback:
-        # The inverter did not apply the short value: the 5/10 minute pair, held
-        # for the whole run (the hourly retry of the short pair is not under test).
-        coordinator._deadman_fallback_since = opens_at(0)
-        monkeypatch.setattr(coordinator, "_deadman_review", lambda *_: False)
     live_surface.calls.clear()
 
     renewals, stopped_at, reasons, history = await _drive(
@@ -345,8 +337,7 @@ async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
     assert renewals and all(len(tick) == 1 for tick in renewals), (renewals, reasons)
     # Only own dead-man values were written by the ticks, alternating.
     values = [tick[0] for tick in renewals]
-    allowed = DEADMAN_FALLBACK_MINUTES if fallback else DISPATCH_DEADMAN_MINUTES
-    assert set(values) <= set(allowed), values
+    assert set(values) <= set(DISPATCH_DEADMAN_MINUTES), values
     # Every duration write while the run ran (the quarter refresh's included)
     # differs from the one before it, so the vendor automation re-armed each.
     assert all(a != b for a, b in pairwise(history)), history
@@ -357,6 +348,37 @@ async def test_an_own_run_is_renewed_every_tick_until_its_real_end(
         assert stopped_at < opens_at(run.quarters)
     else:
         assert stopped_at >= opens_at(run.quarters), (stopped_at, reasons)
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+
+
+@pytest.mark.parametrize("run", RUNS)
+async def test_an_own_run_is_stopped_at_once_while_the_fallback_is_active(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LapsingSurface,
+    monkeypatch,
+    run: Run,
+) -> None:
+    """D-0387: the inverter did not apply the short value, so no run goes on."""
+    coordinator = await _running(
+        hass, config_data, frank, live_surface, monkeypatch, run
+    )
+    coordinator._deadman_fallback_since = opens_at(0)
+    monkeypatch.setattr(coordinator, "_deadman_review", lambda *_: False)
+    live_surface.calls.clear()
+
+    await _tick_values(
+        hass, coordinator, live_surface, opens_at(0) + TICK + TICK_OFFSET
+    )
+
+    # The stop (enable off) comes first: no renewal, no 5/10 minute duration was
+    # written for the run before it. (The stop's own cleanup writes come after.)
+    entities = [call.data["entity_id"] for call in live_surface.calls]
+    assert DISPATCH_ENABLE in entities, entities
+    assert DISPATCH_DURATION not in entities[: entities.index(DISPATCH_ENABLE)]
+    assert not read_snapshot(hass).dispatch_active
     assert hass.states.get(DISPATCH_ENABLE).state == "off"
 
 

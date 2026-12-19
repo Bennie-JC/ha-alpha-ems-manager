@@ -365,7 +365,10 @@ async def test_absorbing_advances_the_absorbed_figure_and_not_the_objective(
     site(hass, pv_kw=PV_KW, house_kw=HOUSE_KW, battery_charge_kw=2.5)
     satisfy(coordinator, total=0.28)
 
+    live_surface.at(local(NORMAL, 10, 46))
+
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+    live_surface.at(local(NORMAL, 10, 47))
     await coordinator._async_physical_tick(local(NORMAL, 10, 47))
 
     total = coordinator._quarter_battery_kwh
