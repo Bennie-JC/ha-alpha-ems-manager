@@ -296,6 +296,7 @@
           "battery_residual_value_percent": "Restwaarde batterij (%)",
           "calendar_life_years": "Kalenderlevensduur (jaren)",
           "marginal_wear_floor": "Laagste slijtagefactor",
+          "battery_wear_basis": "Slijtagebasis batterij",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
           "battery_investment_date": "Aankoopdatum",
           "boiler_investment_eur": "Investering boiler",
@@ -321,6 +322,7 @@
           "battery_residual_value_percent": "Restwaarde na de garantie, in %. Standaard 0. Slijtage = (prijs - subsidie) x (1 - rest) / (cycli x kWh x 2).",
           "calendar_life_years": "Kalenderlevensduur in jaren. Standaard 15. Bij gebruik onder wat de kalender toelaat kosten extra cycli minder.",
           "marginal_wear_floor": "Laagste deel van de gemiddelde slijtage dat een cyclus kan kosten. Standaard 0.25.",
+          "battery_wear_basis": "Slijtage per kWh. Huidig (standaard): kalenderfactor. Marginaal: verwacht gebruik van 3.110 garantiecycli. Grens: alle.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding, in euro, zoals inruil. Wordt als de subsidie afgetrokken.",
           "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat.",
           "boiler_investment_eur": "Wat de slimme boiler kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
@@ -941,6 +943,13 @@
     }
   },
   "selector": {
+    "battery_wear_basis": {
+      "options": {
+        "current": "Huidig (kalenderfactor)",
+        "marginal": "Marginaal (verwachte doorvoer)",
+        "throughput_bound": "Doorvoergrens (volledige garantie)"
+      }
+    },
     "battery_power_sign": {
       "options": {
         "negative_is_charge": "Negatief betekent laden (AlphaESS-standaard)",

@@ -185,6 +185,7 @@ from .const import (
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_WARRANTY_CYCLES,
+    CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_DEVICE,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_INVESTMENT_EUR,
@@ -294,6 +295,7 @@ from .const import (
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
+    DEFAULT_BATTERY_WEAR_BASIS,
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -568,6 +570,7 @@ from .const import (
     TICK_STOPPED_ORPHAN_DISPATCH,
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
+    WEAR_BASES,
     resolve_battery_investment,
 )
 from .control import align_with_decision, decision_intent
@@ -1369,6 +1372,7 @@ class SourceConfig:
     battery_residual_value_percent: float = DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT
     calendar_life_years: float = DEFAULT_CALENDAR_LIFE_YEARS
     marginal_wear_floor: float = DEFAULT_MARGINAL_WEAR_FLOOR
+    battery_wear_basis: str = DEFAULT_BATTERY_WEAR_BASIS
     #: Optional per-device amounts (None = unknown, never 0).
     boiler_investment_eur: float | None = None
     pv_investment_eur: float | None = None
@@ -1600,6 +1604,11 @@ class SourceConfig:
             ),
             marginal_wear_floor=_number(
                 value(CONF_MARGINAL_WEAR_FLOOR), DEFAULT_MARGINAL_WEAR_FLOOR
+            ),
+            battery_wear_basis=(
+                wear_basis
+                if (wear_basis := value(CONF_BATTERY_WEAR_BASIS)) in WEAR_BASES
+                else DEFAULT_BATTERY_WEAR_BASIS
             ),
             other_one_time_credit_eur=_optional_number(
                 value(CONF_OTHER_ONE_TIME_CREDIT_EUR)

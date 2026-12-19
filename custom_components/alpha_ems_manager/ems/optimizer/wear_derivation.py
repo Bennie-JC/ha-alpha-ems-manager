@@ -36,10 +36,12 @@ from ...const import (
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    CONF_BATTERY_WEAR_BASIS,
     CONF_CALENDAR_LIFE_YEARS,
     CONF_MARGINAL_WEAR_FLOOR,
     DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+    DEFAULT_BATTERY_WEAR_BASIS,
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
@@ -57,6 +59,9 @@ from ...const import (
     WARRANTY_SOURCE_USER_OPTION,
     WARRANTY_STATUS_ASSUMPTION,
     WARRANTY_TERMS,
+    WEAR_BASES,
+    WEAR_BASIS_MARGINAL,
+    WEAR_BASIS_THROUGHPUT_BOUND,
     WEAR_SOURCE_DERIVED,
     WEAR_SOURCE_FALLBACK,
     WEAR_SOURCE_FLOOR,
@@ -329,6 +334,16 @@ def resolve_expected_life_cycles(opts: Mapping[str, Any]) -> float:
     return float(DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES)
 
 
+def resolve_wear_basis(opts: Mapping[str, Any]) -> str:
+    """The stored wear basis when valid, else ``current`` (total)."""
+    value = opts.get(CONF_BATTERY_WEAR_BASIS)
+    return (
+        value
+        if isinstance(value, str) and value in WEAR_BASES
+        else (DEFAULT_BATTERY_WEAR_BASIS)
+    )
+
+
 def _soh_percent(nominal: float | None, learned: float | None) -> float | None:
     """100 x learned / nominal capacity; None when either is unknown."""
     nom, lrn = _number(nominal), _number(learned)
@@ -381,6 +396,12 @@ def resolve_wear_dc(
         MAX_MARGINAL_WEAR_FLOOR,
     )
     marginal = calendar_marginal_factor(cpy_est, life_cycles, life_years, factor_floor)
+    basis = resolve_wear_basis(opts)
+    warranty_years = terms["warranty_years"].value
+    cpy_number = _number(cpy_est)
+    expected_cycles = (
+        cpy_number if cpy_number is not None and cpy_number >= 0 else 365.0
+    ) * float(warranty_years)
     investment, subsidy = resolve_battery_investment(
         _number(opts.get(CONF_BATTERY_INVESTMENT_EUR)),
         _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)),
@@ -402,6 +423,9 @@ def resolve_wear_dc(
         "marginal_wear_floor_source": MARGINAL_WEAR_FLOOR_SOURCE,
         "expected_life_cycles": life_cycles,
         "marginal_factor": marginal,
+        "wear_basis": basis,
+        "expected_cycles_over_warranty": expected_cycles,
+        "wear_basis_eur_per_dc_kwh": None,
         "average_eur_per_dc_kwh": None,
         "floor_eur_per_ac_kwh": floor_ac,
         "floor_eur_per_dc_kwh": floor_dc,
@@ -440,15 +464,38 @@ def resolve_wear_dc(
         )
         average = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, capacity)
         inputs["average_eur_per_dc_kwh"] = average
-        value = average * marginal
+        warranty_throughput = WARRANTY_TERMS["guaranteed_throughput_cycles"]["value"]
+        if basis == WEAR_BASIS_MARGINAL:
+            base = marginal_throughput_wear_eur_per_dc_kwh(
+                expected_cycles, net, residual, capacity, warranty_throughput
+            )
+        elif basis == WEAR_BASIS_THROUGHPUT_BOUND:
+            base = throughput_bound_wear_eur_per_dc_kwh(
+                net, residual, capacity, warranty_throughput
+            )
+        else:
+            base = average * marginal
+        inputs["wear_basis_eur_per_dc_kwh"] = base
+        value = base
         factor = combined_factor(None, capacity_raise)
         if factor is not None:
             value *= factor
         source = WEAR_SOURCE_DERIVED
         nominal = _number(nominal_capacity_kwh) or 0.0
         if nominal > 0:
-            at_nominal = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, nominal)
-            at_nominal *= marginal
+            if basis == WEAR_BASIS_MARGINAL:
+                at_nominal = marginal_throughput_wear_eur_per_dc_kwh(
+                    expected_cycles, net, residual, nominal, warranty_throughput
+                )
+            elif basis == WEAR_BASIS_THROUGHPUT_BOUND:
+                at_nominal = throughput_bound_wear_eur_per_dc_kwh(
+                    net, residual, nominal, warranty_throughput
+                )
+            else:
+                at_nominal = derive_wear_eur_per_dc_kwh(
+                    net, 0.0, residual, cycles, nominal
+                )
+                at_nominal *= marginal
             if factor is not None:
                 at_nominal *= factor
             if floor_dc is not None and floor_dc > at_nominal:

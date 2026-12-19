@@ -429,6 +429,8 @@ A missing override file is normal and is not an error.
 
 ---
 
+**Wear basis (`battery_wear_basis`).** `current` (default) keeps the calendar marginal factor. `marginal` uses the marginal throughput wear: the expected cycles over the warranty (estimated cycles per year x 10 warranty years, 3,650 without usage history) against the warranty throughput of 3,110 cycles. Up to the knee the value is a fixed share of the throughput-bound wear, then it rises linearly to it. `throughput_bound` spreads the net investment over all 3,110 warranty cycles. The capacity trend and a higher stored floor still apply, and the fallback is unchanged. A missing or invalid value counts as `current`.
+
 ## Battery warranty source
 
 The default expected life (10,000 cycles, `battery_expected_life_cycles`) is a technical
