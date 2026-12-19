@@ -798,6 +798,7 @@ from .energy_balance import (
 from .execution import (
     ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
+    OWNERSHIP_CLAIM_WINDOW_SECONDS,
     TARGET_TOLERANCE_KWH,
     AdmittedPlan,
     CarriedQuarter,
@@ -10019,12 +10020,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dispatch is left at mode 2, power 0 and the floor cutoff; when its duration
         runs out AlphaESS returns to self-consumption and can drain below the
         reserve. So the physical tick re-decides the floor and re-writes the volatile
-        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- well inside the
-        20/25-minute dead-man, and at most a handful of writes per quarter. If the
+        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- inside the
+        180/150 s dead-man, as the tick renews a running run. If the
         dispatch is found inactive the whole hold is written again.
 
         The hold ends when a run takes over (its record exists and its dispatch
-        is active) or when no floor applies any more, which is when the resting
+        is active, or its start is still settling) or when no floor applies any
+        more, which is when the resting
         cleanup runs. An admitted run that has not armed yet -- its window still
         closed, or its start not landed -- leaves the hold in place: the start is
         decided while the hold is in memory (``own_floor_hold``) and replaces it
@@ -10044,9 +10046,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return
         if self._run_owns_battery(now, snapshot):
-            # A run commanding the battery is never overwritten. A record whose
-            # dispatch is not active (a start that failed or is unverified)
-            # commands nothing, so the hold keeps being renewed below.
+            # A run commanding the battery is never overwritten, nor a start
+            # whose register has not gone active yet (``_run_owns_battery``). A
+            # record whose dispatch stays inactive past that window (a start that
+            # failed or is unverified) commands nothing, so the hold keeps being
+            # renewed below.
             self._set_floor_hold(None)
             return
         active = bool(snapshot is not None and snapshot.dispatch_active)
@@ -10710,13 +10714,37 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         behind when its write raised or did not read back and no dispatch runs:
         neither may keep the floor hold away (#2113). When a run arms, its start
         replaces the hold. Without a read-back the record is trusted, so a run
-        that may be running is never overwritten. ``now`` is kept for the
-        callers' symmetry.
+        that may be running is never overwritten.
+
+        **A start that is still settling owns the battery too.** The vendor's
+        dispatch-start register goes active tens of seconds after the arm
+        (37-45 s measured), so a tick a few seconds after a start reads
+        ``dispatch_active`` false beside a record we have just written. Without
+        this the hold path took that for a failed start and wrote the hold over
+        the run (an off/on of the run right after it started). Bounded twice: the
+        enable we wrote is on, and the record is younger than the ownership claim
+        window. A start that really failed loses the battery to the hold once
+        that window has passed.
         """
-        del now
-        if self.store.execution_record is None:
+        record = self.store.execution_record
+        if record is None:
             return False
-        return snapshot is None or bool(snapshot.dispatch_active)
+        if snapshot is None or bool(snapshot.dispatch_active):
+            return True
+        return self._run_start_settling(record, snapshot, now)
+
+    @staticmethod
+    def _run_start_settling(record: Any, snapshot: Any, now: datetime) -> bool:
+        """Return whether a fresh own arm is still waiting for the start register."""
+        if getattr(snapshot, "dispatch_enabled", None) is not True:
+            return False
+        written = (
+            instant_of(record.get("written_at")) if isinstance(record, dict) else None
+        )
+        if written is None:
+            return False
+        age = (now - written).total_seconds()
+        return 0.0 <= age <= OWNERSHIP_CLAIM_WINDOW_SECONDS
 
     @callback
     def _plan_floor_percent(self) -> int | None:
