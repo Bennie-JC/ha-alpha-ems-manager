@@ -1516,6 +1516,9 @@ FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 #: within the re-arm margin of it: the run was stopped so the hold takes over.
 FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
+#: The inverter's own backup reserve is the one guard (fresh matching read-back):
+#: the EMS writes and renews no reserve or floor hold, an own hold is released.
+FLOOR_ENFORCE_INVERTER_GUARDS: Final = "inverter_guards_reserve"
 #: The outage gate is open (suspected, partial, confirmed or recovering): no hold
 #: is written, and a running hold or run is stopped.
 FLOOR_ENFORCE_OUTAGE: Final = "outage_active"
