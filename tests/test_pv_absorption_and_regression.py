@@ -508,3 +508,36 @@ async def test_the_known_diagnostic_findings_are_still_reported(
     # And the gross-fault evidence is still not a control input.
     assert payload["control"].get("state") is not None
     assert "balance" not in str(payload["control"].get("safety", {}))
+
+
+async def test_a_failed_pv_read_marks_all_three_days_unavailable(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    solcast_config_entry: MockConfigEntry,
+    solcast: FakeSolcast,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A raising read costs the forecast for every day, with no values."""
+    from datetime import timedelta
+
+    import custom_components.alpha_ems_manager.coordinator as module
+    from custom_components.alpha_ems_manager.const import (
+        PV_UNAVAILABLE_SERVICE_FAILED,
+    )
+
+    async def explode(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("solcast is reloading")
+
+    enable_forecast(setup_integration, hass, solcast_config_entry)
+    await hass.config_entries.async_reload(setup_integration.entry_id)
+    coordinator = setup_integration.runtime_data
+    monkeypatch.setattr(module, "read_forecast", explode)
+    await drive(coordinator)
+
+    assert set(coordinator.pv_forecasts) == {
+        NORMAL + timedelta(days=n) for n in range(3)
+    }
+    for forecast in coordinator.pv_forecasts.values():
+        assert forecast.available is False
+        assert forecast.unavailable_reason == PV_UNAVAILABLE_SERVICE_FAILED
+        assert not any(v for v in forecast.intervals or ())
