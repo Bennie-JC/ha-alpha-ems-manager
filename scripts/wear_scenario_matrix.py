@@ -34,6 +34,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_WEAR_BASIS,
@@ -60,6 +61,8 @@ MIN_DAYS = 7
 CAPACITY_KWH = 8.0
 INVESTMENT_EUR = 4800.0
 RESIDUAL_PERCENT = 10.0
+# A generic pack whose rated life equals its warranted throughput (3,110 cycles).
+EXPECTED_LIFE_CYCLES = 3110
 ETA = 0.95
 PLANNING_WEAR = 0.021  # the configured wear the cycle search plans with
 NA = "n/a"
@@ -130,6 +133,7 @@ def wear_for(basis: str, cycles: float) -> float:
         CONF_BATTERY_WEAR_BASIS: basis,
         CONF_BATTERY_INVESTMENT_EUR: INVESTMENT_EUR,
         CONF_BATTERY_RESIDUAL_VALUE_PERCENT: RESIDUAL_PERCENT,
+        CONF_BATTERY_EXPECTED_LIFE_CYCLES: EXPECTED_LIFE_CYCLES,
     }
     return resolve_wear_dc(
         opts, CAPACITY_KWH, "generic", ETA, ETA, cpy_est=float(cycles)
@@ -182,12 +186,15 @@ def render(matrix: dict, days: float, source: str, sha: str | None, fmt: str) ->
             f"({days:g} day), annualised linearly.",
             "Approximation: PV and load are scaled by one factor per column so "
             "the LP replay reaches the cycles-per-year target (within 2 %), "
-            "then annualised. Generic battery and price constants. A what-if "
+            "then annualised. Generic battery and price constants: 8 kWh, "
+            "4800 EUR, 10 % residual, rated life 3110 cycles (equal to the "
+            "warranted throughput), calendar life and floors at their defaults. "
+            "A what-if "
             "matrix, not a forecast. `n/a`: target not reachable. Rows need not "
             "rise smoothly: each column rescales the series and the wear steps "
-            "with the cycle rate. Of the two newer bases, marginal is the "
-            "lower and throughput_bound the higher at low cycle rates; they "
-            "meet at 400 cycles per year. The current basis is the baseline.",
+            "with the cycle rate. At low cycle rates marginal is the lowest wear "
+            "and throughput_bound the highest; marginal meets throughput_bound "
+            "at 400 cycles per year.",
             "",
         ]
         if sha:

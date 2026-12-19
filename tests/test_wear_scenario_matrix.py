@@ -44,25 +44,36 @@ def test_ac1_table_is_3_by_5_and_deterministic(synthetic_output):
     assert all(len(r.split("|")) - 2 == 6 for r in body)
 
 
-def test_ac2_wear_ordering():
-    """AC-2 read as marginal vs throughput_bound; current is the baseline."""
-    low = m.wear_for
-    w100 = {b: low(b, 100) for b in m.WEAR_BASES}
-    # throughput_bound is the highest of all three at 100 cycles/year.
-    assert w100["throughput_bound"] == max(w100.values())
-    # marginal is the lowest of the two newer bases.
-    assert w100["marginal"] < w100["throughput_bound"]
-    # The current basis is lower still at 100 (pinned so the reading stays honest).
-    assert w100["current"] < w100["marginal"]
-    assert low("marginal", 400) == pytest.approx(low("throughput_bound", 400))
-    # The same ordering shows in the generated table.
+def _docs_wear_rows() -> dict[str, list[float]]:
     text = DOCS.read_text(encoding="utf-8").split("## Wear")[1]
-    rows = {
-        ln.split("|")[1].strip(): ln.split("|")[2].strip()
+    return {
+        ln.split("|")[1].strip(): [float(c) for c in ln.split("|")[2:-1]]
         for ln in text.splitlines()
-        if ln.startswith("| ") and "basis" not in ln and "---" not in ln
+        if ln.startswith("| ") and "basis" not in ln
     }
-    assert float(rows["throughput_bound"]) > float(rows["marginal"])
+
+
+def test_ac2_at_100_throughput_bound_highest_and_marginal_lowest():
+    w100 = {b: m.wear_for(b, 100) for b in m.WEAR_BASES}
+    assert w100["throughput_bound"] == max(w100.values())
+    assert w100["marginal"] == min(w100.values())
+    # Strict: no ties at 100 cycles/year.
+    assert len(set(w100.values())) == 3
+
+
+def test_ac2_at_400_marginal_equals_throughput_bound():
+    assert m.wear_for("marginal", 400) == pytest.approx(
+        m.wear_for("throughput_bound", 400)
+    )
+
+
+def test_ac2_ordering_shows_in_the_committed_table():
+    rows = _docs_wear_rows()
+    i100, i400 = m.CYCLE_TARGETS.index(100), m.CYCLE_TARGETS.index(400)
+    col100 = {b: rows[b][i100] for b in m.WEAR_BASES}
+    assert col100["throughput_bound"] == max(col100.values())
+    assert col100["marginal"] == min(col100.values())
+    assert rows["marginal"][i400] == rows["throughput_bound"][i400]
 
 
 def test_ac6_scaling_reaches_each_target_or_is_na():
