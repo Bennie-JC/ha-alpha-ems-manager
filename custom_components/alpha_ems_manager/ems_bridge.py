@@ -63,6 +63,12 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.decision_benefit import (
+    ActionCost,
+    decision_benefit,
+    holding_payload,
+)
+from .ems.insight.self_consumption_compare import StrategyResult, lp_result
 from .ems.insight.wear_exposure import cycles_per_year_estimate
 from .ems.optimizer.margins import (
     charge_net_benefit_eur,
@@ -1472,6 +1478,92 @@ def solve_joint_gated(
     return replace(
         second, charge_gate=ChargeGateReport(minimum, tuple(failing), False, reason)
     )
+
+
+#: A step holds when the stored energy is worth more than the grid price and the
+#: battery does not discharge: the energy is kept for later.
+_HOLD_EPS_KWH = 1e-3
+_HOLD_EPS_EUR_KWH = 0.005
+
+
+def plan_holds(problem: Problem, plan: PlanResult) -> bool:
+    """True when the plan keeps energy for later because of the hold threshold.
+
+    Needs a positive ``hold_threshold_eur_kwh`` (a zero threshold is zero-effect)
+    and at least one step whose stored-energy value exceeds the import price
+    while nothing is discharged.
+    """
+    if not (
+        _fin(problem.hold_threshold_eur_kwh) and problem.hold_threshold_eur_kwh > 0
+    ):
+        return False
+    if plan.raw is None or len(plan.steps) != problem.steps:
+        return False
+    return any(
+        s.discharge_ac_kwh <= _HOLD_EPS_KWH
+        and s.stored_energy_value_eur_kwh > problem.import_price[t] + _HOLD_EPS_EUR_KWH
+        for t, s in enumerate(plan.steps)
+    )
+
+
+def plain_self_consumption_problem(problem: Problem) -> Problem:
+    """The same problem without holding: plain self-consumption to the reserve.
+
+    Only the arbitrage block (PV-only charging, no battery export) and a zero
+    hold threshold change. Prices, efficiency, wear, terminal value and every
+    floor stay as they are, so the reserve is not lowered.
+    """
+    return replace(
+        problem,
+        block_arbitrage=True,
+        block_arbitrage_steps=None,
+        hold_threshold_eur_kwh=0.0,
+    )
+
+
+def _action_cost(name: str, r: StrategyResult) -> ActionCost:
+    return ActionCost(
+        name,
+        import_cost_eur=r.import_cost_eur,
+        export_revenue_eur=r.export_revenue_eur,
+        wear_eur=r.wear_eur,
+        terminal_value_eur=r.end_value_eur,
+    )
+
+
+def holding_benefit_report(
+    problem: Problem,
+    plan: PlanResult,
+    assessment: Any,
+    *,
+    soc_value_eur_kwh: float = 0.0,
+    solve: Any = None,
+    time_limit_s: float | None = None,
+) -> dict[str, object] | None:
+    """The ``what_if.holding`` payload, or ``None`` when the plan does not hold.
+
+    The one extra solve runs only for a holding plan; a failed or non-optimal
+    solve gives ``None`` (no key) rather than a guess. Both plans are valued by
+    the same accountant on the same ``problem`` prices.
+    """
+    if not plan_holds(problem, plan):
+        return None
+    run = solve or solve_joint
+    try:
+        plain = run(plain_self_consumption_problem(problem), time_limit_s=time_limit_s)
+        if plain.raw is None or plain.raw.status != "Optimal":
+            return None
+        held = lp_result(problem, plan.raw, soc_value_eur_kwh)
+        alt = lp_result(problem, plain.raw, soc_value_eur_kwh)
+    except Exception:
+        _LOGGER.debug("holding benefit solve failed", exc_info=True)
+        return None
+    benefit = decision_benefit(
+        _action_cost("holding", held),
+        [_action_cost("self_consumption", alt)],
+        assessment,
+    )
+    return holding_payload(benefit)
 
 
 CURTAIL_ALLOWED = "allowed"

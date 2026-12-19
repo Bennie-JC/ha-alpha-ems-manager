@@ -543,7 +543,9 @@ def _forecast_report(
 # -- reporting ---------------------------------------------------------------
 
 
-def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
+def plan_as_dict(
+    plan: BatteryPlan, tz: Any = None, holding: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Return the bounded diagnostics form of a plan.
 
     Bounded deliberately: no list here may exceed sixteen entries and no
@@ -662,5 +664,7 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
     what_if = plan.what_if
     if what_if is not None:
         payload["what_if"] = what_if
+        if holding:
+            payload["what_if"] = {**what_if, "holding": dict(holding)}
 
     return payload

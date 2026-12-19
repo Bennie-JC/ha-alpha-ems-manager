@@ -82,3 +82,126 @@ def test_module_does_not_import_home_assistant() -> None:
         elif isinstance(n, ast.ImportFrom):
             names.append(n.module or "")
     assert not [n for n in names if n.split(".")[0] == "homeassistant"]
+
+
+# --- benefit of holding (what_if.holding) ----------------------------------
+
+
+def _hold_problem(threshold: float, imports=None):
+    from tests.ems.lp_scenario_helpers import battery, make_problem
+
+    n = 48
+    imp = imports or [0.10] * 16 + [0.30] * 16 + [0.10] * 8 + [0.30] * 8
+    return make_problem(
+        imp,
+        [0.05] * n,
+        [0.2] * n,
+        [0.0] * n,
+        battery(),
+        4.0,
+        hold_threshold_eur_kwh=threshold,
+    )
+
+
+class _CountingSolve:
+    def __init__(self) -> None:
+        self.problems: list = []
+
+    def __call__(self, problem, *, time_limit_s=None):
+        from custom_components.alpha_ems_manager.ems_bridge import solve_joint
+
+        self.problems.append(problem)
+        return solve_joint(problem, time_limit_s=time_limit_s)
+
+
+def _report(problem, solve, assessment=OK):
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        holding_benefit_report,
+        solve_joint,
+    )
+
+    plan = solve_joint(problem)
+    return holding_benefit_report(problem, plan, assessment, solve=solve)
+
+
+def test_holding_plan_publishes_benefit_with_identical_problem_inputs() -> None:
+    import dataclasses
+
+    problem = _hold_problem(0.2)
+    solve = _CountingSolve()
+    report = _report(problem, solve)
+    assert report is not None
+    assert set(report) == {"benefit_eur", "basis"}
+    assert report["basis"] == "self_consumption"
+    assert isinstance(report["benefit_eur"], float)
+    assert len(solve.problems) == 1
+    changed = {
+        f.name
+        for f in dataclasses.fields(problem)
+        if getattr(problem, f.name) != getattr(solve.problems[0], f.name)
+    }
+    # Prices, efficiency, wear, terminal value and every floor are untouched.
+    assert changed <= {"block_arbitrage", "hold_threshold_eur_kwh"}
+    assert solve.problems[0].battery == problem.battery
+    assert solve.problems[0].import_price == problem.import_price
+
+
+def test_benefit_is_zero_when_holding_makes_no_difference(monkeypatch) -> None:
+    import custom_components.alpha_ems_manager.ems_bridge as bridge
+
+    # Flat prices and no PV: neither plan trades or stores anything.
+    problem = _hold_problem(0.2, imports=[0.2] * 48)
+    plan = bridge.solve_joint(problem)
+    # Force the gate open: the comparison itself must give exactly zero.
+    monkeypatch.setattr(bridge, "plan_holds", lambda p, r: True)
+    report = bridge.holding_benefit_report(problem, plan, OK, solve=_CountingSolve())
+    assert report is not None
+    assert report["benefit_eur"] == 0.0
+
+
+def test_plan_without_holding_has_no_key_and_runs_no_second_solve() -> None:
+    solve = _CountingSolve()
+    assert _report(_hold_problem(0.0), solve) is None
+    assert solve.problems == []
+
+
+def test_unconfirmed_tariffs_give_null_benefit_with_reasons() -> None:
+    bad = TariffAssessment(False, reasons=("price_unconfirmed",))
+    report = _report(_hold_problem(0.2), _CountingSolve(), bad)
+    assert report is not None
+    assert report["benefit_eur"] is None
+    assert report["reasons"] == "price_unconfirmed"
+    assert len(report) <= 3
+
+
+def test_runner_sets_and_clears_the_holding_benefit_on_the_coordinator() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_bridge import solve_joint
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    runner = ShadowRunner()
+    runner.tariff_assessment = OK
+    coordinator = SimpleNamespace(holding_benefit=None)
+
+    def outcome(problem, status="ok"):
+        return SimpleNamespace(
+            status=status, plan=solve_joint(problem), horizon_fallback=False
+        )
+
+    holding = _hold_problem(0.2)
+    runner._set_holding_benefit(
+        coordinator, SimpleNamespace(problem=holding), outcome(holding)
+    )
+    assert coordinator.holding_benefit is not None
+    assert coordinator.holding_benefit["basis"] == "self_consumption"
+    # An idle cycle keeps the figure; a plan without holding removes it.
+    runner._set_holding_benefit(
+        coordinator, SimpleNamespace(problem=holding), SimpleNamespace(status="idle")
+    )
+    assert coordinator.holding_benefit is not None
+    plain = _hold_problem(0.0)
+    runner._set_holding_benefit(
+        coordinator, SimpleNamespace(problem=plain), outcome(plain)
+    )
+    assert coordinator.holding_benefit is None

@@ -2635,6 +2635,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Forecast quality per closed local day (``QualityReport`` objects),
         #: read by diagnostics; ``_insight_day`` is the newest day seen so far.
         self.insight_reports: dict[str, Any] = {}
+        #: ``what_if.holding`` of the last holding LP plan; ``None`` otherwise.
+        self.holding_benefit: dict[str, Any] | None = None
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()

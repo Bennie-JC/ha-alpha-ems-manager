@@ -237,3 +237,21 @@ def explain_held_at_reserve(
         reasons=(),
         held_at_reserve=True,
     )
+
+
+def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str:
+    """Append the holding benefit to ``text``; unchanged unless it is positive."""
+    if benefit_eur is None or benefit_eur <= 0:
+        return text
+    amount = _euro(benefit_eur, lang)
+    note = (
+        f"Vasthouden levert geschat {amount} op ten opzichte van direct "
+        "eigen verbruik (schatting)."
+        if lang == "nl"
+        else f"Holding is estimated to earn {amount} versus plain "
+        "self-consumption (estimate)."
+    )
+    room = MAX_STATE_CHARS - len(note) - 1
+    if room <= 0:
+        return note[:MAX_STATE_CHARS]
+    return f"{text[:room]} {note}"

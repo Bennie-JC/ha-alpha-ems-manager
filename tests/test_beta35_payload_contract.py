@@ -128,3 +128,42 @@ async def test_every_key_a_surface_reads_is_a_key_the_payload_writes(
         "a surface reads a key nothing publishes; dict.get turns that into a "
         "plausible zero rather than an error:\n  " + "\n  ".join(unwritten)
     )
+
+
+def test_what_if_key_set_is_pinned_and_holding_is_optional() -> None:
+    """``what_if`` keeps its keys; ``holding`` is one small sub-dict, only if set."""
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.api import LoadForecast
+    from custom_components.alpha_ems_manager.plan import build_plan, plan_as_dict
+
+    forecast = LoadForecast(
+        day=date(2027, 1, 6),
+        tz_key="Europe/Amsterdam",
+        interval_count=96,
+        intervals=(0.3,) * 96,
+        filled=(False,) * 96,
+        available=True,
+        unavailable_reason=None,
+        model_days=14,
+        confidence_percent=80.0,
+    )
+    plan = build_plan(
+        soc_percent=50.0,
+        capacity_kwh=10.0,
+        max_charge_kw=5.0,
+        max_discharge_kw=5.0,
+        round_trip_efficiency_percent=90.0,
+        configured_min_soc_percent=10.0,
+        today_forecast=forecast,
+        tomorrow_forecast=None,
+        elapsed_intervals=10,
+        today=date(2027, 1, 6),
+    )
+    plain = plan_as_dict(plan)["what_if"]
+    assert "holding" not in plain
+    holding = {"benefit_eur": 0.42, "basis": "self_consumption"}
+    pinned = plan_as_dict(plan, None, holding)["what_if"]
+    assert set(pinned) == set(plain) | {"holding"}
+    assert pinned["holding"] == holding
+    assert len(pinned["holding"]) <= 3
