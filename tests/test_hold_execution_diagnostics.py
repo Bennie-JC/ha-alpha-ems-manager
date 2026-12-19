@@ -130,6 +130,50 @@ def test_coordinator_feeds_log_and_diagnostics_block() -> None:
     assert entry["held"] is True
 
 
+_NOW = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
+_RUNNING = "2026-12-19T10:15:00+00:00"
+
+
+def _pin_clock(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.diagnostics.dt_util.utcnow",
+        lambda: _NOW,
+    )
+
+
+def test_current_shows_the_record_of_the_running_quarter(monkeypatch) -> None:
+    _pin_clock(monkeypatch)
+    rec = HoldExecutionRecord(_RUNNING, "model_self_consume", "no_readback")
+    coord = SimpleNamespace(
+        hold_quarter_log=HoldQuarterLog(), hold_execution_record=rec
+    )
+    block = _hold_execution_block(coord)
+    assert block["current"] == {
+        "quarter_start": _RUNNING,
+        "decision": "model_self_consume",
+        "reason": "no_readback",
+    }
+    assert block["quarters"] == []
+
+
+def test_current_is_none_without_a_record(monkeypatch) -> None:
+    _pin_clock(monkeypatch)
+    coord = SimpleNamespace(
+        hold_quarter_log=HoldQuarterLog(), hold_execution_record=None
+    )
+    assert _hold_execution_block(coord)["current"] is None
+    assert _hold_execution_block(SimpleNamespace())["current"] is None
+
+
+def test_current_is_none_for_a_stale_record(monkeypatch) -> None:
+    _pin_clock(monkeypatch)
+    rec = HoldExecutionRecord("2026-12-19T10:00:00+00:00", "model_self_consume", "r")
+    coord = SimpleNamespace(
+        hold_quarter_log=HoldQuarterLog(), hold_execution_record=rec
+    )
+    assert _hold_execution_block(coord)["current"] is None
+
+
 def test_coordinator_ignores_hold_that_was_not_written() -> None:
     not_written = _coordinator(power=0.0, claim=False)
     not_written._observe_hold_execution(_rec(_q(0)))
@@ -137,8 +181,8 @@ def test_coordinator_ignores_hold_that_was_not_written() -> None:
     modelled = _coordinator(power=0.0)
     modelled._observe_hold_execution(_rec(_q(0), "model_self_consume"))
     modelled._observe_hold_execution(None)
-    assert _hold_execution_block(not_written) == {"quarters": []}
-    assert _hold_execution_block(modelled) == {"quarters": []}
+    assert _hold_execution_block(not_written) == {"quarters": [], "current": None}
+    assert _hold_execution_block(modelled) == {"quarters": [], "current": None}
 
 
 def _tick_coordinator(*, row_is_hold: bool, start: datetime, power: float | None):

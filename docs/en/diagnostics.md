@@ -503,6 +503,10 @@ There is one guard block, `backup_reserve`. It names the active guard (`reserve_
 - `fallback_hold_last_write_at`: ISO time the armed hold was last written, or `null`.
 - `fallback_hold_last_reason`: result of the last enforcement attempt (for example `written` or a block reason), or `null`.
 
+## Why is a hold quarter modelled instead of written? (`hold_execution` block)
+
+`hold_execution.quarters` lists only the hold quarters that were really written. `hold_execution.current` explains the running quarter: `quarter_start` (ISO UTC), `decision` (for example `write_hold` or `model_self_consume`) and `reason` (for example `not_owned` or `no_readback`). It is `null` when there is no hold record or the record belongs to another quarter.
+
 ## What did the register probe read? (`register_probe` block)
 
 Read-only probe of the inverter registers (Modbus function code 03 only, never a write). One round at start-up, then at most one per interval (option `probe_interval`, 60 to 900 s, default 900 s; `interval_seconds` reports the configured value). Set a low interval while you compare inverter settings. Keys: `enabled`, `last_read_at`, `interval_seconds`, `registers` and `blocks`.
