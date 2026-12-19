@@ -15,7 +15,6 @@ from freezegun import freeze_time
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
-from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_CUTOFF_SOC
 from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.ems.insight import reserve_raise as rr
 from custom_components.alpha_ems_manager.ems.insight.advice import (
@@ -30,9 +29,7 @@ from custom_components.alpha_ems_manager.ems.insight.reserve_raise import (
 from custom_components.alpha_ems_manager.ems_runtime_store import _validate
 
 from .test_floor_enforcement_own_mode import NOW, _coordinator, _reserve
-from .test_floor_enforcement_own_mode import _snapshot as _own_snapshot
 from .test_floor_hold_reserve_floor import RESERVE_FLOOR, _decision, _fake_at_readback
-from .test_floor_hold_restart_plan_floor import _cutoffs, _recording
 
 T0 = datetime(2026, 6, 1, 6, 0, tzinfo=UTC)
 
@@ -212,49 +209,6 @@ def test_an_expired_or_thin_raise_is_not_applied(hass: HomeAssistant) -> None:
     assert coord._floor_hold_percent() == 21
     coord.reserve_raise = _state(2, evidence_days=MIN_DAYS - 1)
     assert coord._floor_hold_percent() == 21
-
-
-async def test_enforcement_renewal_and_verification_use_the_same_floor(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake_at_readback(hass)
-    coord = _with_raise(_coordinator(hass, _reserve(5, 40.0)), _state(2))
-    combined = coord._floor_hold_percent()
-    assert combined == 43
-    written = _recording(coord)
-    later = NOW + timedelta(minutes=1)
-    await coord._async_enforce_floor_hold(later, _own_snapshot(hass))
-    assert _cutoffs(written) and set(_cutoffs(written)) == {float(combined)}
-    assert coord._floor_hold is not None and coord._floor_hold[0] == combined
-    # Verification (read-back equals the combined floor) passed inside the send.
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == combined
-    # Renewal: the same combined floor, no lower write.
-    renewed = _recording(coord)
-    await coord._async_renew_floor_hold(
-        later + timedelta(minutes=10), _own_snapshot(hass)
-    )
-    assert all(c == float(combined) for c in _cutoffs(renewed))
-    assert coord._held_floor_percent() == combined
-    # Nothing but the volatile dispatch cutoff was written.
-    assert fake.inverter_cutoff == 10.0
-
-
-async def test_a_restart_in_the_middle_of_a_hold_keeps_the_combined_floor(
-    hass: HomeAssistant,
-) -> None:
-    _fake_at_readback(hass)
-    first = _with_raise(_coordinator(hass, _reserve(5, 40.0)), _state(2))
-    before = first._floor_hold_percent()
-    # The restart: the state comes back from the runtime document.
-    restored = ReserveRaiseState.from_dict(
-        _validate({"reserve_raise": first.reserve_raise.to_dict(), "cursor": {}})[
-            "reserve_raise"
-        ]
-    )
-    second = _with_raise(_coordinator(hass, _reserve(5, 40.0)), restored)
-    second._floor_hold = (before, NOW)
-    assert second._floor_hold_percent() == before == 43
-    assert second._held_floor_percent() == before
 
 
 def test_the_diagnostics_show_the_raise_and_its_source() -> None:

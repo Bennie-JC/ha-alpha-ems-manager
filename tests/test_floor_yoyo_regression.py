@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import numpy as np
@@ -30,10 +30,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_device import (
-    DISPATCH_CUTOFF_SOC,
     DISPATCH_DURATION,
-    DISPATCH_POWER,
-    device_cutoff_percent,
 )
 from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
@@ -268,34 +265,6 @@ def _house_fake(hass: HomeAssistant, soc: float) -> FakeAlphaEss:
     fake.cutoff_enforced = True
     fake.soc = soc
     return fake
-
-
-@pytest.mark.parametrize(("reserve", "floor", "start"), _HOLD_STATES)
-async def test_hold_keeps_the_soc_at_the_floor_over_sixteen_quarters(
-    hass: HomeAssistant, reserve, floor, start
-) -> None:
-    assert floor == device_cutoff_percent(reserve.write_floor_percent)
-    fake = _house_fake(hass, start)
-    coord = _coordinator(hass, fake, reserve)
-    coord._read_soc_percent = lambda: fake.soc  # the fake's own SoC, in percent
-    quarters = []
-    for q in range(QUARTERS):
-        for tick in range(15 // TICK_MINUTES):
-            now = NOW + timedelta(minutes=15 * q + TICK_MINUTES * tick)
-            snapshot = _snapshot(hass, fake)
-            await coord._async_renew_floor_hold(now, snapshot)
-            if coord._floor_hold is None:
-                await coord._async_enforce_floor_hold(now, snapshot)
-            fake.advance(TICK_MINUTES)
-        quarters.append((fake.soc, fake.inverter_mode(), fake.read_back()))
-    for soc, mode, registers in quarters:
-        # The hold registers stand in every quarter while no run is active.
-        assert mode == "dispatch"
-        assert registers[DISPATCH_POWER] == 0.0
-        assert registers[DISPATCH_CUTOFF_SOC] == float(floor)
-        # No discharge at or below the floor: the SoC stays where it started.
-        assert soc >= floor - 1e-9
-    assert quarters[-1][0] == pytest.approx(start)
 
 
 @pytest.mark.parametrize(("reserve", "floor", "start"), _HOLD_STATES)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
@@ -174,64 +173,6 @@ def test_fill_from_store_is_gated_on_option() -> None:
     assert not c._own_prices_active()
     c.price_service = object()
     assert c._own_prices_active()
-
-
-def test_prepare_always_creates_store() -> None:
-    import asyncio
-
-    for option in (True, False):
-        c = object.__new__(AlphaEmsCoordinator)
-        c.hass = MagicMock()
-        tasks: list[Any] = []
-
-        def _bg(hass: Any, coro: Any, name: str, _t: list[Any] = tasks) -> None:
-            _t.append(name)
-            coro.close()
-
-        c.entry = SimpleNamespace(entry_id="x", async_create_background_task=_bg)
-        c.config = SimpleNamespace(
-            own_price_source_enabled=option,
-            price_retention_days=400,
-            own_price_source_order=(),
-            entsoe_token="",
-            probe_hub="",
-            probe_unit=1,
-            probe_interval=900.0,
-        )
-        c.price_store = c.price_service = None
-        loaded = []
-
-        async def _load(self=None, _l=loaded):
-            _l.append(1)
-
-        seeded = MagicMock()
-        c._seed_own_prices = seeded
-        for name in ("store", "history", "runtime_store", "evidence_store"):
-            setattr(
-                c,
-                name,
-                SimpleNamespace(
-                    async_load=_load, execution_revisions={}, get=lambda _key: None
-                ),
-            )
-        c._restore_floor_hold = MagicMock()
-        c._restore_diagnostics_counters = MagicMock()
-        with (
-            patch.object(coord_mod, "PriceStore") as ps,
-            patch.object(coord_mod, "PriceService") as svc,
-            patch.object(coord_mod, "PriceHttpClient") as http,
-            patch.object(coord_mod, "async_get_clientsession"),
-            patch.object(coord_mod, "error_trend"),
-        ):
-            ps.return_value.async_load = _load
-            asyncio.run(c.async_prepare())
-        assert c.price_store is ps.return_value
-        # The backfill starts in the background with the option on or off.
-        assert tasks == ["alpha_ems_price_backfill"]
-        assert c.price_backfill is not None
-        assert (c.price_service is not None) is option
-        assert svc.called is option and http.called is option
-        assert seeded.called is option
 
 
 def test_diagnostics_and_notice_ignore_a_populated_store_with_option_off() -> None:

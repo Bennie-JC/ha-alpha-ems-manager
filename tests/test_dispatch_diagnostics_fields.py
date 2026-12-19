@@ -7,8 +7,6 @@ Synthetic only. D-0387: no dispatch mode is proven emergency-power-safe, so
 
 from __future__ import annotations
 
-import dataclasses
-from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -22,8 +20,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.diagnostics import _execution_block
 
 from .test_beta23_lifecycle_reporting import report_at, stage_b_coordinator
-from .test_dispatch_deadman_fallback import _durations, _readback, _rig
-from .test_floor_enforcement_own_mode import NOW, _snapshot
+from .test_floor_enforcement_own_mode import NOW
 
 FIELDS = {
     "dispatch_mode",
@@ -46,50 +43,6 @@ def test_every_mode_is_unproven_emergency_power_safe(mode: int) -> None:
     info = DISPATCH_MODE_MAP[mode]
     assert info.eps_safe is False
     assert info.eps_safe_source == SOURCE == EPS_SAFE_SOURCE_UNPROVEN
-
-
-async def test_no_readback_publishes_none(hass: HomeAssistant) -> None:
-    _fake_rig, coord = await _rig(hass)
-    coord._deadman_readback_s = None
-    block = coord.dispatch_diagnostics()
-    _assert_unproven(block)
-    assert block["deadman_s"] is None
-    assert block["deadman_applied"] is None
-    blank = coord.dispatch_diagnostics(
-        dataclasses.replace(
-            _snapshot(hass), dispatch_time_s=None, dispatch_timer_finishes_at=None
-        )
-    )
-    assert blank["deadman_s"] is None
-
-
-async def test_applied_short_value_is_read_back_and_confirmed(
-    hass: HomeAssistant,
-) -> None:
-    fake, coord = await _rig(hass)
-    applied = _durations(fake)[-1] * 60
-    await coord._async_renew_floor_hold(
-        NOW + timedelta(minutes=1), _readback(hass, NOW, applied_s=applied)
-    )
-    block = coord.dispatch_diagnostics()
-    assert block["deadman_applied"] is True
-    assert block["deadman_s"] == applied
-    assert applied in (180.0, 150.0)
-
-
-async def test_mismatch_reports_the_real_value_and_not_applied(
-    hass: HomeAssistant,
-) -> None:
-    fake, coord = await _rig(hass)
-    fake.advance(1)
-    await coord._async_renew_floor_hold(
-        NOW + timedelta(minutes=1), _readback(hass, NOW, applied_s=300)
-    )
-    block = coord.dispatch_diagnostics()
-    assert block["deadman_applied"] is False
-    assert block["deadman_s"] == 300.0
-    # While the fallback lasts it stays False even before another read-back.
-    assert coord._deadman_fallback_since is not None
 
 
 # --- publish site: _build_control_report safety block (deadman_duration_minutes)

@@ -939,58 +939,6 @@ def _own_mode_coord(mode, floor_plan):
     return coord
 
 
-@pytest.mark.parametrize("floor", [11, 31], ids=["on-not-raised", "on-raised"])
-@pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
-def test_own_mode_floor_enforcement_is_silent_in_off_and_shadow(issues, mode, floor):
-    from custom_components.alpha_ems_manager.battery import BatteryReserve
-
-    reserve = BatteryReserve(
-        configured_min_soc_percent=floor - 1,
-        effective_min_soc_percent=floor - 1,
-        source="configured",
-    )
-    coord = _own_mode_coord(mode, SimpleNamespace(reserve=reserve))
-    execute = AsyncMock()
-    with patch.object(coord_mod, "async_execute", execute):
-        result = asyncio.run(coord._async_enforce_floor_hold(NOW, None))
-    assert result == "not_live"
-    execute.assert_not_called()
-    assert coord._floor_hold is None
-
-
-@pytest.mark.parametrize("floor", [11, 31], ids=["on-not-raised", "on-raised"])
-def test_own_mode_writes_the_floor_hold_when_control_is_active(issues, floor):
-    from custom_components.alpha_ems_manager.alphaess_device import (
-        plan_dispatch_floor_hold,
-    )
-    from custom_components.alpha_ems_manager.battery import BatteryReserve
-    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
-
-    reserve = BatteryReserve(
-        configured_min_soc_percent=floor - 1,
-        effective_min_soc_percent=floor - 1,
-        source="configured",
-    )
-    coord = _own_mode_coord(CONTROL_MODE_ACTIVE, SimpleNamespace(reserve=reserve))
-    coord._discharge_cutoff_readback = lambda: 4
-    coord._read_soc_percent = lambda: float(floor)  # at the floor: the hold applies
-    sent = []
-
-    async def send(steps, *, now, verify):
-        sent.append(steps)
-        return True
-
-    coord._async_send_locked = send
-    snapshot = SimpleNamespace(dispatch_active=False, dispatch_duration_minutes=None)
-    result = asyncio.run(coord._async_enforce_floor_hold(NOW, snapshot))
-    assert result == "written"
-    # beta.77.1: no prior duration, so the first current dead-man (3 min, 180 s).
-    assert sent == [plan_dispatch_floor_hold(floor, 3.0)]
-    # Idempotent: the standing hold is not sent again.
-    assert asyncio.run(coord._async_enforce_floor_hold(NOW, snapshot)) == "held"
-    assert len(sent) == 1
-
-
 def test_recovery_timeout_and_gate_pending_are_published_with_their_own_option():
     assert _published("recovery_timeout") == "recovery_timed_out"
     assert _published("lp_gate_pending") == "gate_pending"

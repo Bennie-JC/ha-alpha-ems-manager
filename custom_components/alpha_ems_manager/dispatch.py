@@ -403,13 +403,9 @@ def mode_for(action: str | None, *, signed_power_kw: float) -> ModeChoice:
 
 
 #: The situations of the dispatch mode table (``docs/en/dispatch-modes.md``).
-SITUATION_HOLD = "hold"
 SITUATION_GRID_CHARGE = "grid_charge"
 SITUATION_DISCHARGE_TO_FLOOR = "discharge_to_floor"
 SITUATION_SELF_CONSUME = "self_consume_above_floor"
-#: No discharge, but store PV surplus (mode 1, PV-only charge). Unconfirmed on the
-#: device, so it is only executable while mode 1 is in the open gate set.
-SITUATION_HOLD_STORE_PV = "hold_store_pv"
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,9 +428,9 @@ def mode_for_situation(
 ) -> SituationMode:
     """Return the dispatch mode for a situation. Pure, and price-blind.
 
-    Hold and discharge-to-floor are Mode 2 with the cutoff at the floor: hold
-    commands power 0 (the house is served by the grid), discharge never lets the
-    cutoff drop below the floor. Grid charge is Mode 2 with a negative power (see
+    Discharge-to-floor is Mode 2 with the cutoff at the floor and never lets the
+    cutoff drop below it. No hold situation exists: a hold is a raised backup
+    reserve, never a dispatch. Grid charge is Mode 2 with a negative power (see
     :func:`mode_for`) and a caller-owned charge ceiling.
     Self-consumption above the floor through a normal mode with
     bounded power is **unconfirmed** against the vendor page and is not
@@ -451,26 +447,13 @@ def mode_for_situation(
         return SituationMode(
             DISPATCH_MODE_SOC_CONTROL, None, None, "grid_charge_mode_2", executable
         )
-    if situation not in (
-        SITUATION_HOLD,
-        SITUATION_DISCHARGE_TO_FLOOR,
-        SITUATION_HOLD_STORE_PV,
-    ):
+    if situation != SITUATION_DISCHARGE_TO_FLOOR:
         return SituationMode(None, None, None, "no_situation", False)
     if floor_percent is None:
         return SituationMode(None, None, None, "floor_unknown", False)
-    if situation == SITUATION_HOLD_STORE_PV:
-        # D-0387: no hold situation yields mode 1 (emergency power unproven).
-        return SituationMode(
-            DISPATCH_MODE_SOC_CONTROL,
-            0.0,
-            floor_percent,
-            "hold_store_pv_disabled_eps_unproven",
-            False,
-        )
     return SituationMode(
         DISPATCH_MODE_SOC_CONTROL,
-        0.0 if situation == SITUATION_HOLD else None,
+        None,
         floor_percent,
         f"{situation}_mode_2_cutoff_floor",
         executable,

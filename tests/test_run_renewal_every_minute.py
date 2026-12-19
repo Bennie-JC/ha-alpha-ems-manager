@@ -71,8 +71,8 @@ from .test_beta24_live_charge import (
     live_coordinator,
     step_once,
 )
-from .test_floor_enforcement_own_mode import NOW, _fake
-from .test_floor_hold_gap import FLOOR, _enforce, _lp, _run, _tick_ready
+from .test_floor_enforcement_own_mode import NOW
+from .test_floor_hold_gap import FLOOR, _lp
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
@@ -388,63 +388,6 @@ async def test_an_own_run_is_stopped_at_once_while_the_fallback_is_active(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("hold", [True, False], ids=["hold-active", "hold-inactive"])
-@pytest.mark.parametrize("guard", [GUARD_INVERTER, GUARD_EMS_FALLBACK])
-async def test_renewal_survives_a_reload_in_every_guard_and_hold_state(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities: None,
-    frank,
-    live_surface: LapsingSurface,
-    monkeypatch,
-    guard: str,
-    hold: bool,
-) -> None:
-    run = GRID_CHARGE
-    coordinator = await _running(
-        hass, config_data, frank, live_surface, monkeypatch, run
-    )
-    for minute in range(1, 6):
-        await _tick(hass, coordinator, live_surface, opens_at(0) + minute * TICK)
-
-    # Mid-quarter reload: everything the renewal kept in memory is gone. The
-    # persisted record survives, and the floor hold comes back from the store
-    # when one was held. The run is still admitted by the same plan.
-    moment = opens_at(0) + 6 * TICK
-    coordinator._deadman_pending = None
-    coordinator._deadman_fallback_since = None
-    coordinator._coherence = None
-    coordinator._applied_setpoint_kw = None
-    coordinator.backup_reserve = SimpleNamespace(
-        guard=lambda now=None: (guard, "synthetic")
-    )
-    assert coordinator._inverter_guards_reserve() is (guard == GUARD_INVERTER)
-    if hold:
-        coordinator._set_floor_hold((FLOOR, moment - TICK))
-        coordinator._floor_hold = None
-        coordinator._restore_floor_hold(moment)
-        assert coordinator._floor_hold is not None
-    else:
-        coordinator._set_floor_hold(None)
-    enables = len(live_surface.steps_of(DISPATCH_ENABLE))
-
-    # The first tick after the reload renews the run; it neither resets nor
-    # drops it.
-    assert await _tick(hass, coordinator, live_surface, moment) == 1
-    assert read_snapshot(hass).dispatch_active
-    assert coordinator.store.execution_record is not None
-    assert coordinator._floor_hold is None
-    for minute in range(7, 25):
-        if minute % 15 == 0:
-            await step_once(hass, coordinator, live_surface, **step_clock(1))
-        at = opens_at(0) + minute * TICK + TICK_OFFSET
-        assert await _tick(hass, coordinator, live_surface, at) == 1, minute
-        assert read_snapshot(hass).dispatch_active, minute
-    assert live_surface.lapses == []
-    # No off/on of the run: nothing wrote the enable after the reload.
-    assert len(live_surface.steps_of(DISPATCH_ENABLE)) == enables
-
-
 # ---------------------------------------------------------------------------
 # 3. the fail-safe: without authority nothing is renewed or restarted
 # ---------------------------------------------------------------------------
@@ -533,54 +476,6 @@ async def _start_over_the_hold(hass, coord, *, written_at) -> None:
         "run_id": "run-1",
         "written_at": written_at.isoformat(),
     }
-
-
-@pytest.mark.parametrize("hold_in_memory", [True, False], ids=["renewal", "enforce"])
-async def test_the_hold_never_writes_over_a_start_still_settling(
-    hass: HomeAssistant, monkeypatch, hold_in_memory: bool
-) -> None:
-    fake = _fake(hass)
-    coord = _lp(hass, kw=0.0)
-    coord._carried = _run(opens=NOW)
-    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    del coord._ownership_now
-    coord._plan = None
-    coord._release_receipt = None
-    await _start_over_the_hold(hass, coord, written_at=NOW)
-    if not hold_in_memory:
-        coord._set_floor_hold(None)
-    ticks = _tick_ready(coord, monkeypatch, fake)
-    _lagging_start(monkeypatch)
-    sends = coord.sends
-
-    # Six seconds after the start: the register still reads inactive.
-    await coord._async_correct_setpoint(NOW + timedelta(seconds=6))
-
-    assert coord.sends == sends, "the hold wrote over the run that just started"
-    assert fake.read_back()[DISPATCH_POWER] == -3.0
-    assert coord.store.execution_record is not None
-    assert ticks == [const.TICK_SKIPPED_DISPATCH_INACTIVE]
-
-
-async def test_a_start_that_never_goes_active_gets_the_hold_after_the_window(
-    hass: HomeAssistant, monkeypatch
-) -> None:
-    """The #2113 path is kept: a start that never ran loses the battery to the hold."""
-    fake = _fake(hass)
-    coord = _lp(hass, kw=0.0)
-    coord._carried = _run(opens=NOW)
-    await _start_over_the_hold(hass, coord, written_at=NOW)
-    coord._set_floor_hold(None)
-    ticks = _tick_ready(coord, monkeypatch, fake)
-    _lagging_start(monkeypatch)
-    later = NOW + timedelta(seconds=OWNERSHIP_CLAIM_WINDOW_SECONDS + 1)
-
-    await coord._async_correct_setpoint(later)
-
-    assert fake.read_back()[DISPATCH_POWER] == 0.0
-    assert coord._floor_hold == (FLOOR, later)
-    assert coord.store.execution_record is None
-    assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
 
 
 @pytest.mark.parametrize(
