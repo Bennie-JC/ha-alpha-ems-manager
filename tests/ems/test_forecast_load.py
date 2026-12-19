@@ -319,3 +319,52 @@ def test_module_is_pure_and_imports_without_homeassistant() -> None:
     )
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def _weeks(f, weeks, factors):
+    """Feed whole weeks; actual = base * factors[weekday]."""
+    for i in range(weeks * 7 * 96):
+        ts = MONDAY + i * Q
+        f.record(ts, 0.5 * factors[ts.weekday()], 0.5)
+
+
+def test_day_of_week_gets_own_correction_once_learned() -> None:
+    factors = (0.7, 0.9, 1.0, 1.1, 1.4, 1.6, 0.8)
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=0.3)
+    _weeks(f, 10, factors)
+    for d in range(7):
+        ts = MONDAY + timedelta(weeks=10, days=d, hours=12)
+        assert f.correction_for(ts) == pytest.approx(factors[d], rel=0.01), d
+    sat, sun = MONDAY + timedelta(days=5, hours=3), MONDAY + timedelta(days=6, hours=3)
+    assert f.correction_for(sat) != f.correction_for(sun)
+
+
+def test_day_of_week_falls_back_to_bucket_before_min_samples() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=0.3)
+    _weeks(f, 1, (0.7, 0.9, 1.0, 1.1, 1.4, 1.6, 0.8))  # 4 < min_samples 8 per dow
+    ts = MONDAY + timedelta(weeks=1, days=5, hours=12)
+    assert f.correction_for(ts) == f._correction(_load._bucket(ts))
+    assert all(c < 8 for c in f._dow_count)
+
+
+def test_holiday_ignores_day_of_week_table() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=0.3, is_holiday=lambda d: True)
+    _weeks(f, 10, (1.0,) * 7)
+    assert sum(f._dow_count) == 0
+
+
+def test_dow_state_round_trip_and_old_state_loads() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(), alpha=0.3)
+    _weeks(f, 10, (0.7, 0.9, 1.0, 1.1, 1.4, 1.6, 0.8))
+    state = json.loads(json.dumps(f.to_state()))
+    g = BiasCorrectedLoadForecaster.from_state(state, FlatBase())
+    assert g._dow_ratio == f._dow_ratio and g._dow_count == f._dow_count
+    t = MONDAY + timedelta(weeks=10)
+    assert g.forecast([], t, 7 * 96) == f.forecast([], t, 7 * 96)
+    del state["dow_ratio"], state["dow_count"]
+    h = BiasCorrectedLoadForecaster.from_state(state, FlatBase())
+    assert h._dow_count == [0] * 168 and h._ratio == f._ratio
+    with pytest.raises(ValueError, match="day-of-week"):
+        BiasCorrectedLoadForecaster.from_state(
+            {**state, "dow_ratio": [1.0], "dow_count": [0]}, FlatBase()
+        )
