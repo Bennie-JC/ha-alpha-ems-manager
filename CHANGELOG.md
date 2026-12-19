@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Added the unavailable reason `legacy_baseline_pending` for `savings_vs_self_consumption`, shown when only days sealed before the comparison existed are saved.
+
 ## [1.0.0-beta.80]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.80.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.80.md). All proof is synthetic; nothing is yet proven on a live installation.

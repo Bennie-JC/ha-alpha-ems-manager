@@ -66,6 +66,7 @@ REASON_NO_SOC_SOURCE = "no_soc_source"
 REASON_NO_FINALISED_DAYS = "no_finalised_days"
 REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
 REASON_NO_SELF_CONSUMPTION_BASELINE = "no_self_consumption_baseline"
+REASON_LEGACY_BASELINE_PENDING = "legacy_baseline_pending"
 # Same value as ems.ev.expectation.REASON_PATTERN_UNRELIABLE (pure module, no import).
 REASON_PATTERN_UNRELIABLE = "pattern_unreliable"
 
@@ -96,6 +97,7 @@ REASON_CODES = frozenset(
         REASON_NO_SOC_SOURCE,
         REASON_NO_USABLE_CAPACITY,
         REASON_NO_SELF_CONSUMPTION_BASELINE,
+        REASON_LEGACY_BASELINE_PENDING,
         REASON_NO_FLOWS_YET,
         REASON_NOT_CONFIGURED,
         REASON_NO_DEFERRABLE_DEVICE,
