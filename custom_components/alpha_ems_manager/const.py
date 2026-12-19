@@ -6140,6 +6140,10 @@ DEFAULT_PROBE_UNIT: Final = 1
 #: shows the intended action in diagnostics.
 CONF_MANAGED_BACKUP_RESERVE: Final = "managed_backup_reserve"
 DEFAULT_MANAGED_BACKUP_RESERVE: Final = False
+#: Kill switch for the automatic release of the reserve hold while the inverter
+#: guards the reserve (fresh matching read-back). On by default.
+CONF_INVERTER_GUARDS_RESERVE: Final = "inverter_guards_reserve"
+DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

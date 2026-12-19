@@ -428,6 +428,8 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "target_source",
         "last_written_pct",
         "pending_pct",
+        "reserve_guard",
+        "reserve_guard_reason",
     }
 
 

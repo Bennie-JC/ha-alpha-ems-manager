@@ -130,6 +130,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "probe_hub",
         "probe_unit",
         "managed_backup_reserve",
+        "inverter_guards_reserve",
         "clear_daily_house_load_entity",
         "clear_grid_import_energy_entity",
         "clear_grid_export_energy_entity",
