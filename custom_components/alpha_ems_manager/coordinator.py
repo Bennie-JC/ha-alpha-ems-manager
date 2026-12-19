@@ -20276,9 +20276,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._plan is not None
             and self._plan.resumed
         )
-        releasing = (
-            not resetting and not owned and marker_is_stale and not restart_start
-        )
+        releasing = not resetting and not owned and marker_is_stale
+        releasing = releasing and not restart_start
 
         # **The action of the run being stopped, from the record of arming it.**
         # Never from ``command``, which is ``None`` on every stopping refresh -- that
