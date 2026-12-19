@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -1517,6 +1518,11 @@ def test_planned_power_state_is_the_decision_and_the_self_consume_is_an_estimate
     # 0.1 kWh in a quarter = 0.4 kW out; real lp_series_rows output is the source.
     view = _sc_view([0.1, 0, 0])
     coord = _sc_coord(view)
+    # The execution decision of a self_consume quarter is a hold (0 kW).
+    coord.ems_live.quarter_decisions = tuple(
+        dataclasses.replace(d, action="hold", power_kw=0.0)
+        for d in coord.ems_live.quarter_decisions
+    )
     power = _description("battery_planned_power")
     _at(monkeypatch, ANCHOR + timedelta(minutes=5))
     from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
