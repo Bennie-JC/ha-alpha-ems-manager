@@ -1511,7 +1511,9 @@ def test_an_earlier_command_target_wins_over_a_later_self_consume_stretch(
     assert coord.execution_targets == (target,)
 
 
-def test_planned_power_shows_the_self_consume_discharge_as_negative(monkeypatch):
+def test_planned_power_state_is_the_decision_and_the_self_consume_is_an_estimate(
+    monkeypatch,
+):
     # 0.1 kWh in a quarter = 0.4 kW out; real lp_series_rows output is the source.
     view = _sc_view([0.1, 0, 0])
     coord = _sc_coord(view)
@@ -1521,11 +1523,12 @@ def test_planned_power_shows_the_self_consume_discharge_as_negative(monkeypatch)
 
     series = lp_series_rows(view, None)
     assert series[0]["action"] == "self_consume" and series[0]["battery_kw"] == -0.4
-    assert power.value_fn(coord) == -0.4
+    assert power.value_fn(coord) == 0.0
     attrs = power.attributes_fn(coord)
-    assert attrs["planned_power_kw"] == -0.4
-    assert attrs["basis"] == sensor_module._SELF_CONSUME_POWER_BASIS
-    assert "not a command" in attrs["basis"]
+    assert attrs["planned_power_kw"] == 0.0
+    assert attrs["estimated_self_consume_kw"] == -0.4
+    assert attrs["basis"] == "lp_plan"
+    assert "not the plan" in attrs["estimated_self_consume_basis"]
 
 
 def test_planned_power_of_a_hold_quarter_stays_zero_with_the_normal_basis(
@@ -1539,3 +1542,4 @@ def test_planned_power_of_a_hold_quarter_stays_zero_with_the_normal_basis(
     attrs = power.attributes_fn(coord)
     assert attrs["planned_power_kw"] == 0.0
     assert attrs["basis"] == "lp_plan"
+    assert attrs["estimated_self_consume_kw"] is None
