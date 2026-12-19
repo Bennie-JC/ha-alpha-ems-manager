@@ -899,3 +899,129 @@ def test_real_rows_with_a_smoothed_and_an_overlaid_quarter_are_consistent():
     assert rows[1]["reason"] == "battery_dwell_smoothed"
     for r in rows[1:3]:
         _flow_ok(r)
+
+
+# --- #3102: the series is built once per distinct set of inputs ---------------
+
+
+@pytest.fixture
+def spy(monkeypatch):
+    calls = []
+    real = sensor_module.lp_series_rows
+
+    def wrapper(*args, **kwargs):
+        calls.append((args, kwargs))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sensor_module, "lp_series_rows", wrapper)
+    return calls
+
+
+def _read(coord):
+    d = description()
+    return d.value_fn(coord), d.attributes_fn(coord)
+
+
+def test_repeated_reads_build_the_rows_once(spy):
+    coord = fake_coordinator(make_view(8))
+    for _ in range(3):
+        _read(coord)
+    assert len(spy) == 1
+
+
+def test_a_new_plan_view_rebuilds_once_and_reflects_the_view(spy):
+    coord = fake_coordinator(make_view(8))
+    _read(coord)
+    coord.display_plan_view.return_value = make_view(12)
+    state, attributes = _read(coord)
+    _read(coord)
+    assert len(spy) == 2
+    assert state == 12
+    assert len(attributes["quarters"]) == 12
+
+
+def _change_limits(coord):
+    coord.battery_plan = SimpleNamespace(state=SimpleNamespace(limits=_Limits2()))
+
+
+class _Limits2(_Limits):
+    def soc_for_energy(self, energy_kwh: float) -> float:
+        return 90.0 * energy_kwh / 10.0
+
+
+def _change_grid(coord):
+    coord.config = SimpleNamespace(allow_grid_charging=False)
+
+
+def _change_hold(coord):
+    coord.hold_execution_record = _record("2026-01-01T00:00:00+00:00")
+
+
+def _change_max_kw(coord):
+    coord.config = SimpleNamespace(allow_grid_charging=True, battery_max_discharge_kw=3)
+
+
+def _change_floor(coord):
+    coord.battery_plan = SimpleNamespace(
+        state=coord.battery_plan.state,
+        reserve=SimpleNamespace(rounded_write_floor_percent=33, write_floor_percent=33),
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_change_limits, _change_grid, _change_hold, _change_max_kw, _change_floor],
+)
+def test_a_change_in_each_other_input_rebuilds(spy, change):
+    coord = fake_coordinator(make_view(8))
+    _read(coord)
+    change(coord)
+    _read(coord)
+    _read(coord)
+    assert len(spy) == 2
+
+
+def test_without_a_plan_view_nothing_is_cached():
+    coord = fake_coordinator(None)
+    assert description().value_fn(coord) is None
+    assert sensor_module._lp_series(coord) == []
+    assert coord not in sensor_module._LP_SERIES_MEMO
+
+
+def test_published_series_equals_the_uncached_output():
+    view = make_view(16)
+    coord = fake_coordinator(view)
+    state, attributes = _read(coord)
+    direct = lp_series_rows(view, coord.battery_plan.state.limits, True)
+    assert attributes["quarters"] == direct
+    assert state == len(direct)
+    assert json.dumps(attributes["quarters"]) == json.dumps(direct)
+
+
+def test_the_memo_does_not_keep_a_coordinator_alive_or_share_entries(spy):
+    import gc
+    import weakref
+
+    a, b = fake_coordinator(make_view(4)), fake_coordinator(make_view(6))
+    a.hold_execution_record = b.hold_execution_record = None
+    _read(a)
+    _read(b)
+    assert len(spy) == 2
+    assert len(sensor_module._lp_series(a)) == 4
+    assert len(sensor_module._lp_series(b)) == 6
+    ref = weakref.ref(a)
+    del a
+    gc.collect()
+    assert ref() is None
+    assert ref not in sensor_module._LP_SERIES_MEMO.keyrefs()
+
+
+def test_reserve_pct_still_reads_the_write_floor_beside_the_memo():
+    coord = _reserve_coord(
+        SimpleNamespace(
+            write_floor_percent=30.0,
+            rounded_write_floor_percent=30.0,
+            effective_min_soc_percent=15.0,
+        )
+    )
+    assert sensor_module._plan_reserve_pct(coord) == 30.0
