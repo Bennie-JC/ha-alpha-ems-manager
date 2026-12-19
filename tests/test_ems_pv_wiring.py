@@ -449,3 +449,25 @@ def test_available_day2_is_appended_to_the_extended_pv_series():
     extended = ems_runner._extended_pv(base, view, NOW)
     assert extended is not None
     assert len(extended.p50) > len(base.p50)
+
+
+def test_day2_pv_used_flag_follows_outlook_and_extended_append():
+    assert _outlook_snapshot().day2_pv_used is False
+    # Not extended: an available day+2 gives an outlook, which counts as used.
+    assert _outlook_snapshot(_day2(0.5)).day2_pv_used is True
+    # Extended: day+2 appended to the PV series counts as used.
+    assert _outlook_snapshot(_day2(0.5), extended=True).day2_pv_used is True
+    # Extended without a usable day+2 total: not used.
+    assert _outlook_snapshot(_day2(None), extended=True).day2_pv_used is False
+
+
+def test_extended_pv_flagged_reports_the_append():
+    view = dataclasses.replace(
+        _view(),
+        pv_forecasts={TODAY: _pv(TODAY), TOMORROW: _pv(TOMORROW), DAY2: _day2(0.5)},
+    )
+    midnight = datetime(TODAY.year, TODAY.month, TODAY.day, tzinfo=TZ)
+    base = ems_runner._make(midnight, NOW, [0.3] * 192)
+    assert ems_runner._extended_pv_flagged(base, view, NOW)[1] is True
+    assert ems_runner._extended_pv_flagged(base, _view(), NOW) == (base, False)
+    assert ems_runner._extended_pv_flagged(None, view, NOW) == (None, False)

@@ -1641,8 +1641,15 @@ def _extended_pv(
     pv: ForecastSeries | None, view: RefreshView, now: datetime
 ) -> ForecastSeries | None:
     """Append coarse PV for day +2 and +3 from the daily totals, when present."""
+    return _extended_pv_flagged(pv, view, now)[0]
+
+
+def _extended_pv_flagged(
+    pv: ForecastSeries | None, view: RefreshView, now: datetime
+) -> tuple[ForecastSeries | None, bool]:
+    """``_extended_pv`` plus whether a day +2 total was actually appended."""
     if pv is None:
-        return None
+        return None, False
     totals: list[float] = []
     for offset in (2, 3):
         forecast = view.pv_forecasts.get(view.today + timedelta(days=offset))
@@ -1651,16 +1658,16 @@ def _extended_pv(
             break
         totals.append(float(sum(values)))
     if not totals:
-        return pv
+        return pv, False
     try:
         coarse = extend_days(
             view.tz, now, view.today + timedelta(days=2), len(totals), totals
         ).series
     except ValueError:
-        return pv
+        return pv, False
     if pv.start + len(pv.p50) * _STEP != coarse.start:
-        return pv
-    return _make(pv.start, now, [*pv.p50, *coarse.p50])
+        return pv, False
+    return _make(pv.start, now, [*pv.p50, *coarse.p50]), True
 
 
 def _source_updated_at(forecasts: Iterable[Any]) -> datetime | None:
@@ -1826,6 +1833,7 @@ def snapshot_from_refresh(
     if sources is not None:
         sources["pv"] = pv_source
     extended = options.get(CONF_HORIZON_EXTENDED_ENABLED, False) is True
+    day2_appended = False
     horizon_steps = MAX_STEPS_EXTENDED if extended else MAX_STEPS
     if extended:
         count = view.today_interval_count + tomorrow_count
@@ -1835,7 +1843,7 @@ def snapshot_from_refresh(
         )
         if sources is not None and load_extension is not None:
             sources["load_extension"] = load_extension
-        pv = _extended_pv(pv, view, now) if pv is not None else None
+        pv, day2_appended = _extended_pv_flagged(pv, view, now)
 
     by_start: dict[datetime, Any] = {}
     for forecast in view.price_forecasts.values():
@@ -1962,6 +1970,7 @@ def snapshot_from_refresh(
         first,
         len(imports),
     )
+    outlook = _later_outlook(view, load, imports, exports, extended)
     return BridgeSnapshot(
         now=now,
         # The mode-1 flag the coordinator set from its last gate evaluation;
@@ -2051,7 +2060,8 @@ def snapshot_from_refresh(
         airco=airco,
         aircos=_airco_units(airco, options),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
-        later_outlook=_later_outlook(view, load, imports, exports, extended),
+        later_outlook=outlook,
+        day2_pv_used=outlook is not None or day2_appended,
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         **_fill_detail(view, first, supplier_steps, len(imports)),
@@ -2954,6 +2964,8 @@ class ShadowRunner:
                     else problem.terminal.slopes_eur_kwh[0]
                 ),
                 terminal_basis=problem.terminal_basis,
+                horizon_limit_reason=problem.horizon_limit_reason,
+                day2_pv_used=problem.day2_pv_used,
                 recovery=recovery_ctx,
                 **self.net_return.snapshot_fields(),
             )

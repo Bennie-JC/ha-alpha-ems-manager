@@ -330,6 +330,8 @@ class BridgeSnapshot:
     # Result of the extended-dispatch gate (``mode1_gate().open``).
     # False (default) keeps the LP free of the PV-only charge restriction.
     extended_dispatch_open: bool = False
+    # Insight only: a day+2 PV total or a later outlook fed the plan.
+    day2_pv_used: bool = False
 
 
 @dataclass(frozen=True)
@@ -852,10 +854,15 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     if rem or off < 0:
         return BridgeResult(None, NO_PRICES)
     horizon = snap.horizon_steps
+    limit_reason = "none"
     if snap.tariff_confirmed_steps is not None:
         # Truncate, never mask: no step beyond the confirmed prefix is priced.
         horizon = min(horizon, max(0, snap.tariff_confirmed_steps))
+        if horizon < snap.horizon_steps:
+            limit_reason = "tariff_prefix_unconfirmed"
     market = series[off : off + horizon]
+    if limit_reason == "none" and len(market) < horizon:
+        limit_reason = "prices_short"
     if len(market) < MIN_STEPS or not all(_fin(m) for m in market):
         return BridgeResult(None, NO_PRICES)
     steps = len(market)
@@ -863,13 +870,15 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     pv = _slice(snap.pv_forecast, start, steps)
     if load is None or pv is None or not all(_fin(v) for v in (*load, *pv)):
         # A shorter forecast shortens the horizon, down to the minimum.
-        n = min(
-            len(snap.load_forecast.p50) - _off(snap.load_forecast, start),
-            len(snap.pv_forecast.p50) - _off(snap.pv_forecast, start),
-            steps,
-        )
+        pv_avail = len(snap.pv_forecast.p50) - _off(snap.pv_forecast, start)
+        load_avail = len(snap.load_forecast.p50) - _off(snap.load_forecast, start)
+        n = min(load_avail, pv_avail, steps)
         if n < MIN_STEPS:
             return BridgeResult(None, NO_FORECAST)
+        if n < steps and limit_reason == "none":
+            limit_reason = (
+                "pv_forecast_short" if pv_avail < steps else "load_forecast_short"
+            )
         steps = n
         market = market[:steps]
         load = _slice(snap.load_forecast, start, steps)
@@ -940,6 +949,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         hurdle,
         scenario_bands,
         export_margins,
+        limit_reason,
     )
     fallback = None
     if steps > MAX_STEPS:
@@ -991,6 +1001,7 @@ def _make_problem(
     hurdle: float,
     scenario_bands: tuple[ForecastSeries | None, ForecastSeries | None] | None = None,
     export_margin: Sequence[float] | None = None,
+    horizon_limit_reason: str = "none",
 ) -> Problem:
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
@@ -1071,6 +1082,8 @@ def _make_problem(
         loads=tuple(d.load for d in devices),
         terminal=terminal,
         terminal_basis=terminal_basis,
+        horizon_limit_reason=horizon_limit_reason,
+        day2_pv_used=snap.day2_pv_used,
         **cap_fields,
     )
 

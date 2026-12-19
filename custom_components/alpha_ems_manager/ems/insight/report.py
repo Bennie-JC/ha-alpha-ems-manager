@@ -23,6 +23,15 @@ TERMINAL_BASES = frozenset(
         "none",
     }
 )
+HORIZON_LIMIT_REASONS = frozenset(
+    {
+        "none",
+        "tariff_prefix_unconfirmed",
+        "prices_short",
+        "pv_forecast_short",
+        "load_forecast_short",
+    }
+)
 # Mirrors ``const.NG_FALLBACK_REASON_OPTIONS`` (HA-bound, so not importable
 # here); ``tests/ems/insight/test_report.py`` pins that the two stay equal.
 FALLBACK_REASONS = frozenset(
@@ -72,6 +81,10 @@ def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if value == value and abs(value) != float("inf") else None
+
+
+def _bool(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 def _enum(value: Any, allowed: frozenset[str]) -> str | None:
@@ -400,6 +413,11 @@ def insight_report(
         "plan_terminal_value_eur": _num(snap("plan_terminal_value_eur")),
         "plan_terminal_slope_eur_kwh": _num(snap("plan_terminal_slope_eur_kwh")),
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
+        "plan_horizon_steps": _num(snap("plan_horizon_steps")),
+        "plan_horizon_limit_reason": _enum(
+            snap("plan_horizon_limit_reason"), HORIZON_LIMIT_REASONS
+        ),
+        "plan_day2_pv_used": _bool(snap("plan_day2_pv_used")),
         "net_today_eur": _num(snap("net_today_eur")),
         "net_month_eur": _num(snap("net_month_eur")),
         "cash_result_today_eur": cash_today,

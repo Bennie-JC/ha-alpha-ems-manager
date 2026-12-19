@@ -227,6 +227,11 @@ class Problem:
     # conservative_outlook, horizon_tail, scenario_tail,
     # none_unconfirmed_tariffs or none.
     terminal_basis: str = "none"
+    # Insight only (ignored by the LP): why the horizon is shorter than asked
+    # (none, tariff_prefix_unconfirmed, prices_short, pv_forecast_short,
+    # load_forecast_short) and whether day+2 PV fed the plan.
+    horizon_limit_reason: str = "none"
+    day2_pv_used: bool = False
 
 
 @dataclass(frozen=True)
