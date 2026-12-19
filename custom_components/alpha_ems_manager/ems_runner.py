@@ -70,6 +70,7 @@ from .const import (
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
     EXECUTION_INTENT_NET_EXPORT,
+    HOLD_NOT_EXECUTABLE,
     MAX_BOILER_POWER_MAX_KW,
     MAX_BOILER_TEMP_C,
     MAX_BOILER_VOLUME_L,
@@ -121,7 +122,6 @@ from .ems.execution.decision import (
 )
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
-from .ems.execution.hold_execution import HOLD_NOT_EXECUTABLE
 from .ems.execution.ownership import OwnershipState, decide
 from .ems.execution.purchase_class import (
     PurchaseMarket,

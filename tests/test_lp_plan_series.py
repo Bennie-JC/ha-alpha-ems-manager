@@ -551,7 +551,7 @@ def _hold_view(load_kwh: float = 0.5, pv_kwh: float = 0.0) -> LpPlanView:
 
 
 def _record(start: str, decision: str = "model_self_consume"):
-    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+    from custom_components.alpha_ems_manager.ems_plan_view import (
         HoldExecutionRecord,
     )
 

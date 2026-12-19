@@ -11,11 +11,11 @@ from types import SimpleNamespace
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
-from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+from custom_components.alpha_ems_manager.ems_plan_view import (
     DECISION_MODEL_SELF_CONSUME,
     HoldExecutionRecord,
+    iso_utc,
 )
-from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
 from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
 
 from .test_floor_enforcement_own_mode import (

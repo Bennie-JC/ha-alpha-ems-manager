@@ -13,6 +13,10 @@ from custom_components.alpha_ems_manager import const, ems_runner
 from custom_components.alpha_ems_manager.alphaess_device import (
     NUMBER_DISCHARGE_CUTOFF_SOC,
 )
+from custom_components.alpha_ems_manager.const import (
+    DECISION_MODEL_SELF_CONSUME,
+    HOLD_NOT_EXECUTABLE,
+)
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
     EfficiencyBand,
@@ -20,10 +24,6 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution import translate as t
 from custom_components.alpha_ems_manager.ems.execution.decision import attach_decisions
-from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
-    DECISION_MODEL_SELF_CONSUME,
-    HOLD_NOT_EXECUTABLE,
-)
 from custom_components.alpha_ems_manager.ems.execution.translate import (
     plan_to_quarter_rows,
 )
@@ -36,7 +36,7 @@ from custom_components.alpha_ems_manager.ems_plan_view import (
 from custom_components.alpha_ems_manager.ems_runtime import shadow
 
 from ..test_floor_enforcement_own_mode import NOW, _fake, _snapshot
-from ..test_floor_hold_explicit_row import _precondition_off, _row, _tick
+from ..test_floor_hold_explicit_row import _precondition_off, _row
 from .integration.conftest import requires_solver
 
 DT = 0.25
@@ -294,7 +294,7 @@ async def test_ac1_ac6_ac7_end_to_end_hold_quarter(hass: HomeAssistant) -> None:
     assert held.steps[0].discharge_ac_kwh > 0.1  # the inverter self-consumes
     assert reasons[0] == HOLD_NOT_EXECUTABLE
 
-    # the executor writes nothing for the row
+    # nothing is written for the row: no own hold exists any more
     await _tick(coord, hass, snap=snap)
     assert fake.total_writes == 0
     assert fake.inverter_mode() != "dispatch"

@@ -6300,3 +6300,13 @@ SENSOR_EMERGENCY_WEATHER_WARNINGS: Final = "emergency_weather_warnings"
 SENSOR_EMERGENCY_INTERRUPTIONS: Final = "emergency_interruptions"
 SENSOR_EMERGENCY_RESERVE_COST: Final = "emergency_reserve_cost"
 SENSOR_EMERGENCY_SOURCES: Final = "emergency_sources"
+
+
+# A plan hold row is never written as a dispatch hold; it is modelled as
+# self-consumption. The record of that decision (plan view and sensors only):
+DECISION_MODEL_SELF_CONSUME: Final = "model_self_consume"
+# Plan-side reason (a value of the held plan's ``reasons`` dict) for a hold
+# modelled as self-consumption because it cannot be executed now.
+HOLD_NOT_EXECUTABLE: Final = "hold_not_executable"
+# Display margin above the executed floor within which a hold stays a hold.
+FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
