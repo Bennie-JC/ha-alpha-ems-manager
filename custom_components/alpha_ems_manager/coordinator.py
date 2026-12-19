@@ -11761,6 +11761,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         read-back alone. No run record may exist (a record means the run path
         decides ownership); a carried run may, because a start is decided while the
         hold is still in memory and the hold is dropped only once it arms.
+        The read-back dispatch mode must equal the mode the hold was written in
+        (``_floor_hold_written_mode``: 1 or 2, default 2), never just mode 2.
         """
         hold = getattr(self, "_floor_hold", None)
         if hold is None or snapshot is None or not snapshot.dispatch_active:
@@ -11772,8 +11774,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         duration = snapshot.dispatch_duration_minutes
         if setpoint is None or cutoff is None or duration is None:
             return False
+        written = getattr(self, "_floor_hold_written_mode", DISPATCH_MODE_SOC_CONTROL)
         return (
-            snapshot.dispatch_selected_mode == DISPATCH_MODE_SOC_CONTROL
+            snapshot.dispatch_selected_mode == written
             and abs(setpoint) == 0
             and abs(cutoff - hold[0]) <= 0.5
             and is_own_deadman_minutes(duration)
