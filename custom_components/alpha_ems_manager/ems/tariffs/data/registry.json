@@ -230,7 +230,7 @@
       "contract_id": "dynamic",
       "valid_from": "2026-09-01",
       "valid_to": "2027-01-01",
-      "version": 1,
+      "version": 2,
       "source": {
         "url": "https://tibber.com/nl/energiecontract",
         "retrieved_at": "2026-12-13",
@@ -266,7 +266,7 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": true,
-          "note": "Confirmed 2026-12-13 by evidence review. Source https://tibber.com/nl/energiecontract, quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. Figure, unit and VAT basis (incl. btw) are stated; the period is the page's 'Per 1 september 2026' cost description. The 2027 profile records that this fee lapses.",
+          "note": "Confirmed 2026-12-13 by evidence review. Source https://tibber.com/nl/energiecontract, quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. Figure, unit and VAT basis (incl. btw) are stated; the period is the page's 'Per 1 september 2026' cost description. The 2027 value is assumed at 0.018 pending a 2027 statement.",
           "status": "confirmed",
           "source_url": "https://tibber.com/nl/energiecontract",
           "source_date": "2026-12-13"
@@ -278,7 +278,7 @@
       "contract_id": "dynamic",
       "valid_from": "2027-01-01",
       "valid_to": null,
-      "version": 1,
+      "version": 2,
       "source": {
         "url": "https://tibber.com/nl/energiecontract",
         "retrieved_at": "2026-12-12",
@@ -313,15 +313,15 @@
         },
         {
           "kind": "feed_in_fee_per_kwh",
-          "value": 0.0,
+          "value": 0.018,
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "source_url": "https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling",
-          "source_date": "2026-12-12",
-          "note": "Source https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling, quote: 'Je betaalt geen kosten voor terugleveren'. The old sales fee lapses from 2027. feed_in_markup is unconfirmed and left out. Retrieved 2026-12-12.",
-          "status": "confirmed"
+          "confirmed": false,
+          "source_url": "https://tibber.com/nl/energiecontract",
+          "source_date": "2026-12-19",
+          "note": "Assumed. Primary page https://tibber.com/nl/energiecontract, quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. The page names no 2027 change, so the 2026 fee is carried over. The magazine article https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling says 'Je betaalt geen kosten voor terugleveren' (conflicting statement, not adopted). feed_in_markup is unconfirmed and left out. Retrieved 2026-12-19.",
+          "status": "assumed"
         }
       ]
     },

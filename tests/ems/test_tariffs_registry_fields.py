@@ -76,7 +76,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     ("tibber", D("2027-01-01")): {
         ("purchase_markup", None): (0.018, "supplier_cost", True, False),
         ("fixed_monthly", None): (6.99, "fixed_cost", True, False),
-        ("feed_in_fee_per_kwh", None): (0.0, "cost", True, True),
+        # Assumed from the primary page's 2026 fee; no 2027 statement (#3051).
+        ("feed_in_fee_per_kwh", None): (0.018, "cost", True, False),
     },
     ("anwb-energie", D("2026-01-01")): {
         ("fixed_monthly", None): (8.5, "fixed_cost", True, False),
