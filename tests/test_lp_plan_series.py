@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -726,13 +727,127 @@ def test_rising_soc_hold_row_always_has_a_reason(kwh):
     prev = view.soc0_kwh
     smoothed = 0
     for row in rows:
-        if row["soc_kwh"] > prev + 1e-9 and row["battery_kw"] == 0:
+        if row["battery_kw"] == 0 and row["reason"] == "battery_dwell_smoothed":
+            # #3058: the smoothed row is flat in SoC; the reason explains it.
+            assert row["action"] == "hold"
+            assert row["soc_kwh"] == pytest.approx(prev, abs=1e-3)
+            smoothed += 1
+        elif row["soc_kwh"] > prev + 1e-9 and row["battery_kw"] == 0:
             assert row["reason"] is not None
             assert row["action"] != "charge"
-            smoothed += row["reason"] == "battery_dwell_smoothed"
         prev = row["soc_kwh"]
     assert smoothed >= 1
     # The ceiling counts exactly the rows still shown as charge.
     report = charge_ceiling_report(view, 9.0)
     charge_starts = [r["start"] for r in rows if r["action"] == "charge"]
     assert report["starts"] == charge_starts
+
+
+# --- #3058: rewritten rows stay internally consistent -----------------------------
+
+
+def _flow_ok(row: dict, h: float = 0.25) -> None:
+    net = row["house_load_kw"] - row["pv_kw"] + row["battery_kw"]
+    assert row["import_kw"] == pytest.approx(max(net, 0.0), abs=2e-3)
+    assert row["export_kw"] == pytest.approx(max(-net, 0.0), abs=2e-3)
+
+
+def test_smoothed_hold_row_has_zero_battery_house_net_grid_and_flat_soc():
+    view = _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)])
+    view = replace(view, soc0_kwh=3.0)
+    rows = lp_series_rows(view, _Limits())
+    assert rows[1]["action"] == "hold" and rows[1]["reason"] == "battery_dwell_smoothed"
+    assert rows[1]["battery_kw"] == 0.0
+    assert rows[1]["import_kw"] == 2.0  # load 2 kW, pv 0
+    assert rows[1]["export_kw"] == 0.0
+    assert rows[1]["soc_kwh"] == 3.0  # step 0 ends at 3.0
+    assert rows[1]["soc_pct"] == 30.0
+    _flow_ok(rows[1])
+    # unrewritten rows keep the step values
+    assert rows[0]["import_kw"] == 4.0 and rows[3]["export_kw"] == 4.0
+
+
+def test_overlay_row_soc_and_grid_follow_the_modelled_discharge():
+    view = _hold_view(0.5, 0.1)
+    view = replace(view, soc0_kwh=5.0)
+    rows = lp_series_rows(
+        view, _Limits(), hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    r = rows[0]
+    assert r["battery_kw"] == -1.6
+    assert r["soc_kwh"] == round(5.0 - 1.6 * 0.25, 3)
+    assert r["soc_pct"] == pytest.approx(46.0)
+    assert r["import_kw"] == 0.0 and r["export_kw"] == 0.0
+    _flow_ok(r)
+    # capped discharge: the rest of the house load comes from the grid
+    rows = lp_series_rows(
+        view, _Limits(), hold_execution=_record(START0), max_discharge_kw=1.0
+    )
+    assert rows[0]["import_kw"] == 0.6
+    _flow_ok(rows[0])
+
+
+def test_overlay_wins_over_dwell_smoothing():
+    view = _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)])
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record("2030-01-10T00:15:00+00:00"),
+        max_discharge_kw=3.0,
+    )
+    assert rows[1]["action"] == "self_consume"
+    assert rows[1]["battery_kw"] == -2.0
+    assert rows[1]["soc_kwh"] == round(3.0 - 2.0 * 0.25, 3)
+    _flow_ok(rows[1])
+
+
+def test_k0_overlay_never_ends_below_the_executed_floor():
+    view = _hold_view(2.0, 0.0)  # 8 kW load, step soc 3.0 but soc0 4.0
+    view = replace(view, soc0_kwh=1.5)
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=10.0,
+        executed_floor_percent=10.0,
+    )
+    assert rows[0]["action"] == "self_consume"
+    assert rows[0]["soc_kwh"] >= 1.0 - 1e-6
+    assert rows[0]["soc_kwh"] == pytest.approx(1.0, abs=1e-3)
+    _flow_ok(rows[0])
+
+
+def test_floor_hold_row_is_consistent_and_limits_none_gives_no_soc_pct():
+    view = _hold_view(0.5, 0.0)
+    view = replace(view, soc0_kwh=1.0)
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=3.0,
+        executed_floor_percent=10.0,
+    )
+    assert rows[0]["reason"] == "reserve_floor_hold"
+    assert rows[0]["soc_kwh"] == 1.0 and rows[0]["import_kw"] == 2.0
+    rows = lp_series_rows(
+        _hold_view(0.5, 0.1), None, hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    assert rows[0]["soc_pct"] is None
+    _flow_ok(rows[0])
+
+
+def test_consumers_accept_real_rows_with_smoothed_and_overlaid_quarters():
+    view = _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)])
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record("2030-01-10T00:30:00+00:00"),
+        max_discharge_kw=3.0,
+    )
+    assert [r["action"] for r in rows] == ["charge", "hold", "self_consume", "export"]
+    assert all(tuple(r) == LP_SERIES_KEYS for r in rows)
+    for r in rows[1:3]:
+        _flow_ok(r)
+    from custom_components.alpha_ems_manager.dashboard import generator
+
+    assert generator is not None
