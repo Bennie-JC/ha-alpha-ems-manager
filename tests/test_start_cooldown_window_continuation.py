@@ -26,7 +26,9 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
+    CAMPAIGN_RESTART_MAX_S,
     CONTROL_COOLDOWN_SECONDS,
+    EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_WINDOW_ENDED,
@@ -378,3 +380,98 @@ def test_quarter_window_contains_the_moment() -> None:
     local_moment = local(NORMAL, 10, 41)
     start, end = quarter_window(local_moment)
     assert (start, end) == (local(NORMAL, 10, 30), local(NORMAL, 10, 45))
+
+
+# -- a campaign that ended, followed by the next campaign's row (#3084) ------
+
+
+@pytest.mark.parametrize(
+    ("end_reason", "end_at", "start_at"),
+    [
+        # The closed campaign's window is not the new row's window: same window.
+        (
+            EXECUTION_STOP_CAMPAIGN_COMPLETE,
+            local(NORMAL, 10, 43),
+            local(NORMAL, 10, 44),
+        ),
+        # The next window, after an objective-reached end.
+        (
+            EXECUTION_STOP_CAMPAIGN_COMPLETE,
+            local(NORMAL, 10, 45, 5),
+            local(NORMAL, 10, 46),
+        ),
+        (
+            EXECUTION_STOP_QUARTER_EXPIRED,
+            local(NORMAL, 10, 45, 5),
+            local(NORMAL, 10, 46),
+        ),
+    ],
+)
+async def test_the_next_campaign_row_starts_at_once_after_a_campaign_ends(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    end_reason: str,
+    end_at,
+    start_at,
+) -> None:
+    """AC-1/AC-2: red on the old code with ``cooldown`` until 900 s after the start."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    await _stop(
+        hass, coordinator, live_surface, end_at, end_reason, STOP_SCOPE_CAMPAIGN
+    )
+    assert coordinator._last_campaign_end_at == end_at
+    assert (start_at - end_at).total_seconds() <= CAMPAIGN_RESTART_MAX_S
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, start_at)
+    _assert_started(hass, report, live_surface, since)
+
+
+async def test_a_row_scope_stop_is_not_a_campaign_end(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """Counter-proof: a row-scoped stop does not lift the cooldown."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 43),
+        EXECUTION_STOP_CAMPAIGN_COMPLETE,
+        STOP_SCOPE_ROW,
+    )
+    assert coordinator._last_campaign_end_at is None
+    report = await _refresh(hass, coordinator, live_surface, local(NORMAL, 10, 44))
+    assert _refusal(report) == REFUSE_COOLDOWN
+
+
+def test_the_predicate_accepts_the_next_row_after_a_campaign_end() -> None:
+    end = datetime(2026, 1, 5, 9, 43, tzinfo=UTC)
+    now = datetime(2026, 1, 5, 9, 44, tzinfo=UTC)
+    common = {
+        "last_stop_reason": EXECUTION_STOP_CAMPAIGN_COMPLETE,
+        "last_stop_at": end,
+        "last_campaign_end_at": end,
+        "now": now,
+    }
+    assert _continues(**common)
+    assert not _continues(**{**common, "last_campaign_end_at": None})
+    assert not _continues(
+        **{**common, "last_campaign_end_at": _T0 - timedelta(seconds=1)}
+    )
+    assert not _continues(
+        **{**common, "last_campaign_end_at": now + timedelta(seconds=1)}
+    )
+    assert not _continues(**{**common, "action": ACTION_DISCHARGE})

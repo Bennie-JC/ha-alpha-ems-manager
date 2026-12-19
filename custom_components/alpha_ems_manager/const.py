@@ -4802,6 +4802,14 @@ EXECUTION_STOP_STAGE_A_HOLD: Final = "stage_a_hold"
 #: Dispatch-gap reason: a run restored after a restart ended on its first refresh
 #: without its planned charge row having started (#3082).
 GAP_REASON_RESTORED_RUN_NOT_STARTED: Final = "restored_run_not_started"
+#: Dispatch-gap reasons (#3084): a start was refused within one tick of a campaign
+#: ending, and a run stopped with ``quarter_expired`` before it had run for long.
+GAP_REASON_CAMPAIGN_ENDED_NO_START: Final = "campaign_ended_no_start"
+GAP_REASON_EARLY_STOP_QUARTER_EXPIRED: Final = "early_stop_quarter_expired"
+#: A ``quarter_expired`` stop younger than this after the run's start is early.
+QUARTER_EXPIRED_MIN_AGE_S: Final = 120
+#: A planned row starts within one tick (the renewal bound) after a campaign ends.
+CAMPAIGN_RESTART_MAX_S: Final = 75
 EXECUTION_STOP_PLAN_REPLACED: Final = "plan_replaced"
 EXECUTION_STOP_SAFETY: Final = "safety"
 EXECUTION_STOP_STALE_PLAN: Final = "stale_plan"
