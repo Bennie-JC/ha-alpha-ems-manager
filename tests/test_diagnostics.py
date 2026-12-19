@@ -3438,7 +3438,15 @@ def test_diagnostics_finance_days_rows() -> None:
     ]
     assert block["reason"] is None
     assert block["retention_days"] == 400
-    assert set(block) == {"schema", "retention_days", "rows", "aggregates", "reason"}
+    assert block["seal_gap_days"] == []
+    assert set(block) == {
+        "schema",
+        "retention_days",
+        "rows",
+        "aggregates",
+        "reason",
+        "seal_gap_days",
+    }
     json.dumps(block)
 
 
@@ -3541,4 +3549,36 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         _seal_pass_report=lambda: {"seal_pass_blocked_reason": "pass_blocked"},
     )
     block = _finance_days_block(coord)
-    assert set(block) == {"schema", "retention_days", "rows", "aggregates", "reason"}
+    assert set(block) == {
+        "schema",
+        "retention_days",
+        "rows",
+        "aggregates",
+        "reason",
+        "seal_gap_days",
+    }
+
+
+def test_diagnostics_finance_days_publishes_seal_gap_days() -> None:
+    """The last pass's gap days are published and the block stays serialisable."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    gap = {"d": "2026-12-01", "excluded_quarters": 3, "coverage_percent": 96.9}
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        _seal_pass_report=lambda: {"gap_days_sealed_last_pass": [gap]},
+    )
+    block = _finance_days_block(coord)
+    assert block["seal_gap_days"] == [gap]
+    json.dumps(block)
+
+    def boom() -> dict:
+        raise RuntimeError("boom")
+
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS), _seal_pass_report=boom
+    )
+    assert _finance_days_block(coord)["seal_gap_days"] == []

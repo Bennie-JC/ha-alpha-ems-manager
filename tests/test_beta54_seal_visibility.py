@@ -17,9 +17,9 @@ Three further things this file holds:
   ``_build_battery_plan`` turns every exception into ``None``, so a site whose plan
   cannot be built sealed nothing on every refresh and published no reason for it.
 
-* **A hole says which series and how big.** One lost quarter and a lost afternoon
-  are both ``intervals_missing``, and only one of them is worth suspecting a sensor
-  over.
+* **A hole says which series and how big.** A few lost quarters seal with the gap
+  excluded; past the gap limit a day is ``intervals_missing``, and the count says
+  whether a sensor is worth suspecting.
 
 * **Nothing historical is repaired.** An interval nobody measured cannot be
   recovered, and a day that is terminally incomplete stays unsealed. What changes is
@@ -71,7 +71,7 @@ async def test_an_unavailable_return_still_says_why_no_day_sealed(
     _invested_on(invested, TODAY - timedelta(days=4))
     holed = TODAY - timedelta(days=3)
     record = _complete_day(holed)
-    record.measured[7] = None
+    record.measured[:9] = [None] * 9  # over SEAL_MAX_GAP_QUARTERS
     invested.store.days[holed] = record
 
     payload = invested.battery_return(TODAY)
@@ -266,7 +266,7 @@ async def test_a_terminally_holed_day_stays_unsealed(
     coordinator, plan, yesterday, today = sealable
     holed = yesterday - timedelta(days=2)
     record = _complete_day(holed)
-    record.measured[7] = None
+    record.measured[:9] = [None] * 9  # over SEAL_MAX_GAP_QUARTERS
     coordinator.store.days[holed] = record
 
     for _ in range(3):
