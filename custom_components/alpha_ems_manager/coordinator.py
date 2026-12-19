@@ -114,6 +114,7 @@ from .alphaess_recognition import (
 )
 from .api import load_forecast_from
 from .backup_reserve import (
+    FINANCIAL_MAX_RAISE_S,
     GUARD_INVERTER,
     BackupReserveWriter,
     async_write_backup_reserve,
@@ -617,6 +618,7 @@ from .ems.execution.export_gate import (
     option_block_reason,
 )
 from .ems.execution.external_writes import ExternalWriteTracker
+from .ems.execution.financial_reserve_target import financial_reserve_target
 from .ems.execution.hold_execution import (
     DECISION_WRITE_HOLD,
     HoldExecutionRecord,
@@ -701,6 +703,7 @@ from .ems_plan_view import (
     LpPlanView,
     iso_utc,
     lp_plan_projection,
+    lp_series_rows,
 )
 from .ems_price_backfill import PriceBackfill
 from .ems_price_client import PriceHttpClient
@@ -3479,6 +3482,41 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer.to_dict() != before or writer.mismatch != before_mismatch:
             self.runtime_store.set_section("backup_reserve", writer.to_dict())
 
+    def _financial_reserve_handover(self, now: datetime) -> dict[str, Any]:
+        """The financial target and its end for the writer, from the live plan.
+
+        Computed every cycle from the current SoC. Nothing (an empty dict) when
+        control is not active, during an outage or with an unknown outage
+        source, without a steering LP plan or without a hold-worthy row now.
+        """
+        if (
+            self.control_mode != CONTROL_MODE_ACTIVE
+            or not self.config.control_execution_enabled
+            or self._outage_gate_open()
+        ):
+            return {}
+        rows = lp_series_rows(
+            self.lp_plan_view(),
+            None,
+            bool(getattr(self.config, "allow_grid_charging", True)),
+        )
+        soc = self._read_soc_percent()
+        result = financial_reserve_target(
+            rows,
+            soc,
+            self._reserve_percent_now(),
+            now,
+            FINANCIAL_MAX_RAISE_S,
+        )
+        if result is None:
+            return {}
+        target, until = result
+        return {
+            "financial_target": float(target),
+            "financial_until": time.monotonic() + (until - now).total_seconds(),
+            "soc_pct": soc,
+        }
+
     async def _async_backup_reserve_step(self, now: datetime) -> None:
         """One managed backup reserve cycle. Never raises, never blocks a refresh.
 
@@ -3489,7 +3527,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer is None:
             return
         try:
-            await self._async_run_backup_reserve_step(writer, now)
+            await self._async_run_backup_reserve_step(
+                writer, now, **self._financial_reserve_handover(now)
+            )
         except Exception:
             _LOGGER.debug("Backup reserve step failed", exc_info=True)
 
