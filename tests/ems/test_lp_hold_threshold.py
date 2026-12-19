@@ -95,3 +95,43 @@ def test_cost_vector_is_separate_from_wear_and_hurdle() -> None:
 def test_invalid_threshold_is_rejected(bad) -> None:
     with pytest.raises(ValueError, match="hold_threshold_eur_kwh"):
         build_and_solve(_problem(hold_threshold_eur_kwh=bad))
+
+
+# --- AC-5: the threshold never produces a dispatch HOLD command ---------------
+
+
+@pytest.mark.parametrize("threshold", [0.0, 0.02, 0.5], ids=["off", "default", "high"])
+def test_threshold_builds_no_hold_command(threshold) -> None:
+    """Holding goes through the reserve only: the built command rows hold nothing."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.execution import translate as t
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        plan_to_quarter_rows,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import shadow
+
+    from .test_hold_quarter_end_to_end import _PREFER_KEEP, START, _plan, _problem
+
+    problem = replace(_problem(_PREFER_KEEP), hold_threshold_eur_kwh=threshold)
+    # no coordinator can make a hold executable, whatever the threshold
+    flag = shadow._hold_executable(object(), START)
+    assert flag is False
+    _s, _o, _p, held, reasons = _plan(problem, hold_executable=flag)
+    rows = plan_to_quarter_rows(held, START)
+    rows = tuple(
+        ems_runner._held_row(r, reasons[st.step]) if st.step in reasons else r
+        for st, r in zip(held.steps, rows, strict=True)
+    )
+    assert rows
+    holds = [r for r in rows if r.action == t.ACTION_HOLD]
+    assert holds
+    # every hold row is display-only: it carries a not-executable reason, so no
+    # dispatch HOLD (mode 2, power 0) is ever written for it
+    assert all(r.not_executable is not None for r in holds)
+    assert all(
+        t.step_has_no_battery_command(st, START, True, flag)
+        for st, r in zip(held.steps, rows, strict=True)
+        if r.action == t.ACTION_HOLD
+    )
