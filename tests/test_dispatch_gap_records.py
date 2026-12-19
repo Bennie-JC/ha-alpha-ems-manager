@@ -374,3 +374,24 @@ async def test_restored_run_that_does_not_start_records_its_reason(
         GAP_REASON_RESTORED_RUN_NOT_STARTED
     ]
     assert GAP_REASON_RESTORED_RUN_NOT_STARTED == "restored_run_not_started"
+
+
+async def test_orphan_stop_of_a_young_run_after_a_row_end_is_recorded_and_stops(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """The tick's orphan stop records a young expiry once a row has ended."""
+    from custom_components.alpha_ems_manager.const import (
+        GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+    )
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    tick = local(NORMAL, 10, 46)
+    coordinator._last_start_write = tick - timedelta(seconds=30)
+
+    await _tick_with_rows(coordinator, hass, tick, row_offset_minutes=-15)
+
+    records = [r for r in coordinator.dispatch_gap_report if r["kind"] == "early_stop"]
+    assert [r["reason"] for r in records] == [GAP_REASON_EARLY_STOP_QUARTER_EXPIRED]
+    assert records[0]["site"] == "tick_orphan"
+    assert records[0]["prevented"] is False
+    assert coordinator._tick_outcome.reason == TICK_STOPPED_QUARTER_EXPIRED

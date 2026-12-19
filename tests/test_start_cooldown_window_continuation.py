@@ -475,3 +475,38 @@ def test_the_predicate_accepts_the_next_row_after_a_campaign_end() -> None:
         **{**common, "last_campaign_end_at": now + timedelta(seconds=1)}
     )
     assert not _continues(**{**common, "action": ACTION_DISCHARGE})
+
+
+async def test_a_refused_start_within_a_tick_of_a_campaign_end_is_recorded(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """AC-4 through the refresh: the refusal path files ``campaign_ended_no_start``."""
+    from custom_components.alpha_ems_manager.const import (
+        GAP_REASON_CAMPAIGN_ENDED_NO_START,
+    )
+
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 43),
+        EXECUTION_STOP_QUARTER_EXPIRED,
+        STOP_SCOPE_ROW,
+    )
+    # A campaign end older than the last start does not lift the cooldown.
+    coordinator._last_campaign_end_at = local(NORMAL, 10, 43, 30)
+    coordinator._last_start_write = local(NORMAL, 10, 43, 45)
+    report = await _refresh(hass, coordinator, live_surface, local(NORMAL, 10, 44))
+    assert _refusal(report) == REFUSE_COOLDOWN
+    records = [
+        r for r in coordinator.dispatch_gap_report if r["kind"] == "campaign_end"
+    ]
+    assert records and records[0]["reason"] == GAP_REASON_CAMPAIGN_ENDED_NO_START
