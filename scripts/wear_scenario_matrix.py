@@ -183,7 +183,11 @@ def render(matrix: dict, days: float, source: str, sha: str | None, fmt: str) ->
             "Approximation: PV and load are scaled by one factor per column so "
             "the LP replay reaches the cycles-per-year target (within 2 %), "
             "then annualised. Generic battery and price constants. A what-if "
-            "matrix, not a forecast. `n/a`: target not reachable.",
+            "matrix, not a forecast. `n/a`: target not reachable. Rows need not "
+            "rise smoothly: each column rescales the series and the wear steps "
+            "with the cycle rate. Of the two newer bases, marginal is the "
+            "lower and throughput_bound the higher at low cycle rates; they "
+            "meet at 400 cycles per year. The current basis is the baseline.",
             "",
         ]
         if sha:

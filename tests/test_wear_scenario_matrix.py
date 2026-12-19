@@ -45,12 +45,24 @@ def test_ac1_table_is_3_by_5_and_deterministic(synthetic_output):
 
 
 def test_ac2_wear_ordering():
+    """AC-2 read as: marginal vs throughput_bound (the current basis is the baseline)."""
     low = m.wear_for
     w100 = {b: low(b, 100) for b in m.WEAR_BASES}
+    # throughput_bound is the highest of all three at 100 cycles/year.
     assert w100["throughput_bound"] == max(w100.values())
-    # "current" is lower still at 100 cycles/year; marginal is below the bound.
-    assert w100["throughput_bound"] > w100["marginal"]
+    # marginal is the lowest of the two newer bases.
+    assert w100["marginal"] < w100["throughput_bound"]
+    # The current basis is lower still at 100 (pinned so the reading stays honest).
+    assert w100["current"] < w100["marginal"]
     assert low("marginal", 400) == pytest.approx(low("throughput_bound", 400))
+    # The same ordering shows in the generated table.
+    text = DOCS.read_text(encoding="utf-8").split("## Wear")[1]
+    rows = {
+        ln.split("|")[1].strip(): ln.split("|")[2].strip()
+        for ln in text.splitlines()
+        if ln.startswith("| ") and "basis" not in ln and "---" not in ln
+    }
+    assert float(rows["throughput_bound"]) > float(rows["marginal"])
 
 
 def test_ac6_scaling_reaches_each_target_or_is_na():
