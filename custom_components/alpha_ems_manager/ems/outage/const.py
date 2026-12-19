@@ -144,9 +144,11 @@ OUTAGE_ASSUMPTION_RANGES: Final[MappingProxyType[str, tuple[float, float]]] = (
 DEFAULT_DETECTION_MAX_AGE_S: Final = 120.0
 #: ``ups`` is not a default: that work mode is unconfirmed until the physical
 #: test. A user can still add it to the BAD list.
-DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "eps")
-#: Numeric UPS work-mode code (non-official source, unconfirmed): matched as BAD
-#: only when the user enables it.
+DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "eps", "ups", "ups_mode")
+#: Numeric UPS work-mode code (register 0x0440, value 2): matched as BAD unless
+#: the user switched it off explicitly (unset counts as on while a work-mode
+#: entity is configured or discovered). Wait (0), Bypass (3) and Fault (4) never
+#: match: the work mode only releases a hold, it never limits discharge.
 NUMERIC_UPS_CODE: Final = "2"
 
 # --- Physical safety limits (synthetic, unconfirmed starting values) --------

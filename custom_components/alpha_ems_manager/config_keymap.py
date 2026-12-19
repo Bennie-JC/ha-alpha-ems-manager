@@ -146,6 +146,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "permit_ev",
         "permit_pv_curtail",
         "price_retention_days",
+        "probe_hub",
+        "probe_unit",
         "pv_curtail_supported",
         "pv_power_alt_entity",
         "pv_power_entity",

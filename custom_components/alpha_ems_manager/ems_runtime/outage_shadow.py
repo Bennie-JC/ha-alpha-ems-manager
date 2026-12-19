@@ -46,6 +46,11 @@ from ..ems.outage.modes import select_mode
 from ..ems.outage.override import PriorityOverrides
 from ..ems.outage.plan import Plan, build_plan
 from ..ems.outage.policy_schema import OutagePolicy
+from ..ems.outage.publisher import (
+    effective_phases,
+    effective_work_mode,
+    outage_detection_configured,
+)
 from ..ems.outage.report import ShadowSummary
 from ..ems.outage.resolver import resolve_devices
 from ..ems.outage.state import OutageState, OutageStateMachine
@@ -122,6 +127,23 @@ def _tri_states(
     return out
 
 
+def _derived_entity_map(options: Mapping[str, Any]) -> dict[str, str]:
+    """Reading key -> entity id from the configured detection sources."""
+    out: dict[str, str] = {}
+    for key, entity in effective_phases(options).items():
+        suffix = key.removeprefix("phase_")
+        out[f"{KEY_PHASE_PREFIX}_{suffix}"] = entity
+    work_mode, _scope = effective_work_mode(options)
+    if work_mode:
+        out[KEY_WORK_MODE] = work_mode
+    return out
+
+
+def _house_load_w(coord: Any) -> float | None:
+    reader = getattr(coord, "_read_house_load_w", None)
+    return reader() if callable(reader) else None
+
+
 def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
     """Compute one shadow decision from the coordinator's current data."""
     options = _options(coord)
@@ -139,7 +161,7 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
         required_days=required_shadow_days(options),
     )
     states = getattr(getattr(coord, "hass", None), "states", None)
-    entity_map = options.get(OPT_ENTITY_MAP) or {}
+    entity_map = options.get(OPT_ENTITY_MAP) or _derived_entity_map(options)
     stored: dict[str, Any] = {}
     if states is not None and isinstance(entity_map, Mapping):
         stored = {e: s for e in entity_map.values() if (s := states.get(e)) is not None}
@@ -170,6 +192,7 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
         floor,
         1.0,
         float(cfg.get("outage_solar_credit", 0.0) or 0.0),
+        load_w=_house_load_w(coord),
     )
     mode_reason = "no outage confirmed"
     plan: Plan | None = None
@@ -230,7 +253,12 @@ def run_outage_shadow(coord: Any, view: Any = None) -> None:
 
     A failure is logged and leaves the previous decision in place.
     """
-    if not _options(coord).get(CONF_OUTAGE_ENABLED):
+    options = _options(coord)
+    enabled = options.get(CONF_OUTAGE_ENABLED)
+    if enabled is None:
+        # Not set by the owner: run when a detection source is configured.
+        enabled = outage_detection_configured(options)
+    if not enabled:
         return
     try:
         shadow = getattr(coord, "outage_shadow", None)
@@ -248,7 +276,11 @@ def run_outage_shadow(coord: Any, view: Any = None) -> None:
             sum(shadow.summary.safety_hits.values()) - hits_before,
         )
     except Exception:
-        _LOGGER.debug("outage shadow run failed", exc_info=True)
+        if getattr(coord, "_outage_shadow_failed_logged", False):
+            _LOGGER.debug("outage shadow run failed", exc_info=True)
+        else:
+            coord._outage_shadow_failed_logged = True
+            _LOGGER.warning("outage shadow run failed", exc_info=True)
 
 
 #: Persist at most every this many cycles unless the day or the hits changed.

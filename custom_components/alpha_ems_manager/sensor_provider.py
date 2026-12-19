@@ -40,6 +40,7 @@ from .data_provider.reasons import (
     REASON_NO_CHANGE_PLANNED,
     REASON_NO_DAY_DATA,
     REASON_NO_DAY_SCORED_YET,
+    REASON_NO_DECISION_YET,
     REASON_NO_DEFERRABLE_DEVICE,
     REASON_NO_FLOWS_YET,
     REASON_NO_HEALTH_CHECK_YET,
@@ -62,6 +63,7 @@ from .data_provider.reasons import (
     REASON_NOT_CONFIGURED,
     REASON_NOT_PLANNED,
     REASON_NOT_REACHED_WITHIN_HORIZON,
+    REASON_OUTAGE_DISABLED,
     REASON_OWN_PRICE_SOURCE_OFF,
     REASON_PATTERN_UNRELIABLE,
     REASON_PLAN_NOT_AVAILABLE,
@@ -84,6 +86,7 @@ from .ems.insight.returns import (
     savings_vs_baseline,
     summarize,
 )
+from .ems.outage.const import CONF_OUTAGE_ENABLED
 from .ems_runtime.tariff_applied import last_applied
 from .ems_runtime.tariff_auto_confirm import has_confirmation
 
@@ -235,6 +238,12 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "The all-in price could not be calculated from the tariff options."
     ),
     REASON_NO_PLAN_YET: "No plan has been made yet.",
+    REASON_OUTAGE_DISABLED: (
+        "Outage detection is set up, but outage handling is switched off."
+    ),
+    REASON_NO_DECISION_YET: (
+        "Outage handling is on, but no decision has been made yet."
+    ),
     REASON_NO_PV: "No PV forecast is available.",
     REASON_NOT_REACHED_WITHIN_HORIZON: (
         "The plan does not take the battery to the minimum state of charge "
@@ -682,6 +691,10 @@ def _keys(code: str, *keys: str) -> dict[str, str]:
     return dict.fromkeys(keys, code)
 
 
+#: Sensors that stay unknown (not unavailable) until the outage shadow decides.
+OUTAGE_DECISION_KEYS = ("outage_shadow_decision", "outage_state", "outage_status")
+
+
 #: Default reason per sensor key, used when no specific branch of
 #: ``unavailable_reason`` explains it. Every sensor that can be unknown has one.
 DEFAULT_REASONS: dict[str, str] = {
@@ -738,10 +751,8 @@ DEFAULT_REASONS: dict[str, str] = {
         "outage_autonomy",
         "outage_mode",
         "outage_savings",
-        "outage_shadow_decision",
-        "outage_state",
-        "outage_status",
     ),
+    **_keys(REASON_NO_DECISION_YET, *OUTAGE_DECISION_KEYS),
     **_keys(REASON_NO_HEALTH_CHECK_YET, "system_status"),
 }
 
@@ -819,6 +830,11 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         ):
             return reason_payload(REASON_NOT_REACHED_WITHIN_HORIZON)
         return reason_payload(DEFAULT_REASONS[key])
+    if key in OUTAGE_DECISION_KEYS:
+        options = getattr(getattr(coordinator, "entry", None), "options", None) or {}
+        if not options.get(CONF_OUTAGE_ENABLED):
+            return reason_payload(REASON_OUTAGE_DISABLED)
+        return reason_payload(REASON_NO_DECISION_YET)
     if key in TREND_KEYS:
         return reason_payload(_trend_reason(coordinator, key))
     if key in DEFAULT_REASONS:

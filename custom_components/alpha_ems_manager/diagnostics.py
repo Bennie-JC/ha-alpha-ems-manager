@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import time
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -24,6 +25,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
+from .alphaess_adapter import read_snapshot
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -109,6 +111,7 @@ from .ems.optimizer.wear_derivation import (
     resolve_expected_life_cycles,
     warranty_terms,
 )
+from .ems.outage.publisher import numeric_ups_counts
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.netting_period import resolve_period_start
@@ -157,6 +160,12 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
+from .register_probe import (
+    PROBE_INTERVAL_SECONDS,
+    PROBE_REGISTERS,
+    REASON_NO_SOURCE,
+    STATUS_UNAVAILABLE,
+)
 from .sensor import (
     _lp_current_row,
     _ng_next_action_value,
@@ -1996,6 +2005,25 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _outage_work_mode_block(coordinator: Any, hass: HomeAssistant) -> dict[str, Any]:
+    """Effective work-mode entity, scope, last value and whether code 2 counts."""
+    try:
+        entity, scope = coordinator._effective_work_mode()
+    except Exception:
+        entity, scope = None, "none"
+    state = hass.states.get(entity) if entity else None
+    try:
+        counts = numeric_ups_counts(entry_options(coordinator), entity is not None)
+    except Exception:
+        counts = False
+    return {
+        "entity": entity,
+        "scope": scope,
+        "last_value": None if state is None else state.state,
+        "numeric_ups_code_counts": bool(entity) and counts,
+    }
+
+
 def _plan_meta_block(coordinator: Any) -> dict[str, Any]:
     """When the current LP plan was computed, so a report can refuse a newer one."""
     view_fn = getattr(coordinator, "lp_plan_view", None)
@@ -2158,6 +2186,103 @@ def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str
     }
 
 
+def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
+    """One configuration block: raw values and the addresses that changed."""
+    read_at = row.read_at if row.read_at is not None else last_read
+    age = max(0.0, time.monotonic() - float(read_at))
+    return {
+        "name": row.name,
+        "start": f"0x{row.start:04X}",
+        "count": row.count,
+        "status": row.status,
+        "reason": row.reason,
+        "values": None if row.values is None else list(row.values),
+        "changed": (
+            None
+            if row.changed is None
+            else [
+                {"address": f"0x{a:04X}", "previous": p, "current": c}
+                for a, p, c in row.changed
+            ]
+        ),
+        "read_at": (dt_util.utcnow() - timedelta(seconds=age)).isoformat(),
+    }
+
+
+def register_probe_block(probe: Any) -> dict[str, Any]:
+    """Read-only register probe snapshot; hex addresses only, no writes.
+
+    A missing probe, one without a source or one that has not run yet reports
+    ``enabled: false`` and no registers.
+    """
+    block: dict[str, Any] = {
+        "enabled": False,
+        "last_read_at": None,
+        "interval_seconds": int(PROBE_INTERVAL_SECONDS),
+        "registers": {},
+        "blocks": [],
+    }
+    result = getattr(probe, "result", None)
+    if result is None or result.last_read is None:
+        return block
+    by_address = {r.address: r for r in result.registers}
+    rows = [by_address.get(a) for a in PROBE_REGISTERS]
+    if all(r is None or r.reason == REASON_NO_SOURCE for r in rows):
+        return block
+    block["enabled"] = True
+    # The runner stamps a monotonic clock; show it as a wall-clock time.
+    age = max(0.0, time.monotonic() - float(result.last_read))
+    block["last_read_at"] = (dt_util.utcnow() - timedelta(seconds=age)).isoformat()
+    block["blocks"] = [_probe_block_row(b, result.last_read) for b in result.blocks]
+    for address, row in zip(PROBE_REGISTERS, rows, strict=True):
+        key = f"0x{address:04X}"
+        if row is None:
+            block["registers"][key] = {
+                "status": STATUS_UNAVAILABLE,
+                "raw": None,
+                "reason": REASON_NO_SOURCE,
+            }
+        else:
+            block["registers"][key] = {
+                "status": row.status,
+                "raw": row.raw,
+                "reason": row.reason,
+            }
+    return block
+
+
+def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
+    """``control_report`` with ``device`` read now and stamped with its age.
+
+    The stored report is built once per refresh, so its device block can be
+    minutes old. A pure read of Home Assistant states replaces it; if that
+    fails the stored block stays, aged from its own ``read_at``. Never writes.
+    """
+    report = coordinator.control_report
+    if not isinstance(report, dict) or not isinstance(report.get("device"), dict):
+        return report
+    now = dt_util.utcnow()
+    try:
+        device = {
+            **read_snapshot(hass, options=coordinator._schedule_options).as_dict(),
+            "read_at": now.isoformat(),
+            "age_s": 0.0,
+        }
+    except Exception:
+        device = dict(report["device"])
+        age = None
+        try:
+            read_at = dt_util.parse_datetime(str(device.get("read_at")))
+            if read_at is not None:
+                if read_at.tzinfo is None:
+                    read_at = read_at.replace(tzinfo=UTC)
+                age = max(0.0, (now - read_at).total_seconds())
+        except Exception:
+            age = None
+        device["age_s"] = age
+    return {**report, "device": device}
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -2187,6 +2312,7 @@ async def async_get_config_entry_diagnostics(
             "price_source": {"enabled": False},
             "health": None,
             "installation_profile": None,
+            "register_probe": register_probe_block(None),
         }
 
     config = coordinator.config
@@ -2507,7 +2633,7 @@ async def async_get_config_entry_diagnostics(
         # safety verdict and the authorization refusal. Populated identically in
         # shadow and active, which is what makes shadow worth reading: the
         # verdict and the command list below are the real ones. Nothing is sent.
-        "control": coordinator.control_report,
+        "control": _control_block(hass, coordinator),
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
@@ -2527,6 +2653,9 @@ async def async_get_config_entry_diagnostics(
         # (#2718). In memory, at most 96, oldest first.
         "hold_execution": _hold_execution_block(coordinator),
         "quarter_history": _quarter_history_block(coordinator),
+        "register_probe": register_probe_block(
+            getattr(coordinator, "register_probe", None)
+        ),
         "pv": {
             "enabled": config.use_pv_forecast,
             # Probed **now**, not read from the last refresh. The two are not the
@@ -2754,6 +2883,19 @@ async def async_get_config_entry_diagnostics(
         else True
     )
     report["outage"]["discovery"] = getattr(coordinator, "_outage_discovery", None)
+    listener_state = getattr(coordinator, "outage_listener_state", None)
+    report["outage"]["listener"] = (
+        listener_state()
+        if callable(listener_state)
+        else {
+            "subscribed": False,
+            "watched_inputs": 0,
+            "last_trigger_at": None,
+            "last_step_result": None,
+            "steps_handled": 0,
+        }
+    )
+    report["outage"]["work_mode"] = _outage_work_mode_block(coordinator, hass)
     # Why control is not steering: the same blockers the steering_status sensor shows.
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:

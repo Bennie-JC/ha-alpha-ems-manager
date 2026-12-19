@@ -6128,6 +6128,13 @@ CONF_OWN_PRICE_SOURCE_ENABLED: Final = "own_price_source_enabled"
 CONF_OWN_PRICE_SOURCE_ORDER: Final = "own_price_source_order"
 CONF_ENTSOE_TOKEN: Final = "entsoe_token"
 CONF_PRICE_RETENTION_DAYS: Final = "price_retention_days"
+#: Optional read-only register probe source: the name of a Home Assistant core
+#: ``modbus`` hub and the slave id on it. An empty hub name means no source and
+#: no traffic.
+CONF_PROBE_HUB: Final = "probe_hub"
+CONF_PROBE_UNIT: Final = "probe_unit"
+DEFAULT_PROBE_HUB: Final = ""
+DEFAULT_PROBE_UNIT: Final = 1
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

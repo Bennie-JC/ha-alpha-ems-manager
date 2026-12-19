@@ -381,3 +381,65 @@ def test_inputs_block_has_work_mode_and_no_ids_or_values() -> None:
     text = repr(inputs)
     assert "sensor." not in text
     assert "231" not in text
+
+
+# -- work-mode discovery (#2947) ---------------------------------------------
+
+
+def _register_work_mode(hass, names, *, platform="test"):
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "dev")}
+    )
+    registry = er.async_get(hass)
+    ids = {}
+    for name in ["test_soc", *names]:
+        ids[name] = registry.async_get_or_create(
+            "sensor",
+            platform,
+            name,
+            suggested_object_id=name,
+            device_id=device.id,
+        ).entity_id
+    return ids
+
+
+async def test_work_mode_found_by_prefix_and_token(hass) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_work_mode,
+    )
+
+    ids = _register_work_mode(hass, ["test_inverter_work_mode", "test_power"])
+    assert discover_work_mode(hass, ids["test_soc"]) == "sensor.test_inverter_work_mode"
+    assert discover_work_mode(hass, None) is None
+
+
+async def test_work_mode_other_prefix_or_ambiguous_is_not_used(hass) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_work_mode,
+    )
+
+    ids = _register_work_mode(hass, ["device_work_mode"])
+    assert discover_work_mode(hass, ids["test_soc"]) is None
+    ids = _register_work_mode(hass, ["test_work_mode", "test_inverter_work_mode"])
+    assert discover_work_mode(hass, ids["test_soc"]) is None
+
+
+async def test_work_mode_manual_option_wins_over_discovery() -> None:
+    from custom_components.alpha_ems_manager.ems.outage.publisher import (
+        effective_work_mode,
+    )
+
+    manual = {"outage_detect_inverter_work_mode": "sensor.synthetic_manual_mode"}
+    assert effective_work_mode(manual, "sensor.synthetic_found") == (
+        "sensor.synthetic_manual_mode",
+        "manual",
+    )
+    assert effective_work_mode({}, "sensor.synthetic_found") == (
+        "sensor.synthetic_found",
+        "discovered",
+    )
+    assert effective_work_mode({}, None) == (None, "none")
+    assert outage_detection_configured({}, None, "sensor.synthetic_found")
+    assert not outage_detection_configured({}, None, None)

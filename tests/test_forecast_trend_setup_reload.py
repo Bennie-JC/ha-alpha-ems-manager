@@ -74,6 +74,7 @@ def _setup(doc: dict):
         ),
         _restore_floor_hold=lambda now: None,
         _restore_diagnostics_counters=lambda: None,
+        _start_register_probe=lambda: None,
     )
     with (
         patch.object(coordinator_module, "PriceStore", _FakePriceStore),

@@ -1171,7 +1171,7 @@ async def test_emergency_step_work_mode_options_serialise_and_store(
         json_dumps(fields)
         by_name = {f["name"]: f for f in fields}
         assert bad_key in by_name and flag_key in by_name
-        assert by_name[flag_key]["default"] is False
+        assert by_name[flag_key]["default"] is True
         suggested = by_name[bad_key].get("description", {}).get("suggested_value")
         assert suggested in (
             None,
@@ -1204,7 +1204,7 @@ async def test_emergency_step_clearing_the_bad_list_removes_it(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert key not in result["data"]
-    assert result["data"].get("outage_numeric_ups_code_enabled", False) is False
+    assert result["data"].get("outage_numeric_ups_code_enabled", True) is True
 
 
 async def test_emergency_step_saves_all_fields(
@@ -2801,3 +2801,31 @@ async def test_config_dataclass_exposes_none_for_absent_investments(
     assert config.boiler_investment_eur is None
     assert config.pv_investment_eur is None
     assert config.heat_pump_investment_eur is None
+
+
+async def test_options_advanced_probe_fields_serialise_and_submit_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The probe hub and unit are empty by default, serialise and submit cleanly."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, "keep_me": "x"}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    hub = next(f for f in fields if f["name"] == "probe_hub")
+    unit = next(f for f in fields if f["name"] == "probe_unit")
+    assert hub["default"] == ""
+    assert unit["default"] == 1
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["probe_hub"] == ""
+    assert setup_integration.options["probe_unit"] == 1
+    assert setup_integration.options["keep_me"] == "x"
