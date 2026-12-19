@@ -84,7 +84,7 @@ def _scenario(**kw):
 @pytest.mark.parametrize(
     ("option", "steering", "allowed", "reason"),
     [
-        (True, "ems_lp", False, "steering_ems_lp_no_executable_command"),
+        (True, "ems_lp", False, "no_executable_curtail_path"),
         (False, "ems_lp", False, "pv_curtail_not_supported"),
         (False, "alphaess_own", False, "pv_curtail_not_supported"),
         (True, "alphaess_own", True, "allowed"),
@@ -192,7 +192,7 @@ def test_plan_soc_never_goes_below_the_higher_floor(level_percent):
 @pytest.mark.parametrize(
     ("options", "reason"),
     [
-        ({"pv_curtail_supported": True}, "steering_ems_lp_no_executable_command"),
+        ({"pv_curtail_supported": True}, "no_executable_curtail_path"),
         ({}, "pv_curtail_not_supported"),
         ({"pv_curtail_supported": True, "steering": "alphaess_own"}, "allowed"),
     ],
