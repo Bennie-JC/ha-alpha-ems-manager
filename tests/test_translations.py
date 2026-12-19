@@ -116,6 +116,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "min_charge_net_benefit_eur",
         "battery_throughput_cost_eur_per_kwh",
         "battery_export_margin_eur_per_kwh",
+        "battery_hold_threshold_eur_per_kwh",
         "export_uncertainty_cap_eur_per_kwh",
         "own_price_source_enabled",
         "own_price_source_order",

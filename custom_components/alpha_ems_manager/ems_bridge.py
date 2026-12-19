@@ -304,6 +304,9 @@ class BridgeSnapshot:
     wear_evidence_days: int | None = None
     # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
     battery_export_margin_eur_per_kwh: float = DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH
+    # EUR per AC kWh stored for later; reaches ``Problem.hold_threshold_eur_kwh``.
+    # 0.0 here (fixtures, fakes); the live option defaults to 0.02 in const.py.
+    battery_hold_threshold_eur_per_kwh: float = 0.0
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
@@ -581,6 +584,8 @@ def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any]:
         "effective_hurdle_eur_per_kwh": None,
         "binding_margin": None,
         "inputs": {
+            "hold_threshold_eur_per_kwh": None,
+            "export_margin_eur_per_kwh": None,
             "minimum_trade_gain_eur": None,
             "usable_kwh": None,
             "grid_charge_margin_eur_per_kwh": None,
@@ -596,10 +601,18 @@ def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any]:
         wear = wear_for_battery(snap, battery).eur_per_dc_kwh
         args = _hurdle_args(snap, battery, wear)
         gain, usable, margin, _wear, eta_c = args
+        hold = _non_negative(snap.battery_hold_threshold_eur_per_kwh)
+        export = _non_negative(snap.battery_export_margin_eur_per_kwh)
         return {
             "effective_hurdle_eur_per_kwh": effective_hurdle(*args),
-            "binding_margin": explain(*args),
+            "binding_margin": explain(
+                *args,
+                hold_threshold_eur_kwh=hold,
+                export_margin_eur_kwh=export,
+            ),
             "inputs": {
+                "hold_threshold_eur_per_kwh": hold,
+                "export_margin_eur_per_kwh": export,
                 "minimum_trade_gain_eur": gain,
                 "usable_kwh": usable,
                 "grid_charge_margin_eur_per_kwh": margin,
@@ -1043,6 +1056,7 @@ def _make_problem(
             else 0.0
         ),
         export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
+        hold_threshold_eur_kwh=_non_negative(snap.battery_hold_threshold_eur_per_kwh),
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -1698,6 +1712,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
             "battery_export_margin_eur_per_kwh",
             DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
         ),
+        battery_hold_threshold_eur_per_kwh=c("battery_hold_threshold_eur_per_kwh", 0.0),
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
     )
 

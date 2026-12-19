@@ -172,6 +172,7 @@ from .const import (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
@@ -290,6 +291,7 @@ from .const import (
     DEFAULT_AUTO_DASHBOARD,
     DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -1337,6 +1339,9 @@ class SourceConfig:
     #: Margin battery export must beat self-consumption by (EUR per exported AC
     #: kWh); see :data:`CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH`.
     battery_export_margin_eur_per_kwh: float
+    #: Minimum net benefit per kWh stored for later (EUR); see
+    #: :data:`CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH`.
+    battery_hold_threshold_eur_per_kwh: float
     #: Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     #: see :data:`CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH`. 0 disables it.
     export_uncertainty_cap_eur_per_kwh: float
@@ -1564,6 +1569,10 @@ class SourceConfig:
             battery_export_margin_eur_per_kwh=_number(
                 value(CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH),
                 DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+            ),
+            battery_hold_threshold_eur_per_kwh=_number(
+                value(CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH),
+                DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
             ),
             export_uncertainty_cap_eur_per_kwh=_number(
                 value(CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH),

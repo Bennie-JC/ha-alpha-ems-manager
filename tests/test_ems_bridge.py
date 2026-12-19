@@ -1328,6 +1328,8 @@ def test_hurdle_report_without_battery_spec_has_null_fields():
     assert report["effective_hurdle_eur_per_kwh"] is None
     assert report["binding_margin"] is None
     assert set(report["inputs"]) == {
+        "hold_threshold_eur_per_kwh",
+        "export_margin_eur_per_kwh",
         "minimum_trade_gain_eur",
         "usable_kwh",
         "grid_charge_margin_eur_per_kwh",

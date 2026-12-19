@@ -1970,9 +1970,13 @@ async def test_wear_cost_block_shape_and_value(
         "wear",
         "trade_gain",
         "grid_charge_margin",
+        "hold_threshold",
+        "export_margin",
     }
     assert hurdle["effective_hurdle_eur_per_kwh"] >= 0
     assert set(hurdle["inputs"]) == {
+        "hold_threshold_eur_per_kwh",
+        "export_margin_eur_per_kwh",
         "minimum_trade_gain_eur",
         "usable_kwh",
         "grid_charge_margin_eur_per_kwh",
