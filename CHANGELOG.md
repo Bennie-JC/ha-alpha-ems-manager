@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Development line for 1.0.0-beta.80.
 
+## [1.0.0-beta.79.2]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.2.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+- Fix for running charges or discharges that stopped 2.5-5 minutes into a quarter. The dispatch dead-man is 180/150 s, but a run was only re-armed by the quarter refresh, so the dispatch went inactive and the run lost ownership until the next quarter. The minute tick now renews the dead-man of an own admitted run on every tick until its real end, whichever guard holds the reserve, also in the hold-at-zero rest. A lapsed timer is never restarted, and a run without authority, ownership or coherent measurements, or during an outage, is not renewed. No new write site. (#2946)
+- The floor hold no longer writes an off/on reset over a run that has just started and is still settling. A fresh enabled dispatch record owns the battery for the ownership claim window; a start that never goes active still gets the hold after that window. (#2946)
+- After a Home Assistant restart or an options reload, the open admitted quarter resumes for its rest: at plan power, with the energy figures scaled to the part of the quarter still ahead and no catch-up. A dispatch that still runs is taken over in place; one whose dead-man lapsed during the restart is armed once. Before the first refresh the tick leaves an adopted dispatch alone instead of stopping it. No plan, an outage, a row not admitted or no authority still stops the run. (#2946)
+- No change to which registers are written: 0x0850 only by the managed writer, never 0x0712 or 0x084F. The inverter's own 10 % cutoff and the learned data are unchanged.
+
 ## [1.0.0-beta.79.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.79.1.md). All proof is synthetic; nothing is yet proven on a live installation.
