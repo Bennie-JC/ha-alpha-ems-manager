@@ -287,6 +287,43 @@ def test_net_value_with_real_lp_series_rows():
     )
 
 
+def test_plan_series_sensor_with_a_smoothed_and_an_overlaid_quarter(monkeypatch):
+    """#3058: the series sensor publishes consistent real rows for both."""
+    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+        HoldExecutionRecord,
+    )
+
+    steps = [
+        _sc_step(0, charge=1.0, imp=1.0, grid_charge=1.0),
+        _sc_step(1, discharge=1.0, exp=1.0),
+        _sc_step(2, charge=1.0, imp=1.0, grid_charge=1.0),
+        _sc_step(3, discharge=1.0, exp=1.0),
+    ]
+    view = _custom_view(steps)
+    coord = _sc_coord(view)
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=3.0
+    )
+    coord.hold_execution_record = HoldExecutionRecord(
+        quarter_start=(ANCHOR + timedelta(minutes=30)).isoformat(),
+        decision="model_self_consume",
+        reason="not_live",
+    )
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda c: (None, None)
+    )
+    rows = sensor_module._lp_series(coord)
+    assert [r["action"] for r in rows] == ["charge", "hold", "self_consume", "export"]
+    smoothed, overlaid = rows[1], rows[2]
+    assert smoothed["battery_kw"] == 0.0
+    assert smoothed["import_kw"] == pytest.approx(0.8)  # load 0.2 kWh / 0.25 h
+    assert smoothed["export_kw"] == 0.0
+    assert overlaid["battery_kw"] == pytest.approx(-0.8)
+    assert overlaid["import_kw"] == 0.0 and overlaid["export_kw"] == 0.0
+    assert overlaid["soc_pct"] is None
+    assert sensor_module._lp_plan_series_value(coord) == 4
+
+
 def test_targets_before_the_anchor_are_ignored_and_earliest_wins():
     view = make_view()
     old = lp_charge_target(ANCHOR - timedelta(hours=1), ANCHOR)
