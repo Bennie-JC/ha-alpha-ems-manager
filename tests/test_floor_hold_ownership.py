@@ -500,3 +500,65 @@ def test_setting_and_clearing_the_hold_updates_the_store_and_saves() -> None:
     assert coordinator.store.floor_hold is None
     assert coordinator._floor_hold is None
     assert len(saves) == 2
+
+
+def _mode_hold_coordinator(written: int, **kw) -> AlphaEmsCoordinator:
+    coordinator = _own_hold_coordinator(**kw)
+    coordinator._floor_hold_written_mode = written
+    return coordinator
+
+
+_MODE1 = {"dispatch_selected_mode": 1, "dispatch_duration_minutes": 3.0}
+
+
+def test_a_mode_1_hold_read_back_in_mode_1_is_own() -> None:
+    coordinator = _mode_hold_coordinator(1)
+    assert coordinator._holds_floor_hold_readback(_snapshot(**_MODE1)) is True
+
+
+def test_a_mode_1_own_hold_is_own_hold_evidence() -> None:
+    evidence = _hold_evidence(_mode_hold_coordinator(1), **_MODE1)
+    assert evidence.own_floor_hold is True
+    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
+
+
+def test_a_mode_1_own_hold_does_not_inhibit_the_planned_start() -> None:
+    decision = _decide(_hold_evidence(_mode_hold_coordinator(1), **_MODE1))
+    assert decision.ownership == OWNERSHIP_OWN_HOLD
+    assert decision.inhibit_reason not in {"ownership_unproven", "foreign_dispatch"}
+    assert decision.state not in {EXECUTION_STATE_INHIBITED, EXECUTION_STATE_UNPROVEN}
+    assert decision.stop_reason is None
+
+
+def test_written_mode_2_with_a_mode_1_readback_is_not_own() -> None:
+    evidence = _hold_evidence(_mode_hold_coordinator(2), **_MODE1)
+    assert evidence.own_floor_hold is False
+
+
+def test_written_mode_1_with_a_mode_2_readback_is_not_own() -> None:
+    evidence = _hold_evidence(
+        _mode_hold_coordinator(1),
+        dispatch_selected_mode=2,
+        dispatch_duration_minutes=3.0,
+    )
+    assert evidence.own_floor_hold is False
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"dispatch_setpoint_kw": 2.0},
+        {"dispatch_cutoff_percent": 20.6},
+        {"dispatch_cutoff_percent": 19.4},
+        {"dispatch_duration_minutes": 7.0},
+    ],
+)
+def test_a_mode_1_hold_with_another_mismatch_is_not_own(over) -> None:
+    evidence = _hold_evidence(_mode_hold_coordinator(1), **{**_MODE1, **over})
+    assert evidence.own_floor_hold is False
+
+
+def test_a_mode_1_hold_beside_a_run_record_is_not_own() -> None:
+    record = {"run_id": "other-run", "intent": EXECUTION_INTENT_GRID_CHARGE}
+    coordinator = _mode_hold_coordinator(1, record=record)
+    assert coordinator._holds_floor_hold_readback(_snapshot(**_MODE1)) is False
