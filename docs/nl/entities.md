@@ -622,8 +622,10 @@ vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
-Het nettorendement na slijtage van het systeem min dat van gewone eigenverbruikssturing
-over dezelfde stromen.
+Het totaal van het systeem (nettorendement na slijtage plus de waarde van de verandering in
+opgeslagen energie) min het totaal van gewone eigenverbruikssturing over dezelfde stromen.
+Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
+`legacy_baseline_days_excluded`.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
