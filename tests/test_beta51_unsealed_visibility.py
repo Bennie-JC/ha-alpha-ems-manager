@@ -57,7 +57,7 @@ async def test_a_day_that_never_seals_says_why_rather_than_being_skipped(
     coordinator, _plan, yesterday, today = sealable
     holed = yesterday - timedelta(days=2)
     record = _complete_day(holed)
-    record.measured[7] = None
+    record.measured[:9] = [None] * 9  # over SEAL_MAX_GAP_QUARTERS
     coordinator.store.days[holed] = record
 
     reasons = coordinator.unsealed_day_reasons(today)
@@ -91,7 +91,7 @@ async def test_the_published_reasons_are_bounded(sealable) -> None:  # noqa: F81
     for offset in range(2, 40):
         day = yesterday - timedelta(days=offset)
         record = _complete_day(day)
-        record.measured[3] = None
+        record.measured[:9] = [None] * 9  # over SEAL_MAX_GAP_QUARTERS
         coordinator.store.days[day] = record
 
     reasons = coordinator.unsealed_day_reasons(today)
@@ -114,7 +114,7 @@ async def test_a_missing_interval_is_terminal_and_an_unloaded_month_is_not(
     coordinator, _plan, yesterday, today = sealable
     holed = yesterday - timedelta(days=3)
     record = _complete_day(holed)
-    record.measured[11] = None
+    record.measured[:9] = [None] * 9  # over SEAL_MAX_GAP_QUARTERS
     coordinator.store.days[holed] = record
 
     await coordinator.history.async_save_now()
@@ -154,7 +154,7 @@ async def test_a_hole_inside_the_accounting_period_makes_history_incomplete(
     )
     gap = TODAY - timedelta(days=5)
     record = _complete_day(gap)
-    record.measured[4] = None
+    record.measured[:9] = [None] * 9  # over SEAL_MAX_GAP_QUARTERS
     invested.store.days[gap] = record
 
     payload = invested.battery_return(TODAY)
@@ -184,7 +184,7 @@ async def test_a_hole_before_the_purchase_is_published_but_does_not_invalidate(
     )
     old_hole = TODAY - timedelta(days=40)
     record = _complete_day(old_hole)
-    record.measured[9] = None
+    record.measured[:9] = [None] * 9  # over SEAL_MAX_GAP_QUARTERS
     invested.store.days[old_hole] = record
 
     payload = invested.battery_return(TODAY)

@@ -888,6 +888,7 @@ from .safety import (
     safe_discharge_power_kw,
     start_continues_previous_window,
 )
+from .seal_gaps import classify_day_gaps
 from .sensor_provider import (
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_SEALING_PENDING,
@@ -3168,6 +3169,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: previous process would be worse than an absence.
         self._last_seal_attempt_at: str | None = None
         self._last_seal_count: int | None = None
+        self._last_seal_gap_days: list[dict[str, Any]] = []
         self._last_seal_blocked_reason: str | None = None
         #: Memo for :meth:`unsealed_day_reasons`, on the same terms. beta.51.
         self._unsealed_reasons_cache: tuple[Any, dict[str, Any]] | None = None
@@ -16446,6 +16448,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "last_seal_attempt_at": self._last_seal_attempt_at,
             "days_sealed_last_pass": self._last_seal_count,
             "seal_pass_blocked_reason": self._last_seal_blocked_reason,
+            "gap_days_sealed_last_pass": [
+                dict(item) for item in self._last_seal_gap_days[:7]
+            ],
         }
 
     @callback
@@ -16791,6 +16796,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # an unavailable return deserves to be told that rather than left to
             # infer it from a figure that never appears.
             self._last_seal_count = 0
+            self._last_seal_gap_days = []
             self._last_seal_blocked_reason = SEAL_PASS_BLOCKED_NO_PLAN
             return 0
         self._last_seal_blocked_reason = None
@@ -16809,6 +16815,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         limits = plan.state.limits if plan.state is not None else None
         stamp = dt_util.utcnow().isoformat()
         sealed = 0
+        gap_days: list[dict[str, Any]] = []
         for day in sorted(self.store.days):
             record = self.store.days[day]
             if record.final_benefit is not None:
@@ -16819,17 +16826,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             benefit = self._day_benefit_eur(record, day, limits)
             if benefit is None:
                 continue
+            gap_verdict = classify_day_gaps(record.measured, record.interval_count)
             if record.note_final_benefit(
                 finalized_at=stamp,
                 benefit_eur=benefit,
                 basis_version=REALIZED_BENEFIT_BASIS_VERSION,
+                gap_quarters=gap_verdict.gap_count,
             ):
                 sealed += 1
+                if gap_verdict.gap_count:
+                    gap_days.append(
+                        {
+                            "d": day.isoformat(),
+                            "excluded_quarters": gap_verdict.gap_count,
+                            "coverage_percent": gap_verdict.coverage_percent,
+                        }
+                    )
                 await self._dual_write_sealed(day, record)
                 self._seal_finance_row(day, record, limits)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
+        self._last_seal_gap_days = gap_days[-7:]
         return sealed
 
     def _seal_finance_row(self, day: date, record: Any, limits: Any) -> None:
@@ -16955,7 +16973,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         buy, sell, _basis = resolved
         return self._realized_window_for(
-            self._realized_series(record, (buy, sell), limits), limits
+            self._realized_series(
+                record,
+                (buy, sell),
+                limits,
+                exclude=frozenset(self._day_gap_indexes(record)),
+            ),
+            limits,
         )
 
     @callback
@@ -17102,6 +17126,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._day_value_complete(record, day, count)
 
     @callback
+    def _day_gap_indexes(self, record: Any) -> tuple[int, ...]:
+        """Return the incomplete quarters of one day, excluded from its benefit."""
+        return classify_day_gaps(record.measured, record.interval_count).gap_indexes
+
+    @callback
     def _day_data_complete(self, record: Any) -> tuple[bool, str]:
         """Return whether one day's own measurements are complete, and why not.
 
@@ -17111,14 +17140,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never provoke one.
         """
         count = record.interval_count
-        if any(record.measured[index] is None for index in range(count)):
+        verdict = classify_day_gaps(record.measured, count)
+        if not verdict.sealable:
             return False, "intervals_missing"
+        gaps = frozenset(verdict.gap_indexes)
         # Separate from the clause above, because they fail for different reasons
         # and only one of them is fixable. ``total_load_at`` is also ``None`` when a
         # flexible load was expected and never recorded -- the whole-house figure is
         # then unknown by exactly the amount nobody measured, which is not a smaller
         # day, it is an unpriceable one.
-        if any(record.total_load_at(index) is None for index in range(count)):
+        if any(
+            record.total_load_at(index) is None
+            for index in range(count)
+            if index not in gaps
+        ):
             return False, "load_boundary_incomplete"
         return True, "data_complete"
 
@@ -17191,15 +17226,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         buy, _sell, _basis = resolved
         if any(buy[index] is None for index in range(count)):
             return False, "price_hole"
+        # Gap quarters are excluded from the benefit, so the two figures below are
+        # not required there. The price check above is not skipped.
+        gaps = frozenset(self._day_gap_indexes(record))
         if (
             self.config.has_pv
             and self.config.pv_power_entity
-            and any(record.pv_at(index) is None for index in range(count))
+            and any(
+                record.pv_at(index) is None
+                for index in range(count)
+                if index not in gaps
+            )
         ):
             return False, "production_incomplete"
         if any(
             record.grid_import_at(index) is None or record.grid_export_at(index) is None
             for index in range(count)
+            if index not in gaps
         ):
             return False, "grid_flows_incomplete"
         return True, "finalizable"
@@ -17436,8 +17479,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         record: Any,
         prices: tuple[list[float | None], list[float | None]],
         limits: Any,
+        exclude: frozenset[int] = frozenset(),
     ) -> dict[str, list[Any]]:
         """Return one day's measured series, aligned and priced by interval index.
+
+        ``exclude`` masks quarters (every measured series becomes ``None`` there)
+        so an excluded gap quarter counts in neither the actual nor the
+        counterfactual legs.
 
         Extracted so the single-day and multi-day views cannot drift apart: they
         are the same arithmetic over a longer list.
@@ -17470,7 +17518,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 discharge_series[index] = max(0.0, -delta)
             if energy is not None:
                 previous = energy
-        return {
+        series: dict[str, list[Any]] = {
             "grid_import_kwh": [record.grid_import_at(i) for i in range(count)],
             "grid_export_kwh": [record.grid_export_at(i) for i in range(count)],
             "import_price_eur_kwh": buy,
@@ -17491,6 +17539,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_charge_kwh": charge_series,
             "battery_discharge_kwh": discharge_series,
         }
+        if exclude:
+            for key in (
+                "grid_import_kwh",
+                "grid_export_kwh",
+                "load_kwh",
+                "production_kwh",
+                "battery_charge_kwh",
+                "battery_discharge_kwh",
+            ):
+                series[key] = [
+                    None if i in exclude else v for i, v in enumerate(series[key])
+                ]
+        return series
 
     @callback
     def _realized_window_for(self, series: dict[str, list[Any]], limits: Any) -> Any:
