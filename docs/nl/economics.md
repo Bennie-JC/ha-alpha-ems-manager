@@ -446,6 +446,16 @@ Een ontbrekend overschrijfbestand is normaal en geen fout.
 
 ---
 
+## Bron van de batterijgarantie
+
+De standaard verwachte levensduur (10.000 cycli, `battery_expected_life_cycles`) is een technisch
+getal dat als slijtagedeler dient, geen garantie. De oude sleutel `battery_warranty_cycles` wordt
+nog gelezen als de nieuwe sleutel leeg is; er is geen migratie en de opgeslagen waarde blijft staan.
+De garantievoorwaarden (3.110 cycli, 10 jaar, 70% eindcapaciteit) komen uit het AlphaESS-document
+"Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series (EU, systems installed
+from 2026-01-01)":
+<https://www.alphaess.com//Public/Uploads/files/20260115/20260115044658444_1083101_685473.pdf>
+
 ## Verder lezen
 
 [Sensoren en entiteiten](entities.md) · [Hoe werkt Alpha EMS?](how-it-works.md) ·
