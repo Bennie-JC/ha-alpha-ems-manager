@@ -1016,6 +1016,11 @@ MIN_CHARGE_CAMPAIGN_KWH: Final = 1.0
 #: this margin, so a marginal change does not stop an ongoing block.
 CHARGE_CAMPAIGN_HYSTERESIS_KWH: Final = 0.25
 
+#: Minimum value (EUR per quarter) of a plain LP hold row. A hold row is a
+#: deliberate dispatch write per quarter; at or below one cent the value is
+#: within price-rounding noise.
+HOLD_MIN_VALUE_EUR: Final = 0.01
+
 #: Accepted range for a configured charge or discharge power limit, in kW.
 MIN_BATTERY_POWER_KW: Final = 0.1
 MAX_BATTERY_POWER_KW: Final = 50.0
