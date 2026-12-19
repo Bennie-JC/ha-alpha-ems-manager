@@ -61,7 +61,7 @@ def _field_status(state: str) -> TariffStatus:
 def _profile_status(reasons: Sequence[str]) -> TariffStatus:
     status: TariffStatus = "confirmed"
     for reason in reasons:
-        if reason == _PROFILE_REASON:
+        if reason in (_PROFILE_REASON, "no_supplier_profile"):
             return "missing"
         if reason.startswith(_PROFILE_REASON + ":"):
             status = "assumed"
