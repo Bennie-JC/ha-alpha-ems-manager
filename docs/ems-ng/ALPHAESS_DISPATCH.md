@@ -13,8 +13,13 @@ pages (a community AlphaESS write-up, partly an evcc issue) and is
 | 0x0880 | Dispatch start; 0 = stop | partly confirmed |
 | 0x0881 | Power, `32000 + W` (signed, negative charges) | confirmed |
 | 0x0886 | Cutoff SoC, `percent / 0.392` | confirmed (scale: see below) |
-| 0x0887 | Duration, `minutes * 60` | confirmed |
+| 0x0887 | Duration in seconds, `minutes * 60`; the only duration register this repository reads or writes (guard: `DISPATCH_TIME_REGISTER`) | confirmed (see note) |
 | 0x0882-0x0885, 0x0888-0x088A | Mode and further fields | unconfirmed |
+
+Note: an external page may describe the duration as a 32-bit value with a low
+word at 0x0888. No docs, adapter code, fake inverter or captured snapshot in this
+repository confirms that, so 0x0888 stays **unconfirmed** and nothing here treats
+it as part of the duration. The write guard allows 0x0887 only.
 
 ## Modes
 
