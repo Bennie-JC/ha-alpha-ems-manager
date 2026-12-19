@@ -124,6 +124,11 @@ def calendar_marginal_factor(
     return min(1.0, max(low, cpy / (cycles / years)))
 
 
+#: Days of measured use needed before the calendar factor trusts the measured
+#: cycles per year. Mirrors ``wear_exposure.CPY_PRIOR_DAYS`` (equality pinned
+#: by a test; importing it here would create an import cycle).
+CALENDAR_MIN_EVIDENCE_DAYS = 14
+
 CAPACITY_SOURCE_SYSTEM = "system"
 CAPACITY_SOURCE_OPTION = "option"
 
@@ -363,6 +368,8 @@ def resolve_wear_dc(
     *,
     nominal_capacity_kwh: float | None = None,
     learned_capacity_kwh: float | None = None,
+    usable_capacity_kwh: float | None = None,
+    evidence_days: int | None = None,
 ) -> WearResolution:
     """The one wear value (EUR per DC kWh) for planning, missed value and returns.
 
@@ -372,6 +379,13 @@ def resolve_wear_dc(
     bounded capacity-trend raise. The stored option is only a floor:
     ``value = max(derived, floor_dc)``. The nominal and learned capacity are
     published in ``inputs`` only; the range rule stays with the caller.
+
+    ``usable_capacity_kwh`` (the LP battery spec's usable capacity) is the
+    capacity the wear is derived on; without it ``capacity_kwh`` is used.
+    ``cpy_est`` only counts with at least :data:`CALENDAR_MIN_EVIDENCE_DAYS` of
+    ``evidence_days`` (None: unknown, not enough); before that the factor is 1.0
+    and the warranty pace ``warranty_cycles / warranty_years`` applies. The
+    stress value is a diagnostic only and never reaches the planner.
     """
     opts = options or {}
     stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
@@ -395,10 +409,13 @@ def resolve_wear_dc(
         MIN_MARGINAL_WEAR_FLOOR,
         MAX_MARGINAL_WEAR_FLOOR,
     )
-    marginal = calendar_marginal_factor(cpy_est, life_cycles, life_years, factor_floor)
+    days_seen = _number(evidence_days)
+    evidence_ok = days_seen is not None and days_seen >= CALENDAR_MIN_EVIDENCE_DAYS
+    cpy_used = cpy_est if evidence_ok else None
+    marginal = calendar_marginal_factor(cpy_used, life_cycles, life_years, factor_floor)
     basis = resolve_wear_basis(opts)
     warranty_years = terms["warranty_years"].value
-    cpy_number = _number(cpy_est)
+    cpy_number = _number(cpy_used)
     expected_cycles = (
         cpy_number if cpy_number is not None and cpy_number >= 0 else 365.0
     ) * float(warranty_years)
@@ -406,17 +423,26 @@ def resolve_wear_dc(
         _number(opts.get(CONF_BATTERY_INVESTMENT_EUR)),
         _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)),
     )
-    capacity = _number(capacity_kwh) or 0.0
+    full_capacity = _number(capacity_kwh) or 0.0
+    usable = _number(usable_capacity_kwh)
+    capacity = usable if usable is not None and usable > 0 else full_capacity
     net = None if investment is None else max(0.0, investment - subsidy)
     inputs: dict[str, Any] = {
         "net_investment_eur": net,
-        "capacity_kwh": capacity if capacity > 0 else None,
+        "capacity_kwh": full_capacity if full_capacity > 0 else None,
         "capacity_source": capacity_source,
         "nominal_capacity_kwh": _number(nominal_capacity_kwh),
         "learned_capacity_kwh": _number(learned_capacity_kwh),
         "used_capacity_kwh": capacity if capacity > 0 else None,
         "capacity_range_frac": list(CAPACITY_FRAC_RANGE),
         "cpy_est": _number(cpy_est),
+        "cpy_est_applied": _number(cpy_used),
+        "evidence_days": None if days_seen is None else int(days_seen),
+        "calendar_min_evidence_days": CALENDAR_MIN_EVIDENCE_DAYS,
+        "warranty_cycles_per_year": life_cycles / life_years,
+        "undiscounted_eur_per_dc_kwh": None,
+        "applied_eur_per_dc_kwh": None,
+        "stress_eur_per_dc_kwh": None,
         "calendar_life_years": life_years,
         "calendar_life_years_source": CALENDAR_LIFE_YEARS_SOURCE,
         "marginal_wear_floor": factor_floor,
@@ -464,6 +490,10 @@ def resolve_wear_dc(
         )
         average = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, capacity)
         inputs["average_eur_per_dc_kwh"] = average
+        inputs["undiscounted_eur_per_dc_kwh"] = average
+        # Diagnostic only: the wear when the pack runs at the warranty pace
+        # (factor 1.0). Never read by the planner.
+        inputs["stress_eur_per_dc_kwh"] = average
         warranty_throughput = WARRANTY_TERMS["guaranteed_throughput_cycles"]["value"]
         if basis == WEAR_BASIS_MARGINAL:
             base = marginal_throughput_wear_eur_per_dc_kwh(
@@ -482,6 +512,9 @@ def resolve_wear_dc(
             value *= factor
         source = WEAR_SOURCE_DERIVED
         nominal = _number(nominal_capacity_kwh) or 0.0
+        if nominal > 0 and full_capacity > 0:
+            # Same usable window as the applied value, on the nominal pack.
+            nominal *= capacity / full_capacity
         if nominal > 0:
             if basis == WEAR_BASIS_MARGINAL:
                 at_nominal = marginal_throughput_wear_eur_per_dc_kwh(
@@ -504,5 +537,7 @@ def resolve_wear_dc(
             inputs["wear_eur_per_dc_kwh_at_nominal_capacity"] = at_nominal
     if floor_dc is not None and floor_dc > value:
         inputs["floor_binding"] = True
+        inputs["applied_eur_per_dc_kwh"] = floor_dc
         return WearResolution(floor_dc, WEAR_SOURCE_FLOOR, inputs)
+    inputs["applied_eur_per_dc_kwh"] = value
     return WearResolution(value, source, inputs)

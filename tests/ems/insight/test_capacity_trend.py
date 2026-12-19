@@ -206,7 +206,7 @@ def test_one_resolver_for_planner_and_missed_paths() -> None:
     today = _today(40)
     options = {"battery_investment_eur": 10000.0, "battery_subsidy_eur": 0.0}
     coord = _coord(options, trend)
-    expected = 10000.0 / (10000 * CAP) * (1.0 + ct.RAISE_STEP)
+    expected = 10000.0 / (10000 * CAP * 0.9) * (1.0 + ct.RAISE_STEP)
     assert resolved_wear_dc(coord, today).eur_per_dc_kwh == pytest.approx(expected)
     snap = ems_bridge.snapshot_from_coordinator(coord, None)
     assert missed.wear_for_battery is ems_bridge.wear_for_battery
