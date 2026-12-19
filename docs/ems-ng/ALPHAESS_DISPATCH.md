@@ -13,8 +13,13 @@ pages (a community AlphaESS write-up, partly an evcc issue) and is
 | 0x0880 | Dispatch start; 0 = stop | partly confirmed |
 | 0x0881 | Power, `32000 + W` (signed, negative charges) | confirmed |
 | 0x0886 | Cutoff SoC, `percent / 0.392` | confirmed (scale: see below) |
-| 0x0887 | Duration, `minutes * 60` | confirmed |
+| 0x0887 | Duration in seconds, `minutes * 60`; the only duration register this repository reads or writes (guard: `DISPATCH_TIME_REGISTER`) | confirmed (see note) |
 | 0x0882-0x0885, 0x0888-0x088A | Mode and further fields | unconfirmed |
+
+Note: an external page may describe the duration as a 32-bit value with a low
+word at 0x0888. No docs, adapter code, fake inverter or captured snapshot in this
+repository confirms that, so 0x0888 stays **unconfirmed** and nothing here treats
+it as part of the duration. The write guard allows 0x0887 only.
 
 ## Modes
 
@@ -46,7 +51,7 @@ price. The coordinator (`_floor_hold_mode`) applies the gate and the fallback.
 | Full hold (SoC at the ceiling, discharge does not pay) | 2 | 0 | floor |
 | Hold and store PV (PV-storing hold row) | 1 behind the gate, else 2 | 0 | floor |
 | Normal self-consumption | none: no dispatch, the inverter's normal mode | n/a | n/a |
-| Emergency reserve (the hold situation at the effective write floor) | 2 | 0 | effective write floor |
+| Emergency reserve (the hold situation at the effective write floor; only while the EMS hold is the guard, i.e. the 0x0850 read-back is not fresh and matching) | 2 | 0 | effective write floor |
 
 Fallback rules: the hold is mode 2 whenever the mode-1 gate is closed, the floor
 is unknown, the SoC is unreadable or at or below the mode-1 floor refusal, the
@@ -88,7 +93,7 @@ negative power, the mode label the select itself offers and the PV switch on
 sustain, and the sixty-second tick) the floor guard reads
 `max(rounded_write_floor_percent, read-back discharge cutoff)`; an unreadable
 cutoff, SoC or write floor refuses. At or below that floor mode 1 is not sent:
-a start arms nothing and the existing floor hold (mode 2 at zero) takes the
+a start arms nothing and the EMS fallback hold (mode 2 at zero, used when the inverter does not guard the reserve) takes the
 battery, and a running mode-1 run is stopped and cleaned up. After a mode-1
 send the read-back also checks the PV field (on) and the power sign
 (negative); a mismatch after the one retry stops the dispatch and cleans up.
@@ -116,3 +121,22 @@ closed. Unknown means refuse, and the mode-2-only behaviour stays.
   covers learning the feasible charge power.
 
 Covered by `tests/test_alphaess_extended_dispatch.py`.
+
+## Dead-man decision table (issue #3017)
+
+Every dispatch writer takes its duration from one choice point
+(`_deadman_minutes`). The decision rule: keep one simple financial dead-man,
+remove only what serves the hold alone. When in doubt, keep and record why.
+Result: all four lines are used by financial runs, so none was removed.
+
+| Line | Decision | Evidence |
+|---|---|---|
+| `DISPATCH_DEADMAN_MINUTES=(3.0, 2.5)` and the 60 s renewal alternation (`alphaess_device.py`, `dispatch.py` `deadman_minutes`) | Keep | `_duration_to_command` feeds it to every live financial arm and re-arm (`CONTROL_LIVE_DISPATCH_INTENTS`). The vendor automation fires on a state change of the duration helper, so writing the same value twice re-arms nothing; the alternation is needed by financial runs too, not only the hold. Covered by `tests/test_deadman_rearm_alternation.py` and `tests/test_dispatch_deadman_short.py`. |
+| `LEGACY_DISPATCH_DEADMAN_MINUTES=(20, 25)` and `is_own_deadman_minutes` | Keep | `is_own_deadman_minutes` is part of the ownership evidence of a financial run (`coordinator.py` duration verdict). A financial run armed before an upgrade still carries 20 or 25 minutes and must stay recognised and stoppable. Never written any more. Covered by `test_legacy_20_and_25_minutes_are_recognised_as_own`. |
+| `DEADMAN_FALLBACK_MINUTES=(5.0, 10.0)`, `_deadman_review`, `_deadman_not_applied` | Keep | The vendor helper is an input_number with step 5, so 3.0/2.5 needs a verified read-back. A financial run whose short value is not applied stops with `EXECUTION_STOP_TIMER_NOT_REFRESHED`; the fallback keeps it alive on helper-native values. Diagnostics `deadman_fallback_active` and `deadman_rule` follow this rule and stay. Covered by `tests/test_dispatch_deadman_fallback.py`. |
+| `_async_renew_floor_hold` parts, `FLOOR_HOLD_RENEW_*` | Keep | This is the renewal of the fallback HOLD, which stays unchanged. No other hold-only renewal remains after the earlier issues; the financial run renews through the normal 60 s run tick. |
+
+Guards unchanged: the dispatch time never goes below `DISPATCH_TIME_MIN_SECONDS`,
+the cutoff stays `max(wanted, inverter cutoff)`, and registers 0x0712 and 0x084F
+are never written. A charge start and a discharge start both write a
+self-expiring duration (`test_a_financial_start_writes_a_duration_that_expires_on_its_own`).

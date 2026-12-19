@@ -198,17 +198,31 @@ real consumption during an outage can differ.
 - The outage feed receives only the 4-digit postcode, nothing else.
 - The calendar is read locally from Home Assistant.
 
-## The floor hold and when it is released
+## The reserve guard: inverter first, EMS hold as fallback
 
-When no action is executed (control inhibited, nothing to command, a refused start), the
-reserve is carried by a volatile floor hold: a dispatch at 0 kW whose cutoff is the larger
-of the reserve floor and the inverter's own discharge cutoff. The hold only makes sense
-near the floor. While the battery is more than 5 percentage points above the floor, Alpha
-EMS releases its own hold (stop, then the resting values) so the inverter supplies the
-house itself. The hold is written again once the battery is at or below 2 points above
-the floor; in between nothing changes, so a state of charge that wobbles around a
-threshold does not cause repeated writes. The inverter's own cutoff setting is never
-written.
+Exactly one guard carries the reserve at any time.
+
+- **Inverter guard.** With the option "Managed backup reserve" on, Alpha EMS writes the
+  resolved reserve level to the inverter's backup reserve (register 0x0850). While the
+  read-back is fresh and equals that level, with no mismatch and no write pending, the
+  inverter itself guards the reserve and Alpha EMS writes no hold. See
+  [Emergency power](emergency-power.md).
+- **EMS hold (fallback).** In every other case (option off, no read-back yet, a stale or
+  different read-back, a mismatch, or the kill switch `inverter_guards_reserve` off) the
+  reserve is carried by a volatile floor hold: a dispatch at 0 kW whose cutoff is the larger
+  of the reserve floor and the inverter's own discharge cutoff. The hold only makes sense
+  near the floor. While the battery is more than 5 percentage points above the floor, Alpha
+  EMS releases its own hold (stop, then the resting values) so the inverter supplies the
+  house itself. The hold is written again once the battery is at or below 2 points above
+  the floor; in between nothing changes, so a state of charge that wobbles around a
+  threshold does not cause repeated writes.
+
+The inverter's own cutoff setting is never written. The `backup_reserve` diagnostics block
+names the active guard (`reserve_guard`: `inverter` or `ems_fallback`).
+
+The dispatch duration (the dead-man) is one simple timer shared by every run and the
+fallback hold: 3 and 2.5 minutes, renewed every minute. See
+[Control and safety](control-and-safety.md#the-dead-man-timer).
 
 ### During an outage
 

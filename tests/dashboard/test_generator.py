@@ -38,7 +38,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "e07a1d1dfa3379863fbb8ff390cf228748272f541a4739b779161fe190183718"
+FULL_HASH = "5ce7f6c87351ed30ff78a109c7b0242ec1122f453bc5b726a70d87de7d976cb4"
 
 
 class _Entry:
@@ -426,7 +426,7 @@ def test_devices_view_titles_exist_in_both_languages():
     assert nl["sections"][-1]["cards"][0]["content"] == "## Geen ruimte"
 
 
-def test_reserve_status_card_shows_dispatch_mode_and_renewal():
+def test_reserve_status_card_shows_dispatch_mode_and_guard():
     config = build_dashboard(FULL, lambda k: f"sensor.x_{k}")
     card = next(
         c
@@ -435,9 +435,10 @@ def test_reserve_status_card_shows_dispatch_mode_and_renewal():
         for c in s["cards"]
         if c.get("title") == "Emergency reserve status"
     )
-    for attribute in ("dispatch_mode", "floor_hold_next_renewal"):
+    for attribute in ("dispatch_mode", "reserve_guard"):
         assert f"'{attribute}'" in card["content"]
-    assert "no floor hold active" in card["content"]
+    for gone in ("floor_hold_", "enforcement_"):
+        assert gone not in card["content"]
     assert "@" not in card["content"]
 
 

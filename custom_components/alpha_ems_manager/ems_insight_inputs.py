@@ -23,8 +23,6 @@ from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.terminal import TerminalValue
 from .storage import DayRecord, interval_start_utc
 
-#: Value of stored energy in the missed-value accounting (no residual value).
-MISSED_STORED_VALUE_EUR_KWH = 0.0
 #: Price captures are kept for this many local days.
 PRICE_CAPTURE_DAYS = 3
 #: Fewest covered quarters of a day for a (partial) hindsight evaluation.

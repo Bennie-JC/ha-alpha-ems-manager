@@ -76,6 +76,7 @@ from .const import (
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     CONF_BOILER_INVESTMENT_EUR,
@@ -321,6 +322,7 @@ from .const import (
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STEERING_OPTIONS,
+    WEAR_BASES,
 )
 from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
@@ -934,6 +936,13 @@ _EXPECTED_LIFE_CYCLES_SELECTOR = _number_selector(
     step=1,
     unit="cycles",
 )
+_WEAR_BASIS_SELECTOR = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=list(WEAR_BASES),
+        mode=selector.SelectSelectorMode.DROPDOWN,
+        translation_key=CONF_BATTERY_WEAR_BASIS,
+    )
+)
 _CALENDAR_LIFE_SELECTOR = _number_selector(
     minimum=MIN_CALENDAR_LIFE_YEARS,
     maximum=MAX_CALENDAR_LIFE_YEARS,
@@ -1351,6 +1360,14 @@ def _economics_schema(
                     "suggested_value": current(CONF_MARGINAL_WEAR_FLOOR, None)
                 },
             ): _MARGINAL_WEAR_FLOOR_SELECTOR,
+            vol.Optional(
+                CONF_BATTERY_WEAR_BASIS,
+                description={
+                    "suggested_value": _valid_wear_basis(
+                        current(CONF_BATTERY_WEAR_BASIS, None)
+                    )
+                },
+            ): _WEAR_BASIS_SELECTOR,
             vol.Optional(
                 CONF_OTHER_ONE_TIME_CREDIT_EUR,
                 description={
@@ -2314,6 +2331,11 @@ async def _site_options(
         for site_id in sorted(set(stored) - known)
     )
     return options
+
+
+def _valid_wear_basis(value: Any) -> str | None:
+    """The stored wear basis for the form, None when unset or stale."""
+    return value if isinstance(value, str) and value in WEAR_BASES else None
 
 
 def _sign_selector(options: tuple[str, ...], key: str) -> selector.SelectSelector:

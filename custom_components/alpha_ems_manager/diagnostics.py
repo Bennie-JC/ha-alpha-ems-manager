@@ -123,7 +123,7 @@ from .ems_bridge import (
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
-from .ems_plan_view import advice_action, charge_ceiling_report
+from .ems_plan_view import advice_action, charge_ceiling_report, iso_utc, quarter_floor
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
     _planner_power_limits,
@@ -200,9 +200,18 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
 
 
 def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
-    """Return the executed explicit hold quarters (read only)."""
+    """Return the executed hold quarters and the running hold record (read only)."""
     log = getattr(coordinator, "hold_quarter_log", None)
-    return {"quarters": log.as_list() if log is not None else []}
+    record = getattr(coordinator, "hold_execution_record", None)
+    running = iso_utc(quarter_floor(dt_util.utcnow()))
+    current = None
+    if record is not None and record.quarter_start == running:
+        current = {
+            "quarter_start": record.quarter_start,
+            "decision": record.decision,
+            "reason": record.reason,
+        }
+    return {"quarters": log.as_list() if log is not None else [], "current": current}
 
 
 QUARTER_HISTORY_LIMIT = 96
@@ -2102,6 +2111,9 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "calendar_life_years_source": inputs.get("calendar_life_years_source"),
         "marginal_wear_floor": inputs.get("marginal_wear_floor"),
         "marginal_wear_floor_source": inputs.get("marginal_wear_floor_source"),
+        "wear_basis": inputs.get("wear_basis"),
+        "expected_cycles_over_warranty": inputs.get("expected_cycles_over_warranty"),
+        "wear_basis_eur_per_dc_kwh": inputs.get("wear_basis_eur_per_dc_kwh"),
         "expected_life_cycles": inputs.get("expected_life_cycles"),
         "capacity_kwh": inputs.get("capacity_kwh"),
         "value_per_kwh_throughput": wear.eur_per_kwh_throughput,
@@ -2209,11 +2221,27 @@ def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
     }
 
 
-def backup_reserve_block(writer: Any) -> dict[str, Any]:
-    """Managed backup reserve snapshot: intent and counters, never a register.
+def backup_reserve_block(writer: Any, hold_report: Any = None) -> dict[str, Any]:
+    """The one guard block: guard choice, reason and read-back, plus the hold.
 
-    A missing writer reports the unarmed shape with the reason ``option_off``.
+    Intent and counters, never a register. A missing writer reports the unarmed
+    shape with the reason ``option_off``. ``hold_report`` is the coordinator's
+    ``floor_hold_report``; the fallback hold's ``armed``, ``last_write_at`` and
+    ``last_reason`` appear as ``fallback_hold_*`` keys.
     """
+    block = _backup_reserve_snapshot(writer)
+    hold: dict[str, Any] = {}
+    if callable(hold_report):
+        try:
+            hold = dict(hold_report())
+        except Exception:
+            hold = {}
+    for key in ("armed", "last_write_at", "last_reason"):
+        block[f"fallback_hold_{key}"] = hold.get(key)
+    return block
+
+
+def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
     snapshot = getattr(writer, "snapshot", None)
     if callable(snapshot):
         try:
@@ -2698,7 +2726,8 @@ async def async_get_config_entry_diagnostics(
             getattr(coordinator, "register_probe", None)
         ),
         "backup_reserve": backup_reserve_block(
-            getattr(coordinator, "backup_reserve", None)
+            getattr(coordinator, "backup_reserve", None),
+            getattr(coordinator, "floor_hold_report", None),
         ),
         "pv": {
             "enabled": config.use_pv_forecast,
@@ -2887,16 +2916,6 @@ async def async_get_config_entry_diagnostics(
         "attempted": getattr(runtime, "_reserve_attempted", None),
         "reserve_source": getattr(runtime, "reserve_source", None),
     }
-    enforcement = getattr(coordinator, "reserve_enforcement", None)
-    report["emergency_reserve"]["enforcement"] = {
-        "status": getattr(enforcement, "state", None),
-        "block_reason": getattr(enforcement, "block_reason", None),
-        "attempts": getattr(enforcement, "attempts", None),
-    }
-    floor_hold = getattr(coordinator, "floor_hold_report", None)
-    report["emergency_reserve"]["floor_hold"] = (
-        floor_hold() if callable(floor_hold) else None
-    )
     trend = getattr(coordinator, "capacity_trend", None)
     trend = trend if isinstance(trend, CapacityTrendState) else None
     report["parameter_provenance"] = provenance_report(

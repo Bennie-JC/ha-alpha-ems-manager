@@ -403,7 +403,7 @@ def test_field_status_reports_each_state_without_amounts():
     }
     out = field_status(_registry(_status_profile()).profiles[0], _terms())
     assert out["profile_confirmed"] is True and out["version"] == 1
-    assert all(set(r) == {"kind", "status", "source"} for r in out["fields"])
+    assert all(set(r) == {"kind", "status", "source", "reason"} for r in out["fields"])
 
 
 def test_field_status_override_confirms_only_its_own_field():
@@ -435,6 +435,32 @@ def test_field_status_unconfirmed_component_stays_unconfirmed_without_it():
 def test_field_status_confirmed_component_still_needs_its_bonus_condition():
     rows = _rows(_terms(components={"feed_in_bonus"}))
     assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
+
+
+def _reasons(terms):
+    prof = _registry(_status_profile()).profiles[0]
+    return {r["kind"]: r["reason"] for r in field_status(prof, terms)["fields"]}
+
+
+def test_field_status_reason_tells_why_each_row_has_its_status():
+    assert _reasons(_terms()) == {
+        "purchase_markup": "catalogue_confirmed",
+        "fixed_monthly": "value_not_confirmed",
+        "feed_in_markup": "missing_value",
+        "feed_in_bonus": "condition_not_confirmed",
+    }
+    reasons = _reasons(_terms(overrides=(("fixed_monthly", 4.0),), conditions={"slim"}))
+    assert reasons["fixed_monthly"] == "override"
+    assert reasons["feed_in_bonus"] == "catalogue_confirmed"
+
+
+def test_field_status_confirmed_bonus_with_unconfirmed_condition_is_unconfirmed():
+    # Zonneplan-style: the catalogue value is confirmed, the user condition is not.
+    terms = _terms()
+    assert _rows(terms)["feed_in_bonus"] == ("unconfirmed", "catalogue")
+    assert _reasons(terms)["feed_in_bonus"] == "condition_not_confirmed"
+    confirmed = _terms(conditions={"slim"})
+    assert _rows(confirmed)["feed_in_bonus"] == ("confirmed", "catalogue")
 
 
 def test_field_status_without_profile_is_none():

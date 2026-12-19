@@ -569,8 +569,10 @@ def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | 
     user entered it) over a confirmed catalogue value; anything else stays
     ``unconfirmed`` (a value that is not confirmed, or a bonus whose condition
     the user did not confirm) or ``missing`` (no value in the catalogue). It
-    never carries an amount and never turns a gap into 0. ``None`` without a
-    profile.
+    never carries an amount and never turns a gap into 0. Each row also has a
+    ``reason`` (``override``, ``catalogue_confirmed``, ``missing_value``,
+    ``value_not_confirmed`` or ``condition_not_confirmed``) that says why.
+    ``None`` without a profile.
     """
     if profile is None:
         return None
@@ -580,16 +582,20 @@ def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | 
     rows: list[dict[str, str]] = []
     for comp in profile.components:
         if comp.kind in overrides:
-            status, source = "confirmed", "override"
+            status, source, reason = "confirmed", "override", "override"
         elif comp.value is None or comp.status == "missing":
-            status, source = "missing", "catalogue"
-        elif (not comp.confirmed and comp.kind not in confirmed_components) or (
-            comp.condition is not None and comp.condition not in confirmed_conditions
-        ):
+            status, source, reason = "missing", "catalogue", "missing_value"
+        elif not comp.confirmed and comp.kind not in confirmed_components:
+            status, source, reason = "unconfirmed", "catalogue", "value_not_confirmed"
+        elif comp.condition is not None and comp.condition not in confirmed_conditions:
             status, source = "unconfirmed", "catalogue"
+            reason = "condition_not_confirmed"
         else:
             status, source = "confirmed", "catalogue"
-        rows.append({"kind": comp.kind, "status": status, "source": source})
+            reason = "catalogue_confirmed"
+        rows.append(
+            {"kind": comp.kind, "status": status, "source": source, "reason": reason}
+        )
     return {
         "version": profile.version,
         "profile_confirmed": terms.is_confirmed(profile),

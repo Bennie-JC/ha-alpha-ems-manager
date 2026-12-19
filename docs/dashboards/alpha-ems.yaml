@@ -535,21 +535,12 @@ views:
         | default(''-'', true) }}
 
 
-        **Enforcement:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
-        ''enforcement_status'') | default(''-'', true) }}{% if state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
-        ''enforcement_block_reason'') %} ({{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
-        ''enforcement_block_reason'') }}){% endif %}
+        **Reserve guard:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''reserve_guard'') | default(''-'', true) }}
 
 
         **Dispatch mode:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
-        ''dispatch_mode'') | default(''-'', true) }}
-
-
-        {% set due = state_attr(''sensor.alpha_ems_emergency_reserve_reason'', ''floor_hold_next_renewal'')
-        -%}
-
-        **Next floor hold renewal:** {% if due %}{{ as_timestamp(due) | timestamp_custom(''%H:%M'')
-        }}{% else %}no floor hold active{% endif %}'
+        ''dispatch_mode'') | default(''-'', true) }}'
   - type: grid
     cards:
     - type: entities

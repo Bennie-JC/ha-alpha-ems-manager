@@ -1382,6 +1382,19 @@ def test_non_dict_exposure_days_count_as_no_data_and_give_the_prior():
     assert b.usage_ratio_for(coord) == pytest.approx(365.0)
 
 
+def test_the_wear_basis_option_reaches_resolve_wear_dc_through_the_bridge():
+    base = _wear_coordinator(_exposure(40, 12.0))
+    snap = b.snapshot_from_coordinator(base, NOW)
+    current = b.wear_for_battery(snap, b._battery(snap))
+    assert current.inputs["wear_basis"] == "current"
+    coord = _wear_coordinator(
+        _exposure(40, 12.0), {"battery_wear_basis": "throughput_bound"}
+    )
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    got = b.wear_for_battery(snap, b._battery(snap))
+    assert got.inputs["wear_basis"] == "throughput_bound"
+
+
 def test_every_reader_returns_the_same_wear_for_the_same_state():
     coord = _wear_coordinator(_exposure(40, 12.0))
     snap = b.snapshot_from_coordinator(coord, NOW)
