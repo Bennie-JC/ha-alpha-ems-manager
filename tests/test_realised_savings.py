@@ -5,6 +5,7 @@ All data is synthetic. The figures are derived by hand in the comments.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -40,6 +41,7 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     SAVINGS_SELF_CONSUMPTION_KEY,
     UNAVAILABLE_REASONS,
     realised_savings,
+    sealed_wear_rate_range,
     unavailable_reason,
 )
 
@@ -351,3 +353,45 @@ def test_sealing_without_a_usable_battery_stores_no_baseline(battery_fn):
     sealed = accumulator.sealed_days()
     assert sealed
     assert all(day.self_consumption_realized_eur is None for day in sealed)
+
+
+# --- wear rate per sealed day --------------------------------------------------
+
+
+def _rated(date, rate, wear=-0.1):
+    day = _day(date, 1.0, 0.5, wear, sc=0.5)
+    return replace(day, wear_rate_eur_per_dc_kwh=rate)
+
+
+def test_sum_over_mixed_rates_keeps_sealed_wear_and_shows_both_rates():
+    days = [_rated("2026-03-01", 0.053, -1.0), _rated("2026-03-02", 0.021, -0.4)]
+    coordinator = _coordinator(days)
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coordinator)
+        assert attrs["wear_rate_min_eur_per_dc_kwh"] == 0.021
+        assert attrs["wear_rate_max_eur_per_dc_kwh"] == 0.053
+    net = SENSOR_BY_KEY["net_return_after_wear"].attributes_fn(coordinator)
+    assert net["wear_eur"] == pytest.approx(-1.4)
+
+
+def test_unknown_rates_are_none_not_zero():
+    days = [_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)]
+    coordinator = _coordinator(days)
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coordinator)
+        assert attrs["wear_rate_min_eur_per_dc_kwh"] is None
+        assert attrs["wear_rate_max_eur_per_dc_kwh"] is None
+    assert sealed_wear_rate_range([]) == (None, None)
+    mixed = [days[0], _rated("2026-03-02", 0.03)]
+    assert sealed_wear_rate_range(mixed) == (0.03, 0.03)
+
+
+def test_net_return_after_wear_attributes_show_the_rate_range():
+    days = [_rated("2026-03-01", 0.053), _rated("2026-03-02", 0.021)]
+    attrs = SENSOR_BY_KEY["net_return_after_wear"].attributes_fn(_coordinator(days))
+    assert attrs["wear_rate_min_eur_per_dc_kwh"] == 0.021
+    assert attrs["wear_rate_max_eur_per_dc_kwh"] == 0.053
+    old = SENSOR_BY_KEY["net_return_after_wear"].attributes_fn(
+        _coordinator([_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)])
+    )
+    assert old["wear_rate_min_eur_per_dc_kwh"] is None

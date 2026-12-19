@@ -1183,6 +1183,21 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
     return savings_vs_baseline(net, plain, period=period)
 
 
+def sealed_wear_rate_range(days: Any) -> tuple[float | None, float | None]:
+    """``(min, max)`` sealed wear rate over days that know it; else ``(None, None)``.
+
+    ``None`` means unknown, never 0.
+    """
+    rates = [
+        d.wear_rate_eur_per_dc_kwh
+        for d in days
+        if getattr(d, "wear_rate_eur_per_dc_kwh", None) is not None
+    ]
+    if not rates:
+        return None, None
+    return min(rates), max(rates)
+
+
 def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     """Basis, sealed days and period of a realised savings figure."""
     days = measured_sealed_days(coordinator) or ()
@@ -1192,7 +1207,10 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
         legacy = len(days) - len(kept)
         days = kept
     result = realised_savings(coordinator, key)
+    rate_min, rate_max = sealed_wear_rate_range(days)
     return {
+        "wear_rate_min_eur_per_dc_kwh": rate_min,
+        "wear_rate_max_eur_per_dc_kwh": rate_max,
         "legacy_baseline_days_excluded": legacy,
         "basis": result.basis,
         "sealed_days": len(days),

@@ -316,6 +316,14 @@ wanneer je batterij handelt. Zie [Configuratie](configuration.md#economie-econom
 De attributen `unsealed_past_days`, `unsealed_by_reason` en `sealed_through` vertellen
 welke dagen nog niet zijn meegeteld en waarom — handig als het cijfer stil lijkt te staan.
 
+**Slijtagetarief per verzegelde dag.** Elke verzegelde dag bewaart het slijtagetarief (EUR
+per DC kWh) waarmee hij is verzegeld. Een som over dagen telt de slijtage van elke dag op
+tegen zijn eigen vastgelegd tarief; opgeslagen dagen worden nooit opnieuw gewaardeerd als
+het ingestelde tarief verandert. De attributen `wear_rate_min_eur_per_dc_kwh` en
+`wear_rate_max_eur_per_dc_kwh` tonen het bereik van de tarieven over de opgetelde dagen,
+zodat een som met gemengde tarieven zichtbaar is. Ze zijn leeg (onbekend, nooit 0) voor
+dagen die zijn verzegeld voordat het tarief werd vastgelegd.
+
 ---
 
 ## Twee grenzen die je niet moet verwarren

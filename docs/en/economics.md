@@ -288,6 +288,13 @@ your battery trades. See [Configuration](configuration.md#economics).
 The attributes `unsealed_past_days`, `unsealed_by_reason` and `sealed_through` say which
 days have not been counted and why — useful when the figure appears to be standing still.
 
+**Wear rate per sealed day.** Each sealed day stores the wear rate (EUR per DC kWh) it was
+sealed with. A sum over days adds each day's wear as sealed, at its own sealed rate; stored
+days are never re-rated when the configured rate changes. The attributes
+`wear_rate_min_eur_per_dc_kwh` and `wear_rate_max_eur_per_dc_kwh` show the range of rates
+across the summed days, so a mixed-rate sum is visible. They are empty (unknown, never 0)
+for days sealed before the rate was recorded.
+
 ---
 
 ## One ledger behind the financial sensors
