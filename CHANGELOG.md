@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Correction to beta.81: the statement that the reserve returns to the emergency level when the EMS or Home Assistant fails while it is raised does not hold for a complete Home Assistant outage. The inverter keeps the last written level, including a financially raised one, until Alpha EMS runs again; no inverter-side timer is known. Only a clean unload or reload returns the raise to the emergency level. (#3129)
 
+## [1.0.0-beta.81.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.1.md). Hotfix on 1.0.0-beta.81. All proof is synthetic.
+
+### Fixed
+
+- Backup reserve: after a financial raise the integration returns to the resolved emergency reserve (season, weather, outage risk) instead of keeping its own written raised level as the floor. The floor stays the inverter's fixed 10 % protection. The financial raise end is capped at 12 h from the start of a continuous raise instead of rolling forward every planning round. (#3083; PR #3153)
+
 ## [1.0.0-beta.81]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md). All proof is synthetic; nothing is yet proven on a live installation.
