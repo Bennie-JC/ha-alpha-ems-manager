@@ -440,6 +440,24 @@ the first plan has run, both values are `null`.
 | `allowed` | `true` when the plan may curtail PV, otherwise `false`. |
 | `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `no_executable_curtail_path` (steering is `ems_lp`). |
 
+## Would an export limit have applied?
+
+The `price` block holds an `export_limit_shadow` block next to `curtailment`. It is evidence
+only: nothing is written to the inverter. Each planned quarter the EMS checks whether a limit
+on grid export would have applied: the export value is negative (supplier export costs
+included), there is a PV surplus and the battery cannot absorb it. The counters are for the
+current day and reset on a day change; re-planning the same quarter does not count it twice.
+Before the first plan the verdict values are `null` and the counters are 0.
+
+| Key | Meaning |
+|---|---|
+| `would_apply` | `true` when a limit would apply in the current quarter, otherwise `false`. |
+| `reason` | `negative_export_value_battery_full`, `export_value_not_negative`, `battery_can_absorb`, `no_surplus` or `unknown_input`. |
+| `day` | The local date (`YYYY-MM-DD`) the counters belong to. |
+| `quarters` | Number of quarters of that day that would have been limited. |
+| `kwh` | Estimated PV surplus (kWh) in those quarters, the export a limit would have avoided. |
+| `eur` | Estimated EUR avoided: that surplus times the negative export value. |
+
 ---
 
 ## What is the entry block?

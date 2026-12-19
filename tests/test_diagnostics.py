@@ -3131,6 +3131,50 @@ def test_curtailment_block_has_exactly_the_documented_keys(reason, allowed) -> N
     assert block == {"allowed": allowed, "reason": reason}
 
 
+EXPORT_LIMIT_SHADOW_KEYS = ("would_apply", "reason", "day", "quarters", "kwh", "eur")
+
+
+def test_export_limit_shadow_block_has_exactly_the_documented_keys() -> None:
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _export_limit_shadow_block,
+    )
+
+    empty = _export_limit_shadow_block(SimpleNamespace(ems_shadow=SimpleNamespace()))
+    assert tuple(empty) == EXPORT_LIMIT_SHADOW_KEYS
+    assert (empty["would_apply"], empty["reason"], empty["day"]) == (None,) * 3
+    assert (empty["quarters"], empty["kwh"], empty["eur"]) == (0, 0.0, 0.0)
+    json.dumps(empty)
+
+
+async def test_diagnostics_price_block_carries_the_export_limit_shadow(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import json
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price"]["export_limit_shadow"]
+    assert tuple(block) == EXPORT_LIMIT_SHADOW_KEYS
+    json.dumps(block)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_export_limit_shadow_keys_are_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = [
+        k
+        for k in ("export_limit_shadow", *EXPORT_LIMIT_SHADOW_KEYS)
+        if f"`{k}`" not in text
+    ]
+    assert not missing
+
+
 async def test_diagnostics_price_block_carries_the_curtailment(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

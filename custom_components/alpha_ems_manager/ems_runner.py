@@ -123,6 +123,10 @@ from .ems.execution.decision import (
 )
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
+from .ems.execution.export_limit_shadow import (
+    ExportLimitShadowTally,
+    export_limit_decision,
+)
 from .ems.execution.ownership import OwnershipState, decide
 from .ems.execution.purchase_class import (
     PurchaseMarket,
@@ -4708,6 +4712,9 @@ class LiveSelector:
         #: value (EUR/kWh) and the PV surplus (kW) the LP curtails there. Empty
         #: whenever the plan is not the LP's. Read by the PV-switch step only.
         self.curtail_rows: dict[datetime, tuple[float, float]] = {}
+        #: Shadow of an export limit (evidence only, nothing is written): the
+        #: current verdict and the counters of the current day.
+        self.export_limit_shadow = ExportLimitShadowTally()
         #: One frozen decision per quarter of the last selected plan.
         self.quarter_decisions: tuple[QuarterDecision, ...] = ()
         #: Grid-charge targets of the last ``select`` withheld as a tiny
@@ -4947,6 +4954,33 @@ class LiveSelector:
                 step.curtailed_kwh / STEP_H,
             )
         return out
+
+    def _record_export_limit_shadow(
+        self, plan: PlanResult, rows: tuple[RowSpec, ...]
+    ) -> None:
+        """Evaluate the export-limit shadow for the current quarter. Never raises.
+
+        Reads the problem's export price and PV surplus; the battery cannot
+        absorb when the step ends at its maximum SoC. Records evidence only.
+        """
+        problem = self.problem
+        if problem is None or not plan.steps or not rows:
+            return
+        try:
+            step = plan.steps[0]
+            t = step.step
+            value = float(problem.export_price[t])
+            surplus_kwh = max(
+                0.0, float(problem.pv_kwh[t]) - float(problem.load_kwh[t])
+            )
+            decision = export_limit_decision(
+                value, surplus_kwh / STEP_H, "soc_max" not in step.binding
+            )
+            self.export_limit_shadow.record(
+                rows[0].start, decision, surplus_kwh, -value * surplus_kwh
+            )
+        except Exception:  # pragma: no cover - evidence must not affect steering
+            _LOGGER.debug("export-limit shadow failed", exc_info=True)
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
@@ -5511,6 +5545,7 @@ class LiveSelector:
             )
             self.skipped_modelled_quarters = skipped
             self.curtail_rows = self._curtail_rows_of(rounded, quarter_rows)
+            self._record_export_limit_shadow(rounded, quarter_rows)
             self._measure_non_steerable(outcome.plan, rows, anchor)
             start_soc = _first_charge_start_soc(
                 outcome.plan, rows, anchor, measured_soc_kwh
