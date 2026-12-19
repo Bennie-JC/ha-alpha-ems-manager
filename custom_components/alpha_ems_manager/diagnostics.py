@@ -2209,11 +2209,27 @@ def _probe_block_row(row: Any, last_read: float) -> dict[str, Any]:
     }
 
 
-def backup_reserve_block(writer: Any) -> dict[str, Any]:
-    """Managed backup reserve snapshot: intent and counters, never a register.
+def backup_reserve_block(writer: Any, hold_report: Any = None) -> dict[str, Any]:
+    """The one guard block: guard choice, reason and read-back, plus the hold.
 
-    A missing writer reports the unarmed shape with the reason ``option_off``.
+    Intent and counters, never a register. A missing writer reports the unarmed
+    shape with the reason ``option_off``. ``hold_report`` is the coordinator's
+    ``floor_hold_report``; the fallback hold's ``armed``, ``last_write_at`` and
+    ``last_reason`` appear as ``fallback_hold_*`` keys.
     """
+    block = _backup_reserve_snapshot(writer)
+    hold: dict[str, Any] = {}
+    if callable(hold_report):
+        try:
+            hold = dict(hold_report())
+        except Exception:
+            hold = {}
+    for key in ("armed", "last_write_at", "last_reason"):
+        block[f"fallback_hold_{key}"] = hold.get(key)
+    return block
+
+
+def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
     snapshot = getattr(writer, "snapshot", None)
     if callable(snapshot):
         try:
@@ -2698,7 +2714,8 @@ async def async_get_config_entry_diagnostics(
             getattr(coordinator, "register_probe", None)
         ),
         "backup_reserve": backup_reserve_block(
-            getattr(coordinator, "backup_reserve", None)
+            getattr(coordinator, "backup_reserve", None),
+            getattr(coordinator, "floor_hold_report", None),
         ),
         "pv": {
             "enabled": config.use_pv_forecast,
@@ -2887,16 +2904,6 @@ async def async_get_config_entry_diagnostics(
         "attempted": getattr(runtime, "_reserve_attempted", None),
         "reserve_source": getattr(runtime, "reserve_source", None),
     }
-    enforcement = getattr(coordinator, "reserve_enforcement", None)
-    report["emergency_reserve"]["enforcement"] = {
-        "status": getattr(enforcement, "state", None),
-        "block_reason": getattr(enforcement, "block_reason", None),
-        "attempts": getattr(enforcement, "attempts", None),
-    }
-    floor_hold = getattr(coordinator, "floor_hold_report", None)
-    report["emergency_reserve"]["floor_hold"] = (
-        floor_hold() if callable(floor_hold) else None
-    )
     trend = getattr(coordinator, "capacity_trend", None)
     trend = trend if isinstance(trend, CapacityTrendState) else None
     report["parameter_provenance"] = provenance_report(
