@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Final
@@ -58,6 +59,18 @@ REASON_PENDING_INTERVAL: Final = "pending_interval"
 REASON_PENDING_DAILY_CAP: Final = "pending_daily_cap"
 REASON_PENDING_BUDGET: Final = "pending_budget_for_increase"
 REASON_READBACK_MISMATCH_FLAG_OFF: Final = "readback_mismatch_flag_off"
+
+#: Which guard holds the reserve: the inverter (its register) or the EMS hold.
+GUARD_INVERTER: Final = "inverter"
+GUARD_EMS_FALLBACK: Final = "ems_fallback"
+GUARD_REASON_INVERTER: Final = "readback_matches_target"
+GUARD_REASON_KILL_SWITCH_OFF: Final = "release_option_off"
+GUARD_REASON_NOT_ARMED: Final = "writer_not_armed"
+GUARD_REASON_NO_TARGET: Final = "no_target"
+GUARD_REASON_NO_READBACK: Final = "no_fresh_readback"
+GUARD_REASON_READBACK_DIFFERS: Final = "readback_differs_from_target"
+GUARD_REASON_MISMATCH: Final = "readback_mismatch"
+GUARD_REASON_PENDING: Final = "write_pending"
 #: Pause between a write and its read-back, so the inverter can apply it.
 READBACK_SETTLE_S: Final = 2.0
 
@@ -203,6 +216,8 @@ class BackupReserveWriter:
         self.armed = False
         self.reason: str = REASON_OPTION_OFF
         self._now: float | None = None
+        #: Kill switch of the automatic hold release (set each step).
+        self.release_enabled = True
 
     # -- persistence ----------------------------------------------------------
 
@@ -287,9 +302,11 @@ class BackupReserveWriter:
         cutoff_pct: float | None,
         outage_suspected: bool | None,
         target_source: str | None = None,
+        release_enabled: bool = True,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back."""
         self._now = now
+        self.release_enabled = release_enabled
         self.armed, self.reason = self._arming(option_on, hub_set)
         self.target_pct = target_level(reserve_pct, cutoff_pct)
         self.resolved_level = (
@@ -361,12 +378,41 @@ class BackupReserveWriter:
             return round(self.readback_pct)
         return None if self.armed else ledger.last_level
 
-    def _readback_fresh(self) -> bool:
+    def _readback_fresh(self, now: float | None = None) -> bool:
+        ref = self._now if now is None else now
         return (
             self._readback_at is not None
-            and self._now is not None
-            and 0 <= self._now - self._readback_at <= READBACK_MAX_AGE_S
+            and ref is not None
+            and 0 <= ref - self._readback_at <= READBACK_MAX_AGE_S
         )
+
+    def guard(self, now: float | None = None) -> tuple[str, str]:
+        """Which guard holds the reserve now, and why: ``(guard, reason)``.
+
+        ``inverter`` only while every condition holds: the release option is
+        on, the writer is armed, the last read-back equals the resolved target,
+        it is fresh (two probe intervals), there is no mismatch and no write is
+        pending. Anything else, or a restart before the first read-back, is
+        ``ems_fallback``: the EMS hold stays as it was.
+        """
+        ref = time.monotonic() if now is None else now
+        if not self.release_enabled:
+            reason = GUARD_REASON_KILL_SWITCH_OFF
+        elif not self.armed:
+            reason = GUARD_REASON_NOT_ARMED
+        elif self.target_pct is None:
+            reason = GUARD_REASON_NO_TARGET
+        elif self.mismatch:
+            reason = GUARD_REASON_MISMATCH
+        elif self.pending_pct is not None:
+            reason = GUARD_REASON_PENDING
+        elif self.readback_pct is None or not self._readback_fresh(ref):
+            reason = GUARD_REASON_NO_READBACK
+        elif round(self.readback_pct) != self.target_pct:
+            reason = GUARD_REASON_READBACK_DIFFERS
+        else:
+            return GUARD_INVERTER, GUARD_REASON_INVERTER
+        return GUARD_EMS_FALLBACK, reason
 
     async def _read_register(self, now: float) -> bool:
         """One read of the target register; return whether it was understood."""
@@ -447,7 +493,10 @@ class BackupReserveWriter:
             if ref is not None and self._readback_at is not None
             else None
         )
+        guard, guard_reason = self.guard(now)
         return {
+            "reserve_guard": guard,
+            "reserve_guard_reason": guard_reason,
             "resolved_level": self.resolved_level,
             "target_pct": self.target_pct,
             "target_source": self.target_source,

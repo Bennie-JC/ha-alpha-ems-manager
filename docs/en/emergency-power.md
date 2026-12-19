@@ -90,7 +90,14 @@ and the inverter's own discharge cutoff is never written.
 With the option "Managed backup reserve" (`managed_backup_reserve`, advanced options) on and a
 probe hub set, Alpha EMS keeps the inverter's own backup reserve in line with its emergency
 reserve, so the inverter itself guards the reserve even when Home Assistant is down. The reserve
-dispatch hold stays active alongside it.
+dispatch hold is released automatically only while the inverter manages the reserve: the writer
+is armed, the last read-back equals the resolved level, it is at most two probe intervals old,
+there is no mismatch and no write is pending. In every other case (including right after a
+restart, before the first read-back) the hold stays as the fallback, so exactly one guard is
+active. The advanced option "Release hold if inverter guards reserve" (`inverter_guards_reserve`,
+on by default) is the kill switch: off, the hold always stays. Outage handling is unchanged. The
+`backup_reserve` diagnostics block shows `reserve_guard` (`inverter` or `ems_fallback`) and
+`reserve_guard_reason`.
 
 - The one register written is the AlphaESS backup reserve, with exactly the level the emergency
   reserve already resolves (season, weather warnings, announced outages, agenda, override and your

@@ -112,6 +112,7 @@ from .alphaess_recognition import (
 )
 from .api import load_forecast_from
 from .backup_reserve import (
+    GUARD_INVERTER,
     BackupReserveWriter,
     async_write_backup_reserve,
     reserve_target_source,
@@ -218,6 +219,7 @@ from .const import (
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_INVERTER_GUARDS_RESERVE,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
@@ -298,6 +300,7 @@ from .const import (
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
@@ -1408,6 +1411,8 @@ class SourceConfig:
     probe_unit: int = 1
     #: Managed backup reserve writer (off by default; cannot arm in this release).
     managed_backup_reserve: bool = False
+    #: Kill switch: release the reserve hold while the inverter guards it.
+    inverter_guards_reserve: bool = True
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -1616,6 +1621,9 @@ class SourceConfig:
             probe_hub=str(value(CONF_PROBE_HUB) or "").strip(),
             probe_unit=_probe_unit(value(CONF_PROBE_UNIT)),
             managed_backup_reserve=bool(value(CONF_MANAGED_BACKUP_RESERVE, False)),
+            inverter_guards_reserve=bool(
+                value(CONF_INVERTER_GUARDS_RESERVE, DEFAULT_INVERTER_GUARDS_RESERVE)
+            ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             auto_dashboard=bool(value(CONF_AUTO_DASHBOARD, DEFAULT_AUTO_DASHBOARD)),
@@ -3398,6 +3406,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 day=now.date().isoformat(),
                 now_iso=now.isoformat(),
                 option_on=self.config.managed_backup_reserve,
+                release_enabled=self.config.inverter_guards_reserve,
                 hub_set=bool(hub),
                 reserve_pct=self._reserve_percent_now(),
                 target_source=reserve_target_source(
@@ -3405,10 +3414,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.config.emergency_reserve_override_percent,
                 ),
                 cutoff_pct=read_discharge_cutoff_percent(self.hass),
-                outage_suspected=bool(
-                    getattr(self, "_outage_active", False)
-                    or self._outage_source_blind()
-                ),
+                outage_suspected=self._outage_gate_open(),
             )
             if (writer.to_dict()["total"], writer.mismatch) != before:
                 self.runtime_store.set_section("backup_reserve", writer.to_dict())
@@ -4257,6 +4263,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if getattr(self, "_soc_evaluation_pending", False):
             return
+        if self._inverter_guards_reserve():
+            return  # the inverter is the one guard: no hold evaluation to trigger
         new_state = event.data.get("new_state")
         if new_state is None or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             return
@@ -9965,6 +9973,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return await self._async_release_floor_hold(now, snapshot, active)
         return False
 
+    def _outage_gate_open(self) -> bool:
+        """The one outage evaluation shared by the hold path and the reserve writer."""
+        return bool(
+            getattr(self, "_outage_active", False) or self._outage_source_blind()
+        )
+
     def _outage_source_blind(self) -> bool:
         """Whether a configured outage source cannot see the grid right now.
 
@@ -10101,9 +10115,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             mode=mode,
         )
 
+    def _inverter_guards_reserve(self) -> bool:
+        """Whether the inverter's backup reserve is the one guard right now.
+
+        Read from the writer at decision time (never the diagnostics). False
+        whenever any condition fails, so the EMS hold stays as the fallback.
+        """
+        writer = getattr(self, "backup_reserve", None)
+        guard = getattr(writer, "guard", None)
+        if not callable(guard):
+            return False
+        try:
+            return guard()[0] == GUARD_INVERTER
+        except Exception:
+            return False
+
     @callback
     def _floor_hold_needed_now(self, floor: int, holding: bool) -> bool:
-        """Return whether a power-0 hold may exist at the current SoC (hysteresis)."""
+        """Return whether a power-0 hold may exist at the current SoC (hysteresis).
+
+        Never while the inverter guards the reserve (one guard, never both).
+        """
+        if self._inverter_guards_reserve():
+            return False
         return floor_hold_needed(
             soc_percent=self._read_soc_percent(),
             floor_percent=floor,

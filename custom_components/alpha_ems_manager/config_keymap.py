@@ -149,6 +149,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "probe_hub",
         "probe_unit",
         "managed_backup_reserve",
+        "inverter_guards_reserve",
         "pv_curtail_supported",
         "pv_power_alt_entity",
         "pv_power_entity",

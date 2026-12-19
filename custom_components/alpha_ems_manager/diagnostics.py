@@ -2221,6 +2221,8 @@ def backup_reserve_block(writer: Any) -> dict[str, Any]:
         except Exception:
             pass
     return {
+        "reserve_guard": "ems_fallback",
+        "reserve_guard_reason": "writer_not_armed",
         "resolved_level": None,
         "target_pct": None,
         "target_source": None,
