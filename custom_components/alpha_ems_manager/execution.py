@@ -2673,15 +2673,18 @@ def carry_forward(
     # **A restored run is kept through an empty first publication. #3082.** After a
     # restart the first refresh may publish nothing yet, and absence of a
     # publication is not a withdrawal. Kept only while the run's own frozen
-    # schedule still has a planned charge row at or before ``window_end`` that has
-    # not ended (``now >= window_end`` has already returned above), and only for an
-    # *empty* publication: a complete publication that omits the run withdraws it.
+    # schedule still has a planned charge row ahead of ``now`` and at or before
+    # ``window_end``, and no row covering ``now`` (an open row is resumed or
+    # stopped by the restart rules, never re-armed here; ``now >= window_end``
+    # has already returned above), and only for an *empty* publication: a
+    # complete publication that omits the run withdraws it.
     if (
         restored
         and not targets
         and carried.intent == EXECUTION_INTENT_GRID_CHARGE
+        and not any(row.covers(now) for row in carried.target.quarter_schedule)
         and any(
-            row.executable and row.start <= carried.window_end and row.end > now
+            row.executable and now < row.start <= carried.window_end
             for row in carried.target.quarter_schedule
         )
     ):

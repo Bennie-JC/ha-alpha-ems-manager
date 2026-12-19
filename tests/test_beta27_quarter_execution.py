@@ -199,3 +199,14 @@ def test_restored_run_without_a_planned_row_still_ends() -> None:
     run = _restored_run(start, end, end + timedelta(hours=1))
     outcome = carry_forward(run, (), start + timedelta(minutes=5), restored=True)
     assert outcome.ended == EXECUTION_STOP_STAGE_A_HOLD
+
+
+def test_restored_run_with_an_open_row_is_left_to_the_restart_rules() -> None:
+    from custom_components.alpha_ems_manager.const import EXECUTION_STOP_STAGE_A_HOLD
+    from custom_components.alpha_ems_manager.execution import carry_forward
+
+    start, end = _restored_inputs()
+    # A row covers now: resuming or stopping it is the restart rules' business.
+    run = _restored_run(start, end, start)
+    outcome = carry_forward(run, (), start + timedelta(minutes=5), restored=True)
+    assert outcome.ended == EXECUTION_STOP_STAGE_A_HOLD

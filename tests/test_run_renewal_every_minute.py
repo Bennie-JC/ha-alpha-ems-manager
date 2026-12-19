@@ -1092,13 +1092,20 @@ async def test_first_refresh_after_restart_keeps_or_withdraws_the_restored_run(
         hass, config_data, frank, live_surface, monkeypatch, run
     )
     await _tick(hass, coordinator, live_surface, opens_at(0) + TICK)
-    run_id = coordinator._carried.run_id
     coordinator._carried = None
     coordinator._plan = None
     coordinator._quarter = None
     coordinator._stage_b_ran = False
     coordinator._dispatch_gap_records.clear()
 
+    seen: list[bool] = []
+    real_carry = coord_mod.carry_forward
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("restored"))
+        return real_carry(*args, **kwargs)
+
+    monkeypatch.setattr(coord_mod, "carry_forward", spy)
     moment = opens_at(0) + 2 * TICK
     if empty:
         publish(coordinator, monkeypatch, ())
@@ -1117,9 +1124,10 @@ async def test_first_refresh_after_restart_keeps_or_withdraws_the_restored_run(
         for r in coordinator.dispatch_gap_report
         if r["kind"] == "restored_run"
     ]
+    # The refresh path passes the restart fact to the carry machine.
+    assert seen and seen[0] is True
     if empty:
-        assert coordinator._carried is not None
-        assert coordinator._carried.run_id == run_id
-        assert reasons == []
+        # An open row covers now: the restart rules apply, not the keep rule.
+        assert reasons == [const.GAP_REASON_RESTORED_RUN_NOT_STARTED]
     else:
         assert reasons == [const.GAP_REASON_RESTORED_RUN_NOT_STARTED]
