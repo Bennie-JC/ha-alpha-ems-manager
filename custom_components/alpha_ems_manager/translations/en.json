@@ -791,7 +791,7 @@
           "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
           "battery_throughput_cost_eur_per_kwh": "Optional floor, not an override. The plan uses the higher of the derived wear (EUR per kWh throughput) and this value, in EUR per AC kWh. 0 has no effect. Clear the field to use the derived value.",
-          "battery_export_margin_eur_per_kwh": "Extra gain in euros per kWh the battery exports, on top of what self-consumption earns (default 0.02). Zero switches it off. Own solar export is exempt. Never lowers the reserve.",
+          "battery_export_margin_eur_per_kwh": "Prefer own load: below this gain in euros per kWh the battery serves your own load instead of exporting (default 0.02). Linked to the hold threshold (also 0.02). Zero switches it off.",
           "export_uncertainty_cap_eur_per_kwh": "Cap in EUR per kWh for an extra export margin from forecast spread. The larger of this and the export gain applies, never the sum. Zero is off. Buy prices and reserve stay.",
           "grid_charge_margin_eur_per_kwh": "Extra required gain in euros per kWh bought from the grid for charging (default 0.005 floor). Zero switches it off. Own solar, house supply and reserve charging are exempt.",
           "min_charge_net_benefit_eur": "Minimum expected net benefit in euros of one planned grid-charge run (discharge value minus charge cost, wear and conversion losses). Zero switches it off.",

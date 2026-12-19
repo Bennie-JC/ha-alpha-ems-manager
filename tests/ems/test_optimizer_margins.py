@@ -295,3 +295,13 @@ def test_net_benefit_rejects_invalid_inputs() -> None:
         charge_net_benefit_eur(1.0, 0.2, 0.4, 0.0, 0.0, 0.9)
     with pytest.raises(ValueError, match="must be"):
         charge_net_benefit_eur(-1.0, 0.2, 0.4, 0.0, 0.9, 0.9)
+
+
+def test_export_margin_is_a_single_max_never_summed_with_wear() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+        effective_export_margin,
+    )
+
+    assert effective_export_margin(0.02, 0.0) == pytest.approx(0.02)
+    assert effective_export_margin(0.02, 0.01) == pytest.approx(0.02)
+    assert effective_export_margin(0.02, 0.03) == pytest.approx(0.03)
