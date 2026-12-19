@@ -48,7 +48,6 @@ from ..ems_bridge import (
 )
 from ..ems_insight_inputs import (
     MIN_HINDSIGHT_COVERAGE_QUARTERS,
-    MISSED_STORED_VALUE_EUR_KWH,
     build_day_inputs,
     build_missed_problem,
 )
@@ -128,6 +127,7 @@ def _regret_record(
     wear: float,
     make_problem: Any,
     reserve_frac: float | None,
+    stored_value: float,
 ) -> dict[str, Any]:
     """The cost ladder of the day (runs in the executor, never raises)."""
     failures: dict[str, str] = {}
@@ -155,7 +155,7 @@ def _regret_record(
                 inputs.actuals,
                 partial(make_problem, battery=reserved),
                 wear,
-                MISSED_STORED_VALUE_EUR_KWH,
+                stored_value,
                 False,
             ).perfect_flows
     except Exception as err:
@@ -165,7 +165,7 @@ def _regret_record(
         inputs.actuals,
         inputs.run.soc_start_kwh,
         wear,
-        MISSED_STORED_VALUE_EUR_KWH,
+        stored_value,
         tz,
         issued_flows=issued,
         constrained_flows=constrained,
@@ -231,6 +231,12 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             return
         wear = wear_for_battery(snapshot, battery).eur_per_dc_kwh
         battery = replace(battery, wear_eur_per_dc_kwh=wear)
+        # One stored-value price for every figure of the evaluation (both sides
+        # of each comparison value the end SoC the same way); 0.0 without a runner.
+        accumulator = getattr(getattr(coord, "ems_shadow", None), "net_return", None)
+        stored_value = (
+            float(accumulator.stored_value_now()) if accumulator is not None else 0.0
+        )
         ac = snapshot.inverter_max_ac_kw
         if ac is None:
             ac = battery.max_charge_kw + battery.max_discharge_kw
@@ -247,7 +253,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             inputs.actuals,
             make_problem,
             wear,
-            MISSED_STORED_VALUE_EUR_KWH,
+            stored_value,
             False,
         )
         coord.insight_reports["missed"] = report
@@ -256,7 +262,12 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             step_prices = [(a.import_price, a.export_price) for a in inputs.actuals]
             soc0 = inputs.run.soc_start_kwh
             base_return = self_consumption_net_return(
-                inputs.run.flows, step_prices, battery, soc0, wear
+                inputs.run.flows,
+                step_prices,
+                battery,
+                soc0,
+                wear,
+                stored_value_eur_kwh=stored_value,
             ).total_eur
             base_end_soc = simulate_self_consumption_flows(
                 inputs.run.flows, battery, soc0
@@ -293,6 +304,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 wear,
                 make_problem,
                 reserve_frac,
+                stored_value,
             )
         except Exception as err:
             regret = unavailable_record(type(err).__name__, len(inputs.actuals))

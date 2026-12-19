@@ -563,6 +563,12 @@ class NetReturnAccumulator:
             price[1], self._round_trip_pct, self._terminal_slope
         )
 
+    def stored_value_now(self) -> float:
+        """The stored-energy value at the last fed price (0.0 before any price)."""
+        if self._last_price is None:
+            return 0.0
+        return self._stored_value(self._last_price)
+
     def _seal_finished_days(
         self,
         now: datetime,
