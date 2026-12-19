@@ -15,6 +15,10 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     load_bundled,
     load_registry,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.rule_status import (
+    FIELD_ENERGY_TAX,
+    tariff_rule_statuses,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.rules import (
     ANNOUNCED,
     CONFIRMED,
@@ -205,3 +209,26 @@ def test_bundled_2027_stays_announced_with_official_source():
     assert urlparse(entry.source_url).hostname == "www.eerstekamer.nl"
     assert "secondary" not in entry.note.lower()
     assert "rijksoverheid.nl" in entry.note
+
+
+def test_bundled_2027_records_eerste_kamer_adoption_but_stays_announced():
+    reg = load_bundled()
+    entry = next(y for y in reg.statutory_rules if y.year == 2027)
+    assert entry.status == "announced"
+    assert entry.energy_tax_eur_kwh == 0.088
+    assert entry.tax_reduction_eur_year == 519.58
+    assert entry.source_date == date(2026, 12, 15)
+    assert "2026-12-15" in entry.note
+    assert (
+        "https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027" in entry.note
+    )
+    assert (
+        "https://www.eerstekamer.nl/nieuws/20261215/senaat_stemt_voor_pakket"
+        in entry.note
+    )
+    assert "not yet confirmed" not in entry.note
+    statuses = {
+        s.name: s
+        for s in tariff_rule_statuses(rules_from_registry(reg), date(2027, 1, 2))
+    }
+    assert statuses[FIELD_ENERGY_TAX].status != CONFIRMED

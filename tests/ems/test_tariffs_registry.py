@@ -654,7 +654,7 @@ def test_bundled_2027_energy_tax_stays_announced_without_primary_vote_source():
     reg = load_bundled()
     rule = next(r for r in reg.statutory_rules if r.year == 2027)
     assert rule.status == "announced"
-    assert "not yet confirmed in a primary source" in rule.note
+    assert "not yet seen in the Staatsblad" in rule.note
 
 
 # --- quoted-value check for confirming a statutory year ---------------------
