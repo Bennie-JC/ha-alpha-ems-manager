@@ -91,7 +91,8 @@ ontladen te beperken en de omvormer-afschakelgrens wordt nooit geschreven.
 
 Met de optie "Beheerde back-upreserve" (`managed_backup_reserve`, geavanceerde opties) aan en een
 probe-hub ingesteld, houdt Alpha EMS de eigen back-upreserve van de omvormer gelijk aan zijn
-noodreserve, zodat de omvormer de reserve zelf bewaakt, ook als Home Assistant uit is. De
+noodreserve, zodat de omvormer het laatst gekregen reservepercentage vasthoudt, ook als Home
+Assistant uit is. De
 reserve-dispatchhold wordt alleen automatisch losgelaten zolang de omvormer de reserve beheert: de
 schrijver is actief, de laatste uitlezing is gelijk aan het bepaalde niveau en hoogstens twee
 probe-intervallen oud, er is geen `mismatch` en er staat geen schrijfactie open. In alle andere
@@ -117,6 +118,20 @@ staan. De uitvalafhandeling blijft ongewijzigd. Het `backup_reserve`-blok in de 
   omvormers negeren de schrijfactie zolang de tijdperiode-vlag uit staat), dan is de status
   `mismatch`: geen nieuwe poging en geen schrijfactie tot het niveau weer verandert. Alpha EMS
   schrijft de vlag nooit om dit te omzeilen. Zie het `backup_reserve`-blok in de diagnostiek.
+
+**Terwijl Home Assistant uit is.** De omvormer houdt het laatst geschreven niveau vast. Het
+noodniveau blijft in de omvormer staan. Een financieel verhoogd niveau blijft ook staan tot Home
+Assistant weer draait: het einde van een financiële verhoging (hoogstens 12 uur) wordt alleen door
+Alpha EMS in Home Assistant afgedwongen en er is geen timer in de omvormer bekend. Dat is veilig
+voor back-upstroom, maar de batterij kan in die tijd niet onder het verhoogde niveau ontladen, dus
+die opbrengst gaat verloren. Lees het niet als garantie dat het niveau eeuwig blijft: het blijft
+staan tot Alpha EMS een nieuwe waarde schrijft.
+
+- Bij een nette unload of herlaad van de integratie zet Alpha EMS een verhoogd niveau terug naar
+  het noodniveau (best effort, begrensde wachttijd; mislukt het schrijven, dan vangen de opgeslagen
+  eindtijd en de startcontrole dat op).
+- Stopt Home Assistant zonder nette unload, of laadt de integratie niet, dan wordt er niets
+  geschreven en blijft de verhoging staan tot Alpha EMS weer draait en het niveau schrijft.
 
 ## Standaard schaduw
 
