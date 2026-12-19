@@ -791,7 +791,7 @@
           "pv_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde PV-vermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "pv_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
           "battery_throughput_cost_eur_per_kwh": "Optionele ondergrens, geen override. Het plan gebruikt de hoogste van de afgeleide slijtage (EUR/kWh doorvoer) en deze waarde (EUR/AC-kWh). 0 heeft geen effect. Leeg = afgeleid.",
-          "battery_export_margin_eur_per_kwh": "Extra winst in euro per kWh die de accu teruglevert, bovenop wat eigen verbruik oplevert (standaard 0,02). Nul schakelt uit. Eigen zonne-export is vrijgesteld. Verlaagt de reserve nooit.",
+          "battery_export_margin_eur_per_kwh": "Eigen verbruik eerst: onder deze winst in euro per kWh voedt de accu het eigen verbruik i.p.v. terug te leveren (standaard 0,02). Gekoppeld aan de vasthouddrempel (ook 0,02). Nul = uit.",
           "export_uncertainty_cap_eur_per_kwh": "Plafond in euro per kWh voor extra exportmarge uit prognosespreiding. De grootste van dit en de exportwinst geldt, nooit de som. Nul is uit. Inkoop en reserve blijven.",
           "grid_charge_margin_eur_per_kwh": "Extra vereiste winst in euro per kWh die voor laden van het net wordt gekocht (standaard 0,005 als ondergrens). Nul schakelt uit. Eigen zon, huisvoorziening en reserveladen zijn vrijgesteld.",
           "min_charge_net_benefit_eur": "Minimale verwachte netto winst in euro van één geplande netlading (ontlaadwaarde min laadkosten, slijtage en omzettingsverliezen). Nul schakelt uit.",

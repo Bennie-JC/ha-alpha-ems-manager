@@ -60,6 +60,7 @@ from .const import (
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
@@ -2079,7 +2080,9 @@ def snapshot_from_refresh(
         wear_usage_ratio=usage_ratio_for(coordinator, options),
         wear_evidence_days=evidence_days_for(coordinator),
         battery_export_margin_eur_per_kwh=getattr(
-            cfg, "battery_export_margin_eur_per_kwh", 0.0
+            cfg,
+            "battery_export_margin_eur_per_kwh",
+            DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
         ),
         export_uncertainty_cap_eur_per_kwh=getattr(
             cfg, "export_uncertainty_cap_eur_per_kwh", 0.0
