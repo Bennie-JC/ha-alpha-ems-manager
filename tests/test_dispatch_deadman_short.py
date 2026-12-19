@@ -4,7 +4,8 @@ Every discharge-limiting dispatch must expire at most 180 s after its last write
 so a hold cannot outlive Home Assistant by twenty-odd minutes when a grid outage
 takes both down. The dead-man goes through the duration helper; the single
 guarded raw path for the dispatch time register is covered by the refusal tests
-below, and nothing may ever write registers 0x0850, 0x0712 or 0x084F.
+below. Nothing may ever write registers 0x0712 or 0x084F, and 0x0850 is written
+only by the managed backup reserve writer (D-0380).
 
 Test map (issue #2946, as amended by its comments):
 
@@ -17,7 +18,8 @@ Test map (issue #2946, as amended by its comments):
 * AC-5  ``test_no_renewal_and_no_write_during_a_detected_outage``
 * AC-6  ``test_the_next_renewal_sensor_follows_the_per_minute_renewal``,
         ``test_the_diagnostics_key_shows_the_current_deadman_values``
-* AC-7  ``test_no_inverter_register_0x0850_0x0712_0x084f_is_ever_written``
+* AC-7  ``test_dispatch_paths_never_write_a_reserve_register``,
+        ``test_only_the_managed_writer_writes_0x0850_with_an_allowed_level``
 * raw time register guard: bounds, no hold, outage, any other register.
 """
 
@@ -35,6 +37,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import alphaess_adapter, const
 from custom_components.alpha_ems_manager.alphaess_device import (
+    BACKUP_RESERVE_MAX,
+    BACKUP_RESERVE_MIN,
+    BACKUP_RESERVE_SCALE,
+    BACKUP_RESERVE_WRITE_REGISTER,
     DISPATCH_DEADMAN_MAX_SECONDS,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
@@ -52,6 +58,10 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     plan_dispatch_power,
     plan_dispatch_rearm,
     plan_dispatch_stop,
+)
+from custom_components.alpha_ems_manager.backup_reserve import (
+    BackupReserveWriteDisabled,
+    async_write_backup_reserve,
 )
 from custom_components.alpha_ems_manager.const import (
     CONTROL_REFUSE_OUTAGE_ACTIVE,
@@ -139,7 +149,8 @@ def test_any_other_register_is_refused(register) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Registers 0x0850, 0x0712 and 0x084F are never written (D-0370, [96e321a8])
+# Registers 0x0712 and 0x084F are never written; 0x0850 only by the managed
+# backup reserve writer (D-0370 as lifted by D-0380, [96e321a8])
 # ---------------------------------------------------------------------------
 
 _FORBIDDEN = (0x0850, 0x0712, 0x084F)
@@ -164,10 +175,13 @@ def _mentions_forbidden_register(write) -> bool:
     return write[1] in _FORBIDDEN
 
 
-async def test_no_inverter_register_0x0850_0x0712_0x084f_is_ever_written(
+async def test_dispatch_paths_never_write_a_reserve_register(
     hass: HomeAssistant,
 ) -> None:
-    """Fails on any write to 0x0850, 0x0712 or 0x084F.
+    """Fails on any dispatch-path write to 0x0850, 0x0712 or 0x084F.
+
+    The renamed AC-7 test: the managed writer is the only allowed 0x0850 write and
+    has its own test below; every other path must stay clear of all three.
 
     Drives every dispatch plan through the real send path
     (:func:`alphaess_adapter.async_execute`) with a recording fake service bus,
@@ -220,7 +234,10 @@ async def test_no_inverter_register_0x0850_0x0712_0x084f_is_ever_written(
 
 
 def test_the_forbidden_registers_are_listed_and_never_a_write_target() -> None:
-    assert frozenset(_FORBIDDEN) == NEVER_WRITE_REGISTERS
+    assert NEVER_WRITE_REGISTERS | {BACKUP_RESERVE_WRITE_REGISTER} == frozenset(
+        _FORBIDDEN
+    )
+    assert BACKUP_RESERVE_WRITE_REGISTER not in NEVER_WRITE_REGISTERS
     for register in _FORBIDDEN:
         assert (
             dispatch_time_write_refusal(register, 180, **_ALLOWED_HOLD)
@@ -229,13 +246,57 @@ def test_the_forbidden_registers_are_listed_and_never_a_write_target() -> None:
 
 
 def test_no_module_of_the_package_names_the_forbidden_registers_as_a_target() -> None:
-    """Only the guard's own refusal set may spell the three register numbers."""
+    """Only ``alphaess_device.py`` may spell the three register numbers."""
     offenders = []
     for path in sorted(_PACKAGE.rglob("*.py")):
         for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
             if any(token in line.lower() for token in _FORBIDDEN_TEXT):
                 offenders.append((path.name, number))
-    assert offenders == [("alphaess_device.py", offenders[0][1])], offenders
+    assert offenders
+    assert {name for name, _ in offenders} == {"alphaess_device.py"}, offenders
+
+
+async def test_only_the_managed_writer_writes_0x0850_with_an_allowed_level() -> None:
+    """The one write: 0x0850 with an allowed level, from ``backup_reserve.py``."""
+    services = _RecordingServices()
+    hass = SimpleNamespace(services=services)
+    allowed = (BACKUP_RESERVE_MIN, 30, 45, 99, BACKUP_RESERVE_MAX)
+    for level in allowed:
+        await async_write_backup_reserve(hass, "hub", 1, 0x0850, level)
+    assert [c[:2] for c in services.calls] == [("modbus", "write_register")] * len(
+        allowed
+    )
+    assert [c[2]["address"] for c in services.calls] == [0x0850] * len(allowed)
+    assert [c[2]["value"] for c in services.calls] == [
+        [level * BACKUP_RESERVE_SCALE] for level in allowed
+    ]
+    before = len(services.calls)
+    refused = [
+        (0x0712, 40),
+        (0x084F, 40),
+        (0x084F, 2),
+        (0x0850, 9),
+        (0x0850, 45.5),
+        (0x0850, 0),
+        (0x0850, 101),
+        (0x0887, 180),
+        (None, 40),
+    ]
+    for register, value in refused:
+        with pytest.raises(BackupReserveWriteDisabled):
+            await async_write_backup_reserve(hass, "hub", 1, register, value)
+    assert len(services.calls) == before
+
+
+def test_no_other_module_names_the_modbus_write_service() -> None:
+    """``write_register`` is spelled only in ``backup_reserve.py``."""
+    offenders = sorted(
+        path.name
+        for path in _PACKAGE.rglob("*.py")
+        if "write_register" in path.read_text("utf-8")
+        and path.name not in ("backup_reserve.py", "alphaess_device.py")
+    )
+    assert offenders == [], offenders
 
 
 # ---------------------------------------------------------------------------

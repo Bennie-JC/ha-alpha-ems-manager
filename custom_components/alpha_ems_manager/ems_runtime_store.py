@@ -68,6 +68,9 @@ def _validate(raw: Any) -> dict[str, Any]:
     raise_doc = raw.get("reserve_raise")
     if isinstance(raise_doc, dict):  # additive section: malformed resets, never blocks
         doc["reserve_raise"] = raise_doc
+    backup = raw.get("backup_reserve")
+    if isinstance(backup, dict):  # additive section: malformed resets, never blocks
+        doc["backup_reserve"] = backup
     cursor = raw.get("cursor", {})
     if not isinstance(cursor, dict):
         raise ValueError("cursor is malformed")

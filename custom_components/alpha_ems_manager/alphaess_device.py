@@ -445,9 +445,55 @@ DISPATCH_TIME_REGISTER: int = 0x0887
 DISPATCH_TIME_MIN_SECONDS: int = 60
 DISPATCH_TIME_MAX_SECONDS: int = 300
 
-#: Inverter registers that must never be written, by any path (the UPS reserve
-#: SOC pair and the time-period discharge enable).
-NEVER_WRITE_REGISTERS: frozenset[int] = frozenset({0x0850, 0x0712, 0x084F})
+#: Inverter registers that must never be written, by any path: the second UPS
+#: reserve register and the time-period discharge enable. D-0380 lifted D-0370 for
+#: the backup reserve register only (``BACKUP_RESERVE_WRITE_REGISTER`` below); these
+#: two stay forbidden for every value, and the EMS never writes the time-period
+#: enable to work around a write the inverter ignores.
+NEVER_WRITE_REGISTERS: frozenset[int] = frozenset({0x0712, 0x084F})
+
+#: Managed backup reserve (D-0380). The single register the managed writer may
+#: write: the UPS reserve SOC, confirmed by the register comparison, written only
+#: from ``backup_reserve.py`` with the resolved emergency-reserve target as an
+#: integer percent in ``BACKUP_RESERVE_MIN..BACKUP_RESERVE_MAX``. Code
+#: constants, never options.
+BACKUP_RESERVE_WRITE_REGISTER: int | None = 0x0850
+#: The range (percent) of integer levels the managed writer may ever write.
+BACKUP_RESERVE_MIN: int = 10
+BACKUP_RESERVE_MAX: int = 100
+#: Raw register units per percent (confirmed: 1 % per unit). ``None`` would stop
+#: the writer from arming.
+BACKUP_RESERVE_SCALE: int | None = 1
+
+#: Read-only companion of the backup reserve: the time-period discharge enable.
+#: Never written (it is in ``NEVER_WRITE_REGISTERS``); the managed writer only reads
+#: it, to tell an ignored write (bit 1 clear) from a plain mismatch.
+BACKUP_RESERVE_FLAG_READ_REGISTER: int = 0x084F
+BACKUP_RESERVE_FLAG_BIT: int = 0b10
+
+BACKUP_RESERVE_REFUSE_UNCONFIRMED = "register_unconfirmed"
+BACKUP_RESERVE_REFUSE_FORBIDDEN = "register_forbidden"
+BACKUP_RESERVE_REFUSE_LEVEL = "level_not_allowed"
+
+
+def backup_reserve_write_refusal(register: int | None, percent: int) -> str | None:
+    """Return why a managed backup reserve write is refused, or ``None``.
+
+    Fail closed: an unset register, any register in ``NEVER_WRITE_REGISTERS`` and
+    any level that is not an integer in ``BACKUP_RESERVE_MIN..MAX`` are refused.
+    Reads the module constants at call time.
+    """
+    if register in NEVER_WRITE_REGISTERS:
+        return BACKUP_RESERVE_REFUSE_FORBIDDEN
+    if register is None or register != BACKUP_RESERVE_WRITE_REGISTER:
+        return BACKUP_RESERVE_REFUSE_UNCONFIRMED
+    if (
+        isinstance(percent, bool)
+        or not isinstance(percent, int)
+        or not BACKUP_RESERVE_MIN <= percent <= BACKUP_RESERVE_MAX
+    ):
+        return BACKUP_RESERVE_REFUSE_LEVEL
+    return None
 
 
 def dispatch_time_write_refusal(

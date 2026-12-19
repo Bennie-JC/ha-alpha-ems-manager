@@ -787,6 +787,7 @@ def test_no_other_module_calls_a_service_than_the_stubbed_writes_and_the_reads()
         "easee_write",
         "ev_adapter",
         "outage_write",
+        "backup_reserve",
         "airco_write",
         "boiler_write",
         "alphaess_adapter",

@@ -79,6 +79,9 @@ async def test_advanced_page_has_only_optional_fields(
         "price_retention_days",
         "probe_hub",
         "probe_unit",
+        "probe_interval",
+        "managed_backup_reserve",
+        "inverter_guards_reserve",
     }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 

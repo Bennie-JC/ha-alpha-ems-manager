@@ -111,6 +111,12 @@ from .alphaess_recognition import (
     summarize_phase_voltage_discovery,
 )
 from .api import load_forecast_from
+from .backup_reserve import (
+    GUARD_INVERTER,
+    BackupReserveWriter,
+    async_write_backup_reserve,
+    reserve_target_source,
+)
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
 from .confidence import ConfidenceBreakdown, compute_confidence
@@ -213,6 +219,8 @@ from .const import (
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_INVERTER_GUARDS_RESERVE,
+    CONF_MANAGED_BACKUP_RESERVE,
     CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
     CONF_MIN_CHARGE_NET_BENEFIT_EUR,
@@ -227,6 +235,7 @@ from .const import (
     CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
+    CONF_PROBE_INTERVAL,
     CONF_PROBE_UNIT,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
@@ -292,6 +301,7 @@ from .const import (
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
@@ -458,6 +468,8 @@ from .const import (
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
     PRICE_UNAVAILABLE_OPTIONS_UNREADABLE,
     PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE,
+    PROBE_INTERVAL_MAX,
+    PROBE_INTERVAL_MIN,
     PROBE_PHASE_AFTER_REARM,
     PROBE_PHASE_AFTER_START,
     PROBE_PHASE_AFTER_STOP,
@@ -1208,6 +1220,21 @@ def _price_source_order(raw: Any) -> tuple[str, ...]:
 _REGISTER_PROBE_ROUND_TIMEOUT = 150.0
 
 
+def _restore_backup_reserve(coordinator: Any) -> None:
+    """Restore the writer's write counters from the runtime store."""
+    writer = getattr(coordinator, "backup_reserve", None)
+    if writer is None:
+        return
+    raw = coordinator.runtime_store.get("backup_reserve")
+    last = raw.get("last_at") if isinstance(raw, dict) else None
+    age = None
+    if isinstance(last, str) and (when := dt_util.parse_datetime(last)):
+        age = (dt_util.utcnow() - when).total_seconds()
+    writer.restore(
+        raw, day=dt_util.now().date().isoformat(), now=time.monotonic(), age_s=age
+    )
+
+
 def _probe_unit(raw: Any) -> int:
     """Return the probe slave id; anything unusable falls back to 1."""
     try:
@@ -1215,6 +1242,17 @@ def _probe_unit(raw: Any) -> int:
     except (TypeError, ValueError):
         return 1
     return unit if 1 <= unit <= 247 else 1
+
+
+def _probe_interval(raw: Any) -> float:
+    """Return the probe interval clamped to 60-900 s; invalid falls back to 900."""
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return PROBE_INTERVAL_SECONDS
+    if seconds != seconds:  # NaN
+        return PROBE_INTERVAL_SECONDS
+    return min(max(seconds, PROBE_INTERVAL_MIN), PROBE_INTERVAL_MAX)
 
 
 def _retention_days(raw: Any) -> int:
@@ -1385,6 +1423,12 @@ class SourceConfig:
     #: An empty hub name means no source and no traffic.
     probe_hub: str = ""
     probe_unit: int = 1
+    #: Seconds between probe rounds (60-900).
+    probe_interval: float = PROBE_INTERVAL_SECONDS
+    #: Managed backup reserve writer (off by default; cannot arm in this release).
+    managed_backup_reserve: bool = False
+    #: Kill switch: release the reserve hold while the inverter guards it.
+    inverter_guards_reserve: bool = True
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -1592,6 +1636,11 @@ class SourceConfig:
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
             probe_hub=str(value(CONF_PROBE_HUB) or "").strip(),
             probe_unit=_probe_unit(value(CONF_PROBE_UNIT)),
+            probe_interval=_probe_interval(value(CONF_PROBE_INTERVAL)),
+            managed_backup_reserve=bool(value(CONF_MANAGED_BACKUP_RESERVE, False)),
+            inverter_guards_reserve=bool(
+                value(CONF_INVERTER_GUARDS_RESERVE, DEFAULT_INVERTER_GUARDS_RESERVE)
+            ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
             auto_dashboard=bool(value(CONF_AUTO_DASHBOARD, DEFAULT_AUTO_DASHBOARD)),
@@ -2464,6 +2513,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Read-only register probe (never writes); its ``result`` is for diagnostics.
         self.register_probe: ProbeRunner | None = None
         self._register_probe_task: asyncio.Task[None] | None = None
+        #: Managed backup reserve writer; unarmed while the register is unconfirmed.
+        self.backup_reserve = BackupReserveWriter()
         self.store = LearningStore(hass, entry.entry_id)
         #: Holds the forecast error trend across restarts.
         self.runtime_store = EmsRuntimeStore(hass, entry.entry_id)
@@ -3311,13 +3362,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Start the read-only probe in its own task; it never blocks a refresh.
 
         Without a configured hub there is no reader and no task, so no call is
-        ever made. Later rounds go through the runner's own 900 s gate.
+        ever made. Later rounds go through the runner's own interval gate.
         """
         hub = self.config.probe_hub
         reader = (
             HubHoldingReader(self.hass, hub, self.config.probe_unit) if hub else None
         )
-        runner = ProbeRunner(reader, time.monotonic)
+        runner = ProbeRunner(
+            reader, time.monotonic, interval=self.config.probe_interval
+        )
         self.register_probe = runner
         if reader is None:
             return
@@ -3345,7 +3398,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Register probe round timed out")
             except Exception:
                 _LOGGER.debug("Register probe round failed", exc_info=True)
-            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+            await asyncio.sleep(runner.interval)
+
+    async def _async_backup_reserve_step(self, now: datetime) -> None:
+        """One managed backup reserve cycle. Never raises, never blocks a refresh.
+
+        The target is the emergency-reserve component, not the effective minimum
+        SoC. Armed only with the option on and a probe hub set.
+        """
+        writer = getattr(self, "backup_reserve", None)
+        if writer is None:
+            return
+        hub = self.config.probe_hub
+        if hub and writer._read is None:
+            reader = HubHoldingReader(self.hass, hub, self.config.probe_unit)
+            unit = self.config.probe_unit
+
+            async def _write(register: int, level: int) -> None:
+                await async_write_backup_reserve(self.hass, hub, unit, register, level)
+
+            writer.bind(reader.read_holding_registers, _write)
+        writer.probe_interval_s = self.config.probe_interval
+        before = (writer.to_dict()["total"], writer.mismatch)
+        try:
+            await writer.async_step(
+                now=time.monotonic(),
+                day=now.date().isoformat(),
+                now_iso=now.isoformat(),
+                option_on=self.config.managed_backup_reserve,
+                release_enabled=self.config.inverter_guards_reserve,
+                hub_set=bool(hub),
+                reserve_pct=self._reserve_percent_now(),
+                target_source=reserve_target_source(
+                    self.emergency_reserve,
+                    self.config.emergency_reserve_override_percent,
+                ),
+                cutoff_pct=read_discharge_cutoff_percent(self.hass),
+                outage_suspected=self._outage_gate_open(),
+            )
+            if (writer.to_dict()["total"], writer.mismatch) != before:
+                self.runtime_store.set_section("backup_reserve", writer.to_dict())
+        except Exception:
+            _LOGGER.debug("Backup reserve step failed", exc_info=True)
 
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.
@@ -3373,6 +3467,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.reserve_raise = ReserveRaiseState.from_dict(
             self.runtime_store.get("reserve_raise")
         )
+        _restore_backup_reserve(self)
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
         restore_bias_correction(self)  # corrections survive a restart
@@ -4188,6 +4283,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if getattr(self, "_soc_evaluation_pending", False):
             return
+        if self._inverter_guards_reserve():
+            return  # the inverter is the one guard: no hold evaluation to trigger
         new_state = event.data.get("new_state")
         if new_state is None or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             return
@@ -9896,6 +9993,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return await self._async_release_floor_hold(now, snapshot, active)
         return False
 
+    def _outage_gate_open(self) -> bool:
+        """The one outage evaluation shared by the hold path and the reserve writer."""
+        return bool(
+            getattr(self, "_outage_active", False) or self._outage_source_blind()
+        )
+
     def _outage_source_blind(self) -> bool:
         """Whether a configured outage source cannot see the grid right now.
 
@@ -10032,9 +10135,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             mode=mode,
         )
 
+    def _inverter_guards_reserve(self) -> bool:
+        """Whether the inverter's backup reserve is the one guard right now.
+
+        Read from the writer at decision time (never the diagnostics). False
+        whenever any condition fails, so the EMS hold stays as the fallback.
+        """
+        writer = getattr(self, "backup_reserve", None)
+        guard = getattr(writer, "guard", None)
+        if not callable(guard):
+            return False
+        try:
+            return guard()[0] == GUARD_INVERTER
+        except Exception:
+            return False
+
     @callback
     def _floor_hold_needed_now(self, floor: int, holding: bool) -> bool:
-        """Return whether a power-0 hold may exist at the current SoC (hysteresis)."""
+        """Return whether a power-0 hold may exist at the current SoC (hysteresis).
+
+        Never while the inverter guards the reserve (one guard, never both).
+        """
+        if self._inverter_guards_reserve():
+            return False
         return floor_hold_needed(
             soc_percent=self._read_soc_percent(),
             floor_percent=floor,
@@ -13053,6 +13176,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # restart no plan is built: its floor would be the protection floor.
         gate_closed_at_build = self.reserve_gate_state == "closed"
         plan = None if gate_closed_at_build else self._build_battery_plan(**plan_kwargs)
+        await self._async_backup_reserve_step(now)
 
         # **Written once per past day, and only here. beta.42.**
         #
