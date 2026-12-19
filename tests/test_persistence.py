@@ -394,3 +394,31 @@ async def test_malformed_floor_hold_reads_as_none(
     store = LearningStore(hass, "entry-bad")
     await store.async_load("UTC")
     assert store.floor_hold is None
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        {"floor_percent": 20, "written_at": "2020-01-01T00:00:00+00:00", "extra": 1},
+        {"floor_percent": True, "written_at": "2027-01-12T10:00:00+00:00"},
+        {"floor_percent": 20},
+        {"written_at": "2027-01-12T10:00:00+00:00"},
+    ],
+)
+async def test_old_floor_hold_value_loads_without_error(
+    hass: HomeAssistant, hass_storage: dict, old
+) -> None:
+    """An old or odd stored hold loads without raising; unusable shapes drop."""
+    hass_storage[storage_key("entry-old")] = {
+        "version": STORAGE_VERSION,
+        "key": storage_key("entry-old"),
+        "data": {"days": {}, "execution": {"floor_hold": old}},
+    }
+    store = LearningStore(hass, "entry-old")
+    await store.async_load("UTC")
+    usable = store.floor_hold is not None
+    assert usable == (
+        old.get("floor_percent") == 20 and isinstance(old.get("written_at"), str)
+    )
+    if usable:
+        assert set(store.floor_hold) == {"floor_percent", "written_at"}

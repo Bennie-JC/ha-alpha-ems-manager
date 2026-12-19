@@ -1256,9 +1256,19 @@ class LearningStore:
                         self.execution_revisions[plan_id] = dict(value)
             record = execution.get("record")
             self.execution_record = dict(record) if isinstance(record, dict) else None
-            # Absent or malformed reads as no hold, never as an assertion of one.
+            # Absent, malformed or from an older version: reads as no hold, never
+            # as an assertion of one. Only the restart memory of the fallback
+            # hold is kept; the coordinator still checks its age before use.
             hold = execution.get("floor_hold")
-            self.floor_hold = dict(hold) if isinstance(hold, dict) else None
+            percent = hold.get("floor_percent") if isinstance(hold, dict) else None
+            written = hold.get("written_at") if isinstance(hold, dict) else None
+            self.floor_hold = (
+                {"floor_percent": percent, "written_at": written}
+                if isinstance(percent, int)
+                and not isinstance(percent, bool)
+                and isinstance(written, str)
+                else None
+            )
             # Only a literal True is a claim; anything else reads as none.
             self.pv_off = execution.get("pv_off") is True
             # Absent or invalid (non-numeric, bool, NaN, outside 0..100) reads as
