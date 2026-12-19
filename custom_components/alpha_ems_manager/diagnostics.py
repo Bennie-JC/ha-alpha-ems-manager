@@ -2115,6 +2115,11 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "value_per_kwh_throughput": wear.eur_per_kwh_throughput,
         "cost_per_full_cycle": cycle_cost,
         "average_eur_per_dc_kwh": inputs.get("average_eur_per_dc_kwh"),
+        "undiscounted_eur_per_dc_kwh": inputs.get("undiscounted_eur_per_dc_kwh"),
+        "applied_eur_per_dc_kwh": inputs.get("applied_eur_per_dc_kwh"),
+        # Diagnostic only, never fed to the planner.
+        "stress_eur_per_dc_kwh": inputs.get("stress_eur_per_dc_kwh"),
+        "evidence_days": inputs.get("evidence_days"),
         # A stored option is only a floor; true when a value above 0 is stored.
         "floor_from_option": inputs.get("floor_eur_per_ac_kwh") is not None,
         "floor_eur_per_ac_kwh": inputs.get("floor_eur_per_ac_kwh"),

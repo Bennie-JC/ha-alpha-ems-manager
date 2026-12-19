@@ -32,7 +32,10 @@ from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     derive_wear_eur_per_dc_kwh,
     resolve_wear_dc,
 )
-from custom_components.alpha_ems_manager.ems_bridge import usage_ratio_for
+from custom_components.alpha_ems_manager.ems_bridge import (
+    evidence_days_for,
+    usage_ratio_for,
+)
 
 CAPACITY_KWH = 10.0
 INVESTMENT_EUR, RESIDUAL_PERCENT, WARRANTY_CYCLES = 5000.0, 10.0, 4000.0
@@ -80,7 +83,16 @@ def _stub(state: WearExposureState) -> SimpleNamespace:
 
 def _resolve(state: WearExposureState):
     ratio = usage_ratio_for(_stub(state), OPTIONS)
-    resolution = resolve_wear_dc(OPTIONS, CAPACITY_KWH, "system", 1.0, 1.0, None, ratio)
+    resolution = resolve_wear_dc(
+        OPTIONS,
+        CAPACITY_KWH,
+        "system",
+        1.0,
+        1.0,
+        None,
+        ratio,
+        evidence_days=evidence_days_for(_stub(state)),
+    )
     return ratio, resolution
 
 
