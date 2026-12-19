@@ -25,7 +25,10 @@ from types import SimpleNamespace
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
-from custom_components.alpha_ems_manager.alphaess_device import build_command
+from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_CUTOFF_SOC,
+    build_command,
+)
 from custom_components.alpha_ems_manager.control import (
     ControlIntent,
     align_with_decision,
@@ -42,9 +45,7 @@ from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
 
 from .test_floor_enforcement_own_mode import NOW, _coordinator, _fake, _reserve
 from .test_floor_hold_gap import (
-    _arm_own_charge,
-    _assert_hold,
-    _enforce,
+    FLOOR,
     _lp,
     _run,
     _tick_ready,
@@ -201,60 +202,29 @@ def test_a_closed_quarter_is_not_an_open_recovery_quarter() -> None:
     assert coord._recovery_quarter_open(NOW) is False
 
 
-# --- Sites 3-5: without a run record the floor hold is written ---------------
+# --- The tick writes no hold (hold via dispatch is removed) -----------------
 
 
-async def test_the_enforcement_writes_the_hold_beside_an_open_quarter(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _lp(hass, executed=_newer_hold().power_kw)
-    coord._quarter = _quarter()
-    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    _assert_hold(fake, coord)
+def _assert_no_hold(fake, coord) -> None:
+    registers = fake.read_back()
+    assert registers[DISPATCH_CUTOFF_SOC] != float(FLOOR)
+    assert fake.inverter_mode() != "dispatch"
+    assert getattr(coord, "_floor_hold", None) is None
 
 
-async def test_the_enforcement_writes_the_hold_for_an_open_run_without_a_record(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _lp(hass, executed=_newer_hold().power_kw)
-    coord._carried = _run(opens=NOW)
-    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
-    _assert_hold(fake, coord)
-
-
-async def test_a_run_record_beside_the_open_quarter_is_busy(
-    hass: HomeAssistant,
-) -> None:
-    fake = _fake(hass)
-    coord = _lp(hass, executed=_newer_hold().power_kw)
-    coord._quarter = _quarter()
-    coord._carried = _run(opens=NOW)
-    # The run armed and its charge runs.
-    await _arm_own_charge(hass)
-    coord.store.execution_record = {"run_id": "run-1"}
-    writes = fake.total_writes
-    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_BUSY
-    assert fake.total_writes == writes
-
-
-async def test_the_tick_holds_the_floor_for_a_below_reserve_hold_decision(
+async def test_the_tick_writes_no_hold_for_a_below_reserve_hold_decision(
     hass: HomeAssistant, monkeypatch
 ) -> None:
-    # The evidence state: admitted run, window open, quarter open, no record,
-    # the current decision a below-reserve hold, SoC below the rounded floor.
     fake = _fake(hass)
     coord = _lp(hass, kw=RECOVERY_KW, executed=_newer_hold().power_kw)
     coord._quarter = _quarter()
     coord._carried = _run(opens=NOW)
-    ticks = _tick_ready(coord, monkeypatch, fake)
+    _tick_ready(coord, monkeypatch, fake)
     await coord._async_correct_setpoint(NOW)
-    _assert_hold(fake, coord)
-    assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
+    _assert_no_hold(fake, coord)
 
 
-async def test_the_tick_holds_the_floor_in_own_mode_beside_an_open_quarter(
+async def test_the_tick_writes_no_hold_in_own_mode_beside_an_open_quarter(
     hass: HomeAssistant, monkeypatch
 ) -> None:
     fake = _fake(hass)
@@ -262,7 +232,6 @@ async def test_the_tick_holds_the_floor_in_own_mode_beside_an_open_quarter(
     coord._read_soc_percent = lambda: 21.0
     coord._quarter = _quarter()
     coord._carried = _run(opens=NOW)
-    ticks = _tick_ready(coord, monkeypatch, fake)
+    _tick_ready(coord, monkeypatch, fake)
     await coord._async_correct_setpoint(NOW)
-    _assert_hold(fake, coord)
-    assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
+    _assert_no_hold(fake, coord)

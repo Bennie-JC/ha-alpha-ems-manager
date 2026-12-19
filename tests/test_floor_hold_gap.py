@@ -23,9 +23,7 @@ from types import SimpleNamespace
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_device import (
-    DISPATCH_CUTOFF_SOC,
     DISPATCH_DURATION,
-    DISPATCH_POWER,
     plan_dispatch_arm,
     plan_marker_claim,
 )
@@ -35,7 +33,6 @@ from .test_floor_enforcement_own_mode import (
     NOW,
     _coordinator,
     _reserve,
-    _snapshot,
 )
 
 FLOOR = 23  # the rounded write floor of a 22 % plan floor
@@ -82,19 +79,6 @@ async def _arm_own_charge(hass, kw: float = -3.0) -> None:
         elif step.value is not None:
             data["value"] = step.value
         await hass.services.async_call(step.domain, step.service, data, blocking=True)
-
-
-async def _enforce(coord, hass, now=NOW):
-    return await coord._async_enforce_floor_hold(now, _snapshot(hass))
-
-
-def _assert_hold(fake, coord) -> None:
-    registers = fake.read_back()
-    assert coord._floor_hold_percent() == FLOOR
-    assert registers[DISPATCH_CUTOFF_SOC] == float(FLOOR)
-    assert registers[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
-    assert registers[DISPATCH_POWER] == 0.0
-    assert fake.inverter_mode() == "dispatch"
 
 
 # --- Fix 1: a step the quarter decision does not execute is a hold ----------

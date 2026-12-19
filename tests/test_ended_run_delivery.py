@@ -25,8 +25,8 @@ from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .conftest import BATTERY_POWER, BATTERY_SOC, set_sensor
 from .forecast_helpers import NORMAL, local
+from .start_cooldown_helpers import _admitted, _coordinator, _refresh
 from .test_beta24_live_charge import LiveSurface
-from .test_floor_hold_start_cooldown import _admitted, _coordinator, _refresh
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
