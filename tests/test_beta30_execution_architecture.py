@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     DISCHARGE_FAMILY,
     DISPATCH_DEADMAN_MINUTES,
+    DISPATCH_DURATION,
     DISPATCH_ENABLE,
     DISPATCH_POWER,
     SENSOR_DISPATCH_START,
@@ -737,7 +738,8 @@ async def test_the_tick_writes_a_correction_once_ownership_holds(
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
 
     written = [call.data["entity_id"] for call in live_surface.calls]
-    assert written == [DISPATCH_POWER], written
+    # The correction, then the per-minute dead-man renewal of the running run.
+    assert written == [DISPATCH_POWER, DISPATCH_DURATION], written
 
 
 def test_the_register_helper_survives_every_shape_of_reading() -> None:

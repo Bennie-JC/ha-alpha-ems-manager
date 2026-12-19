@@ -1232,6 +1232,9 @@ class AdmittedPlan:
     #: publication's first row had already been open too long to be admitted as it
     #: stood. See :func:`reanchored_target`.
     reanchored: bool = False
+    #: Whether this plan resumes the open quarter after a restart or reload, for
+    #: the rest of that quarter only. See :func:`resumed_rest_of_quarter`.
+    resumed: bool = False
 
     @property
     def admission_key(self) -> str:
@@ -1455,6 +1458,38 @@ def reanchored_target(target: Target, now: datetime) -> Target | None:
     return replace(target, quarter_schedule=tuple(later), window_start=first.start)
 
 
+def resumed_rest_of_quarter(plan: AdmittedPlan, now: datetime) -> AdmittedPlan | None:
+    """Return ``plan`` cut down to the rest of the quarter open at ``now``.
+
+    **Only for a restart or reload over our own run.** The delivery inside the
+    open quarter before the restart was never persisted, so it is unknown and is
+    not caught up. The open row keeps its power: every energy figure of that row
+    is scaled by the share of the quarter still ahead, so the rest of the quarter
+    delivers at most the plan power times the remaining time -- never more than
+    the row's own energy, whatever was delivered before. Rows that already ended
+    are dropped; later rows stay exactly as published.
+
+    ``None`` when no executable row covers ``now``: nothing is resumed then.
+    """
+    row = plan.row_covering(now)
+    if row is None or not row.executable:
+        return None
+    span = (row.end - row.start).total_seconds()
+    left = (row.end - now).total_seconds()
+    if span <= 0.0 or left <= 0.0:
+        return None
+    share = min(1.0, left / span)
+    rest = replace(
+        row,
+        battery_kwh=row.battery_kwh * share,
+        grid_authorised_kwh=row.grid_authorised_kwh * share,
+        grid_export_target_kwh=row.grid_export_target_kwh * share,
+        grid_export_caused_kwh=row.grid_export_caused_kwh * share,
+    )
+    later = tuple(other for other in plan.rows if other.start >= row.end)
+    return replace(plan, rows=(rest, *later), resumed=True)
+
+
 def run_opened_too_long_ago(run: CarriedRun) -> bool:
     """Return whether ``run`` was admitted after its first row had been open too long.
 
@@ -1535,8 +1570,14 @@ def carry_plan_verbose(
     run: CarriedRun | None,
     frozen_remaining_kwh: float | None = None,
     executable_intents: frozenset[str] = frozenset({EXECUTION_INTENT_GRID_CHARGE}),
+    resume_open_row: bool = False,
 ) -> tuple[AdmittedPlan | None, str | None]:
     """Return :func:`carry_plan`'s answer **and why**, when it declined.
+
+    ``resume_open_row`` is set only on the refresh that adopted our own run after
+    a restart or reload: the row open at ``now`` is then admitted for the rest of
+    its quarter (:func:`resumed_rest_of_quarter`) instead of being re-anchored to
+    the next boundary.
 
     **The one copy of the guard order lives here, and beta.36 added the second
     return value rather than a second copy of the logic.** ``carry_plan`` returned a
@@ -1571,7 +1612,17 @@ def carry_plan_verbose(
     # the skipped-boundary defect: the refresh lands a few seconds after the boundary
     # it is meant to open. A row that opened minutes ago is refused, because its
     # elapsed delivery was never measured.
-    if (now - candidate.starts_at).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
+    resumed = (
+        resume_open_row
+        and (now - candidate.starts_at).total_seconds()
+        > PLAN_ADMISSION_LOOKBACK_SECONDS
+        and resumed_rest_of_quarter(candidate, now)
+    )
+    if resumed:
+        # After a restart over our own run: the rest of the open quarter, at the
+        # row's power and with no catch-up for the unknown part before it.
+        candidate = resumed
+    elif (now - candidate.starts_at).total_seconds() > PLAN_ADMISSION_LOOKBACK_SECONDS:
         # **Re-anchored rather than refused.** Only this one clause is turned into
         # an admission; every other refusal above and below is unchanged.
         moved = reanchored_target(run.target, now)

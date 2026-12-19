@@ -156,8 +156,12 @@ hold of Alpha EMS lapses: it is stopped through the normal release, never renewe
 hold is written until the source reads good again. With no outage source configured nothing
 changes. The inverter's own discharge cutoff and the reserves are not touched.
 
-The check that adjusts power every minute **deliberately never extends it**. Otherwise a
-technical correction would extend a run the economics never extended.
+The check that adjusts power every minute also renews the duration of a running charge or
+discharge of Alpha EMS, so the short duration does not run out in the middle of a quarter.
+That renewal **never extends the run itself**: a run still ends when its target is reached,
+when its window ends or when the plan stops it. A duration that has already run out is
+never restarted, and nothing is renewed without a run Alpha EMS owns and the plan still
+admits.
 
 ---
 
@@ -195,13 +199,23 @@ started, not merely the starting of the next one.
 
 ## After a restart
 
-If Home Assistant restarts while a dispatch was running, Alpha EMS adopts it and **stops
-it** — it does not continue.
+If Home Assistant restarts (or the integration reloads) while a charge or discharge of
+Alpha EMS was running, Alpha EMS adopts it and does **not continue** it from where it was.
 
-That sounds harsh, but the alternative is worse. Progress inside the open quarter is not
-persisted, so after a restart Alpha EMS does not know how much has been delivered.
-Carrying on from an unknown position is guessing. The cost of stopping is bounded: at most
-the remainder of one quarter, and at the next quarter the plan simply makes a new one.
+Progress inside the open quarter is not persisted, so after a restart Alpha EMS does not
+know how much has been delivered. Carrying on from an unknown position is guessing, so
+nothing is caught up. Instead, when the fresh plan still admits the open quarter for this
+run, Alpha EMS starts it anew in the first refresh **for the rest of that quarter only**, at
+the plan's power. The rest of the quarter then delivers at most the plan's power times the
+remaining time, which is never more than the quarter's planned energy. A dispatch that is
+still running is taken over in place, without switching it off and on; one whose duration
+ran out during the restart is started once. The normal stops still apply: the target, the
+window end and the plan. Without a fresh plan that admits the open quarter, during an
+outage, or without a run Alpha EMS owns, the dispatch is stopped and not started again;
+the next admitted quarter starts a new one.
+
+Until that first refresh has run, the minute check leaves an adopted dispatch alone: it
+neither stops nor renews it, so its own short duration still bounds it.
 
 **Not every adoption is a restart.** If a live plan names exactly this dispatch, that is
 an ordinary quarter-boundary hand-over and progress stays known.
@@ -209,7 +223,7 @@ an ordinary quarter-boundary hand-over and progress stays known.
 **If the record cannot prove which dispatch is running, nothing happens.** No stop is
 issued against a dispatch of unprovable provenance; Alpha EMS leaves it to the dead-man.
 
-Reloading the integration behaves like a cold boot.
+Reloading the integration behaves like a restart.
 
 ---
 
