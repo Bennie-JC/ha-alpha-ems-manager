@@ -251,7 +251,7 @@ async def test_changed_after_two_reads_and_failure_keeps_previous():  # AC-4
             if count <= 3:
                 return [1] * count
             if self.round == 2 and address == 0x0800:
-                raise rp.ProbeReadError(rp.REASON_HUB_ERROR)
+                raise TimeoutError  # transient: a rejected block is not retried
             base = [5] * count
             if address == 0x0100 and self.round >= 2:
                 base[3] = 9  # one address differs from round one onwards
@@ -308,3 +308,99 @@ async def test_round_stays_within_budget_when_hub_never_answers():  # AC-6
     assert Silent.calls < 23  # later reads were skipped once the budget ran out
     clock.now += 899
     assert not await runner.async_maybe_run()
+
+
+_REJECTED = (0x0700, 0x2200)
+
+
+def _block_reads(hub, start):
+    return sum(1 for c in hub.calls if c[1] == start and c[2] > 3)
+
+
+async def _rounds(runner, clock, n):
+    for _ in range(n):
+        assert await runner.async_maybe_run()
+        clock.now += 900
+
+
+async def test_rejected_blocks_are_read_once_and_stay_unavailable():  # AC-1, AC-2
+    hub = RecordingHub(fail=set(_REJECTED))
+    runner, clock = _runner(hub)
+    for _ in range(3):
+        await _rounds(runner, clock, 1)
+        by = {b.name: b for b in runner.result.blocks}
+        for start in _REJECTED:
+            b = next(x for x in runner.result.blocks if x.start == start)
+            assert (b.status, b.reason, b.values) == ("unavailable", "hub_error", None)
+        assert sum(b.status == "ok" for b in by.values()) == 9
+    for start in _REJECTED:
+        assert _block_reads(hub, start) == 1
+    others = [s for _n, s, _c in rp.PROBE_BLOCKS if s not in _REJECTED]
+    assert all(_block_reads(hub, s) == 3 for s in others)
+
+
+class _Scripted:
+    def __init__(self, errors):
+        self.errors = errors  # address -> exception
+        self.calls = []
+        self.down = False
+
+    async def read_holding_registers(self, address, count):
+        self.calls.append((address, count))
+        if self.down:
+            raise rp.ProbeReadError(rp.REASON_HUB_ERROR)
+        if address in self.errors:
+            raise self.errors[address]
+        return [0] * count
+
+
+async def test_illegal_address_is_skipped_but_timeout_is_not():  # AC-3
+    reader = _Scripted(
+        {
+            0x2200: rp.ProbeReadError(rp.REASON_ILLEGAL_ADDRESS),
+            0x0700: TimeoutError(),
+        }
+    )
+    clock = Clock()
+    runner = ProbeRunner(reader, clock)
+    await _rounds(runner, clock, 3)
+    count = lambda a: sum(1 for c in reader.calls if c[0] == a and c[1] > 3)  # noqa: E731
+    assert count(0x2200) == 1
+    assert count(0x0700) == 3
+    reasons = {b.start: b.reason for b in runner.result.blocks if b.reason}
+    assert reasons == {0x2200: "illegal_address", 0x0700: "timeout"}
+
+
+async def test_nothing_is_cached_when_every_read_fails():  # AC-4
+    reader = _Scripted({})
+    reader.down = True
+    clock = Clock()
+    runner = ProbeRunner(reader, clock)
+    await _rounds(runner, clock, 1)
+    assert runner._skipped == {}
+    first = len(reader.calls)
+    reader.down = False
+    await _rounds(runner, clock, 1)
+    assert len(reader.calls) == 2 * first
+    assert all(b.status == "ok" for b in runner.result.blocks)
+
+
+async def test_skip_logs_one_debug_record_and_nothing_louder(caplog):  # AC-5
+    import logging
+
+    hub = RecordingHub(fail=set(_REJECTED))
+    runner, clock = _runner(hub)
+    with caplog.at_level(logging.DEBUG, logger=rp.__name__):
+        await _rounds(runner, clock, 3)
+    records = [r for r in caplog.records if r.name == rp.__name__]
+    assert len(records) == 2
+    assert {r.levelno for r in records} == {logging.DEBUG}
+
+
+async def test_new_runner_probes_rejected_blocks_again():  # AC-6
+    hub = RecordingHub(fail=set(_REJECTED))
+    for _ in range(2):
+        runner, clock = _runner(hub)
+        await _rounds(runner, clock, 2)
+    for start in _REJECTED:
+        assert _block_reads(hub, start) == 2
