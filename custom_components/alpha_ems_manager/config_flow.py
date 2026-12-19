@@ -167,6 +167,7 @@ from .const import (
     CONF_PERMIT_PV_CURTAIL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
+    CONF_PROBE_INTERVAL,
     CONF_PROBE_UNIT,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_INVESTMENT_EUR,
@@ -313,6 +314,8 @@ from .const import (
     MIN_MIN_CHARGE_NET_BENEFIT_EUR,
     MIN_MINIMUM_TRADE_GAIN_EUR,
     PRICE_SOURCES,
+    PROBE_INTERVAL_MAX,
+    PROBE_INTERVAL_MIN,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
     STEERING_ALPHAESS_OWN,
@@ -2098,6 +2101,17 @@ def _validate_netting_baseline(
     return {}
 
 
+def _clamped_probe_interval(raw: Any) -> int:
+    """Stored probe interval clamped into the allowed range for pre-filling."""
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return int(PROBE_INTERVAL_MAX)
+    if seconds != seconds:  # NaN
+        return int(PROBE_INTERVAL_MAX)
+    return int(min(max(seconds, PROBE_INTERVAL_MIN), PROBE_INTERVAL_MAX))
+
+
 def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
     """Return the Advanced overrides of learned values; every field is optional.
 
@@ -3757,6 +3771,22 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     )
                 ),
                 vol.Optional(
+                    CONF_PROBE_INTERVAL,
+                    default=_clamped_probe_interval(current(CONF_PROBE_INTERVAL)),
+                ): vol.All(
+                    selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=PROBE_INTERVAL_MIN,
+                            max=PROBE_INTERVAL_MAX,
+                            step=1,
+                            unit_of_measurement="s",
+                            mode=selector.NumberSelectorMode.BOX,
+                        )
+                    ),
+                    vol.Coerce(float),
+                    vol.Range(min=PROBE_INTERVAL_MIN, max=PROBE_INTERVAL_MAX),
+                ),
+                vol.Optional(
                     CONF_MANAGED_BACKUP_RESERVE,
                     default=bool(
                         current(
@@ -3817,6 +3847,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ).strip()
                 if CONF_PROBE_UNIT in user_input:
                     merged[CONF_PROBE_UNIT] = int(user_input[CONF_PROBE_UNIT])
+                if CONF_PROBE_INTERVAL in user_input:
+                    merged[CONF_PROBE_INTERVAL] = int(user_input[CONF_PROBE_INTERVAL])
                 if CONF_MANAGED_BACKUP_RESERVE in user_input:
                     merged[CONF_MANAGED_BACKUP_RESERVE] = bool(
                         user_input[CONF_MANAGED_BACKUP_RESERVE]

@@ -482,7 +482,7 @@ Rapportageblok naast `emergency_reserve.enforcement`, zonder gedragswijziging. H
 
 ## Wat las de register-probe? (`register_probe`-blok)
 
-Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit een schrijfactie). Eén ronde bij het opstarten, daarna hooguit één per 900 s. Sleutels: `enabled`, `last_read_at`, `interval_seconds`, `registers` en `blocks`.
+Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit een schrijfactie). Eén ronde bij het opstarten, daarna hooguit één per interval (optie `probe_interval`, 60 tot 900 s, standaard 900 s; `interval_seconds` meldt de ingestelde waarde). Stel een laag interval in terwijl je omvormerinstellingen vergelijkt. Sleutels: `enabled`, `last_read_at`, `interval_seconds`, `registers` en `blocks`.
 
 `blocks` bevat per configuratieblok één regel (elf, belangrijkste blokken eerst), elk in zijn geheel met één lezing gelezen. Wijzig één instelling in de leveranciersapp, wacht op de volgende ronde en kijk naar `changed`:
 

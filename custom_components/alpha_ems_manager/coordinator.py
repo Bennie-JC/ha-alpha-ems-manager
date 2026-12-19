@@ -235,6 +235,7 @@ from .const import (
     CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PROBE_HUB,
+    CONF_PROBE_INTERVAL,
     CONF_PROBE_UNIT,
     CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
@@ -467,6 +468,8 @@ from .const import (
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
     PRICE_UNAVAILABLE_OPTIONS_UNREADABLE,
     PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE,
+    PROBE_INTERVAL_MAX,
+    PROBE_INTERVAL_MIN,
     PROBE_PHASE_AFTER_REARM,
     PROBE_PHASE_AFTER_START,
     PROBE_PHASE_AFTER_STOP,
@@ -1241,6 +1244,17 @@ def _probe_unit(raw: Any) -> int:
     return unit if 1 <= unit <= 247 else 1
 
 
+def _probe_interval(raw: Any) -> float:
+    """Return the probe interval clamped to 60-900 s; invalid falls back to 900."""
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return PROBE_INTERVAL_SECONDS
+    if seconds != seconds:  # NaN
+        return PROBE_INTERVAL_SECONDS
+    return min(max(seconds, PROBE_INTERVAL_MIN), PROBE_INTERVAL_MAX)
+
+
 def _retention_days(raw: Any) -> int:
     """Return the stored retention in days (0 = unlimited), default if invalid."""
     value = _optional_number(raw)
@@ -1409,6 +1423,8 @@ class SourceConfig:
     #: An empty hub name means no source and no traffic.
     probe_hub: str = ""
     probe_unit: int = 1
+    #: Seconds between probe rounds (60-900).
+    probe_interval: float = PROBE_INTERVAL_SECONDS
     #: Managed backup reserve writer (off by default; cannot arm in this release).
     managed_backup_reserve: bool = False
     #: Kill switch: release the reserve hold while the inverter guards it.
@@ -1620,6 +1636,7 @@ class SourceConfig:
             entsoe_token=str(value(CONF_ENTSOE_TOKEN) or "").strip(),
             probe_hub=str(value(CONF_PROBE_HUB) or "").strip(),
             probe_unit=_probe_unit(value(CONF_PROBE_UNIT)),
+            probe_interval=_probe_interval(value(CONF_PROBE_INTERVAL)),
             managed_backup_reserve=bool(value(CONF_MANAGED_BACKUP_RESERVE, False)),
             inverter_guards_reserve=bool(
                 value(CONF_INVERTER_GUARDS_RESERVE, DEFAULT_INVERTER_GUARDS_RESERVE)
@@ -3345,13 +3362,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Start the read-only probe in its own task; it never blocks a refresh.
 
         Without a configured hub there is no reader and no task, so no call is
-        ever made. Later rounds go through the runner's own 900 s gate.
+        ever made. Later rounds go through the runner's own interval gate.
         """
         hub = self.config.probe_hub
         reader = (
             HubHoldingReader(self.hass, hub, self.config.probe_unit) if hub else None
         )
-        runner = ProbeRunner(reader, time.monotonic)
+        runner = ProbeRunner(
+            reader, time.monotonic, interval=self.config.probe_interval
+        )
         self.register_probe = runner
         if reader is None:
             return
@@ -3379,7 +3398,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Register probe round timed out")
             except Exception:
                 _LOGGER.debug("Register probe round failed", exc_info=True)
-            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+            await asyncio.sleep(runner.interval)
 
     async def _async_backup_reserve_step(self, now: datetime) -> None:
         """One managed backup reserve cycle. Never raises, never blocks a refresh.
@@ -3399,6 +3418,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await async_write_backup_reserve(self.hass, hub, unit, register, level)
 
             writer.bind(reader.read_holding_registers, _write)
+        writer.probe_interval_s = self.config.probe_interval
         before = (writer.to_dict()["total"], writer.mismatch)
         try:
             await writer.async_step(
