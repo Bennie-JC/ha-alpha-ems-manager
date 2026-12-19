@@ -328,7 +328,7 @@ PINNED_2027 = {
     "tibber": {
         "purchase_markup": "assumed",
         "fixed_monthly": "assumed",
-        "feed_in_fee_per_kwh": "confirmed",
+        "feed_in_fee_per_kwh": "assumed",
     },
     "anwb-energie": {
         "purchase_markup": "assumed",

@@ -456,6 +456,51 @@ def test_bundled_tibber_conflicting_markup_is_noted_not_picked_silently():
     assert profile_at(reg, "tibber", "dynamic", date(2026, 8, 31)) is None
 
 
+def test_bundled_tibber_2027_feed_in_fee_is_assumed_and_unconfirmed():
+    reg = load_bundled()
+    profile = profile_at(reg, "tibber", "dynamic", date(2027, 3, 1))
+    fee = next(c for c in profile.components if c.kind == "feed_in_fee_per_kwh")
+    assert fee.value == 0.018
+    assert fee.incl_vat is True
+    assert fee.confirmed is False
+    assert fee.status == "assumed"
+    assert fee.source_url == "https://tibber.com/nl/energiecontract"
+    assert "verkoopvergoeding" in fee.note
+
+    start = datetime(2027, 3, 1, 10, 0, tzinfo=UTC)
+
+    def tariff(registry):
+        (t,) = supplier_quarter_tariffs(
+            [0.10],
+            [start],
+            registry,
+            "tibber",
+            "dynamic",
+            UTC,
+            energy_tax_excl=0.1,
+            vat=0.21,
+        )
+        return t
+
+    # Unconfirmed: the diagnostics list it and it does not move the price.
+    t = tariff(reg)
+    assert "feed_in_fee_per_kwh" in t.unconfirmed_kinds
+    assert t.net_feed_in == pytest.approx(0.10)
+    # Once confirmed, the feed-in price is the market price minus the fee.
+    comps = tuple(
+        dataclasses.replace(c, confirmed=True) if c is fee else c
+        for c in profile.components
+    )
+    confirmed = dataclasses.replace(
+        reg,
+        profiles=tuple(
+            dataclasses.replace(p, components=comps) if p is profile else p
+            for p in reg.profiles
+        ),
+    )
+    assert tariff(confirmed).net_feed_in == pytest.approx(0.10 - 0.018)
+
+
 def test_load_effective_without_override_is_bundled():
     reg, state = load_effective(None)
     assert reg == load_bundled()
@@ -553,7 +598,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     assert got["tibber"] == {
         "purchase_markup": 0.018,
         "fixed_monthly": 6.99,
-        "feed_in_fee_per_kwh": 0.0,
+        "feed_in_fee_per_kwh": 0.018,
     }
     assert got["anwb-energie"] == {
         "purchase_markup": 0.017,
@@ -572,7 +617,7 @@ _SOURCED_CONFIRMED = {
     ("frank-energie", 2027): {"feed_in_markup"},
     ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus", "purchase_markup"},
     ("tibber", 2026): {"feed_in_fee_per_kwh"},
-    ("tibber", 2027): {"feed_in_fee_per_kwh"},
+    ("tibber", 2027): set(),
     ("anwb-energie", 2026): set(),
     ("anwb-energie", 2027): {"feed_in_fee_per_kwh"},
     ("nextenergy", 2026): set(),
