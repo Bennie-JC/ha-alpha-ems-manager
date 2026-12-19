@@ -434,7 +434,7 @@ A missing override file is normal and is not an error.
 ## Battery warranty source
 
 The default expected life (10,000 cycles, `battery_expected_life_cycles`) is a technical
-figure used as the wear divisor, not a warranty. The warranty terms (3,110 cycles, 10 years,
+figure used as the wear divisor, not a warranty. The legacy key `battery_warranty_cycles` (now labelled "Battery expected life, legacy (cycles)") is still read when the new key is unset; there is no migration and the stored value is kept. The warranty terms (3,110 cycles, 10 years,
 70% end-of-warranty capacity) come from the AlphaESS document "Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series
 (EU, systems installed from 2026-01-01)":
 <https://www.alphaess.com//Public/Uploads/files/20260115/20260115044658444_1083101_685473.pdf>

@@ -605,7 +605,7 @@ module cost; a hybrid boiler is not included) and a rated battery life of 10000 
 22.8 kWh. That gives 9750 / (10000 x 22.8 x 2), about 0.0214 EUR per kWh throughput, with
 charge and discharge each counted and the wear counted once per cycle. These are defaults:
 change the investment, subsidy, residual value and expected life (`battery_expected_life_cycles`, the wear divisor;
-the older `battery_warranty_cycles` is a legacy alias and the new key wins when both are
+the older `battery_warranty_cycles` is a legacy alias (read only when the new key is unset; it is a technical life, not the warranty of 3,110 cycles or 10 years) and the new key wins when both are
 set) in the economics step to match your installation. The marginal value then follows the limit that ends the battery life first
 (calendar or cycles): the estimated cycles per year against the expected life cycles divided by
 `calendar_life_years`, never below `marginal_wear_floor`, and the capacity trend. When no

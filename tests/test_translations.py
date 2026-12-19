@@ -1151,3 +1151,17 @@ def test_export_margin_description_names_the_shipped_default(
     step = json.loads(path.read_text(encoding="utf-8"))["options"]["step"]["advanced"]
     assert step["data"]["battery_export_margin_eur_per_kwh"]
     assert default_text in step["data_description"]["battery_export_margin_eur_per_kwh"]
+
+
+def test_legacy_warranty_key_is_not_labelled_as_a_warranty() -> None:
+    """The legacy key holds the technical life, so it is never named a warranty."""
+    root = Path(__file__).resolve().parents[1]
+    tr = root / "custom_components" / "alpha_ems_manager" / "translations"
+    for lang, banned in (("en", "warranty"), ("nl", "garantie")):
+        step = json.loads((tr / f"{lang}.json").read_text(encoding="utf-8"))["options"][
+            "step"
+        ]["economics"]
+        label = step["data"]["battery_warranty_cycles"].lower()
+        text = step["data_description"]["battery_warranty_cycles"].lower()
+        assert banned not in label
+        assert "battery_expected_life_cycles" in text
