@@ -273,22 +273,15 @@ is no middle step.
   retry stops the dispatch and cleans up (`_async_stop_failed_mode1`, enable
   off first, cleanup only after the stop reads back). The cutoff setting
   entity is never written. Verified by `tests/test_mode1_live_action.py`.
-- **PV off (curtail).** Sent by `_async_pv_switch`, first in the physical tick,
-  through the same send site (no new write site). It needs the PV-switch flag,
-  the LP's own curtail row for the current quarter with a negative export value
-  (`LiveSelector.curtail_rows`), and a battery that cannot take the surplus:
-  the read-back SoC at or above the readable maximum SoC, or the read-back
-  charge limit at or below the PV surplus (`ems/execution/pv_curtail.py`;
-  unreadable means refuse, no constants). The command is the floor hold (mode 2,
-  power 0, cutoff `max(write floor, read-back cutoff)`) with PV off; the cutoff
-  setting entity is never written. First use: while no PV command is recorded
-  the PV-off counts only with a matching read-back, otherwise PV is switched on
-  again and no further PV-off is sent. The claim is persisted as `pv_off` in the
-  `execution` section of the learning store (additive key, no schema bump) and
-  read through `_holds_pv_off_claim`. A restart with the claim sends PV on before
-  any other write; the end of the window, a missing plan, a closed flag and every
-  cleanup (a PV-on step that reads back on) end in PV on. Verified by
-  `tests/test_pv_curtail_switch.py`.
+- **PV off (curtail).** No PV-off command is written any more, and the LP never
+  plans a curtail under `ems_lp` steering (`curtail_decision`, reason
+  `no_executable_curtail_path`). `_async_pv_switch` only releases a leftover
+  claim: a PV-off claim persisted as `pv_off` in the `execution` section of the
+  learning store (read through `_holds_pv_off_claim`) is ended by sending PV on,
+  first in the physical tick, through the same send site (no new write site). A
+  restart with the claim sends PV on before any other write; the end of the
+  window, a missing plan, a closed flag and every cleanup end in PV on. Verified
+  by `tests/test_pv_curtail_switch.py`.
 - **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
   arm with the PV switch off are gated. Neither may jump from or to discharge:
   the state passes through hold, and a change inside the dwell is reported.

@@ -24,16 +24,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_PV_SWITCH,
     plan_dispatch_cleanup,
 )
-from custom_components.alpha_ems_manager.ems.execution.pv_curtail import (
-    PV_OFF_REFUSE_BATTERY_CAN_TAKE,
-    PV_OFF_REFUSE_BATTERY_UNREADABLE,
-    PV_OFF_REFUSE_EXPORT_NOT_NEGATIVE,
-    PV_OFF_REFUSE_FIRST_USE_FAILED,
-    PV_OFF_REFUSE_FLAG_CLOSED,
-    PV_OFF_REFUSE_NO_CURTAIL_ROW,
-    battery_unable_to_take,
-    pv_off_refusal,
-)
 from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
 from custom_components.alpha_ems_manager.storage import LearningStore
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
@@ -50,48 +40,6 @@ from .test_mode1_live_action import (
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 # -- the pure decision ---------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("soc", "ceiling", "limit", "surplus", "expected"),
-    [
-        (60.0, 97.0, 5.0, 2.0, False),  # room and power: able
-        (97.0, 97.0, 5.0, 2.0, True),  # at the readable maximum SoC
-        (99.0, 97.0, 5.0, 2.0, True),  # above it
-        (60.0, 97.0, 2.0, 2.0, True),  # charge limit equal to the surplus
-        (60.0, 97.0, 1.5, 2.0, True),  # charge limit below the surplus
-        (None, 97.0, 5.0, 2.0, None),
-        (60.0, None, 5.0, 2.0, None),
-        (60.0, 97.0, None, 2.0, None),
-        (60.0, 97.0, 5.0, None, None),
-        (float("nan"), 97.0, 5.0, 2.0, None),
-        (60.0, 97.0, float("inf"), 2.0, None),
-    ],
-)
-def test_battery_unable_to_take(soc, ceiling, limit, surplus, expected) -> None:
-    assert battery_unable_to_take(soc, ceiling, limit, surplus) is expected
-
-
-def _refusal(**kwargs):
-    base = {
-        "flag_open": True,
-        "curtail_row": True,
-        "export_value_eur_kwh": -0.03,
-        "unable": True,
-    }
-    return pv_off_refusal(**{**base, **kwargs})
-
-
-def test_pv_off_refusal_names_each_condition() -> None:
-    assert _refusal() is None
-    assert _refusal(flag_open=False) == PV_OFF_REFUSE_FLAG_CLOSED
-    assert _refusal(curtail_row=False) == PV_OFF_REFUSE_NO_CURTAIL_ROW
-    assert _refusal(export_value_eur_kwh=0.0) == PV_OFF_REFUSE_EXPORT_NOT_NEGATIVE
-    assert _refusal(export_value_eur_kwh=0.05) == PV_OFF_REFUSE_EXPORT_NOT_NEGATIVE
-    assert _refusal(export_value_eur_kwh=None) == PV_OFF_REFUSE_EXPORT_NOT_NEGATIVE
-    assert _refusal(unable=False) == PV_OFF_REFUSE_BATTERY_CAN_TAKE
-    assert _refusal(unable=None) == PV_OFF_REFUSE_BATTERY_UNREADABLE
-    assert _refusal(first_use_failed=True) == PV_OFF_REFUSE_FIRST_USE_FAILED
 
 
 # -- the persisted claim -------------------------------------------------------
@@ -384,11 +332,11 @@ def test_the_selector_publishes_only_the_lp_curtail_rows_with_value_and_surplus(
 @pytest.mark.parametrize(
     ("flag", "allowed", "reason"),
     [
-        (False, False, "steering_ems_lp_no_executable_command"),
-        (True, True, "allowed"),
+        (False, False, "no_executable_curtail_path"),
+        (True, False, "no_executable_curtail_path"),
     ],
 )
-def test_the_lp_may_plan_a_curtail_under_live_steering_only_with_the_pv_flag(
+def test_the_lp_never_plans_a_curtail_under_live_steering_whatever_the_pv_flag(
     flag, allowed, reason
 ) -> None:
     from custom_components.alpha_ems_manager import ems_bridge as bridge
