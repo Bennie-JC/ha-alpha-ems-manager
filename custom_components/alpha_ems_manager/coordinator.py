@@ -378,6 +378,7 @@ from .const import (
     FLOOR_ENFORCE_WRITTEN,
     FLOOR_HOLD_RENEW_MINUTES,
     FLOOR_HOLD_RENEW_SLACK_SECONDS,
+    GAP_REASON_RESTORED_RUN_NOT_STARTED,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -11025,6 +11026,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         del self._dispatch_gap_records[MAX_CONTROL_EVENTS_REPORTED:]
 
     @callback
+    def _note_restored_run_not_started(self, outcome: Any, now: datetime) -> None:
+        """Record a restored run that ended on its first refresh without starting."""
+        if not self._adopted_this_refresh or outcome.ended is None:
+            return
+        ended = outcome.ended_run
+        self._note_dispatch_gap(
+            {
+                "kind": "restored_run",
+                "at": now.isoformat(),
+                "reason": GAP_REASON_RESTORED_RUN_NOT_STARTED,
+                "ended": outcome.ended,
+                "run_id": None if ended is None else ended.run_id,
+            }
+        )
+
+    @callback
     def _note_tick_return(self, now: datetime, snapshot: Any, reason: str) -> None:
         """Record why a tick returned without a stop while a dispatch runs."""
         finishes = getattr(snapshot, "dispatch_timer_finishes_at", None)
@@ -14904,7 +14921,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
             reserve_breach=reserve_breach,
+            restored=self._adopted_this_refresh,
         )
+        self._note_restored_run_not_started(outcome, now)
         self._carried = outcome.carried
         self._carry_refusal = outcome.refused
         # **The quarter is carried in its own right, and after the run.** After,

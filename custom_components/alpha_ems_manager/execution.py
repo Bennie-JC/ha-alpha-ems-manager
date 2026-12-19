@@ -2534,6 +2534,7 @@ def carry_forward(
     final_campaigns: frozenset[str] = frozenset(),
     row_open: bool = False,
     reserve_breach: ReserveBreach = ReserveBreach.NO,
+    restored: bool = False,
 ) -> CarryOutcome:
     """Return the carried run after this refresh's publication.
 
@@ -2667,6 +2668,23 @@ def carry_forward(
     # still re-anchors ``stale_after`` and still refreshes the forward allowance, and
     # keeping the run here must not cost it either.
     if row_open:
+        return CarryOutcome(carried=carried)
+
+    # **A restored run is kept through an empty first publication. #3082.** After a
+    # restart the first refresh may publish nothing yet, and absence of a
+    # publication is not a withdrawal. Kept only while the run's own frozen
+    # schedule still has a planned charge row at or before ``window_end`` that has
+    # not ended (``now >= window_end`` has already returned above), and only for an
+    # *empty* publication: a complete publication that omits the run withdraws it.
+    if (
+        restored
+        and not targets
+        and carried.intent == EXECUTION_INTENT_GRID_CHARGE
+        and any(
+            row.executable and row.start <= carried.window_end and row.end > now
+            for row in carried.target.quarter_schedule
+        )
+    ):
         return CarryOutcome(carried=carried)
 
     if carried.stale_at(now):

@@ -207,3 +207,37 @@ async def test_armed_or_refused_rows_keep_their_refusals(
     row = list(coordinator._completed_quarters)[-1]
     assert row["armed"] is False
     assert row["refusals"] == ["no_command"]
+
+
+async def test_restored_run_that_does_not_start_records_its_reason(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+) -> None:
+    from custom_components.alpha_ems_manager.const import (
+        GAP_REASON_RESTORED_RUN_NOT_STARTED,
+    )
+    from custom_components.alpha_ems_manager.execution import carry_forward
+
+    from .test_beta27_quarter_execution import _restored_inputs, _restored_run
+    from .test_stage_b_carry_forward import published
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    start, end = _restored_inputs()
+    run = _restored_run(start, end, end)
+    other = published(end + timedelta(hours=3), end + timedelta(hours=4))
+    now = start + timedelta(minutes=5)
+    outcome = carry_forward(run, (other,), now, restored=True)
+
+    coordinator._adopted_this_refresh = False
+    coordinator._note_restored_run_not_started(outcome, now)
+    assert _reasons(coordinator, "restored_run") == []
+
+    coordinator._adopted_this_refresh = True
+    coordinator._note_restored_run_not_started(outcome, now)
+    assert _reasons(coordinator, "restored_run") == [
+        GAP_REASON_RESTORED_RUN_NOT_STARTED
+    ]
+    assert GAP_REASON_RESTORED_RUN_NOT_STARTED == "restored_run_not_started"
