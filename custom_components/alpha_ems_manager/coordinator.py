@@ -1230,6 +1230,9 @@ def _price_source_order(raw: Any) -> tuple[str, ...]:
     return DEFAULT_OWN_PRICE_SOURCE_ORDER
 
 
+#: Bound of the best-effort return to the emergency level on unload.
+_RELEASE_FINANCIAL_TIMEOUT_S = 15.0
+
 #: Upper bound for one probe round (eleven reads of 10 s each, plus slack).
 _REGISTER_PROBE_ROUND_TIMEOUT = 150.0
 
@@ -1245,7 +1248,11 @@ def _restore_backup_reserve(coordinator: Any) -> None:
     if isinstance(last, str) and (when := dt_util.parse_datetime(last)):
         age = (dt_util.utcnow() - when).total_seconds()
     writer.restore(
-        raw, day=dt_util.now().date().isoformat(), now=time.monotonic(), age_s=age
+        raw,
+        day=dt_util.now().date().isoformat(),
+        now=time.monotonic(),
+        age_s=age,
+        now_utc=dt_util.utcnow().timestamp(),
     )
 
 
@@ -3430,15 +3437,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Register probe round failed", exc_info=True)
             await asyncio.sleep(runner.interval)
 
-    async def _async_backup_reserve_step(self, now: datetime) -> None:
-        """One managed backup reserve cycle. Never raises, never blocks a refresh.
-
-        The target is the emergency-reserve component, not the effective minimum
-        SoC. Armed only with the option on and a probe hub set.
-        """
+    def _bind_backup_reserve_writer(self) -> Any:
+        """Bind the hub read and write once and return the writer (or ``None``)."""
         writer = getattr(self, "backup_reserve", None)
         if writer is None:
-            return
+            return None
         hub = self.config.probe_hub
         if hub and writer._read is None:
             reader = HubHoldingReader(self.hass, hub, self.config.probe_unit)
@@ -3449,27 +3452,63 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
             writer.bind(reader.read_holding_registers, _write)
         writer.probe_interval_s = self.config.probe_interval
-        before = (writer.to_dict()["total"], writer.mismatch)
+        return writer
+
+    async def _async_run_backup_reserve_step(
+        self, writer: Any, now: datetime, **financial: Any
+    ) -> None:
+        """Run one writer step and persist the writer when its state changed."""
+        before = writer.to_dict()
+        before_mismatch = writer.mismatch
+        await writer.async_step(
+            now=time.monotonic(),
+            day=now.date().isoformat(),
+            now_iso=now.isoformat(),
+            option_on=self.config.managed_backup_reserve,
+            release_enabled=self.config.inverter_guards_reserve,
+            hub_set=bool(self.config.probe_hub),
+            reserve_pct=self._reserve_percent_now(),
+            target_source=reserve_target_source(
+                self.emergency_reserve,
+                self.config.emergency_reserve_override_percent,
+            ),
+            cutoff_pct=read_discharge_cutoff_percent(self.hass),
+            outage_suspected=self._outage_gate_open(),
+            **financial,
+        )
+        if writer.to_dict() != before or writer.mismatch != before_mismatch:
+            self.runtime_store.set_section("backup_reserve", writer.to_dict())
+
+    async def _async_backup_reserve_step(self, now: datetime) -> None:
+        """One managed backup reserve cycle. Never raises, never blocks a refresh.
+
+        The target is the emergency-reserve component, not the effective minimum
+        SoC. Armed only with the option on and a probe hub set.
+        """
+        writer = self._bind_backup_reserve_writer()
+        if writer is None:
+            return
         try:
-            await writer.async_step(
-                now=time.monotonic(),
-                day=now.date().isoformat(),
-                now_iso=now.isoformat(),
-                option_on=self.config.managed_backup_reserve,
-                release_enabled=self.config.inverter_guards_reserve,
-                hub_set=bool(hub),
-                reserve_pct=self._reserve_percent_now(),
-                target_source=reserve_target_source(
-                    self.emergency_reserve,
-                    self.config.emergency_reserve_override_percent,
-                ),
-                cutoff_pct=read_discharge_cutoff_percent(self.hass),
-                outage_suspected=self._outage_gate_open(),
-            )
-            if (writer.to_dict()["total"], writer.mismatch) != before:
-                self.runtime_store.set_section("backup_reserve", writer.to_dict())
+            await self._async_run_backup_reserve_step(writer, now)
         except Exception:
             _LOGGER.debug("Backup reserve step failed", exc_info=True)
+
+    async def async_release_financial_reserve(self) -> None:
+        """Return a financially raised reserve to the emergency level (unload).
+
+        Best effort and bounded: it never raises and waits at most
+        ``_RELEASE_FINANCIAL_TIMEOUT_S``. With no raise active it writes nothing.
+        The end time of the raise and the startup check cover a failed write.
+        """
+        writer = self._bind_backup_reserve_writer()
+        if writer is None or not writer.financial_active:
+            return
+        try:
+            writer.drop_financial()
+            async with asyncio.timeout(_RELEASE_FINANCIAL_TIMEOUT_S):
+                await self._async_run_backup_reserve_step(writer, dt_util.now())
+        except Exception:
+            _LOGGER.debug("Financial reserve release failed", exc_info=True)
 
     async def async_prepare(self) -> None:
         """Load persisted history before entities are added.

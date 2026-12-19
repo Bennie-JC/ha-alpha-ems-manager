@@ -1,0 +1,237 @@
+"""Fail-safe of a financially raised reserve: bounded, persisted, enforced, released."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_MAX_RAISE_S,
+    MAX_WRITES_PER_DAY,
+    BackupReserveWriter,
+)
+from tests.test_backup_reserve_writer import FakeHub
+
+T0 = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+DAY = "2026-12-19"
+_MONO0 = time.monotonic()
+
+# The three emergency-reserve states [7f243f0f]: off, on-not-raised, on-raised.
+EMERGENCY_STATES = [
+    pytest.param(None, 10, id="off"),
+    pytest.param(20.0, 20, id="on-not-raised"),
+    pytest.param(60.0, 60, id="on-raised"),
+]
+
+
+def _writer(hub: FakeHub) -> BackupReserveWriter:
+    return BackupReserveWriter(read=hub.read, write=hub.write, settle_s=0)
+
+
+async def _step(
+    writer: BackupReserveWriter,
+    at: datetime,
+    reserve: float | None,
+    target: float | None = None,
+    until_s: float | None = None,
+    soc: float = 90.0,
+) -> None:
+    mono = _MONO0 + (at - T0).total_seconds()  # same scale as time.monotonic()
+    await writer.async_step(
+        now=mono,
+        day=DAY,
+        now_iso=at.isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=reserve,
+        cutoff_pct=10.0,
+        outage_suspected=False,
+        financial_target=target,
+        financial_until=None if until_s is None else mono + until_s,
+        soc_pct=soc,
+    )
+
+
+def _restore(writer: BackupReserveWriter, raw: object, at: datetime) -> None:
+    writer.restore(raw, day=DAY, now=_MONO0, age_s=None, now_utc=at.timestamp())
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+@pytest.mark.parametrize("until_s", [None, FINANCIAL_MAX_RAISE_S + 1, -5.0])
+async def test_a_raise_without_a_valid_end_is_refused(
+    reserve, emergency, until_s
+) -> None:
+    hub = FakeHub()
+    hub.value = emergency
+    writer = _writer(hub)
+    await _step(writer, T0, reserve, target=80.0, until_s=until_s)
+    assert writer.target_pct == (None if reserve is None else emergency)
+    assert hub.writes == []
+    assert writer.to_dict()["financial_target"] is None
+
+
+async def test_a_raise_at_the_cap_is_accepted_and_persisted_in_utc() -> None:
+    hub = FakeHub()
+    writer = _writer(hub)
+    await _step(writer, T0, 20.0, target=80.0, until_s=FINANCIAL_MAX_RAISE_S)
+    assert hub.writes[-1][1] == 80
+    saved = writer.to_dict()
+    assert saved["financial_target"] == 80.0
+    assert datetime.fromisoformat(saved["financial_until"]) == T0 + timedelta(
+        seconds=FINANCIAL_MAX_RAISE_S
+    )
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_startup_with_an_expired_raise_writes_emergency_with_spent_budget(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80  # the inverter still holds the raise
+    writer = _writer(hub)
+    stored = {
+        "day": DAY,
+        "today": MAX_WRITES_PER_DAY,
+        "total": 9,
+        "financial_target": 80.0,
+        "financial_until": (T0 - timedelta(minutes=1)).isoformat(),
+    }
+    _restore(writer, stored, T0)
+    await _step(writer, T0, reserve)
+    assert hub.writes == [(hub.writes[0][0], emergency)]
+    assert writer.target_pct == emergency
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_a_valid_stored_raise_is_kept_until_its_end(reserve, emergency) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    until = T0 + timedelta(hours=2)
+    _restore(
+        writer,
+        {"day": DAY, "financial_target": 80.0, "financial_until": until.isoformat()},
+        T0,
+    )
+    await _step(writer, T0, reserve)
+    assert hub.writes == []  # kept
+    assert writer.target_pct == 80
+    # a fake clock past the end: the next step writes the emergency level
+    hub.reads.clear()
+    later = until + timedelta(minutes=1)
+    hub._real_value = None
+    await _step(writer, later, reserve)
+    assert hub.writes[-1][1] == emergency
+    assert max(level for _, level in hub.writes) >= emergency
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"financial_target": "x", "financial_until": "2026-12-19T20:00:00+00:00"},
+        {"financial_target": 80.0, "financial_until": "garbage"},
+        {"financial_target": 80.0},  # partial: no end time
+        {"financial_target": 80.0, "financial_until": "2026-12-19T20:00:00"},
+        {"financial_target": float("nan"), "financial_until": "2026-12-19T20:00:00Z"},
+        {"financial_target": 80.0, "financial_until": 12345},
+        {
+            "financial_target": 80.0,
+            "financial_until": (T0 + timedelta(days=3)).isoformat(),
+        },
+    ],
+)
+async def test_a_corrupt_or_partial_stored_raise_is_dropped(
+    reserve, emergency, bad
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    _restore(writer, {"day": DAY, "today": MAX_WRITES_PER_DAY, **bad}, T0)
+    await _step(writer, T0, reserve)
+    assert hub.writes[-1][1] == emergency
+    assert writer.to_dict()["financial_target"] is None
+
+
+async def test_restore_without_a_stored_raise_writes_nothing() -> None:
+    hub = FakeHub()
+    hub.value = 20
+    writer = _writer(hub)
+    _restore(writer, {"day": DAY, "today": MAX_WRITES_PER_DAY}, T0)
+    await _step(writer, T0, 20.0)
+    assert hub.writes == []
+    assert not writer.financial_active
+
+
+async def test_drop_financial_returns_to_emergency_bypassing_the_budget() -> None:
+    hub = FakeHub()
+    writer = _writer(hub)
+    await _step(writer, T0, 20.0, target=80.0, until_s=3600.0)
+    assert writer.financial_active
+    writer._real.today = MAX_WRITES_PER_DAY
+    writer.drop_financial()
+    await _step(writer, T0 + timedelta(seconds=1), 20.0)
+    assert hub.writes[-1][1] == 20
+    assert not writer.financial_active
+
+
+# -- coordinator wiring: unload ------------------------------------------------
+
+
+def _coordinator(writer):
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    coord = SimpleNamespace(
+        backup_reserve=writer,
+        config=SimpleNamespace(
+            probe_hub="hub",
+            probe_unit=1,
+            probe_interval=900.0,
+            managed_backup_reserve=True,
+            inverter_guards_reserve=True,
+            emergency_reserve_override_percent=None,
+        ),
+        hass=SimpleNamespace(),
+        runtime_store=SimpleNamespace(set_section=AsyncMock()),
+        emergency_reserve=None,
+        _reserve_percent_now=lambda: 20.0,
+        _outage_gate_open=lambda: False,
+    )
+    coord.runtime_store.set_section = lambda *a, **k: coord.saved.append(a)
+    coord.saved = []
+    for name in (
+        "_bind_backup_reserve_writer",
+        "_async_run_backup_reserve_step",
+        "async_release_financial_reserve",
+    ):
+        setattr(coord, name, getattr(AlphaEmsCoordinator, name).__get__(coord))
+    return coord
+
+
+async def test_unload_with_a_raise_writes_emergency_and_without_writes_nothing(
+    monkeypatch,
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "read_discharge_cutoff_percent", lambda hass: 10.0)
+    hub = FakeHub()
+    writer = _writer(hub)
+    coord = _coordinator(writer)
+
+    await coord.async_release_financial_reserve()  # nothing raised
+    assert hub.writes == []
+
+    await _step(writer, T0, 20.0, target=80.0, until_s=3600.0)
+    assert hub.writes[-1][1] == 80
+    writer._real.today = MAX_WRITES_PER_DAY
+    await coord.async_release_financial_reserve()
+    assert hub.writes[-1][1] == 20
+    assert coord.saved[-1][0] == "backup_reserve"
+    assert coord.saved[-1][1]["financial_target"] is None
+    n = len(hub.writes)
+    await coord.async_release_financial_reserve()  # raise is gone: no write
+    assert len(hub.writes) == n
