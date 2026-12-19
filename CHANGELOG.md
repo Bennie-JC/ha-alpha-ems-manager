@@ -11,14 +11,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md). All proof is synthetic; nothing is yet proven on a live installation.
 
-- The EMS's own floor hold in dispatch mode 1 is recognised as `own_hold`, so a planned charge quarter can start over it. Before, the charge was refused with `ownership_unproven` and the hold was released. (#3065)
-- Added the unavailable reason `legacy_baseline_pending` for `savings_vs_self_consumption`, shown when only days sealed before the comparison existed are saved. (#3067)
-- The first plan round skipped with `no_forecast` after a Home Assistant start, before any round has succeeded, is now logged at INFO instead of WARNING. (#3068)
-- Under a guard inverter the EMS writes and renews no reserve/floor HOLD, also not for explicit LP hold rows. (#3071)
-- The LP computes `hold_value_eur` per plain hold row and publishes it. Information only; it does not decide anything. (#3072)
-- No financial HOLD and no HOLD in dispatch mode 1, because emergency power in that mode is unproven. The inverter's own emergency-power switch has priority over any EMS hold. (#3076)
-- Outage release and the inverter's own 10 % protection are unchanged. No change to which registers are written: 0x0850 only by the managed writer, never 0x0712 or 0x084F. The learned data are unchanged.
-- Known limitations / next release: #3077 (no charge/discharge run without a confirmed short dead-man) and #3078 (per-dispatch diagnostics for mode, eps_safe and dead-man).
+### Safety
+
+- Emergency power safety: a charge or discharge run is started only in dispatch mode 2 with a dead-man of at most 180 s. No run starts when the inverter fallback is 5 or 10 min (reason `deadman_not_short`), and a running run is stopped at once if that condition is lost. Runs are renewed without interruption. (#3077, #3078; PR #3094, #3095)
+- Fail-safe for a financially raised backup reserve: the raise has a bounded end time, is persisted, is enforced again on startup and is released on unload. When the EMS or Home Assistant fails while the reserve is raised, it returns to the emergency level. A failing financial handover never blocks the emergency reserve write (repair PR #3110). (#3083; PR #3106, #3110)
+- No HOLD via dispatch is written any more: the coordinator callers, timers, dispatch situations, helper modules and the stored `floor_hold` record are removed, with a tolerant read of old data. (#3086, #3088, #3089; PR #3112)
+
+### Reserve control
+
+- New backup reserve layer: the effective reserve is the maximum of the emergency reserve and the financial target. The target never exceeds the current SoC, uses hysteresis and a minimum duration, and writes are counted per day. The write limit never blocks a return to the emergency level. (#3081; PR #3096)
+- The planner computes the financial reserve target and its end time. (#3085)
+
+### Execution
+
+- A resumed own charge run is not withdrawn by the first quarter refresh after a Home Assistant restart. (#3082; PR #3097)
+- A planned charge row starts at once after a campaign ends; no `quarter_expired` stop follows seconds after a start, and every non-start has a reason. (#3084; PR #3111)
+- The register read probe stops re-reading blocks the inverter does not answer. (#3101; PR #3104)
+- The own floor hold in dispatch mode 1 is recognised as `own_hold`, so a planned charge quarter can start over it. (#3065)
+- Under a guard inverter the EMS writes and renews no reserve/floor HOLD, also not for explicit LP hold rows; no financial HOLD and no HOLD in dispatch mode 1. (#3071, #3076)
+
+### Finance
+
+- Post-netting quarters are gated by the tariff gate when no supplier profile is resolved, so no silent default tariff is used. (#3098; PR #3099)
+- Days with a bounded number of gap quarters are sealed. Gap quarters are excluded from every benefit term and the coverage is published in diagnostics. (#3100, #3103; PR #3105, PR #3113)
+- The LP computes `hold_value_eur` per plain hold row and publishes it. Information only. (#3072)
+- Added the unavailable reason `legacy_baseline_pending` for `savings_vs_self_consumption`. (#3067)
+
+### Diagnostics and UI
+
+- Diagnostics for the financial reserve layer: writer snapshot keys, the unarmed fallback shape, and the new `eps_safe` (false until proven) and `eps_safe_state` (`unproven`) fields. Per-dispatch diagnostics show mode, `eps_safe` and the dead-man applied. (#3087; PR #3112, #3095)
+- The `lp_plan_series` quarter series is computed once per plan revision instead of on every state write, and is recomputed when an input changes: the plan view (a new solve), the plan limits, the grid-charging setting, the hold execution record, the maximum discharge power, the executed floor or the effective reserve. (#3102; PR #3108)
+- The plan series shows the reserve-covered current quarter as hold and carries the modelled SoC shift into the following rows. (#3107; PR #3109)
+
+### Fixes
+
+- Dashboard syncs are serialised across an entry reload, so diagnostics never show a false `user_modified`. (#3090; PR #3092)
+- The options form sanitises stale stored numeric values before pre-filling, so a save never fails validation. (#3091; PR #3093)
+- The first `no_forecast` skip after a Home Assistant start is logged at INFO instead of WARNING. (#3068)
+
+### Upgrade notes
+
+- The backup reserve is now the only financial hold mechanism. HOLD via dispatch no longer exists.
+- The stored `floor_hold` record is discarded on first load. Other stored options, the reserves and the learned data stay as they are.
+- The diagnostics report `eps_safe` false (`eps_safe_state` unproven) until emergency power is proven.
+
+- No change to which registers are written: 0x0850 only by the managed backup reserve writer, never 0x0712 or 0x084F. The inverter's own 10 % cutoff is unchanged.
 
 ## [1.0.0-beta.80]
 
