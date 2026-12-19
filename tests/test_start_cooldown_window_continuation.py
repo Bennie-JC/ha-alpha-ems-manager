@@ -23,15 +23,22 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_EXECUTION_OWNER,
+    DISPATCH_POWER,
+)
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
     CAMPAIGN_RESTART_MAX_S,
     CONTROL_COOLDOWN_SECONDS,
+    CONTROL_STATE_EXECUTING,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_QUARTER_EXPIRED,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_WINDOW_ENDED,
+    OWNERSHIP_FOREIGN,
     REFUSE_COOLDOWN,
     STOP_SCOPE_CAMPAIGN,
     STOP_SCOPE_ROW,
@@ -42,18 +49,58 @@ from custom_components.alpha_ems_manager.safety import (
 )
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
-from .forecast_helpers import NORMAL, local
-from .test_beta24_live_charge import LiveSurface
-from .test_floor_hold_start_cooldown import (
-    _admitted,
-    _assert_started,
-    _charge_writes,
-    _coordinator,
-    _refresh,
-    _snapshot,
-)
+from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
+from .frank_capture import synthetic_day
+from .test_beta24_live_charge import LiveSurface, charge_now_price, live_coordinator
+from .test_economic_published import allow_trading
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+
+
+async def _coordinator(hass, config_data, frank, monkeypatch):
+    coordinator = await live_coordinator(hass, config_data)
+    seed(coordinator, history_before(NORMAL))
+    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
+    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
+    return coordinator
+
+
+def _snapshot(hass, coordinator):
+    return coord_mod.read_snapshot(hass, options=coordinator._schedule_options)
+
+
+async def _refresh(hass, coordinator, surface: LiveSurface, moment) -> dict:
+    surface.at(moment)
+    await refresh_at(coordinator, moment)
+    await hass.async_block_till_done()
+    return coordinator.control_report or {}
+
+
+def _charge_writes(surface: LiveSurface, since: int) -> list[float]:
+    return [
+        float(call.data["value"])
+        for call in surface.calls[since:]
+        if call.data["entity_id"] == DISPATCH_POWER and float(call.data["value"]) < 0.0
+    ]
+
+
+def _assert_started(hass, report: dict, surface: LiveSurface, since: int) -> None:
+    authorization = report.get("authorization") or {}
+    assert authorization.get("refusal") != REFUSE_COOLDOWN, authorization
+    assert authorization.get("authorized") is True, authorization
+    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "on"
+    assert _charge_writes(surface, since), surface.calls[since:]
+    assert report.get("state") == CONTROL_STATE_EXECUTING
+    execution = report.get("execution") or {}
+    assert (execution.get("ownership") or {}).get("state") != OWNERSHIP_FOREIGN
+
+
+async def _admitted(hass, coordinator, surface: LiveSurface) -> None:
+    """The two refreshes before the campaign's charge quarter: nothing armed."""
+    for minute in (0, 15):
+        report = await _refresh(hass, coordinator, surface, local(NORMAL, 10, minute))
+        assert (report.get("authorization") or {}).get("authorized") is False
+    assert coordinator.store.execution_record is None
 
 
 @pytest.fixture
