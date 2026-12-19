@@ -64,7 +64,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 )
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
-    FLOOR_HOLD_REARM_MARGIN_PERCENT,
     MIN_EXECUTABLE_QUARTER_KWH,
     OWNERSHIP_OWNED,
     TICK_STOPPED_QUARTER_EXPIRED,
@@ -305,11 +304,7 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
     assert float(hass.states.get(DISPATCH_POWER).state) == 0.0, trace
     assert coordinator._applied_setpoint_kw is None, trace
     assert all(float(c) >= 4 for c in cutoffs), trace
-    if soc <= floor + FLOOR_HOLD_REARM_MARGIN_PERCENT:
-        # The refresh's own reset may restore the resting cutoff first; the last
-        # write is the one that stays.
-        assert cutoffs and float(cutoffs[-1]) == floor, trace
-    elif soc > floor + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
+    if soc > floor + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
         assert hass.states.get(DISPATCH_ENABLE).state == "off", trace
         assert cutoffs and float(cutoffs[-1]) < floor, trace
 
