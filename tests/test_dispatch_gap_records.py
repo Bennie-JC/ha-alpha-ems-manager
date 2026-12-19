@@ -18,10 +18,13 @@ from custom_components.alpha_ems_manager.const import (
     MAX_CONTROL_EVENTS_REPORTED,
     QUARTER_END_EXPIRED,
     QUARTER_END_NEVER_OPENED,
+    QUARTER_EXPIRED_MIN_AGE_S,
+    SHORTFALL_QUARTER_EXPIRED,
     TICK_RETURN_NO_OPEN_QUARTER,
     TICK_RETURN_NO_OWNERSHIP,
     TICK_SKIPPED_NO_QUARTER,
     TICK_SKIPPED_OWNERSHIP,
+    TICK_STOPPED_QUARTER_EXPIRED,
 )
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -108,6 +111,136 @@ async def test_tick_without_open_quarter_records_reason(
 
     assert coordinator._tick_outcome.reason == TICK_SKIPPED_NO_QUARTER
     assert _reasons(coordinator, "tick_return") == [TICK_RETURN_NO_OPEN_QUARTER]
+
+
+async def _tick_with_rows(coordinator, hass, tick, *, row_offset_minutes: int):
+    """Tick at ``tick`` with a plan whose only row sits ``row_offset_minutes`` away."""
+    plan = coordinator._plan
+    assert plan is not None and plan.rows
+    row = dataclasses.replace(
+        plan.rows[0],
+        start=tick + timedelta(minutes=row_offset_minutes),
+        end=tick + timedelta(minutes=row_offset_minutes + 15),
+    )
+    coordinator._plan = dataclasses.replace(plan, rows=(row,))
+    coordinator._quarter = None
+    await coordinator._async_physical_tick(tick)
+    await hass.async_block_till_done()
+
+
+async def test_young_run_is_not_stopped_for_a_row_that_has_not_ended(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-3 and AC-5: no ``quarter_expired`` stop seconds after the start."""
+    from custom_components.alpha_ems_manager.const import (
+        GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+    )
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    tick = local(NORMAL, 10, 46)
+    coordinator._last_start_write = tick - timedelta(seconds=30)
+    carried = coordinator._carried
+    writes = len(live_surface.calls)
+
+    await _tick_with_rows(coordinator, hass, tick, row_offset_minutes=14)
+
+    assert coordinator._carried is carried
+    assert coordinator._tick_outcome.reason == TICK_SKIPPED_NO_QUARTER
+    assert len(live_surface.calls) == writes
+    assert _reasons(coordinator, "early_stop") == [
+        GAP_REASON_EARLY_STOP_QUARTER_EXPIRED
+    ]
+    assert coordinator.dispatch_gap_report[0]["prevented"] is True
+
+
+async def test_old_run_with_no_row_is_still_stopped_without_an_early_record(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    tick = local(NORMAL, 10, 46)
+    coordinator._last_start_write = tick - timedelta(seconds=QUARTER_EXPIRED_MIN_AGE_S)
+
+    await _tick_with_rows(coordinator, hass, tick, row_offset_minutes=14)
+
+    assert _reasons(coordinator, "early_stop") == []
+    assert coordinator._tick_outcome.reason == TICK_STOPPED_QUARTER_EXPIRED
+
+
+async def test_row_end_stop_records_an_early_expiry_at_end_row(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """``_async_end_row`` records a young ``quarter_expired`` stop."""
+    from custom_components.alpha_ems_manager.const import (
+        GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+    )
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    now = local(NORMAL, 10, 46)
+    snapshot = coordinator_module.read_snapshot(
+        hass, options=coordinator._schedule_options
+    )
+    quarter = quarter_at(10, 45, battery=2.0, authorised=2.0)
+    install(coordinator, quarter)
+    coordinator._last_start_write = now - timedelta(seconds=20)
+
+    await coordinator._async_end_row(quarter, now, snapshot, stop=True)
+
+    records = [r for r in coordinator.dispatch_gap_report if r["kind"] == "early_stop"]
+    assert [r["reason"] for r in records] == [GAP_REASON_EARLY_STOP_QUARTER_EXPIRED]
+    assert records[0]["site"] == "end_row"
+    assert records[0]["prevented"] is False
+
+
+async def test_end_quarter_records_an_early_expiry_only_when_it_is_young(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """``_async_end_quarter`` records a young expiry, and not an old one."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    now = local(NORMAL, 10, 46)
+    snapshot = coordinator_module.read_snapshot(
+        hass, options=coordinator._schedule_options
+    )
+    install(coordinator, quarter_at(10, 45, battery=2.0, authorised=2.0))
+    coordinator._last_start_write = now - timedelta(seconds=20)
+
+    await coordinator._async_end_quarter(
+        now, snapshot, QUARTER_END_EXPIRED, SHORTFALL_QUARTER_EXPIRED
+    )
+
+    records = [r for r in coordinator.dispatch_gap_report if r["kind"] == "early_stop"]
+    assert [r["site"] for r in records] == ["end_quarter"]
+
+    coordinator._dispatch_gap_records.clear()
+    install(coordinator, quarter_at(10, 45, battery=2.0, authorised=2.0))
+    coordinator._last_start_write = now - timedelta(seconds=QUARTER_EXPIRED_MIN_AGE_S)
+    await coordinator._async_end_quarter(
+        now, snapshot, QUARTER_END_EXPIRED, SHORTFALL_QUARTER_EXPIRED
+    )
+    assert _reasons(coordinator, "early_stop") == []
+
+
+async def test_start_refused_within_a_tick_of_a_campaign_end_records_it(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    from custom_components.alpha_ems_manager.const import (
+        CAMPAIGN_RESTART_MAX_S,
+        GAP_REASON_CAMPAIGN_ENDED_NO_START,
+    )
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    end = local(NORMAL, 10, 45, 5)
+    coordinator._last_campaign_end_at = end
+    coordinator._note_campaign_ended_no_start(
+        end + timedelta(seconds=CAMPAIGN_RESTART_MAX_S), "cooldown"
+    )
+    assert _reasons(coordinator, "campaign_end") == [GAP_REASON_CAMPAIGN_ENDED_NO_START]
+    assert coordinator.dispatch_gap_report[0]["refusal"] == "cooldown"
+    # Later than one tick, or before the end, it is not this reason.
+    coordinator._note_campaign_ended_no_start(
+        end + timedelta(seconds=CAMPAIGN_RESTART_MAX_S + 1), "cooldown"
+    )
+    coordinator._note_campaign_ended_no_start(end - timedelta(seconds=1), "cooldown")
+    assert len(_reasons(coordinator, "campaign_end")) == 1
 
 
 async def test_booking_skips_are_recorded_without_changing_the_totals(
@@ -241,3 +374,24 @@ async def test_restored_run_that_does_not_start_records_its_reason(
         GAP_REASON_RESTORED_RUN_NOT_STARTED
     ]
     assert GAP_REASON_RESTORED_RUN_NOT_STARTED == "restored_run_not_started"
+
+
+async def test_orphan_stop_of_a_young_run_after_a_row_end_is_recorded_and_stops(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """The tick's orphan stop records a young expiry once a row has ended."""
+    from custom_components.alpha_ems_manager.const import (
+        GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
+    )
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    tick = local(NORMAL, 10, 46)
+    coordinator._last_start_write = tick - timedelta(seconds=30)
+
+    await _tick_with_rows(coordinator, hass, tick, row_offset_minutes=-15)
+
+    records = [r for r in coordinator.dispatch_gap_report if r["kind"] == "early_stop"]
+    assert [r["reason"] for r in records] == [GAP_REASON_EARLY_STOP_QUARTER_EXPIRED]
+    assert records[0]["site"] == "tick_orphan"
+    assert records[0]["prevented"] is False
+    assert coordinator._tick_outcome.reason == TICK_STOPPED_QUARTER_EXPIRED
