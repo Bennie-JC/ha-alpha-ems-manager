@@ -700,10 +700,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     coordinator = entry.runtime_data
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        # A financially raised backup reserve always ends: return to the
+        # emergency level before the coordinator shuts down (best effort).
+        await coordinator.async_release_financial_reserve()
         # Cheap insurance. Recent cores register this themselves, but on the
         # declared minimum a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
-        await coordinator.async_release_financial_reserve()
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)
         clear_health_issues(hass, entry.entry_id)

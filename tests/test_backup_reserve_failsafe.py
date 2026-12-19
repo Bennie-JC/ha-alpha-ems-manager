@@ -235,3 +235,52 @@ async def test_unload_with_a_raise_writes_emergency_and_without_writes_nothing(
     n = len(hub.writes)
     await coord.async_release_financial_reserve()  # raise is gone: no write
     assert len(hub.writes) == n
+
+
+# -- wiring: async_unload_entry --------------------------------------------------
+
+
+async def test_unload_entry_releases_the_raise_before_the_shutdown(
+    hass, setup_integration
+) -> None:
+    """The real unload path awaits the release first, then the shutdown."""
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import async_unload_entry
+
+    coordinator = setup_integration.runtime_data
+    order: list[str] = []
+
+    async def release() -> None:
+        order.append("release")
+
+    async def shutdown() -> None:
+        order.append("shutdown")
+
+    with (
+        patch.object(coordinator, "async_release_financial_reserve", release),
+        patch.object(coordinator, "async_shutdown", shutdown),
+    ):
+        assert await async_unload_entry(hass, setup_integration)
+    assert order == ["release", "shutdown"]
+
+
+async def test_a_failed_platform_unload_releases_nothing(
+    hass, setup_integration
+) -> None:
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import async_unload_entry
+
+    coordinator = setup_integration.runtime_data
+    release = AsyncMock()
+    with (
+        patch.object(coordinator, "async_release_financial_reserve", release),
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            AsyncMock(return_value=False),
+        ),
+    ):
+        assert not await async_unload_entry(hass, setup_integration)
+    release.assert_not_awaited()
