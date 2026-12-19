@@ -1,0 +1,219 @@
+"""Startup path of a stored raised reserve, through the real coordinator.
+
+Follows a persisted financial raise from ``async_prepare`` (the restore) to the
+first ``_async_backup_reserve_step`` write, on a real coordinator with a fake
+hub behind the real ``modbus.write_register`` service call. Synthetic data only.
+
+Pinned outcomes (no production change here):
+
+* a restored raise with no plan target is NOT kept: the handover carries no SoC,
+  so the writer ends the raise at once and writes the emergency level
+  (``financial_end``), with the budget untouched;
+* with a plan target handed over, the raise is kept until its end;
+* nothing is written before a refresh runs, and the stored raise stays intact.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from homeassistant.core import HomeAssistant, ServiceCall
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager.alphaess_device import (
+    BACKUP_RESERVE_WRITE_REGISTER,
+    NEVER_WRITE_REGISTERS,
+)
+from custom_components.alpha_ems_manager.backup_reserve import FINANCIAL_MAX_RAISE_S
+from custom_components.alpha_ems_manager.const import (
+    CONF_MANAGED_BACKUP_RESERVE,
+    CONF_PROBE_HUB,
+    DOMAIN,
+    RUNTIME_STORAGE_KEY,
+    RUNTIME_STORAGE_VERSION,
+)
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from tests.test_backup_reserve_writer import FakeHub
+
+NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+EMERGENCY = 20.0
+RAISED = 60
+HUB = "alpha_hub"
+
+
+class _Reader:
+    """Stands in for the modbus read path; reads the fake hub."""
+
+    hub: FakeHub
+
+    def __init__(self, hass: Any, hub: str, unit: int) -> None:
+        self.read_holding_registers = type(self).hub.read
+
+
+def _stored(until: datetime, **extra: Any) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "cursor": {},
+        "backup_reserve": {
+            "day": NOW.date().isoformat(),
+            "today": 1,
+            "financial_today": 1,
+            "total": 3,
+            "last_at": (NOW - timedelta(hours=1)).isoformat(),
+            "last_level": RAISED,
+            "mismatch": False,
+            "mismatch_level": None,
+            "financial_target": float(RAISED),
+            "financial_until": until.isoformat(),
+            **extra,
+        },
+    }
+
+
+class _Setup:
+    def __init__(self, coord: AlphaEmsCoordinator, hub: FakeHub, svc: list) -> None:
+        self.coord, self.hub, self.service_calls = coord, hub, svc
+
+
+@pytest.fixture
+async def setup(hass: HomeAssistant, hass_storage: dict, freezer):
+    freezer.move_to(NOW)
+    hub = FakeHub()
+    hub.value = RAISED  # the inverter still holds the raised level
+    _Reader.hub = hub
+    calls: list[dict[str, Any]] = []
+
+    async def _write(call: ServiceCall) -> None:
+        calls.append(dict(call.data))
+        hub.value = call.data["value"][0]
+        hub.writes.append((call.data["address"], call.data["value"][0]))
+
+    hass.services.async_register("modbus", "write_register", _write)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ems",
+        data={},
+        options={CONF_PROBE_HUB: HUB, CONF_MANAGED_BACKUP_RESERVE: True},
+    )
+    entry.add_to_hass(hass)
+    coord = AlphaEmsCoordinator(hass, entry)
+    coord.backup_reserve._settle_s = 0  # no 2 s read-back settle in the test
+    coord._reserve_percent_now = lambda: EMERGENCY  # emergency level 20 %
+    hass_storage[RUNTIME_STORAGE_KEY.format(entry_id=entry.entry_id)] = {
+        "version": RUNTIME_STORAGE_VERSION,
+        "data": _stored(NOW + timedelta(hours=2)),
+    }
+    with (
+        patch.object(coord_mod, "HubHoldingReader", _Reader),
+        patch.object(AlphaEmsCoordinator, "_start_register_probe"),
+        patch.object(AlphaEmsCoordinator, "_seed_own_prices"),
+    ):
+        await coord.async_prepare()
+        yield _Setup(coord, hub, calls)
+    await hass.async_block_till_done()
+
+
+def _assert_safe(s: _Setup) -> None:
+    """Never 0x0712 / 0x084F; 0x0850 only through the writer's service call."""
+    addresses = {a for a, _ in s.hub.writes}
+    assert not addresses & set(NEVER_WRITE_REGISTERS)
+    assert addresses <= {BACKUP_RESERVE_WRITE_REGISTER}
+    assert [c["address"] for c in s.service_calls] == [a for a, _ in s.hub.writes]
+    assert all(c["hub"] == HUB for c in s.service_calls)
+
+
+def _handover(target: float, until_s: float, soc: float = 90.0):
+    def _fn(now: datetime) -> dict[str, Any]:
+        return {
+            "financial_target": target,
+            "financial_until": time.monotonic() + until_s,
+            "soc_pct": soc,
+        }
+
+    return _fn
+
+
+async def test_prepare_restores_the_raise_without_any_write(setup) -> None:
+    w = setup.coord.backup_reserve
+    assert w.financial_active
+    assert w.to_dict()["financial_target"] == float(RAISED)
+    assert setup.hub.writes == []
+    assert w.to_dict()["today"] == 1  # the restore did not spend the budget
+    _assert_safe(setup)
+
+
+async def test_no_plan_target_ends_the_raise_at_the_first_step(setup) -> None:
+    """Pinned: no handover means no SoC, so the raise is not kept."""
+    s = setup
+    assert s.coord._financial_reserve_handover(NOW) == {}  # not active, no plan
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    w = s.coord.backup_reserve
+    assert w.last_return_to_emergency_at == NOW.isoformat()
+    assert w.to_dict()["financial_target"] is None
+    assert w.to_dict()["today"] == 1  # a financial_end write bypasses the budget
+    _assert_safe(s)
+
+
+async def test_plan_target_keeps_the_raise_until_its_end(setup, freezer) -> None:
+    s = setup
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    assert s.coord.backup_reserve.financial_active
+    freezer.move_to(NOW + timedelta(hours=1))
+    await s.coord._async_backup_reserve_step(NOW + timedelta(hours=1))
+    assert s.hub.writes == []
+    _assert_safe(s)
+
+
+async def test_the_end_passing_writes_the_emergency_level(setup, freezer) -> None:
+    s = setup
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    later = NOW + timedelta(hours=2, minutes=1)
+    freezer.move_to(later)
+    s.coord._financial_reserve_handover = lambda now: {}
+    await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    _assert_safe(s)
+
+
+async def test_no_refresh_writes_nothing_and_keeps_the_stored_raise(setup) -> None:
+    """Setup done, first refresh never ran (or failed before the step)."""
+    s = setup
+    store = s.coord.runtime_store.get("backup_reserve")
+    assert store["financial_target"] == float(RAISED)
+    assert s.hub.writes == [] and s.service_calls == []
+    assert s.coord.backup_reserve.financial_active
+    _assert_safe(s)
+
+
+async def test_a_failing_handover_still_writes_the_emergency_level(setup) -> None:
+    s = setup
+
+    def _boom(now: datetime) -> dict[str, Any]:
+        raise RuntimeError("plan unavailable")
+
+    s.coord._financial_reserve_handover = _boom
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    _assert_safe(s)
+
+
+async def test_a_failed_hub_read_writes_nothing(setup) -> None:
+    s = setup
+    s.hub.fail_read = True
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    _assert_safe(s)
+
+
+def test_the_cap_constant_bounds_the_restored_raise() -> None:
+    assert FINANCIAL_MAX_RAISE_S == 12 * 3600
