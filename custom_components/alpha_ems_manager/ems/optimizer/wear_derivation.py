@@ -43,6 +43,8 @@ from ...const import (
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
+    MARGINAL_FADE_SHARE_DEFAULT,
+    MARGINAL_THROUGHPUT_KNEE_SHARE,
     MARGINAL_WEAR_FLOOR_SOURCE,
     MAX_BATTERY_EXPECTED_LIFE_CYCLES,
     MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -179,6 +181,77 @@ def derive_wear_eur_per_dc_kwh(
         raise ValueError("residual_percent must lie in 0..100")
     net = max(0.0, investment - subsidy)
     return net * (1.0 - residual_percent / 100.0) / (warranty_cycles * capacity_kwh)
+
+
+def _bound_or_fallback(
+    net_investment: Any, residual: Any, capacity: Any, warranty_cycles: Any
+) -> float | None:
+    """The throughput-bound wear, or None when an input is unusable."""
+    net, res = _number(net_investment), _number(residual)
+    cap, cycles = _number(capacity), _number(warranty_cycles)
+    if (
+        net is None
+        or net < 0
+        or res is None
+        or not 0 <= res <= 100
+        or cap is None
+        or cap <= 0
+        or cycles is None
+        or cycles <= 0
+    ):
+        return None
+    return derive_wear_eur_per_dc_kwh(net, 0.0, res, cycles, cap)
+
+
+def throughput_bound_wear_eur_per_dc_kwh(
+    net_investment: Any,
+    residual: Any,
+    capacity: Any,
+    warranty_cycles: Any = None,
+) -> float:
+    """Wear per DC kWh when the warranty throughput is fully used (pure, total).
+
+    ``net x (1 - residual) / (warranty_cycles x capacity)``, the average of
+    :func:`derive_wear_eur_per_dc_kwh` without subsidy; ``residual`` in percent.
+    ``warranty_cycles`` defaults to the sourced guaranteed throughput. Unusable
+    input returns :data:`FALLBACK_WEAR_EUR_PER_DC_KWH`, never raises.
+    """
+    if warranty_cycles is None:
+        warranty_cycles = WARRANTY_TERMS["guaranteed_throughput_cycles"]["value"]
+    bound = _bound_or_fallback(net_investment, residual, capacity, warranty_cycles)
+    return FALLBACK_WEAR_EUR_PER_DC_KWH if bound is None else bound
+
+
+def marginal_throughput_wear_eur_per_dc_kwh(
+    expected_cycles_over_warranty: Any,
+    net_investment: Any,
+    residual: Any,
+    capacity: Any,
+    warranty_cycles: Any = None,
+) -> float:
+    """Marginal wear per DC kWh for the expected throughput (pure, total).
+
+    With ``x = expected / warranty_cycles`` and ``bound`` the throughput-bound
+    wear: ``x <= knee`` gives ``fade_share x bound``; between the knee and 1 a
+    linear rise to ``bound``; ``x >= 1`` gives ``bound``. Non-decreasing in x.
+    Unusable expected cycles (None, NaN, negative) count as 0 cycles; unusable
+    cost inputs return :data:`FALLBACK_WEAR_EUR_PER_DC_KWH`. Never raises.
+    """
+    if warranty_cycles is None:
+        warranty_cycles = WARRANTY_TERMS["guaranteed_throughput_cycles"]["value"]
+    bound = _bound_or_fallback(net_investment, residual, capacity, warranty_cycles)
+    if bound is None:
+        return FALLBACK_WEAR_EUR_PER_DC_KWH
+    expected = _number(expected_cycles_over_warranty)
+    if expected is None or expected < 0:
+        expected = 0.0
+    x = expected / float(warranty_cycles)
+    fade, knee = MARGINAL_FADE_SHARE_DEFAULT, MARGINAL_THROUGHPUT_KNEE_SHARE
+    if x <= knee:
+        return fade * bound
+    if x >= 1.0:
+        return bound
+    return bound * (fade + (1.0 - fade) * (x - knee) / (1.0 - knee))
 
 
 class WarrantyTerm(NamedTuple):
