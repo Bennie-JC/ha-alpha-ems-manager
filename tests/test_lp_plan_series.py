@@ -836,18 +836,66 @@ def test_floor_hold_row_is_consistent_and_limits_none_gives_no_soc_pct():
     _flow_ok(rows[0])
 
 
-def test_consumers_accept_real_rows_with_smoothed_and_overlaid_quarters():
+def _golden_view() -> LpPlanView:
+    """Charge, self_consume, plain hold, export, plain hold: no rewritten row."""
+    base = _plan_view([(1, 0, 0), (0, 0.8, 0), (0, 0, 0), (0, 1, 0.9), (0, 0, 0)])
+    socs = (3.4, 2.6, 2.6, 1.7, 1.7)
+    steps = tuple(
+        SimpleNamespace(**{**vars(st), "soc_kwh": soc, "import_kwh": imp})
+        for st, soc, imp in zip(
+            base.plan.steps, socs, (1.3, 0.1, 0.0, 0.0, 0.0), strict=True
+        )
+    )
+    plan = SimpleNamespace(steps=steps, simultaneous_steps=())
+    return replace(base, plan=plan)
+
+
+def test_unrewritten_rows_are_identical_to_the_pre_change_output():
+    """Golden values taken from the output before #3058 (same fixture)."""
+    rows = lp_series_rows(_golden_view(), _Limits())
+    assert [r["action"] for r in rows] == [
+        "charge",
+        "self_consume",
+        "hold",
+        "export",
+        "hold",
+    ]
+    golden = [
+        # soc_pct, soc_kwh, battery_kw, import_kw, export_kw
+        (34.0, 3.4, 4.0, 5.2, 0.0),
+        (26.0, 2.6, -3.2, 0.4, 0.0),
+        (26.0, 2.6, 0.0, 0.0, 0.0),
+        (17.0, 1.7, -4.0, 0.0, 3.6),
+        (17.0, 1.7, 0.0, 0.0, 0.0),
+    ]
+    got = [
+        (r["soc_pct"], r["soc_kwh"], r["battery_kw"], r["import_kw"], r["export_kw"])
+        for r in rows
+    ]
+    assert got == golden
+    assert [r["reason"] for r in rows] == [
+        None,
+        "lp_self_consume",
+        "lp_no_charge",
+        None,
+        "lp_no_charge",
+    ]
+
+
+def _smoothed_and_overlaid_rows() -> list[dict]:
     view = _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)])
-    rows = lp_series_rows(
+    return lp_series_rows(
         view,
         _Limits(),
         hold_execution=_record("2030-01-10T00:30:00+00:00"),
         max_discharge_kw=3.0,
     )
+
+
+def test_real_rows_with_a_smoothed_and_an_overlaid_quarter_are_consistent():
+    rows = _smoothed_and_overlaid_rows()
     assert [r["action"] for r in rows] == ["charge", "hold", "self_consume", "export"]
     assert all(tuple(r) == LP_SERIES_KEYS for r in rows)
+    assert rows[1]["reason"] == "battery_dwell_smoothed"
     for r in rows[1:3]:
         _flow_ok(r)
-    from custom_components.alpha_ems_manager.dashboard import generator
-
-    assert generator is not None

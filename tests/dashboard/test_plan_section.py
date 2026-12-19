@@ -491,6 +491,69 @@ def test_upcoming_shows_a_modelled_hold_from_real_lp_series_rows():
     assert "Battery covers house load" in lines[0]
 
 
+def test_upcoming_card_with_real_rows_of_a_smoothed_and_an_overlaid_quarter():
+    """#3058: a smoothed hold shows no block; the overlaid quarter does."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+        HoldExecutionRecord,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    pattern = [(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)]
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=c,
+            export_kwh=e,
+            charge_ac_kwh=c,
+            discharge_ac_kwh=d,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=c,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i, (c, d, e) in enumerate(pattern)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 4,
+        pv_kwh=[0.0] * 4,
+        import_price=[0.25] * 4,
+        export_price=[0.05] * 4,
+        soc0_kwh=3.0,
+    )
+    record = HoldExecutionRecord(
+        quarter_start="2030-01-10T00:30:00+00:00",
+        decision="model_self_consume",
+        reason="not_live",
+    )
+    rows = lp_series_rows(view, None, hold_execution=record, max_discharge_kw=3.0)
+    assert [r["action"] for r in rows] == ["charge", "hold", "self_consume", "export"]
+    assert rows[1]["reason"] == "battery_dwell_smoothed"
+    assert rows[1]["battery_kw"] == 0.0 and rows[1]["import_kw"] == 2.0
+    assert rows[2]["battery_kw"] == -2.0 and rows[2]["import_kw"] == 0.0
+
+    env = Environment()
+    states = {PLAN: {"state": "4", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    assert sum("Battery covers house load" in x for x in lines) == 1
+
+
 @pytest.mark.parametrize("kw", [0.0, 0.5])
 def test_upcoming_ignores_self_consume_without_discharge(kw):
     out, lines = _upcoming_lines([_sc(900, kw), _sc(1800, 0.0)])
