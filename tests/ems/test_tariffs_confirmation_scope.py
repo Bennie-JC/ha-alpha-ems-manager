@@ -269,6 +269,7 @@ def test_override_of_one_profile_does_not_reach_the_next(registry):
         "kind": "purchase_markup",
         "status": "confirmed",
         "source": "override",
+        "reason": "override",
     }
 
 
