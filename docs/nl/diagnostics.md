@@ -128,6 +128,29 @@ veranderen — dat is de schuivende horizon.
 
 ---
 
+## Welke dispatchmodus liep en is de dead-man toegepast?
+
+Elk dispatch-record heeft vijf velden: in het blok `execution`, in de `write_boundary`
+ervan en in `safety`.
+
+- `dispatch_mode`: de modus die de omvormer meldt (register 0x0880).
+- `eps_safe` (bool) en `eps_safe_source`: of de modus bewezen veilig is voor
+  noodstroom. Voor elke modus is dit `false` met bron `unproven:
+  docs/ems-ng/ALPHAESS_DISPATCH.md`, want onbewezen geldt als onveilig.
+- `deadman_s`: de dead-man-duur die de omvormer echt toepast, in seconden, teruggelezen
+  uit het dispatch-tijdregister of het timer-einde. `null` zonder terugleesactie; er
+  wordt niets verzonnen. Verwacht 180 of 150 op de korte timer en 300 of 600 in de
+  terugval.
+- `deadman_applied`: `true` als de geschreven korte waarde als passend is teruggelezen,
+  `false` bij een afwijking of zolang de terugval van 5/10 minuten actief is, `null`
+  als nog niets is teruggelezen.
+
+`write_boundary.deadman_minutes` is de live Dispatch-dead-man (3 of 2,5, of 5/10 in de
+terugval), `null` bij een adviserend commando; de duur van het adviserende
+helper-commando staat in `advisory_command_minutes`.
+
+---
+
 ## Van wie was de opdracht?
 
 **Kijk in:** `execution` → `ownership` → `state`

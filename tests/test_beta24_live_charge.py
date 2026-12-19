@@ -1526,6 +1526,38 @@ async def test_a_live_charge_arms_once_and_is_sustained_thereafter(
     assert {row["reset_action"] for row in actions} == {ACTION_CHARGE}
 
 
+async def test_a_live_write_boundary_reports_the_dispatch_deadman_not_the_advisory(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+) -> None:
+    """Issue #3078: the stage-B boundary carries the mode and dead-man fields.
+
+    ``deadman_minutes`` is what a live Dispatch writes (3 or 2.5), never the
+    advisory helper command's figure (20); that one has its own key.
+    """
+    coordinator, _trace = await drive_live_charge(
+        hass, config_data, frank, live_surface, quarters=3
+    )
+    execution = (coordinator.control_report or {}).get("execution") or {}
+    boundary = execution.get("write_boundary") or {}
+
+    assert {
+        "dispatch_mode",
+        "eps_safe",
+        "eps_safe_source",
+        "deadman_s",
+        "deadman_applied",
+    } <= set(boundary)
+    assert boundary["eps_safe"] is False
+    assert boundary["eps_safe_source"] == "unproven: docs/ems-ng/ALPHAESS_DISPATCH.md"
+    assert boundary["deadman_minutes"] in (3.0, 2.5)
+    assert boundary["deadman_minutes"] != 20
+    assert "advisory_command_minutes" in boundary
+
+
 async def test_a_live_campaign_says_three_things(
     hass: HomeAssistant,
     config_data: dict,

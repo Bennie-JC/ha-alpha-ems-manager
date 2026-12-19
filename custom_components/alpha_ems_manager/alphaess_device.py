@@ -299,6 +299,10 @@ DISPATCH_STATUS_PARTLY_CONFIRMED = "partly_confirmed"
 DISPATCH_STATUS_UNCONFIRMED = "unconfirmed"
 
 
+#: Where the emergency-power (EPS) verdict of every dispatch mode comes from.
+EPS_SAFE_SOURCE_UNPROVEN = "unproven: docs/ems-ng/ALPHAESS_DISPATCH.md"
+
+
 @dataclass(frozen=True)
 class DispatchModeInfo:
     """One dispatch mode as documented externally. Data only, never executed.
@@ -313,6 +317,9 @@ class DispatchModeInfo:
     cutoff_honoured: bool | None
     status: str
     note: str
+    #: D-0387: unproven is unsafe, so no mode is emergency-power-safe for now.
+    eps_safe: bool = False
+    eps_safe_source: str = EPS_SAFE_SOURCE_UNPROVEN
 
 
 #: Data-only map of every dispatch mode (register ``0x0880`` block, 0x0880-0x088A)

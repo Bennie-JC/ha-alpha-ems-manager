@@ -71,11 +71,13 @@ from .alphaess_device import (
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_MODE_MAP,
     DISPATCH_MODE_PV_ONLY_CHARGE,
     DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
+    EPS_SAFE_SOURCE_UNPROVEN,
     FAMILIES,
     LEGACY_DISPATCH_DEADMAN_MINUTES,
     SENSOR_DISPATCH_START,
@@ -3320,6 +3322,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._deadman_pending: tuple[float, datetime] | None = None
         self._deadman_fallback_since: datetime | None = None
         self._deadman_warned = False
+        #: Diagnostics only: the last read-back verdict (``None`` = nothing read back
+        #: yet), when the last short write was made and the last applied duration
+        #: read back (seconds).
+        self._deadman_verdict: bool | None = None
+        self._deadman_written_at: datetime | None = None
+        self._deadman_readback_s: float | None = None
         #: The floor hold left running after a row end or stop: the rounded floor
         #: it was written at and when it was last written. It is renewed by the
         #: physical tick until a run takes over or no floor applies any more.
@@ -9243,7 +9251,53 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         minutes = deadman_minutes(previous, fallback=fallback)
         if now is not None:
             self._deadman_pending = None if fallback else (minutes, now)
+            if not fallback:
+                self._deadman_written_at = now
         return minutes
+
+    @staticmethod
+    def _deadman_readback(snapshot: Any, written_at: datetime | None) -> float | None:
+        """Return the applied dead-man seconds the inverter reports, else ``None``.
+
+        The dispatch-time register first, else the timer end minus the write time
+        (the inputs of :meth:`_deadman_not_applied`). Never an invented value.
+        """
+        register = getattr(snapshot, "dispatch_time_s", None)
+        if isinstance(register, int | float) and not isinstance(register, bool):
+            return float(register)
+        finishes = getattr(snapshot, "dispatch_timer_finishes_at", None)
+        if isinstance(finishes, datetime) and written_at is not None:
+            return (finishes - written_at).total_seconds()
+        return None
+
+    def dispatch_diagnostics(self, snapshot: Any = None) -> dict[str, Any]:
+        """Return the per-dispatch mode and dead-man diagnostics (read only).
+
+        ``eps_safe`` comes from ``DISPATCH_MODE_MAP`` (False, unproven: D-0387).
+        ``deadman_applied`` follows the last read-back and is ``False`` while the
+        fallback is active; ``deadman_s`` is the read-back duration, ``None``
+        without one.
+        """
+        if snapshot is not None:
+            mode = getattr(snapshot, "dispatch_mode", None)
+            readback = self._deadman_readback(
+                snapshot, getattr(self, "_deadman_written_at", None)
+            )
+        else:
+            mode = getattr(self, "dispatch_register_mode", None)
+            readback = getattr(self, "_deadman_readback_s", None)
+        info = DISPATCH_MODE_MAP.get(mode) if isinstance(mode, int) else None
+        fallback = getattr(self, "_deadman_fallback_since", None) is not None
+        verdict = getattr(self, "_deadman_verdict", None)
+        return {
+            "dispatch_mode": mode,
+            "eps_safe": False if info is None else info.eps_safe,
+            "eps_safe_source": (
+                EPS_SAFE_SOURCE_UNPROVEN if info is None else info.eps_safe_source
+            ),
+            "deadman_s": readback,
+            "deadman_applied": False if fallback else verdict,
+        }
 
     @callback
     def _deadman_confirmed_short(self, snapshot: Any, now: datetime) -> bool:
@@ -9279,6 +9333,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         entered = False
         pending = getattr(self, "_deadman_pending", None)
+        if snapshot is not None:
+            self._deadman_readback_s = self._deadman_readback(
+                snapshot, getattr(self, "_deadman_written_at", None)
+            )
         if pending is not None and snapshot is not None:
             minutes, written_at = pending
             age = now - written_at
@@ -9287,6 +9345,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif age >= DEADMAN_REVIEW_MIN_AGE:
                 self._deadman_pending = None
                 if self._deadman_not_applied(snapshot, minutes, written_at):
+                    self._deadman_verdict = False
                     self._deadman_fallback_since = now
                     entered = True
                     if not getattr(self, "_deadman_warned", False):
@@ -9298,10 +9357,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             minutes,
                         )
                 else:
+                    self._deadman_verdict = True
                     self._deadman_warned = False
         since = getattr(self, "_deadman_fallback_since", None)
         if since is not None and not entered and now - since >= DEADMAN_SHORT_RETRY:
             self._deadman_fallback_since = None
+            self._deadman_verdict = None
         return entered
 
     @staticmethod
@@ -13831,6 +13892,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "device": snapshot.as_dict(),
             "ownership": {"state": ownership},
             "write_boundary": {
+                **self.dispatch_diagnostics(snapshot),
                 "action": reset_action if source == "off_reset" else None,
                 "source": source,
                 "stage_one": [step.as_dict() for step in stage_one],
@@ -15001,6 +15063,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # two numbers that could not agree. That misreading is what sent the
             # beta.32 configuration audit down a false trail.
             "deadman_duration_minutes": self._duration_to_command(None, snapshot),
+            **self.dispatch_diagnostics(snapshot),
             "deadman_duration_basis": (
                 "alternating_vendor_deadman"
                 if self._executing_intent() in CONTROL_LIVE_DISPATCH_INTENTS
@@ -20630,6 +20693,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stage_b["admitted_plan"] = None if self._plan is None else self._plan.as_dict()
         stage_b["physical_decisions"] = list(self._physical_decisions)
         stage_b["write_boundary"] = {
+            **self.dispatch_diagnostics(snapshot),
             "refusal": refusal,
             # **The two stages, published separately.** A reader has to be able
             # to see that the activation is not in the same stage as the claim,
@@ -20728,7 +20792,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             "reset_action": reset_action,
             "stop_reason": stop_reason,
-            "deadman_minutes": (None if command is None else command.duration_minutes),
+            # The live Dispatch dead-man is what the refresh writes (3 / 2.5, or
+            # the 5 / 10 fallback), never the advisory helper command's figure.
+            "deadman_minutes": (
+                self._deadman_minutes(snapshot) if self._duration_is_deadman() else None
+            ),
+            "advisory_command_minutes": (
+                None if command is None else command.duration_minutes
+            ),
             "timer_finishes_at": (
                 None
                 if snapshot is None or snapshot.charge_timer_finishes_at is None

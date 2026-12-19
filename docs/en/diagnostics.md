@@ -129,6 +129,28 @@ that is the rolling horizon.
 
 ---
 
+## Which dispatch mode ran, and was its dead-man applied?
+
+Every dispatch record carries five fields: in the `execution` block, in its
+`write_boundary` and in `safety`.
+
+- `dispatch_mode`: the mode the inverter reports (register 0x0880).
+- `eps_safe` (bool) and `eps_safe_source`: whether the mode is proven safe for emergency
+  power. For every mode this is `false` with the source `unproven:
+  docs/ems-ng/ALPHAESS_DISPATCH.md`, because unproven is treated as unsafe.
+- `deadman_s`: the dead-man duration the inverter actually applied, in seconds, read back
+  from the dispatch-time register or the timer end. `null` without a read-back; nothing
+  is invented. Expect 180 or 150 on the short timer and 300 or 600 in the fallback.
+- `deadman_applied`: `true` when the written short value was read back as matching,
+  `false` on a mismatch or while the 5/10 minute fallback is active, `null` when
+  nothing was read back yet.
+
+`write_boundary.deadman_minutes` is the live Dispatch dead-man (3 or 2.5, or 5/10 in the
+fallback), `null` when the command is advisory; the advisory helper command's own
+duration is `advisory_command_minutes`.
+
+---
+
 ## Whose dispatch was it?
 
 **Look in:** `execution` → `ownership` → `state`
