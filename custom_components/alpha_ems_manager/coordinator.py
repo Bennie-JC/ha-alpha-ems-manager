@@ -363,6 +363,7 @@ from .const import (
     FLOOR_ENFORCE_BUSY,
     FLOOR_ENFORCE_FAILED,
     FLOOR_ENFORCE_HELD,
+    FLOOR_ENFORCE_INVERTER_GUARDS,
     FLOOR_ENFORCE_NO_FLOOR,
     FLOOR_ENFORCE_NO_READBACK,
     FLOOR_ENFORCE_NOT_LIVE,
@@ -1003,6 +1004,14 @@ _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
 DISPATCH_WRITE_FULL = "full"
 DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
+
+_OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
+
+
+def _ownership_is_ours(ownership: str) -> bool:
+    """Return whether a dispatch is ours: a run of ours or our own hold."""
+    return ownership in _OUR_DISPATCH_STATES
+
 
 _DISPATCH_WRITE_REFUSED_STATES = frozenset(
     {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING, OWNERSHIP_OWN_HOLD}
@@ -10146,13 +10155,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             >= FLOOR_HOLD_RENEW_MINUTES * 60 - FLOOR_HOLD_RENEW_SLACK_SECONDS
         )
         wanted = self._held_floor_percent()
-        if (
-            wanted is not None
-            and not getattr(self, "_explicit_hold_row_now", False)
-            and not self._floor_hold_needed_now(wanted, True)
+        if wanted is not None and (
+            self._inverter_guards_reserve()
+            or (
+                not getattr(self, "_explicit_hold_row_now", False)
+                and not self._floor_hold_needed_now(wanted, True)
+            )
         ):
-            # Well above the floor a power-0 hold only blocks the battery while
-            # the house imports: release it, the inverter supplies the house.
+            # Under a guard inverter no hold is renewed, an explicit hold row
+            # included (one guard, never both). Well above the floor a power-0
+            # hold only blocks the battery while the house imports: release it,
+            # the inverter supplies the house.
             await self._async_release_floor_hold(now, snapshot, active)
             return
         # A moved floor (a level change, an outage confirmed, the grid back) is
@@ -10546,9 +10559,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Reached only with no in-memory hold (the ``_floor_hold`` check above
         # returns first), so an own hold never lands here: this is the restart
         # case, restored by the hold-restart work, not by ownership.
-        foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+        foreign = active and not _ownership_is_ours(self._ownership_now(snapshot, now))
         if foreign:
             return FLOOR_ENFORCE_NOT_OWNED
+        if self._inverter_guards_reserve():
+            # One guard, never both: nothing is written for an explicit hold row
+            # either, and an own dispatch left behind is released before
+            # anything else.
+            if active:
+                await self._async_release_floor_hold(now, snapshot, True)
+            return FLOOR_ENFORCE_INVERTER_GUARDS
         # **A mode-1 row at its floor gets the hold instead.** The arm refused
         # mode 1 (the guard below is the same one), so the floor hold is written
         # here without waiting for an LP hold step.
@@ -10645,10 +10665,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             "run_in_progress": self._run_owns_battery(now, snapshot),
             "dispatch_foreign": (
-                active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+                active and not _ownership_is_ours(self._ownership_now(snapshot, now))
             ),
             "floor_percent": wanted,
             "outage_active": getattr(self, "_outage_active", False),
+            "inverter_guards": self._inverter_guards_reserve(),
         }
 
     @callback

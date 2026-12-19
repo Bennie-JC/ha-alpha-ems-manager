@@ -17,6 +17,7 @@ from typing import Any
 
 from ...const import (
     FLOOR_ENFORCE_BUSY,
+    FLOOR_ENFORCE_INVERTER_GUARDS,
     FLOOR_ENFORCE_NO_FLOOR,
     FLOOR_ENFORCE_NO_READBACK,
     FLOOR_ENFORCE_NOT_LIVE,
@@ -85,9 +86,11 @@ def decide_hold_execution(
     dispatch_foreign: bool,
     floor_percent: float | None,
     outage_active: bool = False,
+    inverter_guards: bool = False,
 ) -> HoldExecutionDecision:
     """Evaluation order: not a hold, outage active, not live, no read-back,
-    cutoff unknown (or pending), foreign dispatch, run in progress, no floor."""
+    cutoff unknown (or pending), the inverter guards the reserve, foreign
+    dispatch, run in progress, no floor."""
     if not row_is_hold:
         return HoldExecutionDecision(DECISION_NOT_APPLICABLE, REASON_NOT_A_HOLD)
     if outage_active:
@@ -98,6 +101,9 @@ def decide_hold_execution(
         return _model(FLOOR_ENFORCE_NO_READBACK)
     if not inverter_cutoff_known:
         return _model(FLOOR_ENFORCE_NO_READBACK)
+    if inverter_guards:
+        # One guard, never both: the inverter's reserve holds, no EMS hold.
+        return _model(FLOOR_ENFORCE_INVERTER_GUARDS)
     if dispatch_foreign:
         return _model(FLOOR_ENFORCE_NOT_OWNED)
     if run_in_progress:
