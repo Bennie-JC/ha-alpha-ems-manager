@@ -335,6 +335,7 @@ from .const import (
     EXECUTION_OWNER_STOP_REASONS,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
     EXECUTION_STOP_COHERENCE_LOST,
+    EXECUTION_STOP_DEADMAN_NOT_SHORT,
     EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_EXTERNAL_WRITER,
     EXECUTION_STOP_MANUAL_TAKEOVER,
@@ -4708,6 +4709,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 now, snapshot, EXECUTION_STOP_SAFETY, scope=STOP_SCOPE_ABORT
             )
             return
+        if await self._async_stop_unconfirmed_deadman(now, snapshot):
+            return
         decision = self._dispatch_setpoint(now)
         if decision is None:
             self._note_tick(now, TICK_SKIPPED_STALE_TARGET)
@@ -7683,6 +7686,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._hold_reason = hold_reason
         # A rest inside the run is still the run: its dead-man is renewed on this
         # tick exactly as a moving run's is, after the zero when one is written.
+        if await self._async_stop_unconfirmed_deadman(now, snapshot):
+            return
         rearm = self._own_run_rearm(now, snapshot)
         if self._applied_setpoint_kw == 0.0:
             self._quarter_hold_failures = 0
@@ -7757,6 +7762,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or getattr(self, "_outage_active", False)
             or self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
         ):
+            return ()
+        if not self._deadman_confirmed_short(snapshot, now):
+            # D-0387: never renew a run on an unconfirmed short timer; the tick
+            # stops it (``deadman_not_short``) instead.
             return ()
         return plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
 
@@ -9237,6 +9246,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return minutes
 
     @callback
+    def _deadman_confirmed_short(self, snapshot: Any, now: datetime) -> bool:
+        """Return whether the inverter is established to apply the short dead-man.
+
+        D-0387: a run (charge/discharge dispatch) is only started, renewed or kept
+        while this holds; unproven is unsafe. It is False while the helper-native
+        5/10 minute fallback is active (``_deadman_fallback_since``), which a
+        read-back mismatch in :meth:`_deadman_review` sets, so there is no separate
+        flag. The review runs first, so the hourly retry that clears the fallback
+        and a fresh mismatch are both seen.
+
+        **Recovery.** The hourly retry only clears ``_deadman_fallback_since``;
+        nothing re-verifies by itself. The first run arm after the retry is the
+        verification: it writes 180 s and sets ``_deadman_pending``, and the review
+        reads it back after ``DEADMAN_REVIEW_MIN_AGE``. A mismatch re-enters the
+        fallback and the run is stopped at once (``deadman_not_short``).
+        """
+        self._deadman_review(snapshot, now)
+        return getattr(self, "_deadman_fallback_since", None) is None
+
+    @callback
     def _deadman_review(self, snapshot: Any, now: datetime) -> bool:
         """Verify the last short dead-man write; fall back to 5/10 min on a mismatch.
 
@@ -10067,6 +10096,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._set_floor_hold(None)
         else:
             self._floor_hold = hold
+
+    async def _async_stop_unconfirmed_deadman(
+        self, now: datetime, snapshot: Any
+    ) -> bool:
+        """Stop our own run at once when the short dead-man is not confirmed.
+
+        Returns whether the run was stopped. Nothing is written for a hold or
+        when no run of ours owns the battery; no 5/10 minute duration is written
+        for the run (D-0387).
+        """
+        if not self._run_owns_battery(now, snapshot):
+            return False
+        if self._deadman_confirmed_short(snapshot, now):
+            return False
+        await self._async_stop_dispatch(
+            now, snapshot, EXECUTION_STOP_DEADMAN_NOT_SHORT, scope=STOP_SCOPE_ABORT
+        )
+        return True
 
     async def _async_outage_stop(self, now: datetime, snapshot: Any) -> bool:
         """Stop a running hold or run once the outage gate is open.
@@ -13541,7 +13588,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 target_day=day,
                 start_index=index,
                 built_at=now,
-                gated_open=getattr(self, "_mode1_open", False),
+                gated_open=False,  # D-0387: no run in mode 1
             )
         return control_intent_for(
             decision,
@@ -13880,13 +13927,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _executable_dispatch_intents(self) -> frozenset[str]:
         """The intents a dispatch may be admitted and armed for right now.
 
-        The static live set, plus the gated ``pv_only_charge`` while the mode-1
-        flag of the last control refresh is open. Closed, nothing changes.
+        The static live set only (D-0387): the gated ``pv_only_charge`` is never
+        admitted or armed, also not while the mode-1 flag is open, because no
+        dispatch mode but the short-dead-man mode 2 is emergency-power-proven.
         """
-        if getattr(self, "_mode1_open", False):
-            return CONTROL_LIVE_DISPATCH_INTENTS | frozenset(
-                CONTROL_GATED_DISPATCH_SIGNS
-            )
         return CONTROL_LIVE_DISPATCH_INTENTS
 
     @callback
@@ -13894,7 +13938,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Why a mode-1 send or renewal for ``intent`` must not happen now.
 
         ``None`` for every intent that does not run in mode 1, and for a mode-1
-        intent whose SoC is above its floor (:meth:`mode1_floor_refusal`).
+        intent whose SoC is above its floor (:meth:`mode1_floor_refusal`). Since
+        D-0387 no intent runs in mode 1, so this is always ``None``; the callers
+        keep the (inert) branch.
         """
         if dispatch_mode_for_intent(intent) != DISPATCH_MODE_PV_ONLY_CHARGE:
             return None
@@ -20327,7 +20373,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_no_readback(now, "holding")
             else:
                 stage_two += plan_dispatch_cutoff(safe_cutoff)
-            stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            if self._deadman_confirmed_short(snapshot, now):
+                stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            else:
+                # D-0387: no renewal on an unconfirmed short timer; stop the run.
+                resetting = True
+                stop_reason = stop_reason or EXECUTION_STOP_DEADMAN_NOT_SHORT
+                stage_one = plan_dispatch_stop()
+                stage_two = plan_dispatch_cleanup(self._resting_cutoff(snapshot))
+                verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
+                verify_stage_two = None
         elif sustaining:
             verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
             # **A running run is always sustained.** Whether the commanded power
@@ -20365,7 +20420,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # run past its target, window end or a plan stop. The alternation is
             # what makes the vendor automation fire at all -- it triggers on the
             # helper changing state.
-            stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            if self._deadman_confirmed_short(snapshot, now):
+                stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
+            else:
+                # D-0387: no renewal on an unconfirmed short timer; stop the run.
+                resetting = True
+                stop_reason = stop_reason or EXECUTION_STOP_DEADMAN_NOT_SHORT
+                stage_one = plan_dispatch_stop()
+                stage_two = plan_dispatch_cleanup(self._resting_cutoff(snapshot))
+                verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
+                verify_stage_two = None
         elif live_intent not in self._executable_dispatch_intents():
             # **The advisory path, and the branch that must not be keyed on the
             # action.** It used to read ``command.action != ACTION_CHARGE``, which
@@ -20411,6 +20475,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if safe_cutoff is None:
                 # Cutoff pending: nothing is armed and nothing is written.
                 self._note_no_readback(now, "start")
+            elif not self._deadman_confirmed_short(snapshot, now):
+                # **D-0387: no run without a confirmed short dead-man.** While the
+                # 5/10 minute fallback is active nothing is armed, not even for one
+                # renewal.
+                self._note_start_refusal(now, EXECUTION_STOP_DEADMAN_NOT_SHORT)
             elif mode1_refusal is not None:
                 # **Mode 1 at or below its floor (or the floor unreadable).**
                 # Nothing is armed; with no run armed the physical tick's floor

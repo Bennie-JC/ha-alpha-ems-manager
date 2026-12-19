@@ -379,13 +379,13 @@ DISPATCH_MODE_PV_ONLY_CHARGE: int = 1
 
 
 def dispatch_mode_for_intent(intent: str | None) -> int:
-    """Return the dispatch mode an intent runs in: mode 1 for the gated intent.
+    """Return the dispatch mode an intent runs in: always mode 2 (D-0387).
 
-    Every other intent (and ``None``) stays on mode 2. This only names the mode;
-    whether it may be sent is :func:`dispatch_refusal`'s question.
+    No dispatch mode is confirmed emergency-power-safe except the SoC-control
+    mode 2 with a short dead-man, so no run is written in mode 1, not even for the
+    gated ``pv_only_charge`` intent (it executes as no dispatch). This only names
+    the mode; whether it may be sent is :func:`dispatch_refusal`'s question.
     """
-    if intent in CONTROL_GATED_DISPATCH_SIGNS:
-        return DISPATCH_MODE_PV_ONLY_CHARGE
     return DISPATCH_MODE_SOC_CONTROL
 
 
