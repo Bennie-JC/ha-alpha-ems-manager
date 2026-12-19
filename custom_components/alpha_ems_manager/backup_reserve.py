@@ -765,6 +765,15 @@ class BackupReserveWriter:
             else None
         )
         guard, guard_reason = self.guard(now)
+        # A raise is in the inverter only when the last level actually written
+        # is above the current emergency level. Not ``financial_active``: that
+        # also reads true for a restored, still unvalidated raise.
+        raised = bool(
+            self.armed
+            and self._emergency_level is not None
+            and self._real.last_level is not None
+            and self._real.last_level > self._emergency_level
+        )
         return {
             "reserve_guard": guard,
             "reserve_guard_reason": guard_reason,
@@ -783,6 +792,12 @@ class BackupReserveWriter:
             "writes_total": self._real.total,
             "financial_target": self._fin_target,
             "financial_until": self._financial_until_iso(),
+            "raised_reserve_active": raised,
+            "raised_reserve_until": self._financial_until_iso() if raised else None,
+            # Intentional alias of raised_reserve_active: the register keeps the
+            # level when Home Assistant stops. Its own key so the owner-facing
+            # contract stays stable if raised_reserve_active is refined later.
+            "raised_reserve_stays_if_ha_down": raised,
             "emergency_level": self._emergency_level,
             "effective_level": self.target_pct,
             "last_decision_reason": self.last_decision_reason,
