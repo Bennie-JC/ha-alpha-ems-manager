@@ -352,4 +352,8 @@ async def test_diagnostics_refresh_every_cycle_without_a_write() -> None:
     assert block["reserve_guard"] == "ems_fallback"
     assert block["reason"] == "pending_interval"
     assert block["armed"] is True
-    assert store["backup_reserve"] == stored  # the ledger only moves on a write
+    # The ledger only moves on a write; the last resolved level follows the target.
+    now_stored = dict(store["backup_reserve"])
+    assert now_stored.pop("last_emergency") == 50
+    stored.pop("last_emergency")
+    assert now_stored == stored
