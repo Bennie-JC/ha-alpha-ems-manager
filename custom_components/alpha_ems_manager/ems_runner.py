@@ -2567,10 +2567,17 @@ class ShadowRunner:
             unsub()
 
     def _note_skip(self, reason: str) -> None:
-        """Log a skipped plan round: WARNING at the first, ERROR from the third."""
+        """Log a skipped plan round: WARNING at the first, ERROR from the third.
+
+        The first ``no_forecast`` skip before any round has succeeded (the
+        startup grace) is expected and logged at INFO.
+        """
         self._skip_streak += 1
         if self._skip_streak == 1:
-            _LOGGER.warning("EMS plan round skipped: %s", reason)
+            if reason == "no_forecast" and self._last_round_at is None:
+                _LOGGER.info("EMS plan round skipped: %s", reason)
+            else:
+                _LOGGER.warning("EMS plan round skipped: %s", reason)
         elif self._skip_streak >= SKIP_ERROR_ROUNDS:
             _LOGGER.error(
                 "EMS plan round skipped %d rounds in a row: %s",
