@@ -914,7 +914,7 @@ def test_the_snapshot_dict_carries_model_and_firmware():
 
 def test_the_coordinator_reads_the_option_and_keeps_nine_snapshot_reads():
     src = inspect.getsource(coord_mod)
-    assert src.count("read_snapshot(self.hass, options=self._schedule_options)") == 10
+    assert src.count("read_snapshot(self.hass, options=self._schedule_options)") == 9
     cfg = coord_mod.SourceConfig
     assert cfg.__dataclass_fields__["alphaess_extended_allowlist"].default == ""
 

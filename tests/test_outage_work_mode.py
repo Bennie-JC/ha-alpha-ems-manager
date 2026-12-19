@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from datetime import UTC, datetime
 
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
-from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_CUTOFF_SOC
 from custom_components.alpha_ems_manager.ems.outage.const import (
     CONF_OUTAGE_CONFIRM_SECONDS,
     CONF_OUTAGE_DETECT_INVERTER_WORK_MODE,
@@ -27,11 +25,8 @@ from custom_components.alpha_ems_manager.ems.outage.publisher import (
     numeric_ups_counts,
 )
 
-from .test_floor_enforcement_own_mode import NOW, _snapshot
 from .test_outage_voltage_step import (
-    READBACK,
     _prepare,
-    _sensor_on,
     _wire_publish,
 )
 
@@ -135,71 +130,6 @@ def _prepare_mode(hass, calls, monkeypatch):
     coord._outage_work_mode_found_at = None
     _wire_publish(coord, calls)
     return fake, coord
-
-
-async def test_ups_mode_releases_hold_at_once_and_recovers(
-    hass: HomeAssistant, monkeypatch, freezer
-) -> None:
-    calls: dict = {}
-    fake, coord = _prepare_mode(hass, calls, monkeypatch)
-    freezer.move_to(NOW)
-    hass.states.async_set(MODE, "1")
-    coord._resubscribe_outage_work_mode()
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    assert coord._floor_hold is not None
-    sends_before = coord.sends
-    log_before = len(fake.write_log)
-    with patch.object(coord_mod, "read_discharge_cutoff_percent", lambda h: READBACK):
-        # The state change alone runs the light step: no tick, no refresh.
-        hass.states.async_set(MODE, "2")
-        await hass.async_block_till_done()
-        assert coord._outage_active is True
-        assert coord._floor_hold is None
-        assert fake.inverter_mode() == "self_consumption"
-        assert coord.sends - sends_before == 2  # stop + cleanup only
-        assert "refreshes" not in calls
-        after_stop = len(fake.write_log)
-        # No hold renewal and no discharge-limiting write while it stays BAD.
-        await coord._async_renew_floor_hold(NOW, _snapshot(hass))
-        freezer.move_to(NOW + timedelta(seconds=40))
-        hass.states.async_set(MODE, "UPS Mode")
-        await hass.async_block_till_done()
-        assert coord.outage_status["state"] == "confirmed"
-        assert _sensor_on(coord) is True
-        # Online again: recovering first, then normal after the stable window.
-        back = NOW + timedelta(seconds=60)
-        freezer.move_to(back)
-        hass.states.async_set(MODE, "1")
-        await hass.async_block_till_done()
-        assert coord.outage_status["state"] == "recovering"
-        assert coord._outage_active is True
-        await coord._async_renew_floor_hold(back, _snapshot(hass))
-        assert len(fake.write_log) == after_stop
-        freezer.move_to(back + timedelta(seconds=700))
-        hass.states.async_set(MODE, "Online", force_update=True)
-        await hass.async_block_till_done()
-        assert coord.outage_status["state"] == "normal"
-        assert calls["refreshes"] == 1
-    cutoffs = [
-        v for entity, v in fake.write_log[log_before:] if entity == DISPATCH_CUTOFF_SOC
-    ]
-    assert cutoffs == [float(READBACK)]
-
-
-async def test_wait_bypass_fault_do_not_release(
-    hass: HomeAssistant, monkeypatch, freezer
-) -> None:
-    calls: dict = {}
-    _, coord = _prepare_mode(hass, calls, monkeypatch)
-    freezer.move_to(NOW)
-    hass.states.async_set(MODE, "1")
-    coord._resubscribe_outage_work_mode()
-    await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    for value in ("0", "3", "4"):
-        hass.states.async_set(MODE, value)
-        await hass.async_block_till_done()
-    assert coord._outage_active is False
-    assert coord._floor_hold is not None
 
 
 # -- listener lifecycle ------------------------------------------------------

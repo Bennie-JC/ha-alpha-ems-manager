@@ -39,6 +39,7 @@ from tests.ems.financial_validation.test_netting_horizon_crossing import (
     _snapshot,
 )
 from tests.ems.test_netting_transition import AMS, _quarters
+from tests.ems.test_tariff_assessment import _comp, _resolution
 
 END = DUTCH_RULES.netting_ends
 FLOW_TOL_KWH = 1e-3
@@ -46,6 +47,9 @@ NO_OVERRIDE = TariffOptions(rules_from=END, purchase_margin_eur_kwh=0.02)
 OVERRIDE = TariffOptions(
     rules_from=END, purchase_margin_eur_kwh=0.02, energy_tax_eur_kwh=0.12
 )
+
+
+_CONFIRMED = _resolution(_comp("purchase_markup", True))
 
 
 def _window(day: date, hour: int, until: date) -> list[datetime]:
@@ -79,13 +83,16 @@ def _runner_like(starts: list[datetime], options: TariffOptions) -> b.BridgeSnap
         starts=starts,
         tz=AMS,
     )
+    # A configured supplier with a confirmed profile: these tests are about the
+    # announced tax only, not about the missing supplier (no_supplier_profile).
     by_step = assess_tariffs_by_step(
         options,
-        [None] * len(starts),
+        [_CONFIRMED] * len(starts),
         starts,
         AMS,
         import_prices=imp,
         export_prices=exp,
+        supplier_configured=True,
     )
     window_wide = bool(by_step.global_reasons) or bool(
         set(assessment.reasons) - set(by_step.reasons)

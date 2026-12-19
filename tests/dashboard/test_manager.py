@@ -340,6 +340,14 @@ async def test_record_without_a_language_counts_as_english(
     assert backend.saves == [GENERATED_NL]
 
 
+@pytest.fixture(autouse=True)
+def _fresh_sync_locks():
+    """The lock registry is module level: keep one test's loop out of the next."""
+    ds._SYNC_LOCKS.clear()
+    yield
+    ds._SYNC_LOCKS.clear()
+
+
 def _entry():
     from types import SimpleNamespace
 
@@ -353,7 +361,23 @@ def _entry():
         has_heating_cooling=False,
         has_outage_management=False,
     )
-    return SimpleNamespace(entry_id=ENTRY, runtime_data=SimpleNamespace(config=config))
+    entry = SimpleNamespace(
+        entry_id=ENTRY, runtime_data=SimpleNamespace(config=config), bg_tasks=[]
+    )
+
+    def _create_background_task(hass, target, name=None, eager_start=True):
+        task = hass.async_create_background_task(target, name, eager_start)
+        entry.bg_tasks.append(task)
+        return task
+
+    entry.async_create_background_task = _create_background_task
+    return entry
+
+
+def _unload(entry) -> None:
+    """What HA does to the background tasks of an entry at unload."""
+    for task in entry.bg_tasks:
+        task.cancel()
 
 
 @pytest.mark.parametrize(("configured", "passed"), [("nl", "nl"), ("en", "en")])
@@ -791,3 +815,139 @@ async def test_own_sensor_removal_and_creation_resync_the_dashboard(
         await hass.async_block_till_done()
         assert run_mock.await_count == 2
         unsub()
+
+
+async def test_sync_lock_is_shared_across_coordinators_of_one_entry(
+    hass: HomeAssistant,
+) -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    old = _entry()
+    new = _entry()
+    new.runtime_data = SimpleNamespace(config=old.runtime_data.config)  # reload
+    assert new.runtime_data is not old.runtime_data
+    release = asyncio.Event()
+    entered: list[object] = []
+
+    async def _locked(_hass, entry, _get):
+        entered.append(entry)
+        await release.wait()
+
+    with patch.object(ds, "_run_locked", _locked):
+        first = hass.async_create_task(ds.async_run_dashboard_sync(hass, old))
+        await asyncio.sleep(0)
+        second = hass.async_create_task(ds.async_run_dashboard_sync(hass, new))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert entered == [old]  # the second waits for the first
+        release.set()
+        await asyncio.gather(first, second)
+    assert entered == [old, new]
+
+
+async def test_unload_cancels_a_running_registry_sync_task(
+    hass: HomeAssistant,
+) -> None:
+    import asyncio
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    entry = _registry_entry(hass)
+    started = asyncio.Event()
+
+    async def _block(_hass, _entry):
+        started.set()
+        await asyncio.Event().wait()
+
+    with patch.object(ds, "async_apply_device_functions", _block):
+        unsub = ds.async_track_registry_changes(hass, entry)
+        _fire_registry(hass, "entity", {"entity_id": "sensor.boiler"})
+        await hass.async_block_till_done()
+        later = dt_util.utcnow() + timedelta(seconds=ds.REGISTRY_DEBOUNCE_SECONDS + 1)
+        async_fire_time_changed(hass, later)
+        await started.wait()
+        (task,) = entry.bg_tasks
+        assert not task.done()
+        unsub()
+        _unload(entry)
+        await asyncio.wait([task])
+        assert task.cancelled()
+
+
+async def test_unload_cancels_a_running_language_sync(hass: HomeAssistant) -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+
+    entry = _entry()
+    started = asyncio.Event()
+
+    async def _block(_hass, _entry):
+        started.set()
+        await asyncio.Event().wait()
+
+    with patch.object(ds, "async_run_dashboard_sync", _block):
+        unsub = ds.async_track_language_change(hass, entry)
+        hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {"language": "nl"})
+        await started.wait()
+        (task,) = entry.bg_tasks
+        assert not task.done()
+        unsub()
+        _unload(entry)
+        await asyncio.wait([task])
+        assert task.cancelled()
+
+
+async def test_sync_lock_kept_on_reload_dropped_on_remove(hass: HomeAssistant) -> None:
+    from custom_components.alpha_ems_manager import async_remove_entry
+
+    entry = _entry()
+    lock = ds._sync_lock(entry)
+    # A reload (unload + setup) never touches the lock: same object.
+    assert ds._sync_lock(_entry()) is lock
+    with patch_remove_stores():
+        await async_remove_entry(hass, entry)
+    assert ENTRY not in ds._SYNC_LOCKS
+    assert ds._sync_lock(entry) is not lock
+    ds.drop_sync_lock(ENTRY)
+
+
+def _store_factory():
+    from unittest.mock import AsyncMock, MagicMock
+
+    return MagicMock(
+        return_value=MagicMock(async_remove=AsyncMock(), async_load=AsyncMock())
+    )
+
+
+def patch_remove_stores():
+    from contextlib import ExitStack
+    from unittest.mock import AsyncMock, patch
+
+    import custom_components.alpha_ems_manager as comp
+
+    stack = ExitStack()
+    for name in (
+        "LearningStore",
+        "EmsLearnedStore",
+        "EvWriteStore",
+        "OutageApprovalStore",
+        "BoilerWriteStore",
+        "AircoWriteStore",
+        "LedgerStore",
+        "NetReturnStore",
+        "FinanceDayStore",
+        "PriceStore",
+        "ForecastHistoryStore",
+    ):
+        stack.enter_context(patch.object(comp, name, _store_factory()))
+    stack.enter_context(patch.object(comp, "dashboard_store", _store_factory()))
+    stack.enter_context(patch.object(comp, "async_remove_marker", AsyncMock()))
+    stack.enter_context(patch.object(comp, "_clear_fqp_notice"))
+    return stack

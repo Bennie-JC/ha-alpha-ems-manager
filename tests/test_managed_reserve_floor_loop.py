@@ -261,6 +261,24 @@ async def test_write_40_read_back_40_then_no_second_write() -> None:
 
 
 @pytest.mark.usefixtures("_no_sources")
+async def test_a_failing_financial_handover_never_blocks_the_emergency_write(
+    monkeypatch,
+) -> None:
+    """The emergency 40 % is written once and persisted without a financial target."""
+    hub, store = _Hub(), {}
+    coord = _coordinator(hub, MANAGED, store)
+
+    def _boom(now):
+        raise RuntimeError("financial handover broke")
+
+    monkeypatch.setattr(coord, "_financial_reserve_handover", _boom)
+    for _ in range(4):
+        await _round(coord, MANAGED)
+    assert hub.writes == [(device.BACKUP_RESERVE_WRITE_REGISTER, 40)]
+    assert store["backup_reserve"]["today"] == 1
+
+
+@pytest.mark.usefixtures("_no_sources")
 async def test_no_second_write_after_a_restart() -> None:
     hub, store = _Hub(), {}
     coord = _coordinator(hub, MANAGED, store)

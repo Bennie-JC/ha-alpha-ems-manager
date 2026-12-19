@@ -1045,6 +1045,7 @@
         "no_finalised_days": "Er is nog geen afgeronde dag beschikbaar, dus er is geen waarde om te tonen.",
         "no_soc_source": "De laadtoestand of capaciteit van de batterij is niet beschikbaar, dus het nettorendement kan nog niet worden bijgehouden.",
         "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend.",
+        "legacy_baseline_pending": "De opgeslagen dagen zijn van vóór de vergelijking met eigen verbruik, dus er verschijnt een waarde zodra een dag daarmee is afgesloten.",
         "no_self_consumption_baseline": "De batterij kon niet worden beschreven toen de dagen werden afgesloten, dus gewoon eigen verbruik kan niet uit de gemeten stromen worden nagebouwd.",
         "no_flows_yet": "Er zijn nog geen energiestromen gemeten.",
         "not_configured": "Dit is niet ingesteld, dus er is geen waarde om te tonen.",

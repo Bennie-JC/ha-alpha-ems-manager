@@ -68,7 +68,6 @@ async def test_diagnostics_report_every_documented_section(
         # would ask the inverter for, and why not more. Zero on every path in this
         # release: the execution barrier is closed.
         "execution",
-        "hold_execution",
         "quarter_history",
         # Phase 5. Sixteen sections to seventeen: a dict key rather than a list
         # entry, so the sixteen-item list ceiling every payload is held to is
@@ -1275,11 +1274,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert "floor_hold" not in off["emergency_reserve"]
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
-    assert {k: v for k, v in guard.items() if k.startswith("fallback_hold_")} == {
-        "fallback_hold_armed": False,
-        "fallback_hold_last_write_at": None,
-        "fallback_hold_last_reason": None,
-    }
+    assert not [k for k in guard if k.startswith("fallback_hold_")]
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
@@ -2865,6 +2860,34 @@ def test_tariff_gate_block_truncates_with_96_confirmed_quarters() -> None:
     assert block["regime_window_end"] == "post_netting_2027"
 
 
+def test_tariff_gate_block_carries_no_supplier_profile_without_new_key() -> None:
+    from datetime import date, datetime, timedelta
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=tz)
+    starts = [start + timedelta(minutes=15 * i) for i in range(288)]
+    blocked = [s.astimezone(tz).year >= 2027 for s in starts]
+    gate = build_tariff_gate(
+        starts, tz, {}, ["no_supplier_profile"], blocked, False, 96, False
+    )
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=gate),
+        config=SimpleNamespace(supplier_id="", contract_id=""),
+    )
+    block = _tariff_gate_block(coordinator, date(2026, 12, 30))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert "no_supplier_profile" in block["reasons"]
+    assert block["tariff_status"] == "missing"
+    assert block["safe_behaviour"] == "truncate_horizon"
+
+
 def test_tariff_gate_block_blocks_arbitrage_with_48_confirmed_quarters() -> None:
     from datetime import date, datetime
     from zoneinfo import ZoneInfo
@@ -3414,7 +3437,15 @@ def test_diagnostics_finance_days_rows() -> None:
     ]
     assert block["reason"] is None
     assert block["retention_days"] == 400
-    assert set(block) == {"schema", "retention_days", "rows", "aggregates", "reason"}
+    assert block["seal_gap_days"] == []
+    assert set(block) == {
+        "schema",
+        "retention_days",
+        "rows",
+        "aggregates",
+        "reason",
+        "seal_gap_days",
+    }
     json.dumps(block)
 
 
@@ -3517,4 +3548,36 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         _seal_pass_report=lambda: {"seal_pass_blocked_reason": "pass_blocked"},
     )
     block = _finance_days_block(coord)
-    assert set(block) == {"schema", "retention_days", "rows", "aggregates", "reason"}
+    assert set(block) == {
+        "schema",
+        "retention_days",
+        "rows",
+        "aggregates",
+        "reason",
+        "seal_gap_days",
+    }
+
+
+def test_diagnostics_finance_days_publishes_seal_gap_days() -> None:
+    """The last pass's gap days are published and the block stays serialisable."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    gap = {"d": "2026-12-01", "excluded_quarters": 3, "coverage_percent": 96.9}
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        _seal_pass_report=lambda: {"gap_days_sealed_last_pass": [gap]},
+    )
+    block = _finance_days_block(coord)
+    assert block["seal_gap_days"] == [gap]
+    json.dumps(block)
+
+    def boom() -> dict:
+        raise RuntimeError("boom")
+
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS), _seal_pass_report=boom
+    )
+    assert _finance_days_block(coord)["seal_gap_days"] == []

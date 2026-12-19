@@ -256,11 +256,17 @@ async def test_advanced_step_netting_period_stored_shapes_serialise_and_submit(
         ("economics", "battery_expected_life_cycles"),
     ],
 )
-@pytest.mark.parametrize("stored", [None])
+@pytest.mark.parametrize(
+    "stored", [None, 0.5, "abc", "x", 5.0, 10**9, True, float("nan")]
+)
 async def test_wear_and_winter_fields_serialise_and_submit_with_odd_stored_values(
     hass: HomeAssistant, setup_integration: MockConfigEntry, step: str, key: str, stored
 ) -> None:
-    """A stored None never breaks serialising or submitting the form."""
+    """A stored None or stale value never breaks serialising or submitting."""
+    if key.startswith("emergency_winter") and stored is not None:
+        pytest.skip("month keys have their own sanitiser")
+    if key == "battery_throughput_cost_eur_per_kwh" and stored == 0.5:
+        pytest.skip("0.5 is inside the throughput cost bounds")
     options = dict(setup_integration.options)
     options[key] = stored
     hass.config_entries.async_update_entry(setup_integration, options=options)
@@ -268,11 +274,49 @@ async def test_wear_and_winter_fields_serialise_and_submit_with_odd_stored_value
     assert result["type"] is FlowResultType.FORM
     assert key in {str(k) for k in result["data_schema"].schema}
     fields = _serialise(result)
+    shown = {f["name"]: f for f in fields}[key].get("description", {})
+    assert shown.get("suggested_value") is None
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], _defaults(fields)
     )
     assert not result.get("errors"), result.get("errors")
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    ("step", "key", "valid"),
+    [
+        ("economics", "battery_warranty_cycles", 4000),
+        ("economics", "battery_expected_life_cycles", 6000),
+        ("advanced", "battery_throughput_cost_eur_per_kwh", 0.02),
+    ],
+)
+async def test_valid_stored_numeric_value_is_prefilled_unchanged(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    step: str,
+    key: str,
+    valid: float,
+) -> None:
+    options = dict(setup_integration.options)
+    options[key] = valid
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _open(hass, setup_integration.entry_id, step)
+    fields = _serialise(result)
+    assert {f["name"]: f for f in fields}[key]["description"][
+        "suggested_value"
+    ] == valid
+
+
+def test_sane_numeric_never_returns_undefined() -> None:
+    from custom_components.alpha_ems_manager.config_flow import _sane_numeric
+
+    sane = _sane_numeric(lambda key, default=None: "bad")
+    for key in ("battery_warranty_cycles", "battery_throughput_cost_eur_per_kwh"):
+        assert sane(key, None) is None
+        assert sane(key, 3) == 3
+    assert sane("unbounded_key") == "bad"
+    assert _sane_numeric(lambda k, d=None: 0.5)("battery_warranty_cycles") is None
 
 
 @pytest.mark.parametrize(

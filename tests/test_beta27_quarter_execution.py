@@ -120,3 +120,93 @@ def install(coordinator, quarter: CarriedQuarter) -> None:
 
 
 # == 5. the history is bounded, and the surface is never widened ===========
+
+
+# ---------------------------------------------------------------------------
+# #3082: a restored run survives an empty first publication
+# ---------------------------------------------------------------------------
+
+
+def _restored_run(window_start, window_end, row_start):
+    """Return a restored charge run whose frozen schedule has one planned row."""
+    from custom_components.alpha_ems_manager.execution import admit, parse_target
+
+    from .test_stage_b_controller import raw_target
+
+    row = {
+        "start": row_start.isoformat(),
+        "end": (row_start + timedelta(minutes=15)).isoformat(),
+        "battery_kwh": 1.0,
+        "grid_authorised_kwh": 1.0,
+        "desired_grid_kw": 2.0,
+    }
+    target = parse_target(
+        raw_target(
+            window_start=window_start.isoformat(),
+            window_end=window_end.isoformat(),
+            quarter_schedule=[row],
+        )
+    )
+    assert target is not None
+    return admit(target, window_start - timedelta(minutes=15))
+
+
+def _restored_inputs():
+    start = local(NORMAL, 10, 30)
+    return start, start + timedelta(minutes=15)
+
+
+def test_restored_run_survives_first_refresh_with_empty_publication() -> None:
+    from custom_components.alpha_ems_manager.execution import carry_forward
+
+    start, end = _restored_inputs()
+    run = _restored_run(start, end, end)
+    outcome = carry_forward(run, (), start + timedelta(minutes=5), restored=True)
+    assert outcome.carried is run
+    assert outcome.ended is None
+
+
+def test_restored_run_bounds_and_withdrawal() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        EXECUTION_STOP_STAGE_A_HOLD,
+        EXECUTION_STOP_WINDOW_ENDED,
+    )
+    from custom_components.alpha_ems_manager.execution import carry_forward
+
+    from .test_stage_b_carry_forward import published
+
+    start, end = _restored_inputs()
+    run = _restored_run(start, end, end)
+    just_before = carry_forward(run, (), end - timedelta(minutes=1), restored=True)
+    assert just_before.carried is run
+    at_end = carry_forward(run, (), end, restored=True)
+    assert at_end.ended == EXECUTION_STOP_WINDOW_ENDED
+    # A complete publication that omits the run withdraws it.
+    other = published(end + timedelta(hours=3), end + timedelta(hours=4))
+    omitted = carry_forward(run, (other,), start + timedelta(minutes=5), restored=True)
+    assert omitted.ended == EXECUTION_STOP_STAGE_A_HOLD
+    # Not restored: the old behaviour stands.
+    plain = carry_forward(run, (), start + timedelta(minutes=5))
+    assert plain.ended == EXECUTION_STOP_STAGE_A_HOLD
+
+
+def test_restored_run_without_a_planned_row_still_ends() -> None:
+    from custom_components.alpha_ems_manager.const import EXECUTION_STOP_STAGE_A_HOLD
+    from custom_components.alpha_ems_manager.execution import carry_forward
+
+    start, end = _restored_inputs()
+    # The only row lies after the run's window: nothing planned inside it.
+    run = _restored_run(start, end, end + timedelta(hours=1))
+    outcome = carry_forward(run, (), start + timedelta(minutes=5), restored=True)
+    assert outcome.ended == EXECUTION_STOP_STAGE_A_HOLD
+
+
+def test_restored_run_with_an_open_row_is_left_to_the_restart_rules() -> None:
+    from custom_components.alpha_ems_manager.const import EXECUTION_STOP_STAGE_A_HOLD
+    from custom_components.alpha_ems_manager.execution import carry_forward
+
+    start, end = _restored_inputs()
+    # A row covers now: resuming or stopping it is the restart rules' business.
+    run = _restored_run(start, end, start)
+    outcome = carry_forward(run, (), start + timedelta(minutes=5), restored=True)
+    assert outcome.ended == EXECUTION_STOP_STAGE_A_HOLD

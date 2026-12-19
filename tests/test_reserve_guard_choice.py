@@ -9,8 +9,6 @@ Every other state keeps the hold exactly as before.
 from __future__ import annotations
 
 import asyncio
-import itertools
-from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -27,8 +25,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
 )
 from custom_components.alpha_ems_manager.diagnostics import backup_reserve_block
 
-from .test_floor_enforcement_own_mode import NOW, _coordinator, _fake, _reserve
-from .test_floor_enforcement_own_mode import _snapshot as _own_snapshot
+from .test_floor_enforcement_own_mode import _coordinator, _fake, _reserve
 
 READBACK = 10.0
 CLOCK = 5000.0
@@ -110,67 +107,6 @@ def test_a_writer_after_restart_without_a_readback_keeps_the_ems_guard() -> None
     assert fresh.guard(CLOCK)[0] == GUARD_EMS_FALLBACK
 
 
-def test_state_table_exactly_one_guard_never_both_never_neither() -> None:
-    """Over every input combination the hold is needed iff the guard is EMS."""
-    coord = object.__new__(coord_mod.AlphaEmsCoordinator)
-    coord._read_soc_percent = lambda: None  # unknown SoC: the hold is protected
-    coord.config = SimpleNamespace()
-    coord.ems_live = None
-    rows = 0
-    for (
-        release,
-        armed,
-        has_target,
-        mismatch,
-        pending,
-        readback,
-        age,
-    ) in itertools.product(
-        (True, False),
-        (True, False),
-        (True, False),
-        (True, False),
-        (None, 60),
-        (None, 40.0, 35.0),
-        (10.0, READBACK_MAX_AGE_S + 1),
-    ):
-        writer = _writer(
-            release=release,
-            armed=armed,
-            target=TARGET if has_target else None,
-            readback=readback,
-            age=age,
-            mismatch=mismatch,
-            pending=pending,
-        )
-        coord.backup_reserve = writer
-        inverter = (
-            release
-            and armed
-            and has_target
-            and not mismatch
-            and pending is None
-            and readback == 40.0
-            and age <= READBACK_MAX_AGE_S
-        )
-        assert (writer.guard(CLOCK)[0] == GUARD_INVERTER) is inverter
-        assert coord._inverter_guards_reserve() is inverter
-        # Exactly one: the EMS hold is needed exactly when the inverter is not.
-        assert coord._floor_hold_needed_now(20, False) is (not inverter)
-        rows += 1
-    assert rows == 2 * 2 * 2 * 2 * 2 * 3 * 2
-
-
-def test_no_writer_or_no_register_support_keeps_the_old_guard() -> None:
-    coord = object.__new__(coord_mod.AlphaEmsCoordinator)
-    coord._read_soc_percent = lambda: None
-    coord.config = SimpleNamespace()
-    coord.ems_live = None
-    assert coord._inverter_guards_reserve() is False  # no writer attribute
-    coord.backup_reserve = _writer(armed=False)  # no register or no hub: unarmed
-    assert coord._floor_hold_needed_now(20, False) is True
-
-
 async def test_the_kill_switch_reaches_the_writer_through_the_step() -> None:
     reads = AsyncMock(return_value=[TARGET])
     writer = BackupReserveWriter(read=reads, write=AsyncMock(), settle_s=0)
@@ -214,15 +150,6 @@ def test_diagnostics_name_the_active_guard_and_why() -> None:
 # -- place 1: the physical tick (enforce + renew) --
 
 
-async def test_the_hold_is_not_written_while_the_inverter_guards(
-    hass: HomeAssistant,
-) -> None:
-    _, coord = _with_writer(hass, _writer())
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord._floor_hold is None
-    assert coord.sends == 0
-
-
 _FALLBACKS = [
     pytest.param({"mismatch": True}, id="mismatch"),
     pytest.param({"age": READBACK_MAX_AGE_S + 1}, id="stale-readback"),
@@ -234,103 +161,10 @@ _FALLBACKS = [
 ]
 
 
-@pytest.mark.parametrize("kwargs", _FALLBACKS)
-async def test_the_hold_is_written_as_today_in_every_fallback_state(
-    hass: HomeAssistant, kwargs
-) -> None:
-    _, coord = _with_writer(hass, _writer(**kwargs))
-    result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert result == const.FLOOR_ENFORCE_WRITTEN
-    assert coord._floor_hold is not None
-
-
-async def test_the_hold_without_a_writer_is_written_as_today(
-    hass: HomeAssistant,
-) -> None:
-    _fake(hass)
-    coord = _coordinator(hass, _reserve(10, 10.0))
-    result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert result == const.FLOOR_ENFORCE_WRITTEN
-
-
-async def test_a_running_hold_is_released_when_the_inverter_takes_over(
-    hass: HomeAssistant,
-) -> None:
-    writer = _writer(readback=None)
-    fake, coord = _with_writer(hass, writer)
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord._floor_hold is not None
-    # The first fresh matching read-back arrives.
-    writer.readback_pct = float(TARGET)
-    writer._readback_at = CLOCK
-    await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), _own_snapshot(hass))
-    assert coord._floor_hold is None
-    assert fake.inverter_mode() == "self_consumption"
-
-
 # -- place 4: a mismatch falls back to the EMS guard at once --
 
 
-async def test_a_mismatch_brings_the_hold_back_in_the_same_decision(
-    hass: HomeAssistant,
-) -> None:
-    writer = _writer()
-    _, coord = _with_writer(hass, writer)
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord._floor_hold is None
-    writer.mismatch = True
-    result = await coord._async_enforce_floor_hold(
-        NOW + timedelta(minutes=1), _own_snapshot(hass)
-    )
-    assert result == const.FLOOR_ENFORCE_WRITTEN
-    assert coord._floor_hold is not None
-
-
-async def test_a_readback_that_goes_stale_brings_the_hold_back(
-    hass: HomeAssistant,
-) -> None:
-    writer = _writer()
-    _, coord = _with_writer(hass, writer)
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord._floor_hold is None
-    writer._readback_at = CLOCK - READBACK_MAX_AGE_S - 1
-    result = await coord._async_enforce_floor_hold(
-        NOW + timedelta(minutes=1), _own_snapshot(hass)
-    )
-    assert result == const.FLOOR_ENFORCE_WRITTEN
-
-
 # -- place 2: restart, restore and the early tick --
-
-
-async def test_after_a_restart_the_restored_hold_stays_until_a_fresh_readback(
-    hass: HomeAssistant,
-) -> None:
-    _, coord = _with_writer(hass, _writer())
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord._floor_hold is None
-    # Restart: a fallback hold is in storage and the new writer has no read-back.
-    fallback = _writer(readback=None)
-    coord.backup_reserve = fallback
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord._floor_hold is not None
-    coord.store.floor_hold = {
-        "floor_percent": coord._floor_hold[0],
-        "written_at": NOW.isoformat(),
-    }
-    coord._floor_hold = None
-    coord._restore_floor_hold(NOW + timedelta(seconds=5))  # early tick, no read-back
-    assert coord._floor_hold is not None
-    await coord._async_renew_floor_hold(
-        NOW + timedelta(seconds=10), _own_snapshot(hass)
-    )
-    assert coord._floor_hold is not None  # still the EMS guard
-    fallback.readback_pct = float(TARGET)
-    fallback._readback_at = CLOCK
-    await coord._async_renew_floor_hold(
-        NOW + timedelta(seconds=70), _own_snapshot(hass)
-    )
-    assert coord._floor_hold is None  # first fresh matching read-back
 
 
 # -- place 3: the SoC listener --
@@ -351,36 +185,7 @@ def _soc_event():
     return SimpleNamespace(data={"new_state": SimpleNamespace(state="12")})
 
 
-def test_the_soc_listener_schedules_nothing_while_the_inverter_guards() -> None:
-    coord, created = _soc_listener_coord(MagicMock(), _writer())
-    coord._handle_soc_change(_soc_event())
-    assert created == []
-
-
-def test_the_soc_listener_still_schedules_in_a_fallback_state() -> None:
-    coord, created = _soc_listener_coord(MagicMock(), _writer(mismatch=True))
-    coord._handle_soc_change(_soc_event())
-    assert created == [1]
-
-
 # -- place 5: outage and a blind source --
-
-
-async def test_an_outage_releases_at_once_whatever_the_guard_says(
-    hass: HomeAssistant,
-) -> None:
-    _, coord = _with_writer(hass, _writer(mismatch=True))
-    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
-    assert coord._floor_hold is not None
-    coord._outage_active = True
-    assert coord._outage_gate_open() is True
-    await coord._async_outage_stop(NOW + timedelta(minutes=1), _own_snapshot(hass))
-    assert coord._floor_hold is None
-    result = await coord._async_enforce_floor_hold(
-        NOW + timedelta(minutes=2), _own_snapshot(hass)
-    )
-    assert result == const.FLOOR_ENFORCE_OUTAGE
-    assert coord._floor_hold is None
 
 
 def test_the_writer_and_the_hold_share_one_outage_evaluation() -> None:

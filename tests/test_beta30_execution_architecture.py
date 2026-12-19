@@ -585,7 +585,8 @@ def test_the_probe_adds_no_second_cadence() -> None:
     Nine since the SoC-change trigger of the floor hold (#2677), whose one-shot
     evaluation reads the snapshot under the execution lock. It is event-driven,
     debounced and skipped while the lock is held, so it adds no periodic cadence,
-    and the read itself writes nothing.
+    and the read itself writes nothing. That trigger is gone with the floor hold
+    (no hold is written through the dispatch any more), so the count drops by one.
     """
     import inspect
 
@@ -593,9 +594,7 @@ def test_the_probe_adds_no_second_cadence() -> None:
 
     source = inspect.getsource(module)
 
-    assert (
-        source.count("read_snapshot(self.hass, options=self._schedule_options)") == 10
-    )
+    assert source.count("read_snapshot(self.hass, options=self._schedule_options)") == 9
 
 
 async def test_the_probe_is_bounded(

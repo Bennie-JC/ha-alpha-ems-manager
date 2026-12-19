@@ -70,6 +70,7 @@ from .const import (
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
     EXECUTION_INTENT_NET_EXPORT,
+    HOLD_NOT_EXECUTABLE,
     MAX_BOILER_POWER_MAX_KW,
     MAX_BOILER_TEMP_C,
     MAX_BOILER_VOLUME_L,
@@ -121,7 +122,6 @@ from .ems.execution.decision import (
 )
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
-from .ems.execution.hold_execution import HOLD_NOT_EXECUTABLE
 from .ems.execution.ownership import OwnershipState, decide
 from .ems.execution.purchase_class import (
     PurchaseMarket,
@@ -202,6 +202,7 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
+from .ems.optimizer.hold_value import hold_value_eur
 from .ems.optimizer.model import (
     StepFlowBounds,
     build_and_solve,
@@ -2567,10 +2568,17 @@ class ShadowRunner:
             unsub()
 
     def _note_skip(self, reason: str) -> None:
-        """Log a skipped plan round: WARNING at the first, ERROR from the third."""
+        """Log a skipped plan round: WARNING at the first, ERROR from the third.
+
+        The first ``no_forecast`` skip before any round has succeeded (the
+        startup grace) is expected and logged at INFO.
+        """
         self._skip_streak += 1
         if self._skip_streak == 1:
-            _LOGGER.warning("EMS plan round skipped: %s", reason)
+            if reason == "no_forecast" and self._last_round_at is None:
+                _LOGGER.info("EMS plan round skipped: %s", reason)
+            else:
+                _LOGGER.warning("EMS plan round skipped: %s", reason)
         elif self._skip_streak >= SKIP_ERROR_ROUNDS:
             _LOGGER.error(
                 "EMS plan round skipped %d rounds in a row: %s",
@@ -4653,6 +4661,8 @@ class LiveSelector:
         #: row covers it). Read by the explicit-hold execution.
         self.current_row_action: str | None = None
         self.current_row_start: datetime | None = None
+        #: Value (EUR) of keeping the energy when that row is a plain hold.
+        self.current_row_hold_value_eur: float | None = None
         #: Decision reason of that row (``None`` without a decision).
         self.current_row_reason: str | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
@@ -4852,6 +4862,7 @@ class LiveSelector:
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
+        self.current_row_hold_value_eur = None
         self.current_row_reason = None
 
     def _curtail_rows_of(
@@ -4965,6 +4976,19 @@ class LiveSelector:
             if pair[1] is not None:
                 out.append(pair)
         return out
+
+    def _hold_value_at(
+        self, plan: Any, anchor: datetime, now: datetime
+    ) -> float | None:
+        """Hold value of the plan step covering ``now``; ``None`` when unknown."""
+        if self.problem is None:
+            return None
+        try:
+            k = int((now - anchor) / timedelta(minutes=15))
+            return hold_value_eur(self.problem, plan, k)
+        except Exception:
+            _LOGGER.debug("hold value failed", exc_info=True)
+            return None
 
     def _hold_rounded(
         self,
@@ -5333,6 +5357,7 @@ class LiveSelector:
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
+        self.current_row_hold_value_eur = None
         self.current_row_reason = None
         try:
             mode = parse_steering(steering)
@@ -5511,6 +5536,7 @@ class LiveSelector:
             self.executed_step_kw = _executed_kw(rows, now)
             self.current_row_action, self.current_row_start = _row_at(rows, now)
             self.current_row_reason = _row_reason_at(rows, now)
+            self.current_row_hold_value_eur = self._hold_value_at(rounded, anchor, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(

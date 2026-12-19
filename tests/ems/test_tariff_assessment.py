@@ -311,11 +311,13 @@ def test_unconfirmed_profile_quarters_block_only_those_quarters() -> None:
     assert out.reasons == ("profile_needs_confirmation",)
 
 
-def test_missing_profiles_without_supplier_are_not_a_reason() -> None:
+def test_missing_profiles_without_supplier_block_only_from_netting_end() -> None:
     out = assess_tariffs_by_step(
         _TAXED, [_NONE] * 3, _WIN, AMS, supplier_configured=False
     )
-    assert out.reasons == ()
+    assert set(out.reasons) <= {"no_supplier_profile"}
+    for start, blocked in zip(_WIN, out.blocked, strict=True):
+        assert blocked is (start.astimezone(AMS).date() >= DUTCH_RULES.netting_ends)
 
 
 def test_bundled_frank_2027_blocks_with_one_reason_per_missing_term() -> None:
@@ -406,11 +408,12 @@ def test_by_step_missing_energy_tax_is_per_step():
     assert out.step_reasons[1] == ("missing_energy_tax",)
 
 
-def test_by_step_without_a_supplier_nothing_is_blocked_on_the_profile():
+def test_by_step_without_a_supplier_only_post_netting_quarters_block():
     none = Resolution(None, False, ())
     out = _by_step([none] * 3, supplier_configured=False)
-    assert out.blocked == (False, False, False)
-    assert out.confirmed
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[0] == ()
+    assert out.step_reasons[1] == ("no_supplier_profile",)
 
 
 def test_by_step_global_reasons_make_the_window_unconfirmed():
@@ -515,3 +518,50 @@ def test_unresolved_date_with_pending_profile_still_gets_no_profile_for_quarter(
     out = _cross_new_year([pending, pending, pending], opts)
     assert "no_profile_for_quarter" in out.step_reasons[1]
     assert "no_profile_for_date" not in out.step_reasons[1]
+
+
+def _no_supplier_steps(*days: date):
+    return assess_tariffs_by_step(
+        OPTS_TAX,
+        [None] * len(days),
+        _starts(*days),
+        UTC,
+        supplier_configured=False,
+    )
+
+
+def test_no_supplier_blocks_only_the_quarters_from_the_netting_end() -> None:
+    out = _no_supplier_steps(date(2026, 12, 31), date(2027, 1, 1), date(2027, 6, 1))
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[0] == ()
+    assert all(r == ("no_supplier_profile",) for r in out.step_reasons[1:])
+
+
+def test_no_supplier_in_2026_only_is_unchanged() -> None:
+    out = _no_supplier_steps(date(2026, 6, 1), date(2026, 12, 31))
+    assert out.blocked == (False, False)
+    assert "no_supplier_profile" not in out.reasons
+
+
+def test_supplier_with_confirmed_profile_has_no_no_supplier_profile() -> None:
+    res = _resolution(_comp("purchase_markup", True), _comp("feed_in_markup", True))
+    out = assess_tariffs_by_step(
+        OPTS_TAX,
+        [res, res],
+        _starts(date(2027, 1, 1), date(2027, 3, 1)),
+        UTC,
+        supplier_configured=True,
+    )
+    assert "no_supplier_profile" not in out.reasons
+
+
+def test_configured_supplier_without_profile_keeps_no_profile_for_date() -> None:
+    out = assess_tariffs_by_step(
+        OPTS_TAX,
+        [None],
+        _starts(date(2027, 1, 1)),
+        UTC,
+        supplier_configured=True,
+    )
+    assert "no_profile_for_date" in out.step_reasons[0]
+    assert "no_supplier_profile" not in out.step_reasons[0]

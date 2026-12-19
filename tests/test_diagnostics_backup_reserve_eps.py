@@ -1,0 +1,25 @@
+"""The ``eps_safe`` constant of the ``backup_reserve`` diagnostics block."""
+
+from custom_components.alpha_ems_manager.backup_reserve import BackupReserveWriter
+from custom_components.alpha_ems_manager.diagnostics import backup_reserve_block
+
+
+def test_eps_safe_is_never_true_and_unproven() -> None:
+    for writer in (None, BackupReserveWriter()):
+        block = backup_reserve_block(writer)
+        assert block["eps_safe"] is False
+        assert block["eps_safe_state"] == "unproven"
+
+
+def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
+    block = backup_reserve_block(None)
+    for key in (
+        "financial_target",
+        "financial_until",
+        "emergency_level",
+        "effective_level",
+        "last_decision_reason",
+        "last_return_to_emergency_at",
+    ):
+        assert block[key] is None
+    assert set(BackupReserveWriter().snapshot()) <= set(block)

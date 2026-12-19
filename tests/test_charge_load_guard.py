@@ -233,11 +233,13 @@ async def test_a_paused_row_resumes_in_the_same_quarter_when_the_load_drops(
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     install(coordinator, quarter_at(10, 45, battery=1.0, authorised=0.8))
     site(hass, pv_kw=0.0, house_kw=5.0, battery_charge_kw=0.0)
+    live_surface.at(local(NORMAL, 10, 46))
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
     assert coordinator._last_tick_reason == TICK_LOAD_ABOVE_FORECAST_PAUSED
     live_surface.calls.clear()
 
     site(hass, pv_kw=0.0, house_kw=0.0, battery_charge_kw=0.0)
+    live_surface.at(local(NORMAL, 10, 47))
     await coordinator._async_physical_tick(local(NORMAL, 10, 47))
 
     writes = power_writes(live_surface)
@@ -251,6 +253,7 @@ async def test_a_reduced_charge_keeps_the_row_and_notes_the_reduced_reason(
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     install(coordinator, quarter_at(10, 45, battery=1.0, authorised=0.8))
     site(hass, pv_kw=0.0, house_kw=0.0, battery_charge_kw=0.0)
+    live_surface.at(local(NORMAL, 10, 46))
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
     free = power_writes(live_surface)
     assert len(free) == 1
@@ -261,6 +264,7 @@ async def test_a_reduced_charge_keeps_the_row_and_notes_the_reduced_reason(
 
     # Planned grid 3.2 kW + margin 0.5; a 1.5 kW house load cuts the charge.
     site(hass, pv_kw=0.0, house_kw=1.5, battery_charge_kw=0.0)
+    live_surface.at(local(NORMAL, 10, 47))
     await coordinator._async_physical_tick(local(NORMAL, 10, 47))
 
     stop.assert_not_awaited()

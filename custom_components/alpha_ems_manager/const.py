@@ -1016,6 +1016,11 @@ MIN_CHARGE_CAMPAIGN_KWH: Final = 1.0
 #: this margin, so a marginal change does not stop an ongoing block.
 CHARGE_CAMPAIGN_HYSTERESIS_KWH: Final = 0.25
 
+#: Minimum value (EUR per quarter) of a plain LP hold row. A hold row is a
+#: deliberate dispatch write per quarter; at or below one cent the value is
+#: within price-rounding noise.
+HOLD_MIN_VALUE_EUR: Final = 0.01
+
 #: Accepted range for a configured charge or discharge power limit, in kW.
 MIN_BATTERY_POWER_KW: Final = 0.1
 MAX_BATTERY_POWER_KW: Final = 50.0
@@ -1511,6 +1516,12 @@ FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 #: within the re-arm margin of it: the run was stopped so the hold takes over.
 FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
+#: The inverter's own backup reserve is the one guard (fresh matching read-back):
+#: the EMS writes and renews no reserve or floor hold, an own hold is released.
+FLOOR_ENFORCE_INVERTER_GUARDS: Final = "inverter_guards_reserve"
+# D-0387: no dispatch mode is proven emergency-power-safe, so an explicit LP
+# hold row never writes or renews a dispatch (it runs as self-consumption).
+FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN: Final = "financial_hold_disabled_eps_unproven"
 #: The outage gate is open (suspected, partial, confirmed or recovering): no hold
 #: is written, and a running hold or run is stopped.
 FLOOR_ENFORCE_OUTAGE: Final = "outage_active"
@@ -3066,6 +3077,11 @@ SEAL_TERMINAL_REFUSALS: Final = (
     SEAL_REFUSED_PRICES_NEVER_STORED,
     SEAL_REFUSED_PRICES_LOST,
 )
+
+#: Most incomplete quarters a past day may have and still be sealed: two hours.
+#: Enough for a few restarts, small enough that the day stays a measurement.
+#: A policy default, not an option.
+SEAL_MAX_GAP_QUARTERS: Final = 8
 
 #: How many holed days are published individually beside their counts. beta.51.
 #:
@@ -4788,6 +4804,17 @@ EXECUTION_STOP_TARGET_REACHED: Final = "target_reached"
 EXECUTION_STOP_BATTERY_CEILING: Final = "battery_ceiling"
 EXECUTION_STOP_WINDOW_ENDED: Final = "window_ended"
 EXECUTION_STOP_STAGE_A_HOLD: Final = "stage_a_hold"
+#: Dispatch-gap reason: a run restored after a restart ended on its first refresh
+#: without its planned charge row having started (#3082).
+GAP_REASON_RESTORED_RUN_NOT_STARTED: Final = "restored_run_not_started"
+#: Dispatch-gap reasons (#3084): a start was refused within one tick of a campaign
+#: ending, and a run stopped with ``quarter_expired`` before it had run for long.
+GAP_REASON_CAMPAIGN_ENDED_NO_START: Final = "campaign_ended_no_start"
+GAP_REASON_EARLY_STOP_QUARTER_EXPIRED: Final = "early_stop_quarter_expired"
+#: A ``quarter_expired`` stop younger than this after the run's start is early.
+QUARTER_EXPIRED_MIN_AGE_S: Final = 120
+#: A planned row starts within one tick (the renewal bound) after a campaign ends.
+CAMPAIGN_RESTART_MAX_S: Final = 75
 EXECUTION_STOP_PLAN_REPLACED: Final = "plan_replaced"
 EXECUTION_STOP_SAFETY: Final = "safety"
 EXECUTION_STOP_STALE_PLAN: Final = "stale_plan"
@@ -4807,6 +4834,9 @@ EXECUTION_STOP_GRID_CEILING: Final = "grid_energy_ceiling"
 #: the honest conclusion is that the run is about to end whatever the controller
 #: believes, so it is ended deliberately and said out loud.
 EXECUTION_STOP_TIMER_NOT_REFRESHED: Final = "deadman_not_refreshed"
+#: A run is never started, renewed or kept while the EMS cannot establish that the
+#: inverter applies the short (at most 180 s) dead-man (D-0387: unproven is unsafe).
+EXECUTION_STOP_DEADMAN_NOT_SHORT: Final = "deadman_not_short"
 #: The Stage-A headroom cap reduced the request to nothing.
 #:
 #: Distinguished from ``target_reached`` since beta.24, because they are different
@@ -4876,6 +4906,7 @@ EXECUTION_STOP_REASONS: Final = (
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_BATTERY_CEILING,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
+    EXECUTION_STOP_DEADMAN_NOT_SHORT,
     EXECUTION_STOP_HEADROOM_REACHED,
     EXECUTION_STOP_GRID_CEILING,
     EXECUTION_STOP_TARGET_REACHED,
@@ -4983,6 +5014,7 @@ EXECUTION_WITHDRAWAL_STOP_REASONS: Final = (
 #: :data:`EXECUTION_COMPLETION_STOP_REASONS`.
 EXECUTION_ABORT_STOP_REASONS: Final = (
     EXECUTION_STOP_SAFETY,
+    EXECUTION_STOP_DEADMAN_NOT_SHORT,
     EXECUTION_STOP_OWNERSHIP_CONFLICT,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
@@ -6268,3 +6300,13 @@ SENSOR_EMERGENCY_WEATHER_WARNINGS: Final = "emergency_weather_warnings"
 SENSOR_EMERGENCY_INTERRUPTIONS: Final = "emergency_interruptions"
 SENSOR_EMERGENCY_RESERVE_COST: Final = "emergency_reserve_cost"
 SENSOR_EMERGENCY_SOURCES: Final = "emergency_sources"
+
+
+# A plan hold row is never written as a dispatch hold; it is modelled as
+# self-consumption. The record of that decision (plan view and sensors only):
+DECISION_MODEL_SELF_CONSUME: Final = "model_self_consume"
+# Plan-side reason (a value of the held plan's ``reasons`` dict) for a hold
+# modelled as self-consumption because it cannot be executed now.
+HOLD_NOT_EXECUTABLE: Final = "hold_not_executable"
+# Display margin above the executed floor within which a hold stays a hold.
+FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0

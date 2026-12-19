@@ -25,11 +25,16 @@ corrected the comparator.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from custom_components.alpha_ems_manager.const import REALIZED_BENEFIT_BASIS_VERSION
+from custom_components.alpha_ems_manager.const import (
+    REALIZED_BENEFIT_BASIS_VERSION,
+    SEAL_MAX_GAP_QUARTERS,
+    SEAL_TERMINAL_REFUSALS,
+)
 from custom_components.alpha_ems_manager.storage import DayRecord, LearningStore
 
 TZ = "Europe/Amsterdam"
@@ -251,7 +256,6 @@ async def sealable(hass, setup_integration, source_entities, frank):
     Yesterday's prices sit only in the forecast history, which is the state every
     day older than tomorrow is really in.
     """
-    from dataclasses import replace
 
     from custom_components.alpha_ems_manager.price_forecast import build_price_snapshot
 
@@ -310,17 +314,225 @@ def test_today_is_never_finalizable(sealable) -> None:
     assert coordinator.day_finalizable(today, today) == (False, "day_not_past")
 
 
-def test_one_missing_interval_withholds_the_seal(sealable) -> None:
-    """A quarter spanning midnight closes *after* it and is filed against the day
-    it started in, so at 00:00 yesterday's last interval does not exist yet.
+def test_gaps_over_the_limit_withhold_the_seal(sealable) -> None:
+    """A day short more than ``SEAL_MAX_GAP_QUARTERS`` quarters is never sealed.
 
-    Sealing on the clock would seal the day short, once, permanently.
+    A quarter spanning midnight closes *after* it and is filed against the day
+    it started in; sealing on the clock would seal the day short, permanently.
     """
     coordinator, _plan, yesterday, today = sealable
     record = coordinator.store.days[yesterday]
-    record.measured[record.interval_count - 1] = None
+    for index in range(SEAL_MAX_GAP_QUARTERS + 1):
+        record.measured[index] = None
 
     assert coordinator.day_finalizable(yesterday, today) == (False, "intervals_missing")
+    assert "intervals_missing" in SEAL_TERMINAL_REFUSALS
+
+
+def _gap_day(sealable, gaps: tuple[int, ...] = (10, 11, 50)):
+    """Make yesterday a day with ``gaps`` incomplete quarters that still carry
+    real grid, load and battery figures in the other series (non-vacuous)."""
+    coordinator, plan, yesterday, today = sealable
+    record = coordinator.store.days[yesterday]
+    for index in gaps:
+        record.measured[index] = None
+    return coordinator, plan, yesterday, today, record
+
+
+def test_a_day_with_a_few_gaps_is_finalizable(sealable) -> None:
+    coordinator, _plan, yesterday, today, record = _gap_day(sealable)
+    assert coordinator._day_gap_indexes(record) == (10, 11, 50)
+    assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
+
+
+def test_the_gap_limit_is_inclusive(sealable) -> None:
+    gaps = tuple(range(SEAL_MAX_GAP_QUARTERS))
+    coordinator, _plan, yesterday, today, _record = _gap_day(sealable, gaps)
+    assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
+
+
+def test_a_gap_day_still_refuses_a_missing_figure_at_a_non_gap_quarter(
+    sealable,
+) -> None:
+    """Only the three predicates skip the gap quarters, and only at those."""
+    coordinator, _plan, yesterday, today, record = _gap_day(sealable)
+    # load: a flexible load expected and never recorded at a non-gap quarter
+    record.ev_expected = [False] * record.interval_count
+    record.ev_expected[20] = True
+    assert coordinator.day_finalizable(yesterday, today) == (
+        False,
+        "load_boundary_incomplete",
+    )
+    record.ev_expected[20] = False
+    # grid flow
+    record.grid_import[30] = None
+    assert coordinator.day_finalizable(yesterday, today) == (
+        False,
+        "grid_flows_incomplete",
+    )
+    record.grid_import[30] = 0.0
+    # production
+    coordinator.config = replace(
+        coordinator.config, has_pv=True, pv_power_entity="sensor.synthetic_pv"
+    )
+    record.pv[31] = None
+    assert coordinator.day_finalizable(yesterday, today) == (
+        False,
+        "production_incomplete",
+    )
+
+
+def test_gap_quarters_skip_the_three_predicates_and_nothing_else(sealable) -> None:
+    """A gap quarter missing load flow, grid and PV figures does not refuse."""
+    coordinator, _plan, yesterday, today, record = _gap_day(sealable)
+    coordinator.config = replace(
+        coordinator.config, has_pv=True, pv_power_entity="sensor.synthetic_pv"
+    )
+    record.ev_expected = [False] * record.interval_count
+    record.ev_expected[10] = True
+    record.pv[10] = None
+    record.grid_import[11] = None
+    record.grid_export[50] = None
+    assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
+
+
+def test_a_gap_quarter_without_a_price_still_refuses(sealable) -> None:
+    coordinator, _plan, yesterday, today, record = _gap_day(sealable)
+    buy, sell, basis = coordinator._prices_for_day(yesterday, record.interval_count)
+    buy = list(buy)
+    buy[10] = None
+    coordinator._prices_for_day = lambda *_a, **_k: (buy, sell, basis)
+    assert coordinator.day_finalizable(yesterday, today) == (False, "price_hole")
+
+
+def test_a_gap_day_with_unstored_prices_keeps_the_price_refusal(sealable) -> None:
+    coordinator, _plan, yesterday, today, _record = _gap_day(sealable)
+    coordinator._prices_for_day = lambda *_a, **_k: None
+    usable, reason = coordinator.day_finalizable(yesterday, today)
+    assert usable is False
+    assert reason != "intervals_missing"
+
+
+def test_the_candidate_scan_lists_a_gap_day_and_omits_a_day_over_the_limit(
+    sealable,
+) -> None:
+    """Both days are priced-from-index candidates only when the data predicate
+    passes; the partition is made not resident so the scan reaches the end."""
+    coordinator, _plan, yesterday, today, _record = _gap_day(sealable)
+    coordinator.history.partition_loaded = lambda _day: False
+    row = coordinator.history.row(yesterday)
+    assert row is not None and row.price_fingerprints
+    assert coordinator._seal_candidates(today, 10) == [yesterday]
+
+    over = coordinator.store.days[yesterday]
+    for index in range(SEAL_MAX_GAP_QUARTERS + 1):
+        over.measured[index] = None
+    assert coordinator._seal_candidates(today, 10) == []
+
+
+async def test_the_sealed_gap_day_excludes_the_gap_quarters(sealable) -> None:
+    """The sealed benefit equals the benefit with the gap quarters masked in every
+    series, differs from the day with them present, and carries ``gq``."""
+    coordinator, plan, yesterday, today, record = _gap_day(sealable)
+    limits = plan.state.limits
+    gaps = (10, 11, 50)
+    buy, sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    # the gap quarters carry real figures in the other series
+    for index in gaps:
+        assert record.grid_import_at(index) is not None
+        assert record.soc_at(index) is not None
+    series = coordinator._realized_series(record, (buy, sell), limits)
+    present = coordinator._realized_window_for(series, limits)
+    masked = {k: list(v) for k, v in series.items()}
+    for key in (
+        "grid_import_kwh",
+        "grid_export_kwh",
+        "load_kwh",
+        "production_kwh",
+        "battery_charge_kwh",
+        "battery_discharge_kwh",
+    ):
+        for index in gaps:
+            masked[key][index] = None
+    expected = coordinator._realized_window_for(masked, limits)
+    assert expected.realized_battery_benefit_eur != pytest.approx(
+        present.realized_battery_benefit_eur
+    )
+
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    sealed = coordinator.store.days[yesterday]
+    assert sealed.benefit_eur_final == pytest.approx(
+        round(expected.realized_battery_benefit_eur, 6)
+    )
+    assert sealed.final_benefit["gq"] == 3
+    assert sealed.benefit_gap_quarters == 3
+    report = coordinator._seal_pass_report()
+    assert report["gap_days_sealed_last_pass"] == [
+        {"d": yesterday.isoformat(), "excluded_quarters": 3, "coverage_percent": 96.9}
+    ]
+    # a second pass seals nothing and the report is empty again
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 0
+    assert coordinator._seal_pass_report()["gap_days_sealed_last_pass"] == []
+
+
+async def test_a_gap_day_finance_row_has_no_cost_without_battery(sealable) -> None:
+    coordinator, plan, yesterday, today, _record = _gap_day(sealable)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(yesterday.isoformat())
+    assert row["cost_without_battery_eur"] is None
+    assert row["reasons"]["cost_without_battery_eur"]
+
+
+async def test_a_complete_day_has_no_gap_marker(sealable) -> None:
+    coordinator, plan, yesterday, today = sealable
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    sealed = coordinator.store.days[yesterday]
+    assert "gq" not in sealed.final_benefit
+    assert sealed.benefit_gap_quarters == 0
+    assert coordinator._seal_pass_report()["gap_days_sealed_last_pass"] == []
+
+
+def test_the_gap_report_is_bounded_at_seven(sealable) -> None:
+    coordinator, *_ = sealable
+    coordinator._last_seal_gap_days = [
+        {"d": f"2026-01-{n:02d}", "excluded_quarters": 1, "coverage_percent": 99.0}
+        for n in range(1, 12)
+    ]
+    assert len(coordinator._seal_pass_report()["gap_days_sealed_last_pass"]) == 7
+
+
+def test_the_gap_marker_round_trips_and_malformed_ones_are_ignored() -> None:
+    from custom_components.alpha_ems_manager.const import STORAGE_VERSION
+
+    record = _complete_day(date(2026, 8, 20))
+    record.note_final_benefit(
+        finalized_at="t",
+        benefit_eur=1.0,
+        basis_version=REALIZED_BENEFIT_BASIS_VERSION,
+        gap_quarters=4,
+    )
+    restored = DayRecord.from_dict(record.day, record.to_dict(), TZ)
+    assert restored is not None
+    assert restored.final_benefit["gq"] == 4
+    assert restored.benefit_gap_quarters == 4
+    assert STORAGE_VERSION == 2
+    assert REALIZED_BENEFIT_BASIS_VERSION == "b42_no_battery_net_cash"
+    for bad in (-1, 0, "3", True, 2.5, None):
+        payload = record.to_dict()
+        payload["bf"]["gq"] = bad
+        again = DayRecord.from_dict(record.day, payload, TZ)
+        assert again is not None
+        assert again.benefit_eur_final == 1.0
+        assert "gq" not in again.final_benefit
+        assert again.benefit_gap_quarters == 0
+    zero = _complete_day(date(2026, 8, 21))
+    zero.note_final_benefit(
+        finalized_at="t",
+        benefit_eur=1.0,
+        basis_version=REALIZED_BENEFIT_BASIS_VERSION,
+        gap_quarters=True,
+    )
+    assert "gq" not in zero.final_benefit
 
 
 def test_an_expected_but_unrecorded_flexible_load_withholds_the_seal(

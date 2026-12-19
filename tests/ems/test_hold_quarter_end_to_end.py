@@ -11,9 +11,11 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const, ems_runner
 from custom_components.alpha_ems_manager.alphaess_device import (
-    DISPATCH_CUTOFF_SOC,
-    DISPATCH_POWER,
     NUMBER_DISCHARGE_CUTOFF_SOC,
+)
+from custom_components.alpha_ems_manager.const import (
+    DECISION_MODEL_SELF_CONSUME,
+    HOLD_NOT_EXECUTABLE,
 )
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
@@ -22,10 +24,6 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution import translate as t
 from custom_components.alpha_ems_manager.ems.execution.decision import attach_decisions
-from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
-    DECISION_MODEL_SELF_CONSUME,
-    HOLD_NOT_EXECUTABLE,
-)
 from custom_components.alpha_ems_manager.ems.execution.translate import (
     plan_to_quarter_rows,
 )
@@ -38,7 +36,7 @@ from custom_components.alpha_ems_manager.ems_plan_view import (
 from custom_components.alpha_ems_manager.ems_runtime import shadow
 
 from ..test_floor_enforcement_own_mode import NOW, _fake, _snapshot
-from ..test_floor_hold_explicit_row import _precondition_off, _row, _tick
+from ..test_floor_hold_explicit_row import _precondition_off, _row
 from .integration.conftest import requires_solver
 
 DT = 0.25
@@ -262,52 +260,43 @@ async def test_ac4_each_failing_precondition_is_not_executable_with_its_reason(
     coord._refresh_explicit_hold_row(NOW, snap)
     record = coord.hold_execution_record
     assert record.decision == DECISION_MODEL_SELF_CONSUME
-    assert record.reason == reason
+    assert record.reason == const.FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
 
 
-async def test_hold_executable_true_when_all_preconditions_hold(
+async def test_hold_executable_is_never_true_for_a_hold_row(
     hass: HomeAssistant,
 ) -> None:
+    # D-0387: no plain hold row is executable, whatever the preconditions.
     _fake(hass)
     coord = _row(hass)
     snap = _snapshot(hass)
-    assert coord.hold_executable(NOW, snap) is True
-    # the tick's snapshot is remembered when none is passed
+    assert coord.hold_executable(NOW, snap) is False
     coord._refresh_explicit_hold_row(NOW, snap)
-    assert coord.hold_executable(NOW) is True
-    # no row needed, no snapshot known: not executable
+    assert coord.hold_executable(NOW) is False
     assert _row(hass).hold_executable(NOW) is False
 
 
 @requires_solver
 async def test_ac1_ac6_ac7_end_to_end_hold_quarter(hass: HomeAssistant) -> None:
-    """shadow flag -> runner (natural pin with flag) -> executor (explicit hold)."""
+    """shadow flag -> runner (self-consume, not a hold) -> executor writes nothing."""
     fake = _fake(hass)
     coord = _row(hass)
     snap = _snapshot(hass)
     coord._refresh_explicit_hold_row(NOW, snap)
     # shadow.py passes the coordinator's flag to LiveSelector.select
     flag = shadow._hold_executable(coord, NOW)
-    assert flag is True
+    assert flag is False
     # a coordinator that cannot answer never makes a hold executable
     assert shadow._hold_executable(SimpleNamespace(), NOW) is False
 
-    # 57.6 % SoC of a 10 kWh battery, reserve 29 %, house deficit 1.5 kW
     problem = _problem(_PREFER_KEEP, soc0=5.76, load=[1.5 * DT] * 4 + [2.0] * 4)
-    _s, _o, _p, held, _r = _plan(problem, hold_executable=flag)
-    first = held.steps[0]
-    assert first.discharge_ac_kwh == pytest.approx(0.0, abs=1e-6)
-    assert first.charge_ac_kwh == pytest.approx(0.0, abs=1e-6)
-    assert first.import_kwh == pytest.approx(1.5 * DT, abs=1e-4)
+    _s, _o, _p, held, reasons = _plan(problem, hold_executable=flag)
+    assert held.steps[0].discharge_ac_kwh > 0.1  # the inverter self-consumes
+    assert reasons[0] == HOLD_NOT_EXECUTABLE
 
-    # the executor writes mode 2, power 0, cutoff >= reserve and inverter cutoff
-    assert await _tick(coord, hass, snap=snap) == const.FLOOR_ENFORCE_WRITTEN
-    registers = fake.read_back()
-    assert registers[DISPATCH_POWER] == 0.0
-    assert registers[DISPATCH_CUTOFF_SOC] >= float(coord._floor_hold_percent())
-    assert registers[DISPATCH_CUTOFF_SOC] >= float(coord._known_inverter_cutoff()[0])
-    assert fake.inverter_mode() == "dispatch"
-    # AC-6: the persistent cutoff register is never written
+    # nothing is written for the row: no own hold exists any more
+    assert fake.total_writes == 0
+    assert fake.inverter_mode() != "dispatch"
     assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
 
 

@@ -76,6 +76,7 @@ from .ems_runtime.dashboard_sync import (
     async_track_registry_changes,
     clear_dashboard_issue,
     dashboard_store,
+    drop_sync_lock,
 )
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
@@ -699,6 +700,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     coordinator = entry.runtime_data
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        # A financially raised backup reserve always ends: return to the
+        # emergency level before the coordinator shuts down (best effort).
+        await coordinator.async_release_financial_reserve()
         # Cheap insurance. Recent cores register this themselves, but on the
         # declared minimum a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
@@ -774,6 +778,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     # user's).
     await dashboard_store(hass, entry.entry_id).async_remove()
     await async_remove_marker(hass, entry.entry_id)
+    drop_sync_lock(entry.entry_id)
 
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()

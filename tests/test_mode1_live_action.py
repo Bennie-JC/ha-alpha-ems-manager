@@ -1,10 +1,11 @@
-"""The first controlled real action: mode 1 (charge from PV only), end to end.
+"""Mode 1 (charge from PV only) is never run (D-0387), end to end.
 
 A real coordinator is driven through the Live harness of
 ``test_beta24_live_charge`` against a control surface that answers its writes.
 The LP is not available here, so the admitted plan's intent is turned into
 ``pv_only_charge``, and the mode-1 flag is opened or kept closed per test. Every
-assertion is about what really reached the service layer.
+assertion is about what really reached the service layer. Since D-0387 no run is
+written in mode 1, also not with the flag open (it was armed and renewed before).
 
 The floor values are synthetic and deliberately unequal: policy floor 17, a write
 floor per emergency-reserve state (off, on-not-raised, on-raised) and an inverter
@@ -29,10 +30,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
     DISPATCH_ENABLE,
     DISPATCH_MODE_SELECT,
-    DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
-    MODE1_REFUSE_AT_FLOOR,
-    MODE1_REFUSE_CUTOFF_UNREADABLE,
     NUMBER_DISCHARGE_CUTOFF_SOC,
     SENSOR_DISCHARGE_CUTOFF_SOC,
 )
@@ -201,10 +199,10 @@ async def test_a_closed_flag_makes_no_service_call_for_a_pv_only_row(
         mp.undo()
 
 
-# -- AC-2: the real action ----------------------------------------------------
+# -- D-0387: an open flag still arms and renews nothing in mode 1 -------------
 
 
-async def test_an_open_flag_arms_and_renews_mode_one_with_a_negative_power(
+async def test_an_open_flag_never_arms_or_renews_mode_one(
     hass: HomeAssistant, config_data: dict, source_entities, frank, live_surface
 ) -> None:
     world = World(RESERVES["reserve-on-raised"], 20.4, soc=60.0)
@@ -213,275 +211,14 @@ async def test_an_open_flag_arms_and_renews_mode_one_with_a_negative_power(
         _install(mp, world, flag_open=True)
         coordinator = await _start(hass, config_data, frank)
         await _drive(hass, coordinator, live_surface, range(6))
-        options = _mode_options(live_surface)
-        # Armed and renewed: more than one mode write, every one the select's own
-        # resolved mode-1 label.
-        assert len(options) >= 2, options
-        assert set(options) == {_mode1_label(hass)}
-        powers = [float(c.data["value"]) for c in live_surface.steps_of(DISPATCH_POWER)]
-        assert powers and all(p <= 0.0 for p in powers) and min(powers) < 0.0
-        pv = live_surface.steps_of(DISPATCH_PV_SWITCH)
-        assert pv and all(c.service == "turn_on" for c in pv)
-        assert hass.states.get(DISPATCH_ENABLE).state == "on"
-        # Ownership is proven from the mode-1 read-back, or nothing is renewed.
-        assert coordinator.store.execution_record is not None
-        _assert_no_cutoff_entity_write(live_surface)
-    finally:
-        mp.undo()
-
-
-# -- AC-3 / AC-6: the floor guard on the start --------------------------------
-
-
-@pytest.mark.parametrize("cutoff", list(CUTOFFS.values()), ids=list(CUTOFFS))
-@pytest.mark.parametrize("reserve", list(RESERVES.values()), ids=list(RESERVES))
-@pytest.mark.parametrize("where", ["at", "below", "above"])
-async def test_the_start_is_refused_at_or_below_the_floor(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities,
-    frank,
-    live_surface,
-    reserve,
-    cutoff,
-    where,
-) -> None:
-    world = World(reserve, cutoff, soc=0.0)
-    world.soc = {"at": world.floor, "below": world.floor - 1.0}.get(
-        where, world.floor + 0.5
-    )
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _start(hass, config_data, frank)
-        await _drive(hass, coordinator, live_surface, range(4))
-        assert coordinator._quarter is not None and coordinator._quarter.intent == PV
-        if where == "above":
-            # Just above max(write floor, cutoff): mode 1 is sent, whatever the
-            # policy floor (17) says.
-            assert set(_mode_options(live_surface)) == {_mode1_label(hass)}
-        else:
-            assert _mode1_label(hass) not in _mode_options(live_surface)
-            assert MODE1_REFUSE_AT_FLOOR in _start_refusals(coordinator)
-            assert coordinator.store.execution_record is None
-        _assert_no_cutoff_entity_write(live_surface)
-    finally:
-        mp.undo()
-
-
-async def test_an_unreadable_cutoff_refuses_the_mode_one_start(
-    hass: HomeAssistant, config_data: dict, source_entities, frank, live_surface
-) -> None:
-    world = World(RESERVES["reserve-off"], None, soc=80.0)
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _start(hass, config_data, frank)
-        await _drive(hass, coordinator, live_surface, range(4))
-        assert coordinator._quarter is not None and coordinator._quarter.intent == PV
+        assert coordinator._quarter is not None
+        assert coordinator._quarter.intent == PV
+        assert coordinator._mode1_open is True
+        assert PV not in coordinator._executable_dispatch_intents()
+        # No mode-1 write, no run record, no dispatch armed by the run path.
         assert _mode1_label(hass) not in _mode_options(live_surface)
+        assert live_surface.steps_of(DISPATCH_PV_SWITCH) == []
         assert coordinator.store.execution_record is None
-        _assert_no_cutoff_entity_write(live_surface)
-    finally:
-        mp.undo()
-
-
-# -- AC-3 / AC-4 / AC-6: the floor guard on every renewal ---------------------
-
-
-async def _armed(hass, config_data, frank, surface) -> object:
-    coordinator = await _start(hass, config_data, frank)
-    await _drive(hass, coordinator, surface, range(3))
-    assert set(_mode_options(surface)) == {_mode1_label(hass)}
-    assert hass.states.get(DISPATCH_ENABLE).state == "on"
-    surface.calls.clear()
-    return coordinator
-
-
-@pytest.mark.parametrize("cutoff", list(CUTOFFS.values()), ids=list(CUTOFFS))
-@pytest.mark.parametrize("reserve", list(RESERVES.values()), ids=list(RESERVES))
-async def test_a_renewal_at_the_floor_stops_and_cleans_up(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities,
-    frank,
-    live_surface,
-    reserve,
-    cutoff,
-) -> None:
-    world = World(reserve, cutoff, soc=90.0)
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _armed(hass, config_data, frank, live_surface)
-        world.soc = world.floor
-        await _refresh(hass, coordinator, live_surface, 3)
-        assert _mode1_label(hass) not in _mode_options(live_surface)
-        _assert_stopped_and_cleaned(hass, live_surface, cutoff)
-    finally:
-        mp.undo()
-
-
-async def test_a_tick_at_the_floor_stops_instead_of_correcting(
-    hass: HomeAssistant, config_data: dict, source_entities, frank, live_surface
-) -> None:
-    from .forecast_helpers import NORMAL, local
-
-    world = World(RESERVES["reserve-on-raised"], 20.4, soc=90.0)
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _armed(hass, config_data, frank, live_surface)
-        world.soc = world.floor - 0.5
-        moment = local(NORMAL, 10, 37)
-        live_surface.at(moment)
-        await coordinator._async_physical_tick(moment)
-        await hass.async_block_till_done()
-        powers = [float(c.data["value"]) for c in live_surface.steps_of(DISPATCH_POWER)]
-        assert all(p == 0.0 for p in powers), powers
-        _assert_stopped_and_cleaned(hass, live_surface, 20.4)
-    finally:
-        mp.undo()
-
-
-async def test_an_unreadable_cutoff_on_renewal_stops_the_run(
-    hass: HomeAssistant, config_data: dict, source_entities, frank, live_surface
-) -> None:
-    world = World(RESERVES["reserve-on-not-raised"], 8.2, soc=90.0)
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _armed(hass, config_data, frank, live_surface)
-        world.cutoff = None
-        await _refresh(hass, coordinator, live_surface, 3)
-        assert _mode1_label(hass) not in _mode_options(live_surface)
-        assert hass.states.get(DISPATCH_ENABLE).state == "off"
-        assert coordinator.store.execution_record is None
-        _assert_no_cutoff_entity_write(live_surface)
-        assert coordinator.mode1_floor_refusal(90.0) == MODE1_REFUSE_CUTOFF_UNREADABLE
-    finally:
-        mp.undo()
-
-
-async def test_after_a_dead_man_expiry_the_floor_refuses_the_re_arm(
-    hass: HomeAssistant, config_data: dict, source_entities, frank, live_surface
-) -> None:
-    world = World(RESERVES["reserve-on-raised"], 8.2, soc=90.0)
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _armed(hass, config_data, frank, live_surface)
-        # The device dead-man expires: the vendor resets the dispatch itself.
-        live_surface.dispatch_seconds = 0.0
-        hass.states.async_set(DISPATCH_ENABLE, "off")
-        hass.states.async_set(coord_mod.SENSOR_DISPATCH_START, "0.0")
-        world.soc = world.floor
-        await _drive(hass, coordinator, live_surface, range(3, 6))
-        assert _mode1_label(hass) not in _mode_options(live_surface)
-        assert hass.states.get(DISPATCH_ENABLE).state != "on"
-        _assert_no_cutoff_entity_write(live_surface)
-    finally:
-        mp.undo()
-
-
-async def test_after_a_restart_the_floor_refuses_mode_one(
-    hass: HomeAssistant, config_data: dict, source_entities, frank, live_surface
-) -> None:
-    world = World(RESERVES["reserve-off"], 20.4, soc=90.0)
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _armed(hass, config_data, frank, live_surface)
-        entry = coordinator.config_entry
-        world.soc = world.floor
-        assert await hass.config_entries.async_reload(entry.entry_id)
-        await hass.async_block_till_done()
-        restarted = entry.runtime_data
-        assert restarted is not coordinator
-        await _drive(hass, restarted, live_surface, range(3, 6))
-        assert _mode1_label(hass) not in _mode_options(live_surface)
-        _assert_no_cutoff_entity_write(live_surface)
-    finally:
-        mp.undo()
-
-
-# -- AC-5: a read-back mismatch stops and cleans up ---------------------------
-
-
-@pytest.mark.parametrize("field", ["mode", "pv", "sign"])
-async def test_a_mode_one_read_back_mismatch_stops_and_cleans_up(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities,
-    frank,
-    live_surface,
-    field,
-) -> None:
-    world = World(RESERVES["reserve-on-not-raised"], 8.2, soc=60.0)
-    real_apply = LiveSurface._apply
-
-    def faulty(self, call, value):
-        # The device never takes this one field as sent (a persistent fault).
-        entity_id = call.data["entity_id"]
-        if field == "mode" and entity_id == DISPATCH_MODE_SELECT:
-            value = "State of Charge Control (2)"
-        if field == "pv" and entity_id == DISPATCH_PV_SWITCH:
-            value = "off"
-        if field == "sign" and entity_id == DISPATCH_POWER:
-            value = str(abs(float(value)))
-        return real_apply(self, call, value)
-
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        mp.setattr(LiveSurface, "_apply", faulty)
-        coordinator = await _start(hass, config_data, frank)
-        await _drive(hass, coordinator, live_surface, range(3))
-        # The arm was sent twice (one retry), then stopped and cleaned up.
-        assert _mode_options(live_surface).count(_mode1_label(hass)) == 2
-        enables = [c.service for c in live_surface.steps_of(DISPATCH_ENABLE)]
-        assert enables[-1] == "turn_off", enables
-        assert coordinator.store.execution_record is None
-        _assert_stopped_and_cleaned(hass, live_surface, 8.2)
-    finally:
-        mp.undo()
-
-
-@pytest.mark.parametrize("reserve", list(RESERVES.values()), ids=list(RESERVES))
-async def test_a_refused_start_gets_the_floor_hold_instead(
-    hass: HomeAssistant,
-    config_data: dict,
-    source_entities,
-    frank,
-    live_surface,
-    reserve,
-) -> None:
-    from .forecast_helpers import NORMAL, local
-
-    world = World(reserve, 20.4, soc=0.0)
-    # At the floor the coordinator holds (its plan floor, here the read-back
-    # cutoff rounded up, is below a raised write floor): the hold is written only
-    # near that floor (#2417).
-    world.soc = min(world.floor, math.ceil(20.4))
-    mp = pytest.MonkeyPatch()
-    try:
-        _install(mp, world, flag_open=True)
-        coordinator = await _start(hass, config_data, frank)
-        await _drive(hass, coordinator, live_surface, range(4))
-        assert MODE1_REFUSE_AT_FLOOR in _start_refusals(coordinator)
-        assert _mode_options(live_surface) == []
-        moment = local(NORMAL, 10, 47)
-        live_surface.at(moment)
-        await coordinator._async_physical_tick(moment)
-        await hass.async_block_till_done()
-        # The existing floor hold (mode 2 at zero power), never mode 1.
-        assert _mode_options(live_surface) == [read_dispatch_mode_labels(hass)[2]]
-        assert coordinator._floor_hold is not None
-        held = [
-            float(c.data["value"]) for c in live_surface.steps_of(DISPATCH_CUTOFF_SOC)
-        ]
-        assert held and all(value >= math.ceil(world.cutoff) for value in held)
-        assert hass.states.get(DISPATCH_ENABLE).state == "on"
         _assert_no_cutoff_entity_write(live_surface)
     finally:
         mp.undo()

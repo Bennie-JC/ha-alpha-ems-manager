@@ -128,6 +128,29 @@ veranderen — dat is de schuivende horizon.
 
 ---
 
+## Welke dispatchmodus liep en is de dead-man toegepast?
+
+Elk dispatch-record heeft vijf velden: in het blok `execution`, in de `write_boundary`
+ervan en in `safety`.
+
+- `dispatch_mode`: de modus die de omvormer meldt (register 0x0880).
+- `eps_safe` (bool) en `eps_safe_source`: of de modus bewezen veilig is voor
+  noodstroom. Voor elke modus is dit `false` met bron `unproven:
+  docs/ems-ng/ALPHAESS_DISPATCH.md`, want onbewezen geldt als onveilig.
+- `deadman_s`: de dead-man-duur die de omvormer echt toepast, in seconden, teruggelezen
+  uit het dispatch-tijdregister of het timer-einde. `null` zonder terugleesactie; er
+  wordt niets verzonnen. Verwacht 180 of 150 op de korte timer en 300 of 600 in de
+  terugval.
+- `deadman_applied`: `true` als de geschreven korte waarde als passend is teruggelezen,
+  `false` bij een afwijking of zolang de terugval van 5/10 minuten actief is, `null`
+  als nog niets is teruggelezen.
+
+`write_boundary.deadman_minutes` is de live Dispatch-dead-man (3 of 2,5, of 5/10 in de
+terugval), `null` bij een adviserend commando; de duur van het adviserende
+helper-commando staat in `advisory_command_minutes`.
+
+---
+
 ## Van wie was de opdracht?
 
 **Kijk in:** `execution` → `ownership` → `state`
@@ -490,7 +513,7 @@ Een falend blok stopt de andere niet. De probestatus staat alleen in het geheuge
 
 ## Wat deed de beheerde back-upreserve? (`backup_reserve`-blok)
 
-Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen).
+Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen). Financiële laag: `financial_target`, `financial_until` (eindtijd), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reden>`, `capped_by_soc`, `unchanged` of `none`), `writes_today_emergency`, `writes_today_financial` en `last_return_to_emergency_at`. `eps_safe` is een constante, geen meting: altijd `false`, en `eps_safe_state` is `unproven`, omdat niets bewijst dat de verhoogde reserve de noodstroomlevering veilig houdt.
 
 `reason` is `option_off`, `no_hub`, `armed`, of na een mislukte controle `readback_mismatch` (de uitlezing wijkt af van het geschreven niveau) of `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` of `pending_outage` (een wijziging wacht), `readback_mismatch_flag_off` (hetzelfde, met de tijdperiode-vlag uit: de omvormer negeerde de schrijfactie waarschijnlijk). Bij een mismatch wordt niets meer geschreven tot het doel verandert. De tellers overleven een herstart.
 

@@ -20,13 +20,11 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     DISPATCH_ENABLE,
     DISPATCH_ENTITIES,
-    DISPATCH_POWER,
     SENSOR_DISPATCH_START,
 )
 from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_OFF,
     CONTROL_MODE_SHADOW,
-    QUARTER_END_EXPIRED,
 )
 from custom_components.alpha_ems_manager.execution import (
     OWNERSHIP_DEGRADED,
@@ -111,42 +109,6 @@ async def test_unproven_or_releasing_dispatch_is_not_written_on_expiry(
     assert _written(live_surface) == []
     assert _dispatch_state(hass) == before
     assert coordinator._quarter is None
-
-
-async def test_owned_dispatch_still_gets_stop_then_the_floor_hold(
-    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
-) -> None:
-    coordinator = await _expiring_row(hass, config_data, frank, live_surface)
-    from .conftest import BATTERY_SOC, set_sensor
-
-    # Near the reserve: well above it the stop releases instead (#2417).
-    set_sensor(hass, BATTERY_SOC, 5, "%", "battery")
-
-    await coordinator._async_physical_tick(EXPIRY)
-
-    sent = _written(live_surface)
-    # The setup is Live and a reserve floor applies, so after the stop the row end
-    # writes the volatile floor hold (#1972) instead of the resting cleanup: the
-    # dispatch is turned on again at power 0 with the floor as cutoff, and the
-    # ownership marker is claimed again (never released) because the hold is
-    # still ours (#2113). The stop comes first; the foreign-dispatch tests below
-    # keep proving nothing is written without ownership.
-    assert sent[0] == DISPATCH_ENABLE
-    assert sent[-1] == DISPATCH_ENABLE
-    marker = [
-        call.service
-        for call in live_surface.calls
-        if call.data["entity_id"] == BOOLEAN_EXECUTION_OWNER
-    ]
-    assert marker == ["turn_on"]
-    assert sent.index(BOOLEAN_EXECUTION_OWNER) == 1
-    assert len(sent) > 2
-    assert coordinator._floor_hold is not None
-    assert hass.states.get(DISPATCH_ENABLE).state == "on"
-    assert float(hass.states.get(DISPATCH_POWER).state) == 0.0
-    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "on"
-    row = list(coordinator._completed_quarters)[-1]
-    assert row["completion_reason"] == QUARTER_END_EXPIRED
 
 
 async def test_degraded_dispatch_gets_enable_off_only_on_expiry(
