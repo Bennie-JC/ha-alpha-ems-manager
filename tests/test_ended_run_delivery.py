@@ -24,10 +24,9 @@ from custom_components.alpha_ems_manager.const import EXECUTION_STOP_WINDOW_ENDE
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .conftest import BATTERY_POWER, BATTERY_SOC, set_sensor
-from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
-from .frank_capture import synthetic_day
-from .test_beta24_live_charge import LiveSurface, charge_now_price, live_coordinator
-from .test_economic_published import allow_trading
+from .forecast_helpers import NORMAL, local
+from .start_cooldown_helpers import _admitted, _coordinator, _refresh
+from .test_beta24_live_charge import LiveSurface
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
@@ -35,29 +34,6 @@ pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 CHARGE_W = 2000
 SOC_BEFORE = 55
 SOC_AFTER = 57
-
-
-async def _coordinator(hass, config_data, frank, monkeypatch):
-    coordinator = await live_coordinator(hass, config_data)
-    seed(coordinator, history_before(NORMAL))
-    frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
-    allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
-    return coordinator
-
-
-async def _refresh(hass, coordinator, surface: LiveSurface, moment) -> dict:
-    surface.at(moment)
-    await refresh_at(coordinator, moment)
-    await hass.async_block_till_done()
-    return coordinator.control_report or {}
-
-
-async def _admitted(hass, coordinator, surface: LiveSurface) -> None:
-    """The two refreshes before the campaign's charge quarter: nothing armed."""
-    for minute in (0, 15):
-        report = await _refresh(hass, coordinator, surface, local(NORMAL, 10, minute))
-        assert (report.get("authorization") or {}).get("authorized") is False
-    assert coordinator.store.execution_record is None
 
 
 @pytest.fixture
