@@ -194,6 +194,10 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         "reason": "no_control_report",
     }
     block = dict(base)
+    provider = getattr(coordinator, "dispatch_diagnostics", None)
+    extra = provider() if callable(provider) else None
+    if isinstance(extra, dict):
+        block.update(extra)
     block["last_stop"] = getattr(coordinator, "last_stop", None)
     block["recent_stops"] = list(getattr(coordinator, "recent_stops", None) or [])
     return block
