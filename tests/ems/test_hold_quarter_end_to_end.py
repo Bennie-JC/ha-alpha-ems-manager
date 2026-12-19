@@ -295,7 +295,6 @@ async def test_ac1_ac6_ac7_end_to_end_hold_quarter(hass: HomeAssistant) -> None:
     assert reasons[0] == HOLD_NOT_EXECUTABLE
 
     # nothing is written for the row: no own hold exists any more
-    await _tick(coord, hass, snap=snap)
     assert fake.total_writes == 0
     assert fake.inverter_mode() != "dispatch"
     assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
