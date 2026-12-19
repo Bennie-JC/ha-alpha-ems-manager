@@ -12,6 +12,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -356,69 +357,34 @@ async def test_downtime_creates_no_phantom_consumption(
     assert record.measured_valid_count == 1
 
 
-async def test_floor_hold_is_stored_only_while_set(
-    hass: HomeAssistant, hass_storage: dict
-) -> None:
-    """The record is additive: absent for an install that never held a floor."""
-    store = LearningStore(hass, "entry-hold")
-    await store.async_save_now()
-    assert "floor_hold" not in hass_storage[storage_key("entry-hold")]["data"].get(
-        "execution", {}
-    )
-
-    store.floor_hold = {"floor_percent": 20, "written_at": "2027-01-12T10:00:00+00:00"}
-    await store.async_save_now()
-    data = hass_storage[storage_key("entry-hold")]["data"]
-    assert data["execution"]["floor_hold"] == store.floor_hold
-
-    reloaded = LearningStore(hass, "entry-hold")
-    await reloaded.async_load("UTC")
-    assert reloaded.floor_hold == store.floor_hold
-
-    store.floor_hold = None
-    await store.async_save_now()
-    assert "floor_hold" not in hass_storage[storage_key("entry-hold")]["data"].get(
-        "execution", {}
-    )
-
-
-@pytest.mark.parametrize("bad", ["x", 5, ["a"], None])
-async def test_malformed_floor_hold_reads_as_none(
-    hass: HomeAssistant, hass_storage: dict, bad
-) -> None:
-    hass_storage[storage_key("entry-bad")] = {
-        "version": STORAGE_VERSION,
-        "key": storage_key("entry-bad"),
-        "data": {"days": {}, "execution": {"floor_hold": bad}},
-    }
-    store = LearningStore(hass, "entry-bad")
-    await store.async_load("UTC")
-    assert store.floor_hold is None
-
-
 @pytest.mark.parametrize(
     "old",
     [
-        {"floor_percent": 20, "written_at": "2020-01-01T00:00:00+00:00", "extra": 1},
+        {"floor_percent": 20, "written_at": "2027-01-12T10:00:00+00:00"},
         {"floor_percent": True, "written_at": "2027-01-12T10:00:00+00:00"},
         {"floor_percent": 20},
-        {"written_at": "2027-01-12T10:00:00+00:00"},
+        "x",
+        5,
+        ["a"],
+        None,
     ],
 )
-async def test_old_floor_hold_value_loads_without_error(
+async def test_an_old_floor_hold_record_is_discarded_and_not_written_back(
     hass: HomeAssistant, hass_storage: dict, old
 ) -> None:
-    """An old or odd stored hold loads without raising; unusable shapes drop."""
+    """Loading an old ``floor_hold`` record works, drops it and writes nothing."""
     hass_storage[storage_key("entry-old")] = {
         "version": STORAGE_VERSION,
         "key": storage_key("entry-old"),
         "data": {"days": {}, "execution": {"floor_hold": old}},
     }
     store = LearningStore(hass, "entry-old")
+    calls: list = []
+    hass.bus.async_listen(EVENT_CALL_SERVICE, calls.append)
     await store.async_load("UTC")
-    usable = store.floor_hold is not None
-    assert usable == (
-        old.get("floor_percent") == 20 and isinstance(old.get("written_at"), str)
-    )
-    if usable:
-        assert set(store.floor_hold) == {"floor_percent", "written_at"}
+    await store.async_save_now()
+    await hass.async_block_till_done()
+    assert calls == []
+    assert not hasattr(store, "floor_hold")
+    data = hass_storage[storage_key("entry-old")]["data"]
+    assert "floor_hold" not in data.get("execution", {})
