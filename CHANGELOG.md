@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.81.2]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.2.md). Hotfix on 1.0.0-beta.81.1. All proof is synthetic.
+
+### Fixed
+
+- Backup reserve: when a financial raise is released and no emergency level is resolved at that moment (unload, a stored raise at startup, a failing resolver or handover), the reserve returns to the last resolved emergency level, which is now persisted. Otherwise it returns to the season default (winter 40, otherwise 30). It never returns to the 10 % protection floor. (#3083; PR #3157)
+- Backup reserve: the financial raise target is rounded down to the current SoC, never above it, so the inverter never charges from the grid to reach the reserve. (#3083; PR #3157)
+
 ## [1.0.0-beta.81.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.1.md). Hotfix on 1.0.0-beta.81. All proof is synthetic.
