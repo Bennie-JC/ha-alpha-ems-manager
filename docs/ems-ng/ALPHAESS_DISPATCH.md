@@ -116,3 +116,22 @@ closed. Unknown means refuse, and the mode-2-only behaviour stays.
   covers learning the feasible charge power.
 
 Covered by `tests/test_alphaess_extended_dispatch.py`.
+
+## Dead-man decision table (issue #3017)
+
+Every dispatch writer takes its duration from one choice point
+(`_deadman_minutes`). The decision rule: keep one simple financial dead-man,
+remove only what serves the hold alone. When in doubt, keep and record why.
+Result: all four lines are used by financial runs, so none was removed.
+
+| Line | Decision | Evidence |
+|---|---|---|
+| `DISPATCH_DEADMAN_MINUTES=(3.0, 2.5)` and the 60 s renewal alternation (`alphaess_device.py`, `dispatch.py` `deadman_minutes`) | Keep | `_duration_to_command` feeds it to every live financial arm and re-arm (`CONTROL_LIVE_DISPATCH_INTENTS`). The vendor automation fires on a state change of the duration helper, so writing the same value twice re-arms nothing; the alternation is needed by financial runs too, not only the hold. Covered by `tests/test_deadman_rearm_alternation.py` and `tests/test_dispatch_deadman_short.py`. |
+| `LEGACY_DISPATCH_DEADMAN_MINUTES=(20, 25)` and `is_own_deadman_minutes` | Keep | `is_own_deadman_minutes` is part of the ownership evidence of a financial run (`coordinator.py` duration verdict). A financial run armed before an upgrade still carries 20 or 25 minutes and must stay recognised and stoppable. Never written any more. Covered by `test_legacy_20_and_25_minutes_are_recognised_as_own`. |
+| `DEADMAN_FALLBACK_MINUTES=(5.0, 10.0)`, `_deadman_review`, `_deadman_not_applied` | Keep | The vendor helper is an input_number with step 5, so 3.0/2.5 needs a verified read-back. A financial run whose short value is not applied stops with `EXECUTION_STOP_TIMER_NOT_REFRESHED`; the fallback keeps it alive on helper-native values. Diagnostics `deadman_fallback_active` and `deadman_rule` follow this rule and stay. Covered by `tests/test_dispatch_deadman_fallback.py`. |
+| `_async_renew_floor_hold` parts, `FLOOR_HOLD_RENEW_*` | Keep | This is the renewal of the fallback HOLD, which stays unchanged. No other hold-only renewal remains after the earlier issues; the financial run renews through the normal 60 s run tick. |
+
+Guards unchanged: the dispatch time never goes below `DISPATCH_TIME_MIN_SECONDS`,
+the cutoff stays `max(wanted, inverter cutoff)`, and registers 0x0712 and 0x084F
+are never written. A charge start and a discharge start both write a
+self-expiring duration (`test_a_financial_start_writes_a_duration_that_expires_on_its_own`).
