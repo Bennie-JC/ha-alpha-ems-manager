@@ -110,3 +110,21 @@ def test_no_problem_leaves_the_tally_untouched() -> None:
     selector.problem = None
     selector._record_export_limit_shadow(plan, plan_to_quarter_rows(plan, D_NOW))
     assert selector.export_limit_shadow.as_dict()["would_apply"] is None
+
+
+def test_select_publishes_the_shadow_for_a_limited_quarter() -> None:
+    """The runner path (``select``) feeds the tally, not only the helper."""
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+    from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+
+    problem, plan = _solved(-0.10, 1.0)
+    assert "soc_max" in plan.steps[0].binding
+    selector = ems_runner.LiveSelector()
+    selector.problem = problem
+    assert selector.export_limit_shadow.as_dict()["would_apply"] is None
+    selector.select(STEERING_EMS_LP, PlannerOutcome(plan, "ok", 1.0, "quarter"), D_NOW)
+    out = selector.export_limit_shadow.as_dict()
+    assert out["would_apply"] is True
+    assert out["quarters"] == 1
+    assert out["kwh"] > 0
+    assert out["eur"] > 0
