@@ -125,8 +125,13 @@ def test_reset_and_soc_revaluation_fields_default_to_none_and_are_the_last() -> 
     )
 
     names = [f.name for f in fields(InsightSnapshot)]
-    assert names[-2:] == ["plan_terminal_slope_eur_kwh", "plan_terminal_basis"]
-    assert names[-4:-2] == ["net_today_reset", "net_month_reset"]
+    assert names[-3:] == [
+        "plan_horizon_steps",
+        "plan_horizon_limit_reason",
+        "plan_day2_pv_used",
+    ]
+    assert names[-5:-3] == ["plan_terminal_slope_eur_kwh", "plan_terminal_basis"]
+    assert names[-7:-5] == ["net_today_reset", "net_month_reset"]
     snap = build_snapshot(
         None,
         plan_start=None,
@@ -142,6 +147,9 @@ def test_reset_and_soc_revaluation_fields_default_to_none_and_are_the_last() -> 
     assert snap.net_today_reset is None and snap.net_month_reset is None
     assert snap.plan_terminal_slope_eur_kwh is None
     assert snap.plan_terminal_basis is None
+    assert snap.plan_horizon_steps is None
+    assert snap.plan_horizon_limit_reason is None
+    assert snap.plan_day2_pv_used is None
     assert snap.soc_revaluation_today_eur is None
 
 
@@ -153,6 +161,14 @@ def test_terminal_slope_and_basis_pass_through():
     default = build(plan())
     assert default.plan_terminal_slope_eur_kwh is None
     assert default.plan_terminal_basis is None
+
+
+def test_horizon_steps_reason_and_day2_pass_through():
+    s = build(plan(), horizon_limit_reason="pv_forecast_short", day2_pv_used=True)
+    assert s.plan_horizon_steps == len(plan().steps)
+    assert s.plan_horizon_h == pytest.approx(s.plan_horizon_steps * 0.25)
+    assert s.plan_horizon_limit_reason == "pv_forecast_short"
+    assert s.plan_day2_pv_used is True
 
 
 def test_no_plan_drops_terminal_slope_and_basis():

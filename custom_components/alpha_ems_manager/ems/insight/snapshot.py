@@ -55,6 +55,9 @@ class InsightSnapshot:
     #: (``None`` without a plan or, for the slope, without a terminal value).
     plan_terminal_slope_eur_kwh: float | None = None
     plan_terminal_basis: str | None = None
+    plan_horizon_steps: int | None = None
+    plan_horizon_limit_reason: str | None = None
+    plan_day2_pv_used: bool | None = None
 
 
 def build_snapshot(
@@ -78,6 +81,8 @@ def build_snapshot(
     net_month_reset: datetime | None = None,
     terminal_slope_eur_kwh: float | None = None,
     terminal_basis: str | None = None,
+    horizon_limit_reason: str | None = None,
+    day2_pv_used: bool | None = None,
     recovery: RecoveryContext | None = None,
     net_today: NetReturn | None = None,
     net_month: NetReturn | None = None,
@@ -155,5 +160,8 @@ def build_snapshot(
         plan_terminal_value_eur=-b.terminal_eur,
         plan_terminal_slope_eur_kwh=terminal_slope_eur_kwh,
         plan_terminal_basis=terminal_basis,
+        plan_horizon_steps=len(result.steps),
+        plan_horizon_limit_reason=horizon_limit_reason,
+        plan_day2_pv_used=day2_pv_used,
         **common,
     )

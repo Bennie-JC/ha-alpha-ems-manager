@@ -55,6 +55,9 @@ def test_values_are_passed_through() -> None:
         fallback_reason="solver_timeout",
         solve_time_ms=12.5,
         plan_horizon_h=24.0,
+        plan_horizon_steps=96,
+        plan_horizon_limit_reason="prices_short",
+        plan_day2_pv_used=True,
         plan_net_cost_eur=1.5,
         plan_terminal_value_eur=0.4,
         plan_terminal_slope_eur_kwh=0.21,
@@ -68,6 +71,10 @@ def test_values_are_passed_through() -> None:
     assert out["active_strategy"] == "lp"
     assert out["plan_terminal_slope_eur_kwh"] == 0.21
     assert out["plan_terminal_basis"] == "scenario_tail"
+    assert out["plan_horizon_h"] == 24.0
+    assert out["plan_horizon_steps"] == 96.0
+    assert out["plan_horizon_limit_reason"] == "prices_short"
+    assert out["plan_day2_pv_used"] is True
     assert out["forecast_quality"] == {
         "coverage": 0.8,
         "bias": -0.1,
@@ -87,7 +94,10 @@ def test_values_are_passed_through() -> None:
 
 def test_strings_outside_the_closed_enums_are_dropped() -> None:
     snap = SimpleNamespace(
-        active_strategy="sensor.house_load", fallback_reason="free text"
+        active_strategy="sensor.house_load",
+        fallback_reason="free text",
+        plan_horizon_limit_reason="because",
+        plan_day2_pv_used="yes",
     )
     m = SimpleNamespace(lost_eur=float("nan"), bound_label="sensor.x_y")
     out = insight_report(snap, None, m)
@@ -95,6 +105,8 @@ def test_strings_outside_the_closed_enums_are_dropped() -> None:
     assert out["fallback_reason"] is None
     assert out["plan_terminal_basis"] is None
     assert out["plan_terminal_slope_eur_kwh"] is None
+    assert out["plan_horizon_limit_reason"] is None
+    assert out["plan_day2_pv_used"] is None
     assert out["missed"]["lost_eur"] is None
     assert out["missed"]["bound_label"] is None
     assert out["missed"]["reason"] == "not_computed"
