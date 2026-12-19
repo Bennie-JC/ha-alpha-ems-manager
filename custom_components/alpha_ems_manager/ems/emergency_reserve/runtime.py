@@ -35,6 +35,7 @@ from ...const import (
     CONF_EMERGENCY_TARGET_WINTER,
     CONF_EMERGENCY_WINTER_END_MONTH,
     CONF_EMERGENCY_WINTER_START_MONTH,
+    CONF_MANAGED_BACKUP_RESERVE,
     CONTROL_CUTOFF_MIN_PERCENT,
     DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
@@ -45,7 +46,9 @@ from ...const import (
     DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    DEFAULT_MANAGED_BACKUP_RESERVE,
     EMERGENCY_LAST_GOOD_TTL_HOURS,
+    OWNER_PROTECTION_FLOOR_PERCENT,
 )
 from ...discharge_cutoff_read import read_discharge_cutoff_percent
 from ..optimizer.model import Problem, build_and_solve, recovery_shortfall_kwh
@@ -123,6 +126,32 @@ class PhysicalFloor:
     binding: str = BINDING_CONFIGURED_MIN
 
 
+def managed_reserve_enabled(options: Mapping[str, Any] | None) -> bool:
+    """True when the managed backup reserve writer is switched on."""
+    if not options:
+        return False
+    return (
+        options.get(CONF_MANAGED_BACKUP_RESERVE, DEFAULT_MANAGED_BACKUP_RESERVE) is True
+    )
+
+
+def _managed_cutoff_view(
+    options: Mapping[str, Any] | None, device_limit_percent: float | None
+) -> float | None:
+    """The cutoff read-back as a physical-floor input.
+
+    With the managed backup reserve on, the reserve register is written by the EMS
+    itself and the discharge cutoff follows it, so the read-back is the EMS's
+    own reserve, not the inverter's permanent protection. Counting it as the
+    floor would add the reserve on top of itself (a feedback loop). A readable
+    cutoff is then reduced to the owner's fixed minimum
+    (``OWNER_PROTECTION_FLOOR_PERCENT``); an unreadable one stays ``None``.
+    """
+    if device_limit_percent is None or not managed_reserve_enabled(options):
+        return device_limit_percent
+    return float(OWNER_PROTECTION_FLOOR_PERCENT)
+
+
 def _reserve_on_protection(device_limit_percent: float | None) -> float:
     """Reserve ON protection floor: max(read-back cutoff, protection default).
 
@@ -163,6 +192,7 @@ def physical_floor(
     one; ties go to the configured minimum. The cutoff is only read, never
     written.
     """
+    device_limit_percent = _managed_cutoff_view(options, device_limit_percent)
     if emergency_enabled(options):
         # Reserve ON: max(read-back cutoff, protection); manual min ignored.
         # The read-back is the inverter's own cutoff entity; the enforced
@@ -876,7 +906,9 @@ class EmergencyReserveRuntime:
             critical_load_kw=critical,
             backup_max_kw=backup_max,
             protection_floor_percent=_reserve_on_protection(
-                read_discharge_cutoff_percent(coordinator.hass)
+                _managed_cutoff_view(
+                    options, read_discharge_cutoff_percent(coordinator.hass)
+                )
             ),
         )
         change_at, change_frac = _next_change(starts, floors)
