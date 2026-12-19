@@ -97,8 +97,13 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
         net_month_eur=None,
         terminal_slope_eur_kwh=snap.plan_terminal_slope_eur_kwh,
         terminal_basis=snap.plan_terminal_basis,
+        horizon_limit_reason=snap.plan_horizon_limit_reason,
+        day2_pv_used=snap.plan_day2_pv_used,
     )
     assert snap == expected
+    assert snap.plan_horizon_steps == len(outcome.plan.steps)
+    assert snap.plan_horizon_limit_reason in {"none", "prices_short"}
+    assert snap.plan_day2_pv_used is False
     # The two terminal fields reach the snapshot and agree with each other.
     assert snap.plan_terminal_basis is not None
     assert (snap.plan_terminal_slope_eur_kwh is None) == (
