@@ -158,9 +158,12 @@ wordt geen nieuwe hold geschreven tot de bron weer goed meldt. Is er geen storin
 ingesteld, dan verandert er niets. De eigen ontlaadgrens van de omvormer en de reserves
 blijven onaangeroerd.
 
-De controle die elke minuut het vermogen bijstuurt, **verlengt de looptijd bewust nooit**.
-Anders zou een technische controle een laadsessie verlengen die de economie niet heeft
-verlengd.
+De controle die elke minuut het vermogen bijstuurt, vernieuwt ook de looptijd van een
+lopende laad- of ontlaadsessie van Alpha EMS, zodat de korte looptijd niet midden in een
+kwartier afloopt. Die vernieuwing **verlengt de sessie zelf nooit**: een sessie stopt nog
+steeds als het doel bereikt is, als het venster eindigt of als het plan haar stopt. Een al
+verlopen looptijd wordt nooit herstart, en zonder een sessie die van Alpha EMS is en die het
+plan nog toelaat wordt niets vernieuwd.
 
 ---
 

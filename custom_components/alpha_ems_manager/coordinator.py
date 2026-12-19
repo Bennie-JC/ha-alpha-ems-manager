@@ -4348,9 +4348,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         **The narrowest write path in the integration.** It reads the frozen grid
         target for the quarter it is in and moves the setpoint toward it. It does
-        not re-run prices, admit a run, re-rank a window, alter an economic target
-        or re-arm the dead-man -- the last of those matters most, because a re-arm
-        on a power cadence would extend a run the economics never extended.
+        not re-run prices, admit a run, re-rank a window or alter an economic
+        target. It does re-arm the dead-man of our own running run on every tick
+        (:meth:`_own_run_rearm`), because the 180/150 s dead-man would
+        otherwise lapse inside every quarter -- but that renewal never extends a
+        run: the run still ends at its target, its window end or a plan decision,
+        exactly where the economics end it.
 
         Every refusal is recorded rather than silent: a controller that did
         nothing and said nothing is indistinguishable from one that is not running.
@@ -4728,11 +4731,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._record_physical_decision(now, decision, coherence)
         reduced = decision.limited_by == DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED
+        # The run's dead-man is renewed on this tick (``_own_run_rearm``), after
+        # the power step when there is one: the order the sustain writes them in.
+        rearm = self._own_run_rearm(now, snapshot)
         if not decision.update_needed:
+            await self._async_send_locked(
+                rearm, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+            )
             self._note_tick(now, decision.update_reason)
             return
         await self._async_send_locked(
-            plan_dispatch_power(decision.applied_kw),
+            plan_dispatch_power(decision.applied_kw) + rearm,
             now=now,
             verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
         )
@@ -5054,8 +5063,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "cadence_rule": (
                 "the economic target is refreshed every quarter; the physical "
                 "setpoint is corrected every sixty seconds against it. one "
-                "power write per tick at most, and the duration is re-armed "
-                "only on the economic cadence"
+                "power write per tick at most. the duration of an own running "
+                "run is re-armed every tick, and a run still ends only at its "
+                "target, its window end or a plan decision"
             ),
         }
         if setpoint is None:
@@ -7640,12 +7650,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             tick_reason = TICK_HELD_RATE_BELOW_RESOLUTION
         self._hold_reason = hold_reason
+        # A rest inside the run is still the run: its dead-man is renewed on this
+        # tick exactly as a moving run's is, after the zero when one is written.
+        rearm = self._own_run_rearm(now, snapshot)
         if self._applied_setpoint_kw == 0.0:
             self._quarter_hold_failures = 0
+            await self._async_send_locked(
+                rearm, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+            )
             self._note_tick(now, tick_reason)
             return
         landed = await self._async_send_locked(
-            plan_dispatch_power(0.0),
+            plan_dispatch_power(0.0) + rearm,
             now=now,
             verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
         )
@@ -7672,6 +7688,46 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_hold_failures = 0
         self._note_quarter_write()
         self._note_tick(now, tick_reason, wrote=True)
+
+    @callback
+    def _own_run_rearm(self, now: datetime, snapshot: Any) -> tuple[Any, ...]:
+        """Return the dead-man re-arm for our own running run, or nothing.
+
+        **The 180/150 s dead-man needs a renewal every tick** (beta.77.1). The
+        quarter refresh re-arms a running run once per quarter, so a run renewed
+        only there lapsed two and a half to five minutes into every quarter: the
+        dispatch went inactive, ownership with it, and the tick returned
+        ``dispatch_not_active`` for the rest of the quarter.
+
+        The renewal keeps a run alive; it never decides one. The run still ends
+        at its target, at its window end or on a plan decision, on the paths that
+        already end it. Only the duration is written -- the same step and the
+        same choice point (:meth:`_deadman_minutes`) as the quarter refresh's
+        sustain and hold -- so mode, power and cutoff stay exactly as the
+        refresh and the tick's own correction left them. The caller sends it in
+        the write it already makes (after its power step, the order the sustain
+        uses), so there is no new write site.
+
+        Empty, so the fail-safe stays, unless every condition holds: the
+        dispatch is active (a lapsed timer is never restarted), the persisted
+        record names the run the executing authority names, ownership is proven,
+        the measurements may re-arm the dead-man, and no outage is active. It
+        does not depend on which guard holds the reserve or on a floor hold.
+        """
+        coherence = getattr(self, "_coherence", None)
+        recorded = self._owned_run_id()
+        if (
+            snapshot is None
+            or not snapshot.dispatch_active
+            or recorded is None
+            or recorded != self._authority_run_id()
+            or coherence is None
+            or not coherence.may_rearm_deadman
+            or getattr(self, "_outage_active", False)
+            or self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+        ):
+            return ()
+        return plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
 
     @callback
     @callback
@@ -10026,11 +10082,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         The hold ends when a run takes over (its record exists and its dispatch
         is active, or its start is still settling) or when no floor applies any
-        more, which is when the resting
-        cleanup runs. An admitted run that has not armed yet -- its window still
-        closed, or its start not landed -- leaves the hold in place: the start is
-        decided while the hold is in memory (``own_floor_hold``) and replaces it
-        (#2113).
+        more, which is when the resting cleanup runs. An admitted run that has
+        not armed yet -- its window still closed, or its start not landed --
+        leaves the hold in place: the start is decided while the hold is in
+        memory (``own_floor_hold``) and replaces it (#2113).
         """
         hold = getattr(self, "_floor_hold", None)
         if hold is None or getattr(self, "_outage_active", False):
@@ -20263,10 +20318,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._note_no_readback(now, "sustaining")
             else:
                 stage_two += plan_dispatch_cutoff(safe_cutoff)
-            # **The dead-man cadence, and only here.** A sixty-second correction
-            # never re-arms: that would extend a run on a cadence the economics
-            # never chose. The alternation is what makes the vendor automation
-            # fire at all -- it triggers on the helper changing state.
+            # **The dead-man, re-armed with the run's other fields.** The
+            # sixty-second tick re-arms it too, between refreshes, from the same
+            # choice point (``_own_run_rearm``): the 180/150 s dead-man
+            # would lapse inside the quarter otherwise. Neither renewal extends a
+            # run past its target, window end or a plan stop. The alternation is
+            # what makes the vendor automation fire at all -- it triggers on the
+            # helper changing state.
             stage_two += plan_dispatch_rearm(self._deadman_minutes(snapshot, now))
         elif live_intent not in self._executable_dispatch_intents():
             # **The advisory path, and the branch that must not be keyed on the

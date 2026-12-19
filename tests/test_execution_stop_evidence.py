@@ -367,8 +367,11 @@ async def test_rearm_then_first_tick_keeps_the_new_row_running(
     await coordinator._async_physical_tick(local(NORMAL, 11, 15, 12))
     assert coordinator.last_stop is None
     assert coordinator._applied_setpoint_kw == pytest.approx(-1.2)
-    # No write at all on the first tick: no stop, no floor hold, no new setpoint.
-    assert live_surface.calls == []
+    # No stop, no floor hold and no new setpoint on the first tick: its only write
+    # is the per-minute dead-man renewal of the running run.
+    assert [call.data["entity_id"] for call in live_surface.calls] == [
+        "input_number.alphaess_helper_dispatch_duration"
+    ]
     assert hass.states.get(DISPATCH_ENABLE).state == "on"
     assert coordinator.store.execution_record is not None
     assert coordinator._floor_hold is None

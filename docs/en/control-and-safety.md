@@ -156,8 +156,12 @@ hold of Alpha EMS lapses: it is stopped through the normal release, never renewe
 hold is written until the source reads good again. With no outage source configured nothing
 changes. The inverter's own discharge cutoff and the reserves are not touched.
 
-The check that adjusts power every minute **deliberately never extends it**. Otherwise a
-technical correction would extend a run the economics never extended.
+The check that adjusts power every minute also renews the duration of a running charge or
+discharge of Alpha EMS, so the short duration does not run out in the middle of a quarter.
+That renewal **never extends the run itself**: a run still ends when its target is reached,
+when its window ends or when the plan stops it. A duration that has already run out is
+never restarted, and nothing is renewed without a run Alpha EMS owns and the plan still
+admits.
 
 ---
 
