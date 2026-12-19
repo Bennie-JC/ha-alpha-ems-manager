@@ -1950,7 +1950,7 @@ _LP_SERIES_MEMO: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], list]] = 
 def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     """Return the per-quarter LP series, empty without a plan view (#530).
 
-    Memoised per coordinator on all six ``lp_series_rows`` inputs: the plan view
+    Memoised per coordinator on all seven ``lp_series_rows`` inputs: the plan view
     by identity (a new solve replaces it), the others by equality. Callers only
     read the returned list.
     """
@@ -1962,7 +1962,8 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     allow_grid = bool(getattr(config, "allow_grid_charging", True))
     hold = getattr(coordinator, "hold_execution_record", None)
     max_kw = getattr(config, "battery_max_discharge_kw", None)
-    inputs = (limits, allow_grid, hold, max_kw, floor)
+    reserve = _effective_reserve_percent(coordinator)
+    inputs = (limits, allow_grid, hold, max_kw, floor, reserve)
     try:
         cached = _LP_SERIES_MEMO.get(coordinator)
     except TypeError:  # not weak-referenceable (a bare stub): no memo
@@ -1976,7 +1977,7 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
         hold_execution=hold,
         max_discharge_kw=max_kw,
         executed_floor_percent=floor,
-        effective_reserve_percent=_effective_reserve_percent(coordinator),
+        effective_reserve_percent=reserve,
     )
     with contextlib.suppress(TypeError):
         _LP_SERIES_MEMO[coordinator] = ((view, *inputs), rows)

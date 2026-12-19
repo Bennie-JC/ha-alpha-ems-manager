@@ -1097,9 +1097,20 @@ def _change_floor(coord):
     )
 
 
+def _change_reserve(coord):
+    coord.backup_reserve = SimpleNamespace(target_pct=60.0)
+
+
 @pytest.mark.parametrize(
     "change",
-    [_change_limits, _change_grid, _change_hold, _change_max_kw, _change_floor],
+    [
+        _change_limits,
+        _change_grid,
+        _change_hold,
+        _change_max_kw,
+        _change_floor,
+        _change_reserve,
+    ],
 )
 def test_a_change_in_each_other_input_rebuilds(spy, change):
     coord = fake_coordinator(make_view(8))
@@ -1154,3 +1165,19 @@ def test_reserve_pct_still_reads_the_write_floor_beside_the_memo():
         )
     )
     assert sensor_module._plan_reserve_pct(coord) == 30.0
+
+
+def test_a_changed_backup_reserve_flips_the_cached_current_row():
+    view = _carry_view()  # row 0 starts at 50 %
+    coord = fake_coordinator(view)  # a memoising (weak-referenceable) coordinator
+    coord.hold_execution_record = _record(START0)
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=3.0
+    )
+    coord.backup_reserve = SimpleNamespace(target_pct=30.0)
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+    coord.backup_reserve.target_pct = 60.0
+    rows = sensor_module._lp_series(coord)
+    assert (rows[0]["action"], rows[0]["reason"]) == ("hold", "reserve_hold")
+    coord.backup_reserve.target_pct = 30.0
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
