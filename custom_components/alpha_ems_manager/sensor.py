@@ -1430,6 +1430,18 @@ def _plan_limits_and_executed_floor(
     return limits, float(reserve.rounded_write_floor_percent)
 
 
+def _effective_reserve_percent(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the resolved backup reserve percent, or None (display only).
+
+    Reads ``backup_reserve.target_pct`` (emergency level or the financial layer's
+    effective reserve), never ``effective_min_soc_percent``.
+    """
+    value = getattr(getattr(coordinator, "backup_reserve", None), "target_pct", None)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
@@ -1450,6 +1462,7 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
         hold_execution=getattr(coordinator, "hold_execution_record", None),
         max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
         executed_floor_percent=floor,
+        effective_reserve_percent=_effective_reserve_percent(coordinator),
     )
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
@@ -1937,7 +1950,7 @@ _LP_SERIES_MEMO: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], list]] = 
 def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     """Return the per-quarter LP series, empty without a plan view (#530).
 
-    Memoised per coordinator on all six ``lp_series_rows`` inputs: the plan view
+    Memoised per coordinator on all seven ``lp_series_rows`` inputs: the plan view
     by identity (a new solve replaces it), the others by equality. Callers only
     read the returned list.
     """
@@ -1949,7 +1962,8 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     allow_grid = bool(getattr(config, "allow_grid_charging", True))
     hold = getattr(coordinator, "hold_execution_record", None)
     max_kw = getattr(config, "battery_max_discharge_kw", None)
-    inputs = (limits, allow_grid, hold, max_kw, floor)
+    reserve = _effective_reserve_percent(coordinator)
+    inputs = (limits, allow_grid, hold, max_kw, floor, reserve)
     try:
         cached = _LP_SERIES_MEMO.get(coordinator)
     except TypeError:  # not weak-referenceable (a bare stub): no memo
@@ -1963,6 +1977,7 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
         hold_execution=hold,
         max_discharge_kw=max_kw,
         executed_floor_percent=floor,
+        effective_reserve_percent=reserve,
     )
     with contextlib.suppress(TypeError):
         _LP_SERIES_MEMO[coordinator] = ((view, *inputs), rows)

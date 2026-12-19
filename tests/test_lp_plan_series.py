@@ -901,6 +901,135 @@ def test_real_rows_with_a_smoothed_and_an_overlaid_quarter_are_consistent():
         _flow_ok(r)
 
 
+# --- #3107: reserve-covered hold and the SoC carry into the following rows ------
+
+
+def _carry_view(socs=(3.0, 3.0, 3.5, 3.5, 4.0), soc0=5.0) -> LpPlanView:
+    view = _plan_view([(0, 0, 0)] * len(socs))
+    for step, soc in zip(view.plan.steps, socs, strict=True):
+        step.soc_kwh = soc
+    view.load_kwh[:] = [0.5] * len(socs)
+    view.pv_kwh[:] = [0.1] * len(socs)
+    return replace(view, soc0_kwh=soc0)
+
+
+def _carry_rows(view, reserve, cap=3.0):
+    return lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=cap,
+        effective_reserve_percent=reserve,
+    )
+
+
+def test_reserve_at_or_above_the_start_soc_holds_row_zero_at_zero_kw():
+    view = _carry_view()  # start 5.0 kWh = 50 %
+    for reserve in (50.0, 60.0):
+        rows = _carry_rows(view, reserve)
+        r = rows[0]
+        assert (r["action"], r["battery_kw"], r["reason"]) == (
+            "hold",
+            0.0,
+            "reserve_hold",
+        )
+        assert r["soc_kwh"] == 5.0
+        _flow_ok(r)
+        # Rows 1..n: shift by the row-0 deviation from the LP step soc.
+        for k in range(1, len(rows)):
+            assert rows[k]["soc_kwh"] == round(view.plan.steps[k].soc_kwh + 2.0, 3)
+
+
+def test_reserve_below_the_start_soc_keeps_the_modelled_discharge_and_carries():
+    view = _carry_view()
+    rows = _carry_rows(view, 49.0)
+    assert (rows[0]["action"], rows[0]["reason"]) == (
+        "self_consume",
+        "self_consume_estimate",
+    )
+    assert rows[0]["battery_kw"] == -1.6
+    end0 = 5.0 - 1.6 * 0.25
+    delta = end0 - 3.0
+    plain = lp_series_rows(view, _Limits())
+    for k in range(1, len(rows)):
+        assert rows[k]["soc_kwh"] == round(view.plan.steps[k].soc_kwh + delta, 3)
+        # AC-1: the row-to-row SoC difference is the LP step's own.
+        diff = rows[k]["soc_kwh"] - rows[k - 1]["soc_kwh"]
+        lp_diff = view.plan.steps[k].soc_kwh - view.plan.steps[k - 1].soc_kwh
+        assert diff == pytest.approx(lp_diff, abs=2e-3)
+        for key in ("action", "battery_kw", "import_kw", "export_kw"):
+            assert rows[k][key] == plain[k][key]
+        assert rows[k]["action"] == "hold"
+
+
+def test_no_reserve_keeps_the_overlay_and_only_adds_the_estimate_reason():
+    rows = _carry_rows(_carry_view(), None)
+    assert rows[0]["action"] == "self_consume"
+    assert rows[0]["reason"] == "self_consume_estimate"
+
+
+def test_series_without_a_rewrite_is_identical_with_or_without_a_reserve():
+    view = _carry_view()
+    plain = lp_series_rows(view, _Limits())
+    assert lp_series_rows(view, _Limits(), effective_reserve_percent=80.0) == plain
+    assert [r["soc_kwh"] for r in plain] == [3.0, 3.0, 3.5, 3.5, 4.0]
+
+
+def test_a_clamp_recomputes_the_shift_and_rows_chain_from_the_previous_end():
+    # Row 0 raises the LP soc by a large offset; the later LP rise hits 100 %.
+    view = _carry_view(socs=(1.0, 1.0, 5.0, 5.0, 5.0), soc0=9.0)
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=0.0,  # no cap: row 0 stays hold, no shift
+    )
+    assert [r["soc_kwh"] for r in rows] == [1.0, 1.0, 5.0, 5.0, 5.0]
+    rows = _carry_rows(view, 10.0)  # discharge -> delta = 9 - 0.4 - 1.0 = 7.6
+    socs = [r["soc_kwh"] for r in rows]
+    assert socs[1] == 8.6
+    assert socs[2] == 10.0  # 5.0 + 7.6 clamped to the 10 kWh maximum
+    # delta now 5.0: the next rows follow the LP from the clamped value.
+    assert socs[3] == 10.0 and socs[4] == 10.0
+    view2 = _carry_view(socs=(1.0, 1.0, 5.0, 4.0, 3.0), soc0=9.0)
+    socs2 = [r["soc_kwh"] for r in _carry_rows(view2, 10.0)]
+    assert socs2[2:] == [10.0, 9.0, 8.0]
+
+
+@pytest.mark.parametrize(
+    ("emergency", "raised", "policy_floor", "target"),
+    [
+        ("off", False, 20.0, 15.0),
+        ("on", False, 20.0, 30.0),
+        ("on", True, 20.0, 60.0),
+    ],
+)
+def test_the_sensor_reserve_reads_target_pct_not_the_policy_floor(
+    monkeypatch, emergency, raised, policy_floor, target
+):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    view = _carry_view()  # row 0 starts at 50 %
+    coord = _modelled_coordinator(view, _record(START0))
+    coord.battery_plan = SimpleNamespace(
+        state=SimpleNamespace(limits=_Limits()),
+        reserve=SimpleNamespace(
+            effective_min_soc_percent=policy_floor,
+            rounded_write_floor_percent=5.0,
+        ),
+    )
+    coord.backup_reserve = SimpleNamespace(target_pct=target)
+    assert sensor_module._effective_reserve_percent(coord) == target
+    covered = target >= 50.0
+    row = sensor_module._lp_series(coord)[0]
+    assert row["reason"] == ("reserve_hold" if covered else "self_consume_estimate")
+    power = sensor_module._self_consume_power_kw(coord)
+    assert power == (None if covered else -1.6)
+    # The policy floor alone (below the start soc) never covers the row.
+    coord.backup_reserve = SimpleNamespace(target_pct=None)
+    assert sensor_module._effective_reserve_percent(coord) is None
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+
+
 # --- #3102: the series is built once per distinct set of inputs ---------------
 
 
@@ -968,9 +1097,20 @@ def _change_floor(coord):
     )
 
 
+def _change_reserve(coord):
+    coord.backup_reserve = SimpleNamespace(target_pct=60.0)
+
+
 @pytest.mark.parametrize(
     "change",
-    [_change_limits, _change_grid, _change_hold, _change_max_kw, _change_floor],
+    [
+        _change_limits,
+        _change_grid,
+        _change_hold,
+        _change_max_kw,
+        _change_floor,
+        _change_reserve,
+    ],
 )
 def test_a_change_in_each_other_input_rebuilds(spy, change):
     coord = fake_coordinator(make_view(8))
@@ -1025,3 +1165,19 @@ def test_reserve_pct_still_reads_the_write_floor_beside_the_memo():
         )
     )
     assert sensor_module._plan_reserve_pct(coord) == 30.0
+
+
+def test_a_changed_backup_reserve_flips_the_cached_current_row():
+    view = _carry_view()  # row 0 starts at 50 %
+    coord = fake_coordinator(view)  # a memoising (weak-referenceable) coordinator
+    coord.hold_execution_record = _record(START0)
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=3.0
+    )
+    coord.backup_reserve = SimpleNamespace(target_pct=30.0)
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+    coord.backup_reserve.target_pct = 60.0
+    rows = sensor_module._lp_series(coord)
+    assert (rows[0]["action"], rows[0]["reason"]) == ("hold", "reserve_hold")
+    coord.backup_reserve.target_pct = 30.0
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
