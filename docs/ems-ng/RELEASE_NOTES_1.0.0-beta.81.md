@@ -45,7 +45,7 @@ gate's repository tests are green; it is synthetic proof, not live proof.
 ### Diagnostics and UI
 
 - Diagnostics for the financial reserve layer: writer snapshot keys, the unarmed fallback shape, and the new `eps_safe` (false until proven) and `eps_safe_state` (`unproven`) fields. Per-dispatch diagnostics show mode, `eps_safe` and the dead-man applied. (#3087; PR #3112, #3095)
-- The `lp_plan_series` quarter series is computed once per plan revision instead of on every state write, and is recomputed only when the plan view (a new solve), the plan limits, the grid-charging setting, the maximum discharge power, the executed floor or the effective reserve change. (#3102; PR #3108)
+- The `lp_plan_series` quarter series is computed once per plan revision instead of on every state write, and is recomputed when an input changes: the plan view (a new solve), the plan limits, the grid-charging setting, the hold execution record, the maximum discharge power, the executed floor or the effective reserve. (#3102; PR #3108)
 - The plan series shows the reserve-covered current quarter as hold and carries the modelled SoC shift into the following rows. (#3107; PR #3109)
 
 ### Fixes
