@@ -11,10 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.81.md). All proof is synthetic; nothing is yet proven on a live installation.
 
-- The EMS's own floor hold in dispatch mode 1 is recognised as `own_hold`, so a planned charge quarter can start over it. Before, the charge was refused with `ownership_unproven` and the hold was released. (#3065, #3066)
-- Added the unavailable reason `legacy_baseline_pending` for `savings_vs_self_consumption`, shown when only days sealed before the comparison existed are saved.
-- The first plan round skipped with `no_forecast` after a Home Assistant start, before any round has succeeded, is now logged at INFO instead of WARNING.
-- No change to which registers are written: 0x0850 only by the managed writer, never 0x0712 or 0x084F. The inverter's own 10 % cutoff and the learned data are unchanged.
+- The EMS's own floor hold in dispatch mode 1 is recognised as `own_hold`, so a planned charge quarter can start over it. Before, the charge was refused with `ownership_unproven` and the hold was released. (#3065)
+- Added the unavailable reason `legacy_baseline_pending` for `savings_vs_self_consumption`, shown when only days sealed before the comparison existed are saved. (#3067)
+- The first plan round skipped with `no_forecast` after a Home Assistant start, before any round has succeeded, is now logged at INFO instead of WARNING. (#3068)
+- Under a guard inverter the EMS writes and renews no reserve/floor HOLD, also not for explicit LP hold rows. (#3071)
+- The LP computes `hold_value_eur` per plain hold row and publishes it. Information only; it does not decide anything. (#3072)
+- No financial HOLD and no HOLD in dispatch mode 1, because emergency power in that mode is unproven. The inverter's own emergency-power switch has priority over any EMS hold. (#3076)
+- Outage release and the inverter's own 10 % protection are unchanged. No change to which registers are written: 0x0850 only by the managed writer, never 0x0712 or 0x084F. The learned data are unchanged.
+- Known limitations / next release: #3077 (no charge/discharge run without a confirmed short dead-man) and #3078 (per-dispatch diagnostics for mode, eps_safe and dead-man).
 
 ## [1.0.0-beta.80]
 
