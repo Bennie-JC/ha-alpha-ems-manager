@@ -6135,6 +6135,11 @@ CONF_PROBE_HUB: Final = "probe_hub"
 CONF_PROBE_UNIT: Final = "probe_unit"
 DEFAULT_PROBE_HUB: Final = ""
 DEFAULT_PROBE_UNIT: Final = 1
+#: Managed AlphaESS backup reserve writer. Off by default. In this release the
+#: writer can never arm (the target register is unconfirmed), so the option only
+#: shows the intended action in diagnostics.
+CONF_MANAGED_BACKUP_RESERVE: Final = "managed_backup_reserve"
+DEFAULT_MANAGED_BACKUP_RESERVE: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

@@ -83,7 +83,31 @@ been stable for the usual window. Wait, Bypass and Fault are not treated as an o
 
 The numeric code `2` counts by default whenever a work-mode entity exists. Switch "Use numeric
 UPS code 2" off in the options to turn it off. The work mode is never used to limit discharge,
-and the inverter cutoff and reserves are never written.
+and the inverter's own discharge cutoff is never written.
+
+## Managed backup reserve (option, off by default)
+
+With the option "Managed backup reserve" (`managed_backup_reserve`, advanced options) on and a
+probe hub set, Alpha EMS keeps the inverter's own backup reserve in line with its emergency
+reserve, so the inverter itself guards the reserve even when Home Assistant is down. The reserve
+dispatch hold stays active alongside it.
+
+- The one register written is the AlphaESS backup reserve, with exactly the level the emergency
+  reserve already resolves (season, weather warnings, announced outages, agenda, override and your
+  own targets), rounded to a whole percent between 10 and 100 and never below the inverter's own
+  cutoff. The writer has no level logic of its own. The two other reserve and time-period
+  registers are never written.
+- It writes only when the level changes against a fresh read-back, at most 6 times a day and at
+  least 15 minutes apart, never during an outage or while the outage source is unknown. After a
+  restart it reads first and does not write because of the restart.
+- An increase has priority over a decrease. A change held back by these rules stays pending and
+  is written at the first allowed moment. The last daily write is kept for increases, so a
+  decrease never uses it; at the daily cap the reserve dispatch hold stays the safety net until
+  the register matches.
+- After a write it reads the register back once. If the old value is still there (some inverters
+  ignore the write while the time-period discharge flag is off), the state is `mismatch`: no
+  retry, no further write until the level changes again. Alpha EMS never writes the flag to work
+  around this. See the `backup_reserve` block in the diagnostics.
 
 ## Shadow by default
 
