@@ -22,6 +22,9 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
 )
 from custom_components.alpha_ems_manager.ems.optimizer.hold_value import hold_value_eur
 
+from ..integration.conftest import requires_solver
+from ..test_hold_quarter_end_to_end import _live_coord
+
 ETA = 0.9
 # Capacity 10 kWh, floor 10 % = 1.0 kWh.
 BATTERY = BatterySpec(
@@ -188,3 +191,54 @@ def test_ac6_runner_value_is_none_for_non_hold_without_problem_or_on_error() -> 
     broken = _selector(problem)
     assert broken._hold_value_at(MagicMock(steps=None), ANCHOR, ANCHOR) is None
     assert broken._hold_value_at(_hold_plan(), ANCHOR, None) is None
+
+
+# --- AC-6 through the runner path (LiveSelector.select on a solved plan) -----
+
+
+@requires_solver
+@pytest.mark.parametrize("flag", [True, False])
+def test_ac6_select_publishes_the_value_for_a_hold_row_only(flag) -> None:
+    import asyncio
+
+    coord, selector, now, _seen = _live_coord(flag)
+    asyncio.run(coord._async_live_targets(now, MagicMock()))
+    if flag:
+        # A hold row on the solved plan: the value equals the pure function on
+        # the same (rounded) plan and the step covering ``now``.
+        assert selector.current_row_action == "hold"
+        _plan_in, rounded, _reasons, _rec, _key = selector._held
+        value = selector.current_row_hold_value_eur
+        assert isinstance(value, float)
+        assert value > 0.0
+        assert value == pytest.approx(hold_value_eur(selector.problem, rounded, 0))
+    else:
+        assert selector.current_row_hold_value_eur is None
+
+
+@requires_solver
+def test_ac6_select_resets_the_value_on_both_reset_paths() -> None:
+    import asyncio
+
+    coord, selector, now, _seen = _live_coord(True)
+    asyncio.run(coord._async_live_targets(now, MagicMock()))
+    assert selector.current_row_hold_value_eur is not None
+    # Reset path 1: ``discard_plan`` forgets the held plan and the live row.
+    selector.discard_plan()
+    assert selector.current_row_hold_value_eur is None
+    # Reset path 2: a later select (own steering) clears the previous value.
+    asyncio.run(coord._async_live_targets(now, MagicMock()))
+    assert selector.current_row_hold_value_eur is not None
+    selector.select(const.STEERING_ALPHAESS_OWN, None, now)
+    assert selector.current_row_hold_value_eur is None
+
+
+@requires_solver
+def test_ac6_select_publishes_none_without_a_problem() -> None:
+    import asyncio
+
+    coord, selector, now, _seen = _live_coord(True)
+    selector.problem = None
+    asyncio.run(coord._async_live_targets(now, MagicMock()))
+    assert selector.current_row_action == "hold"
+    assert selector.current_row_hold_value_eur is None
