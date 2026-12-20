@@ -13,7 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 LANGUAGES = ("nl", "en")
-BAD_TEXT = re.compile(r"entity not available|entity not found", re.I)
+BAD_TEXT = re.compile(
+    r"entity not available|entity not found"
+    r"|entiteit niet gevonden|entiteit niet beschikbaar",
+    re.I,
+)
 #: Console messages from the Lovelace config (card or view schema errors).
 LOVELACE_ERROR = re.compile(r"lovelace|hui-|card", re.I)
 SETTLE_TIMEOUT_MS = 30_000
