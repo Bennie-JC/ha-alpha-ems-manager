@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from custom_components.alpha_ems_manager.const import (
@@ -17,6 +19,11 @@ from custom_components.alpha_ems_manager.const import (
     FALLBACK_WEAR_EUR_PER_DC_KWH,
     WARRANTY_SOURCE_USER_OPTION,
     WARRANTY_TERMS,
+)
+from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+    WearExposureState,
+    _new_day,
+    cycles_per_year_estimate,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.margins import (
     wear_dc_from_ac_option,
@@ -688,3 +695,74 @@ def test_the_new_bases_leave_the_fallback_branch_unchanged() -> None:
     )
     assert got.eur_per_dc_kwh == FALLBACK_WEAR_EUR_PER_DC_KWH
     assert got.source == "fallback"
+
+
+# --- continuity of the applied rate in the counted days (no evidence gate) ---
+
+_CAP = 20.0
+
+
+def _synthetic_days(n: int) -> dict[str, dict]:
+    days = {}
+    for i in range(n):
+        cycles = 0.5 + (i % 3) * 0.5  # 0.5, 1.0, 1.5 cycles per day
+        day = _new_day()
+        day["step_quarters"] = 96
+        day["quarters"] = 96
+        day["throughput_kwh"] = cycles * 2 * _CAP
+        days[f"2000-01-{i + 1:02d}"] = day
+    return days
+
+
+def _rate_for(days: dict[str, dict]) -> float:
+    cpy, n = cycles_per_year_estimate(days, _CAP)
+    got = resolve_wear_dc(OPTS, _CAP, "system", 1.0, 1.0, None, cpy, evidence_days=n)
+    return got.eur_per_dc_kwh
+
+
+def test_rate_is_continuous_in_the_counted_days() -> None:
+    rates = [_rate_for(_synthetic_days(n)) for n in range(21)]
+    for prev, nxt in itertools.pairwise(rates):
+        assert abs(nxt - prev) / prev <= 0.08
+    assert abs(rates[14] - rates[13]) / rates[13] <= 0.08
+
+
+def test_blended_estimate_applies_below_the_old_evidence_gate() -> None:
+    got = resolve_wear_dc(OPTS, 20.0, "system", 1.0, 1.0, None, 260.0, evidence_days=3)
+    expected = calendar_marginal_factor(
+        260.0,
+        got.inputs["expected_life_cycles"],
+        got.inputs["calendar_life_years"],
+        got.inputs["marginal_wear_floor"],
+    )
+    assert got.inputs["marginal_factor"] == pytest.approx(expected)
+    assert got.inputs["marginal_factor"] < 1.0
+    assert got.inputs["cpy_est_applied"] == 260.0
+
+
+def test_unknown_estimate_is_the_plain_average() -> None:
+    got = resolve_wear_dc(OPTS, 20.0, "system", 1.0, 1.0, None, None, evidence_days=3)
+    assert got.inputs["marginal_factor"] == 1.0
+    assert got.eur_per_dc_kwh == pytest.approx(got.inputs["average_eur_per_dc_kwh"])
+    assert got.inputs["expected_cycles_over_warranty"] == pytest.approx(
+        365.0 * got.inputs["warranty_years"]
+    )
+
+
+@pytest.mark.parametrize("cpy", [0.0, 100.0, 260.0, 900.0])
+def test_expected_cycles_follow_the_blended_estimate(cpy) -> None:
+    got = resolve_wear_dc(OPTS, 20.0, "system", 1.0, 1.0, None, cpy, evidence_days=2)
+    assert got.inputs["expected_cycles_over_warranty"] == pytest.approx(
+        cpy * got.inputs["warranty_years"]
+    )
+
+
+def test_restart_round_trip_and_counter_reset_stay_continuous() -> None:
+    state = WearExposureState(days=_synthetic_days(16))
+    restored = WearExposureState.from_dict(state.to_dict())
+    assert _rate_for(restored.days) == pytest.approx(_rate_for(state.days), abs=1e-9)
+    rates = [_rate_for(_synthetic_days(n)) for n in range(16, 2, -1)]
+    for prev, nxt in itertools.pairwise(rates):
+        assert abs(nxt - prev) / prev <= 0.08
+    plain = resolve_wear_dc(OPTS, _CAP, "system", 1.0, 1.0, None, None)
+    assert rates[-1] <= plain.eur_per_dc_kwh

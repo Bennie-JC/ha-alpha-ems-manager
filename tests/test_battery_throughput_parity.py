@@ -181,12 +181,13 @@ def test_cycles_and_wear_follow_throughput_and_discharge():
     base = 9750.0 / (10000 * CAPACITY_KWH * 0.9)  # usable window
     resolution = resolved_wear_dc(rig.coord)
     assert resolution.inputs["average_eur_per_dc_kwh"] == pytest.approx(base)
-    # The rig holds fewer days than the calendar factor needs as evidence, so
-    # the measured estimate is ignored and the applied rate is the base.
-    _, n_days = cycles_per_year_estimate(rig.wear.days, CAPACITY_KWH)
+    # The rig holds fewer counted days than the prior length, so the estimate is
+    # the blend with the prior; it is applied as is (no evidence gate).
+    cpy, n_days = cycles_per_year_estimate(rig.wear.days, CAPACITY_KWH)
     assert n_days < CALENDAR_MIN_EVIDENCE_DAYS
-    assert resolution.inputs["marginal_factor"] == 1.0
-    assert rate == pytest.approx(base)
+    assert resolution.inputs["cpy_est_applied"] == cpy
+    assert resolution.inputs["marginal_factor"] <= 1.0
+    assert rate == pytest.approx(base * resolution.inputs["marginal_factor"])
     assert rate > 0
     assert abs(net.wear_eur) == pytest.approx(rate * discharge, abs=TOL)
 
