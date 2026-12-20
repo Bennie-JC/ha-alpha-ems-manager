@@ -1,7 +1,10 @@
 name: Restart cycle
 
 # Runs every restart-cycle scenario against a real Home Assistant and uploads the
-# result JSON. Slow, so it is not part of the PR gate.
+# result JSON. Slow, so it is not part of the PR gate. Every scenario is its own
+# matrix job (one serial job sat at its 45 minute timeout); the gate job
+# "Restart cycle (real HA, all scenarios)" is green only when every scenario
+# produced a result JSON with ok true.
 # Off the PR gate until 3 consecutive green nightly runs (harness repair tracked for beta.70).
 # Triggers: workflow_dispatch, and the nightly through workflow_call from
 # nightly.yml after its gate (no schedule trigger of its own, so the nightly
@@ -20,8 +23,8 @@ permissions:
   contents: read
 
 jobs:
-  restart-cycle:
-    name: Restart cycle (real HA, all scenarios)
+  scenario:
+    name: Restart cycle (${{ matrix.scenario }})
     if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # The full Python image has gcc and headers (lru-dict has no 3.13 wheel); the
@@ -29,7 +32,24 @@ jobs:
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
     env:
       PIP_CACHE_DIR: /github/home/.cache/pip
-    timeout-minutes: 45
+    # Generous: well above the serial duration of one scenario, never below 20 minutes.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: install
+            timeout: 25
+          - scenario: upgrade-beta63
+            timeout: 30
+          - scenario: upgrade-beta64
+            timeout: 30
+          - scenario: core-update
+            timeout: 40
+          - scenario: warm
+            timeout: 30
+          - scenario: planned-charge
+            timeout: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -46,11 +66,53 @@ jobs:
       - name: Install the harness
         run: pip install -r requirements-test.txt
       - name: Run the restart cycle
-        run: python -m scripts.restart_cycle.run --scenario all --out "$RUNNER_TEMP/restart-cycle/result.json"
+        run: python -m scripts.restart_cycle.run --scenario "${{ matrix.scenario }}" --out "$RUNNER_TEMP/restart-cycle/result.json"
       - name: Upload the result JSON
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: restart-cycle
+          name: restart-cycle-${{ matrix.scenario }}
           path: ${{ runner.temp }}/restart-cycle
           if-no-files-found: warn
+
+  restart-cycle:
+    name: Restart cycle (real HA, all scenarios)
+    needs: scenario
+    if: always() && (github.event_name != 'pull_request' || github.base_ref == 'main')
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    timeout-minutes: 10
+    env:
+      # Must list every scenario of the matrix above (and of scripts/restart_cycle/scenarios.py).
+      EXPECTED_SCENARIOS: install upgrade-beta63 upgrade-beta64 core-update warm planned-charge
+      MATRIX_RESULT: ${{ needs.scenario.result }}
+    steps:
+      - name: Require a successful matrix
+        run: |
+          if [ "$MATRIX_RESULT" != "success" ]; then
+            echo "::error::scenario jobs finished with result '$MATRIX_RESULT'"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: restart-cycle-*
+          path: ${{ runner.temp }}/results
+      - name: Require a passing result for every scenario
+        # Plain shell on purpose: the gate needs no container. result.json is
+        # written by json.dumps(indent=2, sort_keys=True), so the document-level
+        # ok is the only line with two spaces of indent.
+        run: |
+          bad=0
+          for name in $EXPECTED_SCENARIOS; do
+            file="$RUNNER_TEMP/results/restart-cycle-$name/result.json"
+            if [ ! -s "$file" ]; then
+              echo "::error::$name: no result.json"; bad=1; continue
+            fi
+            if ! grep -qx '  "ok": true,' "$file" \
+              || grep -q '"ok": false' "$file" \
+              || [ "$(grep -c '^      "scenario": ' "$file")" != 1 ] \
+              || ! grep -qx "      \"scenario\": \"$name\"," "$file"; then
+              echo "::error::$name: result is not a pass"; bad=1; continue
+            fi
+            echo "$name: pass"
+          done
+          exit "$bad"
