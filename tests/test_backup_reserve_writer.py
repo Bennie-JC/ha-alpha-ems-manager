@@ -1163,21 +1163,7 @@ async def test_two_restart_cycles_leave_the_financial_budget_untouched(
         await _iso_step(writer, clk, None)
     real = writer._real
     assert real.financial_today == 1
-    assert real.financial_reassert_today == FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
-
-
-async def test_a_different_level_reassert_beyond_its_cap_is_held_back(
-    hub, armed_constants
-) -> None:
-    writer, clk = await _raise_and_unload(hub)
-    writer._real.financial_reassert_today = FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
-    clk.t += MIN_WRITE_INTERVAL_S
-    n = len(hub.writes)
-    await _iso_step(writer, clk, 59.0)
-    assert len(hub.writes) == n
-    assert writer.last_decision_reason == "held_back:pending_daily_cap"
-    assert writer._real.financial_reassert_today == 2
-    assert writer._real.financial_today == 1
+    assert real.financial_reassert_today == 2  # no per-kind cap since #3228
 
 
 async def test_real_holds_alone_still_reach_the_financial_cap(
