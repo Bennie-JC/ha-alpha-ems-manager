@@ -1560,6 +1560,9 @@ TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
 MAX_CAMPAIGN_BOOKING_ROWS: Final = 96
 BOOKING_SKIP_NO_OPEN_QUARTER: Final = "booking_no_open_quarter"
 BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
+#: Reasons of a ``charge_not_started`` dispatch-gap record (#3224).
+CHARGE_NOT_STARTED_NO_SOC_HEADROOM: Final = "no_soc_headroom"
+CHARGE_NOT_STARTED_NO_OWNERSHIP: Final = "no_ownership"
 BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"
 
 # Why the start branch of the execution step armed nothing. A pending cutoff

@@ -120,3 +120,27 @@ def financial_reserve_target(
     if until <= now:
         return None
     return target, until
+
+
+def charge_row_now(
+    rows: Sequence[dict[str, Any]], now: datetime
+) -> tuple[float, datetime, float] | None:
+    """Return ``(battery_kw, start, duration_s)`` of a charge row covering ``now``.
+
+    ``None`` when no row covers ``now`` or that row does not charge
+    (``battery_kw > HOLD_EPSILON_KW``). The duration is measured to the next row.
+    """
+    if now.tzinfo is None:
+        return None
+    starts = [_instant(row.get("start")) for row in rows]
+    for k, start in enumerate(starts):
+        if start is None:
+            continue
+        nxt = next((s for s in starts[k + 1 :] if s is not None), None)
+        end = nxt if nxt is not None else start + timedelta(seconds=_DEFAULT_ROW_S)
+        if start <= now < end:
+            power = _number(rows[k].get("battery_kw"))
+            if power is None or power <= HOLD_EPSILON_KW:
+                return None
+            return power, start, (end - start).total_seconds()
+    return None

@@ -214,3 +214,188 @@ async def test_executed_plan_rows_carry_no_hold_and_the_reserve_stays_emergency(
     await _fin(driver, 20.0, None, soc=55.5, until=None)
     assert driver.writer.target_pct == 20
     assert driver.writer.financial_raised_level is None
+
+
+# -- keep the raise while the planned charge has no SoC headroom (#3222) ------
+
+
+def _rows(*specs):
+    """Plan rows from ``(minutes, action, battery_kw)`` tuples, 15 min apart."""
+    return [
+        {
+            "start": (START + timedelta(minutes=m)).isoformat(),
+            "action": a,
+            "battery_kw": kw,
+        }
+        for m, a, kw in specs
+    ]
+
+
+class _Handover:
+    def __init__(self, monkeypatch, *, soc=96.4, capacity=10.0, rows=None) -> None:
+        self.rows = rows
+        self.soc = soc
+        monkeypatch.setattr(mod, "lp_series_rows", lambda *a, **k: self.rows)
+        self.coord = SimpleNamespace(
+            control_mode=CONTROL_MODE_ACTIVE,
+            config=SimpleNamespace(
+                control_execution_enabled=True,
+                allow_grid_charging=True,
+                battery_capacity_kwh=capacity,
+            ),
+            _outage_gate_open=lambda: False,
+            lp_plan_view=lambda: None,
+            _read_soc_percent=lambda: self.soc,
+            _reserve_percent_now=lambda: 20.0,
+            backup_reserve=None,
+            _dispatch_gap_records=[],
+        )
+        cls = mod.AlphaEmsCoordinator
+        self.coord._note_dispatch_gap = lambda r: (
+            self.coord._dispatch_gap_records.insert(0, r)
+        )
+        self.coord._note_charge_not_started = cls._note_charge_not_started.__get__(
+            self.coord
+        )
+        self.run = cls._financial_reserve_handover.__get__(self.coord)
+
+
+_HOLD_THEN_CHARGE = [(0, "hold", 0.0), (15, "charge", 5.12), (30, "charge", 5.12)]
+_HOLD_LONG = [
+    (0, "hold", 0.0),
+    (15, "hold", 0.0),
+    (30, "charge", 5.12),
+    (45, "discharge", -3.0),
+]
+
+
+def test_raise_is_kept_through_a_charge_row_without_headroom(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    first = h.run(START)
+    assert first["financial_target"] == 96.0
+    h.rows = _rows(*_HOLD_LONG)
+    # 96.4 % of 10 kWh: 0.36 kWh headroom < min(1.28, 1.0)
+    out = h.run(START + timedelta(minutes=30))
+    assert out["financial_target"] == 96.0
+    assert out["soc_pct"] == 96.4
+    assert h.coord._financial_anchor == START
+    assert out["financial_until"] > time.monotonic()
+    records = h.coord._dispatch_gap_records
+    assert len(records) == 1
+    assert records[0]["kind"] == "charge_not_started"
+    assert records[0]["reason"] == "no_soc_headroom"
+    assert records[0]["soc_pct"] == 96.4
+    assert records[0]["quarter_start"] == (START + timedelta(minutes=30)).isoformat()
+    # Repeated cycle in the same quarter: still kept, no second record.
+    h.run(START + timedelta(minutes=31))
+    assert len(h.coord._dispatch_gap_records) == 1
+
+
+def test_raise_is_released_once_the_charge_is_startable(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.soc = 80.0  # 2 kWh headroom
+    assert h.run(START + timedelta(minutes=30)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+    assert h.coord._dispatch_gap_records == []
+
+
+def test_raise_is_released_when_the_remembered_end_has_passed(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    first = h.run(START)
+    assert first
+    # The remembered end is the start of the discharge row (45 min).
+    assert h.run(START + timedelta(minutes=46)) == {}
+    assert h.coord._financial_anchor is None
+
+
+@pytest.mark.parametrize("capacity", [None, 0.0])
+def test_unknown_capacity_counts_as_startable(monkeypatch, capacity) -> None:
+    h = _Handover(monkeypatch, capacity=capacity, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_unknown_soc_counts_as_startable(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.soc = None
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_no_keep_without_a_remembered_raise(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_THEN_CHARGE))
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._dispatch_gap_records == []
+
+
+def test_keep_stops_at_the_twelve_hour_cap(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.coord._financial_anchor = START - timedelta(hours=11, minutes=50)
+    h.coord._financial_last = (96, START + timedelta(hours=5))
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_a_non_charge_row_after_a_hold_releases(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.rows = _rows((0, "hold", 0.0), (15, "self_consume", -1.0), (60, "hold", 0.0))
+    assert h.run(START + timedelta(minutes=20)) == {}
+
+
+# -- boundary of the startability rule and the real writer (#3222) ------------
+
+
+def _rows_kw(kw: float):
+    return _rows(
+        (0, "hold", 0.0), (15, "hold", 0.0), (30, "charge", kw), (45, "discharge", -3.0)
+    )
+
+
+@pytest.mark.parametrize(
+    ("kw", "soc", "kept"),
+    [
+        # Row of 1.28 kWh: the 1.0 kWh floor is the bound (capacity 10 kWh).
+        (5.12, 90.0, False),  # headroom 1.0 == bound: startable
+        (5.12, 90.1, True),  # just below
+        # Row of 0.5 kWh (smaller than 1.0): the row energy is the bound.
+        (2.0, 95.0, False),  # headroom 0.5 == bound: startable
+        (2.0, 95.1, True),  # just below
+        (2.0, 92.0, False),  # 0.8 kWh headroom is enough for a 0.5 kWh row
+    ],
+)
+def test_startability_boundary(monkeypatch, kw, soc, kept) -> None:
+    h = _Handover(monkeypatch, soc=soc, rows=_rows_kw(kw))
+    assert h.run(START)
+    out = h.run(START + timedelta(minutes=30))
+    assert bool(out) is kept
+
+
+async def test_kept_raise_is_a_no_op_for_the_real_writer(
+    monkeypatch,
+) -> None:
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    h = _Handover(monkeypatch, soc=96.4, rows=_rows_kw(5.12))
+
+    async def feed(out) -> None:
+        until = driver.t + (out["financial_until"] - time.monotonic())
+        await _fin(driver, 20.0, out["financial_target"], out["soc_pct"], until=until)
+
+    await feed(h.run(START))
+    ledger = driver.writer._real
+    writes = list(hub.writes)
+    counters = (ledger.financial_today, ledger.financial_reassert_today)
+    assert writes and writes[-1][1] == 96  # the hold raised the reserve
+    assert driver.writer.financial_raised_level == 96
+
+    kept = h.run(START + timedelta(minutes=30))
+    assert kept["financial_target"] == 96.0
+    await feed(kept)
+    await feed(h.run(START + timedelta(minutes=31)))
+    assert hub.writes == writes  # no release, no new write
+    assert (ledger.financial_today, ledger.financial_reassert_today) == counters
+    level = driver.writer.financial_raised_level
+    assert level is not None and 20 <= level <= 96  # [emergency, floor(SoC)]
