@@ -73,3 +73,27 @@ def test_the_handover_path_makes_no_dispatch_write() -> None:
     src = inspect.getsource(mod.AlphaEmsCoordinator._financial_reserve_handover)
     assert "dispatch" not in src.lower()
     assert "services" not in src
+
+
+@requires_solver
+@pytest.mark.parametrize(
+    "kwargs", [{"active": False}, {"outage": True}, {"steering": False}]
+)
+def test_a_restored_anchor_is_kept_on_the_stand_in_and_never_moved(kwargs) -> None:
+    anchor = START - timedelta(hours=1)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE if kwargs.get("active", True) else "shadow",
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: kwargs.get("outage", False),
+        lp_plan_view=lambda: None,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        _financial_anchor=anchor,
+        _financial_anchor_restored=True,
+    )
+    handover = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    assert handover(START) == {}
+    assert coord._financial_anchor == anchor
+    assert coord._financial_anchor_restored

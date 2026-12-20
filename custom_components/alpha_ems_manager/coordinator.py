@@ -1251,6 +1251,22 @@ def _restore_backup_reserve(coordinator: Any) -> None:
             coordinator._financial_anchor_restored = True
 
 
+def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
+    """True while a restored financial anchor is kept through a round without a plan.
+
+    Once the 12 h cap has passed the anchor and the flag are cleared, so a gated
+    state never keeps a spent anchor. The anchor is never moved.
+    """
+    if not getattr(coordinator, "_financial_anchor_restored", False):
+        return False
+    anchor = getattr(coordinator, "_financial_anchor", None)
+    if anchor is not None and now < anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S):
+        return True
+    coordinator._financial_anchor = None
+    coordinator._financial_anchor_restored = False
+    return False
+
+
 def _probe_unit(raw: Any) -> int:
     """Return the probe slave id; anything unusable falls back to 1."""
     try:
@@ -3508,23 +3524,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return 100.0 * target
 
-    def _keep_restored_anchor(self, now: datetime) -> bool:
-        """True while a restored anchor is kept through a round without a plan.
-
-        Once the 12 h cap has passed the anchor and the flag are cleared, so a
-        gated state never keeps a spent anchor. The anchor is never moved.
-        """
-        if not getattr(self, "_financial_anchor_restored", False):
-            return False
-        anchor = getattr(self, "_financial_anchor", None)
-        if anchor is not None and now < anchor + timedelta(
-            seconds=FINANCIAL_MAX_RAISE_S
-        ):
-            return True
-        self._financial_anchor = None
-        self._financial_anchor_restored = False
-        return False
-
     def _financial_reserve_handover(self, now: datetime) -> dict[str, Any]:
         """The financial target and its end for the writer, from the live plan.
 
@@ -3537,7 +3536,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or not self.config.control_execution_enabled
             or self._outage_gate_open()
         ):
-            if self._keep_restored_anchor(now):
+            if _keep_restored_anchor(self, now):
                 return {}
             self._financial_anchor = None
             return {}
@@ -3546,7 +3545,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None,
             bool(getattr(self.config, "allow_grid_charging", True)),
         )
-        if not rows and self._keep_restored_anchor(now):
+        if not rows and _keep_restored_anchor(self, now):
             return {}  # plan not built yet: the restored anchor waits
         soc = self._read_soc_percent()
         result = financial_reserve_target(
