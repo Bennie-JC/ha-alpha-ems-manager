@@ -79,6 +79,8 @@ RAISE_MAX_WRITES_PER_DAY: Final = 6
 WRITE_LOG_MAX: Final = 12
 #: A read-back older than two probe rounds is stale.
 READBACK_MAX_AGE_S: Final = 2 * PROBE_INTERVAL_SECONDS
+#: While armed, the read-back is refreshed at least this often (read only).
+READBACK_REFRESH_S: Final = 300.0
 
 DECISION_NONE: Final = "none"
 DECISION_UNCHANGED: Final = "unchanged"
@@ -358,6 +360,7 @@ class BackupReserveWriter:
         self.mismatch = False
         self._mismatch_level: int | None = None
         self.armed = False
+        self._busy = False
         self.reason: str = REASON_OPTION_OFF
         self._now: float | None = None
         #: Kill switch of the automatic hold release (set each step).
@@ -614,7 +617,29 @@ class BackupReserveWriter:
 
     # -- one cycle ------------------------------------------------------------
 
-    async def async_step(
+    async def async_step(self, **kwargs: Any) -> None:
+        """Run one cycle (see ``_async_step``); marks the writer busy meanwhile."""
+        self._busy = True
+        try:
+            await self._async_step(**kwargs)
+        finally:
+            self._busy = False
+
+    async def async_refresh_readback_only(self, now: float) -> None:
+        """Re-read the register and flag when stale. Never writes.
+
+        Does nothing while unarmed or while a step or another refresh runs, so a
+        read never interleaves with a write. Mismatch and ledger stay untouched.
+        """
+        if not self.armed or self._busy:
+            return
+        self._busy = True
+        try:
+            await self._refresh_readback(now)
+        finally:
+            self._busy = False
+
+    async def _async_step(
         self,
         *,
         now: float,
@@ -908,7 +933,7 @@ class BackupReserveWriter:
 
     async def _refresh_readback(self, now: float) -> None:
         if self._readback_at is None or now - self._readback_at >= (
-            self.probe_interval_s
+            min(self.probe_interval_s, READBACK_REFRESH_S)
         ):
             await self._read_register(now)
             await self._read_flag()
