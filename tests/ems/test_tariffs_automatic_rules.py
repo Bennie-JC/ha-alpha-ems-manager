@@ -30,7 +30,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.rules import (
 AMS = ZoneInfo("Europe/Amsterdam")
 VAT = 1.21
 TAX_2026 = 0.09161
-TAX_2027 = 0.0880
+TAX_2027 = 0.08802
 MARKET = 0.10
 MARGIN = 0.015  # TariffRules default purchase margin
 EXPORT_ADJ = 0.0182  # TariffRules default export adjustment

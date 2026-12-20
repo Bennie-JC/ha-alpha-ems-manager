@@ -61,7 +61,9 @@ def _registry(v2: bool = False, confirmed: bool = True, with_markup: bool = True
     # The bundled purchase fee is replaced by a test margin of 0.0 (or none),
     # which keeps the expected prices below independent of registry data.
     first["components"] = [
-        c for c in first["components"] if c["kind"] != "purchase_markup"
+        c
+        for c in first["components"]
+        if c["kind"] not in ("purchase_markup", "fixed_monthly")
     ]
     if with_markup:
         first["components"].append(_markup_component())

@@ -89,7 +89,7 @@ RULES_2027 = YearRules(
     year=2027,
     valid_from=date(2027, 1, 1),
     energy_tax_eur_kwh=RuleValue(
-        0.0880,
+        0.08802,
         ANNOUNCED,
         "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not "
         "decided. Re-check after that vote.",
