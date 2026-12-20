@@ -522,6 +522,74 @@ def _section(cards: list[dict[str, Any]]) -> dict[str, Any]:
     return {"type": "grid", "cards": cards}
 
 
+_BOILER_PLAN_TEMPLATE = (
+    "{% set rows = state_attr('@E@', 'plan_rows') | default([], true) %}\n"
+    "{% for day in ['today', 'tomorrow'] %}"
+    "**{{ '@TODAY@' if day == 'today' else '@TOMORROW@' }}**\n"
+    "{% set ns = namespace(n=0) %}"
+    "{% for r in rows if r['day'] == day %}{% set ns.n = ns.n + 1 %}"
+    "- {{ r['start'] }}\u2013{{ r['end'] }}, "
+    "{% if r['from_c'] is number and r['to_c'] is number %}"
+    "{{ '%.0f' | format(r['from_c']) }}\u2192{{ '%.0f' | format(r['to_c']) }} \u00b0C, "
+    "{% endif %}"
+    "{{ '%.2f' | format(r['kwh']) }} kWh, "
+    "{{ '%.3f' | format(r['price_eur_kwh']) }} EUR/kWh, "
+    "{{ '@SUN@' if r['reason'] == 'sun' else "
+    "('@LEGIONELLA@' if r['reason'] == 'legionella' else '@CHEAP@') }}\n"
+    "{% endfor %}"
+    "{% if ns.n == 0 %}- @NONE@\n{% endif %}\n"
+    "{% endfor %}"
+    "{% set actual = state_attr('@E@', 'actual_kwh_today') %}"
+    "{% set planned = states('@E@') %}"
+    "@LABEL_PLANNED@: "
+    "{{ planned if planned not in ['unknown', 'unavailable'] else '-' }} kWh"
+    "{% if actual is number %}, @LABEL_ACTUAL@: {{ '%.2f' | format(actual) }} kWh"
+    "{% endif %}"
+)
+
+
+def _boiler_cards(
+    profile: InstallationProfile, e: Callable[[str], str | None], t: TitleLookup
+) -> list[dict[str, Any] | None]:
+    """The boiler card (#3238): temperature and next run, plus the plan when on.
+
+    One flag per entity: the next-run sensor needs ``has_boiler``, the plan
+    sensor ``has_boiler_plan`` and the temperature a configured entity.
+    """
+    ids = [
+        found
+        for found in (
+            profile.boiler_temperature_entity or None,
+            e(const.SENSOR_BOILER_LEGIONELLA_NEXT),
+        )
+        if found is not None
+    ]
+    cards: list[dict[str, Any] | None] = [_entities(ids, t("card_boiler"))]
+    plan = e(const.SENSOR_EXPECTED_BOILER) if profile.has_boiler_plan else None
+    if plan is not None:
+        cards.append(
+            {
+                "type": "markdown",
+                "title": t("card_boiler_plan"),
+                "content": _fill(
+                    _BOILER_PLAN_TEMPLATE,
+                    {
+                        "E": plan,
+                        "TODAY": t("boiler_day_today"),
+                        "TOMORROW": t("boiler_day_tomorrow"),
+                        "SUN": t("boiler_reason_sun"),
+                        "LEGIONELLA": t("boiler_reason_legionella"),
+                        "CHEAP": t("boiler_reason_cheap_hour"),
+                        "NONE": t("boiler_no_heating"),
+                        "LABEL_PLANNED": t("boiler_label_planned"),
+                        "LABEL_ACTUAL": t("boiler_label_actual"),
+                    },
+                ),
+            }
+        )
+    return cards
+
+
 def build_dashboard(
     profile: InstallationProfile,
     resolve: Resolver | None = None,
@@ -677,15 +745,13 @@ def build_dashboard(
         thermal.append(const.SENSOR_EXPECTED_HEATING_COOLING)
     if profile.has_boiler_plan:
         thermal.append(const.SENSOR_EXPECTED_BOILER)
+    thermal_cards: list[dict[str, Any] | None] = []
     if thermal:
-        views.append(
-            (
-                "thermal",
-                t("view_thermal"),
-                "mdi:thermometer",
-                [_entities(keys(*thermal), t("card_expected_demand"))],
-            )
-        )
+        thermal_cards.append(_entities(keys(*thermal), t("card_expected_demand")))
+    if profile.has_boiler:
+        thermal_cards.extend(_boiler_cards(profile, e, t))
+    if thermal_cards:
+        views.append(("thermal", t("view_thermal"), "mdi:thermometer", thermal_cards))
 
     views.append(
         (

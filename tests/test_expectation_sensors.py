@@ -167,6 +167,10 @@ def test_sensors_are_unknown_without_a_plan() -> None:
         if key in ("expected_boiler", "expected_ev_need"):
             assert attrs["unavailable_reason"] in ("not_configured", "not_planned")
             attrs = {k: v for k, v in attrs.items() if not k.startswith("unavail")}
+        if key == "expected_boiler":
+            # Without a plan the card attributes are empty (#3238).
+            assert attrs == {"plan_rows": [], "actual_kwh_today": None}
+            attrs = {}
         assert attrs == {}
 
 

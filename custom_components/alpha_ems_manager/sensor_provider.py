@@ -575,6 +575,7 @@ EV_PLAN_KEYS = frozenset(
     {"ev_charge_plan", "ev_expected_soc_at_departure", "expected_ev_need"}
 )
 BOILER_PLAN_KEY = "expected_boiler"
+BOILER_LEGIONELLA_NEXT_KEY = "boiler_legionella_next"
 FALLBACK_REASON_KEY = "ng_fallback_reason"
 TARIFFS_UPDATED_KEY = "ng_tariffs_updated"
 
@@ -825,6 +826,8 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(REASON_PLAN_NOT_AVAILABLE)
     if key in EV_PLAN_KEYS or key == BOILER_PLAN_KEY:
         return reason_payload(_plan_sensor_reason(coordinator, key))
+    if key == BOILER_LEGIONELLA_NEXT_KEY:
+        return reason_payload(REASON_LEARNING_IN_PROGRESS)
     if key == MINIMUM_SOC_FORECAST_KEY:
         projection_fn = getattr(coordinator, "plan_projection", None)
         projection = (projection_fn() if callable(projection_fn) else None) or {}

@@ -47,6 +47,10 @@ entities:
 
 The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The "Emergency reserve status" card also shows the reserve guard (`inverter` or `ems_fallback`) and the dispatch mode the inverter reports. Both come from attributes of the emergency reserve reason sensor (`reserve_guard`, `dispatch_mode`) and are read-only.
 
+## Boiler card
+
+The "Heating, cooling and hot water" view shows a boiler card when a boiler is set up: the boiler temperature (the temperature sensor of the boiler options) and the next legionella run. With boiler planning on, a plan card adds today and tomorrow: when the boiler heats, from-to temperature, kWh, price and the reason (sun, cheap hour or legionella run), plus the expected demand next to the energy measured so far today. Without a boiler there is no card.
+
 ## Devices by area
 
 The "Devices by area" view lists the devices of your energy dashboard, one section per area (sorted by name, devices without an area last under "No area"). Each device has its own card with the device name, its function (for example washing machine or boiler) and its entities. The entities are the ones Alpha EMS confirmed in the entity registry; none is guessed from a name. When Alpha EMS is not sure what a device is, the card shows the device name with the note "Function unknown or uncertain". Choose its role in the repair issue *Device … needs a role* (*Settings → System → Repairs*); your choice is kept, and the view follows after the next dashboard update. Without devices the view is not created. The sample YAML below uses generic names such as "Washing machine" and "Living room".
