@@ -2076,6 +2076,9 @@
       "expected_heating_cooling": {
         "name": "Expected heating cooling"
       },
+      "boiler_legionella_next": {
+        "name": "Boiler legionella next"
+      },
       "expected_boiler": {
         "name": "Expected boiler"
       },

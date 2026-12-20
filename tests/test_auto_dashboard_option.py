@@ -218,6 +218,7 @@ async def test_run_sync_stores_no_card_for_a_device_with_only_dead_entities(
                 has_heating_cooling=False,
                 has_boiler=False,
                 has_boiler_plan=False,
+                boiler_temperature_entity="",
                 has_outage_management=False,
             ),
             device_functions=results,

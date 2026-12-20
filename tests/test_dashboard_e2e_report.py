@@ -350,3 +350,49 @@ def test_set_language_updates_core_language_before_the_user(monkeypatch) -> None
     assert sent[0] == {"type": "config/core/update", "language": "nl"}
     assert sent[1]["type"] == "frontend/set_user_data"
     assert sent[1]["value"]["language"] == "nl"
+
+
+_DUTCH_DOM = _FAKE_DOM.replace("Entity not available", "Entiteit niet gevonden")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Entiteit niet gevonden: sensor.x",
+        "ENTITEIT NIET GEVONDEN",
+        "Entiteit niet beschikbaar",
+        "Entity not found: sensor.x",
+        "entity NOT available",
+    ],
+)
+def test_bad_text_matches_dutch_and_english(text: str) -> None:
+    assert browser.BAD_TEXT.search(text)
+
+
+def test_bad_text_ignores_ordinary_text() -> None:
+    assert not browser.BAD_TEXT.search("Boiler: 52 °C, next legionella run Sunday")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_collect_js_finds_the_dutch_text_with_the_real_pattern() -> None:
+    script = (
+        _DUTCH_DOM.replace(
+            "'entity not available|entity not found'",
+            repr(browser.BAD_TEXT.pattern),
+        )
+        % browser.COLLECT_JS
+    )
+    out = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, check=True, timeout=60
+    )
+    assert json.loads(out.stdout)["texts"] == [
+        "Entiteit niet gevonden",
+        "Entity not FOUND: x",
+    ]
+
+
+def test_a_page_with_the_text_fails_the_report() -> None:
+    page = browser.PageResult("thermal", "nl", bad_texts=["Entiteit niet gevonden"])
+    report = browser.build_report([browser.PageResult("0", "nl"), page])
+    assert browser.exit_code(report) == 1
+    assert report["failing"][0]["bad_texts"] == ["Entiteit niet gevonden"]
