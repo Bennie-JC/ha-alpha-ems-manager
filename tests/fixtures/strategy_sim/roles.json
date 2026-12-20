@@ -1,0 +1,6 @@
+{
+ "load": "sensor.synthetic_load",
+ "pv": "sensor.synthetic_pv",
+ "import_price": "sensor.synthetic_import_price",
+ "export_price": "sensor.synthetic_export_price"
+}

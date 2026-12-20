@@ -155,6 +155,11 @@ class Problem:
     # Effective trade hurdle (EUR per AC kWh charged from the grid, see
     # ``margins.effective_hurdle``); PV-sourced charging carries none.
     hurdle_eur_kwh: float = 0.0
+    # Minimum net benefit (EUR per AC kWh) for storing energy for later: a cost
+    # on every ``charge_ac`` kWh, whatever its source. Not wear, and additive
+    # with ``hurdle_eur_kwh`` on grid-charged kWh (the hurdle covers the buying
+    # cost, this covers every stored kWh). 0.0 adds nothing.
+    hold_threshold_eur_kwh: float = 0.0
     # Minimum expected net benefit (EUR) of one planned grid-charge run; read by
     # the bridge's ``solve_joint_gated`` only, never by the LP. 0.0 is off.
     min_charge_net_benefit_eur: float = 0.0
@@ -219,9 +224,14 @@ class Problem:
     # adds no objective term and no price: only a column bound and a cap row.
     recovery_grid_charge_kwh: float = 0.0
     # Where ``terminal`` came from (insight only, ignored by the LP model):
-    # conservative_outlook, horizon_tail, scenario_tail,
+    # conservative_outlook, horizon_tail, horizon_tail_filled, scenario_tail,
     # none_unconfirmed_tariffs or none.
     terminal_basis: str = "none"
+    # Insight only (ignored by the LP): why the horizon is shorter than asked
+    # (none, tariff_prefix_unconfirmed, prices_short, pv_forecast_short,
+    # load_forecast_short) and whether day+2 PV fed the plan.
+    horizon_limit_reason: str = "none"
+    day2_pv_used: bool = False
 
 
 @dataclass(frozen=True)
@@ -624,6 +634,11 @@ def _validate(problem: Problem) -> None:
         raise ValueError(f"soc0_kwh must lie within [0, {hi}]")
     if not problem.hurdle_eur_kwh >= 0:
         raise ValueError("hurdle_eur_kwh must be >= 0")
+    if not (
+        math.isfinite(problem.hold_threshold_eur_kwh)
+        and problem.hold_threshold_eur_kwh >= 0
+    ):
+        raise ValueError("hold_threshold_eur_kwh must be finite and >= 0")
     em = problem.export_margin_eur_kwh
     if isinstance(em, int | float) and not isinstance(em, bool):
         em_values = [float(em)]
@@ -723,6 +738,8 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     spill[index["spill"]] = SPILL_PENALTY_EUR_KWH
     margin = np.zeros(total)
     margin[index["grid_charge"]] = problem.hurdle_eur_kwh
+    hold_threshold = np.zeros(total)
+    hold_threshold[index["charge_ac"]] = problem.hold_threshold_eur_kwh
     terminal = np.zeros(total)
     if problem.terminal is not None:
         terminal[index["terminal"]] = -1.0
@@ -743,6 +760,7 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
         "spill": spill,
         "margin": margin,
         "export_margin": export_margin,
+        "hold_threshold": hold_threshold,
         "terminal": terminal,
     }
 

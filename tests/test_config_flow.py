@@ -848,6 +848,28 @@ async def test_min_charge_net_benefit_serialises_and_submits(
     )
 
 
+async def test_hold_threshold_serialises_and_accepts_its_default(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The hold threshold has a 0.02 default, a 0..1 range and submits cleanly."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "battery_hold_threshold_eur_per_kwh")
+    assert field["description"]["suggested_value"] == 0.02
+    assert field["selector"]["number"]["min"] == 0.0
+    assert field["selector"]["number"]["max"] == 1.0
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 @pytest.mark.parametrize(
     "stored",
     [

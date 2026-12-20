@@ -172,6 +172,7 @@ from .const import (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
@@ -290,6 +291,7 @@ from .const import (
     DEFAULT_AUTO_DASHBOARD,
     DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -490,10 +492,12 @@ from .const import (
     PV_SELECTION_ORIGIN_AUTO,
     PV_SELECTION_ORIGIN_STORED,
     PV_UNAVAILABLE_EMPTY_SELECTION,
+    PV_UNAVAILABLE_NO_ROWS,
     PV_UNAVAILABLE_NO_SITES_DISCOVERED,
     PV_UNAVAILABLE_NOT_CONFIGURED,
     PV_UNAVAILABLE_SERVICE_FAILED,
     PV_UNAVAILABLE_SERVICE_MISSING,
+    PV_UNAVAILABLE_UNUSABLE_ROWS,
     QUARTER_END_EXPIRED,
     QUARTER_END_EXPORT_UNDELIVERED,
     QUARTER_END_NEVER_OPENED,
@@ -605,7 +609,6 @@ from .ems.execution.export_gate import (
 )
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import financial_reserve_target
-from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -1232,6 +1235,17 @@ def _restore_backup_reserve(coordinator: Any) -> None:
         age_s=age,
         now_utc=dt_util.utcnow().timestamp(),
     )
+    # The start of the continuous financial raise survives a restart, so the
+    # 12 h cap keeps counting from the real start of the hold. Unusable values
+    # (unparseable, in the future, older than the cap) restore as None.
+    coordinator._financial_anchor = None
+    stored = raw.get("financial_anchor") if isinstance(raw, dict) else None
+    if isinstance(stored, str) and (anchor := dt_util.parse_datetime(stored)):
+        if anchor.tzinfo is None:
+            anchor = anchor.replace(tzinfo=dt_util.UTC)
+        held = (dt_util.utcnow() - anchor).total_seconds()
+        if 0 <= held < FINANCIAL_MAX_RAISE_S:
+            coordinator._financial_anchor = anchor
 
 
 def _probe_unit(raw: Any) -> int:
@@ -1340,6 +1354,9 @@ class SourceConfig:
     #: Margin battery export must beat self-consumption by (EUR per exported AC
     #: kWh); see :data:`CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH`.
     battery_export_margin_eur_per_kwh: float
+    #: Minimum net benefit per kWh stored for later (EUR); see
+    #: :data:`CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH`.
+    battery_hold_threshold_eur_per_kwh: float
     #: Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     #: see :data:`CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH`. 0 disables it.
     export_uncertainty_cap_eur_per_kwh: float
@@ -1567,6 +1584,10 @@ class SourceConfig:
             battery_export_margin_eur_per_kwh=_number(
                 value(CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH),
                 DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+            ),
+            battery_hold_threshold_eur_per_kwh=_number(
+                value(CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH),
+                DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
             ),
             export_uncertainty_cap_eur_per_kwh=_number(
                 value(CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH),
@@ -2629,6 +2650,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Forecast quality per closed local day (``QualityReport`` objects),
         #: read by diagnostics; ``_insight_day`` is the newest day seen so far.
         self.insight_reports: dict[str, Any] = {}
+        #: ``what_if.holding`` of the last holding LP plan; ``None`` otherwise.
+        self.holding_benefit: dict[str, Any] | None = None
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
@@ -3282,7 +3305,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: read-back differs from it.
         self._last_pv_command: bool | None = None
         #: The first PV-off failed its read-back: no further PV-off, ever.
-        self._pv_first_use_failed = False
         #: A restart found a PV-off claim: PV on is sent before any other write.
         self._pv_restore_pending = False
         # The snapshot the last dispatch-field read-back took, so a failed mode-1
@@ -3451,8 +3473,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             season_reserve_pct=self._season_reserve_percent(now),
             **financial,
         )
-        if writer.to_dict() != before or writer.mismatch != before_mismatch:
-            self.runtime_store.set_section("backup_reserve", writer.to_dict())
+        # The anchor lives on the coordinator, so the writer state alone does not
+        # change when it is set or cleared: compare it with the stored one too.
+        anchor = getattr(self, "_financial_anchor", None)
+        anchor_iso = anchor.isoformat() if anchor is not None else None
+        stored = self.runtime_store.get("backup_reserve")
+        stored_anchor = (
+            stored.get("financial_anchor") if isinstance(stored, dict) else None
+        )
+        if (
+            writer.to_dict() != before
+            or writer.mismatch != before_mismatch
+            or anchor_iso != stored_anchor
+        ):
+            self.runtime_store.set_section(
+                "backup_reserve",
+                {**writer.to_dict(), "financial_anchor": anchor_iso},
+            )
 
     @staticmethod
     def _season_reserve_percent(now: datetime) -> float:
@@ -7689,6 +7726,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             tick_reason = TICK_LOAD_ABOVE_FORECAST_PAUSED
         else:
             tick_reason = TICK_HELD_RATE_BELOW_RESOLUTION
+        if self._quarter is None:
+            # **No quarter, no rest.** A zero write (and its dead-man renewal)
+            # only belongs to a row that is still open; once the quarter has
+            # ended the dispatch is released through the stop/cleanup plans on
+            # this very tick instead of waiting for its dead-man to lapse.
+            self._hold_reason = None
+            scope = self._completion_scope(now)
+            if await self._async_stop_dispatch(
+                now,
+                snapshot,
+                self._campaign_stop_reason(EXECUTION_STOP_QUARTER_EXPIRED)
+                if scope == STOP_SCOPE_CAMPAIGN
+                else EXECUTION_STOP_QUARTER_EXPIRED,
+                scope=scope or STOP_SCOPE_ROW,
+            ):
+                self._flush_unrecorded_end()
+            self._note_tick(now, TICK_STOPPED_QUARTER_EXPIRED, wrote=True)
+            return
         self._hold_reason = hold_reason
         # A rest inside the run is still the run: its dead-man is renewed on this
         # tick exactly as a moving run's is, after the zero when one is written.
@@ -9694,45 +9749,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not landed:
             _LOGGER.warning("PV could not be switched back on; retrying next tick")
         return landed
-
-    @callback
-    def _curtail_row(self, now: datetime) -> tuple[float, float] | None:
-        """The LP's own curtail row for this quarter: ``(export value, surplus kW)``."""
-        live = getattr(self, "ems_live", None)
-        rows = getattr(live, "curtail_rows", None)
-        if getattr(live, "source", None) != SOURCE_LP or not isinstance(rows, dict):
-            return None
-        start = now.astimezone(UTC).replace(
-            minute=now.minute // 15 * 15, second=0, microsecond=0
-        )
-        return rows.get(start)
-
-    @callback
-    def _pv_off_refusal(
-        self, now: datetime, snapshot: Any, row: tuple[float, float] | None
-    ) -> str | None:
-        """Why PV must not be off now, or ``None`` when the LP's curtail row asks.
-
-        Needs the PV flag, the LP's own curtail row for this quarter at a negative
-        export value, and a battery that cannot take the surplus by the read-back
-        limits and SoC. Anything unreadable refuses.
-        """
-        flag = self._pv_switch_gate(snapshot, self._mode1_gate(snapshot)).open
-        self._pv_switch_open = flag
-        limits = getattr(getattr(self.battery_plan, "state", None), "limits", None)
-        unable = battery_unable_to_take(
-            self._read_soc_percent(),
-            getattr(limits, "max_soc_percent", None),
-            getattr(limits, "max_charge_kw", None),
-            None if row is None else row[1],
-        )
-        return pv_off_refusal(
-            flag_open=flag,
-            curtail_row=row is not None,
-            export_value_eur_kwh=None if row is None else row[0],
-            unable=unable,
-            first_use_failed=self._pv_first_use_failed,
-        )
 
     async def _async_pv_switch(self, now: datetime, snapshot: Any) -> None:
         """Restore PV on when an earlier PV-off claim is still held.
@@ -17748,6 +17764,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
 
         yesterday = today - timedelta(days=1)
+        # Evidence covers today and tomorrow only: the day+2 series (#3130) feeds
+        # the planner and leaves the stored evidence days unchanged.
+        forecasts = {
+            day: forecast
+            for day, forecast in forecasts.items()
+            if day <= today + timedelta(days=1)
+        }
         days = sorted({*forecasts, yesterday})
         try:
             await self.history.async_ensure_days(days)
@@ -17949,7 +17972,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         plan and the control layer all read paths that never touch this one, so a
         third party's integration being reloaded must not cost a refresh.
         """
-        tomorrow = today + timedelta(days=1)
+        days = tuple(today + timedelta(days=n) for n in range(3))
         try:
             return await self._async_pv_forecasts(today=today, tz=tz)
         except Exception:
@@ -17964,7 +17987,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("PV forecast build failed", exc_info=True)
             return {
                 day: self._pv_unavailable(day, tz, PV_UNAVAILABLE_SERVICE_FAILED)
-                for day in (today, tomorrow)
+                for day in days
             }
 
     def _pv_unavailable(
@@ -17987,15 +18010,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_pv_forecasts(
         self, *, today: date, tz: tzinfo
     ) -> dict[date, PvForecast]:
-        """Read today's and tomorrow's expected generation.
+        """Read the expected generation for today, tomorrow and day+2.
 
-        One request covers both days -- the source returns a contiguous series and
-        the same rows are mapped twice, once per civil day, by two different index
-        resolvers. Splitting it into two requests would double the work for
-        identical data.
+        One request covers all three days -- the source returns a contiguous
+        series and the same rows are mapped once per civil day, by separate index
+        resolvers. Splitting it would multiply the work for identical data. A
+        provider that returns nothing for day+2 leaves only that day unavailable
+        (``PV_UNAVAILABLE_NO_ROWS``); today and tomorrow are unaffected.
         """
-        tomorrow = today + timedelta(days=1)
-        days = (today, tomorrow)
+        day2 = today + timedelta(days=2)
+        days = (today, today + timedelta(days=1), day2)
 
         if not self.config.use_pv_forecast:
             reason = PV_UNAVAILABLE_NOT_CONFIGURED
@@ -18020,10 +18044,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         complete = bool(discovered) and set(selected) == set(discovered)
         start = utc_midnight(today, tz)
-        # Through the *start* of the day after tomorrow: the requested range is
+        # Through the *start* of the day after day+2: the requested range is
         # half-open, so a row beginning exactly at the end is not returned, which
-        # is what makes this cover both days exactly and neither more nor less.
-        end = utc_midnight(tomorrow + timedelta(days=1), tz)
+        # is what makes this cover the three days exactly and neither more nor less.
+        end = utc_midnight(day2 + timedelta(days=1), tz)
 
         if complete:
             # Every discovered site belongs here, so the source's own aggregate is
@@ -18053,8 +18077,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
 
         provenance = self._pv_provenance(facts, selected, discovered, complete, origin)
-        return {
-            day: build_pv_forecast(
+        built: dict[date, PvForecast] = {}
+        for day in days:
+            forecast = build_pv_forecast(
                 site_rows,
                 target_day=day,
                 tz_key=str(tz),
@@ -18063,8 +18088,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 daylight=self._daylight_window(day, tz),
                 provenance=provenance,
             )
-            for day in days
-        }
+            mapping = forecast.mapping
+            if (
+                not forecast.available
+                and forecast.unavailable_reason == PV_UNAVAILABLE_UNUSABLE_ROWS
+                and mapping is not None
+                and mapping.rows_out_of_range > 0
+                and not (
+                    mapping.rows_malformed
+                    or mapping.rows_duplicated
+                    or mapping.rows_non_monotonic
+                )
+            ):
+                # The series simply ends before this day (a provider without
+                # day+2): no rows for the day, not unusable rows.
+                forecast = self._pv_unavailable(
+                    day, tz, PV_UNAVAILABLE_NO_ROWS, provenance
+                )
+            built[day] = forecast
+        return built
 
     async def _async_resolve_site_selection(
         self, discovered: tuple[str, ...]

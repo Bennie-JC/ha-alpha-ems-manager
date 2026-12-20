@@ -288,6 +288,22 @@ def _netting_block(coordinator: Any) -> dict[str, Any] | None:
     return {**report, "price_basis": list(report.get("price_basis") or [])}
 
 
+def _export_limit_shadow_block(coordinator: Any) -> dict[str, Any]:
+    """Shadow export limit: verdict now and today's counters (nothing is written)."""
+    shadow = getattr(coordinator, "ems_shadow", None)
+    tally = getattr(shadow, "export_limit_shadow", None)
+    if tally is None:
+        return {
+            "would_apply": None,
+            "reason": None,
+            "day": None,
+            "quarters": 0,
+            "kwh": 0.0,
+            "eur": 0.0,
+        }
+    return tally.as_dict()
+
+
 def _curtailment_block(coordinator: Any) -> dict[str, Any]:
     """Why PV curtailment is on or off in the last plan (``None`` before a plan)."""
     shadow = getattr(coordinator, "ems_shadow", None)
@@ -1097,7 +1113,8 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
             ),
         }
 
-    payload = plan_as_dict(plan, tz)
+    holding = getattr(coordinator, "holding_benefit", None)
+    payload = plan_as_dict(plan, tz, holding if isinstance(holding, dict) else None)
     payload["hardware_configured"] = configured
     payload["lp_intent"] = _lp_intent(coordinator)
     payload["policy_catalogue"] = {
@@ -2115,6 +2132,11 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "value_per_kwh_throughput": wear.eur_per_kwh_throughput,
         "cost_per_full_cycle": cycle_cost,
         "average_eur_per_dc_kwh": inputs.get("average_eur_per_dc_kwh"),
+        "undiscounted_eur_per_dc_kwh": inputs.get("undiscounted_eur_per_dc_kwh"),
+        "applied_eur_per_dc_kwh": inputs.get("applied_eur_per_dc_kwh"),
+        # Diagnostic only, never fed to the planner.
+        "stress_eur_per_dc_kwh": inputs.get("stress_eur_per_dc_kwh"),
+        "evidence_days": inputs.get("evidence_days"),
         # A stored option is only a floor; true when a value above 0 is stored.
         "floor_from_option": inputs.get("floor_eur_per_ac_kwh") is not None,
         "floor_eur_per_ac_kwh": inputs.get("floor_eur_per_ac_kwh"),
@@ -2259,9 +2281,13 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "writes_today": 0,
         "writes_today_emergency": 0,
         "writes_today_financial": 0,
+        "writes_today_financial_end": 0,
         "writes_total": 0,
         "financial_target": None,
         "financial_until": None,
+        "raised_reserve_active": False,
+        "raised_reserve_until": None,
+        "raised_reserve_stays_if_ha_down": False,
         "emergency_level": None,
         "effective_level": None,
         "last_decision_reason": None,
@@ -2826,6 +2852,7 @@ async def async_get_config_entry_diagnostics(
                 getattr(coordinator, "ems_shadow", None), "strategy_season", None
             ),
             "curtailment": _curtailment_block(coordinator),
+            "export_limit_shadow": _export_limit_shadow_block(coordinator),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())

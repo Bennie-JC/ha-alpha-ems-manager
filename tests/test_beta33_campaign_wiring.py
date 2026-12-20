@@ -36,7 +36,6 @@ from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
 from .frank_capture import synthetic_day
-from .test_beta24_live_charge import sell_now_price
 from .test_control_modes import set_mode
 from .test_economic_published import allow_trading
 
@@ -44,6 +43,22 @@ pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 QUARTER = timedelta(minutes=15)
 EXPORT_INTENTS = frozenset({EXECUTION_INTENT_NET_EXPORT})
+
+
+def sell_now_price(index: int, moment) -> float:
+    """A day where selling now pays: dear 10:00-13:00, cheap 14:00-19:00.
+
+    The same shape as ``test_beta24_live_charge.sell_now_price`` but with a
+    dearer peak. #3117 derives the wear on the usable capacity, which raised the
+    per-kWh wear above what a 0.40 peak still cleared, so that fixture no longer
+    made the LP trade at all and no execution target was published.
+    """
+    del moment
+    if 40 <= index < 52:
+        return 0.60
+    if 56 <= index < 76:
+        return 0.02
+    return 0.12
 
 
 def _zero_pv(_coordinator, now, _view, legacy):

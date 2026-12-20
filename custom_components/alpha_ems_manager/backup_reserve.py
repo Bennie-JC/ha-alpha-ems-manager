@@ -214,6 +214,7 @@ class _Ledger:
     day: str = ""
     today: int = 0
     financial_today: int = 0
+    financial_end_today: int = 0
     total: int = 0
     last_at: float | None = None
     last_iso: str | None = None
@@ -224,6 +225,7 @@ class _Ledger:
             self.day = day
             self.today = 0
             self.financial_today = 0
+            self.financial_end_today = 0
 
     def allows(self, now: float) -> bool:
         if self.today >= MAX_WRITES_PER_DAY:
@@ -238,6 +240,12 @@ class _Ledger:
     ) -> None:
         if kind == KIND_EMERGENCY:
             self.today += 1
+        elif kind == KIND_FINANCIAL_END:
+            # The release after a hold has its own counter so a restart does
+            # not spend the daily financial budget. It still sets last_at
+            # below, so the minimum interval between any two writes (flash
+            # wear) also delays the next re-raise.
+            self.financial_end_today += 1
         else:
             self.financial_today += 1
         self.total += 1
@@ -316,6 +324,7 @@ class BackupReserveWriter:
             "day": r.day,
             "today": r.today,
             "financial_today": r.financial_today,
+            "financial_end_today": r.financial_end_today,
             "total": r.total,
             "last_at": r.last_iso,
             "last_level": r.last_level,
@@ -415,6 +424,13 @@ class BackupReserveWriter:
         except (TypeError, ValueError):
             fin = 0
         self._real.financial_today = fin if stored_day == day and fin > 0 else 0
+        try:
+            fin_end = int(raw.get("financial_end_today") or 0)
+        except (TypeError, ValueError):
+            fin_end = 0
+        self._real.financial_end_today = (
+            fin_end if stored_day == day and fin_end > 0 else 0
+        )
         self._real.total = total
         last = raw.get("last_at")
         self._real.last_iso = last if isinstance(last, str) else None
@@ -795,6 +811,15 @@ class BackupReserveWriter:
             else None
         )
         guard, guard_reason = self.guard(now)
+        # A raise is in the inverter only when the last level actually written
+        # is above the current emergency level. Not ``financial_active``: that
+        # also reads true for a restored, still unvalidated raise.
+        raised = bool(
+            self.armed
+            and self._emergency_level is not None
+            and self._real.last_level is not None
+            and self._real.last_level > self._emergency_level
+        )
         return {
             "reserve_guard": guard,
             "reserve_guard_reason": guard_reason,
@@ -807,12 +832,23 @@ class BackupReserveWriter:
             "readback_pct": self.readback_pct,
             "readback_age_s": age,
             "last_write_at": self._real.last_iso,
-            "writes_today": self._real.today + self._real.financial_today,
+            "writes_today": (
+                self._real.today
+                + self._real.financial_today
+                + self._real.financial_end_today
+            ),
             "writes_today_emergency": self._real.today,
             "writes_today_financial": self._real.financial_today,
+            "writes_today_financial_end": self._real.financial_end_today,
             "writes_total": self._real.total,
             "financial_target": self._fin_target,
             "financial_until": self._financial_until_iso(),
+            "raised_reserve_active": raised,
+            "raised_reserve_until": self._financial_until_iso() if raised else None,
+            # Intentional alias of raised_reserve_active: the register keeps the
+            # level when Home Assistant stops. Its own key so the owner-facing
+            # contract stays stable if raised_reserve_active is refined later.
+            "raised_reserve_stays_if_ha_down": raised,
             "emergency_level": self._emergency_level,
             "effective_level": self.target_pct,
             "last_decision_reason": self.last_decision_reason,

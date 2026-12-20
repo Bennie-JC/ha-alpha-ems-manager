@@ -76,6 +76,9 @@ def _view(forecasts):
 
 
 def test_share_is_tomorrow_over_the_best_day():
+    # #3130: the day+2 series is fetched for other consumers, but the share
+    # only compares today and tomorrow, so the best day is today (2.0), not
+    # day+2 (5.0): 1.0 / 2.0.
     view = _view(
         {
             TODAY: _fc(2.0, 2.0),
@@ -83,7 +86,7 @@ def test_share_is_tomorrow_over_the_best_day():
             TODAY + timedelta(days=2): _fc(5.0, 5.0),
         }
     )
-    assert ems_runner._pv_share(view) == pytest.approx(0.2)
+    assert ems_runner._pv_share(view) == pytest.approx(0.5)
 
 
 def test_share_is_none_without_tomorrow_or_with_zero_best():

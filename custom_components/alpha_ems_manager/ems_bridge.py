@@ -35,6 +35,7 @@ from .const import (
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
@@ -62,6 +63,12 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.decision_benefit import (
+    ActionCost,
+    decision_benefit,
+    holding_payload,
+)
+from .ems.insight.self_consumption_compare import StrategyResult, lp_result
 from .ems.insight.wear_exposure import cycles_per_year_estimate
 from .ems.optimizer.margins import (
     charge_net_benefit_eur,
@@ -299,8 +306,13 @@ class BridgeSnapshot:
     wear_capacity_raise: float | None = None
     # Learned usage ratio (history over the warranty terms); None: plain average.
     wear_usage_ratio: float | None = None
+    # Days of measured use behind ``wear_usage_ratio`` (None: unknown).
+    wear_evidence_days: int | None = None
     # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
-    battery_export_margin_eur_per_kwh: float = 0.0
+    battery_export_margin_eur_per_kwh: float = DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH
+    # EUR per AC kWh stored for later; reaches ``Problem.hold_threshold_eur_kwh``.
+    # 0.0 here (fixtures, fakes); the live option defaults to 0.02 in const.py.
+    battery_hold_threshold_eur_per_kwh: float = 0.0
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
     # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
     export_uncertainty_cap_eur_per_kwh: float = 0.0
@@ -318,6 +330,8 @@ class BridgeSnapshot:
     # Result of the extended-dispatch gate (``mode1_gate().open``).
     # False (default) keeps the LP free of the PV-only charge restriction.
     extended_dispatch_open: bool = False
+    # Insight only: a day+2 PV total or a later outlook fed the plan.
+    day2_pv_used: bool = False
 
 
 @dataclass(frozen=True)
@@ -538,6 +552,8 @@ def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResoluti
         band.eta_discharge,
         snap.wear_capacity_raise,
         snap.wear_usage_ratio,
+        usable_capacity_kwh=battery.usable_kwh,
+        evidence_days=snap.wear_evidence_days,
         nominal_capacity_kwh=snap.battery_capacity_kwh,
         learned_capacity_kwh=snap.battery_capacity_learned_kwh,
     )
@@ -576,6 +592,8 @@ def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any]:
         "effective_hurdle_eur_per_kwh": None,
         "binding_margin": None,
         "inputs": {
+            "hold_threshold_eur_per_kwh": None,
+            "export_margin_eur_per_kwh": None,
             "minimum_trade_gain_eur": None,
             "usable_kwh": None,
             "grid_charge_margin_eur_per_kwh": None,
@@ -591,10 +609,18 @@ def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any]:
         wear = wear_for_battery(snap, battery).eur_per_dc_kwh
         args = _hurdle_args(snap, battery, wear)
         gain, usable, margin, _wear, eta_c = args
+        hold = _non_negative(snap.battery_hold_threshold_eur_per_kwh)
+        export = _non_negative(snap.battery_export_margin_eur_per_kwh)
         return {
             "effective_hurdle_eur_per_kwh": effective_hurdle(*args),
-            "binding_margin": explain(*args),
+            "binding_margin": explain(
+                *args,
+                hold_threshold_eur_kwh=hold,
+                export_margin_eur_kwh=export,
+            ),
             "inputs": {
+                "hold_threshold_eur_per_kwh": hold,
+                "export_margin_eur_per_kwh": export,
                 "minimum_trade_gain_eur": gain,
                 "usable_kwh": usable,
                 "grid_charge_margin_eur_per_kwh": margin,
@@ -616,11 +642,23 @@ def terminal_for_horizon(
 ) -> TerminalValue | None:
     """Terminal value from the trailing 24 h window of the horizon itself.
 
-    The window is a crude stand-in for the "later period". Returns ``None``
-    (no terminal term) when any series is shorter than the window.
+    The window is a crude stand-in for the "later period". When all four
+    series share one length ``L`` with ``MIN_STEPS <= L < n``, the window is
+    the known part cycled from its first quarter (``w[i] = x[i % L]``), a
+    full-day stand-in without time-of-day alignment. Returns ``None`` (no
+    terminal term) for unequal, empty or too short series.
     """
     n = round(24 / step_h)
-    if n <= 0 or any(len(s) < n for s in (imports, exports, load, pv)):
+    if n <= 0:
+        return None
+    lengths = {len(imports), len(exports), len(load), len(pv)}
+    if len(lengths) == 1:
+        known = lengths.pop()
+        if MIN_STEPS <= known < n:
+            imports, exports, load, pv = (
+                [s[i % known] for i in range(n)] for s in (imports, exports, load, pv)
+            )
+    if any(len(s) < n for s in (imports, exports, load, pv)):
         return None
     w_load, w_pv = load[-n:], pv[-n:]
     expected_load = sum(max(0.0, d - p) for d, p in zip(w_load, w_pv, strict=True))
@@ -828,10 +866,15 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     if rem or off < 0:
         return BridgeResult(None, NO_PRICES)
     horizon = snap.horizon_steps
+    limit_reason = "none"
     if snap.tariff_confirmed_steps is not None:
         # Truncate, never mask: no step beyond the confirmed prefix is priced.
         horizon = min(horizon, max(0, snap.tariff_confirmed_steps))
+        if horizon < snap.horizon_steps:
+            limit_reason = "tariff_prefix_unconfirmed"
     market = series[off : off + horizon]
+    if limit_reason == "none" and len(market) < horizon:
+        limit_reason = "prices_short"
     if len(market) < MIN_STEPS or not all(_fin(m) for m in market):
         return BridgeResult(None, NO_PRICES)
     steps = len(market)
@@ -839,13 +882,15 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     pv = _slice(snap.pv_forecast, start, steps)
     if load is None or pv is None or not all(_fin(v) for v in (*load, *pv)):
         # A shorter forecast shortens the horizon, down to the minimum.
-        n = min(
-            len(snap.load_forecast.p50) - _off(snap.load_forecast, start),
-            len(snap.pv_forecast.p50) - _off(snap.pv_forecast, start),
-            steps,
-        )
+        pv_avail = len(snap.pv_forecast.p50) - _off(snap.pv_forecast, start)
+        load_avail = len(snap.load_forecast.p50) - _off(snap.load_forecast, start)
+        n = min(load_avail, pv_avail, steps)
         if n < MIN_STEPS:
             return BridgeResult(None, NO_FORECAST)
+        if n < steps and limit_reason == "none":
+            limit_reason = (
+                "pv_forecast_short" if pv_avail < steps else "load_forecast_short"
+            )
         steps = n
         market = market[:steps]
         load = _slice(snap.load_forecast, start, steps)
@@ -916,6 +961,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         hurdle,
         scenario_bands,
         export_margins,
+        limit_reason,
     )
     fallback = None
     if steps > MAX_STEPS:
@@ -967,6 +1013,7 @@ def _make_problem(
     hurdle: float,
     scenario_bands: tuple[ForecastSeries | None, ForecastSeries | None] | None = None,
     export_margin: Sequence[float] | None = None,
+    horizon_limit_reason: str = "none",
 ) -> Problem:
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
@@ -995,7 +1042,11 @@ def _make_problem(
                 terminal = None
         elif scenario_bands is None:
             terminal = terminal_for_horizon(imports, exports, load, pv, battery, STEP_H)
-            terminal_basis = "horizon_tail"
+            terminal_basis = (
+                "horizon_tail"
+                if len(imports) >= round(24 / STEP_H)
+                else "horizon_tail_filled"
+            )
         else:
             terminal = terminal_from_scenario_tail(
                 imports, exports, *scenario_bands, battery, STEP_H, steps
@@ -1038,6 +1089,7 @@ def _make_problem(
             else 0.0
         ),
         export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
+        hold_threshold_eur_kwh=_non_negative(snap.battery_hold_threshold_eur_per_kwh),
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -1046,6 +1098,8 @@ def _make_problem(
         loads=tuple(d.load for d in devices),
         terminal=terminal,
         terminal_basis=terminal_basis,
+        horizon_limit_reason=horizon_limit_reason,
+        day2_pv_used=snap.day2_pv_used,
         **cap_fields,
     )
 
@@ -1455,24 +1509,111 @@ def solve_joint_gated(
     )
 
 
+#: A step holds when the stored energy is worth more than the grid price and the
+#: battery does not discharge: the energy is kept for later.
+_HOLD_EPS_KWH = 1e-3
+_HOLD_EPS_EUR_KWH = 0.005
+
+
+def plan_holds(problem: Problem, plan: PlanResult) -> bool:
+    """True when the plan keeps energy for later because of the hold threshold.
+
+    Needs a positive ``hold_threshold_eur_kwh`` (a zero threshold is zero-effect)
+    and at least one step whose stored-energy value exceeds the import price
+    while nothing is discharged.
+    """
+    if not (
+        _fin(problem.hold_threshold_eur_kwh) and problem.hold_threshold_eur_kwh > 0
+    ):
+        return False
+    if plan.raw is None or len(plan.steps) != problem.steps:
+        return False
+    return any(
+        s.discharge_ac_kwh <= _HOLD_EPS_KWH
+        and s.stored_energy_value_eur_kwh > problem.import_price[t] + _HOLD_EPS_EUR_KWH
+        for t, s in enumerate(plan.steps)
+    )
+
+
+def plain_self_consumption_problem(problem: Problem) -> Problem:
+    """The same problem without holding: plain self-consumption to the reserve.
+
+    Only the arbitrage block (PV-only charging, no battery export) and a zero
+    hold threshold change. Prices, efficiency, wear, terminal value and every
+    floor stay as they are, so the reserve is not lowered.
+    """
+    return replace(
+        problem,
+        block_arbitrage=True,
+        block_arbitrage_steps=None,
+        hold_threshold_eur_kwh=0.0,
+    )
+
+
+def _action_cost(name: str, r: StrategyResult) -> ActionCost:
+    return ActionCost(
+        name,
+        import_cost_eur=r.import_cost_eur,
+        export_revenue_eur=r.export_revenue_eur,
+        wear_eur=r.wear_eur,
+        terminal_value_eur=r.end_value_eur,
+    )
+
+
+def holding_benefit_report(
+    problem: Problem,
+    plan: PlanResult,
+    assessment: Any,
+    *,
+    soc_value_eur_kwh: float = 0.0,
+    solve: Any = None,
+    time_limit_s: float | None = None,
+) -> dict[str, object] | None:
+    """The ``what_if.holding`` payload, or ``None`` when the plan does not hold.
+
+    The one extra solve runs only for a holding plan; a failed or non-optimal
+    solve gives ``None`` (no key) rather than a guess. Both plans are valued by
+    the same accountant on the same ``problem`` prices.
+    """
+    if not plan_holds(problem, plan):
+        return None
+    run = solve or solve_joint
+    try:
+        plain = run(plain_self_consumption_problem(problem), time_limit_s=time_limit_s)
+        if plain.raw is None or plain.raw.status != "Optimal":
+            return None
+        held = lp_result(problem, plan.raw, soc_value_eur_kwh)
+        alt = lp_result(problem, plain.raw, soc_value_eur_kwh)
+    except Exception:
+        _LOGGER.debug("holding benefit solve failed", exc_info=True)
+        return None
+    benefit = decision_benefit(
+        _action_cost("holding", held),
+        [_action_cost("self_consumption", alt)],
+        assessment,
+    )
+    return holding_payload(benefit)
+
+
 CURTAIL_ALLOWED = "allowed"
 CURTAIL_NOT_SUPPORTED = "pv_curtail_not_supported"
-CURTAIL_EMS_LP_NO_COMMAND = "steering_ems_lp_no_executable_command"
+CURTAIL_NO_EXECUTABLE_PATH = "no_executable_curtail_path"
 
 
 def curtail_decision(snap: BridgeSnapshot) -> tuple[bool, str]:
     """Whether the LP may plan curtailment, with the reason for the answer.
 
-    With ``ems_lp`` steering the plan is executed, so the LP may plan a curtail
-    only while an executable command exists: the PV-switch flag is open. No profit
-    threshold applies; the decision belongs to the LP. Otherwise the option is
-    ignored. Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
-    ``steering_ems_lp_no_executable_command``.
+    Under ``ems_lp`` steering the plan is executed by us, and no PV-off command is
+    written any more, so a planned curtail would count on PV=0 while the real PV
+    keeps producing: the LP never plans one, whatever the PV-switch flag says.
+    ``alphaess_own`` is unchanged (the inverter's own logic runs). Reasons:
+    ``allowed``, ``pv_curtail_not_supported`` (option off) and
+    ``no_executable_curtail_path`` (``ems_lp``).
     """
     if snap.pv_curtail_supported is not True:
         return False, CURTAIL_NOT_SUPPORTED
-    if parse_steering(snap.steering) is Steering.EMS_LP and not snap.pv_switch_open:
-        return False, CURTAIL_EMS_LP_NO_COMMAND
+    if parse_steering(snap.steering) is Steering.EMS_LP:
+        return False, CURTAIL_NO_EXECUTABLE_PATH
     return True, CURTAIL_ALLOWED
 
 
@@ -1505,6 +1646,29 @@ def capacity_raise_for(coordinator: Any, today: date | None = None) -> float | N
     return None
 
 
+def _cpy_estimate(coordinator: Any) -> tuple[float | None, int | None]:
+    """The cycles-per-year estimate and its counted days (never raises)."""
+    try:
+        days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
+        if not isinstance(days, dict):
+            return None, None
+        cfg = getattr(coordinator, "config", None)
+        learned = getattr(
+            getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+        )
+        cap, _source = _system_first_capacity(
+            getattr(cfg, "battery_capacity_kwh", None), learned
+        )
+        return cycles_per_year_estimate(days, cap if _fin(cap) else None)
+    except Exception:
+        return None, None
+
+
+def evidence_days_for(coordinator: Any) -> int | None:
+    """Counted days behind the cycles-per-year estimate (None: no window)."""
+    return _cpy_estimate(coordinator)[1]
+
+
 def usage_ratio_for(
     coordinator: Any, options: Mapping[str, Any] | None = None
 ) -> float | None:
@@ -1514,20 +1678,24 @@ def usage_ratio_for(
     uses (learned when in range). ``None`` without a window, without a usable
     capacity or on garbage: the wear then stays the plain average.
     """
+    return _cpy_estimate(coordinator)[0]
+
+
+def _usable_capacity(coordinator: Any, cap: Any) -> float | None:
+    """Capacity times the SoC window the LP battery spec uses (None: unknown)."""
+    if not (_fin(cap) and cap > 0):
+        return None
     try:
-        days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
-        if not isinstance(days, dict):
-            return None
         cfg = getattr(coordinator, "config", None)
-        learned = getattr(
-            getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+        mn = physical_floor_percent(
+            getattr(cfg, "battery_min_soc_percent", 0.0),
+            entry_options(coordinator),
+            read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         )
-        cap, _source = _system_first_capacity(
-            getattr(cfg, "battery_capacity_kwh", None), learned
-        )
-        return cycles_per_year_estimate(days, cap if _fin(cap) else None)[0]
+        usable = cap * (BATTERY_MAX_SOC_PERCENT - mn) / 100.0
     except Exception:
         return None
+    return usable if _fin(usable) and usable > 0 else None
 
 
 def resolved_wear_dc(
@@ -1560,6 +1728,8 @@ def resolved_wear_dc(
         usage_ratio_for(coordinator),
         nominal_capacity_kwh=getattr(cfg, "battery_capacity_kwh", None),
         learned_capacity_kwh=learned,
+        usable_capacity_kwh=_usable_capacity(coordinator, cap),
+        evidence_days=evidence_days_for(coordinator),
     )
 
 
@@ -1658,7 +1828,12 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
         wear_usage_ratio=usage_ratio_for(coordinator, options),
-        battery_export_margin_eur_per_kwh=c("battery_export_margin_eur_per_kwh", 0.0),
+        wear_evidence_days=evidence_days_for(coordinator),
+        battery_export_margin_eur_per_kwh=c(
+            "battery_export_margin_eur_per_kwh",
+            DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+        ),
+        battery_hold_threshold_eur_per_kwh=c("battery_hold_threshold_eur_per_kwh", 0.0),
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
     )
 

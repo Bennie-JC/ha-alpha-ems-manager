@@ -1205,6 +1205,29 @@ def test_export_margin_is_read_from_the_coordinator_config():
     assert b.snapshot_from_coordinator(SimpleNamespace(), NOW) is not None
 
 
+def test_export_margin_defaults_to_the_const_without_an_option():
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH as default,
+    )
+
+    assert (
+        b.BridgeSnapshot.__dataclass_fields__[
+            "battery_export_margin_eur_per_kwh"
+        ].default
+        == default
+    )
+    snap = b.snapshot_from_coordinator(SimpleNamespace(config=SimpleNamespace()), NOW)
+    assert snap.battery_export_margin_eur_per_kwh == default
+    r = b.build_problem_inputs(_snap())
+    assert r.inputs.problem.export_margin_eur_kwh == default
+
+
+def test_export_margin_explicit_zero_stays_zero_from_the_config():
+    cfg = SimpleNamespace(battery_export_margin_eur_per_kwh=0.0)
+    snap = b.snapshot_from_coordinator(SimpleNamespace(config=cfg), NOW)
+    assert snap.battery_export_margin_eur_per_kwh == 0.0
+
+
 def _wide(n: int, v: float) -> ForecastSeries:
     return ForecastSeries(T0, T0, 15, (v * 0.0,) * n, (v,) * n, (v * 2.0,) * n)
 
@@ -1305,6 +1328,8 @@ def test_hurdle_report_without_battery_spec_has_null_fields():
     assert report["effective_hurdle_eur_per_kwh"] is None
     assert report["binding_margin"] is None
     assert set(report["inputs"]) == {
+        "hold_threshold_eur_per_kwh",
+        "export_margin_eur_per_kwh",
         "minimum_trade_gain_eur",
         "usable_kwh",
         "grid_charge_margin_eur_per_kwh",
@@ -1393,6 +1418,20 @@ def test_the_wear_basis_option_reaches_resolve_wear_dc_through_the_bridge():
     snap = b.snapshot_from_coordinator(coord, NOW)
     got = b.wear_for_battery(snap, b._battery(snap))
     assert got.inputs["wear_basis"] == "throughput_bound"
+
+
+def test_problem_carries_the_applied_wear_on_usable_capacity_not_the_stress():
+    coord = _wear_coordinator(_exposure(40, 3.0))
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    battery = b._battery(snap)
+    res = b.wear_for_battery(snap, battery)
+    assert snap.wear_evidence_days == b.evidence_days_for(coord)
+    assert res.inputs["used_capacity_kwh"] == pytest.approx(battery.usable_kwh)
+    assert res.inputs["applied_eur_per_dc_kwh"] == res.eur_per_dc_kwh
+    wear = b.build_problem_inputs(snap).inputs.problem.battery.wear_eur_per_dc_kwh
+    assert wear == pytest.approx(res.inputs["applied_eur_per_dc_kwh"])
+    stress = res.inputs["stress_eur_per_dc_kwh"]
+    assert stress > wear * 1.5
 
 
 def test_every_reader_returns_the_same_wear_for_the_same_state():

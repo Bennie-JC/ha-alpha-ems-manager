@@ -43,6 +43,26 @@ from custom_components.alpha_ems_manager.const import (
 from .test_beta42_battery_return import TODAY, _sealed, invested  # noqa: F401
 from .test_beta42_day_finalisation import _complete_day, sealable  # noqa: F401
 
+FIXTURE_DAY_NOON = "2026-08-19T12:00:00+00:00"
+
+
+@pytest.fixture
+def wall_clock() -> str:
+    """The instant the wall clock is held at; a test may parametrize it."""
+    return FIXTURE_DAY_NOON
+
+
+@pytest.fixture(autouse=True)
+def _wall_clock_on_the_fixture_day(freezer, wall_clock) -> None:
+    """Hold the wall clock on the day ``planning_coordinator`` plans for.
+
+    ``setup_integration`` runs a refresh on the real clock before the ``sealable``
+    fixture pins its plan day to 2026-08-19, so the seal pass could see a set-up
+    that disagreed with the fixture about what day it is. Autouse fixtures start
+    first, so the freeze is already in place when the integration is set up.
+    """
+    freezer.move_to(wall_clock)
+
 
 def _invested_on(coordinator, day: date) -> None:
     """Point the configured purchase date at ``day``."""
@@ -163,6 +183,26 @@ async def test_a_pass_that_ran_reports_what_it_moved(
     sealable,  # noqa: F811
 ) -> None:
     """And clears the blocked reason, because the pass is no longer blocked."""
+    await _assert_the_pass_reports_what_it_moved(sealable)
+
+
+@pytest.mark.parametrize(
+    "wall_clock",
+    [
+        "2026-12-20T00:10:00+00:00",  # just after UTC midnight, as in the CI failure
+        "2026-12-19T22:50:00+00:00",  # just before local midnight in winter
+        "2026-06-30T23:59:00+00:00",  # a minute before a month boundary
+    ],
+)
+async def test_the_pass_report_does_not_depend_on_the_wall_clock(
+    sealable,  # noqa: F811
+    wall_clock: str,
+) -> None:
+    """The set-up refresh runs on whatever clock the fixture is given."""
+    await _assert_the_pass_reports_what_it_moved(sealable)
+
+
+async def _assert_the_pass_reports_what_it_moved(sealable) -> None:  # noqa: F811
     coordinator, plan, _yesterday, today = sealable
 
     sealed = await coordinator.async_seal_finalizable_days(plan, today)
