@@ -13,11 +13,11 @@ import pytest
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner as r
 from custom_components.alpha_ems_manager.const import (
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
+    CONF_PERMIT_BOILER,
     CONTROL_MODE_ACTIVE,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
@@ -91,7 +91,7 @@ def test_other_states() -> None:
 def test_no_reading_makes_no_write() -> None:
     options = {
         **ON,
-        CONF_BOILER_CONTROL_ENABLED: True,
+        CONF_PERMIT_BOILER: True,
         CONF_BOILER_DEVICE: "synthetic-device",
     }
     hass = MagicMock()

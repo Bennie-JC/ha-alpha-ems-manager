@@ -78,7 +78,6 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
@@ -213,7 +212,6 @@ from .const import (
     DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
-    DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_PLANNING_ENABLED,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_T_MAX_C,
@@ -1216,12 +1214,6 @@ def _ev_schema(
                     ),
                 ]
             ),
-            vol.Required(
-                CONF_BOILER_CONTROL_ENABLED,
-                default=current(
-                    CONF_BOILER_CONTROL_ENABLED, DEFAULT_BOILER_CONTROL_ENABLED
-                ),
-            ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_BOILER_DEVICE,
                 description={"suggested_value": current(CONF_BOILER_DEVICE, None)},
@@ -2601,7 +2593,6 @@ _PERMIT_KEYS: tuple[str, ...] = (
 _LEGACY_CONSENT_KEYS: tuple[str, ...] = (
     CONF_EV_CONTROL_ENABLED,
     CONF_AIRCO_CONTROL_ENABLED,
-    CONF_BOILER_CONTROL_ENABLED,
 )
 
 
@@ -2665,7 +2656,6 @@ _HEATING_KEYS: tuple[str, ...] = (
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_VOLUME_L,
     CONF_BOILER_TEMPERATURE_ENTITY,
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
 )
 #: Write targets (the devices the EMS commands). They live only on the advanced
@@ -2708,10 +2698,7 @@ ADVANCED_MENU_STEPS: tuple[str, ...] = (
     "control_targets",
 )
 #: Boiler fields that the EV schema carries; the heating page owns them.
-_BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (
-    CONF_BOILER_CONTROL_ENABLED,
-    CONF_BOILER_DEVICE,
-)
+_BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (CONF_BOILER_DEVICE,)
 #: Fields of the supplier and prices page; the rest of the economic schema stays
 #: on the economics page.
 _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
@@ -3841,7 +3828,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ).schema,
                 **_page_schema(
                     _ev_schema(current, {}),
-                    (CONF_EV_CONTROL_ENABLED, CONF_BOILER_CONTROL_ENABLED),
+                    (CONF_EV_CONTROL_ENABLED,),
                 ).schema,
             }
         )

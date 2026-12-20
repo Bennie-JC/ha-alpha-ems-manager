@@ -370,7 +370,7 @@ def _timed_out_coordinator(cause="default"):
     coordinator.battery_owner = SimpleNamespace(state="automatic")
     coordinator.entry.options = {
         "ev_control_enabled": True,
-        "boiler_control_enabled": True,
+        "permit_boiler": True,
         "airco_control_enabled": True,
     }
     return coordinator

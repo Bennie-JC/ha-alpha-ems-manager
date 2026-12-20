@@ -45,7 +45,8 @@ async def test_defaults_and_form(
     result = await open_control(hass, setup_integration.entry_id)
     assert result["type"] is FlowResultType.FORM
     keys = {str(k): k for k in result["data_schema"].schema}
-    assert keys[CONF_BOILER_CONTROL_ENABLED].default() is False
+    # The legacy flag is retired: no options page offers it any more.
+    assert CONF_BOILER_CONTROL_ENABLED not in keys
     # The heating page no longer shows the flag (the permit replaces it).
     boiler = await open_ev(hass, setup_integration.entry_id)
     assert CONF_BOILER_CONTROL_ENABLED not in {
@@ -72,7 +73,7 @@ async def test_saving_keeps_every_other_key(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     after = setup_integration.options
-    assert after[CONF_BOILER_CONTROL_ENABLED] is False
+    assert CONF_BOILER_CONTROL_ENABLED not in after
     assert CONF_BOILER_DEVICE not in after
     # Every stored value survives; the page only adds its own defaults.
     assert all(after[k] == v for k, v in before.items() if k in after)

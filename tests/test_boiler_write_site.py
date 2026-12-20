@@ -29,7 +29,7 @@ from custom_components.alpha_ems_manager.ems.execution.ownership import Decision
 
 SOURCE = Path("custom_components/alpha_ems_manager/boiler_write.py")
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
-OPTIONS = {"boiler_control_enabled": True, "boiler_device": "water_heater.synthetic"}
+OPTIONS = {"permit_boiler": True, "boiler_device": "water_heater.synthetic"}
 BASE = 45.0
 
 
@@ -219,7 +219,7 @@ def test_runner_writes_once_then_unchanged():
     "kwargs",
     [
         {"mode": "shadow"},
-        {"options": {"boiler_control_enabled": True}},
+        {"options": {"permit_boiler": True}},
     ],
 )
 def test_runner_blocked_inputs_write_nothing(kwargs):
