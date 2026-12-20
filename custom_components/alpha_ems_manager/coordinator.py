@@ -2732,6 +2732,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # quarter start (UTC) as issued; they feed the daily challenger gate.
         self._ems_issued_challenger: dict[datetime, float] = {}
         self._ems_issued_champion: dict[datetime, float] = {}
+        # Today's realised (actual, forecast) load kWh per quarter start (UTC)
+        # for the intraday correction. In memory only, recomputed each round.
+        self._ems_intraday_load: dict[datetime, tuple[float, float]] = {}
         # Latest composed load parts per quarter start (UTC): base, heating,
         # boiler kWh, and the last composition fallback reason. In memory only.
         self._ems_issued_components: dict[datetime, tuple[float, float, float]] = {}

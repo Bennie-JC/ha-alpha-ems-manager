@@ -736,6 +736,24 @@ def _teach_component_bias(
     bias.record_quarter(actual, components, boiler)
 
 
+def _remember_intraday(
+    coord: Any, start: datetime, actual: float, issued: float, tz: tzinfo
+) -> None:
+    """Keep today's realised ``(actual, forecast)`` quarters in memory only.
+
+    The champion (bias-corrected) forecast is preferred over the issued one.
+    Not persisted: the intraday factors are recomputed each plan round.
+    """
+    store = getattr(coord, "_ems_intraday_load", None)
+    if store is None:
+        store = coord._ems_intraday_load = {}
+    forecast = getattr(coord, "_ems_issued_champion", {}).get(start, issued)
+    today = start.astimezone(tz).date()
+    for key in [k for k in store if k.astimezone(tz).date() < today]:
+        del store[key]
+    store[start] = (actual, forecast)
+
+
 def teach_load(
     coord: Any,
     result: Any,
@@ -760,6 +778,7 @@ def teach_load(
         )
         if actual is None:
             return
+        _remember_intraday(coord, result.start_utc, actual, issued, tz)
         learner = _load_learner(coord)
         learner.record(result.start_utc.astimezone(tz), actual, issued)
         coord.ems_learned = dataclasses.replace(

@@ -23,6 +23,19 @@ GUARD = (
     "'ubuntu-latest' || "
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
+# Light-tier form: the same fork exception, but the in-repo branch is the light
+# runner label. Only the jobs in LIGHT_JOBS may use it.
+LIGHT_GUARD = (
+    "${{ github.event.pull_request && "
+    "github.event.pull_request.head.repo.full_name != github.repository && "
+    "'ubuntu-latest' || "
+    "'orchestrator-light' }}"
+)
+LIGHT_JOBS = {
+    ("ems-ng-ci.yml", "lint"),
+    ("ems-ng-highspy-smoke.yml", "impact"),
+    ("ems-ng-highspy-smoke.yml", "gate"),
+}
 # The aarch64 musl smoke test needs a GitHub-hosted arm64 runner (the pool has
 # none); it runs only on release events (PR to main, push, dispatch) and no
 # untrusted fork code with secrets (permissions: contents read).
@@ -46,7 +59,7 @@ def _triggers(wf: dict) -> set[str]:
     return set()
 
 
-def check_workflow(wf: dict) -> list[str]:
+def check_workflow(wf: dict, file_name: str = "") -> list[str]:
     """Return the violations of one parsed workflow (empty when it is fine)."""
     problems: list[str] = []
     triggers = _triggers(wf)
@@ -66,6 +79,8 @@ def check_workflow(wf: dict) -> list[str]:
             continue
         runs_on = _norm(job["runs-on"])
         allowed = {_norm(GUARD), _norm(ARM_RUNNER)}
+        if (file_name, name) in LIGHT_JOBS:
+            allowed.add(_norm(LIGHT_GUARD))
         if not has_pr:
             allowed.add(_norm(POOL))
         if runs_on not in allowed:
@@ -75,7 +90,7 @@ def check_workflow(wf: dict) -> list[str]:
 
 def check_workflows(wfs: dict[str, dict]) -> list[str]:
     """Check all workflows and callees reached from a forbidden trigger."""
-    problems = [f"{n}: {p}" for n, wf in wfs.items() for p in check_workflow(wf)]
+    problems = [f"{n}: {p}" for n, wf in wfs.items() for p in check_workflow(wf, n)]
     for caller, wf in wfs.items():
         if not _triggers(wf) & FORBIDDEN_TRIGGERS:
             continue
@@ -107,7 +122,7 @@ def test_workflows_found():
 def test_real_workflow_is_guarded(path: Path):
     wf = _load(path)
     assert wf.get("jobs"), path.name
-    assert check_workflow(wf) == []
+    assert check_workflow(wf, path.name) == []
 
 
 def test_real_workflows_as_a_set_pass():
@@ -124,9 +139,10 @@ def test_guard_in_real_workflows_is_the_exact_expression():
         for name, job in _load(path)["jobs"].items():
             if str(job.get("uses", "")).startswith("./"):
                 continue  # local reusable-workflow call: the callee carries runs-on
-            assert _norm(job["runs-on"]) in {_norm(GUARD), _norm(ARM_RUNNER)}, (
-                f"{path.name}:{name}"
-            )
+            allowed = {_norm(GUARD), _norm(ARM_RUNNER)}
+            if (path.name, name) in LIGHT_JOBS:
+                allowed = {_norm(LIGHT_GUARD)}
+            assert _norm(job["runs-on"]) in allowed, f"{path.name}:{name}"
 
 
 def _synthetic(runs_on: object = GUARD, on: object = None) -> dict:
@@ -236,6 +252,28 @@ MUTATIONS = {
 @pytest.mark.parametrize("name", MUTATIONS)
 def test_mutation_is_rejected(name: str):
     assert check_workflow(MUTATIONS[name]()) != [], name
+
+
+def test_light_guard_is_accepted_on_the_three_light_jobs():
+    for file_name, job_id in sorted(LIGHT_JOBS):
+        wf = _load(WORKFLOWS / file_name)
+        assert _norm(wf["jobs"][job_id]["runs-on"]) == _norm(LIGHT_GUARD)
+        assert check_workflow(wf, file_name) == []
+
+
+def test_light_guard_is_rejected_on_any_other_job():
+    # Synthetic workflow, and an unlisted job id inside a real file name.
+    assert check_workflow(_synthetic(LIGHT_GUARD)) != []
+    assert check_workflow(_synthetic(LIGHT_GUARD), "ems-ng-ci.yml") != []
+    wf = copy.deepcopy(_load(WORKFLOWS / "ems-ng-ci.yml"))
+    other = next(n for n in wf["jobs"] if ("ems-ng-ci.yml", n) not in LIGHT_JOBS)
+    wf["jobs"][other]["runs-on"] = LIGHT_GUARD
+    assert any(p.startswith(f"{other}: ") for p in check_workflow(wf, "ems-ng-ci.yml"))
+    # The light jobs keep the light form: the pool form there is rejected too
+    # only through the exact-expression test; the light job in another file is not.
+    wf = copy.deepcopy(_load(WORKFLOWS / "ems-ng-ci.yml"))
+    wf["jobs"]["lint"]["runs-on"] = LIGHT_GUARD
+    assert check_workflow(wf, "ems-ng-highspy-smoke.yml") != []
 
 
 def test_workflow_call_reached_from_pull_request_target_is_rejected():
