@@ -435,3 +435,43 @@ def test_boiler_profile_reproduces_synthetic_series() -> None:
     truth = part[-7:].mean(axis=0)
     wape = sum(abs(p - t) for p, t in zip(profile, truth, strict=True)) / truth.sum()
     assert wape < 0.15
+
+
+def _spike_days(spike_idx: int | None):
+    """14 boiler days; ``spike_idx`` gets a +1.6 kWh legionella run at slots 8-15."""
+    days = _boiler_days(14)
+    if spike_idx is not None:
+        days[spike_idx].role_kwh["boiler"] = [
+            v + (1.6 / 8 if 8 <= i < 16 else 0.0)
+            for i, v in enumerate(days[spike_idx].role_kwh["boiler"])
+        ]
+    return days
+
+
+def test_boiler_profile_skip_days_matches_history_without_the_run_day() -> None:
+    spiked = _spike_days(12)
+    run_day = spiked[12].day
+    clean = [r for r in _spike_days(None) if r.day != run_day]
+    skipped, status = boiler_profile(spiked, skip_days={run_day})
+    reference, ref_status = boiler_profile(clean)
+    assert status == ref_status == BOILER_OK
+    assert skipped == pytest.approx(reference)
+    unmasked, _ = boiler_profile(spiked)
+    assert sum(unmasked) > sum(skipped) + 0.05
+
+
+def test_boiler_profile_without_skip_days_is_unchanged() -> None:
+    days = _spike_days(12)
+    assert boiler_profile(days, skip_days=()) == boiler_profile(days)
+    assert boiler_profile(days, skip_days={date(2000, 1, 1)}) == boiler_profile(days)
+
+
+def test_role_quarter_means_skip_days_default_keeps_behaviour() -> None:
+    from custom_components.alpha_ems_manager.ems_history import role_quarter_means
+
+    days = _spike_days(12)
+    assert role_quarter_means(days, "boiler") == role_quarter_means(
+        days, "boiler", skip_days=()
+    )
+    gone = role_quarter_means(days, "boiler", skip_days={days[12].day})
+    assert gone == role_quarter_means(days[:12] + days[13:], "boiler")

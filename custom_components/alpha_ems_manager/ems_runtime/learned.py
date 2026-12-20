@@ -24,6 +24,7 @@ from ..const import (
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDE_PRIMARY,
 )
+from ..ems.assets.boiler_legionella import in_window
 from ..ems.discovery.capacity import (
     CAPACITY_CONFIDENCE_LEARNED,
     CAPACITY_SOURCE_LEARNED,
@@ -727,6 +728,11 @@ def _teach_component_bias(
     if bias is None or components is None:
         return
     boiler = (role_kwh or {}).get("boiler")
+    tracker = getattr(coord, "legionella_tracker", None)
+    if boiler is not None and in_window(
+        getattr(tracker, "windows", None), result.start_utc
+    ):
+        boiler = None  # a legionella run is not normal boiler demand
     bias.record_quarter(actual, components, boiler)
 
 

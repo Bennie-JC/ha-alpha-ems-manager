@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -285,6 +286,7 @@ def boiler_profile(
     days: Sequence[DayRecord],
     blend_windows: Sequence[int] = FORECAST_WINDOWS,
     modelled: bool = False,
+    skip_days: Collection[date] = (),
 ) -> tuple[list[float], str]:
     """Learned boiler energy per local quarter slot (kWh) and a status.
 
@@ -293,14 +295,15 @@ def boiler_profile(
     data. It is the weather-path counterpart of ``add_back_flexible``: the base
     profile already excludes the boiler, so this is added on top once. Zeros
     with ``BOILER_MODELLED`` when the boiler is an LP asset (never added twice)
-    and with ``BOILER_NO_ROLE`` when there is no boiler history.
+    and with ``BOILER_NO_ROLE`` when there is no boiler history. Days in
+    ``skip_days`` (legionella run days) are left out before the windows are cut.
     """
     from ...ems_history import role_quarter_means
 
     zeros = [0.0] * BOILER_SLOTS
     if modelled:
         return zeros, BOILER_MODELLED
-    ordered = sorted(days, key=lambda r: r.day)
+    ordered = sorted((r for r in days if r.day not in skip_days), key=lambda r: r.day)
     blended = [0.0] * BOILER_SLOTS
     total = 0.0
     for window in blend_windows:

@@ -94,6 +94,7 @@ from .ems.assets.boiler_legionella import (
     earliest_reachable_step,
     legionella_by_step,
     next_cycle_due,
+    window_dates,
 )
 from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.risk import RiskConfig
@@ -1315,6 +1316,9 @@ def _boiler_quarters(
     profile, status = boiler_profile(
         learned_days(coordinator, before=view.today),
         modelled="boiler" in _modelled_roles(coordinator, options),
+        skip_days=window_dates(
+            getattr(_tracker(coordinator), "windows", None), view.tz
+        ),
     )
     if status != BOILER_OK:
         return None
