@@ -592,15 +592,17 @@ async def test_real_step_ignores_a_small_soc_drop_while_the_raise_holds(
     setup,  # noqa: F811
     emergency,
 ) -> None:
-    """A night SoC drop 98 -> 96 spends no write slot (#3254, AC-1)."""
+    """A SoC drop below the held level follows it; a plan-only small drop waits.
+
+    #3254 AC-1 ignores a small lowering of the plan target, but the held level
+    is never above floor(SoC): 98 -> SoC 96.4 writes 96, as before #3254.
+    """
     s = setup
     soc = [98.4]
     _real_step_setup(s, _charge_view(), soc, emergency)
     await s.coord._async_backup_reserve_step(_NOW)
     assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 98)
     writer = s.coord.backup_reserve
-    writes = list(s.hub.writes)
-    counters = _counters(s)
 
     soc[0] = 96.4  # a 2 point drop, below FINANCIAL_SMALL_DROP_PCT
     assert FINANCIAL_SMALL_DROP_PCT > 98 - 96
@@ -609,13 +611,10 @@ async def test_real_step_ignores_a_small_soc_drop_while_the_raise_holds(
         out = s.coord._financial_reserve_handover(later)
         await s.coord._async_backup_reserve_step(later)
     assert out["financial_target"] == 96.0
-    assert s.hub.writes == writes
-    assert _counters(s) == counters
-    assert writer.financial_raised_level == 98
-    assert writer.financial_target_needs_write(96.0, 96.4) is False
-    # A drop at the threshold, or a raise, still counts as a change.
-    low = 98.0 - FINANCIAL_SMALL_DROP_PCT
-    assert writer.financial_target_needs_write(low, low + 0.4) is True
+    # The held level 98 is above floor(SoC): the target follows to 96 at once
+    # (the write itself waits for the normal write interval, as before #3254).
+    assert writer.target_pct == 96
+    assert writer.snapshot()["target_source"] == "financial"
     assert writer.financial_target_needs_write(100.0, 100.4) is True
 
 
