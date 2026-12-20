@@ -230,3 +230,22 @@ async def test_unload_release_leaves_the_financial_budget_alone(setup) -> None:
     assert stored["financial_today"] == 1
     assert stored["financial_end_today"] == 1
     _assert_safe(s)
+
+
+async def test_unload_release_plus_startup_reraise_spends_one_financial_write(
+    setup, freezer
+) -> None:
+    """One unload release and one re-raise leave financial_today at 1, not 2."""
+    s = setup
+    w = s.coord.backup_reserve
+    w._real.financial_today = 0  # a fresh day: only the re-raise is financial
+    await s.coord.async_release_financial_reserve()
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    later = NOW + timedelta(minutes=16)  # past the 15 min write interval
+    freezer.move_to(later)
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, RAISED)
+    assert w.to_dict()["financial_today"] == 1
+    assert w.to_dict()["financial_end_today"] == 1
+    _assert_safe(s)
