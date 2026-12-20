@@ -376,3 +376,76 @@ def test_day_close_uses_the_learned_usage_ratio_like_the_other_readers() -> None
     assert resolved_wear_dc(used).inputs["cpy_est"] is not None
     assert _captured_wear(used) == pytest.approx(resolved_wear_dc(used).eur_per_dc_kwh)
     assert _captured_wear(used) < _captured_wear(plain)
+
+
+def _finance_coord(evidence: Any = None) -> Any:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+    from custom_components.alpha_ems_manager.ems_finance_day_store import (
+        FinanceDayStore,
+    )
+
+    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
+    coord.evidence_store = evidence or _Evidence()
+    store = FinanceDayStore.__new__(FinanceDayStore)
+    store._days = {}
+    store._dirty = False
+    store._read_only = False
+    store._ignored = 0
+    store._store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+    store.put_row(
+        DAY.isoformat(),
+        day_history.encode_row(
+            day_history.build_day_row(DAY, "v", None, 1.0, "", 1.0, 0.1, 0.5)
+        ),
+    )
+    coord.finance_day_store = store
+    return coord
+
+
+def test_day_close_completes_the_sealed_finance_row() -> None:
+    coord = _finance_coord()
+    assert coord.finance_day_store.get_row(DAY.isoformat())["missed_eur"] is None
+    _run(coord)
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    evaluation = coord.evidence_store.days[DAY.isoformat()]["evaluation"]
+    assert row["actual_net_cost_eur"] == pytest.approx(
+        evaluation["realised_cost_eur"]["value"]
+    )
+    assert row["missed_eur"] is not None
+    assert "missed_eur" not in row["reasons"]
+
+
+def test_a_not_computed_evaluation_leaves_the_finance_row_open() -> None:
+    coord = _finance_coord()
+    coord.config.battery_capacity_kwh = None
+    _run(coord)
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["actual_net_cost_eur"] is None
+    assert row["reasons"]["actual_net_cost_eur"] == "no_evaluation"
+
+
+def test_startup_completes_open_rows_and_never_raises() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.daily_evaluation import (
+        SECTION_EVALUATION,
+    )
+
+    coord = _finance_coord()
+    _run(coord)  # stores the evaluation and completes the row
+    evaluation = coord.evidence_store.days[DAY.isoformat()][SECTION_EVALUATION]
+    fresh = _finance_coord(
+        _Evidence({DAY.isoformat(): {SECTION_EVALUATION: evaluation}})
+    )
+    assert missed_mod.complete_open_finance_rows(fresh) == 1
+    assert fresh.finance_day_store.get_row(DAY.isoformat())["missed_eur"] is not None
+    assert missed_mod.complete_open_finance_rows(fresh) == 0
+
+    class _Broken:
+        def rows(self) -> list[Any]:
+            raise RuntimeError("boom")
+
+    assert (
+        missed_mod.complete_open_finance_rows(
+            SimpleNamespace(finance_day_store=_Broken())
+        )
+        == 0
+    )

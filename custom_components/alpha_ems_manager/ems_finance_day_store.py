@@ -14,6 +14,8 @@ untouched. Rows stay in Home Assistant storage and diagnostics only.
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any
 
@@ -26,6 +28,7 @@ from .const import (
     FINANCE_DAY_STORAGE_KEY,
     FINANCE_DAY_STORAGE_VERSION,
 )
+from .ems.insight.day_history import EVALUATION_FIELDS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,6 +137,45 @@ class FinanceDayStore:
         self._prune()
         self.schedule_save()
         return True
+
+    def complete_row(
+        self,
+        day: str,
+        values: Mapping[str, Any],
+        reasons: Mapping[str, str] | None = None,
+    ) -> bool:
+        """Fill the open evaluation figures of an existing row.
+
+        Only ``actual_net_cost_eur``, ``plain_self_consumption_cost_eur`` and
+        ``missed_eur`` that are currently ``None`` and have a finite value in
+        ``values`` are set (and their reason removed). A figure that already has
+        a value, every other field, an unknown day and a read-only store stay
+        untouched. Returns whether anything changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None:
+            return False
+        changed = False
+        row_reasons = row.get("reasons")
+        for name, _key in EVALUATION_FIELDS:
+            value = values.get(name)
+            if (
+                row.get(name) is not None
+                or isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                continue
+            row[name] = float(value)
+            if isinstance(row_reasons, dict):
+                row_reasons.pop(name, None)
+            changed = True
+        if changed:
+            self._dirty = True
+            self.schedule_save()
+        return changed
 
     def _cutoff(self, candidate: str | None = None) -> str:
         newest = max([*self._days, *([candidate] if candidate else [])], default=None)

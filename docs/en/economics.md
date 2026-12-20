@@ -224,6 +224,12 @@ Diagnostics also carries `net_cash_flow_eur`: import less export. There, a **neg
 value means money came in. That is not a profit and does not belong in a sum with the
 rest.
 
+The daily figures of the last closed day can differ in sign and size on purpose:
+`daily_delta_eur` is the realised amount without the SoC revaluation, the
+`savings_vs_self_consumption` sensor has its own `basis`, and `saving_vs_baseline_eur` is
+baseline cost minus realised cost. They differ in the SoC revaluation, the baseline
+definition and the day boundary, so do not compare them one to one.
+
 ### So which amounts may you add?
 
 There is an attribute for that: **`figure_basis`**. It names the basis of every amount on

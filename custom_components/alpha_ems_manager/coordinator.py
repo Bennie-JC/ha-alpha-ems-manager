@@ -2359,19 +2359,29 @@ class _ThrottledLogger:
 BATTERY_RETURN_DELTA_DAYS = 31
 
 
-def _daily_delta_attrs(pairs: Iterable[tuple[date, float]]) -> dict[str, Any]:
+def _daily_delta_attrs(
+    rows: Iterable[tuple[date, float, float | None, float | None]],
+) -> dict[str, Any]:
     """Return the bounded per-day delta list of ``battery_return``.
 
-    ``pairs`` are (day, euro) of sealed days only, from the same source as the
-    cumulative figure. The newest ``BATTERY_RETURN_DELTA_DAYS`` are kept,
-    ascending by date.
+    ``rows`` are (day, realised euro, SoC revaluation | None, total | None) of
+    sealed days only, from the same source as the cumulative figure. The delta
+    excludes the SoC revaluation; ``None`` means the source has no such term.
+    The newest ``BATTERY_RETURN_DELTA_DAYS`` are kept, ascending by date.
     """
-    window = sorted(pairs, key=lambda pair: pair[0])[-BATTERY_RETURN_DELTA_DAYS:]
+    window = sorted(rows, key=lambda row: row[0])[-BATTERY_RETURN_DELTA_DAYS:]
     return {
         "daily_delta_eur": [
-            {"date": day.isoformat(), "delta_eur": round(value, 2), "sealed": True}
-            for day, value in window
+            {
+                "date": day.isoformat(),
+                "delta_eur": round(value, 2),
+                "soc_adjust_eur": None if soc is None else round(soc, 2),
+                "total_eur": None if total is None else round(total, 2),
+                "sealed": True,
+            }
+            for day, value, soc, total in window
         ],
+        "daily_delta_basis": "realised_excluding_soc_revaluation",
         "daily_delta_through": window[-1][0].isoformat() if window else None,
         "daily_delta_unit": "EUR",
     }
@@ -16347,7 +16357,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 round(cumulative / sample_days, 4) if sample_days else None
             ),
             **_daily_delta_attrs(
-                (day, record.benefit_eur_final)
+                (day, record.benefit_eur_final, None, None)
                 for day, record in self.store.days.items()
                 if record.benefit_eur_final is not None
                 and day < today
@@ -16678,7 +16688,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 None if net <= 0.0 else round(100.0 * cumulative / net, 2)
             ),
             "average_realised_benefit_per_day_eur": round(cumulative / len(days), 4),
-            **_daily_delta_attrs((day, sealed.realized_eur) for day, sealed in days),
+            **_daily_delta_attrs(
+                (day, sealed.realized_eur, sealed.soc_adjust_eur, sealed.total_eur)
+                for day, sealed in days
+            ),
             "sample_days": len(days),
             "sealed_through": last.isoformat(),
             "history_available_since": first.isoformat(),

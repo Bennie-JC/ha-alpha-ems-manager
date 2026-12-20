@@ -85,6 +85,25 @@ def _eval_value(
     return value, ""
 
 
+#: Row field to the evaluation key it comes from.
+EVALUATION_FIELDS = (
+    ("actual_net_cost_eur", "realised_cost_eur"),
+    ("plain_self_consumption_cost_eur", "baseline_cost_eur"),
+    ("missed_eur", "regret_eur"),
+)
+
+
+def evaluation_fields(
+    evaluation: Mapping[str, Any] | None,
+) -> tuple[dict[str, float | None], dict[str, str]]:
+    """The evaluation-derived row figures and their reasons (``""`` when present)."""
+    values: dict[str, float | None] = {}
+    reasons: dict[str, str] = {}
+    for name, key in EVALUATION_FIELDS:
+        values[name], reasons[name] = _eval_value(evaluation, key)
+    return values, reasons
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -105,15 +124,7 @@ def build_day_row(
     ``no_battery_reason``. ``plan_cost`` is the planned net cost at window
     start. ``assumptions`` may carry ``efficiency_source``.
     """
-    reasons: dict[str, str] = {}
-    values: dict[str, float | None] = {}
-
-    for name, key in (
-        ("actual_net_cost_eur", "realised_cost_eur"),
-        ("plain_self_consumption_cost_eur", "baseline_cost_eur"),
-        ("missed_eur", "regret_eur"),
-    ):
-        values[name], reasons[name] = _eval_value(evaluation, key)
+    values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
     values["cost_without_battery_eur"] = nb
     reasons["cost_without_battery_eur"] = (
