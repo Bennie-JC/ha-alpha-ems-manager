@@ -360,6 +360,7 @@ def _entry():
         has_boiler_plan=False,
         has_heating_cooling=False,
         has_outage_management=False,
+        boiler_temperature_entity="",
     )
     entry = SimpleNamespace(
         entry_id=ENTRY, runtime_data=SimpleNamespace(config=config), bg_tasks=[]
@@ -495,6 +496,7 @@ def _config_with(**flags):
         has_boiler_plan = False
         has_heating_cooling = False
         has_outage_management = False
+        boiler_temperature_entity = None
 
     cfg = Cfg()
     for key, val in flags.items():
@@ -516,10 +518,15 @@ def test_profile_from_config_copies_the_thermal_and_outage_flags() -> None:
         ds.profile_from_config(_config_with(has_boiler_plan=True)), resolve
     )
     assert "thermal" in _paths(boiler)
-    # The boiler device or forecast alone does not render the expected-boiler card.
-    assert "thermal" not in _paths(
-        build_dashboard(ds.profile_from_config(_config_with(has_boiler=True)), resolve)
+    # #3238: the boiler flag alone renders the boiler card (next legionella run)
+    # but not the plan markdown, which needs has_boiler_plan.
+    boiler_only = build_dashboard(
+        ds.profile_from_config(_config_with(has_boiler=True)), resolve
     )
+    assert "thermal" in _paths(boiler_only)
+    assert "boiler_plan" not in json.dumps(boiler_only)
+    assert "expected_boiler" not in json.dumps(boiler_only)
+    assert "expected_boiler" in json.dumps(boiler)
     cooling = build_dashboard(
         ds.profile_from_config(_config_with(has_heating_cooling=True)), resolve
     )
