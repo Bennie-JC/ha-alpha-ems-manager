@@ -22,6 +22,7 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
         "last_decision_reason",
         "last_return_to_emergency_at",
         "release_failed_at",
+        "release_withheld",
     ):
         assert block[key] is None
     assert block["release_failed"] is False
@@ -38,3 +39,20 @@ def test_the_unarmed_block_carries_the_reserved_restore_slots() -> None:
 
     block = backup_reserve_block(None)
     assert block["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
+
+
+def test_release_withheld_is_pinned_in_the_block() -> None:
+    writer = BackupReserveWriter()
+    assert backup_reserve_block(writer)["release_withheld"] is None
+    writer.release_withheld = {
+        "reason": "below_min_benefit",
+        "benefit_eur": 0.0,
+        "at": "2026-12-19T12:16:00+00:00",
+    }
+    block = backup_reserve_block(writer)
+    assert block["release_withheld"] == {
+        "reason": "below_min_benefit",
+        "benefit_eur": 0.0,
+        "at": "2026-12-19T12:16:00+00:00",
+    }
+    assert set(block["release_withheld"]) == {"reason", "benefit_eur", "at"}
