@@ -1458,6 +1458,7 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "boiler_legionella": boiler_legionella_report(
             coordinator, entry_options(coordinator)
         ),
+        "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
     }
 
 

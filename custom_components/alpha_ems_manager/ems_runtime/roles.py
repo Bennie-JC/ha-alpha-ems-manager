@@ -26,22 +26,51 @@ from ..storage import ROLE_KEYS
 _LOGGER = logging.getLogger(__name__)
 
 
-def role_entities(options: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
-    """Return ``{role: entity ids}`` for the roles that get a series here."""
+def _unreadable_unmapped(hass: Any, stat_id: str) -> bool:
+    """True when the statistic has a state that is not a power (e.g. kWh)."""
+    state = hass.states.get(stat_id)
+    if state is None:
+        return False
+    unit = getattr(state, "attributes", {}).get("unit_of_measurement")
+    return normalize_power_w(state.state, unit) is None
+
+
+def _split_role_sources(
+    options: Mapping[str, Any], hass: Any | None
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
     mapping = options.get(CONF_DEVICE_POWER_ENTITIES)
     if not isinstance(mapping, Mapping):
         mapping = {}
     out: dict[str, list[str]] = {}
+    unmapped: list[str] = []
     for stat_id, role in resolve_device_roles(options).items():
         if role not in ROLE_KEYS:
             continue
         power = mapping.get(stat_id)
         if isinstance(power, str) and power:
             out.setdefault(role, []).append(power)
+        elif hass is not None and _unreadable_unmapped(hass, stat_id):
+            unmapped.append(stat_id)
         else:
             _LOGGER.debug("Role sub-meter %s has no power entity mapped", stat_id)
             out.setdefault(role, []).append(stat_id)
-    return {role: tuple(ids) for role, ids in out.items()}
+    return {role: tuple(ids) for role, ids in out.items()}, tuple(unmapped)
+
+
+def role_entities(
+    options: Mapping[str, Any], hass: Any | None = None
+) -> dict[str, tuple[str, ...]]:
+    """Return ``{role: entity ids}`` for the roles that get a series here.
+
+    With ``hass``, an unmapped statistic whose state exists and is not a power
+    (a kWh energy) is skipped; see ``unmapped_role_sources``.
+    """
+    return _split_role_sources(options, hass)[0]
+
+
+def unmapped_role_sources(options: Mapping[str, Any], hass: Any) -> tuple[str, ...]:
+    """Statistic ids skipped by ``role_entities(options, hass)``."""
+    return _split_role_sources(options, hass)[1]
 
 
 def build_role_accumulators(
