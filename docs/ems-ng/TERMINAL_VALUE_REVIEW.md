@@ -170,8 +170,15 @@ SHAPE = "winter"
 def day(peak):
     if SHAPE == "winter":
         return [
-            0.335 if q < 24 else 0.36 if q < 36 else 0.34 if q < 64
-            else peak if q < 84 else 0.345
+            0.335
+            if q < 24
+            else 0.36
+            if q < 36
+            else 0.34
+            if q < 64
+            else peak
+            if q < 84
+            else 0.345
             for q in range(Q)
         ]
     out = []
@@ -199,9 +206,7 @@ def dp(imp, exp, start_k, terminal=None):
     """Min cost over the series; returns (cost, end_k path via policy)."""
     n = len(imp)
     top = int(U / STEP + 1e-9)
-    tv = [
-        terminal.value(k * STEP) if terminal else 0.0 for k in range(top + 1)
-    ]
+    tv = [terminal.value(k * STEP) if terminal else 0.0 for k in range(top + 1)]
     val = [-v for v in tv]  # cost-to-go at the end
     pol = []
     for t in range(n - 1, -1, -1):
@@ -259,9 +264,7 @@ def build(imp1, imp2, kind):
             imp2, exp_of(imp2), load_kwh, 0.0, BAT, max_high_import_eur_kwh=cap
         )
     if kind == "uncapped":  # candidate: no conservative cap on the outlook
-        return term.terminal_from_outlook(
-            imp2, exp_of(imp2), load_kwh, 0.0, BAT
-        )
+        return term.terminal_from_outlook(imp2, exp_of(imp2), load_kwh, 0.0, BAT)
 
 
 if __name__ == "__main__":
