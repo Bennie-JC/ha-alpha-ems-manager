@@ -104,6 +104,7 @@ from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
     cycles_per_year_estimate,
+    evidence_breakdown,
     time_bound_report,
 )
 from .ems.optimizer.params import WEAR_UNIT, provenance_report
@@ -2192,6 +2193,7 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "marginal_factor": inputs.get("marginal_factor"),
         "cpy_est": inputs.get("cpy_est"),
         "days_of_data": _wear_days_of_data(coordinator),
+        "evidence_breakdown": _wear_evidence_breakdown(coordinator),
         "calendar_life_years": inputs.get("calendar_life_years"),
         "calendar_life_years_source": inputs.get("calendar_life_years_source"),
         "marginal_wear_floor": inputs.get("marginal_wear_floor"),
@@ -2238,6 +2240,21 @@ def _wear_days_of_data(coordinator: Any) -> int | None:
         return None
     try:
         return cycles_per_year_estimate(days, None)[1]
+    except Exception:
+        return None
+
+
+def _wear_evidence_breakdown(coordinator: Any) -> dict[str, int | None] | None:
+    """Why days are (not) counted: counts only; None without a window."""
+    state = getattr(coordinator, "wear_exposure", None)
+    days = getattr(state, "days", None)
+    if not isinstance(days, dict):
+        return None
+    try:
+        out: dict[str, int | None] = dict(evidence_breakdown(days))
+        dropped = getattr(state, "dropped_on_restore", None)
+        out["dropped_on_restore"] = dropped if isinstance(dropped, int) else None
+        return out
     except Exception:
         return None
 

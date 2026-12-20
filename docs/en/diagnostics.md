@@ -371,7 +371,7 @@ The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, 
 `marginal_factor` (clamp of `cpy_est` over expected life cycles / `calendar_life_years`, between
 `marginal_wear_floor` and 1), `cpy_est` (equivalent full cycles per year over the rolling window,
 blended with a prior of 1 cycle per day while fewer than 14 days exist: 365 with no data),
-`days_of_data`, `calendar_life_years` and `calendar_life_years_source`, `marginal_wear_floor` and
+`days_of_data`, `evidence_breakdown` (counts only: `window_days`, `counted_days`, `below_min_step_quarters` for days under 72 measured step quarters, `no_step_data`, `min_step_quarters`, `dropped_on_restore`; null without a window), `calendar_life_years` and `calendar_life_years_source`, `marginal_wear_floor` and
 `marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (with `capacity_source`),
 `value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
 `average_eur_per_dc_kwh` (same as `base_value`),
