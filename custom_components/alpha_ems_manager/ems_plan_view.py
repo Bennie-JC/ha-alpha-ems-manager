@@ -355,6 +355,7 @@ def advice_action(row_action: str) -> str:
 REASON_RESERVE_FLOOR_HOLD: Final = "reserve_floor_hold"
 #: Row reason of the current quarter the raised backup reserve holds at 0 kW.
 REASON_RESERVE_HOLD: Final = "reserve_hold"
+REASON_FINANCIAL_CAP: Final = "financial_cap"
 #: Row reason of the current quarter shown with the modelled self-consume discharge.
 REASON_SELF_CONSUME_ESTIMATE: Final = "self_consume_estimate"
 
@@ -381,6 +382,7 @@ def lp_series_rows(
     max_discharge_kw: float | None = None,
     executed_floor_percent: float | None = None,
     effective_reserve_percent: float | None = None,
+    financial_cap: bool = False,
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
@@ -405,6 +407,10 @@ def lp_series_rows(
     stays ``hold`` at 0 kW with reason ``reserve_hold``; otherwise the modelled
     discharge keeps its row and gets reason ``self_consume_estimate``. Without
     it (None) the overlay behaves as before.
+
+    ``financial_cap`` (the desired reserve is above the realised one and no
+    financial write is left) turns a modelled hold that is not really held into
+    ``self_consume`` with reason ``financial_cap``.
 
     The rows this function rewrites (modelled overlay, dwell-smoothed hold,
     floor hold) stay consistent: ``import_kw``/``export_kw`` come from
@@ -461,11 +467,13 @@ def lp_series_rows(
         start = iso_utc(view.anchor + timedelta(hours=h * k))
         action = row.action
         modelled_kw: float | None = None
-        if (
-            action == "hold"
-            and hold_execution is not None
-            and hold_execution.decision == DECISION_MODEL_SELF_CONSUME
-            and hold_execution.quarter_start == start
+        if action == "hold" and (
+            financial_cap
+            or (
+                hold_execution is not None
+                and hold_execution.decision == DECISION_MODEL_SELF_CONSUME
+                and hold_execution.quarter_start == start
+            )
         ):
             modelled_kw = _modelled_discharge_kw(
                 view.load_kwh[k] / h, view.pv_kwh[k] / h, max_discharge_kw
@@ -486,7 +494,11 @@ def lp_series_rows(
                     hold_reason = REASON_RESERVE_HOLD
                 else:
                     action = "self_consume"
-                    hold_reason = REASON_SELF_CONSUME_ESTIMATE
+                    hold_reason = (
+                        REASON_FINANCIAL_CAP
+                        if financial_cap
+                        else REASON_SELF_CONSUME_ESTIMATE
+                    )
         # A sub-minimum export trades nothing (execution skips it): show the
         # battery covering the house, with the reason, not a sale.
         if action == "export" and row.not_executable == BELOW_MINIMUM:
