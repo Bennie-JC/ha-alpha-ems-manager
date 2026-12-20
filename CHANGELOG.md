@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.84]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.84.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.84.md). All proof is synthetic.
+
+### Added
+
+- Insight: `execution_gap` in the per-quarter `execution` evidence entry (`not_commanded`, `not_executed`, `discharged_instead`, else `null`) when a planned charge reached less than a quarter of the plan. (#3181; PR #3185)
+- Sensors: `battery_return` `daily_delta_eur` entries carry `soc_adjust_eur` and `total_eur`, and the sensor has `daily_delta_basis` (`realised_excluding_soc_revaluation`). (#3179; PR #3183)
+- Insight: `basis` (`baseline_cost_minus_realised_cost`) in the report `comparison`. (#3179; PR #3183)
+- Sensors: the realised savings attributes carry `wear_rate_applied_now_eur_per_dc_kwh`. (#3180; PR #3184)
+- Diagnostics: `wear_rate_audit` in the `wear_cost` block (`applied_now`, `sealed_days`, `evaluation_days`, `mismatch_days`, `reason`). (#3180; PR #3184)
+
+### Fixed
+
+- Finance: a sealed `finance_days` row whose day evaluation arrives after sealing is completed (`FinanceDayStore.complete_row`, `complete_finance_row` on day close, `complete_open_finance_rows` at setup). Only empty `actual_net_cost_eur`, `plain_self_consumption_cost_eur` and `missed_eur` are filled; existing values are never overwritten. (#3178; PR #3182)
+
+### Tests
+
+- Tests for the row completion, the day figure labels, the wear rate audit and the execution gap. (#3178, #3179, #3180, #3181)
+
 ## [1.0.0-beta.83]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.83.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.83.md). All proof is synthetic.
