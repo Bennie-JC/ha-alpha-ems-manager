@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_MIN_HOLD_S,
     MAX_WRITES_PER_DAY,
     MIN_WRITE_INTERVAL_S,
+    WRITE_LOG_MAX,
     BackupReserveWriteDisabled,
     BackupReserveWriter,
     effective_reserve,
@@ -431,6 +432,9 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "writes_today_financial_end",
         "writes_today_financial_reassert",
         "writes_total",
+        "financial_hold_available",
+        "financial_writes_remaining",
+        "write_log_today",
         "financial_target",
         "financial_until",
         "raised_reserve_active",
@@ -1113,18 +1117,86 @@ async def test_the_plan_ending_while_running_captures_the_memory(
     assert writer._real.financial_today == 1
 
 
-async def test_a_different_level_is_a_normal_financial_write(
+async def test_a_different_level_raise_inside_the_released_end_is_a_reassert(
     hub, armed_constants
 ) -> None:
     writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 59.0)  # the SoC drifted down during the restart
+    assert hub.writes[-1] == (FAKE_REGISTER, 59)
+    assert (writer._real.financial_today, writer._real.financial_reassert_today) == (
+        1,
+        1,
+    )
+    assert writer._released_level is None  # single use
+
+
+async def test_a_second_different_level_raise_is_a_normal_financial_write(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 59.0)  # re-assert, memory cleared
+    clk.t += MIN_WRITE_INTERVAL_S
+    writer.drop_financial()
+    await _iso_step(writer, clk, None)
+    writer._clear_released()  # a restart that lost the memory
     clk.t += MIN_WRITE_INTERVAL_S
     await _iso_step(writer, clk, 80.0)
     assert hub.writes[-1] == (FAKE_REGISTER, 80)
     assert (writer._real.financial_today, writer._real.financial_reassert_today) == (
         2,
-        0,
+        1,
     )
-    assert writer._released_level is None  # a new raise ends the memory
+
+
+async def test_two_restart_cycles_leave_the_financial_budget_untouched(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)  # one real hold write
+    for soc_target in (59.0, 58.0):  # setup, SoC one point lower, unload again
+        clk.t += MIN_WRITE_INTERVAL_S
+        await _iso_step(writer, clk, soc_target)
+        assert hub.writes[-1] == (FAKE_REGISTER, int(soc_target))
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer.drop_financial()
+        await _iso_step(writer, clk, None)
+    real = writer._real
+    assert real.financial_today == 1
+    assert real.financial_reassert_today == FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+
+
+async def test_a_different_level_reassert_beyond_its_cap_is_held_back(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    writer._real.financial_reassert_today = FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+    clk.t += MIN_WRITE_INTERVAL_S
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 59.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
+    assert writer._real.financial_reassert_today == 2
+    assert writer._real.financial_today == 1
+
+
+async def test_real_holds_alone_still_reach_the_financial_cap(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    for level in (60.0, 62.0, 64.0, 66.0):
+        await _iso_step(writer, clk, level)
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer._clear_released()  # no restart: nothing to re-assert
+        writer.drop_financial()
+        await _iso_step(writer, clk, None)
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer._clear_released()
+    assert writer._real.financial_today == FINANCIAL_MAX_WRITES_PER_DAY
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 68.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
 
 
 async def test_a_raise_after_the_released_end_is_a_normal_financial_write(
@@ -1353,3 +1425,86 @@ def test_the_reassert_counter_round_trips_and_resets() -> None:
     nextday = BackupReserveWriter()
     nextday.restore(stored, day="2026-12-20", now=0.0, age_s=None)
     assert nextday.snapshot()["writes_today_financial_reassert"] == 0
+
+
+# -- financial write budget and per-write log (diagnostics) ---------------------
+
+
+def test_the_budget_keys_start_full_and_the_log_empty() -> None:
+    snap = BackupReserveWriter().snapshot()
+    assert snap["financial_hold_available"] is True
+    assert snap["financial_writes_remaining"] == FINANCIAL_MAX_WRITES_PER_DAY
+    assert snap["write_log_today"] == []
+
+
+def test_four_financial_writes_exhaust_the_budget_and_are_logged() -> None:
+    writer = BackupReserveWriter()
+    ledger = writer._real
+    ledger.roll("d0")
+    for i in range(FINANCIAL_MAX_WRITES_PER_DAY):
+        ledger.record(float(i), f"t{i}", 50 + i, "financial", "written")
+    snap = writer.snapshot()
+    assert snap["financial_hold_available"] is False
+    assert snap["financial_writes_remaining"] == 0
+    assert snap["write_log_today"] == [
+        {"at": f"t{i}", "level": 50 + i, "kind": "financial", "reason": "written"}
+        for i in range(4)
+    ]
+    ledger.record(9.0, "tend", 10, "financial_end", "written")
+    snap = writer.snapshot()
+    assert snap["financial_writes_remaining"] == 0
+    assert snap["financial_hold_available"] is False
+    assert snap["write_log_today"][-1]["kind"] == "financial_end"
+
+
+def test_financial_end_writes_do_not_spend_the_financial_budget() -> None:
+    writer = BackupReserveWriter()
+    writer._real.record(0.0, "t0", 10, "financial_end", "written")
+    snap = writer.snapshot()
+    assert snap["financial_writes_remaining"] == FINANCIAL_MAX_WRITES_PER_DAY
+    assert snap["financial_hold_available"] is True
+
+
+def test_reassert_writes_count_toward_the_total_raise_cap() -> None:
+    # Same arithmetic as _held_back: financial + reassert must stay below 6.
+    writer = BackupReserveWriter()
+    ledger = writer._real
+    ledger.financial_today = 3
+    ledger.financial_reassert_today = 2
+    assert writer.snapshot()["financial_writes_remaining"] == 1
+    assert writer.financial_hold_available is True
+    ledger.financial_reassert_today = 3  # 3 + 3 reaches the total cap of 6
+    assert writer.snapshot()["financial_writes_remaining"] == 0
+    assert writer.financial_hold_available is False
+    assert (
+        BackupReserveWriter._held_back(ledger, 1e9, False, 60, 40, "financial")
+        == "pending_daily_cap"
+    )
+
+
+def test_the_write_log_is_bounded_and_resets_at_the_day_roll() -> None:
+    writer = BackupReserveWriter()
+    ledger = writer._real
+    ledger.roll("d0")
+    for i in range(WRITE_LOG_MAX + 5):
+        ledger.record(float(i), f"t{i}", 40, "emergency", "written")
+    log = writer.snapshot()["write_log_today"]
+    assert len(log) == WRITE_LOG_MAX <= 12
+    assert log[-1]["at"] == f"t{WRITE_LOG_MAX + 4}"
+    ledger.roll("d0")
+    assert len(writer.snapshot()["write_log_today"]) == WRITE_LOG_MAX
+    ledger.roll("d1")
+    assert writer.snapshot()["write_log_today"] == []
+
+
+async def test_a_real_write_is_logged_with_its_decision_reason(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 60.0)
+    (entry,) = writer.snapshot()["write_log_today"]
+    assert entry["kind"] == "financial"
+    assert entry["level"] == hub.writes[-1][1]
+    assert entry["reason"] == writer.last_decision_reason
+    assert set(entry) == {"at", "level", "kind", "reason"}
+    assert writer.snapshot()["financial_writes_remaining"] == 3

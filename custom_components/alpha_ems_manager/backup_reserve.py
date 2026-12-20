@@ -36,7 +36,7 @@ import asyncio
 import math
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -63,6 +63,8 @@ KIND_FINANCIAL_END: Final = "financial_end"
 KIND_FINANCIAL_REASSERT: Final = "financial_reassert"
 #: Raise writes (financial + re-assert) per day: the D-0380 figure.
 RAISE_MAX_WRITES_PER_DAY: Final = 6
+#: Longest per-day write log published in diagnostics (oldest dropped first).
+WRITE_LOG_MAX: Final = 12
 #: A read-back older than two probe rounds is stale.
 READBACK_MAX_AGE_S: Final = 2 * PROBE_INTERVAL_SECONDS
 
@@ -226,10 +228,13 @@ class _Ledger:
     last_at: float | None = None
     last_iso: str | None = None
     last_level: int | None = None
+    #: Today's writes (memory only, bounded): time, value, kind and reason.
+    write_log: list[dict[str, Any]] = field(default_factory=list)
 
     def roll(self, day: str) -> None:
         if self.day != day:
             self.day = day
+            self.write_log = []
             self.today = 0
             self.financial_today = 0
             self.financial_end_today = 0
@@ -244,8 +249,17 @@ class _Ledger:
         return self.last_at is None or now - self.last_at >= MIN_WRITE_INTERVAL_S
 
     def record(
-        self, now: float, iso: str, level: int, kind: str = KIND_EMERGENCY
+        self,
+        now: float,
+        iso: str,
+        level: int,
+        kind: str = KIND_EMERGENCY,
+        reason: str | None = None,
     ) -> None:
+        self.write_log.append(
+            {"at": iso, "level": level, "kind": kind, "reason": reason}
+        )
+        del self.write_log[:-WRITE_LOG_MAX]
         if kind == KIND_EMERGENCY:
             self.today += 1
         elif kind == KIND_FINANCIAL_END:
@@ -644,7 +658,6 @@ class BackupReserveWriter:
             if (
                 self._released_level is not None
                 and self._released_until_utc is not None
-                and target == self._released_level
                 and now_utc is not None
                 and now_utc < self._released_until_utc
             ):
@@ -669,7 +682,7 @@ class BackupReserveWriter:
         if kind == KIND_FINANCIAL_END:
             self.last_return_to_emergency_at = now_iso
         if not self.armed:
-            ledger.record(now, now_iso, target, kind)
+            ledger.record(now, now_iso, target, kind, self.last_decision_reason)
             self._fin_raised = fin_wins
             return
         await self._write_and_verify(ledger, now, now_iso, target, kind)
@@ -884,7 +897,7 @@ class BackupReserveWriter:
             self.armed = False
             return
         await self._read_flag()  # before the write; read only
-        ledger.record(now, now_iso, level, kind)
+        ledger.record(now, now_iso, level, kind, self.last_decision_reason)
         try:
             await self._write(register, level)
         except Exception:
@@ -901,6 +914,55 @@ class BackupReserveWriter:
         self.mismatch = True
         self._mismatch_level = level
         self.reason = self._mismatch_reason()
+
+    @property
+    def financial_hold_available(self) -> bool:
+        """Whether a financial raise would pass the daily caps (read only).
+
+        Mirrors the KIND_FINANCIAL cap conditions of ``_held_back``; the
+        outage and interval checks are not part of the budget.
+        """
+        ledger = self._real
+        return (
+            ledger.financial_today + ledger.financial_reassert_today
+            < RAISE_MAX_WRITES_PER_DAY
+            and ledger.financial_today < FINANCIAL_MAX_WRITES_PER_DAY
+        )
+
+    @property
+    def financial_raised_level(self) -> int | None:
+        """The financial level currently raised in the inverter, else ``None``."""
+        return self._fin_level if self._fin_raised else None
+
+    def financial_target_needs_write(self, target: float, soc: float) -> bool:
+        """Whether holding ``target`` now would need a new or changed raise write.
+
+        Read only; mirrors the level choice of ``_financial_level``. False only
+        while a raise is active and the level for this target stays inside the
+        hysteresis band of the raised level (nothing to write).
+        """
+        raised = self.financial_raised_level
+        wanted = effective_reserve(None, target, soc)
+        if raised is None or wanted is None:
+            return True
+        cap = effective_reserve(None, soc, soc) or raised
+        if cap < raised:
+            return True  # the SoC cap lowers the level: a write
+        return abs(min(wanted, cap) - raised) >= FINANCIAL_HYSTERESIS_PCT
+
+    @property
+    def financial_writes_remaining(self) -> int:
+        """Financial raises left today under both caps (>= 0)."""
+        ledger = self._real
+        return max(
+            0,
+            min(
+                FINANCIAL_MAX_WRITES_PER_DAY - ledger.financial_today,
+                RAISE_MAX_WRITES_PER_DAY
+                - ledger.financial_today
+                - ledger.financial_reassert_today,
+            ),
+        )
 
     # -- diagnostics ----------------------------------------------------------
 
@@ -945,6 +1007,9 @@ class BackupReserveWriter:
             "writes_today_financial_end": self._real.financial_end_today,
             "writes_today_financial_reassert": self._real.financial_reassert_today,
             "writes_total": self._real.total,
+            "financial_hold_available": self.financial_hold_available,
+            "financial_writes_remaining": self.financial_writes_remaining,
+            "write_log_today": [dict(e) for e in self._real.write_log],
             "financial_target": self._fin_target,
             "financial_until": self._financial_until_iso(),
             "raised_reserve_active": raised,

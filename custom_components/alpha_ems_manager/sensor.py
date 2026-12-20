@@ -508,15 +508,22 @@ def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
 
     Display only: execution keeps reading the translated ``hold`` row.
     """
+    capped = _financial_cap_active(coordinator)
     record = getattr(coordinator, "hold_execution_record", None)
-    if record is None or record.decision != DECISION_MODEL_SELF_CONSUME:
+    if not capped and (
+        record is None or record.decision != DECISION_MODEL_SELF_CONSUME
+    ):
         return None
     lp_view = getattr(coordinator, "lp_plan_view", None)
     view = lp_view() if callable(lp_view) else None
     k = _lp_current_index(view)
     if k is None:
         return None
-    if record.quarter_start != iso_utc(view.anchor + timedelta(hours=view.step_h * k)):
+    # A capped financial hold is self-consumption in every quarter, whether or
+    # not this quarter's record exists yet (no hold/self_consume flapping).
+    if not capped and record.quarter_start != iso_utc(
+        view.anchor + timedelta(hours=view.step_h * k)
+    ):
         return None
     row = _lp_current_row(coordinator, view)
     if row is None or row.action != "hold":
@@ -1432,16 +1439,46 @@ def _plan_limits_and_executed_floor(
     return limits, float(reserve.rounded_write_floor_percent)
 
 
-def _effective_reserve_percent(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the resolved backup reserve percent, or None (display only).
-
-    Reads ``backup_reserve.target_pct`` (emergency level or the financial layer's
-    effective reserve), never ``effective_min_soc_percent``.
-    """
-    value = getattr(getattr(coordinator, "backup_reserve", None), "target_pct", None)
+def _finite_pct(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value) if math.isfinite(value) else None
+
+
+def _realised_reserve_percent(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the reserve the inverter really holds (display only), or None.
+
+    The read-back, falling back to the last written level; without either the
+    desired ``target_pct``. Never ``effective_min_soc_percent``.
+    """
+    reserve = getattr(coordinator, "backup_reserve", None)
+    readback = _finite_pct(getattr(reserve, "readback_pct", None))
+    if readback is not None:
+        return readback
+    real = getattr(reserve, "_real", None)
+    written = _finite_pct(getattr(real, "last_level", None))
+    if written is not None:
+        return written
+    return _finite_pct(getattr(reserve, "target_pct", None))
+
+
+def _financial_cap_active(coordinator: AlphaEmsCoordinator) -> bool:
+    """True when the desired reserve is above the realised one and no raise is left."""
+    reserve = getattr(coordinator, "backup_reserve", None)
+    target = _finite_pct(getattr(reserve, "target_pct", None))
+    realised = _realised_reserve_percent(coordinator)
+    if target is None or realised is None or target <= realised:
+        return False
+    return getattr(reserve, "financial_hold_available", True) is False
+
+
+def _effective_reserve_percent(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the realised backup reserve percent, or None (display only).
+
+    The inverter's read-back (else the last written level), not the desired
+    ``backup_reserve.target_pct``: a capped financial hold must not show as hold.
+    """
+    return _realised_reserve_percent(coordinator)
 
 
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
@@ -1465,6 +1502,7 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
         max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
         executed_floor_percent=floor,
         effective_reserve_percent=_effective_reserve_percent(coordinator),
+        financial_cap=_financial_cap_active(coordinator),
     )
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
@@ -1713,14 +1751,16 @@ def _lp_next_self_consume(
     rows = plan_to_quarter_rows(
         view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
     )
-    first = next(
-        (i for i in range(k, len(rows)) if rows[i].action == ACTION_SELF_CONSUME),
-        None,
-    )
+    # Under a capped financial hold the inverter discharges, so hold rows count
+    # as self-consumption, like the plan overlay.
+    own = {ACTION_SELF_CONSUME}
+    if _financial_cap_active(coordinator):
+        own.add(ACTION_HOLD)
+    first = next((i for i in range(k, len(rows)) if rows[i].action in own), None)
     if first is None:
         return None
     last = first
-    while last + 1 < len(rows) and rows[last + 1].action == ACTION_SELF_CONSUME:
+    while last + 1 < len(rows) and rows[last + 1].action in own:
         last += 1
     step = timedelta(hours=view.step_h)
     start = view.anchor + step * first
@@ -1975,7 +2015,8 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     hold = getattr(coordinator, "hold_execution_record", None)
     max_kw = getattr(config, "battery_max_discharge_kw", None)
     reserve = _effective_reserve_percent(coordinator)
-    inputs = (limits, allow_grid, hold, max_kw, floor, reserve)
+    cap = _financial_cap_active(coordinator)
+    inputs = (limits, allow_grid, hold, max_kw, floor, reserve, cap)
     try:
         cached = _LP_SERIES_MEMO.get(coordinator)
     except TypeError:  # not weak-referenceable (a bare stub): no memo
@@ -1990,6 +2031,7 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
         max_discharge_kw=max_kw,
         executed_floor_percent=floor,
         effective_reserve_percent=reserve,
+        financial_cap=cap,
     )
     with contextlib.suppress(TypeError):
         _LP_SERIES_MEMO[coordinator] = ((view, *inputs), rows)

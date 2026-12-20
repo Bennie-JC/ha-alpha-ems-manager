@@ -431,8 +431,11 @@ Het blok `wear_cost.wear_rate_audit` controleert het slijtagetarief achter de fi
 Het heeft `applied_now` (gelijk aan `wear_cost.value`), `sealed_days` en `evaluation_days` (elk
 een lijst `{date, rate}` voor maximaal de nieuwste 31 dagen; `rate` is `null` als een dag er
 geen opslaat, nooit 0) en `mismatch_days` (dagen waarop beide tarieven bestaan en meer dan 1e-6
-verschillen). Het tarief in de evaluatie wordt zonder reserveverhoging opgeslagen, dus een klein
-legitiem verschil kan zichtbaar zijn. Een onleesbare bron geeft een lege lijst en een `reason`.
+verschillen). `applied_now_mismatch_days` toont de verzegelde dagen waarvan het tarief meer dan
+1e-6 afwijkt van `applied_now`, en `applied_now_mismatch` is `true` als er zo'n dag is. Onder de
+14 bewijsdagen gebruikt het toegepaste tarief een marginale factor van 1 en 365 cycli per jaar, dus
+het kan afwijken van de verzegelde tarieven; de afrekening bepaalt slijtage nu met dezelfde
+`apply_raise`-instelling als `applied_now`. Een onleesbare bron geeft een lege lijst en een `reason`.
 Dit is alleen weergave.
 
 ## Wordt PV-curtailment gepland?
