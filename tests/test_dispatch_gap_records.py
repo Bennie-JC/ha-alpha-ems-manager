@@ -432,6 +432,31 @@ async def test_charge_not_started_records_are_deduped_per_quarter_and_reason(
     assert payload["dispatch_gap_records"][0]["kind"] == "charge_not_started"
 
 
+async def test_not_started_charge_stays_in_the_decision_log_after_the_ring_rolls(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    q1 = quarter_at(10, 45, battery=2.0, authorised=2.0).quarter_start
+    coordinator._note_charge_not_started("no_soc_headroom", q1, 96.4)
+    for k in range(MAX_CONTROL_EVENTS_REPORTED + 5):
+        coordinator._note_charge_not_started(
+            "no_ownership", q1 + timedelta(minutes=15 * (k + 1)), None
+        )
+    assert not [
+        r
+        for r in coordinator.dispatch_gap_report
+        if r.get("quarter_start") == q1.isoformat()
+    ]
+    payload = await async_get_config_entry_diagnostics(hass, coordinator.config_entry)
+    kept = [
+        e
+        for e in payload["reserve_decision_log"]
+        if e["kind"] == "charge_not_started" and e["quarter_start"] == q1.isoformat()
+    ]
+    assert [e["reason"] for e in kept] == ["no_soc_headroom"]
+    assert kept[0]["value"] == 96.4
+
+
 async def test_booking_without_ownership_adds_one_no_ownership_record(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:

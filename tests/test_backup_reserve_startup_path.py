@@ -845,8 +845,10 @@ async def test_the_write_log_survives_the_real_restore_path(setup) -> None:
     ]
     s.coord.runtime_store.set_section("backup_reserve", {**_saved(s), "write_log": log})
     coord_mod._restore_backup_reserve(s.coord)
-    assert backup_reserve_block(s.coord.backup_reserve)["write_log_today"] == log
-    assert s.coord.backup_reserve.to_dict()["write_log"] == log
+    # Entries stored before #3257 carry no source: it is derived from the kind.
+    expected = [{**e, "source": "financial_plan"} for e in log]
+    assert backup_reserve_block(s.coord.backup_reserve)["write_log_today"] == expected
+    assert s.coord.backup_reserve.to_dict()["write_log"] == expected
 
 
 # -- the level over the first control round after a restart (#3253) ----------

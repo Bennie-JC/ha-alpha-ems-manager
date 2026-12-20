@@ -528,6 +528,7 @@ from .const import (
     REASON_VOCABULARY_QUARTER_COMPLETION,
     REASON_VOCABULARY_RUN_STOP,
     REFUSE_MODE_NOT_ACTIVE,
+    RESERVE_DECISION_LOG_MAX,
     RETENTION_GATE_NO_PV,
     ROI_MIN_SAMPLE_DAYS,
     ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
@@ -942,6 +943,7 @@ from .storage import (
     expected_quarters_for,
     index_for_start_utc,
     sanitise_diagnostics_counters,
+    sanitise_reserve_decisions,
     utc_midnight,
 )
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
@@ -2975,6 +2977,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Bounded trail of why a tick left a running dispatch alone and why a
         # campaign booking skipped energy. Diagnostics only (#2232).
         self._dispatch_gap_records: list[dict[str, Any]] = []
+        #: Reserve decisions (#3257), oldest first, capped at RESERVE_DECISION_LOG_MAX.
+        self._reserve_decisions: list[dict[str, Any]] = []
         # First export refusal per published net_export quarter, keyed by the ISO
         # start of that quarter (#2730). Evidence only.
         self._export_refusals: dict[str, dict[str, Any]] = {}
@@ -3705,6 +3709,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 writer = getattr(self, "backup_reserve", None)
                 if writer is not None:
                     writer.release_withheld = withheld
+                note = getattr(self, "_note_reserve_decision", None)
+                if withheld is not None and note is not None:
+                    note(
+                        "release_withheld",
+                        value=kept.get("financial_target"),
+                        source="financial_plan",
+                        reason=withheld.get("reason"),
+                        benefit_eur=withheld.get("benefit_eur"),
+                        at=withheld.get("at"),
+                    )
                 return kept
             writer = getattr(self, "backup_reserve", None)
             if writer is not None:
@@ -3736,7 +3750,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if now >= cap:
             return {}
         until = min(until, cap)
+        previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
+        note = getattr(self, "_note_reserve_decision", None)
+        if note is not None and (previous is None or previous[0] != target):
+            benefit = getattr(
+                getattr(self, "decision_explanation", None), "benefit_eur", None
+            )
+            note(
+                "financial_decision",
+                value=float(target),
+                source="financial_plan",
+                reason="raise",
+                benefit_eur=benefit if isinstance(benefit, float) else None,
+                at=now.isoformat(),
+            )
         return {
             "financial_target": float(target),
             "financial_until": time.monotonic() + (until - now).total_seconds(),
@@ -3761,8 +3789,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Financial reserve handover failed", exc_info=True)
                 financial = {}
             await self._async_run_backup_reserve_step(writer, now, **financial)
+            self._note_reserve_refusal(writer, now)
         except Exception:
             _LOGGER.debug("Backup reserve step failed", exc_info=True)
+
+    @callback
+    def _note_reserve_refusal(self, writer: Any, now: datetime) -> None:
+        """Log a write the writer held back, with its reason (#3257)."""
+        decision = getattr(writer, "last_decision_reason", None)
+        prefix = "held_back:"
+        if isinstance(decision, str) and decision.startswith(prefix):
+            self._note_reserve_decision(
+                "refusal",
+                value=getattr(writer, "pending_pct", None),
+                source="writer",
+                reason=decision[len(prefix) :],
+                at=now.isoformat(),
+            )
 
     async def async_release_financial_reserve(self) -> None:
         """Return a financially raised reserve to the emergency level (unload).
@@ -5561,6 +5604,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for g in self._dispatch_gap_records[:MAX_CONTROL_EVENTS_REPORTED]
             ],
             "export_refusals": [dict(r) for r in self._export_refusals.values()],
+            "reserve_decisions": [dict(d) for d in self._reserve_decisions],
             "stops": [self._stop_for_storage(e) for e in self._recent_stops],
         }
 
@@ -5600,6 +5644,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._restart_count = stored["restart_count"] + 1
             self._control_events = stored["events"][:MAX_CONTROL_EVENTS_REPORTED]
             self._dispatch_gap_records = stored["gaps"][:MAX_CONTROL_EVENTS_REPORTED]
+            self._reserve_decisions = sanitise_reserve_decisions(
+                stored.get("reserve_decisions")
+            )
             self._export_refusals = {}
             for record in stored["export_refusals"]:
                 key = record.get("quarter_start")
@@ -10796,6 +10843,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and record.get("reason") == reason
             ):
                 return
+        note = getattr(self, "_note_reserve_decision", None)
+        if note is not None:
+            note(
+                "charge_not_started",
+                value=soc_pct,
+                source="charge_start",
+                reason=reason,
+                quarter_start=key,
+            )
         self._note_dispatch_gap(
             {
                 "kind": "charge_not_started",
@@ -10805,6 +10861,80 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "soc_pct": soc_pct,
             }
         )
+
+    @callback
+    def _note_reserve_decision(
+        self,
+        kind: str,
+        *,
+        value: float | int | None,
+        source: str,
+        reason: str | None,
+        benefit_eur: float | None = None,
+        quarter_start: str | None = None,
+        at: str | None = None,
+    ) -> None:
+        """Keep one entry of the reserve decision log (#3257). Never raises.
+
+        Own bounded list (not the gap ring), saved with the diagnostics counters.
+        An entry equal to the latest one of its kind (apart from the time) is
+        not repeated, so a decision re-evaluated every cycle is logged once.
+        """
+        try:
+            entry = {
+                "at": at or dt_util.utcnow().isoformat(),
+                "kind": kind,
+                "value": value,
+                "source": source,
+                "benefit_eur": benefit_eur,
+                "reason": reason,
+                "quarter_start": quarter_start,
+            }
+            for previous in reversed(self._reserve_decisions):
+                if previous.get("kind") == kind:
+                    if all(
+                        previous.get(k) == entry[k]
+                        for k in (
+                            "value",
+                            "source",
+                            "benefit_eur",
+                            "reason",
+                            "quarter_start",
+                        )
+                    ):
+                        return
+                    break
+            self._reserve_decisions.append(entry)
+            del self._reserve_decisions[:-RESERVE_DECISION_LOG_MAX]
+            self._schedule_counters_save()
+        except Exception:  # evidence only, never blocks a refresh
+            _LOGGER.exception("Could not record the reserve decision")
+
+    @property
+    def reserve_decision_log(self) -> list[dict[str, Any]]:
+        """Return every reserve write and decision, oldest first (#3257).
+
+        Writes come from the writer's ``write_log_today`` (no second write log);
+        decisions, refusals and not-started charges from the stored list.
+        """
+        entries: list[dict[str, Any]] = []
+        writer = getattr(self, "backup_reserve", None)
+        real = getattr(writer, "_real", None)
+        for w in list(getattr(real, "write_log", None) or []):
+            entries.append(
+                {
+                    "at": w.get("at"),
+                    "kind": f"write_{w.get('kind')}",
+                    "value": w.get("level"),
+                    "source": w.get("source"),
+                    "benefit_eur": None,
+                    "reason": w.get("reason"),
+                    "quarter_start": None,
+                }
+            )
+        entries.extend(dict(d) for d in self._reserve_decisions)
+        entries.sort(key=lambda e: str(e.get("at") or ""))
+        return entries
 
     @callback
     def _note_booking_skip(self, reason: str, energy_kwh: float, booked: bool) -> None:

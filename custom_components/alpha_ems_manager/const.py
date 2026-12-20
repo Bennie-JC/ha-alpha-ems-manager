@@ -1558,6 +1558,9 @@ CONTROL_POWER_DECIMALS: Final = 1
 #: Recent control events described individually in diagnostics, newest first.
 #: Held to the same sixteen-entry ceiling as every other diagnostics list.
 MAX_CONTROL_EVENTS_REPORTED: Final = 16
+#: Reserve decisions kept for ``reserve_decision_log`` (#3257): a list of its own,
+#: so the sixteen-entry gap ring cannot overwrite them.
+RESERVE_DECISION_LOG_MAX: Final = 100
 # Why a tick left a running dispatch alone, and why a booking skipped energy.
 TICK_RETURN_NO_OWNERSHIP: Final = "tick_no_ownership"
 TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
