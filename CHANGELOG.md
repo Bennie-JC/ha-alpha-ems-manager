@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.87]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.87.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.87.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Added
+
+- Boiler legionella: run recognition, persisted window list, `next_due`, recorder backfill and planning of the run's extra energy; Dutch boiler dashboard card. (#3246, #3247, #3265, #3268)
+- Daily performance: actual versus hindsight optimum on one cost basis, failing loudly when the optimum is worse. (#3229, #3230)
+- Diagnostics: reserve decision log, read-back age, SoC-capped financial target, price cross-check status, 2027 tariff gate fields. (#3244, #3280, #3282, #3283, #3284)
+- Load forecast corrected per part of the day from the actual load so far. (#3261)
+- `startup_check` steering status during the restart gate. (#3220)
+
+### Changed
+
+- Financial hold: combined raise cap, small SoC drops ignored, restore after a spent plan-update budget and across a restart, raise kept until the charge has SoC headroom, minimum estimated benefit before release. (#3228, #3242, #3267, #3269, #3279)
+- Backup reserve: `write_log_today` persisted across a restart, reserve level proven right after a restart, read-back refreshed every 5 minutes. (#3241, #3264, #3283)
+- Plan and quarter decision state the executable action with a separate reason when a hold cannot be executed. (#3281)
+- Wear: smooth blend of the cycles-per-year estimate instead of the hard 14-day gate; diagnostics show why evidence days are not counted. (#3215, #3216)
+- Boiler permission has one source of truth, `permit_boiler`; the legacy flag is retired. (#3243)
+- Role sub-meters without a usable power entity are reported. (#3271)
+
+### Fixed
+
+- The short dead-man read-back is no longer judged "not applied" after a restart. (#3221)
+- After a dead-man stop the legacy Force Charging arm is skipped cleanly without an ERROR. (#3245)
+- The repeated EV charger unavailable warning after an HA restart is rate-limited. (#3285)
+- Boiler legionella run energy is kept out of learned boiler demand. (#3248)
+
+### Tests
+
+- Pins: shifting discharge carries no extra wear, zero-benefit charge releases nothing, 31-12 plan with an incomplete 2027 profile, dashboard e2e without missing entities; research test of the terminal battery value. (#3259, #3260, #3262, #3270, #3286)
+
 ## [1.0.0-beta.86]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.86.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.86.md). All proof is synthetic; nothing is proven on the installation yet.
