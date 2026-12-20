@@ -71,6 +71,7 @@ def _all_blockers(monkeypatch):
         + steering_blockers(replace(worst, blocked_unconfirmed_tariffs=True))
         + steering_blockers(replace(worst, lp_recovering=True))
         + steering_blockers(replace(worst, lp_recovery_timed_out=True))
+        + steering_blockers(replace(worst, lp_recovering=True, lp_startup_check=True))
     )
 
 
@@ -163,6 +164,14 @@ def test_gate_pending_keeps_the_recovering_blocker_for_all_components(
     for component in ("battery", "ev", "boiler", "airco"):
         assert f"{component}.recovering" in codes_, component
     assert "battery.not_planned" not in codes_
+
+
+def test_startup_check_state_and_texts_exist_in_both_languages() -> None:
+    assert "battery_startup_check" in ss.STATE_OPTIONS
+    for language in ("en", "nl"):
+        texts = _load(language)
+        assert texts["steering_status_blocker_battery_startup_check"]
+        assert texts["steering_status_step_battery_startup_check"]
 
 
 def test_nl_and_en_texts_differ() -> None:
@@ -291,7 +300,7 @@ def _device_coordinator(*, mode="active", written=True, ledger=None, **flags):
     )
     options = {
         "ev_control_enabled": True,
-        "boiler_control_enabled": True,
+        "permit_boiler": True,
         "airco_control_enabled": True,
         "airco_devices": ["synthetic-airco-a", "synthetic-airco-b"],
         "permit_pv_curtail": True,

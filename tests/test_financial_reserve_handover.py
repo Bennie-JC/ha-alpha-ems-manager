@@ -7,25 +7,45 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from freezegun import freeze_time
 
 from custom_components.alpha_ems_manager import coordinator as mod
+from custom_components.alpha_ems_manager.alphaess_device import (
+    BACKUP_RESERVE_WRITE_REGISTER,
+    NEVER_WRITE_REGISTERS,
+)
 from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
+    FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
+    FINANCIAL_SMALL_DROP_PCT,
     BackupReserveWriter,
 )
-from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+from custom_components.alpha_ems_manager.backup_reserve import (
+    MIN_WRITE_INTERVAL_S as MIN_WRITE_INTERVAL_S,
+)
+from custom_components.alpha_ems_manager.const import (
+    CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
+    CONTROL_MODE_ACTIVE,
+)
 from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target import (
     financial_reserve_target,
 )
+from custom_components.alpha_ems_manager.ems.insight.explain import Action
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems_plan_view import (
     HoldExecutionRecord,
+    LpPlanView,
     build_plan_view,
     lp_series_rows,
 )
 
+from .ems.insight.test_decision_text import CONFIRMED, UNCONFIRMED
+from .ems.insight.test_decision_text import _explain as _explain_decision
+from .ems.insight.test_decision_text import _step as _decision_step
 from .ems.integration.conftest import requires_solver
 from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
+from .test_backup_reserve_startup_path import setup  # noqa: F401
 from .test_backup_reserve_writer import Driver, FakeHub, _fin, _writer
 
 
@@ -56,6 +76,30 @@ def test_handover_carries_target_end_and_soc() -> None:
     assert out["financial_target"] == 55.0
     assert out["soc_pct"] == 55.5
     assert out["financial_until"] - before == pytest.approx(3600.0, abs=5.0)
+
+
+@requires_solver
+async def test_handover_at_a_fractional_soc_writes_at_most_floor_soc() -> None:
+    hub = FakeHub()
+    writer = _writer(hub)
+    out = _coord(soc=60.8, writer=writer)(START)
+    assert out["financial_target"] <= 60.0
+    await writer.async_step(
+        now=time.monotonic(),
+        day="d0",
+        now_iso="2026-12-20T12:00:00+00:00",
+        option_on=True,
+        hub_set=True,
+        reserve_pct=20.0,
+        cutoff_pct=10.0,
+        outage_suspected=False,
+        financial_target=out["financial_target"],
+        financial_until=out["financial_until"],
+        soc_pct=out["soc_pct"],
+    )
+    assert hub.writes
+    assert all(level <= 60 for _, level in hub.writes)
+    assert writer.snapshot()["financial_target_capped"] <= 60
 
 
 @requires_solver
@@ -214,3 +258,730 @@ async def test_executed_plan_rows_carry_no_hold_and_the_reserve_stays_emergency(
     await _fin(driver, 20.0, None, soc=55.5, until=None)
     assert driver.writer.target_pct == 20
     assert driver.writer.financial_raised_level is None
+
+
+# -- keep the raise while the planned charge has no SoC headroom (#3222) ------
+
+
+def _rows(*specs):
+    """Plan rows from ``(minutes, action, battery_kw)`` tuples, 15 min apart."""
+    return [
+        {
+            "start": (START + timedelta(minutes=m)).isoformat(),
+            "action": a,
+            "battery_kw": kw,
+        }
+        for m, a, kw in specs
+    ]
+
+
+class _Handover:
+    def __init__(self, monkeypatch, *, soc=96.4, capacity=10.0, rows=None) -> None:
+        self.rows = rows
+        self.soc = soc
+        monkeypatch.setattr(mod, "lp_series_rows", lambda *a, **k: self.rows)
+        self.coord = SimpleNamespace(
+            control_mode=CONTROL_MODE_ACTIVE,
+            config=SimpleNamespace(
+                control_execution_enabled=True,
+                allow_grid_charging=True,
+                battery_capacity_kwh=capacity,
+            ),
+            _outage_gate_open=lambda: False,
+            lp_plan_view=lambda: None,
+            _read_soc_percent=lambda: self.soc,
+            _reserve_percent_now=lambda: 20.0,
+            backup_reserve=None,
+            _dispatch_gap_records=[],
+        )
+        cls = mod.AlphaEmsCoordinator
+        self.coord._note_dispatch_gap = lambda r: (
+            self.coord._dispatch_gap_records.insert(0, r)
+        )
+        self.coord._note_charge_not_started = cls._note_charge_not_started.__get__(
+            self.coord
+        )
+        self.run = cls._financial_reserve_handover.__get__(self.coord)
+
+
+_HOLD_THEN_CHARGE = [(0, "hold", 0.0), (15, "charge", 5.12), (30, "charge", 5.12)]
+_HOLD_LONG = [
+    (0, "hold", 0.0),
+    (15, "hold", 0.0),
+    (30, "charge", 5.12),
+    (45, "discharge", -3.0),
+]
+
+
+def test_raise_is_kept_through_a_charge_row_without_headroom(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    first = h.run(START)
+    assert first["financial_target"] == 96.0
+    h.rows = _rows(*_HOLD_LONG)
+    # 96.4 % of 10 kWh: 0.36 kWh headroom < min(1.28, 1.0)
+    out = h.run(START + timedelta(minutes=30))
+    assert out["financial_target"] == 96.0
+    assert out["soc_pct"] == 96.4
+    assert h.coord._financial_anchor == START
+    assert out["financial_until"] > time.monotonic()
+    records = h.coord._dispatch_gap_records
+    assert len(records) == 1
+    assert records[0]["kind"] == "charge_not_started"
+    assert records[0]["reason"] == "no_soc_headroom"
+    assert records[0]["soc_pct"] == 96.4
+    assert records[0]["quarter_start"] == (START + timedelta(minutes=30)).isoformat()
+    # Repeated cycle in the same quarter: still kept, no second record.
+    h.run(START + timedelta(minutes=31))
+    assert len(h.coord._dispatch_gap_records) == 1
+
+
+def test_raise_is_released_once_the_charge_is_startable(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.soc = 80.0  # 2 kWh headroom
+    assert h.run(START + timedelta(minutes=30)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+    assert h.coord._dispatch_gap_records == []
+
+
+def test_raise_is_released_when_the_remembered_end_has_passed(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    first = h.run(START)
+    assert first
+    # The remembered end is the start of the discharge row (45 min).
+    assert h.run(START + timedelta(minutes=46)) == {}
+    assert h.coord._financial_anchor is None
+
+
+@pytest.mark.parametrize("capacity", [None, 0.0])
+def test_unknown_capacity_counts_as_startable(monkeypatch, capacity) -> None:
+    h = _Handover(monkeypatch, capacity=capacity, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_unknown_soc_counts_as_startable(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.soc = None
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_no_keep_without_a_remembered_raise(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_THEN_CHARGE))
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._dispatch_gap_records == []
+
+
+def test_keep_stops_at_the_twelve_hour_cap(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.coord._financial_anchor = START - timedelta(hours=11, minutes=50)
+    h.coord._financial_last = (96, START + timedelta(hours=5))
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_a_non_charge_row_after_a_hold_releases(monkeypatch) -> None:
+    h = _Handover(monkeypatch, rows=_rows(*_HOLD_LONG))
+    h.run(START)
+    h.rows = _rows((0, "hold", 0.0), (15, "self_consume", -1.0), (60, "hold", 0.0))
+    assert h.run(START + timedelta(minutes=20)) == {}
+
+
+# -- boundary of the startability rule and the real writer (#3222) ------------
+
+
+def _rows_kw(kw: float):
+    return _rows(
+        (0, "hold", 0.0), (15, "hold", 0.0), (30, "charge", kw), (45, "discharge", -3.0)
+    )
+
+
+@pytest.mark.parametrize(
+    ("kw", "soc", "kept"),
+    [
+        # Row of 1.28 kWh: the 1.0 kWh floor is the bound (capacity 10 kWh).
+        (5.12, 90.0, False),  # headroom 1.0 == bound: startable
+        (5.12, 90.1, True),  # just below
+        # Row of 0.5 kWh (smaller than 1.0): the row energy is the bound.
+        (2.0, 95.0, False),  # headroom 0.5 == bound: startable
+        (2.0, 95.1, True),  # just below
+        (2.0, 92.0, False),  # 0.8 kWh headroom is enough for a 0.5 kWh row
+    ],
+)
+def test_startability_boundary(monkeypatch, kw, soc, kept) -> None:
+    h = _Handover(monkeypatch, soc=soc, rows=_rows_kw(kw))
+    assert h.run(START)
+    out = h.run(START + timedelta(minutes=30))
+    assert bool(out) is kept
+
+
+async def test_kept_raise_is_a_no_op_for_the_real_writer(
+    monkeypatch,
+) -> None:
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    h = _Handover(monkeypatch, soc=96.4, rows=_rows_kw(5.12))
+
+    async def feed(out) -> None:
+        until = driver.t + (out["financial_until"] - time.monotonic())
+        await _fin(driver, 20.0, out["financial_target"], out["soc_pct"], until=until)
+
+    await feed(h.run(START))
+    ledger = driver.writer._real
+    writes = list(hub.writes)
+    counters = (ledger.financial_today, ledger.financial_reassert_today)
+    assert writes and writes[-1][1] == 96  # the hold raised the reserve
+    assert driver.writer.financial_raised_level == 96
+
+    kept = h.run(START + timedelta(minutes=30))
+    assert kept["financial_target"] == 96.0
+    await feed(kept)
+    await feed(h.run(START + timedelta(minutes=31)))
+    assert hub.writes == writes  # no release, no new write
+    assert (ledger.financial_today, ledger.financial_reassert_today) == counters
+    level = driver.writer.financial_raised_level
+    assert level is not None and 20 <= level <= 96  # [emergency, floor(SoC)]
+
+
+# -- the same case through the real step, writer and plan rows (#3249) --------
+
+_NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+_CHARGE_AC_KWH = 0.87  # one 15 min quarter, benefit EUR 0.00
+_EMERGENCY_STATES = [
+    pytest.param(15.0, id="emergency-off"),
+    pytest.param(20.0, id="emergency-on-not-raised"),
+    pytest.param(40.0, id="emergency-on-raised"),
+]
+
+
+def _plan_step(i: int, charge: float = 0.0, discharge: float = 0.0) -> SimpleNamespace:
+    return SimpleNamespace(
+        step=i,
+        import_kwh=charge,
+        export_kwh=0.0,
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        grid_charge_kwh=charge,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=9.6,
+        stored_energy_value_eur_kwh=0.1,
+    )
+
+
+def _charge_view() -> LpPlanView:
+    """Hold, one 0.87 kWh charge quarter (benefit 0.00), then a discharge."""
+    steps = (
+        _plan_step(0),
+        _plan_step(1, charge=_CHARGE_AC_KWH),
+        _plan_step(2, discharge=1.0),
+        _plan_step(3, discharge=1.0),
+    )
+    return LpPlanView(
+        anchor=_NOW,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.2,) * 4,
+        export_price=(0.05,) * 4,
+        load_kwh=(0.1,) * 4,
+        pv_kwh=(0.0,) * 4,
+        soc0_kwh=9.64,
+    )
+
+
+class _Cfg:
+    """The real config with the plan-related fields set."""
+
+    control_execution_enabled = True
+    allow_grid_charging = True
+    battery_capacity_kwh = 10.0  # not the default capacity
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _real_step_setup(s, view, soc, emergency) -> None:
+    c = s.coord
+    c._outage_gate_open = lambda: False
+    c.control_mode = CONTROL_MODE_ACTIVE
+    c.config = _Cfg(c.config)
+    c.lp_plan_view = lambda: view
+    c._read_soc_percent = lambda: soc[0]
+    c._reserve_percent_now = lambda: emergency
+
+
+def _counters(s) -> dict:
+    d = s.coord.backup_reserve.to_dict()
+    return {k: d[k] for k in d if k.startswith("writes_today")}
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_keeps_a_held_raise_for_a_zero_benefit_charge_without_headroom(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, emergency)
+    rows = lp_series_rows(view, None, True)
+    assert [r["action"] for r in rows[:2]] == ["hold", "charge"]
+    assert rows[1]["battery_kw"] == pytest.approx(_CHARGE_AC_KWH * 4)
+
+    # Round 1 (hold quarter): the raise goes to floor(96.4) = 96.
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    writer = s.coord.backup_reserve
+    assert writer.financial_raised_level == 96
+    writes = list(s.hub.writes)
+    calls = list(s.service_calls)
+    counters = _counters(s)
+
+    # Round 2 (charge quarter, 0.36 kWh headroom < 0.87 kWh row): keep.
+    later = _NOW + timedelta(minutes=16)
+    with freeze_time(later):
+        out = s.coord._financial_reserve_handover(later)
+        await s.coord._async_backup_reserve_step(later)
+    assert out["financial_target"] == 96.0
+    assert s.hub.writes == writes  # AC-1: no reserve write
+    assert s.service_calls == calls
+    assert _counters(s) == counters  # AC-2: nothing spent
+    assert writer.financial_raised_level == 96
+    gaps = [
+        g for g in s.coord._dispatch_gap_records if g["kind"] == "charge_not_started"
+    ]
+    assert len(gaps) == 1  # AC-3
+    assert gaps[0]["reason"] == CHARGE_NOT_STARTED_NO_SOC_HEADROOM
+    assert gaps[0]["reason"] == "no_soc_headroom"
+    assert gaps[0]["soc_pct"] == 96.4
+    addresses = {a for a, _ in s.hub.writes}
+    assert addresses == {BACKUP_RESERVE_WRITE_REGISTER}
+    assert not addresses & set(NEVER_WRITE_REGISTERS)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_releases_the_raise_when_the_charge_can_start(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    soc = [96.4]
+    _real_step_setup(s, _charge_view(), soc, emergency)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+
+    soc[0] = 80.0  # 2 kWh headroom: the charge is startable (AC-4)
+    later = _NOW + timedelta(minutes=16)
+    assert s.coord._financial_reserve_handover(later) == {}
+    await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes[-1][0] == BACKUP_RESERVE_WRITE_REGISTER
+    assert s.hub.writes[-1][1] < 96  # released towards the emergency level
+    assert not [
+        g for g in s.coord._dispatch_gap_records if g["kind"] == "charge_not_started"
+    ]
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_ignores_a_small_soc_drop_while_the_raise_holds(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """A SoC drop below the held level follows it; a plan-only small drop waits.
+
+    #3254 AC-1 ignores a small lowering of the plan target, but the held level
+    is never above floor(SoC): 98 -> SoC 96.4 writes 96, as before #3254.
+    """
+    s = setup
+    soc = [98.4]
+    _real_step_setup(s, _charge_view(), soc, emergency)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 98)
+    writer = s.coord.backup_reserve
+
+    soc[0] = 96.4  # a 2 point drop, below FINANCIAL_SMALL_DROP_PCT
+    assert FINANCIAL_SMALL_DROP_PCT > 98 - 96
+    later = _NOW + timedelta(minutes=10)
+    with freeze_time(later):
+        out = s.coord._financial_reserve_handover(later)
+        await s.coord._async_backup_reserve_step(later)
+    assert out["financial_target"] == 96.0
+    # The held level 98 is above floor(SoC): the target follows to 96 at once
+    # (the write itself waits for the normal write interval, as before #3254).
+    assert writer.target_pct == 96
+    assert writer.snapshot()["target_source"] == "financial"
+    assert writer.financial_target_needs_write(100.0, 100.4) is True
+
+
+# -- restore a released hold when the plan-update budget is spent (#3255) -----
+
+
+def _released_state(s, emergency, *, until, fin_today=3, reassert=0) -> None:
+    """The hold was released (never started); plan updates spent, inverter at
+    the emergency level, the released memory valid until ``until``."""
+    w = s.coord.backup_reserve
+    w.drop_financial()
+    w._fin_raised = False
+    w._clear_released()
+    w._released_level = 96
+    w._released_until_utc = until.timestamp()
+    w._real.financial_today = fin_today
+    w._real.financial_reassert_today = reassert
+    w._real.last_at = None
+    s.hub.value = int(emergency)
+    w.readback_pct = float(emergency)
+    w._real.last_level = int(emergency)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_restores_a_released_hold_with_a_spent_plan_budget(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    _released_state(s, emergency, until=_NOW + timedelta(hours=1))
+    # Plan updates stop at 3 (4-cap minus the reserved restore room).
+    assert writer.financial_hold_available is False
+    assert writer.financial_restore_available(_NOW.timestamp()) is True
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    snap = writer.snapshot()
+    assert snap["writes_today_financial"] == 3
+    assert snap["writes_today_financial_reassert"] == 1
+    assert writer.financial_raised_level == 96
+    assert writer.target_pct >= 96 > emergency
+    assert s.hub.writes[-1][1] >= max(int(emergency), 10)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_restore_obeys_the_combined_cap(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """Restores at sums 3, 4, 5 are written; the sum-6 restore is refused."""
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    for reassert in (0, 1, 2):
+        _released_state(
+            s, emergency, until=_NOW + timedelta(hours=1), reassert=reassert
+        )
+        before = len(s.hub.writes)
+        now = _NOW + timedelta(seconds=10 * reassert)
+        await s.coord._async_backup_reserve_step(now)
+        assert len(s.hub.writes) == before + 1
+        assert s.hub.writes[-1][1] == 96
+        assert writer.snapshot()["writes_today_financial_reassert"] == reassert + 1
+        assert writer.snapshot()["writes_today_financial"] == 3
+    _released_state(s, emergency, until=_NOW + timedelta(hours=1), reassert=3)
+    assert writer.financial_restore_available(_NOW.timestamp()) is False
+    before = len(s.hub.writes)
+    await s.coord._async_backup_reserve_step(_NOW + timedelta(seconds=40))
+    assert len(s.hub.writes) == before
+    assert writer.snapshot()["writes_today_financial_reassert"] == 3
+    # The writer itself refuses a restore at the combined cap.
+    await writer.async_step(
+        now=time.monotonic(),
+        day=_NOW.date().isoformat(),
+        now_iso=_NOW.isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=float(emergency),
+        cutoff_pct=10.0,
+        outage_suspected=False,
+        financial_target=96.0,
+        financial_until=time.monotonic() + 3600,
+        soc_pct=96.4,
+    )
+    assert writer.last_decision_reason.endswith("pending_daily_cap")
+    assert len(s.hub.writes) == before
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_an_expired_release_memory_restores_nothing(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    _released_state(s, emergency, until=_NOW - timedelta(seconds=1))
+    assert writer.financial_restore_available(_NOW.timestamp()) is False
+    assert s.coord._financial_reserve_handover(_NOW) == {}
+    before = len(s.hub.writes)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert len(s.hub.writes) == before
+    assert writer.snapshot()["writes_today_financial_reassert"] == 0
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+@pytest.mark.parametrize("age_s", [7200.0, 5.0], ids=["old-write", "young-write"])
+async def test_restart_restores_a_released_hold_with_a_spent_plan_budget(
+    setup,  # noqa: F811
+    emergency,
+    age_s,
+) -> None:
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    s.hub.value = int(emergency)
+    raw = {
+        "day": _NOW.date().isoformat(),
+        "today": 3,
+        "total": 3,
+        "financial_today": 3,
+        "financial_reassert_today": 0,
+        "last_at": (_NOW - timedelta(seconds=age_s)).isoformat(),
+        "last_level": int(emergency),
+        "released_level": 96,
+        "released_until": (_NOW + timedelta(hours=1)).isoformat(),
+    }
+    writer.restore(
+        raw,
+        day=_NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=age_s,
+        now_utc=_NOW.timestamp(),
+    )
+    assert writer.financial_restore_available(_NOW.timestamp()) is True
+    s.hub.writes.clear()
+    today_before = writer.snapshot()["writes_today"]
+    await s.coord._async_backup_reserve_step(_NOW)
+    snap = writer.snapshot()
+    if age_s > 3600:
+        assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+        assert snap["writes_today_financial"] == 3
+        assert snap["writes_today_financial_reassert"] == 1
+        assert snap["writes_today"] == today_before + 1
+    else:
+        assert s.hub.writes == []
+        assert "pending_interval" in writer.last_decision_reason
+        assert snap["writes_today_financial_reassert"] == 0
+        assert snap["writes_today"] == today_before
+        # The next round after the interval writes the restore.
+        s.hub.writes.clear()
+        writer._real.last_at -= MIN_WRITE_INTERVAL_S  # the interval has passed
+        await s.coord._async_backup_reserve_step(_NOW)
+        assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+        assert writer.snapshot()["writes_today_financial_reassert"] == 1
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_restore_spends_no_emergency_write_and_never_blocks_one(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """AC-4: a restore uses the reassert budget only, also at the combined cap."""
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    _released_state(s, emergency, until=_NOW + timedelta(hours=1), reassert=2)
+    emergency_before = writer.snapshot()["writes_today_emergency"]
+    await s.coord._async_backup_reserve_step(_NOW)
+    snap = writer.snapshot()
+    assert s.hub.writes[-1][1] == 96
+    assert snap["writes_today_financial_reassert"] == 3  # combined sum is now 6
+    assert snap["writes_today_emergency"] == emergency_before  # none consumed
+    # The combined raise cap is spent, yet an emergency raise is still written.
+    writer.drop_financial()
+    writer._fin_raised = False
+    writer._clear_released()
+    writer.readback_pct = float(emergency)
+    writer._real.last_level = int(emergency)
+    writer._real.last_at = None
+    s.hub.value = int(emergency)
+    higher = int(emergency) + 5
+    before = len(s.hub.writes)
+    await writer.async_step(
+        now=time.monotonic(),
+        day=_NOW.date().isoformat(),
+        now_iso=_NOW.isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=float(higher),
+        cutoff_pct=10.0,
+        outage_suspected=False,
+    )
+    assert s.hub.writes[before:] == [(BACKUP_RESERVE_WRITE_REGISTER, higher)]
+    assert writer.snapshot()["writes_today_emergency"] == emergency_before + 1
+    assert writer.snapshot()["writes_today_financial_reassert"] == 3
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+@pytest.mark.parametrize(
+    ("extra_s", "restored"), [(0, True), (1, False)], ids=["at-12h", "past-12h"]
+)
+async def test_restart_restore_is_bounded_by_the_twelve_hour_cap(
+    setup,  # noqa: F811
+    emergency,
+    extra_s,
+    restored,
+) -> None:
+    """AC-4: a stored release end beyond FINANCIAL_MAX_RAISE_S restores nothing."""
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    s.hub.value = int(emergency)
+    until = _NOW + timedelta(seconds=FINANCIAL_MAX_RAISE_S + extra_s)
+    raw = {
+        "day": _NOW.date().isoformat(),
+        "today": 3,
+        "total": 3,
+        "financial_today": 3,
+        "last_at": (_NOW - timedelta(hours=2)).isoformat(),
+        "last_level": int(emergency),
+        "released_level": 96,
+        "released_until": until.isoformat(),
+    }
+    writer.restore(
+        raw,
+        day=_NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=7200.0,
+        now_utc=_NOW.timestamp(),
+    )
+    assert writer.financial_restore_available(_NOW.timestamp()) is restored
+    s.hub.writes.clear()
+    await s.coord._async_backup_reserve_step(_NOW)
+    expected = [(BACKUP_RESERVE_WRITE_REGISTER, 96)] if restored else []
+    assert s.hub.writes == expected
+
+
+# -- a charge below the minimum benefit does not release the hold (#3256) -----
+
+
+def _charge_explanation(
+    stored_value: float, assessment=CONFIRMED, action=Action.CHARGE
+):
+    """The real ``explain_decision`` for a 1 kWh charge: benefit = value - 0.20."""
+    step = _decision_step(
+        charge_ac_kwh=1.0,
+        import_kwh=1.0,
+        soc_kwh=6.0,
+        stored_energy_value_eur_kwh=stored_value,
+    )
+    return _explain_decision(step, action, assessment, import_price=0.2)
+
+
+def _low_benefit_handover(monkeypatch, explanation, soc=80.4):
+    """Raise during the hold quarter, then the charge quarter with headroom."""
+    h = _Handover(monkeypatch, soc=soc, rows=_rows(*_HOLD_LONG))
+    h.coord.backup_reserve = SimpleNamespace(
+        release_withheld=None, financial_hold_available=True
+    )
+    assert h.run(START)["financial_target"] == 80.0
+    h.coord.decision_explanation = explanation
+    return h
+
+
+@pytest.mark.parametrize(
+    ("stored_value", "benefit"), [(0.2, 0.0), (0.205, 0.0), (0.21, 0.01)]
+)
+def test_known_benefit_below_the_minimum_keeps_the_raise(
+    monkeypatch, stored_value, benefit
+) -> None:
+    explanation = _charge_explanation(stored_value)
+    assert explanation.benefit_eur == benefit
+    h = _low_benefit_handover(monkeypatch, explanation)
+    out = h.run(START + timedelta(minutes=30))
+    assert out["financial_target"] == 80.0
+    assert h.coord._financial_anchor == START
+    assert out["financial_until"] > time.monotonic()
+    assert h.coord.backup_reserve.release_withheld == {
+        "reason": "below_min_benefit",
+        "benefit_eur": benefit,
+        "at": (START + timedelta(minutes=30)).isoformat(),
+    }
+
+
+def test_benefit_at_or_above_the_minimum_releases(monkeypatch) -> None:
+    at = _charge_explanation(0.22)
+    assert at.benefit_eur == FINANCIAL_RELEASE_MIN_BENEFIT_EUR
+    for explanation in (at, _charge_explanation(0.4)):
+        h = _low_benefit_handover(monkeypatch, explanation)
+        assert h.run(START + timedelta(minutes=30)) == {}
+        assert h.coord._financial_anchor is None
+        assert h.coord.backup_reserve.release_withheld is None
+
+
+def test_unknown_benefit_releases_but_known_zero_keeps(monkeypatch) -> None:
+    unknown = _charge_explanation(0.2, UNCONFIRMED)
+    assert unknown.benefit_eur is None
+    h = _low_benefit_handover(monkeypatch, unknown)
+    assert h.run(START + timedelta(minutes=30)) == {}
+    assert h.coord.backup_reserve.release_withheld is None
+    known = _charge_explanation(0.2)
+    assert known.benefit_eur == 0.0
+    h = _low_benefit_handover(monkeypatch, known)
+    assert h.run(START + timedelta(minutes=30)) != {}
+
+
+@pytest.mark.parametrize("explanation", [None, "hold"])
+def test_no_explanation_or_another_action_releases(monkeypatch, explanation) -> None:
+    if explanation == "hold":
+        explanation = _charge_explanation(0.2, action=Action.HOLD)
+    h = _low_benefit_handover(monkeypatch, explanation)
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_withheld_keep_stops_at_the_twelve_hour_cap(monkeypatch) -> None:
+    h = _low_benefit_handover(monkeypatch, _charge_explanation(0.2))
+    h.coord._financial_anchor = START - timedelta(hours=11, minutes=10)
+    h.coord._financial_last = (80, START + timedelta(hours=5))
+    out = h.run(START + timedelta(minutes=30))
+    assert out != {}
+    remaining = out["financial_until"] - time.monotonic()
+    assert remaining <= 20 * 60 + 1
+    assert h.run(START + timedelta(minutes=51)) == {}
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+@pytest.mark.parametrize(
+    ("stored_value", "kept"), [(0.2, True), (0.21, True), (0.4, False), (None, False)]
+)
+async def test_real_step_low_benefit_charge_with_headroom_keeps_the_raise(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    stored_value,
+    kept,
+) -> None:
+    """A non-default threshold of 0.15 EUR; benefit 0.00/0.01 keep, 0.20 or
+    unknown releases."""
+    monkeypatch.setattr(mod, "FINANCIAL_RELEASE_MIN_BENEFIT_EUR", 0.15)
+    s = setup
+    soc = [80.4]
+    _real_step_setup(s, _charge_view(), soc, emergency)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 80)
+    writer = s.coord.backup_reserve
+    writes = list(s.hub.writes)
+    counters = _counters(s)
+    if stored_value is None:
+        s.coord.decision_explanation = _charge_explanation(0.4, UNCONFIRMED)
+    else:
+        s.coord.decision_explanation = _charge_explanation(stored_value)
+
+    later = _NOW + timedelta(minutes=16)
+    with freeze_time(later):
+        out = s.coord._financial_reserve_handover(later)
+        await s.coord._async_backup_reserve_step(later)
+    if kept:
+        assert out["financial_target"] == 80.0
+        assert s.hub.writes == writes
+        assert _counters(s) == counters
+        assert writer.financial_raised_level == 80
+        withheld = writer.snapshot()["release_withheld"]
+        assert withheld["reason"] == "below_min_benefit"
+        assert withheld["benefit_eur"] in (0.0, 0.01)
+    else:
+        assert out == {}
+        assert s.hub.writes[-1][1] < 80
+        assert writer.snapshot()["release_withheld"] is None

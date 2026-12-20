@@ -84,6 +84,11 @@ MAX_CATCHUP_SECONDS: Final = 86_400
 #: source entity is quiet. Exactly one timer is registered per config entry.
 SAFETY_SAMPLE_SECONDS: Final = 60
 
+# Tariff gate diagnostics: which quarters the last plan was based on.
+PLANNING_BASIS_CONFIRMED: Final = "confirmed"
+PLANNING_BASIS_CONFIRMED_QUARTERS_ONLY: Final = "confirmed_quarters_only"
+PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED: Final = "none_arbitrage_blocked"
+
 #: Minimum fraction of a quarter that must be covered by valid samples before
 #: the quarter is accepted for learning.
 #:
@@ -1299,6 +1304,11 @@ MAX_BOILER_TEMP_C: Final = 85
 #: Constants of the boiler input (not options). The bridge plans no legionella
 #: deadline, so ``legionella_by_step`` stays ``None``.
 BOILER_LEGIONELLA_MIN_C: Final = 60.0
+#: Estimated extra thermal energy of the device's own legionella run, planned
+#: on its due day so the LP pre-heats in the cheapest or sunniest steps.
+BOILER_LEGIONELLA_EXTRA_KWH: Final = 1.6
+#: ``heat_up_reason`` attribute value while the plan horizon holds the due day.
+BOILER_HEAT_UP_REASON_LEGIONELLA: Final = "legionella"
 BOILER_LOSS_PER_STEP: Final = 0.002
 BOILER_AMBIENT_C: Final = 15.0
 #: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
@@ -1553,6 +1563,9 @@ CONTROL_POWER_DECIMALS: Final = 1
 #: Recent control events described individually in diagnostics, newest first.
 #: Held to the same sixteen-entry ceiling as every other diagnostics list.
 MAX_CONTROL_EVENTS_REPORTED: Final = 16
+#: Reserve decisions kept for ``reserve_decision_log`` (#3257): a list of its own,
+#: so the sixteen-entry gap ring cannot overwrite them.
+RESERVE_DECISION_LOG_MAX: Final = 100
 # Why a tick left a running dispatch alone, and why a booking skipped energy.
 TICK_RETURN_NO_OWNERSHIP: Final = "tick_no_ownership"
 TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
@@ -1560,6 +1573,9 @@ TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
 MAX_CAMPAIGN_BOOKING_ROWS: Final = 96
 BOOKING_SKIP_NO_OPEN_QUARTER: Final = "booking_no_open_quarter"
 BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
+#: Reasons of a ``charge_not_started`` dispatch-gap record (#3224).
+CHARGE_NOT_STARTED_NO_SOC_HEADROOM: Final = "no_soc_headroom"
+CHARGE_NOT_STARTED_NO_OWNERSHIP: Final = "no_ownership"
 BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"
 
 # Why the start branch of the execution step armed nothing. A pending cutoff
@@ -1578,6 +1594,12 @@ START_REFUSAL_REASONS: Final = (
     START_REFUSAL_ZERO_SETPOINT,
     START_REFUSAL_NO_SETPOINT,
 )
+
+# Why the advisory branch planned an arm but handed nothing to execution: its steps
+# end in a turn-on of the legacy Force Charging activation, which the #3026 guard
+# at the send site refuses whole. Kept apart from START_REFUSAL_REASONS (start
+# branch only).
+SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE: Final = "legacy_charge_arm_not_executable"
 
 #: Minimum gap between two commands that start or increase battery movement.
 #:
@@ -1848,6 +1870,8 @@ SENSOR_EXPECTED_BASE_TODAY: Final = "expected_base_load_today"
 SENSOR_EXPECTED_BASE_TOMORROW: Final = "expected_base_load_tomorrow"
 SENSOR_EXPECTED_HEATING_COOLING: Final = "expected_heating_cooling"
 SENSOR_EXPECTED_BOILER: Final = "expected_boiler"
+#: Next weekly legionella run of the boiler; exists with any boiler, planning or not.
+SENSOR_BOILER_LEGIONELLA_NEXT: Final = "boiler_legionella_next"
 SENSOR_EXPECTED_EV: Final = "expected_ev_need"
 SENSOR_EXPECTED_EV_TODAY: Final = "expected_ev_today"
 SENSOR_EXPECTED_EV_TOMORROW: Final = "expected_ev_tomorrow"
@@ -2291,6 +2315,15 @@ PRICE_VAT_RATIO_TOLERANCE_EUR_KWH: Final = 5e-6
 PRICE_CROSS_CHECK_AGREES: Final = "agrees"
 PRICE_CROSS_CHECK_DISAGREES: Final = "disagrees"
 PRICE_CROSS_CHECK_NOT_COMPARABLE: Final = "not_comparable"
+
+#: Whether the current-quarter cross-check ran this round, and when it did not,
+#: why. Published in the price provenance so an empty result is never ambiguous.
+PRICE_CROSS_CHECK_STATUS_RAN: Final = "ran"
+PRICE_CROSS_CHECK_STATUS_NOT_RUN: Final = "not_run"
+PRICE_CROSS_CHECK_REASON_NO_SUPPLIER_SOURCE: Final = "no_supplier_source"
+PRICE_CROSS_CHECK_REASON_SOURCE_UNREADABLE: Final = "source_unreadable"
+PRICE_CROSS_CHECK_REASON_NO_CURRENT_INTERVAL: Final = "no_current_interval"
+PRICE_CROSS_CHECK_REASON_NO_ALL_IN_PRICE: Final = "no_all_in_price"
 
 #: Bumped when the price mapping rule itself changes, so evidence recorded under
 #: an older rule is identifiable rather than pooled.

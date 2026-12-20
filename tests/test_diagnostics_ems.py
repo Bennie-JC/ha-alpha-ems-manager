@@ -312,6 +312,7 @@ def test_non_steerable_block_holds_only_numbers_and_counts() -> None:
         "non_steerable_share",
         "violations_by_code",
         "not_executable_by_reason",
+        "hold_reason_by_reason",
     }
     assert block["non_steerable_share"] == 0.75
     assert not any(ENTITY_ID.match(k) for k in block["not_executable_by_reason"])
@@ -532,8 +533,17 @@ async def test_device_demand_block_defaults_and_override(
     assert block["boiler_legionella"] == {
         "last_cycle": None,
         "next_due": None,
+        "peak_c": None,
+        "window_count": 0,
         "by_step": None,
     }
+    assert block["role_sources_unmapped"] == []
+    setup_integration.runtime_data._role_unmapped = ("sensor.x_kwh",)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["learning"]["device_demand"]["role_sources_unmapped"] == [
+        "sensor.x_kwh"
+    ]
+    setup_integration.runtime_data._role_unmapped = ()
 
     coordinator = setup_integration.runtime_data
     coordinator.ems_learned = replace(

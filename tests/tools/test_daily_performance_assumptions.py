@@ -21,7 +21,7 @@ needs_lp = pytest.mark.skipif(not highspy_available(), reason="highspy not insta
 
 
 def _case(tmp_path, *, rt=88.41, wear=0.02):
-    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=(50.0, 20.0))
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=(80.0, 56.0))
     path = Path(p["start-diagnostics"])
     diag = json.loads(path.read_text())
     if rt is not None:

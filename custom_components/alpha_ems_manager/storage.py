@@ -68,6 +68,7 @@ from .const import (
     MAX_HISTORY_DAYS,
     MIN_DAY_COMPLETENESS,
     QUARTER_MINUTES,
+    RESERVE_DECISION_LOG_MAX,
     SLOTS_PER_DAY,
     STORAGE_KEY_TEMPLATE,
     STORAGE_MINOR_VERSION,
@@ -991,6 +992,22 @@ def _sanitise_record_tail(value: Any) -> list[dict[str, Any]]:
     return kept
 
 
+def sanitise_reserve_decisions(value: Any) -> list[dict[str, Any]]:
+    """Return the stored reserve decision log: flat scalar records, bounded."""
+    if not isinstance(value, list):
+        return []
+    kept = [
+        {
+            str(key): val
+            for key, val in item.items()
+            if isinstance(val, (str, int, float, bool)) or val is None
+        }
+        for item in value
+        if isinstance(item, dict) and isinstance(item.get("kind"), str)
+    ]
+    return kept[-RESERVE_DECISION_LOG_MAX:]
+
+
 def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
     """Validate a stored diagnostics counters block; corrupt or missing is ``None``."""
     if not isinstance(value, dict):
@@ -1014,6 +1031,7 @@ def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
         ),
         "events": _sanitise_record_tail(value.get("events")),
         "gaps": _sanitise_record_tail(value.get("gaps")),
+        "reserve_decisions": sanitise_reserve_decisions(value.get("reserve_decisions")),
         "export_refusals": _sanitise_record_tail(value.get("export_refusals")),
         "stops": _sanitise_record_tail(value.get("stops")),
     }

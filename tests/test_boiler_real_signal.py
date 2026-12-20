@@ -13,11 +13,11 @@ import pytest
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner as r
 from custom_components.alpha_ems_manager.const import (
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
+    CONF_PERMIT_BOILER,
     CONTROL_MODE_ACTIVE,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
@@ -91,7 +91,7 @@ def test_other_states() -> None:
 def test_no_reading_makes_no_write() -> None:
     options = {
         **ON,
-        CONF_BOILER_CONTROL_ENABLED: True,
+        CONF_PERMIT_BOILER: True,
         CONF_BOILER_DEVICE: "synthetic-device",
     }
     hass = MagicMock()
@@ -148,14 +148,25 @@ def test_recent_cycle_gives_later_due_step_and_report(monkeypatch) -> None:
     assert report["next_due"] == (tracker.last_cycle + timedelta(days=7)).isoformat()
 
 
-def test_hot_reading_sets_last_cycle_but_report_does_not(monkeypatch) -> None:
+def test_hot_reading_never_sets_last_cycle_in_planning_or_report(monkeypatch) -> None:
     tracker = _fresh_tracker(monkeypatch)
     hot = _coord({"sensor.tank": "61.0"})
     r.boiler_legionella_report(hot, SIGNAL, now=T0)
     r.boiler_planning_state(hot, SIGNAL)
-    assert tracker.last_cycle is None
     r.boiler_from_options(hot, SIGNAL, now=T0)
-    assert tracker.last_cycle == T0
+    assert tracker.last_cycle is None
+
+
+def test_coordinator_tracker_wins_over_module_fallback(monkeypatch) -> None:
+    from datetime import timedelta
+
+    fallback = _fresh_tracker(monkeypatch)
+    coordinator = _coord({"sensor.tank": "48.0"})
+    coordinator.legionella_tracker = type(fallback)()
+    coordinator.legionella_tracker.last_cycle = T0 - timedelta(days=2)
+    report = r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
+    assert report["last_cycle"] == coordinator.legionella_tracker.last_cycle.isoformat()
+    assert fallback.last_cycle is None
 
 
 def test_unreachable_setup_is_a_state_not_an_error(monkeypatch) -> None:
@@ -174,7 +185,13 @@ def test_unreachable_setup_is_a_state_not_an_error(monkeypatch) -> None:
 def test_planning_off_has_no_legionella_values(monkeypatch) -> None:
     _fresh_tracker(monkeypatch)
     report = r.boiler_legionella_report(_coord({}), {}, now=T0)
-    assert report == {"last_cycle": None, "next_due": None, "by_step": None}
+    assert report == {
+        "last_cycle": None,
+        "next_due": None,
+        "peak_c": None,
+        "window_count": 0,
+        "by_step": None,
+    }
     assert r.boiler_planning_state(_coord({}), {}) == "off"
 
 
@@ -216,12 +233,16 @@ def test_no_cycle_is_skipped_over_a_seven_day_schedule(monkeypatch) -> None:
         by_step = inp.legionella_by_step
         if by_step is not None:
             assert temps[by_step] >= 60.0 - 1e-6
-        # Walk the planned day: a >= 60 C step is a cycle seen in the tank.
+        # Walk the planned day: the first >= 60 C step stands for a recognised
+        # run (the run recogniser itself is tested in test_boiler_legionella).
         for k in range(1, 97):
-            before = tracker.last_cycle
-            tracker.observe(now + timedelta(minutes=15 * k), temps[k])
-            if tracker.last_cycle != before:
-                cycles.append(tracker.last_cycle)
+            if temps[k] >= 60.0 - 1e-6:
+                stamp = now + timedelta(minutes=15 * k)
+                if tracker.last_cycle is None or stamp - tracker.last_cycle > timedelta(
+                    hours=12
+                ):
+                    tracker.last_cycle = stamp
+                    cycles.append(stamp)
         temp = round(float(temps[96]), 2)
     assert cycles, "a cycle must happen"
     stamps = cycles
@@ -242,3 +263,16 @@ def test_planning_makes_no_service_call_at_runtime(monkeypatch) -> None:
     r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
     assert coordinator.hass.services.mock_calls == []
     coordinator.hass.states.async_set.assert_not_called()
+
+
+def test_report_carries_peak_and_window_count(monkeypatch) -> None:
+    tracker = _fresh_tracker(monkeypatch)
+    coordinator = _coord({"sensor.tank": "48.0"})
+    report = r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
+    assert report["peak_c"] is None
+    assert report["window_count"] == 0
+    tracker.peak_c = 63.5
+    tracker.windows = [{"start": "a", "end": "b", "peak_c": 63.5}]
+    report = r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
+    assert report["peak_c"] == 63.5
+    assert report["window_count"] == 1

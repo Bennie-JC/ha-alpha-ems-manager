@@ -21,8 +21,10 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     GUARD_EMS_FALLBACK,
     GUARD_INVERTER,
     READBACK_MAX_AGE_S,
+    READBACK_REFRESH_S,
     BackupReserveWriter,
 )
+from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.diagnostics import backup_reserve_block
 
 from .test_floor_enforcement_own_mode import _coordinator, _fake, _reserve
@@ -213,3 +215,70 @@ def test_readback_age_limit_follows_the_configured_probe_interval() -> None:
     assert writer.guard(CLOCK)[0] == GUARD_INVERTER
     # The default interval keeps the module constant.
     assert BackupReserveWriter().probe_interval_s * 2 == READBACK_MAX_AGE_S
+
+
+# -- the guard result does not depend on the reserve state or the refresh --
+
+
+def _state(configured: float, effective: float, floor: float | None):
+    return BatteryReserve(
+        configured_min_soc_percent=configured,
+        effective_min_soc_percent=effective,
+        source=const.RESERVE_CONFIGURED,
+        discharge_floor_percent=floor,
+    )
+
+
+# Emergency reserve off, on-not-raised and on-raised, each with a policy floor
+# (the configured minimum) and a ``write_floor_percent`` that differ.
+_RESERVE_STATES = [
+    pytest.param(_state(12.0, 12.0, 18.0), id="off"),
+    pytest.param(_state(12.0, 15.0, 22.0), id="on-not-raised"),
+    pytest.param(_state(12.0, 35.0, 41.0), id="on-raised"),
+]
+
+
+@pytest.mark.parametrize("reserve", _RESERVE_STATES)
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [
+        (0.0, GUARD_INVERTER),
+        (READBACK_REFRESH_S - 1, GUARD_INVERTER),
+        # Between the new refresh interval and the unchanged freshness window.
+        (READBACK_REFRESH_S + 1, GUARD_INVERTER),
+        (READBACK_MAX_AGE_S, GUARD_INVERTER),
+        (READBACK_MAX_AGE_S + 1, GUARD_EMS_FALLBACK),
+    ],
+)
+def test_the_guard_result_is_the_same_in_every_reserve_state(
+    hass: HomeAssistant, reserve, age, expected
+) -> None:
+    assert reserve.write_floor_percent != reserve.configured_min_soc_percent
+    assert reserve.write_floor_percent != reserve.effective_min_soc_percent
+    coord = _coordinator(hass, reserve)
+    coord.backup_reserve = _writer(age=age)
+    assert coord.backup_reserve.guard(CLOCK)[0] == expected
+    assert coord._inverter_guards_reserve() is (expected == GUARD_INVERTER)
+    assert 2 * BackupReserveWriter().probe_interval_s == READBACK_MAX_AGE_S
+
+
+async def test_a_refresh_does_not_change_the_guard_choice(
+    hass: HomeAssistant,
+) -> None:
+    """A refresh read changes only the age: same guard, same reason."""
+    reads = AsyncMock(return_value=[TARGET])
+    writer = BackupReserveWriter(read=reads, write=AsyncMock(), settle_s=0)
+    await writer.async_step(
+        now=CLOCK - 400,
+        day="d",
+        now_iso="t",
+        option_on=True,
+        hub_set=True,
+        reserve_pct=float(TARGET),
+        cutoff_pct=10.0,
+        outage_suspected=False,
+    )
+    before = writer.guard(CLOCK - 400)
+    await writer.async_refresh_readback_only(CLOCK - 400 + READBACK_REFRESH_S)
+    assert writer.guard(CLOCK - 400 + READBACK_REFRESH_S) == before
+    assert before == (GUARD_INVERTER, "readback_matches_target")

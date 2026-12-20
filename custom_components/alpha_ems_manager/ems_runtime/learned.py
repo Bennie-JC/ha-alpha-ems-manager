@@ -24,6 +24,7 @@ from ..const import (
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDE_PRIMARY,
 )
+from ..ems.assets.boiler_legionella import in_window
 from ..ems.discovery.capacity import (
     CAPACITY_CONFIDENCE_LEARNED,
     CAPACITY_SOURCE_LEARNED,
@@ -727,7 +728,30 @@ def _teach_component_bias(
     if bias is None or components is None:
         return
     boiler = (role_kwh or {}).get("boiler")
+    tracker = getattr(coord, "legionella_tracker", None)
+    if boiler is not None and in_window(
+        getattr(tracker, "windows", None), result.start_utc
+    ):
+        boiler = None  # a legionella run is not normal boiler demand
     bias.record_quarter(actual, components, boiler)
+
+
+def _remember_intraday(
+    coord: Any, start: datetime, actual: float, issued: float, tz: tzinfo
+) -> None:
+    """Keep today's realised ``(actual, forecast)`` quarters in memory only.
+
+    The champion (bias-corrected) forecast is preferred over the issued one.
+    Not persisted: the intraday factors are recomputed each plan round.
+    """
+    store = getattr(coord, "_ems_intraday_load", None)
+    if store is None:
+        store = coord._ems_intraday_load = {}
+    forecast = getattr(coord, "_ems_issued_champion", {}).get(start, issued)
+    today = start.astimezone(tz).date()
+    for key in [k for k in store if k.astimezone(tz).date() < today]:
+        del store[key]
+    store[start] = (actual, forecast)
 
 
 def teach_load(
@@ -754,6 +778,7 @@ def teach_load(
         )
         if actual is None:
             return
+        _remember_intraday(coord, result.start_utc, actual, issued, tz)
         learner = _load_learner(coord)
         learner.record(result.start_utc.astimezone(tz), actual, issued)
         coord.ems_learned = dataclasses.replace(

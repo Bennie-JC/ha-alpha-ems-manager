@@ -453,5 +453,8 @@ def compute_optimum(
         "spec_defaults_used": used,
         "_flags": flags,
         "_opt_cash": opt_cash,
+        "_opt_import": [s.import_kwh for s in steps],
+        "_opt_export": [s.export_kwh for s in steps],
+        "_opt_dc": opt_dc,
         "_labels": labels,
     }

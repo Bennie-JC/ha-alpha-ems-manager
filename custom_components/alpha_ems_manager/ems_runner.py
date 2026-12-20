@@ -33,6 +33,7 @@ from .const import (
     AIRCO_OUTDOOR_RANGE_C,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
+    BOILER_LEGIONELLA_EXTRA_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_SETPOINT_MAX_C,
@@ -94,6 +95,7 @@ from .ems.assets.boiler_legionella import (
     earliest_reachable_step,
     legionella_by_step,
     next_cycle_due,
+    window_dates,
 )
 from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.risk import RiskConfig
@@ -150,7 +152,7 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
-from .ems.forecast.error_trend import apply_bias_factor
+from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
 from .ems.forecast.load_components import (
     BOILER_OK,
     FALLBACK_NO_HEATING,
@@ -165,7 +167,7 @@ from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
-from .ems.forecast.thermal import CopParams
+from .ems.forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
@@ -443,8 +445,43 @@ BOILER_STATE_ACTIVE = "active"
 BOILER_STATE_LEGIONELLA_UNREACHABLE = "legionella_unreachable"
 #: Fixed reachability window (one day of quarters), independent of the horizon.
 BOILER_LEGIONELLA_CHECK_STEPS = 96
-#: One tracker per process; only the planning path observes, diagnostics read.
+#: Fallback tracker for coordinators without one; the coordinator's own is fed
+#: by ``ems_runtime.legionella.feed_legionella``, planners only read.
 _legionella_tracker = LegionellaTracker()
+
+
+def _tracker(coordinator: Any) -> LegionellaTracker:
+    """The coordinator's tracker, else the module fallback."""
+    return getattr(coordinator, "legionella_tracker", None) or _legionella_tracker
+
+
+def _legionella_due_steps(
+    last_cycle: datetime | None, now: datetime, horizon_steps: int
+) -> range:
+    """Horizon steps that fall on the local due day; empty when unknown/outside."""
+    due = next_cycle_due(last_cycle)
+    if due is None or horizon_steps <= 0:
+        return range(0)
+    day = dt_util.as_local(due).date()
+    hits = [
+        i
+        for i in range(horizon_steps)
+        if dt_util.as_local(now + timedelta(hours=STEP_H * i)).date() == day
+    ]
+    return range(hits[0], hits[-1] + 1) if hits else range(0)
+
+
+def boiler_legionella_due_in_horizon(
+    coordinator: Any, options: Mapping[str, Any], now: datetime | None = None
+) -> bool:
+    """True when boiler planning is active and the horizon holds the due day."""
+    now = now or dt_util.utcnow()
+    inputs = _boiler_build(coordinator, options, MAX_STEPS, now)[1]
+    if inputs is None:
+        return False
+    return (
+        len(_legionella_due_steps(_tracker(coordinator).last_cycle, now, MAX_STEPS)) > 0
+    )
 
 
 def _boiler_build(
@@ -452,7 +489,6 @@ def _boiler_build(
     options: Mapping[str, Any],
     horizon_steps: int,
     now: datetime | None = None,
-    observe: bool = False,
 ) -> tuple[str, BoilerInputs | None]:
     """Planning state and, only when ``active``, the buffer inputs. Never raises."""
     global _boiler_invalid_logged, _boiler_no_signal_logged
@@ -506,8 +542,23 @@ def _boiler_build(
         return BOILER_STATE_NO_SIGNAL, None
     if now is None:
         now = dt_util.utcnow()
-    if observe:
-        _legionella_tracker.observe(now, start)
+    # Per-step thermal draw: the daily draw plus the run's extra energy on the
+    # due day. The reachability check sees the same draw as the LP.
+    base_draw = BOILER_DAILY_DRAW_KWH_TH / 96
+    draw = [base_draw] * horizon_steps
+    due_steps = _legionella_due_steps(
+        _tracker(coordinator).last_cycle, now, horizon_steps
+    )
+    # The extra energy is electric: the buffer model counts thermal draw, so
+    # it is scaled by the heating COP the LP uses at the ambient temperature.
+    extra_th = BOILER_LEGIONELLA_EXTRA_KWH * cop_heating(
+        BOILER_AMBIENT_C, DEFAULT_COP_HEATING
+    )
+    for i in due_steps:
+        draw[i] += extra_th / len(due_steps)
+    check_draw = (draw + [base_draw] * BOILER_LEGIONELLA_CHECK_STEPS)[
+        :BOILER_LEGIONELLA_CHECK_STEPS
+    ]
     reachable = earliest_reachable_step(
         start_temp_c=start,
         target_c=BOILER_LEGIONELLA_MIN_C,
@@ -516,12 +567,12 @@ def _boiler_build(
         volume_l=volume,
         loss_per_step=BOILER_LOSS_PER_STEP,
         t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
-        draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * BOILER_LEGIONELLA_CHECK_STEPS,
+        draw_kwh_th=check_draw,
     )
     if reachable is None:
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
     by_step = legionella_by_step(
-        _legionella_tracker.last_cycle, now, STEP_H * 60, reachable, horizon_steps
+        _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
     )
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
@@ -531,7 +582,7 @@ def _boiler_build(
         start_temp_c=start,
         loss_per_step=BOILER_LOSS_PER_STEP,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
-        draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * horizon_steps,
+        draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=by_step,
     )
@@ -545,14 +596,16 @@ def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
 def boiler_legionella_report(
     coordinator: Any, options: Mapping[str, Any], now: datetime | None = None
 ) -> dict[str, Any]:
-    """Last cycle, next due and the planned step. Read only: never observes."""
+    """Last cycle, next due and the planned step. Read only."""
     now = now or dt_util.utcnow()
     inputs = _boiler_build(coordinator, options, MAX_STEPS, now)[1]
-    last = _legionella_tracker.last_cycle
+    last = _tracker(coordinator).last_cycle
     due = next_cycle_due(last)
     return {
         "last_cycle": last.isoformat() if last else None,
         "next_due": due.isoformat() if due else None,
+        "peak_c": _tracker(coordinator).peak_c,
+        "window_count": len(_tracker(coordinator).windows),
         "by_step": inputs.legionella_by_step if inputs else None,
     }
 
@@ -571,7 +624,7 @@ def boiler_from_options(
     there is no default start temperature, so an unreadable sensor means no LP
     boiler load and no write intent.
     """
-    return _boiler_build(coordinator, options, horizon_steps, now, observe=True)[1]
+    return _boiler_build(coordinator, options, horizon_steps, now)[1]
 
 
 def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
@@ -1312,6 +1365,9 @@ def _boiler_quarters(
     profile, status = boiler_profile(
         learned_days(coordinator, before=view.today),
         modelled="boiler" in _modelled_roles(coordinator, options),
+        skip_days=window_dates(
+            getattr(_tracker(coordinator), "windows", None), view.tz
+        ),
     )
     if status != BOILER_OK:
         return None
@@ -1540,8 +1596,13 @@ def _bias_scaled(
     picked: tuple[ForecastSeries | None, str],
     learned_source: str,
     view: RefreshView,
+    now: datetime | None = None,
 ) -> tuple[ForecastSeries | None, str]:
-    """Scale the learned series by its own bias factor (never raises)."""
+    """Scale the learned series by its own bias factor (never raises).
+
+    The load series also gets the intraday correction of today's later bands.
+    """
+    now = now or datetime.now(UTC)
     series, source = picked
     if series is None or source != learned_source:
         return picked
@@ -1553,7 +1614,18 @@ def _bias_scaled(
 
         state = restore_bias_correction(coordinator)
         factor, _source, _reason = state.effective(quantity, view.today)
-        return apply_bias_factor(series, factor), source
+        scaled = apply_bias_factor(series, factor)
+        quarters = getattr(coordinator, "_ems_intraday_load", None)
+        if quantity == "load" and quarters:
+            # Recomputed each round from today's realised quarters, not stored.
+            scaled = apply_intraday_factors(
+                scaled,
+                quarters,
+                view.today,
+                now,
+                view.tz,
+            )
+        return scaled, source
     except Exception as err:
         _LOGGER.warning("EMS %s bias correction skipped (%s)", quantity, err)
         return picked
@@ -1564,7 +1636,7 @@ def _load_series(
 ) -> tuple[ForecastSeries | None, str]:
     """The LP load series, scaled by the learned load bias factor when learned."""
     picked = _load_series_unscaled(coordinator, now, view, legacy)
-    return _bias_scaled(coordinator, "load", picked, LOAD_SOURCE_LEARNED, view)
+    return _bias_scaled(coordinator, "load", picked, LOAD_SOURCE_LEARNED, view, now)
 
 
 def _pv_series(
@@ -2802,9 +2874,13 @@ class ShadowRunner:
                     price = float(inputs.problem.import_price[0])
                 except Exception:
                     _LOGGER.debug("Plan-execution price read failed", exc_info=True)
+                planned_kwh = step.charge_ac_kwh - step.discharge_ac_kwh
+                modelled_kwh = self._modelled_self_consume_kwh(coordinator, action)
+                if modelled_kwh is not None:
+                    planned_kwh = modelled_kwh
                 self.plan_execution.plan(
                     _quarter_floor(now),
-                    step.charge_ac_kwh - step.discharge_ac_kwh,
+                    planned_kwh,
                     no_command=no_command,
                     import_kwh=step.import_kwh,
                     day=_quarter_floor(now).astimezone(view.tz).date(),
@@ -2824,6 +2900,33 @@ class ShadowRunner:
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
+
+    def _modelled_self_consume_kwh(
+        self, coordinator: Any, action: str | None
+    ) -> float | None:
+        """Signed net battery AC energy (kWh) the plan view models for step 0.
+
+        A hold the executor does not write runs as self-consumption: the plan
+        view then shows ``self_consume`` with the modelled discharge, while the
+        LP step has no battery flow (#3278). The value comes from the very series
+        the plan view publishes, so the two cannot drift apart. ``None`` when
+        the quarter is not such a modelled hold: the LP step's own energy stays.
+        """
+        if action != ACTION_HOLD or self.last_plan_view is None:
+            return None
+        try:
+            from .sensor import _lp_series  # lazy: sensor imports this module
+
+            view = self.last_plan_view
+            rows = _lp_series(coordinator, view)
+            # Step 0 of the plan is the quarter being recorded.
+            if not rows or rows[0]["action"] != ACTION_SELF_CONSUME:
+                return None
+            kwh = float(rows[0]["battery_kw"]) * view.step_h
+            return kwh if math.isfinite(kwh) else None
+        except Exception:
+            _LOGGER.debug("Modelled self-consume read failed", exc_info=True)
+            return None
 
     def _record_ev_week(self, inputs: Any, plan: Any, plan_start: datetime) -> None:
         """Store the planned EV quarters for the weekly metrics; never raises."""
@@ -4325,21 +4428,23 @@ def mark_modelled_rows(
     return tuple(out), skipped
 
 
-def _held_row(row: RowSpec, reason: str) -> RowSpec:
+def _held_row(row: RowSpec, reason: str, discharging: bool = False) -> RowSpec:
     """``row`` carrying the hold ``reason``.
 
     A hold the executor cannot write is modelled as self-consumption in the
-    rounded plan, but the LP plan series shows it as the hold it is (0 kW).
-    The published decision must carry the same action, so the row keeps
-    ``hold`` (#2738); a real discharge never has ``HOLD_NOT_EXECUTABLE``.
+    rounded plan. ``discharging`` says whether the battery really discharges in
+    that quarter (the floor does not hold it); the row then states the
+    executable action ``self_consume`` (#3276) and keeps ``not_executable``,
+    because the planned hold is genuinely not executed. When the floor already
+    holds the battery the quarter is physically the hold the LP planned: the
+    row is ``hold`` with the cause in ``hold_reason`` only, so it does not count
+    as not executable (#2738, #3276). The cause is always in ``hold_reason``.
     """
-    if (
-        reason == HOLD_NOT_EXECUTABLE
-        and row.action == ACTION_SELF_CONSUME
-        and row.battery_kwh == 0.0
-    ):
-        return replace(row, action=ACTION_HOLD, not_executable=reason)
-    return replace(row, not_executable=reason)
+    if reason != HOLD_NOT_EXECUTABLE:
+        return replace(row, not_executable=reason)
+    if discharging or row.action not in (ACTION_HOLD, ACTION_SELF_CONSUME):
+        return replace(row, not_executable=reason, hold_reason=reason)
+    return replace(row, action=ACTION_HOLD, not_executable=None, hold_reason=reason)
 
 
 def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
@@ -5560,7 +5665,9 @@ class LiveSelector:
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(
-                    _held_row(r, held[st.step]) if st.step in held else r
+                    _held_row(r, held[st.step], st.discharge_ac_kwh > _NATURAL_TOL_KWH)
+                    if st.step in held
+                    else r
                     for st, r in zip(rounded.steps, quarter_rows, strict=True)
                 )
             rows, skipped = mark_modelled_rows(

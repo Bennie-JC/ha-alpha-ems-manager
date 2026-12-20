@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 
 from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 
@@ -99,17 +99,163 @@ def schedule_has_cycle(
     return any(t >= min_c - _TOL for t in temps[: by_step + 1])
 
 
-class LegionellaTracker:
-    """In-memory last legionella cycle; forgotten on restart by design.
+#: A recognised run needs at least this much time above 60 C.
+LEGIONELLA_MIN_HOURS_ABOVE = 3.0
+#: Peak a real run must reach (a plateau at exactly 60 is not a cycle).
+LEGIONELLA_MIN_PEAK_C = 61.0
+#: A gap between samples longer than this closes the run unfinished.
+LEGIONELLA_MAX_GAP = timedelta(minutes=30)
+#: Persisted run windows kept (oldest dropped).
+LEGIONELLA_MAX_WINDOWS = 26
 
-    A restart means unknown, which ``legionella_by_step`` answers with the
-    earliest reachable step. Nothing is stored and nothing is written.
+
+def _parse_time(raw: object) -> datetime | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else None
+
+
+def _parse_float(raw: object) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    return float(raw) if math.isfinite(raw) else None
+
+
+def window_bounds(
+    windows: Sequence[dict[str, object]] | None,
+) -> list[tuple[datetime, datetime]]:
+    """Parsed ``(start, end)`` of the persisted run windows; bad rows are skipped."""
+    out: list[tuple[datetime, datetime]] = []
+    for item in windows or ():
+        start = _parse_time(item.get("start"))
+        end = _parse_time(item.get("end"))
+        if start is not None and end is not None and end >= start:
+            out.append((start, end))
+    return out
+
+
+def window_dates(
+    windows: Sequence[dict[str, object]] | None, tz: tzinfo
+) -> frozenset[date]:
+    """Local dates covered by the run windows (start date through end date)."""
+    dates: set[date] = set()
+    for start, end in window_bounds(windows):
+        day = start.astimezone(tz).date()
+        last = end.astimezone(tz).date()
+        while day <= last:
+            dates.add(day)
+            day += timedelta(days=1)
+    return frozenset(dates)
+
+
+def in_window(windows: Sequence[dict[str, object]] | None, when: datetime) -> bool:
+    """Whether ``when`` lies inside a run window (start and end inclusive)."""
+    return any(start <= when <= end for start, end in window_bounds(windows))
+
+
+class LegionellaTracker:
+    """Recognises the water heater's own legionella run from tank readings.
+
+    A run opens when the temperature is above 60 C and accumulates the time
+    above 60 C between consecutive samples. It closes when the reading is at or
+    below 60 C. It counts only with a peak of at least 61 C, some sample with
+    power above zero and at least 3 h above 60 C. ``last_cycle`` is the run
+    start. Only the last cycle, its peak and the window list persist; an
+    open run is forgotten on restart. Nothing is written to a device.
     """
 
     def __init__(self) -> None:
         self.last_cycle: datetime | None = None
+        self.peak_c: float | None = None
+        self.windows: list[dict[str, object]] = []
+        self._reset_run()
 
-    def observe(self, now: datetime, temp_c: float | None) -> None:
-        """Record ``now`` as the last cycle when a real reading reaches the target."""
-        if temp_c is not None and temp_c >= LEGIONELLA_MIN_C - _TOL:
-            self.last_cycle = now
+    def _reset_run(self) -> None:
+        self._start: datetime | None = None
+        self._end: datetime | None = None
+        self._peak: float = 0.0
+        self._above = timedelta(0)
+        self._powered = False
+
+    @property
+    def next_due(self) -> datetime | None:
+        return next_cycle_due(self.last_cycle)
+
+    def observe(
+        self, now: datetime, temp_c: float | None, power_w: float | None = None
+    ) -> bool:
+        """Feed one sample; True when this sample closed a recognised run."""
+        if temp_c is None or not math.isfinite(temp_c):
+            return False
+        if self._end is not None and now - self._end > LEGIONELLA_MAX_GAP:
+            self._reset_run()  # sample gap: the run is unfinished
+        if temp_c > LEGIONELLA_MIN_C + _TOL:
+            if self._start is None:
+                self._start = now
+            elif self._end is not None and now > self._end:
+                self._above += now - self._end
+            self._end = now
+            self._peak = max(self._peak, temp_c)
+            if power_w is not None and power_w > 0:
+                self._powered = True
+            return False
+        recognised = (
+            self._start is not None
+            and self._end is not None
+            and self._peak >= LEGIONELLA_MIN_PEAK_C
+            and self._powered
+            and self._above >= timedelta(hours=LEGIONELLA_MIN_HOURS_ABOVE)
+        )
+        if recognised:
+            self.last_cycle = self._start
+            self.peak_c = self._peak
+            self.windows.append(
+                {
+                    "start": self._start.isoformat(),
+                    "end": self._end.isoformat(),
+                    "peak_c": self._peak,
+                }
+            )
+            del self.windows[:-LEGIONELLA_MAX_WINDOWS]
+        self._reset_run()
+        return recognised
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "last_cycle": self.last_cycle.isoformat() if self.last_cycle else None,
+            "peak_c": self.peak_c,
+            "windows": [dict(w) for w in self.windows],
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> LegionellaTracker:
+        """Restore from a stored section; garbage gives an empty tracker."""
+        tracker = cls()
+        if not isinstance(raw, dict):
+            return tracker
+        try:
+            windows: list[dict[str, object]] = []
+            for item in raw.get("windows") or []:
+                start = _parse_time(item.get("start"))
+                end = _parse_time(item.get("end"))
+                peak = _parse_float(item.get("peak_c"))
+                if start is None or end is None or peak is None or end < start:
+                    continue
+                window: dict[str, object] = {
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                    "peak_c": peak,
+                }
+                if item.get("source") == "stats":
+                    window["source"] = "stats"
+                windows.append(window)
+            tracker.windows = windows[-LEGIONELLA_MAX_WINDOWS:]
+            tracker.last_cycle = _parse_time(raw.get("last_cycle"))
+            tracker.peak_c = _parse_float(raw.get("peak_c"))
+        except (AttributeError, TypeError):
+            return cls()
+        return tracker

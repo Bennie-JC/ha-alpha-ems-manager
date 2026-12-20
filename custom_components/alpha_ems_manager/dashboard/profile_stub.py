@@ -34,5 +34,7 @@ class InstallationProfile:
     has_boiler: bool = False
     #: Boiler planning is on; the expected-boiler card needs it (#2173).
     has_boiler_plan: bool = False
+    #: Entity id of the boiler temperature sensor; empty means none (#3238).
+    boiler_temperature_entity: str = ""
     has_outage_management: bool = False
     devices: tuple[DeviceView, ...] = ()

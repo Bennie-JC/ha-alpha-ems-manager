@@ -21,6 +21,9 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     CHARGE_FAMILY,
     DISPATCH_TIMER,
 )
+from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_RESTORE_RESERVED_WRITES,
+)
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -64,6 +67,7 @@ async def test_diagnostics_report_every_documented_section(
         "dashboard",
         "control",
         "dispatch_gap_records",
+        "reserve_decision_log",
         "campaign_booking",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this
@@ -1279,6 +1283,8 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
     assert not [k for k in guard if k.startswith("fallback_hold_")]
+    # #3254: the daily write slots kept for restoring a released hold.
+    assert guard["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
@@ -1804,8 +1810,11 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     capacity = block["wear"]["inputs"]["used_capacity_kwh"]
-    # No history: too few evidence days, so the factor is 1.0 on usable capacity.
-    assert block["wear"]["value"] == pytest.approx(9750.0 / (10000 * capacity * 2))
+    # No history: the 365/yr prior is applied (factor 365 / (10000 / 15)).
+    factor = 365.0 / (10000 / 15)
+    assert block["wear"]["value"] == pytest.approx(
+        9750.0 / (10000 * capacity * 2) * factor
+    )
     assert block["wear"]["unit"] == "EUR/kWh throughput"
     assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
@@ -1882,7 +1891,10 @@ async def test_parameter_provenance_reports_the_derived_wear(
     assert block["source"] == "derived"
     assert block["inputs"]["capacity_source"] in ("system", "option")
     assert block["unit"] == "EUR/kWh throughput"
-    assert block["value"] == pytest.approx(10000.0 / (10000 * capacity * 2))
+    # No history: the 365/yr prior gives factor 365 / (10000 / 15).
+    assert block["value"] == pytest.approx(
+        10000.0 / (10000 * capacity * 2) * (365.0 / (10000 / 15))
+    )
 
 
 async def test_wear_cost_block_shape_and_value(
@@ -1926,6 +1938,7 @@ async def test_wear_cost_block_shape_and_value(
         "marginal_factor",
         "cpy_est",
         "days_of_data",
+        "evidence_breakdown",
         "calendar_life_years",
         "calendar_life_years_source",
         "marginal_wear_floor",
@@ -2593,6 +2606,30 @@ async def test_wear_cost_floor_above_derived_binds(
     assert block["value"] == pytest.approx(block["floor_eur_per_dc_kwh"])
 
 
+def test_wear_evidence_breakdown_block_is_none_safe_and_counts_only() -> None:
+    """AC-4/AC-5: counts incl. dropped_on_restore; None without a window."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _wear_evidence_breakdown,
+    )
+
+    assert _wear_evidence_breakdown(SimpleNamespace()) is None
+    state = SimpleNamespace(
+        days={"2026-01-01": {"step_quarters": 71}, "2026-01-02": {"step_quarters": 72}},
+        dropped_on_restore=2,
+    )
+    out = _wear_evidence_breakdown(SimpleNamespace(wear_exposure=state))
+    assert out == {
+        "window_days": 2,
+        "counted_days": 1,
+        "below_min_step_quarters": 1,
+        "no_step_data": 0,
+        "min_step_quarters": 72,
+        "dropped_on_restore": 2,
+    }
+
+
 async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -2603,8 +2640,8 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     assert block["cpy_est"] == pytest.approx(365.0)
     assert block["days_of_data"] == 0
     assert block["evidence_days"] == 0
-    # Below the minimum evidence days the measured estimate is not used.
-    assert block["marginal_factor"] == 1.0
+    # Below the prior length the blended estimate still applies (no gate).
+    assert block["marginal_factor"] == pytest.approx(365.0 / (10000 / 15))
     assert block["calendar_life_years"] == 15
     assert block["calendar_life_years_source"].startswith("assumption")
     assert block["value"] == pytest.approx(
@@ -2885,6 +2922,10 @@ TARIFF_GATE_KEYS = (
     "blocked_steps",
     "reasons",
     "safe_behaviour",
+    "planning_basis",
+    "confirmed_quarters",
+    "next_year_missing_kinds",
+    "next_year_unconfirmed_kinds",
 )
 
 
@@ -2948,6 +2989,88 @@ def test_tariff_gate_block_truncates_with_96_confirmed_quarters() -> None:
     assert "missing_energy_tax" in block["reasons"]
     assert block["regime_window_start"] == "netting_2026"
     assert block["regime_window_end"] == "post_netting_2027"
+
+
+def _block_for(start, confirmed_steps, check=None):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    coordinator = _gate_for(start, confirmed_steps)
+    coordinator.tariff_status_check = check
+    return _tariff_gate_block(coordinator, date(2026, 12, 30))
+
+
+def test_tariff_gate_block_planning_basis_truncate_and_blocked() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    block = _block_for(datetime(2026, 12, 30, 0, 0, tzinfo=tz), 96)
+    assert block["planning_basis"] == "confirmed_quarters_only"
+    assert block["confirmed_quarters"] == 96
+    # No usable prefix: the whole window is blocked, nothing is planned on tariffs.
+    block = _block_for(datetime(2026, 12, 31, 12, 0, tzinfo=tz), None)
+    assert block["safe_behaviour"] == "block_arbitrage"
+    assert block["planning_basis"] == "none_arbitrage_blocked"
+    assert block["confirmed_quarters"] is None
+
+
+def test_tariff_gate_block_planning_basis_confirmed_window() -> None:
+    from datetime import date, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+    from tests.ems.financial_validation.test_year_transition import _gate
+
+    gate = _gate(datetime(2026, 12, 30, 0, 0), 96)
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=gate), config=None
+    )
+    block = _tariff_gate_block(coordinator, date(2026, 12, 30))
+    assert gate.safe_behaviour == "none"
+    assert block["planning_basis"] == "confirmed"
+
+
+def test_tariff_gate_block_new_values_none_before_plan_and_check() -> None:
+    from datetime import date
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    block = _tariff_gate_block(SimpleNamespace(), date(2026, 12, 30))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert block["planning_basis"] is None
+    assert block["confirmed_quarters"] is None
+    assert block["next_year_missing_kinds"] is None
+    assert block["next_year_unconfirmed_kinds"] is None
+
+
+def test_tariff_gate_block_next_year_kinds_sorted_from_status_check() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.status_check import (
+        TariffStatusCheck,
+    )
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    check = TariffStatusCheck(
+        checked_local_date=date(2026, 12, 30),
+        year=2027,
+        supplier_id="s",
+        contract_id="c",
+        profile_status="incomplete",
+        missing_kinds=("purchase_markup", "fixed_monthly"),
+        unconfirmed_kinds=("energy_tax",),
+        condition_pending_kinds=(),
+        statutory_status=(),
+        next_year_ready=False,
+    )
+    block = _block_for(start, 96, check)
+    assert block["next_year_missing_kinds"] == ["fixed_monthly", "purchase_markup"]
+    assert block["next_year_unconfirmed_kinds"] == ["energy_tax"]
+    json.dumps(block)
 
 
 def test_tariff_gate_block_carries_no_supplier_profile_without_new_key() -> None:
@@ -3279,6 +3402,29 @@ def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
     assert not missing
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_price_cross_check_key_and_reason_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.price_forecast import PriceProvenance
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    keys = [k for k in PriceProvenance().as_dict() if "cross_check" in k]
+    reasons = (
+        "ran",
+        "not_run",
+        "no_supplier_source",
+        "source_unreadable",
+        "no_current_interval",
+        "no_all_in_price",
+    )
+    assert "cross_check_max_deviation_eur_kwh" in keys
+    missing = [k for k in (*keys, *reasons) if f"`{k}`" not in text]
+    assert not missing
+
+
 def _walk_keys(node):
     if isinstance(node, dict):
         for key, value in node.items():
@@ -3360,6 +3506,7 @@ def _counters_coordinator(store: Any) -> Any:
     coordinator._completed_quarters = deque()
     coordinator._control_events = []
     coordinator._dispatch_gap_records = []
+    coordinator._reserve_decisions = []
     coordinator._export_refusals = {}
     coordinator._recent_stops = deque(maxlen=10)
     coordinator._last_stop = None
@@ -3475,6 +3622,7 @@ async def test_the_store_round_trips_the_block(
         "events": [{"at": "t", "state": "s"}],
         "gaps": [],
         "export_refusals": [],
+        "reserve_decisions": [],
         "stops": [],
     }
     store = LearningStore(hass, "entry-counters")
@@ -3495,7 +3643,8 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     tick = inspect.getsource(AlphaEmsCoordinator._async_correct_setpoint)
     assert tick.count("self._schedule_counters_save()") == 1
     source = inspect.getsource(AlphaEmsCoordinator)
-    assert source.count("self._schedule_counters_save()") == 2  # tick + restore
+    # tick + restore + the reserve decision log (#3257)
+    assert source.count("self._schedule_counters_save()") == 3
     helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
     assert helper.count("schedule_save()") == 1
     assert "async_save" not in helper and "async_delay_save" not in helper

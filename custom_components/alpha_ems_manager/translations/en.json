@@ -253,7 +253,6 @@
           "schedule_discharge_stop": "Schedule discharge stop entity",
           "ev_control_enabled": "Allow EV charger control",
           "airco_control_enabled": "Allow airco control",
-          "boiler_control_enabled": "Allow boiler control",
           "clear_schedule_charge_start": "Clear: Schedule charge start entity",
           "clear_schedule_charge_stop": "Clear: Schedule charge stop entity",
           "clear_schedule_discharge_start": "Clear: Schedule discharge start entity",
@@ -275,7 +274,6 @@
           "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
           "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger with one service call per changed limit. Not enabled in this release.",
           "airco_control_enabled": "Off by default. When on, and only in active control mode, the planned airco setpoint is sent with one service call per changed value; with no fresh plan: base setpoint. Not enabled in this release.",
-          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent.",
           "clear_schedule_charge_start": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_schedule_charge_stop": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_schedule_discharge_start": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -1134,6 +1132,12 @@
     "steering_status_step_battery_recovering": {
       "message": "Wait for the next planning round; the plan resumes by itself."
     },
+    "steering_status_blocker_battery_startup_check": {
+      "message": "The integration is running its start check after a restart, so nothing is sent to the battery for a moment."
+    },
+    "steering_status_step_battery_startup_check": {
+      "message": "No action needed; steering resumes after the first planning round."
+    },
     "steering_status_blocker_battery_execution_unavailable": {
       "message": "This release does not ship battery commands."
     },
@@ -1836,6 +1840,7 @@
           "battery_tariffs_unconfirmed": "Battery: tariffs unconfirmed",
           "battery_not_planned": "Battery: no plan",
           "battery_recovering": "Battery: plan recovering",
+          "battery_startup_check": "Battery: start check",
           "battery_execution_unavailable": "Battery: not in this release",
           "battery_mode_not_active": "Battery: Control Mode not Live",
           "battery_execution_not_enabled": "Battery: sending not enabled",
@@ -2070,6 +2075,9 @@
       },
       "expected_heating_cooling": {
         "name": "Expected heating cooling"
+      },
+      "boiler_legionella_next": {
+        "name": "Boiler legionella next"
       },
       "expected_boiler": {
         "name": "Expected boiler"

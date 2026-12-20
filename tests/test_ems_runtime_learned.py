@@ -438,6 +438,55 @@ def test_teach_load_teaches_component_bias_only_with_recorded_components():
     assert len(coord._ems_component_bias._samples["base"]) == 96
 
 
+def _bias_coord(windows):
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        ComponentBias,
+    )
+
+    coord = _gate_coord()
+    coord._ems_component_bias = ComponentBias()
+    coord._ems_issued_components = {}
+    coord.legionella_tracker = SimpleNamespace(windows=windows)
+    return coord
+
+
+def _teach_boiler_quarter(coord, start):
+    coord._ems_issued_load[start] = 1.0
+    coord._ems_issued_champion[start] = 1.0
+    coord._ems_issued_challenger[start] = 1.0
+    coord._ems_issued_components[start] = (1.0, 0.0, 1.0)
+    result = SimpleNamespace(start_utc=start, energy_kwh=2.0)
+    learned.teach_load(coord, result, None, False, _TZ, role_kwh={"boiler": 1.0})
+
+
+def _boiler_samples(coord):
+    return len(coord._ems_component_bias._samples["boiler"])
+
+
+def test_quarter_inside_legionella_window_teaches_no_boiler_bias():
+    window = {
+        "start": (_D0 + timedelta(hours=1)).isoformat(),
+        "end": (_D0 + timedelta(hours=2)).isoformat(),
+        "peak_c": 62.0,
+    }
+    coord = _bias_coord([window])
+    _teach_boiler_quarter(coord, _D0 + timedelta(hours=1, minutes=30))
+    assert _boiler_samples(coord) == 0
+    _teach_boiler_quarter(coord, _D0 + timedelta(hours=5))
+    assert _boiler_samples(coord) == 1
+
+
+def test_quarter_teaches_boiler_bias_without_windows():
+    for windows in ([], None):
+        coord = _bias_coord(windows)
+        _teach_boiler_quarter(coord, _D0 + timedelta(hours=1, minutes=30))
+        assert _boiler_samples(coord) == 1
+    coord = _bias_coord([])
+    del coord.legionella_tracker
+    _teach_boiler_quarter(coord, _D0)
+    assert _boiler_samples(coord) == 1
+
+
 def test_teach_load_without_bias_object_does_not_raise():
     coord = _gate_coord()
     start = _D0

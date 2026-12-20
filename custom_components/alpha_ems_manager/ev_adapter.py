@@ -89,9 +89,13 @@ from .ems.execution.permission import (
     PermissionSafety,
     decide_permission,
 )
+from .log_throttle import ThrottledLogger
 from .own_context import OwnContextRegistry
 
 _LOGGER = logging.getLogger(__name__)
+# A charger that stays unreachable fails the same write every cycle: log the
+# first failure and one summary per throttle window, not every attempt.
+_WRITE_LOG = ThrottledLogger(_LOGGER)
 
 #: Seconds a single service call may take.
 WRITE_TIMEOUT_S = 10
@@ -516,13 +520,21 @@ async def async_write_ev(
             if context_registry is None
             else {"context": context_registry.new_context()}
         )
+        key = f"{service}:{entity_id}"
         try:
             await _call_service(hass, domain, service, body, extra)
+            if _WRITE_LOG.clear(key):
+                _LOGGER.info(
+                    "EV charger write %s on %s works again", service, entity_id
+                )
         except TimeoutError:
-            _LOGGER.warning("EV charger write %s on %s timed out", service, entity_id)
+            _WRITE_LOG.warning(
+                key, "EV charger write %s on %s timed out", service, entity_id
+            )
             raise
         except Exception as err:  # never raise out of the cycle
-            _LOGGER.warning(
+            _WRITE_LOG.warning(
+                key,
                 "EV charger write %s on %s failed: %s",
                 service,
                 entity_id,

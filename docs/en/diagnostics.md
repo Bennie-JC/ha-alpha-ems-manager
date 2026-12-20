@@ -324,6 +324,10 @@ value except `regime_today` is `null`.
 | `blocked_steps` | Number of quarters of the window that cannot be trusted for trading. |
 | `reasons` | Sorted list of reason codes, for example `missing_energy_tax`. |
 | `safe_behaviour` | `none`, `truncate_horizon` (plan only the confirmed quarters) or `block_arbitrage`. |
+| `planning_basis` | Which quarters the last plan used: `confirmed` (whole window), `confirmed_quarters_only` (only the confirmed leading quarters; the rest get no tariff-based planning) or `none_arbitrage_blocked` (no tariff-based planning). No other year's profile is ever substituted. |
+| `confirmed_quarters` | Number of confirmed leading quarters the plan used, or `null`. |
+| `next_year_missing_kinds` | Sorted next-year profile fields that are missing for the selected contract, from the daily check; `null` before its first run. |
+| `next_year_unconfirmed_kinds` | Sorted next-year profile fields that are announced but not confirmed; `null` before the first run. |
 
 ---
 
@@ -371,7 +375,7 @@ The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, 
 `marginal_factor` (clamp of `cpy_est` over expected life cycles / `calendar_life_years`, between
 `marginal_wear_floor` and 1), `cpy_est` (equivalent full cycles per year over the rolling window,
 blended with a prior of 1 cycle per day while fewer than 14 days exist: 365 with no data),
-`days_of_data`, `calendar_life_years` and `calendar_life_years_source`, `marginal_wear_floor` and
+`days_of_data`, `evidence_breakdown` (counts only: `window_days`, `counted_days`, `below_min_step_quarters` for days under 72 measured step quarters, `no_step_data`, `min_step_quarters`, `dropped_on_restore`; null without a window), `calendar_life_years` and `calendar_life_years_source`, `marginal_wear_floor` and
 `marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (with `capacity_source`),
 `value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
 `average_eur_per_dc_kwh` (same as `base_value`),
@@ -572,9 +576,22 @@ A failing block never stops the others. The probe state is in memory only and re
 
 ## What did the managed backup reserve do? (`backup_reserve` block)
 
-Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only). Financial layer: `financial_target`, `financial_until` (end time), `raised_reserve_active` (a raised reserve was actually written to the inverter and has not returned; a restored but not yet confirmed raise does not count), `raised_reserve_until` (its end time, otherwise empty), `raised_reserve_stays_if_ha_down` (same value: the raised level stays in the inverter if Home Assistant stops), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reason>`, `capped_by_soc`, `unchanged` or `none`), `writes_today_emergency`, `writes_today_financial` and `last_return_to_emergency_at`. `eps_safe` is a constant, not a measurement: it is always `false` and `eps_safe_state` is `unproven`, because nothing proves that the raised reserve keeps off-grid supply safe.
+Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s` (seconds since the last read-back; while the writer is armed it is refreshed at least every 5 minutes and right after each write, read only), `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only). Financial layer: `financial_target`, `financial_until` (end time), `raised_reserve_active` (a raised reserve was actually written to the inverter and has not returned; a restored but not yet confirmed raise does not count), `raised_reserve_until` (its end time, otherwise empty), `raised_reserve_stays_if_ha_down` (same value: the raised level stays in the inverter if Home Assistant stops), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reason>`, `capped_by_soc`, `unchanged` or `none`), `writes_today_emergency`, `writes_today_financial` and `last_return_to_emergency_at`. `eps_safe` is a constant, not a measurement: it is always `false` and `eps_safe_state` is `unproven`, because nothing proves that the raised reserve keeps off-grid supply safe.
 
 `reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart.
+
+## Did the price cross-check run? (`price.provenance`)
+
+The current quarter of the price series is compared with the two live figures of
+the supplier source (current import price and current return price). It runs on
+every plan round, also on a day the own price store leads. A disagreement is
+recorded and never changes a price or a decision. The `price.provenance` block
+carries: `import_cross_check` and `export_cross_check` (`agrees`, `disagrees` or
+`not_comparable`), `cross_check_status` (`ran` or `not_run`), `cross_check_reason`
+(`null` when it ran; otherwise `no_supplier_source`, `source_unreadable`,
+`no_current_interval` or `no_all_in_price`), `cross_check_max_deviation_eur_kwh`
+(largest absolute deviation of the compared pairs, `null` when nothing was
+compared) and `cross_check_compared` (number of values compared: 0, 1 or 2).
 
 ## What is not in diagnostics
 

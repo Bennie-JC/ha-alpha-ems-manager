@@ -33,6 +33,7 @@ Rules, each tested against a recording fake hub:
 from __future__ import annotations
 
 import asyncio
+import functools
 import math
 import time
 from collections.abc import Awaitable, Callable
@@ -50,23 +51,46 @@ MIN_WRITE_INTERVAL_S: Final = 15 * 60.0
 FINANCIAL_MAX_WRITES_PER_DAY: Final = 4
 #: A financial target moves only past this band (percent points) ...
 FINANCIAL_HYSTERESIS_PCT: Final = 2
+#: While a raise is valid, a target lowering smaller than this (percent points)
+#: is ignored: it does not spend a write slot. Raises and larger drops act.
+FINANCIAL_SMALL_DROP_PCT: Final = 5
+#: Daily writes of the combined raise cap kept for restoring a released hold
+#: (``KIND_FINANCIAL_REASSERT``): plan updates may use only the rest.
+FINANCIAL_RESTORE_RESERVED_WRITES: Final = 1
 #: ... and not sooner than this after the previous financial move.
 FINANCIAL_MIN_HOLD_S: Final = 30 * 60.0
 #: A financial raise always ends: at most this long, and never without an end.
 FINANCIAL_MAX_RAISE_S: Final = 12 * 3600.0
+#: Minimum estimated decision benefit (EUR) a charge needs before it may
+#: release a financial hold. A known benefit below it keeps the raise.
+FINANCIAL_RELEASE_MIN_BENEFIT_EUR: Final = 0.02
+#: A planned charge cannot start with less SoC headroom than the smaller of its
+#: row energy and this figure; the raise is then kept (#3222).
+CHARGE_START_MIN_HEADROOM_KWH: Final = 1.0
 KIND_EMERGENCY: Final = "emergency"
 KIND_FINANCIAL: Final = "financial"
 KIND_FINANCIAL_END: Final = "financial_end"
 #: A raise to the level of the raise just released, inside that raise's end
-#: (a restart or install cycle). Own counter and cap, inside the D-0380 bound.
+#: (a restart or install cycle). Own counter, limited only by the combined
+#: raise cap, inside the D-0380 bound.
 KIND_FINANCIAL_REASSERT: Final = "financial_reassert"
-FINANCIAL_REASSERT_MAX_WRITES_PER_DAY: Final = 2
+#: Additive ``source`` of a write-log entry (#3257), by write kind. A raise that
+#: was handed over from storage after a restart is ``restore`` instead.
+SOURCE_RESTORE: Final = "restore"
+WRITE_SOURCE_BY_KIND: Final = {
+    KIND_EMERGENCY: "emergency",
+    KIND_FINANCIAL: "financial_plan",
+    KIND_FINANCIAL_END: "financial_end",
+    KIND_FINANCIAL_REASSERT: "financial_reassert",
+}
 #: Raise writes (financial + re-assert) per day: the D-0380 figure.
 RAISE_MAX_WRITES_PER_DAY: Final = 6
 #: Longest per-day write log published in diagnostics (oldest dropped first).
 WRITE_LOG_MAX: Final = 12
 #: A read-back older than two probe rounds is stale.
 READBACK_MAX_AGE_S: Final = 2 * PROBE_INTERVAL_SECONDS
+#: While armed, the read-back is refreshed at least this often (read only).
+READBACK_REFRESH_S: Final = 300.0
 
 DECISION_NONE: Final = "none"
 DECISION_UNCHANGED: Final = "unchanged"
@@ -228,7 +252,7 @@ class _Ledger:
     last_at: float | None = None
     last_iso: str | None = None
     last_level: int | None = None
-    #: Today's writes (memory only, bounded): time, value, kind and reason.
+    #: Today's writes (bounded, stored with the counters): time, value, kind, reason.
     write_log: list[dict[str, Any]] = field(default_factory=list)
 
     def roll(self, day: str) -> None:
@@ -255,9 +279,16 @@ class _Ledger:
         level: int,
         kind: str = KIND_EMERGENCY,
         reason: str | None = None,
+        source: str | None = None,
     ) -> None:
         self.write_log.append(
-            {"at": iso, "level": level, "kind": kind, "reason": reason}
+            {
+                "at": iso,
+                "level": level,
+                "kind": kind,
+                "reason": reason,
+                "source": source or WRITE_SOURCE_BY_KIND.get(kind, kind),
+            }
         )
         del self.write_log[:-WRITE_LOG_MAX]
         if kind == KIND_EMERGENCY:
@@ -276,6 +307,20 @@ class _Ledger:
         self.last_at = now
         self.last_iso = iso
         self.last_level = level
+
+
+def _marks_busy(func: Any) -> Any:
+    """Mark the writer busy while a step runs (a refresh timer then skips)."""
+
+    @functools.wraps(func)
+    async def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
+        self._busy = True
+        try:
+            await func(self, *args, **kwargs)
+        finally:
+            self._busy = False
+
+    return wrapper
 
 
 class BackupReserveWriter:
@@ -309,6 +354,9 @@ class BackupReserveWriter:
         #: persisted, so a restart can enforce its end.
         self._fin_target: float | None = None
         self._fin_until_utc: float | None = None
+        #: The SoC of the last ``async_update`` (runtime only, never persisted;
+        #: ``None`` after a restart and when the update had no SoC).
+        self._last_soc: float | None = None
         #: The raise released last (level as written, end as UTC epoch); a
         #: persisted, single-use memory so the re-raise after a restart is
         #: recognised as a re-assert.
@@ -328,9 +376,14 @@ class BackupReserveWriter:
         #: ISO UTC time of a failed or timed-out release on unload (persisted,
         #: cleared by the first successful step after the next start).
         self.release_failed_at: str | None = None
+        #: A release the coordinator withheld for a low-benefit charge:
+        #: ``{reason, benefit_eur, at}``; None when nothing is withheld.
+        self.release_withheld: dict[str, Any] | None = None
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
+        #: The raise being handled came from storage (source ``restore``).
+        self._write_from_restore = False
         self._restored_until_utc: float | None = None
         #: The target when a change is held back by a rule (written when allowed).
         self.pending_pct: int | None = None
@@ -340,6 +393,7 @@ class BackupReserveWriter:
         self.mismatch = False
         self._mismatch_level: int | None = None
         self.armed = False
+        self._busy = False
         self.reason: str = REASON_OPTION_OFF
         self._now: float | None = None
         #: Kill switch of the automatic hold release (set each step).
@@ -367,6 +421,7 @@ class BackupReserveWriter:
             "released_level": self._released_level,
             "released_until": self._released_until_iso(),
             "total": r.total,
+            "write_log": [dict(e) for e in r.write_log],
             "last_at": r.last_iso,
             "last_level": r.last_level,
             "mismatch": self.mismatch,
@@ -478,6 +533,39 @@ class BackupReserveWriter:
         self._fin_target = float(target)
         self._fin_until_utc = until_utc
 
+    @staticmethod
+    def _restore_write_log(raw: Any) -> list[dict[str, Any]]:
+        """Valid stored log items only, last ``WRITE_LOG_MAX``; junk gives ``[]``."""
+        if not isinstance(raw, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            at, level = item.get("at"), item.get("level")
+            kind, reason = item.get("kind"), item.get("reason")
+            if (
+                isinstance(at, str)
+                and isinstance(level, int)
+                and not isinstance(level, bool)
+                and isinstance(kind, str)
+                and "reason" in item
+                and (reason is None or isinstance(reason, str))
+            ):
+                source = item.get("source")
+                out.append(
+                    {
+                        "at": at,
+                        "level": level,
+                        "kind": kind,
+                        "reason": reason,
+                        "source": source
+                        if isinstance(source, str)
+                        else WRITE_SOURCE_BY_KIND.get(kind, kind),
+                    }
+                )
+        return out[-WRITE_LOG_MAX:]
+
     def restore(
         self,
         raw: Any,
@@ -524,6 +612,9 @@ class BackupReserveWriter:
             reassert if stored_day == day and reassert > 0 else 0
         )
         self._real.total = total
+        self._real.write_log = (
+            self._restore_write_log(raw.get("write_log")) if stored_day == day else []
+        )
         last = raw.get("last_at")
         self._real.last_iso = last if isinstance(last, str) else None
         if self._real.last_iso is not None and age_s is not None and age_s >= 0:
@@ -570,6 +661,21 @@ class BackupReserveWriter:
 
     # -- one cycle ------------------------------------------------------------
 
+    async def async_refresh_readback_only(self, now: float) -> None:
+        """Re-read the register and flag when stale. Never writes.
+
+        Does nothing while unarmed or while a step or another refresh runs, so a
+        read never interleaves with a write. Mismatch and ledger stay untouched.
+        """
+        if not self.armed or self._busy:
+            return
+        self._busy = True
+        try:
+            await self._refresh_readback(now)
+        finally:
+            self._busy = False
+
+    @_marks_busy
     async def async_step(
         self,
         *,
@@ -590,6 +696,7 @@ class BackupReserveWriter:
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back."""
         self._now = now
+        self._last_soc = soc_pct
         self.release_enabled = release_enabled
         self.armed, self.reason = self._arming(option_on, hub_set)
         self.last_decision_reason = DECISION_NONE
@@ -682,7 +789,14 @@ class BackupReserveWriter:
         if kind == KIND_FINANCIAL_END:
             self.last_return_to_emergency_at = now_iso
         if not self.armed:
-            ledger.record(now, now_iso, target, kind, self.last_decision_reason)
+            ledger.record(
+                now,
+                now_iso,
+                target,
+                kind,
+                self.last_decision_reason,
+                self._write_source(kind),
+            )
             self._fin_raised = fin_wins
             return
         await self._write_and_verify(ledger, now, now_iso, target, kind)
@@ -716,6 +830,7 @@ class BackupReserveWriter:
                 and math.isfinite(v)
             )
 
+        self._write_from_restore = False
         if target is not None:
             self._restored_target = None
             self._restored_until_utc = None
@@ -723,6 +838,7 @@ class BackupReserveWriter:
             left = (self._restored_until_utc or 0.0) - now_utc
             if 0 < left <= FINANCIAL_MAX_RAISE_S:
                 target, until = self._restored_target, now + left
+                self._write_from_restore = True
             else:
                 self._restored_target = None
                 self._restored_until_utc = None
@@ -746,9 +862,10 @@ class BackupReserveWriter:
             self._fin_until_utc = now_utc + (until - now)  # type: ignore[operator]
         wanted = effective_reserve(None, target, soc)
         assert wanted is not None
-        held = self._fin_level
+        held = prior = self._fin_level
         if held is None or (
             abs(wanted - held) >= FINANCIAL_HYSTERESIS_PCT
+            and not 0 < held - wanted < FINANCIAL_SMALL_DROP_PCT
             and (self._fin_at is None or now - self._fin_at >= FINANCIAL_MIN_HOLD_S)
         ):
             if held != wanted:
@@ -757,6 +874,14 @@ class BackupReserveWriter:
         cap = effective_reserve(None, soc, soc) or held
         self._fin_capped = float(target) > float(soc) or cap < held  # type: ignore[arg-type]
         held = min(held, cap)
+        if (
+            prior is not None
+            and prior <= cap  # the SoC cap always wins over the small-drop rule
+            and 0 < prior - held < FINANCIAL_SMALL_DROP_PCT
+        ):
+            held = (
+                prior  # a small plan lowering still within the SoC cap is not written
+            )
         self._fin_level = held
         return held
 
@@ -786,13 +911,8 @@ class BackupReserveWriter:
                 return REASON_PENDING_DAILY_CAP
             if (
                 kind == KIND_FINANCIAL
-                and ledger.financial_today >= FINANCIAL_MAX_WRITES_PER_DAY
-            ):
-                return REASON_PENDING_DAILY_CAP
-            if (
-                kind == KIND_FINANCIAL_REASSERT
-                and ledger.financial_reassert_today
-                >= FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+                and ledger.financial_today
+                >= FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
             ):
                 return REASON_PENDING_DAILY_CAP
             return None if ledger.allows_interval(now) else REASON_PENDING_INTERVAL
@@ -865,7 +985,7 @@ class BackupReserveWriter:
 
     async def _refresh_readback(self, now: float) -> None:
         if self._readback_at is None or now - self._readback_at >= (
-            self.probe_interval_s
+            min(self.probe_interval_s, READBACK_REFRESH_S)
         ):
             await self._read_register(now)
             await self._read_flag()
@@ -879,6 +999,12 @@ class BackupReserveWriter:
             self.time_period_flag = int(values[0])
         except Exception:
             self.time_period_flag = None
+
+    def _write_source(self, kind: str) -> str:
+        """Source label of a write-log entry; a raise from storage is ``restore``."""
+        if kind == KIND_FINANCIAL and self._write_from_restore:
+            return SOURCE_RESTORE
+        return WRITE_SOURCE_BY_KIND.get(kind, kind)
 
     def _mismatch_reason(self) -> str:
         flag = self.time_period_flag
@@ -903,7 +1029,14 @@ class BackupReserveWriter:
             self.armed = False
             return
         await self._read_flag()  # before the write; read only
-        ledger.record(now, now_iso, level, kind, self.last_decision_reason)
+        ledger.record(
+            now,
+            now_iso,
+            level,
+            kind,
+            self.last_decision_reason,
+            self._write_source(kind),
+        )
         try:
             await self._write(register, level)
         except Exception:
@@ -932,7 +1065,24 @@ class BackupReserveWriter:
         return (
             ledger.financial_today + ledger.financial_reassert_today
             < RAISE_MAX_WRITES_PER_DAY
-            and ledger.financial_today < FINANCIAL_MAX_WRITES_PER_DAY
+            and ledger.financial_today
+            < FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
+        )
+
+    def financial_restore_available(self, now_utc: float) -> bool:
+        """Whether a released hold could be restored now (read only).
+
+        Mirrors the KIND_FINANCIAL_REASSERT cap of ``_held_back``: the released
+        memory is still valid and the combined raise cap is not spent. The
+        4-cap on plan updates does not bind a restore.
+        """
+        ledger = self._real
+        return (
+            self._released_level is not None
+            and self._released_until_utc is not None
+            and now_utc < self._released_until_utc
+            and ledger.financial_today + ledger.financial_reassert_today
+            < RAISE_MAX_WRITES_PER_DAY
         )
 
     @property
@@ -952,9 +1102,12 @@ class BackupReserveWriter:
         if raised is None or wanted is None:
             return True
         cap = effective_reserve(None, soc, soc) or raised
+        new = min(wanted, cap)
+        if raised <= cap and 0 < raised - new < FINANCIAL_SMALL_DROP_PCT:
+            return False  # a small plan lowering still within the SoC cap is ignored
         if cap < raised:
             return True  # the SoC cap lowers the level: a write
-        return abs(min(wanted, cap) - raised) >= FINANCIAL_HYSTERESIS_PCT
+        return abs(new - raised) >= FINANCIAL_HYSTERESIS_PCT
 
     @property
     def financial_writes_remaining(self) -> int:
@@ -963,7 +1116,9 @@ class BackupReserveWriter:
         return max(
             0,
             min(
-                FINANCIAL_MAX_WRITES_PER_DAY - ledger.financial_today,
+                FINANCIAL_MAX_WRITES_PER_DAY
+                - FINANCIAL_RESTORE_RESERVED_WRITES
+                - ledger.financial_today,
                 RAISE_MAX_WRITES_PER_DAY
                 - ledger.financial_today
                 - ledger.financial_reassert_today,
@@ -971,6 +1126,14 @@ class BackupReserveWriter:
         )
 
     # -- diagnostics ----------------------------------------------------------
+
+    def _capped_financial_target(self) -> int | None:
+        soc = self._last_soc
+        if self._fin_target is None or soc is None:
+            return None
+        if not (math.isfinite(self._fin_target) and math.isfinite(soc)):
+            return None
+        return math.floor(min(self._fin_target, soc))
 
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         """The ``backup_reserve`` diagnostics block (no entity ids, no secrets)."""
@@ -1015,8 +1178,12 @@ class BackupReserveWriter:
             "writes_total": self._real.total,
             "financial_hold_available": self.financial_hold_available,
             "financial_writes_remaining": self.financial_writes_remaining,
+            "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
             "write_log_today": [dict(e) for e in self._real.write_log],
+            # Raw last handover target: can be stale (restored) or above the SoC.
             "financial_target": self._fin_target,
+            # The level allowed now: floor(min(raw target, last SoC)).
+            "financial_target_capped": self._capped_financial_target(),
             "financial_until": self._financial_until_iso(),
             "raised_reserve_active": raised,
             "raised_reserve_until": self._financial_until_iso() if raised else None,
@@ -1030,6 +1197,9 @@ class BackupReserveWriter:
             "last_return_to_emergency_at": self.last_return_to_emergency_at,
             "release_failed": self.release_failed_at is not None,
             "release_failed_at": self.release_failed_at,
+            "release_withheld": (
+                None if self.release_withheld is None else dict(self.release_withheld)
+            ),
             "mismatch": self.mismatch,
             "armed": self.armed,
             "reason": self.reason,

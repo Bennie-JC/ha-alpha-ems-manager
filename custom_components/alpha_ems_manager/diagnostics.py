@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
 from .alphaess_adapter import read_snapshot
+from .backup_reserve import FINANCIAL_RESTORE_RESERVED_WRITES
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -50,6 +51,9 @@ from .const import (
     MAX_HISTORY_DAYS,
     MIN_DAY_COMPLETENESS,
     MIN_QUARTER_COVERAGE,
+    PLANNING_BASIS_CONFIRMED,
+    PLANNING_BASIS_CONFIRMED_QUARTERS_ONLY,
+    PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED,
     PRICE_MAPPING_VERSION,
     SLOTS_PER_DAY,
     STORAGE_VERSION,
@@ -104,6 +108,7 @@ from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
     cycles_per_year_estimate,
+    evidence_breakdown,
     time_bound_report,
 )
 from .ems.optimizer.params import WEAR_UNIT, provenance_report
@@ -245,14 +250,24 @@ def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     }
 
 
+_PLANNING_BASIS = {
+    "none": PLANNING_BASIS_CONFIRMED,
+    "truncate_horizon": PLANNING_BASIS_CONFIRMED_QUARTERS_ONLY,
+    "block_arbitrage": PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED,
+}
+
+
 def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
     """The tariff gate of the last plan: ids, statuses, counts and reasons only.
 
     Every plan-derived value is None before a plan has run; ``regime_today`` is
     always set.
+    ``planning_basis`` says which quarters are planned (never a price); the
+    ``next_year_*`` kinds come from the daily status check.
     """
     gate = getattr(getattr(coordinator, "ems_shadow", None), "tariff_gate", None)
     config = getattr(coordinator, "config", None)
+    check = getattr(coordinator, "tariff_status_check", None)
     return {
         "regime_today": (
             "netting_2026" if netting_active_at(today) else "post_netting_2027"
@@ -265,6 +280,16 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
         "blocked_steps": None if gate is None else gate.blocked_steps,
         "reasons": None if gate is None else sorted(gate.reasons),
         "safe_behaviour": None if gate is None else gate.safe_behaviour,
+        "planning_basis": (
+            None if gate is None else _PLANNING_BASIS.get(gate.safe_behaviour)
+        ),
+        "confirmed_quarters": None if gate is None else gate.confirmed_steps,
+        "next_year_missing_kinds": (
+            None if check is None else sorted(check.missing_kinds)
+        ),
+        "next_year_unconfirmed_kinds": (
+            None if check is None else sorted(check.unconfirmed_kinds)
+        ),
     }
 
 
@@ -1456,6 +1481,7 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "boiler_legionella": boiler_legionella_report(
             coordinator, entry_options(coordinator)
         ),
+        "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
     }
 
 
@@ -2209,6 +2235,7 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "marginal_factor": inputs.get("marginal_factor"),
         "cpy_est": inputs.get("cpy_est"),
         "days_of_data": _wear_days_of_data(coordinator),
+        "evidence_breakdown": _wear_evidence_breakdown(coordinator),
         "calendar_life_years": inputs.get("calendar_life_years"),
         "calendar_life_years_source": inputs.get("calendar_life_years_source"),
         "marginal_wear_floor": inputs.get("marginal_wear_floor"),
@@ -2255,6 +2282,21 @@ def _wear_days_of_data(coordinator: Any) -> int | None:
         return None
     try:
         return cycles_per_year_estimate(days, None)[1]
+    except Exception:
+        return None
+
+
+def _wear_evidence_breakdown(coordinator: Any) -> dict[str, int | None] | None:
+    """Why days are (not) counted: counts only; None without a window."""
+    state = getattr(coordinator, "wear_exposure", None)
+    days = getattr(state, "days", None)
+    if not isinstance(days, dict):
+        return None
+    try:
+        out: dict[str, int | None] = dict(evidence_breakdown(days))
+        dropped = getattr(state, "dropped_on_restore", None)
+        out["dropped_on_restore"] = dropped if isinstance(dropped, int) else None
+        return out
     except Exception:
         return None
 
@@ -2376,8 +2418,10 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "writes_total": 0,
         "financial_hold_available": False,
         "financial_writes_remaining": 0,
+        "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],
         "financial_target": None,
+        "financial_target_capped": None,
         "financial_until": None,
         "raised_reserve_active": False,
         "raised_reserve_until": None,
@@ -2388,6 +2432,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "last_return_to_emergency_at": None,
         "release_failed": False,
         "release_failed_at": None,
+        "release_withheld": None,
         "mismatch": False,
         "armed": False,
         "reason": "option_off",
@@ -2832,6 +2877,9 @@ async def async_get_config_entry_diagnostics(
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
+        # Every reserve write, financial decision, refusal and not-started charge,
+        # oldest first (#3257); see docs/ems-ng/RESERVE_DECISION_LOG.md.
+        "reserve_decision_log": coordinator.reserve_decision_log,
         # Booked versus measured battery kWh per campaign, read-only (#2486).
         "campaign_booking": coordinator.campaign_booking_report,
         # Stage B, since beta.19. What the physical controller made of the

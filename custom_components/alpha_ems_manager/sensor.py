@@ -96,10 +96,13 @@ from .const import (
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_OPTIONS,
     BATTERY_SOC_PRECISION,
+    BOILER_HEAT_UP_REASON_LEGIONELLA,
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
     CONF_AIRCO_PLANNING_ENABLED,
+    CONF_BOILER_DEVICE,
+    CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
@@ -147,6 +150,7 @@ from .const import (
     SENSOR_BATTERY_SOC,
     SENSOR_BATTERY_THROUGHPUT,
     SENSOR_BATTERY_USABLE_ENERGY,
+    SENSOR_BOILER_LEGIONELLA_NEXT,
     SENSOR_CAMPAIGN_STARTS_TODAY,
     SENSOR_CONTROL_STATE,
     SENSOR_ECONOMIC_ACTION,
@@ -214,6 +218,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .data_provider.measured import measured_load_today
+from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
@@ -1999,14 +2004,20 @@ _LP_SERIES_MEMO: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], list]] = 
 )
 
 
-def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
+def _lp_series(
+    coordinator: AlphaEmsCoordinator, view: Any = None
+) -> list[dict[str, Any]]:
     """Return the per-quarter LP series, empty without a plan view (#530).
+
+    ``view`` overrides the coordinator's display view (the runner books the
+    plan it just solved before the source is chosen, #3278).
 
     Memoised per coordinator on all seven ``lp_series_rows`` inputs: the plan view
     by identity (a new solve replaces it), the others by equality. Callers only
     read the returned list.
     """
-    view = coordinator.display_plan_view()
+    if view is None:
+        view = coordinator.display_plan_view()
     if view is None:
         return []
     config = getattr(coordinator, "config", None)
@@ -3809,12 +3820,148 @@ def _component_reason(
     )
 
 
+def _boiler_legionella_in_horizon(coordinator: AlphaEmsCoordinator) -> bool:
+    """True while the boiler plan carries the legionella run of its due day."""
+    from .ems_runner import boiler_legionella_due_in_horizon
+
+    try:
+        return boiler_legionella_due_in_horizon(coordinator, entry_options(coordinator))
+    except Exception:  # an attribute never breaks the sensor
+        return False
+
+
+def _boiler_actual_kwh_today(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Boiler energy measured today from the boiler role's quarter series.
+
+    ``None`` when no boiler role is mapped or it has no reading yet today.
+    """
+    try:
+        record = coordinator.store.days.get(dt_util.now().date())
+        series = None if record is None else record.role_kwh.get("boiler")
+        values = [v for v in (series or ()) if v is not None]
+    except Exception:  # an attribute never breaks the sensor
+        return None
+    return _round(sum(values)) if values else None
+
+
+def _boiler_plan_rows(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
+    """Heat-up windows of the boiler plan for today and tomorrow.
+
+    One row per run of planned quarters: local start and end, the modelled
+    temperature before and after (from the current reading), the energy, its
+    mean import price and the reason (``legionella``, ``sun`` or ``cheap_hour``).
+    Display only; empty without a plan or a boiler row in it.
+    """
+    from .ems.forecast.thermal import DEFAULT_COP_HEATING, cop_heating
+    from .ems_runner import boiler_from_options
+
+    view = coordinator.display_plan_view()
+    loads = getattr(getattr(view, "plan", None), "loads", None)
+    kw = loads.get("boiler_buffer") if isinstance(loads, dict) else None
+    if view is None or not kw:
+        return []
+    inputs = boiler_from_options(coordinator, entry_options(coordinator), len(kw))
+    h = view.step_h
+    now = dt_util.now()
+    today = now.date()
+    temp = None if inputs is None else inputs.start_temp_c
+    cap = None if inputs is None else inputs.volume_l * 4.186 / 3600.0
+    rows: list[dict[str, Any]] = []
+    run: dict[str, Any] | None = None
+    for k, power in enumerate(kw):
+        start = dt_util.as_local(view.anchor + timedelta(hours=h * k))
+        end = start + timedelta(hours=h)
+        before = temp
+        if temp is not None and inputs is not None and k < len(inputs.draw_kwh_th):
+            heat = (
+                cop_heating(inputs.t_amb_c[k], DEFAULT_COP_HEATING) * power * h
+                - inputs.draw_kwh_th[k]
+            )
+            temp = temp - inputs.loss_per_step * (temp - inputs.t_amb_c[k]) + heat / cap
+        else:
+            temp = None
+        heating = power > 0.05 and end > now
+        if run is not None and (not heating or start != run["end_dt"]):
+            rows.append(run)
+            run = None
+        if not heating:
+            continue
+        kwh = power * h
+        sun = view.pv_kwh[k] >= view.load_kwh[k] if k < len(view.pv_kwh) else False
+        if run is None:
+            run = {
+                "start_dt": start,
+                "from_c": before,
+                "kwh": 0.0,
+                "cost": 0.0,
+                "sun": 0,
+                "steps": 0,
+                "max_c": None,
+            }
+        run.update(end_dt=end, to_c=temp)
+        run["kwh"] += kwh
+        run["cost"] += kwh * view.import_price[k]
+        run["sun"] += 1 if sun else 0
+        run["steps"] += 1
+        if temp is not None:
+            run["max_c"] = max(temp, run["max_c"] or temp)
+    if run is not None:
+        rows.append(run)
+    limit = None if inputs is None else inputs.legionella_min_c
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        offset = (r["start_dt"].date() - today).days
+        if offset not in (0, 1):
+            continue
+        if limit is not None and r["max_c"] is not None and r["max_c"] >= limit - 0.5:
+            reason = "legionella"
+        elif r["sun"] * 2 >= r["steps"]:
+            reason = "sun"
+        else:
+            reason = "cheap_hour"
+        out.append(
+            {
+                "day": "today" if offset == 0 else "tomorrow",
+                "start": r["start_dt"].strftime("%H:%M"),
+                "end": r["end_dt"].strftime("%H:%M"),
+                "from_c": None if r["from_c"] is None else round(r["from_c"], 1),
+                "to_c": None if r["to_c"] is None else round(r["to_c"], 1),
+                "kwh": round(r["kwh"], 3),
+                "price_eur_kwh": round(r["cost"] / r["kwh"], PRICE_SENSOR_PRECISION),
+                "reason": reason,
+            }
+        )
+    return out
+
+
+def _boiler_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Plan rows and the measured energy of today for the boiler card (#3238)."""
+    try:
+        rows = _boiler_plan_rows(coordinator)
+    except Exception:  # an attribute never breaks the sensor
+        rows = []
+    return {
+        "plan_rows": rows,
+        "actual_kwh_today": _boiler_actual_kwh_today(coordinator),
+    }
+
+
 def _expectation_attributes(
     field: str, component: str | None = None
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
     """Say what the state covers and give tomorrow's figure beside it."""
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        attrs = _expectation_attributes_base(coordinator)
+        if component == "boiler" and _boiler_legionella_in_horizon(coordinator):
+            attrs["heat_up_reason"] = BOILER_HEAT_UP_REASON_LEGIONELLA
+        if component == "boiler":
+            attrs.update(_boiler_plan_attributes(coordinator))
+        return attrs
+
+    def _expectation_attributes_base(
+        coordinator: AlphaEmsCoordinator,
+    ) -> dict[str, Any]:
         tomorrow = _expectation_day_or_forecast(coordinator, 1)
         if tomorrow is None:
             return _component_reason(coordinator, field, component, {})
@@ -4277,6 +4424,44 @@ EXPECTATION_EV_DAY_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
 )
 
 
+def _boiler_legionella_next_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
+    """Next legionella run due: last run plus 7 days; ``None`` while unknown."""
+    tracker = getattr(coordinator, "legionella_tracker", None)
+    return next_cycle_due(getattr(tracker, "last_cycle", None))
+
+
+def _boiler_legionella_next_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    tracker = getattr(coordinator, "legionella_tracker", None)
+    last = getattr(tracker, "last_cycle", None)
+    return {
+        "last_cycle": None if last is None else last.isoformat(),
+        "peak_c": getattr(tracker, "peak_c", None),
+    }
+
+
+#: Created with any boiler (planning, forecast or device), planning or not.
+BOILER_LEGIONELLA_NEXT_SENSOR = AlphaEmsSensorDescription(
+    key=SENSOR_BOILER_LEGIONELLA_NEXT,
+    name="Boiler legionella next",
+    icon="mdi:water-boiler-alert",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    value_fn=_boiler_legionella_next_value,
+    attributes_fn=_boiler_legionella_next_attributes,
+    unrecorded=True,
+)
+
+
+def _has_boiler_options(options: dict[str, Any]) -> bool:
+    """Same predicate as ``SourceConfig.has_boiler``."""
+    return bool(
+        options.get(CONF_BOILER_PLANNING_ENABLED)
+        or options.get(CONF_BOILER_FORECAST_ENABLED)
+        or options.get(CONF_BOILER_DEVICE)
+    )
+
+
 def _expectation_descriptions(
     options: dict[str, Any], coordinator: AlphaEmsCoordinator
 ) -> tuple[AlphaEmsSensorDescription, ...]:
@@ -4561,6 +4746,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             *EV_PLAN_SENSORS,
             EXPECTATION_HEATING_COOLING_SENSOR,
             EXPECTATION_BOILER_SENSOR,
+            BOILER_LEGIONELLA_NEXT_SENSOR,
             EXPECTATION_EV_SENSOR,
             *EXPECTATION_EV_DAY_SENSORS,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
@@ -4593,6 +4779,8 @@ async def async_setup_entry(
     if len(payback) >= 2:
         descriptions = (*descriptions, PAYBACK_TOTAL_SENSOR)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
+    if _has_boiler_options(options):
+        descriptions = (*descriptions, BOILER_LEGIONELLA_NEXT_SENSOR)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
     if not _has_deferrable_device(options):

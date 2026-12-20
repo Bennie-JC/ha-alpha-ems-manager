@@ -69,6 +69,18 @@ def test_recovering_replaces_not_planned(released, component):
     assert f"{component}.not_planned" not in got
 
 
+def test_startup_check_replaces_recovering_for_the_battery_only(released):
+    facts = replace(
+        OPEN, lp_plan_exists=False, lp_recovering=True, lp_startup_check=True
+    )
+    got = codes(facts)
+    assert "battery.startup_check" in got
+    assert "battery.recovering" not in got
+    for component in ("ev", "boiler", "airco"):
+        assert f"{component}.recovering" in got
+    assert steering_blockers(facts)[0].code == "battery.startup_check"
+
+
 def test_recovering_never_hides_the_tariff_block(released):
     got = codes(
         replace(

@@ -46,6 +46,9 @@ class QuarterDecision:
     plan_id: str | None
     #: Named reason when the purchase rule refused the charge, else ``None``.
     refusal: str | None = None
+    #: Cause of a plain hold the executor cannot write (``hold_not_executable``),
+    #: kept apart from ``reason`` while ``action`` is the executable one.
+    hold_reason: str | None = None
 
 
 def _finite(value: float | None) -> float | None:
@@ -143,7 +146,14 @@ def decide_quarter(
         str(purchase_class) if purchase_class is not None else None
     )
     return QuarterDecision(
-        row.start, row.action, power, reason, purchase_class, floor, plan_id
+        row.start,
+        row.action,
+        power,
+        reason,
+        purchase_class,
+        floor,
+        plan_id,
+        hold_reason=row.hold_reason,
     )
 
 
@@ -205,5 +215,6 @@ def as_view(decision: QuarterDecision) -> dict[str, object]:
         "power_kw": round(signed_power_kw(decision), 3),
         "reason": decision.reason,
         "refusal": decision.refusal,
+        "hold_reason": decision.hold_reason,
         "plan_id": decision.plan_id,
     }

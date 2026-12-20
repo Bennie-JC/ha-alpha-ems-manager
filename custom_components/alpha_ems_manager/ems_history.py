@@ -99,15 +99,20 @@ def history_from_days(
 
 
 def role_quarter_means(
-    days: Iterable[DayRecord], role: str, window_days: int = ROLE_MEAN_DAYS
+    days: Iterable[DayRecord],
+    role: str,
+    window_days: int = ROLE_MEAN_DAYS,
+    skip_days: Collection[date] = (),
 ) -> list[float]:
     """Mean energy of ``role`` per local slot over the last ``window_days`` days.
 
-    ``None`` samples are ignored; a slot without any sample is 0.0.
+    ``None`` samples are ignored; a slot without any sample is 0.0. Days in
+    ``skip_days`` are dropped before the window is taken.
     """
     sums = [0.0] * SLOTS_PER_DAY
     counts = [0] * SLOTS_PER_DAY
-    for record in sorted(days, key=lambda r: r.day)[-window_days:]:
+    kept = [r for r in days if r.day not in skip_days]
+    for record in sorted(kept, key=lambda r: r.day)[-window_days:]:
         for index in range(record.interval_count):
             sample = _role_sample(record, role, index)
             if sample is None:

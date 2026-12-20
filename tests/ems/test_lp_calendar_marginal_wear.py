@@ -68,12 +68,19 @@ def test_low_observed_use_makes_the_lp_charge_and_the_plain_average_does_not() -
     assert _charged_kwh(wear_plain) == pytest.approx(0.0, abs=1e-6)
 
 
-def test_too_few_evidence_days_ignore_the_measured_estimate() -> None:
-    wear_short, factor_short = _wear(260.0, CALENDAR_MIN_EVIDENCE_DAYS - 1)
+def test_too_few_evidence_days_still_use_the_blended_estimate() -> None:
+    wear_short, factor_short = _wear(260.0, CALENDAR_MIN_EVIDENCE_DAYS - 11)
     wear_none, factor_none = _wear(260.0, None)
-    wear_plain, _ = _wear(None)
-    assert factor_short == factor_none == 1.0
-    assert wear_short == wear_none == pytest.approx(wear_plain)
+    wear_plain, factor_plain = _wear(None)
+    res = resolve_wear_dc(
+        OPTIONS, CAPACITY, "system", ETA, ETA, None, 260.0, evidence_days=3
+    )
+    pace = res.inputs["warranty_cycles_per_year"]
+    expected = max(res.inputs["marginal_wear_floor"], min(1.0, 260.0 / pace))
+    assert factor_short == factor_none == pytest.approx(expected)
+    assert factor_short < 0.6
+    assert factor_plain == 1.0
+    assert wear_short == wear_none < wear_plain
 
 
 def test_enough_evidence_days_use_the_estimate_against_warranty_pace() -> None:

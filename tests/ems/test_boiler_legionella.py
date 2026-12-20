@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -112,14 +112,92 @@ def test_module_is_pure():
     assert not {"homeassistant", "numpy", "scipy"} & roots
 
 
-def test_tracker_observes_only_real_hot_readings():
+UTC = UTC
+RUN0 = datetime(2027, 1, 5, 2, 0, tzinfo=UTC)
+
+
+def _run(tracker, start, hours, peak=62.0, power=2000.0, step_min=15, start_c=50.0):
+    """Feed a synthetic heat-up: ramp to > 60, hold, then cool below 60."""
+    closed = []
+    t = start - timedelta(minutes=step_min)
+    closed.append(tracker.observe(t, start_c, power))
+    steps = int(hours * 60 / step_min) + 1
+    for k in range(steps):
+        temp = peak if k == steps // 2 else 60.5
+        closed.append(
+            tracker.observe(start + timedelta(minutes=step_min * k), temp, power)
+        )
+    end = start + timedelta(minutes=step_min * steps)
+    closed.append(tracker.observe(end, 55.0, 0.0))
+    return any(closed), start + timedelta(minutes=step_min * (steps - 1))
+
+
+def test_real_run_gives_one_cycle_with_peak_and_window():
     tracker = bl.LegionellaTracker()
-    now = datetime(2027, 1, 5, 12, 0)
+    recognised, end = _run(tracker, RUN0, 4.0, peak=62.0)
+    assert recognised
+    assert tracker.last_cycle == RUN0
+    assert tracker.peak_c == 62.0
+    assert tracker.next_due == RUN0 + timedelta(days=7)
+    assert tracker.windows == [
+        {"start": RUN0.isoformat(), "end": end.isoformat(), "peak_c": 62.0}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("hours", "peak", "power"),
+    [
+        (2.0, 62.0, 2000.0),  # spike shorter than 3 h
+        (2.75, 62.0, 2000.0),  # just below the 3 h boundary
+        (4.0, 60.5, 2000.0),  # peak below 61
+        (4.0, 62.0, None),  # no power reading at all
+        (4.0, 62.0, 0.0),  # power never above zero
+    ],
+)
+def test_non_cycles_are_not_recognised(hours, peak, power):
+    tracker = bl.LegionellaTracker()
+    recognised, _ = _run(tracker, RUN0, hours, peak=peak, power=power)
+    assert not recognised
     assert tracker.last_cycle is None
-    tracker.observe(now, None)
-    tracker.observe(now, 59.9)
+    assert tracker.windows == []
+
+
+def test_exactly_three_hours_counts_and_plateau_at_60_does_not():
+    tracker = bl.LegionellaTracker()
+    assert _run(tracker, RUN0, 3.0)[0]
+    flat = bl.LegionellaTracker()
+    t = RUN0
+    for _ in range(40):
+        flat.observe(t, 60.0, 2000.0)
+        t += timedelta(minutes=15)
+    flat.observe(t, 50.0, 0.0)
+    assert flat.last_cycle is None
+
+
+def test_gap_over_30_minutes_closes_the_run_unfinished():
+    tracker = bl.LegionellaTracker()
+    for k in range(10):
+        tracker.observe(RUN0 + timedelta(minutes=15 * k), 62.0, 2000.0)
+    later = RUN0 + timedelta(hours=8)
+    for k in range(10):
+        tracker.observe(later + timedelta(minutes=15 * k), 62.0, 2000.0)
+    tracker.observe(later + timedelta(hours=3), 50.0, 0.0)
     assert tracker.last_cycle is None
-    tracker.observe(now, 60.0)
-    assert tracker.last_cycle == now
-    tracker.observe(now + timedelta(hours=1), 50.0)
-    assert tracker.last_cycle == now
+
+
+def test_windows_are_capped_at_26_oldest_dropped():
+    tracker = bl.LegionellaTracker()
+    for n in range(30):
+        _run(tracker, RUN0 + timedelta(days=7 * n), 4.0)
+    assert len(tracker.windows) == bl.LEGIONELLA_MAX_WINDOWS == 26
+    assert tracker.windows[0]["start"] == (RUN0 + timedelta(days=7 * 4)).isoformat()
+    assert tracker.last_cycle == RUN0 + timedelta(days=7 * 29)
+
+
+@pytest.mark.parametrize(
+    "raw", [None, "x", 5, {"windows": "x"}, {"windows": [1]}, {"last_cycle": "bad"}]
+)
+def test_from_dict_garbage_gives_empty_tracker(raw):
+    tracker = bl.LegionellaTracker.from_dict(raw)
+    assert tracker.last_cycle is None
+    assert tracker.windows == []

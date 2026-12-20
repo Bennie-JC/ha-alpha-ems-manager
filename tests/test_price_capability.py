@@ -15,9 +15,11 @@ every test in this file would fail.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -34,6 +36,12 @@ from custom_components.alpha_ems_manager.const import (
     PRICE_CROSS_CHECK_AGREES,
     PRICE_CROSS_CHECK_DISAGREES,
     PRICE_CROSS_CHECK_NOT_COMPARABLE,
+    PRICE_CROSS_CHECK_REASON_NO_ALL_IN_PRICE,
+    PRICE_CROSS_CHECK_REASON_NO_CURRENT_INTERVAL,
+    PRICE_CROSS_CHECK_REASON_NO_SUPPLIER_SOURCE,
+    PRICE_CROSS_CHECK_REASON_SOURCE_UNREADABLE,
+    PRICE_CROSS_CHECK_STATUS_NOT_RUN,
+    PRICE_CROSS_CHECK_STATUS_RAN,
     PRICE_FLAG_EXPORT_CROSS_CHECK_FAILED,
     PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED,
     PRICE_TOMORROW_NOT_PUBLISHED,
@@ -43,6 +51,8 @@ from custom_components.alpha_ems_manager.const import (
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
     PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE,
 )
+from custom_components.alpha_ems_manager.ems.prices.quarters import market_day_quarters
+from custom_components.alpha_ems_manager.ems.prices.types import build_price_day
 from custom_components.alpha_ems_manager.frank_source import (
     discover,
     read_options,
@@ -50,7 +60,12 @@ from custom_components.alpha_ems_manager.frank_source import (
     read_tomorrow,
     tomorrow_is_published,
 )
-from custom_components.alpha_ems_manager.price_forecast import cross_check_import
+from custom_components.alpha_ems_manager.price_forecast import (
+    PriceForecast,
+    PriceInterval,
+    PriceProvenance,
+    cross_check_import,
+)
 
 from .conftest import PRICE_DAY, FakeFrank
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
@@ -871,3 +886,222 @@ async def test_a_data_only_change_reloads_the_entry_but_a_mode_change_does_not(
         entry.data = {CONF_FRANK_ENTRY_ID: "other"}
         await listener(hass, entry)
         reload.assert_called_once()
+
+
+# --- the cross-check on an own-led day (#3272) ----------------------------------
+
+
+class _OwnStore:
+    """A minimal own price store holding one complete synthetic day per date."""
+
+    read_only = True
+
+    def __init__(self, *days) -> None:
+        self._days = {d.day: d for d in days}
+
+    def fetched_at(self, day):
+        return datetime(2026, 8, 17, 20, 0, tzinfo=UTC) if day in self._days else None
+
+    def get_day(self, day):
+        return self._days.get(day)
+
+    def days(self):
+        return sorted(self._days)
+
+    def schedule_save(self) -> None:
+        return None
+
+
+def _lead_with_own_store(coordinator, price: float = 0.10) -> None:
+    days = [
+        build_price_day(d, "nordpool", dict.fromkeys(market_day_quarters(d), price), [])
+        for d in (NORMAL, TOMORROW)
+    ]
+    coordinator.price_store = _OwnStore(*days)
+
+
+def _own_current(coordinator):
+    return today_price(coordinator).interval_at(local(NORMAL, 9, 5))
+
+
+async def test_an_own_led_day_is_cross_checked_against_the_supplier(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """AC-1/AC-3: the own series leads and the check still runs, with its numbers."""
+    coordinator = setup_integration.runtime_data
+    _lead_with_own_store(coordinator)
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    assert coordinator.price_leading_source[NORMAL] == "own"
+    current = _own_current(coordinator)
+    assert current.import_price_eur_kwh is not None
+
+    hass.states.async_set(
+        frank.entity_ids[FRANK_KEY_CURRENT_PRICE],
+        str(current.import_price_eur_kwh + 0.000007),
+    )
+    hass.states.async_set(
+        frank.entity_ids[FRANK_KEY_CURRENT_RETURN_PRICE],
+        str(current.export_price_eur_kwh - 0.0000031),
+    )
+    await refresh_at(coordinator, local(NORMAL, 9, 6))
+
+    forecast = today_price(coordinator)
+    prov = forecast.provenance
+    assert coordinator.price_leading_source[NORMAL] == "own"
+    assert prov.cross_check_status == PRICE_CROSS_CHECK_STATUS_RAN
+    assert prov.cross_check_reason is None
+    assert prov.cross_check_compared == 2
+    assert prov.import_cross_check is not None
+    assert prov.export_cross_check is not None
+    assert prov.cross_check_max_deviation_eur_kwh == pytest.approx(0.000007, abs=1e-9)
+    published = prov.as_dict()
+    assert published["cross_check_compared"] == 2
+    assert published["cross_check_status"] == PRICE_CROSS_CHECK_STATUS_RAN
+
+
+async def test_the_own_led_check_is_recomputed_on_every_refresh(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """AC-2: changed supplier states change the result of the next real refresh."""
+    coordinator = setup_integration.runtime_data
+    _lead_with_own_store(coordinator)
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    current = _own_current(coordinator)
+    imp = frank.entity_ids[FRANK_KEY_CURRENT_PRICE]
+    exp = frank.entity_ids[FRANK_KEY_CURRENT_RETURN_PRICE]
+
+    hass.states.async_set(imp, str(current.import_price_eur_kwh))
+    hass.states.async_set(exp, str(current.export_price_eur_kwh + 0.001))
+    await refresh_at(coordinator, local(NORMAL, 9, 6))
+    first = today_price(coordinator).provenance
+    assert first.cross_check_max_deviation_eur_kwh == pytest.approx(0.001, abs=1e-9)
+    assert first.export_cross_check == PRICE_CROSS_CHECK_DISAGREES
+
+    hass.states.async_set(exp, str(current.export_price_eur_kwh))
+    await refresh_at(coordinator, local(NORMAL, 9, 7))
+    second = today_price(coordinator).provenance
+    assert second.cross_check_max_deviation_eur_kwh == pytest.approx(0.0, abs=1e-9)
+    assert second.export_cross_check == PRICE_CROSS_CHECK_AGREES
+
+
+async def test_a_deviation_flags_but_never_changes_an_own_price(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """AC-5: the failed flag is added and the interval prices are untouched."""
+    coordinator = setup_integration.runtime_data
+    _lead_with_own_store(coordinator)
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    before = today_price(coordinator).intervals
+    current = _own_current(coordinator)
+
+    hass.states.async_set(
+        frank.entity_ids[FRANK_KEY_CURRENT_RETURN_PRICE],
+        str(current.export_price_eur_kwh + 0.05),
+    )
+    await refresh_at(coordinator, local(NORMAL, 9, 6))
+
+    forecast = today_price(coordinator)
+    assert PRICE_FLAG_EXPORT_CROSS_CHECK_FAILED in forecast.flags
+    assert forecast.intervals == before
+
+
+async def test_one_missing_supplier_figure_is_compared_once(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """AC-3: only the pairs with a value count; nothing compared gives no maximum."""
+    coordinator = setup_integration.runtime_data
+    _lead_with_own_store(coordinator)
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    current = _own_current(coordinator)
+    imp = frank.entity_ids[FRANK_KEY_CURRENT_PRICE]
+    hass.states.async_set(imp, str(current.import_price_eur_kwh + 0.0002))
+    hass.states.async_set(frank.entity_ids[FRANK_KEY_CURRENT_RETURN_PRICE], "unknown")
+    await refresh_at(coordinator, local(NORMAL, 9, 6))
+    prov = today_price(coordinator).provenance
+    assert prov.cross_check_status == PRICE_CROSS_CHECK_STATUS_RAN
+    assert prov.cross_check_compared == 1
+    assert prov.cross_check_max_deviation_eur_kwh == pytest.approx(0.0002, abs=1e-9)
+
+
+async def test_an_own_led_day_with_unreadable_supplier_entities_says_so(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """AC-4: unreadable source entities give a named reason, not an empty field."""
+    coordinator = setup_integration.runtime_data
+    _lead_with_own_store(coordinator)
+    for key in (FRANK_KEY_CURRENT_PRICE, FRANK_KEY_CURRENT_RETURN_PRICE):
+        hass.states.async_remove(frank.entity_ids[key])
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    prov = today_price(coordinator).provenance
+    assert coordinator.price_leading_source[NORMAL] == "own"
+    assert prov.cross_check_status == PRICE_CROSS_CHECK_STATUS_NOT_RUN
+    assert prov.cross_check_reason == PRICE_CROSS_CHECK_REASON_SOURCE_UNREADABLE
+    assert prov.cross_check_max_deviation_eur_kwh is None
+    assert prov.cross_check_compared == 0
+
+
+async def test_an_own_led_day_without_a_supplier_source_says_so(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """AC-4: no supplier source configured."""
+    coordinator = setup_integration.runtime_data
+    _lead_with_own_store(coordinator)
+    coordinator.config = replace(coordinator.config, frank_entry_id=None)
+    await drive(coordinator, hour=9)
+    prov = today_price(coordinator).provenance
+    assert coordinator.price_leading_source[NORMAL] == "own"
+    assert prov.cross_check_status == PRICE_CROSS_CHECK_STATUS_NOT_RUN
+    assert prov.cross_check_reason == PRICE_CROSS_CHECK_REASON_NO_SUPPLIER_SOURCE
+
+
+def _bare_forecast(import_price, now):
+    """One-interval forecast around ``now`` for the no-interval/no-price cases."""
+    start = now.replace(minute=0, second=0, microsecond=0)
+    interval = PriceInterval(
+        index=0,
+        start_utc=start,
+        end_utc=start + timedelta(minutes=15),
+        market_price_eur_kwh=0.1,
+        import_price_eur_kwh=import_price,
+        export_price_eur_kwh=0.05,
+        source_day=start.date(),
+        source_resolution_minutes=15,
+    )
+    return PriceForecast(
+        tz_key="UTC",
+        intervals=(interval,),
+        provenance=PriceProvenance(),
+    ), interval
+
+
+async def test_no_current_interval_and_no_all_in_price_are_named(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """AC-4: the two forecast-side reasons, through the real method."""
+    coordinator = setup_integration.runtime_data
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    capability = coordinator.price_capability
+    assert capability.usable
+    now = datetime(2026, 8, 18, 9, 5, tzinfo=UTC)
+
+    forecast, _ = _bare_forecast(0.2, now)
+    far = coordinator._price_cross_checked(
+        forecast, capability, now + timedelta(days=3)
+    )
+    assert far.provenance.cross_check_status == PRICE_CROSS_CHECK_STATUS_NOT_RUN
+    assert far.provenance.cross_check_reason == (
+        PRICE_CROSS_CHECK_REASON_NO_CURRENT_INTERVAL
+    )
+
+    forecast, _ = _bare_forecast(None, now)
+    bare = coordinator._price_cross_checked(forecast, capability, now)
+    assert bare.provenance.cross_check_status == PRICE_CROSS_CHECK_STATUS_NOT_RUN
+    assert (
+        bare.provenance.cross_check_reason == PRICE_CROSS_CHECK_REASON_NO_ALL_IN_PRICE
+    )

@@ -11,17 +11,19 @@ coordinator that is not steering, never an exception.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
+
+from homeassistant.util import dt as dt_util
 
 from .const import (
     BATTERY_OWNER_AUTOMATIC,
     CONF_AIRCO_CONTROL_ENABLED,
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_EV_CONTROL_ENABLED,
+    CONF_PERMIT_BOILER,
     CONF_PERMIT_PV_CURTAIL,
     CONTROL_MODE_OFF,
     DEFAULT_AIRCO_CONTROL_ENABLED,
-    DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_EV_CONTROL_ENABLED,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
@@ -30,6 +32,7 @@ from .const import (
 )
 from .ems.execution.airco_devices import read_airco_devices
 from .ems.outage.validation_gate import required_shadow_days, shadow_day_count
+from .ems.planner.fallback import RECOVERY_CYCLES
 from .ems.status.device_blockers import (
     NO_BLOCKER,
     DeviceFacts,
@@ -64,6 +67,10 @@ _COMMAND_ACTIONS = (
 )
 #: Fallback reasons that show as "recovering" (a gate still pending counts too).
 _RECOVERING_REASONS = ("lp_recovering", "lp_gate_pending")
+#: Longest time after arming that a pending gate still reads as the normal
+#: start check; a gate pending longer shows "recovering" so a stuck gate stays
+#: visible. An own choice, not a measured value.
+STARTUP_CHECK_MAX_SECONDS = 120
 #: Fallback reason once the recovery expired; shown as "timed out".
 _RECOVERY_TIMEOUT_REASON = "recovery_timeout"
 #: State shown when nothing blocks steering.
@@ -74,6 +81,7 @@ ALL_CODES = (
     "battery.tariffs_unconfirmed",
     "battery.not_planned",
     "battery.recovering",
+    "battery.startup_check",
     "battery.execution_unavailable",
     "battery.mode_not_active",
     "battery.execution_not_enabled",
@@ -158,6 +166,28 @@ def _cause_params(live: Any) -> tuple[tuple[str, int | str], ...]:
     )
 
 
+def _startup_check(live: Any, own_reason: Any) -> bool:
+    """True only for the normal start check of a valid-marker restart."""
+    if own_reason != "lp_gate_pending":
+        return False
+    if getattr(live, "marker_honoured", None) is not True:
+        return False
+    chain = getattr(live, "chain", None)
+    if getattr(chain, "recovery_started_at", None) is not None:
+        return False
+    streak = getattr(chain, "ok_streak", None)
+    if not isinstance(streak, int) or streak < RECOVERY_CYCLES:
+        return False
+    armed_at = getattr(live, "armed_at", None)
+    if not isinstance(armed_at, datetime):
+        return False
+    try:
+        age = (dt_util.utcnow() - armed_at).total_seconds()
+    except TypeError:
+        return False
+    return 0 <= age <= STARTUP_CHECK_MAX_SECONDS
+
+
 def build_facts(coordinator: Any) -> SteeringFacts:
     """Build the facts from the coordinator and options; never raises."""
     try:
@@ -182,6 +212,7 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             dry_run=getattr(config, "dry_run", True) is not False,
             lp_plan_exists=plan is not None,
             lp_recovering=own_reason in _RECOVERING_REASONS,
+            lp_startup_check=_startup_check(live, own_reason),
             lp_recovery_timed_out=own_reason == _RECOVERY_TIMEOUT_REASON,
             recovery_cause=(
                 _cause_params(live) if own_reason == _RECOVERY_TIMEOUT_REASON else ()
@@ -199,9 +230,7 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             # The EV has no ownership state of its own; only the mode and the
             # option gate it, so this fact is not a blocker.
             ev_owner_automatic=True,
-            boiler_control_enabled=_flag(
-                options, CONF_BOILER_CONTROL_ENABLED, DEFAULT_BOILER_CONTROL_ENABLED
-            ),
+            boiler_control_enabled=_flag(options, CONF_PERMIT_BOILER, False),
             airco_control_enabled=_flag(
                 options, CONF_AIRCO_CONTROL_ENABLED, DEFAULT_AIRCO_CONTROL_ENABLED
             ),

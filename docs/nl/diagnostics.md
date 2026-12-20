@@ -326,6 +326,10 @@ is elke waarde behalve `regime_today` `null`.
 | `blocked_steps` | Aantal kwartieren van het venster dat niet betrouwbaar is om op te handelen. |
 | `reasons` | Gesorteerde lijst met redencodes, bijvoorbeeld `missing_energy_tax`. |
 | `safe_behaviour` | `none`, `truncate_horizon` (alleen de bevestigde kwartieren plannen) of `block_arbitrage`. |
+| `planning_basis` | Welke kwartieren het laatste plan gebruikte: `confirmed` (hele venster), `confirmed_quarters_only` (alleen de bevestigde eerste kwartieren; de rest krijgt geen tariefgebaseerde planning) of `none_arbitrage_blocked` (geen tariefgebaseerde planning). Het profiel van een ander jaar wordt nooit ingezet. |
+| `confirmed_quarters` | Aantal bevestigde eerste kwartieren dat het plan gebruikte, of `null`. |
+| `next_year_missing_kinds` | Gesorteerde profielvelden van volgend jaar die ontbreken voor het gekozen contract, uit de dagelijkse controle; `null` vóór de eerste run. |
+| `next_year_unconfirmed_kinds` | Gesorteerde profielvelden van volgend jaar die aangekondigd maar niet bevestigd zijn; `null` vóór de eerste run. |
 
 ---
 
@@ -373,7 +377,7 @@ Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`,
 `marginal_factor` (begrensde `cpy_est` over verwachte levensduurcycli / `calendar_life_years`, tussen
 `marginal_wear_floor` en 1), `cpy_est` (equivalente volle cycli per jaar over het voortschrijdende
 venster, gemengd met een aanname van 1 cyclus per dag zolang er minder dan 14 dagen zijn: 365 zonder
-data), `days_of_data`, `calendar_life_years` en `calendar_life_years_source`, `marginal_wear_floor`
+data), `days_of_data`, `evidence_breakdown` (alleen aantallen: `window_days`, `counted_days`, `below_min_step_quarters` voor dagen onder 72 gemeten stapkwartieren, `no_step_data`, `min_step_quarters`, `dropped_on_restore`; null zonder venster), `calendar_life_years` en `calendar_life_years_source`, `marginal_wear_floor`
 en `marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (met `capacity_source`),
 `value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
 `average_eur_per_dc_kwh` (gelijk aan `base_value`), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
@@ -542,9 +546,23 @@ Een falend blok stopt de andere niet. De probestatus staat alleen in het geheuge
 
 ## Wat deed de beheerde back-upreserve? (`backup_reserve`-blok)
 
-Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen). Financiële laag: `financial_target`, `financial_until` (eindtijd), `raised_reserve_active` (een verhoogde reserve is echt naar de omvormer geschreven en nog niet teruggekeerd; een hersteld maar nog niet bevestigd verhoogd niveau telt niet mee), `raised_reserve_until` (de eindtijd, anders leeg), `raised_reserve_stays_if_ha_down` (zelfde waarde: het verhoogde niveau blijft in de omvormer staan als Home Assistant stopt), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reden>`, `capped_by_soc`, `unchanged` of `none`), `writes_today_emergency`, `writes_today_financial` en `last_return_to_emergency_at`. `eps_safe` is een constante, geen meting: altijd `false`, en `eps_safe_state` is `unproven`, omdat niets bewijst dat de verhoogde reserve de noodstroomlevering veilig houdt.
+Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s` (seconden sinds de laatste uitlezing; zolang de schrijver actief is wordt die minstens elke 5 minuten en direct na elke schrijfactie ververst, alleen lezen), `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen). Financiële laag: `financial_target`, `financial_until` (eindtijd), `raised_reserve_active` (een verhoogde reserve is echt naar de omvormer geschreven en nog niet teruggekeerd; een hersteld maar nog niet bevestigd verhoogd niveau telt niet mee), `raised_reserve_until` (de eindtijd, anders leeg), `raised_reserve_stays_if_ha_down` (zelfde waarde: het verhoogde niveau blijft in de omvormer staan als Home Assistant stopt), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reden>`, `capped_by_soc`, `unchanged` of `none`), `writes_today_emergency`, `writes_today_financial` en `last_return_to_emergency_at`. `eps_safe` is een constante, geen meting: altijd `false`, en `eps_safe_state` is `unproven`, omdat niets bewijst dat de verhoogde reserve de noodstroomlevering veilig houdt.
 
 `reason` is `option_off`, `no_hub`, `armed`, of na een mislukte controle `readback_mismatch` (de uitlezing wijkt af van het geschreven niveau) of `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` of `pending_outage` (een wijziging wacht), `readback_mismatch_flag_off` (hetzelfde, met de tijdperiode-vlag uit: de omvormer negeerde de schrijfactie waarschijnlijk). Bij een mismatch wordt niets meer geschreven tot het doel verandert. De tellers overleven een herstart.
+
+## Is de prijs-kruiscontrole uitgevoerd? (`price.provenance`)
+
+Het huidige kwartier van de prijsreeks wordt vergeleken met de twee live
+waarden van de leveranciersbron (huidige inkoopprijs en huidige terugleverprijs).
+Dit gebeurt elke planronde, ook op een dag die de eigen prijsopslag leidt. Een
+afwijking wordt vastgelegd en wijzigt nooit een prijs of beslissing. Het blok
+`price.provenance` bevat: `import_cross_check` en `export_cross_check` (`agrees`,
+`disagrees` of `not_comparable`), `cross_check_status` (`ran` of `not_run`),
+`cross_check_reason` (`null` als hij liep; anders `no_supplier_source`,
+`source_unreadable`, `no_current_interval` of `no_all_in_price`),
+`cross_check_max_deviation_eur_kwh` (grootste absolute afwijking van de
+vergeleken paren, `null` als niets is vergeleken) en `cross_check_compared`
+(aantal vergeleken waarden: 0, 1 of 2).
 
 ## Wat er níet in de diagnostiek staat
 
