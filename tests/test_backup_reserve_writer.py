@@ -1799,3 +1799,18 @@ async def test_a_small_target_drop_spends_no_write_while_the_raise_holds(
     driver.t += FINANCIAL_MIN_HOLD_S
     await _fin(driver, reserve, 99.0, soc=99.0)
     assert hub.writes[-1][1] == 99
+
+
+def test_financial_restore_available_follows_memory_and_combined_cap() -> None:
+    """#3255: a valid released memory and a combined count below 6."""
+    writer = BackupReserveWriter()
+    assert writer.financial_restore_available(100.0) is False  # no memory
+    writer._released_level = 96
+    writer._released_until_utc = 200.0
+    writer._real.financial_today = 3
+    for reassert, expected in ((0, True), (1, True), (2, True), (3, False)):
+        writer._real.financial_reassert_today = reassert
+        assert writer.financial_restore_available(100.0) is expected
+    writer._real.financial_reassert_today = 0
+    assert writer.financial_restore_available(200.0) is False  # expired at its end
+    assert writer.financial_restore_available(199.9) is True

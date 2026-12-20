@@ -3660,6 +3660,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if (
             writer is not None
             and not writer.financial_hold_available
+            and not writer.financial_restore_available(now.timestamp())
             and writer.financial_target_needs_write(target, soc)
         ):
             self._financial_anchor = None
