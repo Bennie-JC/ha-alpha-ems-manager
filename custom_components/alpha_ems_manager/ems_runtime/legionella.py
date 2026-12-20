@@ -7,18 +7,27 @@ planning is on. Read only towards devices: nothing is written to them.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..const import BOILER_TEMP_RANGE_C, CONF_BOILER_TEMPERATURE_ENTITY
-from ..ems.assets.boiler_legionella import LegionellaTracker
+from ..ems.assets.boiler_legionella import (
+    LEGIONELLA_MAX_WINDOWS,
+    LEGIONELLA_MIN_C,
+    LegionellaTracker,
+)
 from ..ems_runner import _temperature, ev_options
+from ..year_stats import read_hourly_statistics
 from .roles import read_role_w
 
 _LOGGER = logging.getLogger(__name__)
 
 LEGIONELLA_KEY = "legionella"
+BACKFILL_DAYS = 28
+BACKFILL_MIN_HOURS = 3
+BACKFILL_MIN_PEAK_C = 61.0
 
 
 def restore_legionella(coord: Any) -> LegionellaTracker:
@@ -66,3 +75,89 @@ def feed_legionella(coord: Any, now: datetime) -> None:
             persist_legionella(coord)
     except Exception as err:
         _LOGGER.debug("EMS legionella feed skipped (%s)", type(err).__name__)
+
+
+def _row_start(row: Any) -> datetime | None:
+    start = row.get("start")
+    if isinstance(start, datetime):
+        return start.astimezone(UTC)
+    if isinstance(start, (int, float)):
+        return datetime.fromtimestamp(float(start), UTC)
+    return None
+
+
+def windows_from_hourly_rows(rows: Any) -> list[dict[str, object]]:
+    """Run windows in hourly statistic rows: >= 3 consecutive hours, mean > 60."""
+    hours: list[tuple[datetime, float]] = []
+    for row in sorted(
+        (r for r in rows or () if _row_start(r) is not None), key=_row_start
+    ):
+        mean, peak = row.get("mean"), row.get("max")
+        if mean is None or peak is None or not float(mean) > LEGIONELLA_MIN_C:
+            hours.append((_row_start(row), float("nan")))  # type: ignore[arg-type]
+            continue
+        hours.append((_row_start(row), float(peak)))  # type: ignore[arg-type]
+    windows: list[dict[str, object]] = []
+    run: list[tuple[datetime, float]] = []
+
+    def close() -> None:
+        peaks = [p for _, p in run]
+        if len(run) >= BACKFILL_MIN_HOURS and max(peaks) >= BACKFILL_MIN_PEAK_C:
+            windows.append(
+                {
+                    "start": run[0][0].isoformat(),
+                    "end": (run[-1][0] + timedelta(hours=1)).isoformat(),
+                    "peak_c": max(peaks),
+                    "source": "stats",
+                }
+            )
+
+    for start, peak in hours:
+        if peak != peak:  # not above 60 this hour
+            close()
+            run = []
+            continue
+        if run and start - run[-1][0] != timedelta(hours=1):
+            close()
+            run = []
+        run.append((start, peak))
+    close()
+    return windows
+
+
+async def async_backfill_legionella(coord: Any, now: datetime | None = None) -> None:
+    """Rebuild the run windows from recorder statistics when nothing is stored.
+
+    Read only and never raises (except cancellation): a recorder error is logged
+    once and the tracker stays empty.
+    """
+    try:
+        entity = ev_options(coord).get(CONF_BOILER_TEMPERATURE_ENTITY)
+        tracker = getattr(coord, "legionella_tracker", None)
+        if not entity or tracker is None:
+            return
+        if tracker.last_cycle is not None or tracker.windows:
+            return
+        from homeassistant.components.recorder import get_instance
+
+        end = now or datetime.now(UTC)
+        start = end - timedelta(days=BACKFILL_DAYS)
+        rows = await get_instance(coord.hass).async_add_executor_job(
+            read_hourly_statistics, coord.hass, {entity}, start, end, {"mean", "max"}
+        )
+        if tracker.last_cycle is not None or tracker.windows:
+            return  # a live run closed while the read was pending
+        found = windows_from_hourly_rows((rows or {}).get(entity))
+        if not found:
+            return
+        tracker.windows = found[-LEGIONELLA_MAX_WINDOWS:]
+        newest = found[-1]
+        tracker.last_cycle = datetime.fromisoformat(str(newest["start"]))
+        tracker.peak_c = float(newest["peak_c"])  # type: ignore[arg-type]
+        persist_legionella(coord)
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS legionella backfill skipped (%s: %s)", type(err).__name__, err
+        )

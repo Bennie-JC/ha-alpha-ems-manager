@@ -752,7 +752,11 @@ from .ems_runtime.learned import (
     record_source_samples,
     restore_bias_correction,
 )
-from .ems_runtime.legionella import feed_legionella, restore_legionella
+from .ems_runtime.legionella import (
+    async_backfill_legionella,
+    feed_legionella,
+    restore_legionella,
+)
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.outage_autodetect import OutageAutodetectCache
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
@@ -3761,6 +3765,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         error_trend(self)  # restore the stored trend before sensors read it
         restore_bias_correction(self)  # corrections survive a restart
         restore_legionella(self)
+        # Background and read only: the recorder read never blocks setup.
+        self.entry.async_create_background_task(
+            self.hass,
+            async_backfill_legionella(self),
+            "alpha_ems_legionella_backfill",
+        )
         # The store always exists: realized and external-sensor price days are
         # persisted whatever the option says. Only the option decides whether
         # stored days are read back into planning (see _own_prices_active).
