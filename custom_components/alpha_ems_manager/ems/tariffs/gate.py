@@ -47,6 +47,8 @@ class TariffGateState:
     blocked_steps: int
     reasons: tuple[str, ...]
     safe_behaviour: SafeBehaviour
+    # Leading confirmed quarters of the window, as given to build_tariff_gate.
+    confirmed_steps: int | None = None
 
 
 def _field_status(state: str) -> TariffStatus:
@@ -120,6 +122,7 @@ def build_tariff_gate(
         safe_behaviour=_safe_behaviour(
             len(plan_starts), blocked_count, confirmed_steps, tariffs_confirmed
         ),
+        confirmed_steps=confirmed_steps,
     )
 
 

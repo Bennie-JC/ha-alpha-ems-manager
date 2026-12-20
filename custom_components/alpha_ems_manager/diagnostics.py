@@ -51,6 +51,9 @@ from .const import (
     MAX_HISTORY_DAYS,
     MIN_DAY_COMPLETENESS,
     MIN_QUARTER_COVERAGE,
+    PLANNING_BASIS_CONFIRMED,
+    PLANNING_BASIS_CONFIRMED_QUARTERS_ONLY,
+    PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED,
     PRICE_MAPPING_VERSION,
     SLOTS_PER_DAY,
     STORAGE_VERSION,
@@ -247,14 +250,24 @@ def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     }
 
 
+_PLANNING_BASIS = {
+    "none": PLANNING_BASIS_CONFIRMED,
+    "truncate_horizon": PLANNING_BASIS_CONFIRMED_QUARTERS_ONLY,
+    "block_arbitrage": PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED,
+}
+
+
 def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
     """The tariff gate of the last plan: ids, statuses, counts and reasons only.
 
     Every plan-derived value is None before a plan has run; ``regime_today`` is
     always set.
+    ``planning_basis`` says which quarters are planned (never a price); the
+    ``next_year_*`` kinds come from the daily status check.
     """
     gate = getattr(getattr(coordinator, "ems_shadow", None), "tariff_gate", None)
     config = getattr(coordinator, "config", None)
+    check = getattr(coordinator, "tariff_status_check", None)
     return {
         "regime_today": (
             "netting_2026" if netting_active_at(today) else "post_netting_2027"
@@ -267,6 +280,16 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
         "blocked_steps": None if gate is None else gate.blocked_steps,
         "reasons": None if gate is None else sorted(gate.reasons),
         "safe_behaviour": None if gate is None else gate.safe_behaviour,
+        "planning_basis": (
+            None if gate is None else _PLANNING_BASIS.get(gate.safe_behaviour)
+        ),
+        "confirmed_quarters": None if gate is None else gate.confirmed_steps,
+        "next_year_missing_kinds": (
+            None if check is None else sorted(check.missing_kinds)
+        ),
+        "next_year_unconfirmed_kinds": (
+            None if check is None else sorted(check.unconfirmed_kinds)
+        ),
     }
 
 

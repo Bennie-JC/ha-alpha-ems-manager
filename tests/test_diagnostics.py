@@ -2922,6 +2922,10 @@ TARIFF_GATE_KEYS = (
     "blocked_steps",
     "reasons",
     "safe_behaviour",
+    "planning_basis",
+    "confirmed_quarters",
+    "next_year_missing_kinds",
+    "next_year_unconfirmed_kinds",
 )
 
 
@@ -2985,6 +2989,88 @@ def test_tariff_gate_block_truncates_with_96_confirmed_quarters() -> None:
     assert "missing_energy_tax" in block["reasons"]
     assert block["regime_window_start"] == "netting_2026"
     assert block["regime_window_end"] == "post_netting_2027"
+
+
+def _block_for(start, confirmed_steps, check=None):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    coordinator = _gate_for(start, confirmed_steps)
+    coordinator.tariff_status_check = check
+    return _tariff_gate_block(coordinator, date(2026, 12, 30))
+
+
+def test_tariff_gate_block_planning_basis_truncate_and_blocked() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    block = _block_for(datetime(2026, 12, 30, 0, 0, tzinfo=tz), 96)
+    assert block["planning_basis"] == "confirmed_quarters_only"
+    assert block["confirmed_quarters"] == 96
+    # No usable prefix: the whole window is blocked, nothing is planned on tariffs.
+    block = _block_for(datetime(2026, 12, 31, 12, 0, tzinfo=tz), None)
+    assert block["safe_behaviour"] == "block_arbitrage"
+    assert block["planning_basis"] == "none_arbitrage_blocked"
+    assert block["confirmed_quarters"] is None
+
+
+def test_tariff_gate_block_planning_basis_confirmed_window() -> None:
+    from datetime import date, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+    from tests.ems.financial_validation.test_year_transition import _gate
+
+    gate = _gate(datetime(2026, 12, 30, 0, 0), 96)
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=gate), config=None
+    )
+    block = _tariff_gate_block(coordinator, date(2026, 12, 30))
+    assert gate.safe_behaviour == "none"
+    assert block["planning_basis"] == "confirmed"
+
+
+def test_tariff_gate_block_new_values_none_before_plan_and_check() -> None:
+    from datetime import date
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    block = _tariff_gate_block(SimpleNamespace(), date(2026, 12, 30))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert block["planning_basis"] is None
+    assert block["confirmed_quarters"] is None
+    assert block["next_year_missing_kinds"] is None
+    assert block["next_year_unconfirmed_kinds"] is None
+
+
+def test_tariff_gate_block_next_year_kinds_sorted_from_status_check() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.status_check import (
+        TariffStatusCheck,
+    )
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    check = TariffStatusCheck(
+        checked_local_date=date(2026, 12, 30),
+        year=2027,
+        supplier_id="s",
+        contract_id="c",
+        profile_status="incomplete",
+        missing_kinds=("purchase_markup", "fixed_monthly"),
+        unconfirmed_kinds=("energy_tax",),
+        condition_pending_kinds=(),
+        statutory_status=(),
+        next_year_ready=False,
+    )
+    block = _block_for(start, 96, check)
+    assert block["next_year_missing_kinds"] == ["fixed_monthly", "purchase_markup"]
+    assert block["next_year_unconfirmed_kinds"] == ["energy_tax"]
+    json.dumps(block)
 
 
 def test_tariff_gate_block_carries_no_supplier_profile_without_new_key() -> None:
