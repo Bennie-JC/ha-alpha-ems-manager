@@ -57,6 +57,12 @@ FINANCIAL_MAX_RAISE_S: Final = 12 * 3600.0
 KIND_EMERGENCY: Final = "emergency"
 KIND_FINANCIAL: Final = "financial"
 KIND_FINANCIAL_END: Final = "financial_end"
+#: A raise to the level of the raise just released, inside that raise's end
+#: (a restart or install cycle). Own counter and cap, inside the D-0380 bound.
+KIND_FINANCIAL_REASSERT: Final = "financial_reassert"
+FINANCIAL_REASSERT_MAX_WRITES_PER_DAY: Final = 2
+#: Raise writes (financial + re-assert) per day: the D-0380 figure.
+RAISE_MAX_WRITES_PER_DAY: Final = 6
 #: A read-back older than two probe rounds is stale.
 READBACK_MAX_AGE_S: Final = 2 * PROBE_INTERVAL_SECONDS
 
@@ -215,6 +221,7 @@ class _Ledger:
     today: int = 0
     financial_today: int = 0
     financial_end_today: int = 0
+    financial_reassert_today: int = 0
     total: int = 0
     last_at: float | None = None
     last_iso: str | None = None
@@ -226,6 +233,7 @@ class _Ledger:
             self.today = 0
             self.financial_today = 0
             self.financial_end_today = 0
+            self.financial_reassert_today = 0
 
     def allows(self, now: float) -> bool:
         if self.today >= MAX_WRITES_PER_DAY:
@@ -246,6 +254,8 @@ class _Ledger:
             # below, so the minimum interval between any two writes (flash
             # wear) also delays the next re-raise.
             self.financial_end_today += 1
+        elif kind == KIND_FINANCIAL_REASSERT:
+            self.financial_reassert_today += 1
         else:
             self.financial_today += 1
         self.total += 1
@@ -285,6 +295,11 @@ class BackupReserveWriter:
         #: persisted, so a restart can enforce its end.
         self._fin_target: float | None = None
         self._fin_until_utc: float | None = None
+        #: The raise released last (level as written, end as UTC epoch); a
+        #: persisted, single-use memory so the re-raise after a restart is
+        #: recognised as a re-assert.
+        self._released_level: int | None = None
+        self._released_until_utc: float | None = None
         #: The SoC cap lowered the financial level in the last cycle.
         self._fin_capped = False
         #: The emergency level of the last cycle (before any financial raise).
@@ -296,6 +311,9 @@ class BackupReserveWriter:
         #: returned to the emergency level (a ``financial_end`` write).
         self.last_decision_reason: str | None = None
         self.last_return_to_emergency_at: str | None = None
+        #: ISO UTC time of a failed or timed-out release on unload (persisted,
+        #: cleared by the first successful step after the next start).
+        self.release_failed_at: str | None = None
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -320,11 +338,20 @@ class BackupReserveWriter:
     def to_dict(self) -> dict[str, Any]:
         """The state worth surviving a restart: the real write counters."""
         r = self._real
+        failed = (
+            {"release_failed_at": self.release_failed_at}
+            if self.release_failed_at is not None
+            else {}
+        )
         return {
+            **failed,
             "day": r.day,
             "today": r.today,
             "financial_today": r.financial_today,
             "financial_end_today": r.financial_end_today,
+            "financial_reassert_today": r.financial_reassert_today,
+            "released_level": self._released_level,
+            "released_until": self._released_until_iso(),
             "total": r.total,
             "last_at": r.last_iso,
             "last_level": r.last_level,
@@ -340,6 +367,49 @@ class BackupReserveWriter:
             return None
         return datetime.fromtimestamp(self._fin_until_utc, UTC).isoformat()
 
+    def _released_until_iso(self) -> str | None:
+        if self._released_level is None or self._released_until_utc is None:
+            return None
+        return datetime.fromtimestamp(self._released_until_utc, UTC).isoformat()
+
+    def _remember_released(self) -> None:
+        """Keep the level and end of the raise in force before they are cleared."""
+        if (
+            self._fin_raised
+            and self._fin_level is not None
+            and self._fin_until_utc is not None
+        ):
+            self._released_level = self._fin_level
+            self._released_until_utc = self._fin_until_utc
+
+    def _clear_released(self) -> None:
+        self._released_level = None
+        self._released_until_utc = None
+
+    def _restore_released(self, raw: dict[str, Any], now_utc: float | None) -> None:
+        """Restore the released-raise memory; anything invalid restores as None."""
+        self._clear_released()
+        level = raw.get("released_level")
+        until = raw.get("released_until")
+        if (
+            not isinstance(level, int)
+            or isinstance(level, bool)
+            or not isinstance(until, str)
+            or now_utc is None
+        ):
+            return
+        try:
+            parsed = datetime.fromisoformat(until)
+        except ValueError:
+            return
+        if parsed.tzinfo is None:
+            return
+        until_utc = parsed.timestamp()
+        if not now_utc < until_utc <= now_utc + FINANCIAL_MAX_RAISE_S:
+            return
+        self._released_level = level
+        self._released_until_utc = until_utc
+
     @property
     def financial_active(self) -> bool:
         """Whether a financial raise may be in force (held, written or restored)."""
@@ -351,6 +421,7 @@ class BackupReserveWriter:
 
     def drop_financial(self) -> None:
         """Forget the financial raise; the next step returns to the emergency level."""
+        self._remember_released()
         self._fin_level = None
         self._fin_at = None
         self._fin_target = None
@@ -431,6 +502,13 @@ class BackupReserveWriter:
         self._real.financial_end_today = (
             fin_end if stored_day == day and fin_end > 0 else 0
         )
+        try:
+            reassert = int(raw.get("financial_reassert_today") or 0)
+        except (TypeError, ValueError):
+            reassert = 0
+        self._real.financial_reassert_today = (
+            reassert if stored_day == day and reassert > 0 else 0
+        )
         self._real.total = total
         last = raw.get("last_at")
         self._real.last_iso = last if isinstance(last, str) else None
@@ -453,6 +531,7 @@ class BackupReserveWriter:
         ):
             self._last_emergency = last_emergency
         self._restore_financial(raw, now_utc)
+        self._restore_released(raw, now_utc)
 
     def bind(self, read: ReadFn, write: WriteFn) -> None:
         """Bind the read and write functions (once, when a hub is configured)."""
@@ -515,6 +594,10 @@ class BackupReserveWriter:
                 )
         elif emergency is not None:
             self._last_emergency = emergency
+        try:
+            now_utc: float | None = datetime.fromisoformat(now_iso).timestamp()
+        except ValueError:
+            now_utc = None
         fin = self._financial_level(
             now, emergency, financial_target, financial_until, soc_pct, now_iso
         )
@@ -558,6 +641,14 @@ class BackupReserveWriter:
             return
         if fin_wins:
             kind = KIND_FINANCIAL
+            if (
+                self._released_level is not None
+                and self._released_until_utc is not None
+                and target == self._released_level
+                and now_utc is not None
+                and now_utc < self._released_until_utc
+            ):
+                kind = KIND_FINANCIAL_REASSERT
         elif self._fin_raised:
             kind = KIND_FINANCIAL_END
         else:
@@ -570,6 +661,8 @@ class BackupReserveWriter:
                 self.reason = held
             return
         self.intended_write_pct = target
+        if kind in (KIND_FINANCIAL, KIND_FINANCIAL_REASSERT):
+            self._clear_released()  # a new raise ends the memory (single use)
         self.last_decision_reason = (
             DECISION_CAPPED_BY_SOC if self._fin_capped else DECISION_WRITTEN
         )
@@ -629,6 +722,7 @@ class BackupReserveWriter:
         )
         self._fin_capped = False
         if not active:
+            self._remember_released()
             self._fin_level = None
             self._fin_at = None
             self._fin_target = None
@@ -671,8 +765,22 @@ class BackupReserveWriter:
             return REASON_PENDING_OUTAGE
         if kind == KIND_FINANCIAL_END:
             return None
-        if kind == KIND_FINANCIAL:
-            if ledger.financial_today >= FINANCIAL_MAX_WRITES_PER_DAY:
+        if kind in (KIND_FINANCIAL, KIND_FINANCIAL_REASSERT):
+            if (
+                ledger.financial_today + ledger.financial_reassert_today
+                >= RAISE_MAX_WRITES_PER_DAY
+            ):
+                return REASON_PENDING_DAILY_CAP
+            if (
+                kind == KIND_FINANCIAL
+                and ledger.financial_today >= FINANCIAL_MAX_WRITES_PER_DAY
+            ):
+                return REASON_PENDING_DAILY_CAP
+            if (
+                kind == KIND_FINANCIAL_REASSERT
+                and ledger.financial_reassert_today
+                >= FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+            ):
                 return REASON_PENDING_DAILY_CAP
             return None if ledger.allows_interval(now) else REASON_PENDING_INTERVAL
         if ledger.today >= MAX_WRITES_PER_DAY:
@@ -836,10 +944,12 @@ class BackupReserveWriter:
                 self._real.today
                 + self._real.financial_today
                 + self._real.financial_end_today
+                + self._real.financial_reassert_today
             ),
             "writes_today_emergency": self._real.today,
             "writes_today_financial": self._real.financial_today,
             "writes_today_financial_end": self._real.financial_end_today,
+            "writes_today_financial_reassert": self._real.financial_reassert_today,
             "writes_total": self._real.total,
             "financial_target": self._fin_target,
             "financial_until": self._financial_until_iso(),
@@ -853,6 +963,8 @@ class BackupReserveWriter:
             "effective_level": self.target_pct,
             "last_decision_reason": self.last_decision_reason,
             "last_return_to_emergency_at": self.last_return_to_emergency_at,
+            "release_failed": self.release_failed_at is not None,
+            "release_failed_at": self.release_failed_at,
             "mismatch": self.mismatch,
             "armed": self.armed,
             "reason": self.reason,
