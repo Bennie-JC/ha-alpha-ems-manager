@@ -35,7 +35,7 @@ def test_permissions_are_read_only():
 
 def test_every_job_has_a_timeout():
     assert _gate()["timeout-minutes"] <= 15
-    assert "${{ matrix.timeout }}" == _job()["timeout-minutes"]
+    assert _job()["timeout-minutes"] == "${{ matrix.timeout }}"
     for entry in _job()["strategy"]["matrix"]["include"]:
         assert isinstance(entry["timeout"], int)
         assert entry["timeout"] >= 20
