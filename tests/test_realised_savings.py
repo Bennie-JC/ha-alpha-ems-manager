@@ -413,13 +413,29 @@ def test_applied_now_rate_comes_from_the_wear_block_source(monkeypatch):
 
     monkeypatch.setattr(
         "custom_components.alpha_ems_manager.ems_bridge.resolved_wear_dc",
-        lambda _c: SimpleNamespace(eur_per_dc_kwh=0.0477),
+        # #3196: the provider passes ``apply_raise=WEAR_APPLY_RAISE`` as a
+        # keyword, so the stand-in must accept it (a one-argument lambda raised
+        # TypeError, which the provider turns into None).
+        lambda _c, *_a, **_k: SimpleNamespace(eur_per_dc_kwh=0.0477),
     )
     coordinator = _coordinator([_rated("2026-03-01", 0.0202)])
     for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
         attrs = SENSOR_BY_KEY[key].attributes_fn(coordinator)
         assert attrs["wear_rate_applied_now_eur_per_dc_kwh"] == 0.0477
         assert attrs["wear_rate_min_eur_per_dc_kwh"] == 0.0202
+
+
+def test_applied_now_rate_equals_wear_cost_applied_rate_unpatched():
+    from custom_components.alpha_ems_manager import diagnostics
+
+    coordinator = _coordinator([_rated("2026-03-01", 0.0202)])
+    coordinator.config = SimpleNamespace(battery_capacity_kwh=10.0)
+    block = diagnostics._wear_cost_block(coordinator)
+    expected = block["applied_eur_per_dc_kwh"]
+    assert isinstance(expected, float) and expected > 0
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coordinator)
+        assert attrs["wear_rate_applied_now_eur_per_dc_kwh"] == expected
 
 
 def test_unknown_rates_are_none_not_zero():
