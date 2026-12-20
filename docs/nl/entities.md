@@ -224,7 +224,11 @@ Toelichting:
 - **`incomplete_minutes`** op de nettorendementsensoren telt de minuten van een dag
   waarvoor het grootboek gegevens mist.
 - **`daily_delta_eur`** somt de nieuwste afgesloten dagen op als `date`, `delta_eur`,
-  `sealed`.
+  `sealed`, `soc_adjust_eur` en `total_eur`. `delta_eur` bevat de SoC-herwaardering
+  niet (`daily_delta_basis` is `realised_excluding_soc_revaluation`); `total_eur` is
+  `delta_eur` plus `soc_adjust_eur`. Beide zijn `null` als de bron geen SoC-term heeft.
+  Het `comparison`-blok van het insight-rapport heeft `basis`
+  (`baseline_cost_minus_realised_cost`) naast `saving_vs_baseline_eur`.
 
 ### Economic Action
 

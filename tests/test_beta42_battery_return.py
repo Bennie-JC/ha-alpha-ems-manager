@@ -551,6 +551,11 @@ async def test_dp_daily_delta_lists_only_sealed_days_ascending_and_bounded(
     assert all(row["sealed"] is True and row["delta_eur"] == 1.5 for row in rows)
     assert payload["daily_delta_through"] == dates[-1] == "2026-08-31"
     assert payload["daily_delta_unit"] == "EUR"
+    # the legacy record has no SoC term: None, never 0
+    assert all(
+        row["soc_adjust_eur"] is None and row["total_eur"] is None for row in rows
+    )
+    assert payload["daily_delta_basis"] == "realised_excluding_soc_revaluation"
 
 
 async def test_dp_daily_delta_sums_to_the_cumulative_figure(invested) -> None:
