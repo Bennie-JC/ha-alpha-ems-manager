@@ -223,6 +223,67 @@ def test_short_prefix_blocks_the_whole_window(monkeypatch):
     assert snap.tariff_confirmed_steps is None
 
 
+def _gate_block(snap):
+    """The diagnostics gate block for the gate the runner built for ``snap``."""
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=snap.tariff_gate),
+        config=SimpleNamespace(supplier_id="s", contract_id="c"),
+    )
+    return _tariff_gate_block(coordinator, date(2026, 12, 30))
+
+
+_PROFILE_REASONS = ("profile_needs_confirmation", "unconfirmed_supplier_profile")
+
+
+def test_incomplete_2027_profile_plans_only_confirmed_quarters(monkeypatch):
+    snap, days = _boundary_snap(monkeypatch)
+    blocked = snap.tariff_blocked_steps
+    assert len(blocked) == len(days) == 192
+    assert all(b for d, b in zip(days, blocked, strict=True) if d >= date(2027, 1, 1))
+    assert not any(b for d, b in zip(days, blocked, strict=True) if d.year == 2026)
+    assert snap.tariffs_confirmed is True
+    assert snap.tariff_confirmed_steps == 152
+    assert snap.tariff_gate is not None
+    block = _gate_block(snap)
+    assert block["planning_basis"] == "confirmed_quarters_only"
+    assert block["confirmed_quarters"] == 152
+    assert block["planning_basis"] != "confirmed"
+    assert any(r in _PROFILE_REASONS for r in snap.tariff_reasons)
+
+
+def test_incomplete_2027_profile_with_short_prefix_blocks_arbitrage(monkeypatch):
+    start = datetime(2026, 12, 31, 12, 0, tzinfo=AMS)  # 48 confirmed quarters
+    snap, days = _boundary_snap(monkeypatch, start)
+    assert sum(d.year == 2026 for d in days) == 48
+    assert snap.tariff_global_block is True
+    assert snap.tariffs_confirmed is False
+    assert snap.tariff_confirmed_steps is None
+    assert "profile_needs_confirmation" in snap.tariff_reasons
+    # The global block covers the whole window; the mask holds the 2027 steps.
+    assert all(
+        b
+        for d, b in zip(days, snap.tariff_blocked_steps, strict=True)
+        if d.year == 2027
+    )
+    block = _gate_block(snap)
+    assert block["planning_basis"] == "none_arbitrage_blocked"
+    assert block["confirmed_quarters"] is None
+    assert block["planning_basis"] != "confirmed"
+
+
+def test_confirmed_2027_profile_carries_no_profile_reasons(monkeypatch):
+    tl = _timeline(
+        _profile(1, "2026-01-01", "2027-01-01"),
+        _profile(2, "2027-01-01", None),
+        confirmed=((1, "2026-01-01"), (2, "2027-01-01")),
+    )
+    start = datetime(2026, 12, 30, 10, 7, tzinfo=AMS)
+    snap, _days, _view = _boundary_window(monkeypatch, tl, start, resolve_now=True)
+    assert not [r for r in snap.tariff_reasons if r.startswith(_PROFILE_REASONS)]
+
+
 def test_empty_prefix_blocks_the_whole_window(monkeypatch):
     snap = _snap(monkeypatch, _timeline(_profile(1, "2026-01-01", "2027-01-01")))
     assert snap.tariffs_confirmed is False
