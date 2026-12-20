@@ -16,7 +16,6 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_MIN_HOLD_S,
-    FINANCIAL_REASSERT_MAX_WRITES_PER_DAY,
     MAX_WRITES_PER_DAY,
     MIN_WRITE_INTERVAL_S,
     BackupReserveWriteDisabled,
@@ -1169,15 +1168,64 @@ async def test_a_reassert_is_single_use(hub, armed_constants) -> None:
     assert writer._real.financial_today == 2
 
 
-async def test_the_reassert_has_its_own_daily_cap(hub, armed_constants) -> None:
+async def test_a_third_and_fourth_reassert_are_written_below_the_ceiling(
+    hub, armed_constants
+) -> None:
     writer, clk = await _raise_and_unload(hub)
-    writer._real.financial_reassert_today = FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+    real = writer._real
+    real.financial_reassert_today = 2
+    today_before = real.today
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    assert (real.financial_today, real.financial_reassert_today) == (1, 3)
+    # a fourth: a fresh released memory, as after another unload
+    writer.drop_financial()
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, None)
+    writer._released_level = 60
+    writer._released_until_utc = clk.t + 3600.0
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    assert (real.financial_today, real.financial_reassert_today) == (1, 4)
+    assert real.today == today_before  # re-asserts never touch the emergency counter
+
+
+async def test_a_reassert_at_five_is_written_and_the_next_is_held(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    real = writer._real
+    real.financial_today, real.financial_reassert_today = 3, 2  # sum 5
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    assert (real.financial_today, real.financial_reassert_today) == (3, 3)
+    writer.drop_financial()
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, None)
+    writer._released_level = 60
+    writer._released_until_utc = clk.t + 3600.0
     clk.t += MIN_WRITE_INTERVAL_S
     n = len(hub.writes)
     await _iso_step(writer, clk, 60.0)
     assert len(hub.writes) == n
     assert writer.last_decision_reason == "held_back:pending_daily_cap"
-    assert writer._real.financial_reassert_today == 2
+    assert real.financial_reassert_today == 3
+
+
+async def test_the_reassert_never_reaches_the_plain_financial_cap(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    real = writer._real
+    real.financial_today = 1
+    real.financial_reassert_today = 4  # the plain cap (4) does not apply here
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    assert real.financial_reassert_today == 5
 
 
 async def test_the_reassert_obeys_the_combined_raise_ceiling(
@@ -1202,7 +1250,6 @@ async def test_raise_writes_never_exceed_six_a_day(hub, armed_constants) -> None
         await _iso_step(writer, clk, None)
         clk.t += MIN_WRITE_INTERVAL_S
     real = writer._real
-    assert real.financial_reassert_today <= FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
     assert real.financial_today + real.financial_reassert_today <= 6
 
 
@@ -1293,13 +1340,16 @@ def test_the_reassert_counter_round_trips_and_resets() -> None:
     writer = BackupReserveWriter()
     writer.restore({"day": DAY, "today": 0, "total": 1}, day=DAY, now=0.0, age_s=None)
     assert writer.snapshot()["writes_today_financial_reassert"] == 0  # missing key
+    for count in (2, 3):
+        writer._real.financial_reassert_today = count
+        stored = writer.to_dict()
+        assert stored["financial_reassert_today"] == count
+        same = BackupReserveWriter()
+        same.restore(stored, day=DAY, now=0.0, age_s=None)
+        assert same.snapshot()["writes_today_financial_reassert"] == count
+        assert same.snapshot()["writes_today"] == count
     writer._real.financial_reassert_today = 2
     stored = writer.to_dict()
-    assert stored["financial_reassert_today"] == 2
-    same = BackupReserveWriter()
-    same.restore(stored, day=DAY, now=0.0, age_s=None)
-    assert same.snapshot()["writes_today_financial_reassert"] == 2
-    assert same.snapshot()["writes_today"] == 2
     nextday = BackupReserveWriter()
     nextday.restore(stored, day="2026-12-20", now=0.0, age_s=None)
     assert nextday.snapshot()["writes_today_financial_reassert"] == 0
