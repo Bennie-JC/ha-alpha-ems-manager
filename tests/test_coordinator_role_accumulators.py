@@ -188,3 +188,83 @@ def test_skipped_role_stores_none_not_zero() -> None:
     assert role_entities(options, hass) == {}
     # Not skipped (no hass): the unreadable reading is None, never zero.
     assert read_role_w(hass, role_entities(options)["boiler"]) is None
+
+
+def _start_with_roles(coordinator, hass, monkeypatch, options, states) -> None:
+    """Run the real ``async_start`` with role options and the given states."""
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+
+    real = coord_mod.ev_options
+    monkeypatch.setattr(coord_mod, "ev_options", lambda c: {**real(c), **options})
+    for entity_id, (state, unit) in states.items():
+        hass.states.async_set(entity_id, state, {"unit_of_measurement": unit})
+    coordinator.async_start()
+
+
+async def test_async_start_warns_once_and_skips_unmapped_kwh(
+    hass, setup_integration: MockConfigEntry, monkeypatch, caplog
+) -> None:
+    coordinator = setup_integration.runtime_data
+    options = {
+        CONF_DEVICE_ROLES: {"sensor.boiler_kwh": "boiler", "sensor.airco_w": "airco"}
+    }
+    caplog.set_level("WARNING")
+    _start_with_roles(
+        coordinator,
+        hass,
+        monkeypatch,
+        options,
+        {"sensor.boiler_kwh": ("12.0", "kWh"), "sensor.airco_w": ("900", "W")},
+    )
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelname == "WARNING" and "Role sub-meters" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "sensor.boiler_kwh" in warnings[0].getMessage()
+    assert "sensor.airco_w" not in warnings[0].getMessage()
+    assert coordinator._role_unmapped == ("sensor.boiler_kwh",)
+    assert coordinator._role_entities == {"airco": ("sensor.airco_w",)}
+    assert set(coordinator._role_accumulators) == {"airco"}
+
+    # The skipped role has no series at all: nothing stored, never a zero.
+    # Fresh accumulators on the fixed clock, built from what setup resolved (the
+    # live ones were already fed by the real clock).
+    accs = build_role_accumulators(coordinator._role_entities, UTC)
+    collected: dict[str, list[QuarterResult]] = {"airco": []}
+    for minute in range(16):
+        moment = START + timedelta(minutes=minute)
+        for role, res in sample_roles(
+            hass, accs, coordinator._role_entities, moment
+        ).items():
+            collected[role].extend(res)
+    house = [
+        QuarterResult(
+            start_utc=START,
+            day=START.date(),
+            slot=40,
+            energy_kwh=1.0,
+            coverage=1.0,
+        )
+    ]
+    coordinator._ingest(house, [], role_results=collected)
+    record = coordinator.store.get_or_create(
+        START.date(), dt_util.get_default_time_zone()
+    )
+    first = index_for_start_utc(START.date(), START, record.tz)
+    assert "boiler" not in record.role_kwh
+    assert record.role_kwh["airco"][first] == pytest.approx(0.225, abs=0.03)
+
+
+async def test_async_start_does_not_warn_when_nothing_is_skipped(
+    hass, setup_integration: MockConfigEntry, monkeypatch, caplog
+) -> None:
+    coordinator = setup_integration.runtime_data
+    options = {CONF_DEVICE_ROLES: {"sensor.airco_w": "airco"}}
+    caplog.set_level("WARNING")
+    _start_with_roles(
+        coordinator, hass, monkeypatch, options, {"sensor.airco_w": ("900", "W")}
+    )
+    assert coordinator._role_unmapped == ()
+    assert not [r for r in caplog.records if "Role sub-meters" in r.getMessage()]
