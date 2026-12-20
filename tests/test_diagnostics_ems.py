@@ -536,6 +536,13 @@ async def test_device_demand_block_defaults_and_override(
         "window_count": 0,
         "by_step": None,
     }
+    assert block["role_sources_unmapped"] == []
+    setup_integration.runtime_data._role_unmapped = ("sensor.x_kwh",)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["learning"]["device_demand"]["role_sources_unmapped"] == [
+        "sensor.x_kwh"
+    ]
+    setup_integration.runtime_data._role_unmapped = ()
 
     coordinator = setup_integration.runtime_data
     coordinator.ems_learned = replace(
