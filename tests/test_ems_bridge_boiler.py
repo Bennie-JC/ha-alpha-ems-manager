@@ -22,6 +22,10 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
     BoilerBufferLoad,
 )
+from custom_components.alpha_ems_manager.ems.forecast.thermal import (
+    DEFAULT_COP_HEATING,
+    cop_heating,
+)
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
 from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
@@ -299,6 +303,7 @@ def _legionella_coord(last_cycle):
     return coord
 
 
+COP = cop_heating(r.BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
 _DUE_TOMORROW = T0 + timedelta(days=-6, hours=12)  # due on day 2 at 12:00
 _CHEAP = range(150, 166)  # inside the due day in every test time zone
 
@@ -331,7 +336,9 @@ def _with_and_without_run(monkeypatch, options):
 
 def test_due_day_draw_carries_the_extra_energy(monkeypatch) -> None:
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
-    assert sum(with_run.draw_kwh_th) - sum(no_run.draw_kwh_th) == pytest.approx(1.6)
+    assert sum(with_run.draw_kwh_th) - sum(no_run.draw_kwh_th) == pytest.approx(
+        1.6 * COP
+    )
     due = _due_steps()
     # Only the steps of the local due day carry the extra energy.
     assert with_run.draw_kwh_th[: due[0]] == no_run.draw_kwh_th[: due[0]]
@@ -350,13 +357,13 @@ def test_due_day_extra_energy_is_planned_in_the_cheapest_steps(monkeypatch) -> N
 
 
 def test_due_day_extra_energy_raises_the_planned_boiler_energy(monkeypatch) -> None:
-    # The comfort band is soft in the buffer model, so a part of the run's
-    # extra draw is absorbed by the tank instead of being replaced: the plan
-    # carries more electric energy than the no-run plan, not the full 1.6 kWh.
-    opts = {**SIGNAL, CONF_BOILER_T_MIN_C: 59, CONF_BOILER_VOLUME_L: 50}
+    # Comfort band collapsed onto 60 C: the tank cannot absorb the run's draw,
+    # so the planned electric energy rises by at least the full extra 1.6 kWh.
+    opts = {**SIGNAL, CONF_BOILER_T_MIN_C: 60, CONF_BOILER_VOLUME_L: 50}
     with_run, no_run = _with_and_without_run(monkeypatch, opts)
     extra = (sum(_boiler_kw(with_run)) - sum(_boiler_kw(no_run))) * 0.25
-    assert 0.2 < extra <= 1.6 + 1e-6
+    assert extra >= 1.6 - 1e-6
+    assert extra <= 1.6 + 0.05
 
 
 def test_unknown_next_due_leaves_the_plan_unchanged() -> None:

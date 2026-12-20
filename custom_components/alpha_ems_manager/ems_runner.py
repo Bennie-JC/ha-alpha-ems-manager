@@ -167,7 +167,7 @@ from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
-from .ems.forecast.thermal import CopParams
+from .ems.forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
@@ -549,8 +549,13 @@ def _boiler_build(
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
+    # The extra energy is electric: the buffer model counts thermal draw, so
+    # it is scaled by the heating COP the LP uses at the ambient temperature.
+    extra_th = BOILER_LEGIONELLA_EXTRA_KWH * cop_heating(
+        BOILER_AMBIENT_C, DEFAULT_COP_HEATING
+    )
     for i in due_steps:
-        draw[i] += BOILER_LEGIONELLA_EXTRA_KWH / len(due_steps)
+        draw[i] += extra_th / len(due_steps)
     check_draw = (draw + [base_draw] * BOILER_LEGIONELLA_CHECK_STEPS)[
         :BOILER_LEGIONELLA_CHECK_STEPS
     ]
