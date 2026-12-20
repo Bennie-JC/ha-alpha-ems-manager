@@ -124,9 +124,10 @@ def calendar_marginal_factor(
     return min(1.0, max(low, cpy / (cycles / years)))
 
 
-#: Days of measured use needed before the calendar factor trusts the measured
-#: cycles per year. Mirrors ``wear_exposure.CPY_PRIOR_DAYS`` (equality pinned
-#: by a test; importing it here would create an import cycle).
+#: Diagnostic only: counted days from which the cycles-per-year blend equals
+#: the measured value (it no longer gates the factor). Mirrors
+#: ``wear_exposure.CPY_PRIOR_DAYS`` (equality pinned by a test; importing it
+#: here would create an import cycle).
 CALENDAR_MIN_EVIDENCE_DAYS = 14
 
 CAPACITY_SOURCE_SYSTEM = "system"
@@ -382,10 +383,12 @@ def resolve_wear_dc(
 
     ``usable_capacity_kwh`` (the LP battery spec's usable capacity) is the
     capacity the wear is derived on; without it ``capacity_kwh`` is used.
-    ``cpy_est`` only counts with at least :data:`CALENDAR_MIN_EVIDENCE_DAYS` of
-    ``evidence_days`` (None: unknown, not enough); before that the factor is 1.0
-    and the warranty pace ``warranty_cycles / warranty_years`` applies. The
-    stress value is a diagnostic only and never reaches the planner.
+    ``cpy_est`` is already a blend with a prior of one cycle per day, so it is
+    applied as is and the rate is continuous in the counted days. Only an
+    unknown estimate (None) gives factor 1.0 and 365 cycles per year for the
+    expected cycles. ``evidence_days`` and :data:`CALENDAR_MIN_EVIDENCE_DAYS`
+    are diagnostics only. The stress value is a diagnostic only and never
+    reaches the planner.
     """
     opts = options or {}
     stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
@@ -410,8 +413,7 @@ def resolve_wear_dc(
         MAX_MARGINAL_WEAR_FLOOR,
     )
     days_seen = _number(evidence_days)
-    evidence_ok = days_seen is not None and days_seen >= CALENDAR_MIN_EVIDENCE_DAYS
-    cpy_used = cpy_est if evidence_ok else None
+    cpy_used = cpy_est
     marginal = calendar_marginal_factor(cpy_used, life_cycles, life_years, factor_floor)
     basis = resolve_wear_basis(opts)
     warranty_years = terms["warranty_years"].value
