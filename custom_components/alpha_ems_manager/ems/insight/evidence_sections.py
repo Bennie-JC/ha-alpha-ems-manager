@@ -23,6 +23,9 @@ SECTION_QUARTER_HISTORY = "quarter_history"
 #: Hours in one quarter: planned kW is planned kWh divided by this.
 _QUARTER_H = 0.25
 
+#: A planned charge counts as executed from this share of the plan upwards.
+EXECUTION_GAP_FRACTION = 0.25
+
 
 #: Minimum disagreement (kWh) between measured and SoC-implied energy that
 #: counts as a mismatch: the SoC samples do not align to the quarter edges.
@@ -81,6 +84,21 @@ def plan_entry(trace: QuarterTrace, committed: Iterable[Any]) -> dict[str, Any]:
     }
 
 
+def execution_gap(trace: QuarterTrace) -> str | None:
+    """Why a planned charge was not executed, or None (executed/unknown)."""
+    planned = trace.planned_battery_kwh
+    measured = trace.measured_battery_kwh
+    if planned is None or measured is None or planned <= 0:
+        return None
+    if measured < 0:
+        return "discharged_instead"
+    if measured >= EXECUTION_GAP_FRACTION * planned:
+        return None
+    if trace.command_written is False:
+        return "not_commanded"
+    return "not_executed"
+
+
 def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
     """The ``execution`` entry: planned versus measured, per quarter."""
     return {
@@ -107,6 +125,7 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
         "first_response_s": _value(
             trace.first_response_s, LABEL_MEASURED, "no_response"
         ),
+        "execution_gap": execution_gap(trace),
     }
 
 

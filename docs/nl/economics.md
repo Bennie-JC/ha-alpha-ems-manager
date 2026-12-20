@@ -232,6 +232,12 @@ Er is ook `net_cash_flow_eur` in de diagnostiek: inkoop min teruglevering. Een *
 waarde betekent daar dat er geld binnenkwam. Dat is geen winst en hoort niet in een
 optelling met de rest.
 
+De dagcijfers van de laatst afgesloten dag kunnen bewust in teken en grootte verschillen:
+`daily_delta_eur` is het gerealiseerde bedrag zonder SoC-herwaardering, de sensor
+`savings_vs_self_consumption` heeft een eigen `basis`, en `saving_vs_baseline_eur` is
+basiskosten min gerealiseerde kosten. Ze verschillen in SoC-herwaardering, definitie van
+de baseline en dagrand, dus vergelijk ze niet één op één.
+
 ### Welke bedragen mag je wél optellen?
 
 Daar is een attribuut voor: **`figure_basis`**. Dat noemt van elk bedrag op de sensor de
@@ -323,6 +329,12 @@ het ingestelde tarief verandert. De attributen `wear_rate_min_eur_per_dc_kwh` en
 `wear_rate_max_eur_per_dc_kwh` tonen het bereik van de tarieven over de opgetelde dagen,
 zodat een som met gemengde tarieven zichtbaar is. Ze zijn leeg (onbekend, nooit 0) voor
 dagen die zijn verzegeld voordat het tarief werd vastgelegd.
+Verzegelde dagen worden bewust niet opnieuw gewaardeerd: de cijfers zijn de geschiedenis zoals
+die is geboekt. Het attribuut `wear_rate_applied_now_eur_per_dc_kwh` toont het tarief dat nu
+geldt (dezelfde waarde als `wear_cost.value` in de diagnostiek), zodat een verschil met het
+verzegelde bereik zichtbaar is. Het diagnostiekblok `wear_cost.wear_rate_audit` toont per dag
+het verzegelde tarief en het tarief in de opgeslagen evaluatie, en markeert een verschil.
+Slijtage wordt maar één keer geteld, in het totaal.
 
 ---
 

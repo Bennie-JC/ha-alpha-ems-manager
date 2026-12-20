@@ -237,7 +237,12 @@ Notes:
   inverter cutoff are unchanged.
 - **`incomplete_minutes`** on the net-return sensors counts the minutes of a day for
   which the ledger lacks data.
-- **`daily_delta_eur`** lists the newest sealed days as `date`, `delta_eur`, `sealed`.
+- **`daily_delta_eur`** lists the newest sealed days as `date`, `delta_eur`, `sealed`,
+  `soc_adjust_eur` and `total_eur`. `delta_eur` excludes the SoC revaluation
+  (`daily_delta_basis` is `realised_excluding_soc_revaluation`); `total_eur` is
+  `delta_eur` plus `soc_adjust_eur`. Both are `null` when the source has no SoC term.
+  The insight report's `comparison` carries `basis`
+  (`baseline_cost_minus_realised_cost`) next to `saving_vs_baseline_eur`.
 
 ### Economic Action
 

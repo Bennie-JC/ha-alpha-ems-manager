@@ -80,6 +80,7 @@ from .ems_runtime.dashboard_sync import (
 )
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
+from .ems_runtime.missed import complete_open_finance_rows
 from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
@@ -590,6 +591,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     finance_day_store = FinanceDayStore(hass, entry.entry_id)
     await finance_day_store.async_load()
     coordinator.finance_day_store = finance_day_store
+    complete_open_finance_rows(coordinator)
     try:
         from homeassistant.loader import async_get_integration
 

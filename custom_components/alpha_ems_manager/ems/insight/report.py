@@ -204,6 +204,7 @@ def _comparison(
         **dict.fromkeys(COMPARISON_NUMBERS),
         "issued_plan_cost_eur": None,
         "saving_vs_baseline_eur": None,
+        "basis": None,
         "realised_end_soc_kwh": None,
         "baseline_end_soc_kwh": None,
         "labels": {},
@@ -239,6 +240,7 @@ def _comparison(
     realised, baseline = out["realised_cost_eur"], out["baseline_cost_eur"]
     if realised is not None and baseline is not None:
         out["saving_vs_baseline_eur"] = round(baseline - realised, 6)
+        out["basis"] = "baseline_cost_minus_realised_cost"
         labels["saving_vs_baseline_eur"] = (
             "derived"
             if labels["realised_cost_eur"] == labels["baseline_cost_eur"] == "derived"
