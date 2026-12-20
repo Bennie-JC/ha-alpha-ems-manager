@@ -39,6 +39,7 @@ RUNTIME_LEARNING_KEYS = (
     "bias_correction",
     "reserve_raise",
     "backup_reserve",
+    "legionella",
 )
 
 
