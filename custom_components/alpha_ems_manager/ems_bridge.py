@@ -1698,6 +1698,11 @@ def _usable_capacity(coordinator: Any, cap: Any) -> float | None:
     return usable if _fin(usable) and usable > 0 else None
 
 
+# The one ``apply_raise`` value for the displayed applied wear rate and for the
+# wear a settlement is sealed with (D-0321: one set of assumptions).
+WEAR_APPLY_RAISE: bool = True
+
+
 def resolved_wear_dc(
     coordinator: Any, today: date | None = None, *, apply_raise: bool = True
 ) -> WearResolution:
@@ -1736,7 +1741,8 @@ def resolved_wear_dc(
 def settlement_assumptions(coordinator: Any) -> dict[str, Any]:
     """The efficiency and wear (with sources) a settlement is computed with.
 
-    Read from the planner's own resolvers; the wear without the capacity raise.
+    Read from the planner's own resolvers; the wear with ``WEAR_APPLY_RAISE``,
+    the same as the applied rate shown now.
     Total: a failing resolver leaves its two fields ``None``.
     """
     out: dict[str, Any] = {
@@ -1752,7 +1758,7 @@ def settlement_assumptions(coordinator: Any) -> dict[str, Any]:
     except Exception:
         pass
     try:
-        wear = resolved_wear_dc(coordinator, apply_raise=False)
+        wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
         out["wear_eur_per_dc_kwh"] = float(wear.eur_per_dc_kwh)
         out["wear_source"] = str(wear.source)
     except Exception:
