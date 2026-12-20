@@ -195,6 +195,7 @@ from .const import (
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_CALENDAR_LIFE_YEARS,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
@@ -1539,6 +1540,8 @@ class SourceConfig:
     has_boiler: bool = False
     #: Boiler planning is on (the expected-boiler card; ``has_boiler`` is wider).
     has_boiler_plan: bool = False
+    #: The boiler temperature sensor of the options (empty: none), for the dashboard.
+    boiler_temperature_entity: str = ""
     has_heating_cooling: bool = False
     has_outage_management: bool = False
 
@@ -1576,6 +1579,7 @@ class SourceConfig:
                 or value(CONF_BOILER_DEVICE)
             ),
             has_boiler_plan=bool(value(CONF_BOILER_PLANNING_ENABLED)),
+            boiler_temperature_entity=str(value(CONF_BOILER_TEMPERATURE_ENTITY) or ""),
             has_heating_cooling=bool(
                 value(CONF_AIRCO_PLANNING_ENABLED) or value(CONF_AIRCO_DEVICE)
             ),

@@ -1862,6 +1862,8 @@ SENSOR_EXPECTED_BASE_TODAY: Final = "expected_base_load_today"
 SENSOR_EXPECTED_BASE_TOMORROW: Final = "expected_base_load_tomorrow"
 SENSOR_EXPECTED_HEATING_COOLING: Final = "expected_heating_cooling"
 SENSOR_EXPECTED_BOILER: Final = "expected_boiler"
+#: Next weekly legionella run of the boiler; exists with any boiler, planning or not.
+SENSOR_BOILER_LEGIONELLA_NEXT: Final = "boiler_legionella_next"
 SENSOR_EXPECTED_EV: Final = "expected_ev_need"
 SENSOR_EXPECTED_EV_TODAY: Final = "expected_ev_today"
 SENSOR_EXPECTED_EV_TOMORROW: Final = "expected_ev_tomorrow"
