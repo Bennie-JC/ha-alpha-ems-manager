@@ -168,3 +168,36 @@ def test_module_imports_without_homeassistant():
         elif isinstance(node, ast.ImportFrom):
             names.append(node.module or "")
     assert not [n for n in names if n.split(".")[0] == "homeassistant"]
+
+
+def test_evaluation_fields_maps_the_three_figures_and_reasons():
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        evaluation_fields,
+    )
+
+    values, reasons = evaluation_fields(_ev(2.0, 3.0, 0.5))
+    assert values == {
+        "actual_net_cost_eur": 2.0,
+        "plain_self_consumption_cost_eur": 3.0,
+        "missed_eur": 0.5,
+    }
+    assert set(reasons.values()) == {""}
+    values, reasons = evaluation_fields(None)
+    assert set(values.values()) == {None}
+    assert set(reasons.values()) == {"no_evaluation"}
+
+
+def test_aggregate_counts_a_completed_day_as_complete():
+    day = "2026-06-01"
+    sealed = build_day_row(day, "v", None, 1.0, "", 1.0, 0.1, 0.5)
+    assert aggregate([sealed], "year")["2026"]["complete_days"] == 0
+    values, _ = __import__(
+        "custom_components.alpha_ems_manager.ems.insight.day_history",
+        fromlist=["evaluation_fields"],
+    ).evaluation_fields(_ev())
+    completed = encode_row(sealed)
+    completed.update(values)
+    completed["reasons"] = {}
+    out = aggregate([decode_row(completed)], "year")["2026"]
+    assert out["complete_days"] == 1
+    assert out["actual_net_cost_eur"] == pytest.approx(2.0)
