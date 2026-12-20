@@ -231,7 +231,7 @@ class _Ledger:
     last_at: float | None = None
     last_iso: str | None = None
     last_level: int | None = None
-    #: Today's writes (memory only, bounded): time, value, kind and reason.
+    #: Today's writes (bounded, stored with the counters): time, value, kind, reason.
     write_log: list[dict[str, Any]] = field(default_factory=list)
 
     def roll(self, day: str) -> None:
@@ -370,6 +370,7 @@ class BackupReserveWriter:
             "released_level": self._released_level,
             "released_until": self._released_until_iso(),
             "total": r.total,
+            "write_log": [dict(e) for e in r.write_log],
             "last_at": r.last_iso,
             "last_level": r.last_level,
             "mismatch": self.mismatch,
@@ -481,6 +482,28 @@ class BackupReserveWriter:
         self._fin_target = float(target)
         self._fin_until_utc = until_utc
 
+    @staticmethod
+    def _restore_write_log(raw: Any) -> list[dict[str, Any]]:
+        """Valid stored log items only, last ``WRITE_LOG_MAX``; junk gives ``[]``."""
+        if not isinstance(raw, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            at, level = item.get("at"), item.get("level")
+            kind, reason = item.get("kind"), item.get("reason")
+            if (
+                isinstance(at, str)
+                and isinstance(level, int)
+                and not isinstance(level, bool)
+                and isinstance(kind, str)
+                and "reason" in item
+                and (reason is None or isinstance(reason, str))
+            ):
+                out.append({"at": at, "level": level, "kind": kind, "reason": reason})
+        return out[-WRITE_LOG_MAX:]
+
     def restore(
         self,
         raw: Any,
@@ -527,6 +550,9 @@ class BackupReserveWriter:
             reassert if stored_day == day and reassert > 0 else 0
         )
         self._real.total = total
+        self._real.write_log = (
+            self._restore_write_log(raw.get("write_log")) if stored_day == day else []
+        )
         last = raw.get("last_at")
         self._real.last_iso = last if isinstance(last, str) else None
         if self._real.last_iso is not None and age_s is not None and age_s >= 0:

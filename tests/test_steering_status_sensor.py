@@ -300,7 +300,7 @@ def _device_coordinator(*, mode="active", written=True, ledger=None, **flags):
     )
     options = {
         "ev_control_enabled": True,
-        "boiler_control_enabled": True,
+        "permit_boiler": True,
         "airco_control_enabled": True,
         "airco_devices": ["synthetic-airco-a", "synthetic-airco-b"],
         "permit_pv_curtail": True,

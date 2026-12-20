@@ -1494,3 +1494,88 @@ async def test_a_real_write_is_logged_with_its_decision_reason(
     assert entry["reason"] == writer.last_decision_reason
     assert set(entry) == {"at", "level", "kind", "reason"}
     assert writer.snapshot()["financial_writes_remaining"] == 3
+
+
+# -- persisted write log -------------------------------------------------------
+
+
+def _log_entries(n: int) -> list[dict]:
+    return [
+        {"at": f"t{i}", "level": 31 + i, "kind": "financial", "reason": f"r{i}"}
+        for i in range(n)
+    ]
+
+
+def _restored(raw: dict, day: str = "d0") -> BackupReserveWriter:
+    writer = BackupReserveWriter()
+    writer.restore(raw, day=day, now=100.0, age_s=None)
+    return writer
+
+
+def test_write_log_round_trips_through_to_dict_and_restore() -> None:
+    writer = BackupReserveWriter()
+    writer._real.roll("d0")
+    for i, e in enumerate(_log_entries(4)):
+        writer._real.record(float(i), e["at"], e["level"], e["kind"], e["reason"])
+    stored = writer.to_dict()
+    assert stored["write_log"] == _log_entries(4)
+    again = _restored(stored)
+    assert again.snapshot()["write_log_today"] == writer.snapshot()["write_log_today"]
+    assert len(again.snapshot()["write_log_today"]) == 4
+
+
+def test_write_log_of_another_day_restores_empty_with_zero_counters() -> None:
+    writer = BackupReserveWriter()
+    writer._real.roll("d0")
+    writer._real.record(1.0, "t0", 40, "emergency", "x")
+    again = _restored(writer.to_dict(), day="d1")
+    assert again.snapshot()["write_log_today"] == []
+    assert again._real.today == 0
+
+
+def test_stored_write_log_is_cut_to_the_last_twelve() -> None:
+    raw = {"day": "d0", "write_log": _log_entries(WRITE_LOG_MAX + 5)}
+    log = _restored(raw).snapshot()["write_log_today"]
+    assert log == _log_entries(WRITE_LOG_MAX + 5)[-WRITE_LOG_MAX:]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "x",
+        5,
+        {"at": "t"},
+        None,
+        [1, "x", None],
+        [{"at": "t", "level": 40, "kind": "k"}],
+        [{"at": 1, "level": 40, "kind": "k", "reason": None}],
+        [{"at": "t", "level": True, "kind": "k", "reason": None}],
+        [{"at": "t", "level": "40", "kind": "k", "reason": None}],
+        [{"at": "t", "level": 40, "kind": 3, "reason": None}],
+        [{"at": "t", "level": 40, "kind": "k", "reason": 3}],
+    ],
+)
+def test_junk_write_log_restores_empty_without_raising(bad) -> None:
+    assert (
+        _restored({"day": "d0", "write_log": bad}).snapshot()["write_log_today"] == []
+    )
+
+
+def test_an_invalid_item_is_dropped_and_valid_ones_kept() -> None:
+    good = {"at": "t", "level": 40, "kind": "k", "reason": None}
+    raw = {"day": "d0", "write_log": [{"at": "t", "level": True, "kind": "k"}, good]}
+    assert _restored(raw).snapshot()["write_log_today"] == [good]
+
+
+def test_an_old_record_without_write_log_restores_empty() -> None:
+    assert _restored({"day": "d0", "today": 2}).snapshot()["write_log_today"] == []
+
+
+def test_the_day_roll_after_a_restore_clears_log_and_counters() -> None:
+    writer = _restored(
+        {"day": "d0", "today": 2, "write_log": _log_entries(3)}, day="d0"
+    )
+    assert len(writer.snapshot()["write_log_today"]) == 3
+    writer._real.roll("d1")
+    assert writer.snapshot()["write_log_today"] == []
+    assert writer._real.today == 0
