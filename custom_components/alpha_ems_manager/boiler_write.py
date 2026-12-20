@@ -41,8 +41,8 @@ from homeassistant.helpers import entity_registry as er
 from .const import (
     BOILER_SETPOINT_MAX_C,
     BOILER_SETPOINT_MIN_C,
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
+    CONF_PERMIT_BOILER,
     CONTROL_MODE_ACTIVE,
 )
 from .ems.execution.actuator import Capabilities, Command, clamp_commands
@@ -88,7 +88,7 @@ def boiler_write_decision(
     ownership: Decision,
 ) -> BoilerWriteDecision:
     """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins."""
-    if options.get(CONF_BOILER_CONTROL_ENABLED) is not True:
+    if options.get(CONF_PERMIT_BOILER) is not True:
         return BoilerWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:
         return BoilerWriteDecision(SKIPPED, "mode_not_active")

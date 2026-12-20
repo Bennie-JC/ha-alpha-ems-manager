@@ -19,12 +19,11 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BATTERY_OWNER_AUTOMATIC,
     CONF_AIRCO_CONTROL_ENABLED,
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_EV_CONTROL_ENABLED,
+    CONF_PERMIT_BOILER,
     CONF_PERMIT_PV_CURTAIL,
     CONTROL_MODE_OFF,
     DEFAULT_AIRCO_CONTROL_ENABLED,
-    DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_EV_CONTROL_ENABLED,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
@@ -231,9 +230,7 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             # The EV has no ownership state of its own; only the mode and the
             # option gate it, so this fact is not a blocker.
             ev_owner_automatic=True,
-            boiler_control_enabled=_flag(
-                options, CONF_BOILER_CONTROL_ENABLED, DEFAULT_BOILER_CONTROL_ENABLED
-            ),
+            boiler_control_enabled=_flag(options, CONF_PERMIT_BOILER, False),
             airco_control_enabled=_flag(
                 options, CONF_AIRCO_CONTROL_ENABLED, DEFAULT_AIRCO_CONTROL_ENABLED
             ),

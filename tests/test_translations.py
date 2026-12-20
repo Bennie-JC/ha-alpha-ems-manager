@@ -248,7 +248,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         # Older per-device flags; the permits on `control_mode` replace them.
         "airco_control_enabled",
         "ev_control_enabled",
-        "boiler_control_enabled",
         "clear_schedule_charge_start",
         "clear_schedule_charge_stop",
         "clear_schedule_discharge_start",
