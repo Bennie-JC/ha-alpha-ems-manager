@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
 from .alphaess_adapter import read_snapshot
+from .backup_reserve import FINANCIAL_RESTORE_RESERVED_WRITES
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -2393,6 +2394,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "writes_total": 0,
         "financial_hold_available": False,
         "financial_writes_remaining": 0,
+        "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
         "write_log_today": [],
         "financial_target": None,
         "financial_target_capped": None,

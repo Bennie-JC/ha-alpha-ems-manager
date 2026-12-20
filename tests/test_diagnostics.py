@@ -21,6 +21,9 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     CHARGE_FAMILY,
     DISPATCH_TIMER,
 )
+from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_RESTORE_RESERVED_WRITES,
+)
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
@@ -1279,6 +1282,8 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
     assert not [k for k in guard if k.startswith("fallback_hold_")]
+    # #3254: the daily write slots kept for restoring a released hold.
+    assert guard["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(

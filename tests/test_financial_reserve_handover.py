@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_MAX_WRITES_PER_DAY,
+    FINANCIAL_SMALL_DROP_PCT,
     BackupReserveWriter,
 )
 from custom_components.alpha_ems_manager.const import (
@@ -575,3 +576,35 @@ async def test_real_step_releases_the_raise_when_the_charge_can_start(
     assert not [
         g for g in s.coord._dispatch_gap_records if g["kind"] == "charge_not_started"
     ]
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_ignores_a_small_soc_drop_while_the_raise_holds(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """A night SoC drop 98 -> 96 spends no write slot (#3254, AC-1)."""
+    s = setup
+    soc = [98.4]
+    _real_step_setup(s, _charge_view(), soc, emergency)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 98)
+    writer = s.coord.backup_reserve
+    writes = list(s.hub.writes)
+    counters = _counters(s)
+
+    soc[0] = 96.4  # a 2 point drop, below FINANCIAL_SMALL_DROP_PCT
+    assert FINANCIAL_SMALL_DROP_PCT > 98 - 96
+    later = _NOW + timedelta(minutes=10)
+    with freeze_time(later):
+        out = s.coord._financial_reserve_handover(later)
+        await s.coord._async_backup_reserve_step(later)
+    assert out["financial_target"] == 96.0
+    assert s.hub.writes == writes
+    assert _counters(s) == counters
+    assert writer.financial_raised_level == 98
+    assert writer.financial_target_needs_write(96.0, 96.4) is False
+    # A drop at the threshold, or a raise, still counts as a change.
+    low = 98.0 - FINANCIAL_SMALL_DROP_PCT
+    assert writer.financial_target_needs_write(low, low + 0.4) is True
+    assert writer.financial_target_needs_write(100.0, 100.4) is True

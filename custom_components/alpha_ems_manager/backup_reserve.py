@@ -50,6 +50,12 @@ MIN_WRITE_INTERVAL_S: Final = 15 * 60.0
 FINANCIAL_MAX_WRITES_PER_DAY: Final = 4
 #: A financial target moves only past this band (percent points) ...
 FINANCIAL_HYSTERESIS_PCT: Final = 2
+#: While a raise is valid, a target lowering smaller than this (percent points)
+#: is ignored: it does not spend a write slot. Raises and larger drops act.
+FINANCIAL_SMALL_DROP_PCT: Final = 5
+#: Daily writes of the combined raise cap kept for restoring a released hold
+#: (``KIND_FINANCIAL_REASSERT``): plan updates may use only the rest.
+FINANCIAL_RESTORE_RESERVED_WRITES: Final = 1
 #: ... and not sooner than this after the previous financial move.
 FINANCIAL_MIN_HOLD_S: Final = 30 * 60.0
 #: A financial raise always ends: at most this long, and never without an end.
@@ -779,9 +785,10 @@ class BackupReserveWriter:
             self._fin_until_utc = now_utc + (until - now)  # type: ignore[operator]
         wanted = effective_reserve(None, target, soc)
         assert wanted is not None
-        held = self._fin_level
+        held = prior = self._fin_level
         if held is None or (
             abs(wanted - held) >= FINANCIAL_HYSTERESIS_PCT
+            and not 0 < held - wanted < FINANCIAL_SMALL_DROP_PCT
             and (self._fin_at is None or now - self._fin_at >= FINANCIAL_MIN_HOLD_S)
         ):
             if held != wanted:
@@ -790,6 +797,8 @@ class BackupReserveWriter:
         cap = effective_reserve(None, soc, soc) or held
         self._fin_capped = float(target) > float(soc) or cap < held  # type: ignore[arg-type]
         held = min(held, cap)
+        if prior is not None and 0 < prior - held < FINANCIAL_SMALL_DROP_PCT:
+            held = prior  # a small lowering (also by the SoC cap) is not written
         self._fin_level = held
         return held
 
@@ -819,7 +828,8 @@ class BackupReserveWriter:
                 return REASON_PENDING_DAILY_CAP
             if (
                 kind == KIND_FINANCIAL
-                and ledger.financial_today >= FINANCIAL_MAX_WRITES_PER_DAY
+                and ledger.financial_today
+                >= FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
             ):
                 return REASON_PENDING_DAILY_CAP
             return None if ledger.allows_interval(now) else REASON_PENDING_INTERVAL
@@ -959,7 +969,8 @@ class BackupReserveWriter:
         return (
             ledger.financial_today + ledger.financial_reassert_today
             < RAISE_MAX_WRITES_PER_DAY
-            and ledger.financial_today < FINANCIAL_MAX_WRITES_PER_DAY
+            and ledger.financial_today
+            < FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
         )
 
     @property
@@ -979,9 +990,12 @@ class BackupReserveWriter:
         if raised is None or wanted is None:
             return True
         cap = effective_reserve(None, soc, soc) or raised
+        new = min(wanted, cap)
+        if 0 < raised - new < FINANCIAL_SMALL_DROP_PCT:
+            return False  # a small lowering (also by the SoC cap) is ignored
         if cap < raised:
             return True  # the SoC cap lowers the level: a write
-        return abs(min(wanted, cap) - raised) >= FINANCIAL_HYSTERESIS_PCT
+        return abs(new - raised) >= FINANCIAL_HYSTERESIS_PCT
 
     @property
     def financial_writes_remaining(self) -> int:
@@ -990,7 +1004,9 @@ class BackupReserveWriter:
         return max(
             0,
             min(
-                FINANCIAL_MAX_WRITES_PER_DAY - ledger.financial_today,
+                FINANCIAL_MAX_WRITES_PER_DAY
+                - FINANCIAL_RESTORE_RESERVED_WRITES
+                - ledger.financial_today,
                 RAISE_MAX_WRITES_PER_DAY
                 - ledger.financial_today
                 - ledger.financial_reassert_today,
@@ -1050,6 +1066,7 @@ class BackupReserveWriter:
             "writes_total": self._real.total,
             "financial_hold_available": self.financial_hold_available,
             "financial_writes_remaining": self.financial_writes_remaining,
+            "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
             "write_log_today": [dict(e) for e in self._real.write_log],
             # Raw last handover target: can be stale (restored) or above the SoC.
             "financial_target": self._fin_target,
