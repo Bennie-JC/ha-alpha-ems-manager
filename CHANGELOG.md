@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.83]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.83.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.83.md). All proof is synthetic.
+
+### Added
+
+- Backup reserve: a raise to the level of the raise just released, inside that raise's end (a restart or install cycle), is a `financial_reassert` write with its own counter (cap 2 per day) inside the 6 raises per day bound. The released level and end are persisted, validated on restore and single use. (#3170; PR #3174)
+- Diagnostics: `writes_today_financial_reassert`, `release_failed` and `release_failed_at` in the backup reserve snapshot. (#3170, #3172)
+
+### Fixed
+
+- Backup reserve: a restored financial anchor is kept through rounds without a plan (empty or gated rounds right after startup) until the 12 h cap has passed, then cleared. The anchor is never moved. (#3171; PR #3173)
+- Backup reserve: a failed or timed-out financial release on unload is logged as a warning, persisted as `release_failed_at`, restored at startup and cleared by the first successful step. (#3172; PR #3175)
+
+### Tests
+
+- Tests for the re-assert counter, the released-raise memory, the restored anchor and the failed-release flag. (#3170, #3171, #3172)
+
 ## [1.0.0-beta.82]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.82.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.82.md). All proof is synthetic.
