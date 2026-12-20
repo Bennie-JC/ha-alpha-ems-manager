@@ -109,6 +109,7 @@ from .alphaess_recognition import (
 )
 from .api import load_forecast_from
 from .backup_reserve import (
+    CHARGE_START_MIN_HEADROOM_KWH,
     FINANCIAL_MAX_RAISE_S,
     GUARD_INVERTER,
     BackupReserveWriter,
@@ -159,6 +160,8 @@ from .const import (
     CAMPAIGN_UNREACHABLE_ROW_AUTHORITY,
     CAMPAIGN_UNREACHABLE_WINDOW,
     CAP_NONE,
+    CHARGE_NOT_STARTED_NO_OWNERSHIP,
+    CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
     CLAIM_SCHEMA_VERSION,
     CONF_AIRCO_DEVICE,
     CONF_AIRCO_PLANNING_ENABLED,
@@ -608,7 +611,10 @@ from .ems.execution.export_gate import (
     option_block_reason,
 )
 from .ems.execution.external_writes import ExternalWriteTracker
-from .ems.execution.financial_reserve_target import financial_reserve_target
+from .ems.execution.financial_reserve_target import (
+    charge_row_now,
+    financial_reserve_target,
+)
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -1247,6 +1253,7 @@ def _restore_backup_reserve(coordinator: Any) -> None:
     # 12 h cap keeps counting from the real start of the hold. Unusable values
     # (unparseable, in the future, older than the cap) restore as None.
     coordinator._financial_anchor = None
+    coordinator._financial_last = None
     coordinator._financial_anchor_restored = False
     stored = raw.get("financial_anchor") if isinstance(raw, dict) else None
     if isinstance(stored, str) and (anchor := dt_util.parse_datetime(stored)):
@@ -1271,8 +1278,47 @@ def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
     if anchor is not None and now < anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S):
         return True
     coordinator._financial_anchor = None
+    coordinator._financial_last = None
     coordinator._financial_anchor_restored = False
     return False
+
+
+def _financial_keep_for_charge(
+    coordinator: Any, rows: list[dict[str, Any]], soc: float | None, now: datetime
+) -> dict[str, Any]:
+    """Keep the raise through a charge row that cannot start yet (#3222).
+
+    Only when a raise is in place (anchor and remembered target with a future
+    end) and the row covering ``now`` charges with too little SoC headroom.
+    Unknown SoC or capacity counts as startable. Nothing is reset.
+    """
+    last = getattr(coordinator, "_financial_last", None)
+    anchor = getattr(coordinator, "_financial_anchor", None)
+    if last is None or anchor is None or soc is None:
+        return {}
+    row = charge_row_now(rows, now)
+    if row is None:
+        return {}
+    target, last_until = last
+    until = min(last_until, anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S))
+    if until <= now:
+        return {}
+    capacity = getattr(coordinator.config, "battery_capacity_kwh", None)
+    if not capacity or capacity <= 0:
+        return {}
+    power_kw, start, duration_s = row
+    row_energy_kwh = power_kw * duration_s / 3600.0
+    headroom_kwh = (100.0 - soc) / 100.0 * capacity
+    if headroom_kwh >= min(row_energy_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+        return {}
+    note = getattr(coordinator, "_note_charge_not_started", None)
+    if note is not None:
+        note(CHARGE_NOT_STARTED_NO_SOC_HEADROOM, start, soc)
+    return {
+        "financial_target": float(target),
+        "financial_until": time.monotonic() + (until - now).total_seconds(),
+        "soc_pct": soc,
+    }
 
 
 def _probe_unit(raw: Any) -> int:
@@ -3561,6 +3607,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if _keep_restored_anchor(self, now):
                 return {}
             self._financial_anchor = None
+            self._financial_last = None
             return {}
         rows = lp_series_rows(
             self.lp_plan_view(),
@@ -3580,7 +3627,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A valid plan was evaluated: the restored anchor has done its job.
         self._financial_anchor_restored = False
         if result is None:
+            kept = _financial_keep_for_charge(self, rows, soc, now)
+            if kept:
+                return kept
             self._financial_anchor = None
+            self._financial_last = None
             return {}
         target, until = result
         # A spent daily budget cannot carry a new or changed raise: hand over
@@ -3592,6 +3643,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and writer.financial_target_needs_write(target, soc)
         ):
             self._financial_anchor = None
+            self._financial_last = None
             return {}
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
@@ -3602,6 +3654,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if now >= cap:
             return {}
         until = min(until, cap)
+        self._financial_last = (target, until)
         return {
             "financial_target": float(target),
             "financial_until": time.monotonic() + (until - now).total_seconds(),
@@ -8420,6 +8473,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_booking_row(
                 quarter.quarter_start, 0.0, BOOKING_SKIP_NO_OWNERSHIP
             )
+            self._note_charge_not_started(
+                CHARGE_NOT_STARTED_NO_OWNERSHIP,
+                quarter.quarter_start,
+                self._read_soc_percent(),
+            )
         if self._quarter_progress_unknown or getattr(self, "_restart_resumed", False):
             # A restart lost a quarter of this campaign. The total is no longer a
             # measurement, and saying so is the honesty guard that outranks even a
@@ -10614,6 +10672,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "at": now.isoformat(),
                 "reason": reason,
                 "deadman_remaining_seconds": remaining,
+            }
+        )
+
+    def _note_charge_not_started(
+        self, reason: str, quarter_start: datetime, soc_pct: float | None
+    ) -> None:
+        """Record why a charge did not start, once per quarter and reason (#3224)."""
+        key = quarter_start.isoformat()
+        for record in self._dispatch_gap_records:
+            if (
+                record.get("kind") == "charge_not_started"
+                and record.get("quarter_start") == key
+                and record.get("reason") == reason
+            ):
+                return
+        self._note_dispatch_gap(
+            {
+                "kind": "charge_not_started",
+                "at": dt_util.utcnow().isoformat(),
+                "reason": reason,
+                "quarter_start": key,
+                "soc_pct": soc_pct,
             }
         )
 

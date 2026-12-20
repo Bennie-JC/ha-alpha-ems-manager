@@ -23,7 +23,7 @@ BASE = 45.0
 
 
 async def _write(hass, boiler, value, state, *, mode="active", now=NOW, enabled=True):
-    options = {"boiler_control_enabled": enabled, "boiler_device": boiler.entity_id}
+    options = {"permit_boiler": enabled, "boiler_device": boiler.entity_id}
     return await async_write_boiler_setpoint(
         hass,
         value,

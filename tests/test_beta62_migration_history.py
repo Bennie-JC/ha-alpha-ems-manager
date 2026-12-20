@@ -271,3 +271,25 @@ class _Now:
 
     def date(self) -> date:
         return self._day
+
+
+async def test_permit_boiler_derived_from_legacy_flag_never_overwritten(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    old = {k: v for k, v in fx.OPTIONS.items() if k != "permit_boiler"}
+    entry = _entry(hass, options={**old, "boiler_control_enabled": True})
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.options["permit_boiler"] is True
+
+    kept = _entry(
+        hass, options={**old, "boiler_control_enabled": False, "permit_boiler": True}
+    )
+    assert await async_migrate_entry(hass, kept) is True
+    assert kept.options["permit_boiler"] is True
+
+    assert (
+        map_permit_options({"permit_boiler": False, "boiler_control_enabled": True})[
+            "permit_boiler"
+        ]
+        is False
+    )

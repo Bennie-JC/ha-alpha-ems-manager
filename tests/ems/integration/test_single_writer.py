@@ -49,7 +49,7 @@ BOILER = "water_heater.synthetic_boiler"
 AIRCO = "synthetic-airco"
 CHARGER = "synthetic-charger"
 OPTIONS = {
-    "boiler_control_enabled": True,
+    "permit_boiler": True,
     "boiler_device": BOILER,
     "airco_control_enabled": True,
     "airco_device": AIRCO,
@@ -373,7 +373,7 @@ def test_active_without_permit_makes_no_call(service_recorder):
     from custom_components.alpha_ems_manager import ems_runner
 
     runner = ems_runner.ShadowRunner()
-    options = {**OPTIONS, "boiler_control_enabled": False}
+    options = {**OPTIONS, "permit_boiler": False}
     coordinator = SimpleNamespace(
         hass=service_recorder.hass,
         entry=SimpleNamespace(data={}, options=options),

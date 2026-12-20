@@ -15,13 +15,13 @@ from custom_components.alpha_ems_manager.boiler_write import (
     boiler_write_decision,
 )
 from custom_components.alpha_ems_manager.const import (
-    CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
+    CONF_PERMIT_BOILER,
     CONTROL_MODE_ACTIVE,
 )
 from custom_components.alpha_ems_manager.ems.execution.ownership import Decision
 
-OPEN = {CONF_BOILER_CONTROL_ENABLED: True, CONF_BOILER_DEVICE: "abc123"}
+OPEN = {CONF_PERMIT_BOILER: True, CONF_BOILER_DEVICE: "abc123"}
 
 
 def decide(value=50.0, options=OPEN, mode=CONTROL_MODE_ACTIVE, own=Decision.WRITE):
@@ -31,10 +31,80 @@ def decide(value=50.0, options=OPEN, mode=CONTROL_MODE_ACTIVE, own=Decision.WRIT
 def test_option_off_skips() -> None:
     for off in (
         {},
-        {**OPEN, CONF_BOILER_CONTROL_ENABLED: False},
-        {**OPEN, CONF_BOILER_CONTROL_ENABLED: "yes"},
+        {**OPEN, CONF_PERMIT_BOILER: False},
+        {**OPEN, CONF_PERMIT_BOILER: "yes"},
     ):
         assert decide(options=off).status == SKIPPED
+
+
+def test_legacy_flag_alone_is_not_a_permission() -> None:
+    legacy = {"boiler_control_enabled": True, CONF_BOILER_DEVICE: "abc123"}
+    assert decide(options=legacy).reason == "gate_closed"
+    both = {**OPEN, CONF_PERMIT_BOILER: False, "boiler_control_enabled": True}
+    assert decide(options=both).reason == "gate_closed"
+    only_permit = {**OPEN, "boiler_control_enabled": False}
+    assert decide(options=only_permit).status == WRITE
+
+
+def test_steering_status_follows_permit_not_legacy_flag() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.steering_status import build_facts
+
+    def facts(options):
+        return build_facts(
+            SimpleNamespace(entry=SimpleNamespace(data={}, options=options))
+        )
+
+    assert (
+        facts(
+            {"permit_boiler": True, "boiler_control_enabled": False}
+        ).boiler_control_enabled
+        is True
+    )
+    assert (
+        facts(
+            {"permit_boiler": False, "boiler_control_enabled": True}
+        ).boiler_control_enabled
+        is False
+    )
+    assert facts({}).boiler_control_enabled is False
+
+
+async def test_permit_flip_applies_without_restart(hass) -> None:
+    from types import SimpleNamespace
+
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.alpha_ems_manager.ems_bridge import entry_options
+    from custom_components.alpha_ems_manager.steering_status import build_facts
+
+    entry = MockConfigEntry(
+        domain="alpha_ems_manager",
+        options={
+            "permit_boiler": False,
+            "boiler_control_enabled": True,
+            CONF_BOILER_DEVICE: "abc123",
+        },
+    )
+    entry.add_to_hass(hass)
+    coordinator = SimpleNamespace(entry=entry)  # built once, never rebuilt
+
+    def probe():
+        return (
+            decide(options=entry_options(coordinator)).status,
+            build_facts(coordinator).boiler_control_enabled,
+        )
+
+    assert probe() == (SKIPPED, False)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "permit_boiler": True}
+    )
+    assert probe() == (WRITE, True)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "permit_boiler": False}
+    )
+    assert probe() == (SKIPPED, False)
 
 
 def test_mode_not_active_skips() -> None:
@@ -44,11 +114,9 @@ def test_mode_not_active_skips() -> None:
 
 @pytest.mark.parametrize("device", [None, "", "   ", 5])
 def test_no_device_is_invalid(device) -> None:
-    result = decide(
-        options={CONF_BOILER_CONTROL_ENABLED: True, CONF_BOILER_DEVICE: device}
-    )
+    result = decide(options={CONF_PERMIT_BOILER: True, CONF_BOILER_DEVICE: device})
     assert (result.status, result.reason) == (INVALID, "no_device")
-    assert decide(options={CONF_BOILER_CONTROL_ENABLED: True}).status == INVALID
+    assert decide(options={CONF_PERMIT_BOILER: True}).status == INVALID
 
 
 @pytest.mark.parametrize(
@@ -82,7 +150,7 @@ def test_open_gate_writes() -> None:
 
 
 def test_precedence() -> None:
-    bad = {CONF_BOILER_CONTROL_ENABLED: True}
+    bad = {CONF_PERMIT_BOILER: True}
     # SKIPPED > INVALID
     assert decide(value=None, options={}, own=Decision.YIELD).status == SKIPPED
     assert decide(value=None, mode="shadow").status == SKIPPED

@@ -67,7 +67,7 @@ class Rig:
                 self.hass,
                 58.0,
                 {
-                    "boiler_control_enabled": permit,
+                    "permit_boiler": permit,
                     "boiler_device": self.boiler.entity_id,
                 },
                 control_mode=mode,
