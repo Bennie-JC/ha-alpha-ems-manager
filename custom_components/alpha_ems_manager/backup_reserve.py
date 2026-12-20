@@ -874,8 +874,14 @@ class BackupReserveWriter:
         cap = effective_reserve(None, soc, soc) or held
         self._fin_capped = float(target) > float(soc) or cap < held  # type: ignore[arg-type]
         held = min(held, cap)
-        if prior is not None and 0 < prior - held < FINANCIAL_SMALL_DROP_PCT:
-            held = prior  # a small lowering (also by the SoC cap) is not written
+        if (
+            prior is not None
+            and prior <= cap  # the SoC cap always wins over the small-drop rule
+            and 0 < prior - held < FINANCIAL_SMALL_DROP_PCT
+        ):
+            held = (
+                prior  # a small plan lowering still within the SoC cap is not written
+            )
         self._fin_level = held
         return held
 
@@ -1097,8 +1103,8 @@ class BackupReserveWriter:
             return True
         cap = effective_reserve(None, soc, soc) or raised
         new = min(wanted, cap)
-        if 0 < raised - new < FINANCIAL_SMALL_DROP_PCT:
-            return False  # a small lowering (also by the SoC cap) is ignored
+        if raised <= cap and 0 < raised - new < FINANCIAL_SMALL_DROP_PCT:
+            return False  # a small plan lowering still within the SoC cap is ignored
         if cap < raised:
             return True  # the SoC cap lowers the level: a write
         return abs(new - raised) >= FINANCIAL_HYSTERESIS_PCT
