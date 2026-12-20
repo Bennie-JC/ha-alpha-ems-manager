@@ -15,13 +15,17 @@ Pinned outcomes (no production change here):
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from freezegun import freeze_time
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
@@ -235,20 +239,182 @@ async def test_unload_release_leaves_the_financial_budget_alone(setup) -> None:
 async def test_unload_release_plus_startup_reraise_spends_one_financial_write(
     setup, freezer
 ) -> None:
-    """One unload release and one re-raise leave financial_today at 1, not 2."""
+    """The step before the unload wrote the raise; the re-raise is a re-assert."""
     s = setup
     w = s.coord.backup_reserve
-    w._real.financial_today = 0  # a fresh day: only the re-raise is financial
+    w._real.financial_today = 0  # a fresh day: only the raise below is financial
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(NOW)  # validates the restored raise
     await s.coord.async_release_financial_reserve()
     assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
     later = NOW + timedelta(minutes=16)  # past the 15 min write interval
     freezer.move_to(later)
-    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
     await s.coord._async_backup_reserve_step(later)
     assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, RAISED)
-    assert w.to_dict()["financial_today"] == 1
+    assert w.to_dict()["financial_today"] == 0
+    assert w.to_dict()["financial_reassert_today"] == 1
     assert w.to_dict()["financial_end_today"] == 1
     _assert_safe(s)
+
+
+# --- real unload / setup cycles ----------------------------------------------
+
+CYCLE_TARGET = 80
+
+
+@pytest.fixture
+def cycle(hass: HomeAssistant, hass_storage: dict, mock_config_entry, source_entities):
+    """A real entry with the managed reserve on; setup and unload are the real ones."""
+    hub = FakeHub()
+    hub.value = int(EMERGENCY)
+    _Reader.hub = hub
+    calls: list[dict[str, Any]] = []
+
+    async def _write(call: ServiceCall) -> None:
+        calls.append(dict(call.data))
+        hub.value = call.data["value"][0]
+        hub.writes.append((call.data["address"], call.data["value"][0]))
+
+    hass.services.async_register("modbus", "write_register", _write)
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={CONF_PROBE_HUB: HUB, CONF_MANAGED_BACKUP_RESERVE: True},
+    )
+    state: dict[str, Any] = {"until_s": 2 * 3600.0}
+
+    def _target_handover(self: Any, now: datetime) -> dict[str, Any]:
+        if state.get("plan_off"):
+            return {}
+        return {
+            "financial_target": float(CYCLE_TARGET),
+            "financial_until": time.monotonic() + state["until_s"],
+            "soc_pct": 90.0,
+        }
+
+    with (
+        patch.object(coord_mod, "HubHoldingReader", _Reader),
+        patch.object(AlphaEmsCoordinator, "_start_register_probe"),
+        patch.object(AlphaEmsCoordinator, "_seed_own_prices"),
+        patch.object(
+            AlphaEmsCoordinator, "_reserve_percent_now", lambda self: EMERGENCY
+        ),
+        patch.object(
+            AlphaEmsCoordinator, "_financial_reserve_handover", _target_handover
+        ),
+        # Time runs on from NOW (so waits in setup finish); tick() moves it.
+        freeze_time(NOW, tick=True) as clock,
+    ):
+        state["clock"] = clock
+        yield type(
+            "Cycle",
+            (),
+            {"hub": hub, "calls": calls, "entry": mock_config_entry, "state": state},
+        )
+
+
+async def _real_setup(hass: HomeAssistant, c: Any) -> AlphaEmsCoordinator:
+    assert await hass.config_entries.async_setup(c.entry.entry_id)
+    await hass.async_block_till_done()
+    coord = c.entry.runtime_data
+    coord.backup_reserve._settle_s = 0
+    return coord
+
+
+async def _real_unload(hass: HomeAssistant, c: Any) -> None:
+    """The config entry unload runs the real ``async_unload_entry`` hook."""
+    assert await hass.config_entries.async_unload(c.entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _cycle_step(coord: AlphaEmsCoordinator, c: Any) -> None:
+    c.state["clock"].tick(timedelta(minutes=16))  # past the 15 min write interval
+    await coord._async_backup_reserve_step(dt_util.now())
+
+
+async def test_restart_cycles_keep_the_financial_budget_for_a_new_raise(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    assert c.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)]
+    for n in (1, 2):
+        await _real_unload(hass, c)
+        assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY))
+        stored = coord.runtime_store.get("backup_reserve")
+        until = datetime.fromisoformat(stored["released_until"])
+        assert stored["released_level"] == CYCLE_TARGET
+        assert until > dt_util.utcnow()  # the released end is still ahead
+        c.state["clock"].tick(timedelta(minutes=1))
+        coord = await _real_setup(hass, c)
+        await _cycle_step(coord, c)
+        assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)
+        real = coord.backup_reserve.to_dict()
+        assert real["financial_today"] == 1
+        assert real["financial_reassert_today"] == n
+    # The third raise is still written: the budget was not starved.
+    assert len(c.hub.writes) == 1 + 2 * 2
+    _assert_cycle_safe(c)
+
+
+async def test_a_raise_whose_end_passed_during_the_restart_is_a_normal_write(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    c.state["until_s"] = 20 * 60.0  # the raise ends 20 min after the first step
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    await _real_unload(hass, c)
+    c.state["clock"].tick(timedelta(minutes=30))  # the released end passes while down
+    c.state["until_s"] = 2 * 3600.0
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve._released_level is None
+    await _cycle_step(coord, c)
+    real = coord.backup_reserve.to_dict()
+    assert (real["financial_today"], real["financial_reassert_today"]) == (2, 0)
+    _assert_cycle_safe(c)
+
+
+async def test_the_reassert_cap_holds_across_a_restart(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    coord.backup_reserve._real.financial_reassert_today = 2  # persisted below
+    await _real_unload(hass, c)
+    n = len(c.hub.writes)
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    assert len(c.hub.writes) == n  # the re-raise is held back, nothing written
+    assert coord.backup_reserve.last_decision_reason == "held_back:pending_daily_cap"
+    assert coord.backup_reserve.to_dict()["financial_reassert_today"] == 2
+    _assert_cycle_safe(c)
+
+
+async def test_a_plan_ending_while_running_then_a_reraise_is_a_reassert(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)  # the raise is written
+    c.state["plan_off"] = True
+    await _cycle_step(coord, c)  # the plan ends while running: released
+    assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY))
+    assert coord.backup_reserve.to_dict()["released_level"] == CYCLE_TARGET
+    c.state["plan_off"] = False
+    await _cycle_step(coord, c)
+    assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)
+    real = coord.backup_reserve.to_dict()
+    assert (real["financial_today"], real["financial_reassert_today"]) == (1, 1)
+    _assert_cycle_safe(c)
+
+
+def _assert_cycle_safe(c: Any) -> None:
+    addresses = {a for a, _ in c.hub.writes}
+    assert not addresses & set(NEVER_WRITE_REGISTERS)
+    assert addresses <= {BACKUP_RESERVE_WRITE_REGISTER}
 
 
 # --- persisted financial anchor (12 h cap survives a restart) ---------------
@@ -273,6 +439,9 @@ class _Cfg:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
+
+
+_ROW = object()  # a non-empty plan: the target function is patched
 
 
 def _patched_target(result_fn):
@@ -313,7 +482,7 @@ async def test_restored_anchor_ends_the_raise_at_anchor_plus_cap(setup) -> None:
         return float(RAISED), NOW + timedelta(hours=8)
 
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
         _patched_target(_target),
     ):
         out = s.coord._financial_reserve_handover(NOW)
@@ -323,6 +492,7 @@ async def test_restored_anchor_ends_the_raise_at_anchor_plus_cap(setup) -> None:
         )  # anchor + 12 h, not now + 12 h / plan end
         out = s.coord._financial_reserve_handover(anchor + timedelta(hours=12))
         assert out == {}  # cap spent
+        assert not s.coord._financial_anchor_restored
 
 
 @pytest.mark.parametrize("gate", ["control_off", "outage", "no_hold"], ids=lambda g: g)
@@ -341,7 +511,7 @@ async def test_anchor_clears_and_persists_none(setup, gate) -> None:
     else:
         result = None
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
         _patched_target(lambda *a: result),
     ):
         await s.coord._async_backup_reserve_step(NOW)
@@ -410,3 +580,255 @@ async def test_anchor_alone_triggers_the_save_when_the_writer_is_unchanged(
     s.coord._financial_anchor = None
     await s.coord._async_backup_reserve_step(NOW)
     assert _saved(s)["financial_anchor"] is None
+
+
+# --- a restored anchor survives the first gated or empty rounds (#3171) ------
+
+RESTORED = NOW - timedelta(hours=10)
+
+
+def _restore(s: _Setup, anchor: datetime = RESTORED) -> None:
+    s.coord.runtime_store.set_section(
+        "backup_reserve", {**_saved(s), "financial_anchor": anchor.isoformat()}
+    )
+    coord_mod._restore_backup_reserve(s.coord)
+    _real_handover(s, None)
+
+
+def _gate(s: _Setup, gate: str) -> None:
+    if gate == "control_off":
+        s.coord.control_mode = "off"
+    elif gate in ("outage", "blind_source"):
+        # The outage gate is open for a blind (unknown) source as well.
+        s.coord._outage_gate_open = lambda: True
+
+
+def _kept(s: _Setup, anchor: datetime = RESTORED) -> None:
+    assert s.coord._financial_anchor == anchor
+    assert s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] == anchor.isoformat()
+
+
+GATES = ["control_off", "outage", "blind_source", "empty_rows"]
+
+
+@pytest.mark.parametrize("gate", GATES)
+async def test_restored_anchor_survives_the_first_round(setup, gate) -> None:
+    s = setup
+    _restore(s)
+    assert s.coord._financial_anchor_restored
+    _gate(s, gate)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
+    ):
+        assert s.coord._financial_reserve_handover(NOW) == {}
+        await s.coord._async_backup_reserve_step(NOW)
+    _kept(s)
+
+
+async def test_empty_rows_without_a_restored_anchor_is_unchanged(setup) -> None:
+    s = setup  # first boot / migration: nothing stored, anchor = now
+    s.coord.runtime_store.set_section(
+        "backup_reserve",
+        {k: v for k, v in _saved(s).items() if k != "financial_anchor"},
+    )
+    coord_mod._restore_backup_reserve(s.coord)
+    assert s.coord._financial_anchor is None
+    assert not s.coord._financial_anchor_restored
+    _real_handover(s, None)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
+    ):
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.coord._financial_anchor == NOW
+    assert _saved(s)["financial_anchor"] == NOW.isoformat()
+
+
+async def test_rows_without_a_hold_clear_the_restored_anchor(setup) -> None:
+    s = setup
+    _restore(s)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: None),
+    ):
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.coord._financial_anchor is None
+    assert not s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] is None
+
+
+async def test_a_holding_plan_round_keeps_the_anchor_and_never_extends(setup) -> None:
+    s = setup
+    _restore(s)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=8))),
+    ):
+        out = s.coord._financial_reserve_handover(NOW)
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.coord._financial_anchor == RESTORED
+    assert not s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] == RESTORED.isoformat()
+    assert out["financial_until"] - time.monotonic() <= 2 * 3600 + 5
+
+
+@pytest.mark.parametrize("gate", ["control_off", "blind_source", "outage"])
+async def test_spent_cap_clears_the_restored_anchor_while_gated(setup, gate) -> None:
+    s = setup
+    _restore(s)
+    _gate(s, gate)
+    later = RESTORED + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    with patch.object(coord_mod, "lp_series_rows", lambda *a: []):
+        await s.coord._async_backup_reserve_step(later - timedelta(seconds=1))
+        _kept(s)
+        await s.coord._async_backup_reserve_step(later)
+    assert s.coord._financial_anchor is None
+    assert not s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] is None
+
+
+async def test_control_active_but_blind_keeps_the_anchor_until_the_cap(setup) -> None:
+    s = setup
+    _restore(s)
+    s.coord._outage_gate_open = lambda: True  # active control, source blind
+    await s.coord._async_backup_reserve_step(NOW)
+    _kept(s)
+    later = RESTORED + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    await s.coord._async_backup_reserve_step(later)
+    assert s.coord._financial_anchor is None
+    assert _saved(s)["financial_anchor"] is None
+
+
+async def test_restored_raise_is_released_by_its_own_end_and_not_extended(
+    setup, freezer
+) -> None:
+    s = setup
+    anchor = NOW - timedelta(hours=8)  # cap ends after the stored raise
+    _restore(s, anchor)
+    stored_until = _saved(s)["financial_until"]
+    s.coord.control_mode = "off"
+    later = NOW + timedelta(hours=2, minutes=1)
+    freezer.move_to(later)
+    await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert s.coord._financial_anchor == anchor  # kept, never moved later
+    assert not s.coord.backup_reserve.financial_active
+    assert _saved(s)["financial_until"] in (None, stored_until)
+    _assert_safe(s)
+
+
+async def test_spent_cap_still_holds_nothing_with_a_restored_anchor(setup) -> None:
+    s = setup
+    _restore(s)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=20))),
+    ):
+        later = RESTORED + timedelta(hours=12, seconds=1)
+        assert s.coord._financial_reserve_handover(later) == {}
+        assert s.coord._financial_anchor == RESTORED
+
+
+# --- failed release on unload is visible after the restart --------------------
+
+
+async def _failed_unload(hass: HomeAssistant, c: Any, coord: Any, how: str) -> None:
+    """Unload through the real hook while the release step fails or times out."""
+    real = AlphaEmsCoordinator._async_run_backup_reserve_step
+
+    async def _step(self: Any, writer: Any, now: datetime, **kw: Any) -> None:
+        if writer.financial_active and not kw and how == "raise":
+            raise RuntimeError("hub gone")
+        if writer.financial_active and not kw and how == "timeout":
+            await asyncio.sleep(30)
+        await real(self, writer, now, **kw)
+
+    with (
+        patch.object(AlphaEmsCoordinator, "_async_run_backup_reserve_step", _step),
+        patch.object(coord_mod, "_RELEASE_FINANCIAL_TIMEOUT_S", 0.01),
+    ):
+        await _real_unload(hass, c)
+
+
+@pytest.mark.parametrize(
+    ("how", "word"), [("raise", "failed"), ("timeout", "timed out")]
+)
+async def test_a_failed_release_is_visible_after_unload_and_setup(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture, how: str, word: str
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)  # the raise is written
+    n = len(c.hub.writes)
+    assert coord.backup_reserve.snapshot()["release_failed"] is False
+    with caplog.at_level(logging.WARNING, logger=coord_mod.__name__):
+        await _failed_unload(hass, c, coord, how)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("Financial reserve release" in m and word in m for m in warnings)
+    assert len(c.hub.writes) == n  # nothing was written: the raise stays
+    stored = coord.runtime_store.get("backup_reserve")
+    assert datetime.fromisoformat(stored["release_failed_at"]).tzinfo is not None
+    assert stored["financial_target"] == float(CYCLE_TARGET)  # raise intact
+    # The first refresh of the new setup runs a real step, which would clear
+    # the flag at once: hold it back here to see what the restore produced.
+    with patch.object(AlphaEmsCoordinator, "_async_backup_reserve_step"):
+        coord = await _real_setup(hass, c)
+    snap = coord.backup_reserve.snapshot()
+    assert snap["release_failed"] is True
+    assert datetime.fromisoformat(snap["release_failed_at"]).tzinfo is not None
+    # The first successful step clears the flag and the stored key.
+    await _cycle_step(coord, c)
+    snap = coord.backup_reserve.snapshot()
+    assert (snap["release_failed"], snap["release_failed_at"]) == (False, None)
+    assert "release_failed_at" not in coord.runtime_store.get("backup_reserve")
+    _assert_cycle_safe(c)
+
+
+async def test_a_successful_release_logs_no_warning_and_sets_no_flag(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    with caplog.at_level(logging.WARNING, logger=coord_mod.__name__):
+        await _real_unload(hass, c)
+    assert not [r for r in caplog.records if "release" in r.getMessage().lower()]
+    assert "release_failed_at" not in coord.runtime_store.get("backup_reserve")
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve.snapshot()["release_failed"] is False
+
+
+async def test_an_unload_without_a_raise_writes_nothing_and_sets_no_flag(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = cycle
+    c.state["plan_off"] = True  # no plan target: no raise is ever written
+    coord = await _real_setup(hass, c)
+    assert not coord.backup_reserve.financial_active
+    with caplog.at_level(logging.WARNING, logger=coord_mod.__name__):
+        await _real_unload(hass, c)
+    assert c.hub.writes == []
+    assert not [r for r in caplog.records if "release" in r.getMessage().lower()]
+    assert "release_failed_at" not in (coord.runtime_store.get("backup_reserve") or {})
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve.snapshot()["release_failed"] is False
+
+
+@pytest.mark.parametrize(
+    "bad", ["garbage", "2026-12-19T12:00:00", 5, None, ""], ids=repr
+)
+async def test_a_malformed_stored_release_failure_reads_as_false(
+    hass: HomeAssistant, hass_storage: dict, cycle, bad: Any
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    await _failed_unload(hass, c, coord, "raise")
+    key = RUNTIME_STORAGE_KEY.format(entry_id=c.entry.entry_id)
+    hass_storage[key]["data"]["backup_reserve"]["release_failed_at"] = bad
+    with patch.object(AlphaEmsCoordinator, "_async_backup_reserve_step"):
+        coord = await _real_setup(hass, c)
+    snap = coord.backup_reserve.snapshot()
+    assert (snap["release_failed"], snap["release_failed_at"]) == (False, None)

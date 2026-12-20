@@ -20,8 +20,10 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
         "effective_level",
         "last_decision_reason",
         "last_return_to_emergency_at",
+        "release_failed_at",
     ):
         assert block[key] is None
+    assert block["release_failed"] is False
     assert block["raised_reserve_active"] is False
     assert block["raised_reserve_until"] is None
     assert block["raised_reserve_stays_if_ha_down"] is False
