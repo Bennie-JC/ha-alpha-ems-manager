@@ -658,7 +658,6 @@ class BackupReserveWriter:
             if (
                 self._released_level is not None
                 and self._released_until_utc is not None
-                and target == self._released_level
                 and now_utc is not None
                 and now_utc < self._released_until_utc
             ):
