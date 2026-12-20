@@ -2068,6 +2068,78 @@ def _plan_meta_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+_WEAR_AUDIT_MAX_DAYS: Final = 31
+_WEAR_AUDIT_TOLERANCE: Final = 1e-6
+
+
+def _audit_rate(value: Any) -> float | None:
+    """A finite non-negative rate, else ``None`` (unknown, never 0)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
+    """Applied rate now next to the sealed and evaluation day rates.
+
+    Read-only and total: an unreadable source gives an empty list and a
+    ``reason``. Capped at the newest ``_WEAR_AUDIT_MAX_DAYS`` days. A day is a
+    mismatch only when both rates exist and differ by more than 1e-6.
+    """
+    audit: dict[str, Any] = {
+        "applied_now": applied_now,
+        "sealed_days": [],
+        "evaluation_days": [],
+        "mismatch_days": [],
+    }
+    reasons: list[str] = []
+    sealed: list[dict[str, Any]] = []
+    try:
+        days = coordinator.ems_shadow.net_return.sealed_days()
+        sealed = [
+            {
+                "date": d.date,
+                "rate": _audit_rate(getattr(d, "wear_rate_eur_per_dc_kwh", None)),
+            }
+            for d in days
+        ][-_WEAR_AUDIT_MAX_DAYS:]
+    except Exception as err:
+        reasons.append(f"sealed days unreadable ({type(err).__name__})")
+    evaluation: list[dict[str, Any]] = []
+    try:
+        store = coordinator.evidence_store
+        if store is None:
+            raise LookupError("no evidence store")
+        for day in store.days()[-_WEAR_AUDIT_MAX_DAYS:]:
+            record = read_record(store.get_day(day))
+            assumptions = (record or {}).get("assumptions")
+            rate = (
+                _audit_rate(assumptions.get("wear_eur_per_dc_kwh"))
+                if isinstance(assumptions, dict)
+                else None
+            )
+            evaluation.append({"date": day, "rate": rate})
+    except Exception as err:
+        evaluation = []
+        reasons.append(f"evaluation days unreadable ({type(err).__name__})")
+    sealed_by_date = {e["date"]: e["rate"] for e in sealed}
+    eval_by_date = {e["date"]: e["rate"] for e in evaluation}
+    audit["sealed_days"] = sealed
+    audit["evaluation_days"] = evaluation
+    audit["mismatch_days"] = sorted(
+        d
+        for d, rate in sealed_by_date.items()
+        if rate is not None
+        and eval_by_date.get(d) is not None
+        and abs(rate - eval_by_date[d]) > _WEAR_AUDIT_TOLERANCE
+    )
+    if reasons:
+        audit["reason"] = "; ".join(reasons)
+    return audit
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator)
@@ -2155,6 +2227,7 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "basis": "dc_discharge",
         "time_bound": _time_bound_block(coordinator),
         "calendar_ageing": _calendar_ageing_block(coordinator, inputs),
+        "wear_rate_audit": _wear_rate_audit(coordinator, wear.eur_per_dc_kwh),
     }
 
 

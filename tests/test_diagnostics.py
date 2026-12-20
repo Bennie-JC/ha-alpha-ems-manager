@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.alpha_ems_manager import const
+from custom_components.alpha_ems_manager import const, diagnostics
 from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
 from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
@@ -1949,7 +1950,9 @@ async def test_wear_cost_block_shape_and_value(
         "basis",
         "time_bound",
         "calendar_ageing",
+        "wear_rate_audit",
     }
+    assert block["wear_rate_audit"]["applied_now"] == block["value"]
     assert block["basis"] == "dc_discharge"
     assert block["source"] == "derived"
     assert block["capacity_source"] in ("system", "option")
@@ -2004,6 +2007,64 @@ async def _wear_options(hass, entry, investment=9750.0):
             "battery_warranty_cycles": 10000,
         },
     )
+
+
+def _audit_coordinator(sealed, evaluations, store_days=None):
+    days = {
+        d: {"evaluation": {"assumptions": a} if a is not None else {}}
+        for d, a in evaluations.items()
+    }
+    store = SimpleNamespace(days=lambda: sorted(days), get_day=days.get)
+    net = SimpleNamespace(
+        sealed_days=lambda: tuple(
+            SimpleNamespace(date=d, wear_rate_eur_per_dc_kwh=r) for d, r in sealed
+        )
+    )
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(net_return=net), evidence_store=store
+    )
+
+
+def test_wear_rate_audit_flags_only_real_differences():
+    coord = _audit_coordinator(
+        [
+            ("2026-03-01", 0.0202),
+            ("2026-03-02", 0.0477),
+            ("2026-03-03", None),
+            ("2026-03-04", 0.03),
+        ],
+        {
+            "2026-03-01": {"wear_eur_per_dc_kwh": 0.0202},
+            "2026-03-02": {"wear_eur_per_dc_kwh": 0.0202},
+            "2026-03-03": {"wear_eur_per_dc_kwh": 0.05},
+            "2026-03-04": None,
+        },
+    )
+    audit = diagnostics._wear_rate_audit(coord, 0.0477)
+    assert audit["applied_now"] == 0.0477
+    assert audit["mismatch_days"] == ["2026-03-02"]
+    assert {"date": "2026-03-03", "rate": None} in audit["sealed_days"]
+    assert {"date": "2026-03-04", "rate": None} in audit["evaluation_days"]
+    assert "reason" not in audit
+
+
+def test_wear_rate_audit_matching_rates_have_no_mismatch():
+    coord = _audit_coordinator(
+        [("2026-03-01", 0.0202)], {"2026-03-01": {"wear_eur_per_dc_kwh": 0.0202}}
+    )
+    assert diagnostics._wear_rate_audit(coord, 0.0202)["mismatch_days"] == []
+
+
+def test_wear_rate_audit_caps_at_31_days_and_survives_a_broken_store():
+    sealed = [(f"2026-01-{d:02d}", 0.02) for d in range(1, 32)] + [("2026-02-01", 0.02)]
+    coord = _audit_coordinator(sealed, {})
+    audit = diagnostics._wear_rate_audit(coord, 0.02)
+    assert len(audit["sealed_days"]) == 31
+    assert audit["sealed_days"][-1]["date"] == "2026-02-01"
+    broken = SimpleNamespace()
+    audit = diagnostics._wear_rate_audit(broken, 0.02)
+    assert audit["sealed_days"] == [] and audit["evaluation_days"] == []
+    assert audit["mismatch_days"] == [] and audit["reason"]
 
 
 async def test_wear_cost_shows_the_wear_basis(

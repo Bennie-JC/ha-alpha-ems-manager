@@ -72,6 +72,47 @@ def test_entries_are_labelled_and_hold_no_price() -> None:
     assert "eur" not in text and "price" not in text
 
 
+@pytest.mark.parametrize(
+    ("planned", "measured", "written", "expected"),
+    [
+        (0.87, -0.15, True, "discharged_instead"),
+        (0.87, -0.15, False, "discharged_instead"),
+        (0.87, 0.05, True, "not_executed"),
+        (0.87, 0.05, None, "not_executed"),
+        (0.87, 0.05, False, "not_commanded"),
+        (0.87, 0.0, False, "not_commanded"),
+        (0.40, 0.20, True, None),
+        (0.40, 0.10, True, None),
+        (0.40, 0.20, False, None),
+        (0.0, -0.2, True, None),
+        (-0.5, 0.05, True, None),
+        (None, 0.05, True, None),
+        (0.87, None, True, None),
+    ],
+)
+def test_execution_gap_reasons(planned, measured, written, expected) -> None:
+    ex = execution_entry(
+        _trace(
+            planned_battery_kwh=planned,
+            measured_battery_kwh=measured,
+            command_written=written,
+        )
+    )
+    assert ex["execution_gap"] == expected
+
+
+def test_execution_gap_keeps_other_keys_and_survives_merge_quarter() -> None:
+    base = execution_entry(_trace())
+    gap = execution_entry(_trace(planned_battery_kwh=0.87, measured_battery_kwh=-0.15))
+    assert set(gap) == set(base)
+    assert base["execution_gap"] is None
+    assert gap["measured_battery_kwh"] == {"value": -0.15, "label": "measured"}
+    day = merge_quarter(None, "10:00", gap)
+    day = merge_quarter(day, "10:15", base)
+    assert day["quarters"]["10:00"]["execution_gap"] == "discharged_instead"
+    assert json.loads(json.dumps(day)) == day
+
+
 def test_quarter_without_samples_is_not_computed_never_zero() -> None:
     ex = execution_entry(
         _trace(

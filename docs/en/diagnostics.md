@@ -424,6 +424,13 @@ expected-life option; `null` under 30 counted days), `binding_limit` (`time` or
 the share is an assumption, so `aanname`). This is display only: the calendar cost never
 enters the wear value per kWh or the LP.
 
+The `wear_cost.wear_rate_audit` block checks the wear rate behind the finance figures. It has
+`applied_now` (equal to `wear_cost.value`), `sealed_days` and `evaluation_days` (each a list of
+`{date, rate}` for at most the newest 31 days; `rate` is `null` when a day stores none, never 0)
+and `mismatch_days` (days where both rates exist and differ by more than 1e-6). The evaluation
+rate is stored without the reserve raise, so a small legitimate difference can show. An
+unreadable source gives an empty list and a `reason`. This is display only.
+
 ## Is PV curtailment planned?
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
