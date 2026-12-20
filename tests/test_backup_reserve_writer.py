@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_REASSERT_MAX_WRITES_PER_DAY,
     MAX_WRITES_PER_DAY,
     MIN_WRITE_INTERVAL_S,
+    WRITE_LOG_MAX,
     BackupReserveWriteDisabled,
     BackupReserveWriter,
     effective_reserve,
@@ -432,6 +433,9 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "writes_today_financial_end",
         "writes_today_financial_reassert",
         "writes_total",
+        "financial_hold_available",
+        "financial_writes_remaining",
+        "write_log_today",
         "financial_target",
         "financial_until",
         "raised_reserve_active",
@@ -1303,3 +1307,86 @@ def test_the_reassert_counter_round_trips_and_resets() -> None:
     nextday = BackupReserveWriter()
     nextday.restore(stored, day="2026-12-20", now=0.0, age_s=None)
     assert nextday.snapshot()["writes_today_financial_reassert"] == 0
+
+
+# -- financial write budget and per-write log (diagnostics) ---------------------
+
+
+def test_the_budget_keys_start_full_and_the_log_empty() -> None:
+    snap = BackupReserveWriter().snapshot()
+    assert snap["financial_hold_available"] is True
+    assert snap["financial_writes_remaining"] == FINANCIAL_MAX_WRITES_PER_DAY
+    assert snap["write_log_today"] == []
+
+
+def test_four_financial_writes_exhaust_the_budget_and_are_logged() -> None:
+    writer = BackupReserveWriter()
+    ledger = writer._real
+    ledger.roll("d0")
+    for i in range(FINANCIAL_MAX_WRITES_PER_DAY):
+        ledger.record(float(i), f"t{i}", 50 + i, "financial", "written")
+    snap = writer.snapshot()
+    assert snap["financial_hold_available"] is False
+    assert snap["financial_writes_remaining"] == 0
+    assert snap["write_log_today"] == [
+        {"at": f"t{i}", "level": 50 + i, "kind": "financial", "reason": "written"}
+        for i in range(4)
+    ]
+    ledger.record(9.0, "tend", 10, "financial_end", "written")
+    snap = writer.snapshot()
+    assert snap["financial_writes_remaining"] == 0
+    assert snap["financial_hold_available"] is False
+    assert snap["write_log_today"][-1]["kind"] == "financial_end"
+
+
+def test_financial_end_writes_do_not_spend_the_financial_budget() -> None:
+    writer = BackupReserveWriter()
+    writer._real.record(0.0, "t0", 10, "financial_end", "written")
+    snap = writer.snapshot()
+    assert snap["financial_writes_remaining"] == FINANCIAL_MAX_WRITES_PER_DAY
+    assert snap["financial_hold_available"] is True
+
+
+def test_reassert_writes_count_toward_the_total_raise_cap() -> None:
+    # Same arithmetic as _held_back: financial + reassert must stay below 6.
+    writer = BackupReserveWriter()
+    ledger = writer._real
+    ledger.financial_today = 3
+    ledger.financial_reassert_today = 2
+    assert writer.snapshot()["financial_writes_remaining"] == 1
+    assert writer.financial_hold_available is True
+    ledger.financial_reassert_today = 3  # 3 + 3 reaches the total cap of 6
+    assert writer.snapshot()["financial_writes_remaining"] == 0
+    assert writer.financial_hold_available is False
+    assert (
+        BackupReserveWriter._held_back(ledger, 1e9, False, 60, 40, "financial")
+        == "pending_daily_cap"
+    )
+
+
+def test_the_write_log_is_bounded_and_resets_at_the_day_roll() -> None:
+    writer = BackupReserveWriter()
+    ledger = writer._real
+    ledger.roll("d0")
+    for i in range(WRITE_LOG_MAX + 5):
+        ledger.record(float(i), f"t{i}", 40, "emergency", "written")
+    log = writer.snapshot()["write_log_today"]
+    assert len(log) == WRITE_LOG_MAX <= 12
+    assert log[-1]["at"] == f"t{WRITE_LOG_MAX + 4}"
+    ledger.roll("d0")
+    assert len(writer.snapshot()["write_log_today"]) == WRITE_LOG_MAX
+    ledger.roll("d1")
+    assert writer.snapshot()["write_log_today"] == []
+
+
+async def test_a_real_write_is_logged_with_its_decision_reason(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 60.0)
+    (entry,) = writer.snapshot()["write_log_today"]
+    assert entry["kind"] == "financial"
+    assert entry["level"] == hub.writes[-1][1]
+    assert entry["reason"] == writer.last_decision_reason
+    assert set(entry) == {"at", "level", "kind", "reason"}
+    assert writer.snapshot()["financial_writes_remaining"] == 3
