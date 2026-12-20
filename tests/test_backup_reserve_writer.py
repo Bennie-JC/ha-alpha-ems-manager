@@ -427,6 +427,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "writes_today",
         "writes_today_emergency",
         "writes_today_financial",
+        "writes_today_financial_end",
         "writes_total",
         "financial_target",
         "financial_until",
@@ -747,7 +748,9 @@ async def test_financial_writes_never_use_the_emergency_budget(
     assert snap["writes_today_emergency"] <= 1
     assert snap["writes_today_financial"] <= FINANCIAL_MAX_WRITES_PER_DAY
     assert snap["writes_today"] == (
-        snap["writes_today_emergency"] + snap["writes_today_financial"]
+        snap["writes_today_emergency"]
+        + snap["writes_today_financial"]
+        + snap["writes_today_financial_end"]
     )
     assert base == (emergency or 0)
 
@@ -776,7 +779,8 @@ async def test_the_return_to_emergency_is_written_with_both_caps_spent(
     assert len(hub.writes) == writes_before + 1
     assert hub.writes[-1] == (FAKE_REGISTER, low)
     snap = driver.writer.snapshot()
-    assert snap["writes_today_financial"] == FINANCIAL_MAX_WRITES_PER_DAY + 1
+    assert snap["writes_today_financial"] == FINANCIAL_MAX_WRITES_PER_DAY
+    assert snap["writes_today_financial_end"] == 1
     assert snap["writes_today_emergency"] == MAX_WRITES_PER_DAY
 
 
@@ -817,6 +821,55 @@ async def test_the_unarmed_writer_counts_financial_intents(hub, unconfirmed) -> 
     await _fin(driver, 20.0, 60.0)
     assert driver.writer.intended_write_pct == 60
     assert hub.writes == []
+
+
+async def test_a_release_counts_on_its_own_counter(hub, armed_constants) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 60.0)
+    real = driver.writer._real
+    assert (real.financial_today, real.financial_end_today, real.total) == (1, 0, 1)
+    driver.t += FINANCIAL_MIN_HOLD_S
+    await _fin(driver, 20.0, None)
+    assert hub.writes[-1] == (FAKE_REGISTER, 20)
+    assert (real.financial_today, real.financial_end_today, real.total) == (1, 1, 2)
+    snap = driver.writer.snapshot()
+    assert snap["writes_today"] == 2
+    assert snap["writes_today_financial_end"] == 1
+
+
+async def test_a_release_still_delays_the_next_reraise(hub, armed_constants) -> None:
+    driver = Driver(_writer(hub))
+    await _fin(driver, 20.0, 60.0)
+    driver.t += FINANCIAL_MIN_HOLD_S
+    await _fin(driver, 20.0, None)
+    n = len(hub.writes)
+    released_at = driver.writer._real.last_at
+    assert released_at is not None
+    driver.t = released_at + CYCLE_S - 1  # inside the 15 min interval
+    await _fin(driver, 20.0, 80.0)
+    assert len(hub.writes) == n  # held back by the interval
+    assert driver.writer._real.financial_today == 1
+
+
+def test_financial_end_today_round_trips_and_resets() -> None:
+    writer = BackupReserveWriter()
+    writer.restore(
+        {"day": "d0", "today": 2, "total": 5, "last_level": 30},
+        day="d0",
+        now=0.0,
+        age_s=None,
+    )
+    assert writer.snapshot()["writes_today_financial_end"] == 0  # missing key
+    writer._real.financial_end_today = 2
+    stored = writer.to_dict()
+    assert stored["financial_end_today"] == 2
+    same = BackupReserveWriter()
+    same.restore(stored, day="d0", now=0.0, age_s=None)
+    assert same.snapshot()["writes_today_financial_end"] == 2
+    assert same.snapshot()["writes_today"] == 4
+    nextday = BackupReserveWriter()
+    nextday.restore(stored, day="d1", now=0.0, age_s=None)
+    assert nextday.snapshot()["writes_today_financial_end"] == 0
 
 
 def test_a_ledger_without_financial_today_loads_and_round_trips() -> None:

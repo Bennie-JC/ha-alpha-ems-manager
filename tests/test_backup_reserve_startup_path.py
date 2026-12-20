@@ -157,6 +157,8 @@ async def test_no_plan_target_ends_the_raise_at_the_first_step(setup) -> None:
     assert w.last_return_to_emergency_at == NOW.isoformat()
     assert w.to_dict()["financial_target"] is None
     assert w.to_dict()["today"] == 1  # a financial_end write bypasses the budget
+    assert w.to_dict()["financial_today"] == 1  # and the financial budget too
+    assert w.to_dict()["financial_end_today"] == 1
     _assert_safe(s)
 
 
@@ -217,3 +219,14 @@ async def test_a_failed_hub_read_writes_nothing(setup) -> None:
 
 def test_the_cap_constant_bounds_the_restored_raise() -> None:
     assert FINANCIAL_MAX_RAISE_S == 12 * 3600
+
+
+async def test_unload_release_leaves_the_financial_budget_alone(setup) -> None:
+    """The unload release is a financial_end write: financial_today stays 1."""
+    s = setup
+    await s.coord.async_release_financial_reserve()
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    stored = s.coord.backup_reserve.to_dict()
+    assert stored["financial_today"] == 1
+    assert stored["financial_end_today"] == 1
+    _assert_safe(s)
