@@ -323,6 +323,12 @@ het ingestelde tarief verandert. De attributen `wear_rate_min_eur_per_dc_kwh` en
 `wear_rate_max_eur_per_dc_kwh` tonen het bereik van de tarieven over de opgetelde dagen,
 zodat een som met gemengde tarieven zichtbaar is. Ze zijn leeg (onbekend, nooit 0) voor
 dagen die zijn verzegeld voordat het tarief werd vastgelegd.
+Verzegelde dagen worden bewust niet opnieuw gewaardeerd: de cijfers zijn de geschiedenis zoals
+die is geboekt. Het attribuut `wear_rate_applied_now_eur_per_dc_kwh` toont het tarief dat nu
+geldt (dezelfde waarde als `wear_cost.value` in de diagnostiek), zodat een verschil met het
+verzegelde bereik zichtbaar is. Het diagnostiekblok `wear_cost.wear_rate_audit` toont per dag
+het verzegelde tarief en het tarief in de opgeslagen evaluatie, en markeert een verschil.
+Slijtage wordt maar één keer geteld, in het totaal.
 
 ---
 

@@ -294,6 +294,11 @@ days are never re-rated when the configured rate changes. The attributes
 `wear_rate_min_eur_per_dc_kwh` and `wear_rate_max_eur_per_dc_kwh` show the range of rates
 across the summed days, so a mixed-rate sum is visible. They are empty (unknown, never 0)
 for days sealed before the rate was recorded.
+Sealed days are not re-rated on purpose: the figures are the history as it was booked. The
+attribute `wear_rate_applied_now_eur_per_dc_kwh` shows the rate applied now (the same value as
+`wear_cost.value` in the diagnostics), so a difference with the sealed range is visible. The
+diagnostics block `wear_cost.wear_rate_audit` lists the sealed and stored evaluation rate per
+day and flags a difference. Wear is counted once, in the total.
 
 ---
 

@@ -408,6 +408,20 @@ def test_sum_over_mixed_rates_keeps_sealed_wear_and_shows_both_rates():
     assert net["wear_eur"] == pytest.approx(-1.4)
 
 
+def test_applied_now_rate_comes_from_the_wear_block_source(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.ems_bridge.resolved_wear_dc",
+        lambda _c: SimpleNamespace(eur_per_dc_kwh=0.0477),
+    )
+    coordinator = _coordinator([_rated("2026-03-01", 0.0202)])
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coordinator)
+        assert attrs["wear_rate_applied_now_eur_per_dc_kwh"] == 0.0477
+        assert attrs["wear_rate_min_eur_per_dc_kwh"] == 0.0202
+
+
 def test_unknown_rates_are_none_not_zero():
     days = [_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)]
     coordinator = _coordinator(days)
