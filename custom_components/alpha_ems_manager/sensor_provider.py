@@ -1210,6 +1210,16 @@ def sealed_wear_rate_range(days: Any) -> tuple[float | None, float | None]:
     return min(rates), max(rates)
 
 
+def _applied_wear_rate_now(coordinator: Any) -> float | None:
+    """The applied wear rate now: the same call as ``wear_cost.value``."""
+    try:
+        from .ems_bridge import resolved_wear_dc
+
+        return resolved_wear_dc(coordinator).eur_per_dc_kwh
+    except Exception:
+        return None
+
+
 def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     """Basis, sealed days and period of a realised savings figure."""
     days = measured_sealed_days(coordinator) or ()
@@ -1221,6 +1231,7 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     result = realised_savings(coordinator, key)
     rate_min, rate_max = sealed_wear_rate_range(days)
     return {
+        "wear_rate_applied_now_eur_per_dc_kwh": _applied_wear_rate_now(coordinator),
         "wear_rate_min_eur_per_dc_kwh": rate_min,
         "wear_rate_max_eur_per_dc_kwh": rate_max,
         "legacy_baseline_days_excluded": legacy,

@@ -427,6 +427,14 @@ garantiecycli gedeeld door de lopende cycli per jaar, waarbij de garantiecycli d
 `status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen
 weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP.
 
+Het blok `wear_cost.wear_rate_audit` controleert het slijtagetarief achter de financiële cijfers.
+Het heeft `applied_now` (gelijk aan `wear_cost.value`), `sealed_days` en `evaluation_days` (elk
+een lijst `{date, rate}` voor maximaal de nieuwste 31 dagen; `rate` is `null` als een dag er
+geen opslaat, nooit 0) en `mismatch_days` (dagen waarop beide tarieven bestaan en meer dan 1e-6
+verschillen). Het tarief in de evaluatie wordt zonder reserveverhoging opgeslagen, dus een klein
+legitiem verschil kan zichtbaar zijn. Een onleesbare bron geeft een lege lijst en een `reason`.
+Dit is alleen weergave.
+
 ## Wordt PV-curtailment gepland?
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
