@@ -1917,3 +1917,35 @@ async def test_readback_age_stays_bounded_in_a_simulated_run(
     assert {a for a, _ in hub.writes} == {FAKE_REGISTER}
     forbidden = {0x0712, 0x084F}
     assert not forbidden & {a for a, _ in hub.writes}
+
+
+async def test_the_coordinator_timer_handler_only_refreshes_the_readback(
+    hub, armed_constants
+) -> None:
+    from unittest.mock import MagicMock
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    driver = await _armed_driver(hub)
+    coord = MagicMock()
+    coord._bind_backup_reserve_writer.return_value = driver.writer
+    base_reads = len(hub.reads)
+    # Far in the future on the monotonic clock: the read-back is stale.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("time.monotonic", lambda: 50_000.0)
+        await AlphaEmsCoordinator._handle_backup_reserve_readback(coord, None)
+    assert len(hub.reads) == base_reads + 2
+    assert hub.writes == [(FAKE_REGISTER, 40)]
+    assert br.READBACK_REFRESH_S == 300.0
+    coord._bind_backup_reserve_writer.return_value = None
+    await AlphaEmsCoordinator._handle_backup_reserve_readback(coord, None)
+
+
+def test_the_safety_sample_keeps_its_callback_decorator() -> None:
+    """A timer handler inserted above it must not steal its ``@callback``."""
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    assert hasattr(AlphaEmsCoordinator._handle_safety_sample, "_hass_callback")
+    assert not hasattr(
+        AlphaEmsCoordinator._handle_backup_reserve_readback, "_hass_callback"
+    )

@@ -33,6 +33,7 @@ Rules, each tested against a recording fake hub:
 from __future__ import annotations
 
 import asyncio
+import functools
 import math
 import time
 from collections.abc import Awaitable, Callable
@@ -290,6 +291,20 @@ class _Ledger:
         self.last_at = now
         self.last_iso = iso
         self.last_level = level
+
+
+def _marks_busy(func: Any) -> Any:
+    """Mark the writer busy while a step runs (a refresh timer then skips)."""
+
+    @functools.wraps(func)
+    async def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
+        self._busy = True
+        try:
+            await func(self, *args, **kwargs)
+        finally:
+            self._busy = False
+
+    return wrapper
 
 
 class BackupReserveWriter:
@@ -617,14 +632,6 @@ class BackupReserveWriter:
 
     # -- one cycle ------------------------------------------------------------
 
-    async def async_step(self, **kwargs: Any) -> None:
-        """Run one cycle (see ``_async_step``); marks the writer busy meanwhile."""
-        self._busy = True
-        try:
-            await self._async_step(**kwargs)
-        finally:
-            self._busy = False
-
     async def async_refresh_readback_only(self, now: float) -> None:
         """Re-read the register and flag when stale. Never writes.
 
@@ -639,7 +646,8 @@ class BackupReserveWriter:
         finally:
             self._busy = False
 
-    async def _async_step(
+    @_marks_busy
+    async def async_step(
         self,
         *,
         now: float,

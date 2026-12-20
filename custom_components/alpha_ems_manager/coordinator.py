@@ -4622,13 +4622,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._start_price_watch()
         self.hass.async_create_task(self.async_refresh())
 
-    @callback
     async def _handle_backup_reserve_readback(self, _now: datetime) -> None:
         """Refresh the backup reserve read-back (read only, never writes)."""
         writer = self._bind_backup_reserve_writer()
         if writer is not None:
             await writer.async_refresh_readback_only(time.monotonic())
 
+    @callback
     def _handle_safety_sample(self, now: datetime) -> None:
         """Advance integration even while the source is quiet, then correct.
 
