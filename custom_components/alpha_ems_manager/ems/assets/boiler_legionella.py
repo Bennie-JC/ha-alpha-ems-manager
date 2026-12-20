@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 
 from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 
@@ -123,6 +123,38 @@ def _parse_float(raw: object) -> float | None:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
     return float(raw) if math.isfinite(raw) else None
+
+
+def window_bounds(
+    windows: Sequence[dict[str, object]] | None,
+) -> list[tuple[datetime, datetime]]:
+    """Parsed ``(start, end)`` of the persisted run windows; bad rows are skipped."""
+    out: list[tuple[datetime, datetime]] = []
+    for item in windows or ():
+        start = _parse_time(item.get("start"))
+        end = _parse_time(item.get("end"))
+        if start is not None and end is not None and end >= start:
+            out.append((start, end))
+    return out
+
+
+def window_dates(
+    windows: Sequence[dict[str, object]] | None, tz: tzinfo
+) -> frozenset[date]:
+    """Local dates covered by the run windows (start date through end date)."""
+    dates: set[date] = set()
+    for start, end in window_bounds(windows):
+        day = start.astimezone(tz).date()
+        last = end.astimezone(tz).date()
+        while day <= last:
+            dates.add(day)
+            day += timedelta(days=1)
+    return frozenset(dates)
+
+
+def in_window(windows: Sequence[dict[str, object]] | None, when: datetime) -> bool:
+    """Whether ``when`` lies inside a run window (start and end inclusive)."""
+    return any(start <= when <= end for start, end in window_bounds(windows))
 
 
 class LegionellaTracker:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -362,6 +362,30 @@ def test_heating_adds_and_components_sum_to_the_series():
     assert all(k.tzinfo is not None and k.utcoffset() == timedelta(0) for k in comps)
     mild = _wl(_hcoord(temp=20.0))
     assert sum(mild.p50) == pytest.approx(sum(base_only.p50))
+
+
+def test_boiler_profile_receives_the_tracker_window_dates(monkeypatch):
+    tz = ZoneInfo("Europe/Amsterdam")
+    view = SimpleNamespace(tz=tz, today=NOW.date())
+    seen = {}
+
+    def spy(days, *args, **kwargs):
+        seen.update(kwargs)
+        return [0.0] * 96, "no_role"
+
+    monkeypatch.setattr(ems_runner, "boiler_profile", spy)
+    monkeypatch.setattr(ems_runner, "learned_days", lambda c, before=None: [])
+    monkeypatch.setattr(ems_runner, "_modelled_roles", lambda c, o: frozenset())
+    # 23:30 UTC on 4 Jan is already 5 Jan in Amsterdam: dates are local.
+    windows = [
+        {"start": "2026-01-04T23:30:00+00:00", "end": "2026-01-05T00:30:00+00:00"},
+        {"start": "2026-01-10T10:00:00+00:00", "end": "2026-01-10T11:00:00+00:00"},
+    ]
+    coord = SimpleNamespace(legionella_tracker=SimpleNamespace(windows=windows))
+    ems_runner._boiler_quarters(coord, {}, view, NOW, 4)
+    assert seen["skip_days"] == {date(2026, 1, 5), date(2026, 1, 10)}
+    ems_runner._boiler_quarters(SimpleNamespace(), {}, view, NOW, 4)
+    assert seen["skip_days"] == frozenset()
 
 
 @pytest.mark.parametrize(
