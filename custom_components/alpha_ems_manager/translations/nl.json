@@ -1134,6 +1134,12 @@
     "steering_status_step_battery_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
+    "steering_status_blocker_battery_startup_check": {
+      "message": "De integratie voert na een herstart haar startcontrole uit, dus er wordt even niets naar de batterij gestuurd."
+    },
+    "steering_status_step_battery_startup_check": {
+      "message": "Geen actie nodig; de sturing hervat na de eerste planronde."
+    },
     "steering_status_blocker_battery_execution_unavailable": {
       "message": "Deze versie bevat geen batterijcommando's."
     },
@@ -1836,6 +1842,7 @@
           "battery_tariffs_unconfirmed": "Batterij: tarieven niet bevestigd",
           "battery_not_planned": "Batterij: geen plan",
           "battery_recovering": "Batterij: plan herstelt",
+          "battery_startup_check": "Batterij: startcontrole",
           "battery_execution_unavailable": "Batterij: niet in deze versie",
           "battery_mode_not_active": "Batterij: Control Mode niet Live",
           "battery_execution_not_enabled": "Batterij: versturen niet aan",
