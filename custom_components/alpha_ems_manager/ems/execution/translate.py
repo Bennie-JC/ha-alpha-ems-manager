@@ -103,6 +103,10 @@ class RowSpec:
     grid_export_caused_kwh: float
     desired_grid_kw: float
     not_executable: str | None = None
+    #: Why a plain LP hold is not executed as a hold while the row states the
+    #: executable action (``self_consume``, or ``hold`` when the floor binds).
+    #: A cause, not a veto: it never makes a row non-executable.
+    hold_reason: str | None = None
     retention_authorised: bool = False
     #: Curtail marker, not an intent: this quarter wants the PV switch off. Only
     #: executable while the extended-dispatch gate is open.
@@ -126,6 +130,8 @@ class RowSpec:
             "not_executable": self.not_executable,
             "retention_authorised": self.retention_authorised,
         }
+        if self.hold_reason:
+            out["hold_reason"] = self.hold_reason
         if self.pv_off:
             out["pv_off"] = True
         if self.recovery:

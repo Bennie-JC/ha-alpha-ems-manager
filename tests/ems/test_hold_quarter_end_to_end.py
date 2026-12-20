@@ -117,12 +117,21 @@ def _decision_vs_series(hold_executable, floor_kwh, soc_kwh, load, prices=_PREFE
     view = build_plan_view(plan, problem, START)
     series = lp_series_rows(view, None)
     rows = plan_to_quarter_rows(held, START)
-    rows = tuple(
-        ems_runner._held_row(r, reasons[st.step]) if st.step in reasons else r
-        for st, r in zip(held.steps, rows, strict=True)
-    )
+    rows = _held_rows(held, reasons, rows)
     rows = attach_decisions(rows, floor_kwh=floor_kwh, soc_kwh=soc_kwh)
     return series, rows
+
+
+def _held_rows(held, reasons, rows):
+    """The rows as the runner builds them: ``_held_row`` with the real discharge."""
+    return tuple(
+        ems_runner._held_row(
+            r, reasons[st.step], st.discharge_ac_kwh > ems_runner._NATURAL_TOL_KWH
+        )
+        if st.step in reasons
+        else r
+        for st, r in zip(held.steps, rows, strict=True)
+    )
 
 
 # floor 0 = reserve off; 1.0 = on, not raised (SoC above); 9.0 = raised above SoC
@@ -136,10 +145,15 @@ def test_2738_decision_action_equals_series_action_for_holds(
     series, rows = _decision_vs_series(hold_executable, floor_kwh, 5.76, load)
     assert series[0]["action"] == "hold" and series[0]["battery_kw"] == 0.0
     for srow, row in zip(series[:3], rows[:3], strict=True):
-        # AC-1 / AC-3: hold (executable or not) reads hold in both views
-        assert row.decision.action == srow["action"] == "hold"
-    if not hold_executable:
+        if hold_executable or row.hold_reason is None:
+            # AC-1 / AC-3: an executed hold reads hold in both views
+            assert row.decision.action == srow["action"] == "hold"
+    if not hold_executable and floor_kwh < 5.76:
+        # #3276: the battery really discharges (the floor does not hold it), so
+        # the decision states the executable action and the cause stays apart.
         assert rows[0].not_executable == HOLD_NOT_EXECUTABLE
+        assert rows[0].decision.action == "self_consume"
+        assert rows[0].decision.hold_reason == HOLD_NOT_EXECUTABLE
 
 
 @pytest.mark.parametrize("floor_kwh", [0.0, 1.0, 9.0], ids=["off", "on", "raised"])
@@ -173,12 +187,17 @@ def test_2738_held_row_only_rewrites_the_not_executable_zero_kw_self_consume() -
         grid_export_caused_kwh=0.0,
         desired_grid_kw=0.0,
     )
-    assert ems_runner._held_row(base, HOLD_NOT_EXECUTABLE).action == t.ACTION_HOLD
+    held = ems_runner._held_row(base, HOLD_NOT_EXECUTABLE)
+    assert held.action == t.ACTION_HOLD
+    # #3276: the floor holds it, so it is not a not-executable quarter
+    assert held.not_executable is None and held.hold_reason == HOLD_NOT_EXECUTABLE
     assert ems_runner._held_row(base, "other").action == t.ACTION_SELF_CONSUME
-    real = replace(base, battery_kwh=0.5)
-    assert (
-        ems_runner._held_row(real, HOLD_NOT_EXECUTABLE).action == t.ACTION_SELF_CONSUME
-    )
+    assert ems_runner._held_row(base, "other").hold_reason is None
+    # the battery really discharges: the row states the executable action
+    real = ems_runner._held_row(base, HOLD_NOT_EXECUTABLE, True)
+    assert real.action == t.ACTION_SELF_CONSUME
+    assert real.not_executable == HOLD_NOT_EXECUTABLE
+    assert real.hold_reason == HOLD_NOT_EXECUTABLE
 
 
 @requires_solver
@@ -348,6 +367,12 @@ def test_ac7_live_targets_feeds_the_flag_into_the_runner(flag) -> None:
     else:
         assert held.steps[0].discharge_ac_kwh > 0.1
         assert reasons[0] == HOLD_NOT_EXECUTABLE
+        # #3276, real runner path: the decision states the executable action
+        # and the cause apart; the quarter really is not executed as a hold.
+        first = selector.quarter_decisions[0]
+        assert first.action == "self_consume"
+        assert first.hold_reason == HOLD_NOT_EXECUTABLE
+        assert selector.non_steerable.hold_reason_by_reason[HOLD_NOT_EXECUTABLE] >= 1
 
 
 def test_ac7_other_select_calls_keep_the_default_false() -> None:
@@ -425,3 +450,91 @@ async def test_no_zero_dispatch_write_after_the_quarter_ends(
     assert hass.states.get(DISPATCH_ENABLE).state == "off"
     assert [c for c in seen if c.get("entity_id") == DISPATCH_POWER] == []
     assert [c for c in seen if c.get("entity_id") == DISPATCH_DURATION] == []
+
+
+# --- #3276: the executable action with a separate cause -----------------------
+
+
+def _floor_bound(held, quarters):
+    """``held`` with the first ``quarters`` quarters at the floor: no battery flow."""
+    steps = tuple(
+        replace(
+            st,
+            discharge_ac_kwh=0.0,
+            import_kwh=st.import_kwh + st.discharge_ac_kwh,
+            soc_kwh=held.steps[0].soc_kwh,
+        )
+        if st.step < quarters
+        else st
+        for st in held.steps
+    )
+    return replace(held, steps=steps)
+
+
+def _count(plan, rows):
+    from custom_components.alpha_ems_manager.ems.execution.steerability import (
+        count_non_steerable,
+    )
+
+    return count_non_steerable(plan, rows, None, START)
+
+
+# write floor 1.0 kWh (min_soc_frac 0.1) differs from the emergency floor; the
+# floor binds when the natural plan has no discharge, whatever the reserve says
+@pytest.mark.parametrize(
+    ("frac", "binds"),
+    [(None, True), (None, False), (0.2, False), (0.6, True)],
+    ids=["off-at-floor", "off-free", "on-not-raised", "on-raised"],
+)
+@requires_solver
+def test_3276_hold_not_executable_states_the_executable_action(frac, binds) -> None:
+    problem = _problem(_PREFER_KEEP, soc0=5.76, load=[1.5 * DT] * 4 + [2.0] * 4)
+    if frac is not None and not binds:
+        problem = replace(problem, emergency_floor_frac=[frac] * 8)
+    # a raised floor is modelled by the floor-bound natural plan below
+    _s, _o, plan, held, reasons = _plan(problem, hold_executable=False)
+    assert reasons[0] == HOLD_NOT_EXECUTABLE
+    if binds:
+        held = _floor_bound(held, 8)
+        # the natural plan keeps the hold as a no-charge hold row
+        base = plan_to_quarter_rows(held, START)
+        assert base[0].action == t.ACTION_HOLD
+    rows = _held_rows(held, reasons, plan_to_quarter_rows(held, START))
+    rows = attach_decisions(rows, floor_kwh=0.0, soc_kwh=5.76)
+    first = rows[0]
+    stats = _count(plan, rows)
+    if binds:
+        # AC-1/2/3: hold, cause apart, not counted as not executable
+        assert first.action == t.ACTION_HOLD
+        assert first.not_executable is None
+        assert first.decision.action == "hold"
+        assert first.decision.reason is None
+        assert HOLD_NOT_EXECUTABLE not in stats.not_executable_by_reason
+        assert stats.hold_reason_by_reason[HOLD_NOT_EXECUTABLE] >= 1
+    else:
+        # AC-1/4: the executable action; the hold really is not executed
+        assert first.action == t.ACTION_SELF_CONSUME
+        assert first.decision.action == "self_consume"
+        assert first.not_executable == HOLD_NOT_EXECUTABLE
+        assert stats.not_executable_by_reason[HOLD_NOT_EXECUTABLE] >= 1
+    # AC-2: the cause is its own field on the row and on the decision
+    assert first.hold_reason == HOLD_NOT_EXECUTABLE
+    assert first.decision.hold_reason == HOLD_NOT_EXECUTABLE
+    assert first.as_dict()["hold_reason"] == HOLD_NOT_EXECUTABLE
+
+
+@requires_solver
+def test_3276_twelve_floor_held_quarters_report_zero_not_executable() -> None:
+    problem = _problem(
+        [0.1] * 4 + [0.6] * 8, soc0=5.76, load=[1.5 * DT] * 4 + [2.0] * 8, n=12
+    )
+    _s, _o, plan, held, reasons = _plan(problem, hold_executable=False)
+    held_steps = [k for k, r in reasons.items() if r == HOLD_NOT_EXECUTABLE]
+    assert len(held_steps) >= 3
+    held = _floor_bound(held, 12)
+    rows = _held_rows(held, reasons, plan_to_quarter_rows(held, START))
+    flagged = [rows[k] for k in held_steps]
+    assert all(r.not_executable is None and r.hold_reason for r in flagged)
+    stats = _count(plan, rows)
+    assert HOLD_NOT_EXECUTABLE not in stats.not_executable_by_reason
+    assert stats.hold_reason_by_reason == {HOLD_NOT_EXECUTABLE: len(held_steps)}

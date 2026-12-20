@@ -4397,21 +4397,23 @@ def mark_modelled_rows(
     return tuple(out), skipped
 
 
-def _held_row(row: RowSpec, reason: str) -> RowSpec:
+def _held_row(row: RowSpec, reason: str, discharging: bool = False) -> RowSpec:
     """``row`` carrying the hold ``reason``.
 
     A hold the executor cannot write is modelled as self-consumption in the
-    rounded plan, but the LP plan series shows it as the hold it is (0 kW).
-    The published decision must carry the same action, so the row keeps
-    ``hold`` (#2738); a real discharge never has ``HOLD_NOT_EXECUTABLE``.
+    rounded plan. ``discharging`` says whether the battery really discharges in
+    that quarter (the floor does not hold it); the row then states the
+    executable action ``self_consume`` (#3276) and keeps ``not_executable``,
+    because the planned hold is genuinely not executed. When the floor already
+    holds the battery the quarter is physically the hold the LP planned: the
+    row is ``hold`` with the cause in ``hold_reason`` only, so it does not count
+    as not executable (#2738, #3276). The cause is always in ``hold_reason``.
     """
-    if (
-        reason == HOLD_NOT_EXECUTABLE
-        and row.action == ACTION_SELF_CONSUME
-        and row.battery_kwh == 0.0
-    ):
-        return replace(row, action=ACTION_HOLD, not_executable=reason)
-    return replace(row, not_executable=reason)
+    if reason != HOLD_NOT_EXECUTABLE:
+        return replace(row, not_executable=reason)
+    if discharging or row.action not in (ACTION_HOLD, ACTION_SELF_CONSUME):
+        return replace(row, not_executable=reason, hold_reason=reason)
+    return replace(row, action=ACTION_HOLD, not_executable=None, hold_reason=reason)
 
 
 def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
@@ -5632,7 +5634,9 @@ class LiveSelector:
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(
-                    _held_row(r, held[st.step]) if st.step in held else r
+                    _held_row(r, held[st.step], st.discharge_ac_kwh > _NATURAL_TOL_KWH)
+                    if st.step in held
+                    else r
                     for st, r in zip(rounded.steps, quarter_rows, strict=True)
                 )
             rows, skipped = mark_modelled_rows(
