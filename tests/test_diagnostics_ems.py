@@ -916,6 +916,7 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
         "findings_quarter",
         "findings_day",
         "quarters_recorded",
+        "quarters_filled",
     }
     block = report["ems_runtime_store"]
     assert block["load_scored_quarters_today"] >= 0

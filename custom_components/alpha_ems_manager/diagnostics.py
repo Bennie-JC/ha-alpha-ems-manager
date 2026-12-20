@@ -1667,6 +1667,7 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         counts["quarters_recorded"] = int(
             getattr(runner, "evidence_quarters_recorded", 0)
         )
+        counts["quarters_filled"] = int(getattr(runner, "evidence_quarters_filled", 0))
         return counts
     except Exception:
         reason = "evidence store not available"
@@ -1682,6 +1683,7 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
                 "findings_quarter",
                 "findings_day",
                 "quarters_recorded",
+                "quarters_filled",
             ),
             f"not computed: {reason}",
         )

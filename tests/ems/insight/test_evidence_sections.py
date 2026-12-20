@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     execution_entry,
     history_entry,
     merge_quarter,
+    missing_history_rows,
     plan_entry,
     quarter_key,
     soc_cross_check,
@@ -267,8 +268,9 @@ async def test_runner_writes_one_history_row_and_replaces_on_repeat(
     runner._record_closed_quarter(coord, _trace(price=0.1), UTC)
     runner._record_closed_quarter(coord, _trace(price=0.2), UTC)
     quarters = store.get_day("2030-01-01")["quarter_history"]["quarters"]
-    assert list(quarters) == ["10:00"]
+    assert "10:00" in quarters and "10:15" not in quarters
     assert quarters["10:00"]["price"] == 0.2
+    assert quarters["09:45"]["measured_reason"] == "no_trace"
 
 
 async def test_runner_passes_the_configured_capacity_to_the_history_row(
@@ -376,3 +378,56 @@ def test_history_row_serialises_without_nan(measured) -> None:
     assert json.loads(json.dumps(row, allow_nan=False)) == row
     for key in ("measured_source", "measured_reason", "measured_coverage"):
         assert row[key] == getattr(trace, key)
+
+
+def test_history_entry_null_measured_always_has_reason() -> None:
+    row = history_entry(_trace(measured_battery_kwh=None, measured_reason=None))
+    assert row["measured_battery_kwh"] is None
+    assert row["measured_reason"] == "no_samples"
+    kept = history_entry(_trace(measured_battery_kwh=None, measured_reason="x"))
+    assert kept["measured_reason"] == "x"
+    assert history_entry(_trace())["measured_reason"] is None
+
+
+def test_missing_history_rows_fill_full_day_and_keep_existing() -> None:
+    existing = {"quarters": {"10:00": {"keep": 1}, "10:15": {"keep": 2}}}
+    rows = missing_history_rows(existing, "2030-01-01", UTC)
+    assert len(rows) == 94 and "10:00" not in rows and "10:15" not in rows
+    assert all(
+        r["measured_battery_kwh"] is None and r["measured_reason"] == "no_trace"
+        for r in rows.values()
+    )
+    early = missing_history_rows(None, "2030-01-01", UTC, before=T0)
+    assert len(early) == 40 and max(early) == "09:45"
+
+
+async def test_runner_fills_gaps_to_96_rows_without_overwrite(
+    hass: Any, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsEvidenceStore(hass, ENTRY, now=lambda: NOW)
+    await store.async_load()
+    coord = SimpleNamespace(evidence_store=store)
+    runner = _runner([_sample(1)])
+    midnight = datetime(2030, 1, 1, tzinfo=UTC)
+    for i in (0, 1, 3):  # 00:30 missing
+        runner._record_closed_quarter(
+            coord, _trace(slot_start=midnight + timedelta(minutes=15 * i)), UTC
+        )
+    # next day's first quarter closes the previous day
+    runner._record_closed_quarter(
+        coord, _trace(slot_start=midnight + timedelta(days=1)), UTC
+    )
+    rows = store.get_day("2030-01-01")["quarter_history"]["quarters"]
+    assert len(rows) == 96
+    assert rows["00:30"]["measured_reason"] == "no_trace"
+    assert rows["00:30"]["measured_battery_kwh"] is None
+    assert rows["00:45"]["measured_battery_kwh"] == 0.45  # existing row kept
+    assert all(
+        r["measured_reason"] for r in rows.values() if r["measured_battery_kwh"] is None
+    )
+    assert runner.evidence_quarters_filled == 93
+    again = runner.evidence_quarters_filled
+    runner._record_closed_quarter(
+        coord, _trace(slot_start=midnight + timedelta(days=1, minutes=15)), UTC
+    )
+    assert runner.evidence_quarters_filled == again
