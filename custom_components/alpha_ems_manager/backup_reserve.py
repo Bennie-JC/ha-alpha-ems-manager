@@ -73,6 +73,15 @@ KIND_FINANCIAL_END: Final = "financial_end"
 #: (a restart or install cycle). Own counter, limited only by the combined
 #: raise cap, inside the D-0380 bound.
 KIND_FINANCIAL_REASSERT: Final = "financial_reassert"
+#: Additive ``source`` of a write-log entry (#3257), by write kind. A raise that
+#: was handed over from storage after a restart is ``restore`` instead.
+SOURCE_RESTORE: Final = "restore"
+WRITE_SOURCE_BY_KIND: Final = {
+    KIND_EMERGENCY: "emergency",
+    KIND_FINANCIAL: "financial_plan",
+    KIND_FINANCIAL_END: "financial_end",
+    KIND_FINANCIAL_REASSERT: "financial_reassert",
+}
 #: Raise writes (financial + re-assert) per day: the D-0380 figure.
 RAISE_MAX_WRITES_PER_DAY: Final = 6
 #: Longest per-day write log published in diagnostics (oldest dropped first).
@@ -267,9 +276,16 @@ class _Ledger:
         level: int,
         kind: str = KIND_EMERGENCY,
         reason: str | None = None,
+        source: str | None = None,
     ) -> None:
         self.write_log.append(
-            {"at": iso, "level": level, "kind": kind, "reason": reason}
+            {
+                "at": iso,
+                "level": level,
+                "kind": kind,
+                "reason": reason,
+                "source": source or WRITE_SOURCE_BY_KIND.get(kind, kind),
+            }
         )
         del self.write_log[:-WRITE_LOG_MAX]
         if kind == KIND_EMERGENCY:
@@ -349,6 +365,8 @@ class BackupReserveWriter:
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
+        #: The raise being handled came from storage (source ``restore``).
+        self._write_from_restore = False
         self._restored_until_utc: float | None = None
         #: The target when a change is held back by a rule (written when allowed).
         self.pending_pct: int | None = None
@@ -516,7 +534,18 @@ class BackupReserveWriter:
                 and "reason" in item
                 and (reason is None or isinstance(reason, str))
             ):
-                out.append({"at": at, "level": level, "kind": kind, "reason": reason})
+                source = item.get("source")
+                out.append(
+                    {
+                        "at": at,
+                        "level": level,
+                        "kind": kind,
+                        "reason": reason,
+                        "source": source
+                        if isinstance(source, str)
+                        else WRITE_SOURCE_BY_KIND.get(kind, kind),
+                    }
+                )
         return out[-WRITE_LOG_MAX:]
 
     def restore(
@@ -727,7 +756,14 @@ class BackupReserveWriter:
         if kind == KIND_FINANCIAL_END:
             self.last_return_to_emergency_at = now_iso
         if not self.armed:
-            ledger.record(now, now_iso, target, kind, self.last_decision_reason)
+            ledger.record(
+                now,
+                now_iso,
+                target,
+                kind,
+                self.last_decision_reason,
+                self._write_source(kind),
+            )
             self._fin_raised = fin_wins
             return
         await self._write_and_verify(ledger, now, now_iso, target, kind)
@@ -761,6 +797,7 @@ class BackupReserveWriter:
                 and math.isfinite(v)
             )
 
+        self._write_from_restore = False
         if target is not None:
             self._restored_target = None
             self._restored_until_utc = None
@@ -768,6 +805,7 @@ class BackupReserveWriter:
             left = (self._restored_until_utc or 0.0) - now_utc
             if 0 < left <= FINANCIAL_MAX_RAISE_S:
                 target, until = self._restored_target, now + left
+                self._write_from_restore = True
             else:
                 self._restored_target = None
                 self._restored_until_utc = None
@@ -923,6 +961,12 @@ class BackupReserveWriter:
         except Exception:
             self.time_period_flag = None
 
+    def _write_source(self, kind: str) -> str:
+        """Source label of a write-log entry; a raise from storage is ``restore``."""
+        if kind == KIND_FINANCIAL and self._write_from_restore:
+            return SOURCE_RESTORE
+        return WRITE_SOURCE_BY_KIND.get(kind, kind)
+
     def _mismatch_reason(self) -> str:
         flag = self.time_period_flag
         if flag is not None and not flag & device.BACKUP_RESERVE_FLAG_BIT:
@@ -946,7 +990,14 @@ class BackupReserveWriter:
             self.armed = False
             return
         await self._read_flag()  # before the write; read only
-        ledger.record(now, now_iso, level, kind, self.last_decision_reason)
+        ledger.record(
+            now,
+            now_iso,
+            level,
+            kind,
+            self.last_decision_reason,
+            self._write_source(kind),
+        )
         try:
             await self._write(register, level)
         except Exception:

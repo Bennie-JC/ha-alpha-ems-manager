@@ -1445,7 +1445,13 @@ def test_four_financial_writes_exhaust_the_budget_and_are_logged() -> None:
     assert snap["financial_hold_available"] is False
     assert snap["financial_writes_remaining"] == 0
     assert snap["write_log_today"] == [
-        {"at": f"t{i}", "level": 50 + i, "kind": "financial", "reason": "written"}
+        {
+            "at": f"t{i}",
+            "level": 50 + i,
+            "kind": "financial",
+            "reason": "written",
+            "source": "financial_plan",
+        }
         for i in range(4)
     ]
     ledger.record(9.0, "tend", 10, "financial_end", "written")
@@ -1504,7 +1510,8 @@ async def test_a_real_write_is_logged_with_its_decision_reason(
     assert entry["kind"] == "financial"
     assert entry["level"] == hub.writes[-1][1]
     assert entry["reason"] == writer.last_decision_reason
-    assert set(entry) == {"at", "level", "kind", "reason"}
+    assert set(entry) == {"at", "level", "kind", "reason", "source"}
+    assert entry["source"] == "financial_plan"
     assert writer.snapshot()["financial_writes_remaining"] == PLAN_CAP - 1
 
 
@@ -1513,7 +1520,13 @@ async def test_a_real_write_is_logged_with_its_decision_reason(
 
 def _log_entries(n: int) -> list[dict]:
     return [
-        {"at": f"t{i}", "level": 31 + i, "kind": "financial", "reason": f"r{i}"}
+        {
+            "at": f"t{i}",
+            "level": 31 + i,
+            "kind": "financial",
+            "reason": f"r{i}",
+            "source": "financial_plan",
+        }
         for i in range(n)
     ]
 
@@ -1576,7 +1589,7 @@ def test_junk_write_log_restores_empty_without_raising(bad) -> None:
 def test_an_invalid_item_is_dropped_and_valid_ones_kept() -> None:
     good = {"at": "t", "level": 40, "kind": "k", "reason": None}
     raw = {"day": "d0", "write_log": [{"at": "t", "level": True, "kind": "k"}, good]}
-    assert _restored(raw).snapshot()["write_log_today"] == [good]
+    assert _restored(raw).snapshot()["write_log_today"] == [{**good, "source": "k"}]
 
 
 def test_an_old_record_without_write_log_restores_empty() -> None:
