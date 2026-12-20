@@ -67,6 +67,7 @@ async def test_diagnostics_report_every_documented_section(
         "dashboard",
         "control",
         "dispatch_gap_records",
+        "reserve_decision_log",
         "campaign_booking",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this
@@ -3396,6 +3397,7 @@ def _counters_coordinator(store: Any) -> Any:
     coordinator._completed_quarters = deque()
     coordinator._control_events = []
     coordinator._dispatch_gap_records = []
+    coordinator._reserve_decisions = []
     coordinator._export_refusals = {}
     coordinator._recent_stops = deque(maxlen=10)
     coordinator._last_stop = None
@@ -3511,6 +3513,7 @@ async def test_the_store_round_trips_the_block(
         "events": [{"at": "t", "state": "s"}],
         "gaps": [],
         "export_refusals": [],
+        "reserve_decisions": [],
         "stops": [],
     }
     store = LearningStore(hass, "entry-counters")
@@ -3531,7 +3534,8 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     tick = inspect.getsource(AlphaEmsCoordinator._async_correct_setpoint)
     assert tick.count("self._schedule_counters_save()") == 1
     source = inspect.getsource(AlphaEmsCoordinator)
-    assert source.count("self._schedule_counters_save()") == 2  # tick + restore
+    # tick + restore + the reserve decision log (#3257)
+    assert source.count("self._schedule_counters_save()") == 3
     helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
     assert helper.count("schedule_save()") == 1
     assert "async_save" not in helper and "async_delay_save" not in helper
