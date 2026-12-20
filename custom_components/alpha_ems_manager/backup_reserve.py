@@ -54,6 +54,9 @@ FINANCIAL_HYSTERESIS_PCT: Final = 2
 FINANCIAL_MIN_HOLD_S: Final = 30 * 60.0
 #: A financial raise always ends: at most this long, and never without an end.
 FINANCIAL_MAX_RAISE_S: Final = 12 * 3600.0
+#: A planned charge cannot start with less SoC headroom than the smaller of its
+#: row energy and this figure; the raise is then kept (#3222).
+CHARGE_START_MIN_HEADROOM_KWH: Final = 1.0
 KIND_EMERGENCY: Final = "emergency"
 KIND_FINANCIAL: Final = "financial"
 KIND_FINANCIAL_END: Final = "financial_end"
