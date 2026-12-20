@@ -161,6 +161,10 @@ async def test_the_cross_check_result_is_reported(
 
     assert price["provenance"]["import_cross_check"] == PRICE_CROSS_CHECK_AGREES
     assert price["provenance"]["export_cross_check"] == PRICE_CROSS_CHECK_AGREES
+    assert price["provenance"]["cross_check_status"] == "ran"
+    assert price["provenance"]["cross_check_reason"] is None
+    assert price["provenance"]["cross_check_compared"] == 2
+    assert price["provenance"]["cross_check_max_deviation_eur_kwh"] is not None
     derived = price["derived_source_data"]
     assert derived["current_import_eur_kwh"] == active["total_price_eur_kwh"]
     assert "never overrides" in derived["note"]

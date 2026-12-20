@@ -3315,6 +3315,29 @@ def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
     assert not missing
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_price_cross_check_key_and_reason_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.price_forecast import PriceProvenance
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    keys = [k for k in PriceProvenance().as_dict() if "cross_check" in k]
+    reasons = (
+        "ran",
+        "not_run",
+        "no_supplier_source",
+        "source_unreadable",
+        "no_current_interval",
+        "no_all_in_price",
+    )
+    assert "cross_check_max_deviation_eur_kwh" in keys
+    missing = [k for k in (*keys, *reasons) if f"`{k}`" not in text]
+    assert not missing
+
+
 def _walk_keys(node):
     if isinstance(node, dict):
         for key, value in node.items():

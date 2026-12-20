@@ -2308,6 +2308,15 @@ PRICE_CROSS_CHECK_AGREES: Final = "agrees"
 PRICE_CROSS_CHECK_DISAGREES: Final = "disagrees"
 PRICE_CROSS_CHECK_NOT_COMPARABLE: Final = "not_comparable"
 
+#: Whether the current-quarter cross-check ran this round, and when it did not,
+#: why. Published in the price provenance so an empty result is never ambiguous.
+PRICE_CROSS_CHECK_STATUS_RAN: Final = "ran"
+PRICE_CROSS_CHECK_STATUS_NOT_RUN: Final = "not_run"
+PRICE_CROSS_CHECK_REASON_NO_SUPPLIER_SOURCE: Final = "no_supplier_source"
+PRICE_CROSS_CHECK_REASON_SOURCE_UNREADABLE: Final = "source_unreadable"
+PRICE_CROSS_CHECK_REASON_NO_CURRENT_INTERVAL: Final = "no_current_interval"
+PRICE_CROSS_CHECK_REASON_NO_ALL_IN_PRICE: Final = "no_all_in_price"
+
 #: Bumped when the price mapping rule itself changes, so evidence recorded under
 #: an older rule is identifiable rather than pooled.
 PRICE_MAPPING_VERSION: Final = 1

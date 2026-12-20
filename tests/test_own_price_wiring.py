@@ -94,6 +94,7 @@ def _coordinator(store=None, service=None):
         async_call=AsyncMock(), async_shutdown=MagicMock()
     )
     c.price_leading_source = {}
+    c.price_capability = FrankCapability()
     c.price_own_rejected = {}
     c.config = SimpleNamespace(supplier_id="")
     return c

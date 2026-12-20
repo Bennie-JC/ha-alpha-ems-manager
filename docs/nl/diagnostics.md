@@ -546,6 +546,20 @@ Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaald
 
 `reason` is `option_off`, `no_hub`, `armed`, of na een mislukte controle `readback_mismatch` (de uitlezing wijkt af van het geschreven niveau) of `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` of `pending_outage` (een wijziging wacht), `readback_mismatch_flag_off` (hetzelfde, met de tijdperiode-vlag uit: de omvormer negeerde de schrijfactie waarschijnlijk). Bij een mismatch wordt niets meer geschreven tot het doel verandert. De tellers overleven een herstart.
 
+## Is de prijs-kruiscontrole uitgevoerd? (`price.provenance`)
+
+Het huidige kwartier van de prijsreeks wordt vergeleken met de twee live
+waarden van de leveranciersbron (huidige inkoopprijs en huidige terugleverprijs).
+Dit gebeurt elke planronde, ook op een dag die de eigen prijsopslag leidt. Een
+afwijking wordt vastgelegd en wijzigt nooit een prijs of beslissing. Het blok
+`price.provenance` bevat: `import_cross_check` en `export_cross_check` (`agrees`,
+`disagrees` of `not_comparable`), `cross_check_status` (`ran` of `not_run`),
+`cross_check_reason` (`null` als hij liep; anders `no_supplier_source`,
+`source_unreadable`, `no_current_interval` of `no_all_in_price`),
+`cross_check_max_deviation_eur_kwh` (grootste absolute afwijking van de
+vergeleken paren, `null` als niets is vergeleken) en `cross_check_compared`
+(aantal vergeleken waarden: 0, 1 of 2).
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok

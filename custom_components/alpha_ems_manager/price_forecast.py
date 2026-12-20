@@ -349,6 +349,12 @@ class PriceProvenance:
     # -- the cross-checks ------------------------------------------------------
     import_cross_check: str | None = None
     export_cross_check: str | None = None
+    #: Whether the current-quarter check ran, why not, the largest absolute
+    #: deviation of the compared pairs and how many pairs (0-2) were compared.
+    cross_check_status: str | None = None
+    cross_check_reason: str | None = None
+    cross_check_max_deviation_eur_kwh: float | None = None
+    cross_check_compared: int = 0
 
     @property
     def source_key(self) -> tuple[Any, ...]:
@@ -390,6 +396,10 @@ class PriceProvenance:
             "freshness_is_observed": self.observed_freshness,
             "import_cross_check": self.import_cross_check,
             "export_cross_check": self.export_cross_check,
+            "cross_check_status": self.cross_check_status,
+            "cross_check_reason": self.cross_check_reason,
+            "cross_check_max_deviation_eur_kwh": self.cross_check_max_deviation_eur_kwh,
+            "cross_check_compared": self.cross_check_compared,
             "export_note": (
                 "the export price is reconstructed from the wholesale price and "
                 "the source's own configured adjustment, because the upstream "
