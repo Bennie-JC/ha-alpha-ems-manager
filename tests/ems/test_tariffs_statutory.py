@@ -69,7 +69,7 @@ def test_valid_block_changes_lookup_for_that_year_only():
     assert energy_tax_at(date(2026, 6, 1), rules) == (0.05, CONFIRMED)
     assert rules_at(date(2026, 6, 1), rules).tax_reduction_eur_year.value == 400.0
     # 2027 is not in the block: the constant stays, still announced.
-    assert energy_tax_at(date(2027, 6, 1), rules) == (0.0880, ANNOUNCED)
+    assert energy_tax_at(date(2027, 6, 1), rules) == (0.08802, ANNOUNCED)
     # The base is untouched.
     assert energy_tax_at(date(2026, 6, 1))[0] == 0.09161
 
@@ -161,7 +161,7 @@ def test_bundled_index_matches_file_and_version():
     data = Path(load_bundled.__globals__["BUNDLED_PATH"])
     index = json.loads((data.parent / "registry_index.json").read_text())
     assert index["sha256"] == hashlib.sha256(data.read_bytes()).hexdigest()
-    assert index["data_version"] == load_bundled().data_version == 15
+    assert index["data_version"] == load_bundled().data_version == 16
 
 
 def _update(block):
@@ -204,7 +204,7 @@ def test_update_accepts_in_range_block():
 def test_bundled_2027_stays_announced_with_official_source():
     entry = next(y for y in load_bundled().statutory_rules if y.year == 2027)
     assert entry.status == "announced"
-    assert entry.energy_tax_eur_kwh == 0.088
+    assert entry.energy_tax_eur_kwh == 0.08802
     assert entry.tax_reduction_eur_year == 519.58
     assert urlparse(entry.source_url).hostname == "www.eerstekamer.nl"
     assert "secondary" not in entry.note.lower()
@@ -215,7 +215,7 @@ def test_bundled_2027_records_eerste_kamer_adoption_but_stays_announced():
     reg = load_bundled()
     entry = next(y for y in reg.statutory_rules if y.year == 2027)
     assert entry.status == "announced"
-    assert entry.energy_tax_eur_kwh == 0.088
+    assert entry.energy_tax_eur_kwh == 0.08802
     assert entry.tax_reduction_eur_year == 519.58
     assert entry.source_date == date(2026, 12, 15)
     assert "2026-12-15" in entry.note

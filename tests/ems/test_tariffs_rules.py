@@ -8,7 +8,7 @@ from custom_components.alpha_ems_manager.ems.tariffs import rules
 
 def test_energy_tax_switches_on_2027_01_01():
     assert rules.energy_tax_at(date(2026, 12, 31)) == (0.09161, "confirmed")
-    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.0880, "announced")
+    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.08802, "announced")
     assert rules.energy_tax_at(date(2026, 1, 1)) == (0.09161, "confirmed")
 
 
@@ -38,7 +38,7 @@ def test_every_value_has_a_source():
 
 def test_dates_outside_the_set_use_nearest_year():
     assert rules.energy_tax_at(date(2025, 6, 1))[0] == 0.09161
-    assert rules.energy_tax_at(date(2030, 6, 1))[0] == 0.0880
+    assert rules.energy_tax_at(date(2030, 6, 1))[0] == 0.08802
 
 
 def test_describe_lists_every_value_with_status_and_source():
@@ -243,6 +243,6 @@ def test_rules_at_uses_valid_from_not_the_calendar_year():
 
 def test_frank_2027_energy_tax_is_not_confirmed_at_the_year_edge():
     # Guard for the Frank 2027 profile: the 2027 energy tax never reads as confirmed.
-    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.0880, "announced")
+    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.08802, "announced")
     assert rules.energy_tax_at(date(2027, 12, 31))[1] != "confirmed"
     assert rules.RULES_2027.energy_tax_eur_kwh.status != "confirmed"

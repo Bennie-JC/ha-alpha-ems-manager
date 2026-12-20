@@ -23,7 +23,7 @@ SYNTHETIC_SOURCE = "https://example.invalid/terms"
 SYNTHETIC_DATE = date(2026, 6, 1)
 # The statutory energy tax of each year, entered as the user's own dated table
 # so that the assessment treats the 2027 value as confirmed.
-TAX_TABLE = '[["2026-01-01", 0.09161], ["2027-01-01", 0.088]]'
+TAX_TABLE = '[["2026-01-01", 0.09161], ["2027-01-01", 0.08802]]'
 
 
 def catalogue_suppliers() -> list:

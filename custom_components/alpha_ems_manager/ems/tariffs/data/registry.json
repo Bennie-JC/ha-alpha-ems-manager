@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "data_version": 15,
-  "generated_at": "2026-12-14T00:00:00+00:00",
+  "data_version": 16,
+  "generated_at": "2026-12-20T00:00:00+00:00",
   "statutory_rules": [
     {
       "year": 2026,
@@ -16,12 +16,12 @@
     {
       "year": 2027,
       "valid_from": "2027-01-01",
-      "energy_tax_eur_kwh": 0.088,
+      "energy_tax_eur_kwh": 0.08802,
       "tax_reduction_eur_year": 519.58,
       "status": "announced",
       "source_url": "https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027",
       "source_date": "2026-12-15",
-      "note": "Belastingplan 2027 (bill 37.022): passed the Tweede Kamer on 2026-11-12 and was adopted by the Eerste Kamer on 2026-12-15 (https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027 and https://www.eerstekamer.nl/nieuws/20261215/senaat_stemt_voor_pakket). The energy tax figure is not yet seen in the Staatsblad, Rijksoverheid or the Belastingdienst table, so this stays announced. Per connection, excl. VAT. The reduction of 519.58 is confirmed excl. VAT by https://www.rijksoverheid.nl/documenten/vraag-en-antwoord/energie-thuis/opbouw-energierekening. The energy tax of 0.088 was seen in the fiscal key table via a search result and not opened directly. Re-check against the Belastingdienst table."
+      "note": "Belastingplan 2027 (bill 37.022): passed the Tweede Kamer on 2026-11-12 and was adopted by the Eerste Kamer on 2026-12-15 (https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027 and https://www.eerstekamer.nl/nieuws/20261215/senaat_stemt_voor_pakket). The energy tax figure is not yet seen in the Staatsblad, Rijksoverheid or the Belastingdienst table, so this stays announced. Per connection, excl. VAT. The reduction of 519.58 is confirmed excl. VAT by https://www.rijksoverheid.nl/documenten/vraag-en-antwoord/energie-thuis/opbouw-energierekening. The energy tax of 0.08802 EUR/kWh excl. VAT (both brackets up to 10,000 kWh per connection, from 2027-01-01) and the reduction of 519.58 are taken from the Rijksoverheid document 'Belangrijkste wijzigingen belastingen 2027' v1.0, table 35 (https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171), which lists 0.09161 to 0.08802 and 519.80 to 519.58. The source is a PDF and the Staatsblad, wetten.nl and the Belastingdienst table do not show 2027 yet, so this stays announced. Re-check against the Belastingdienst table."
     }
   ],
   "profiles": [
@@ -222,6 +222,18 @@
           "note": "Source https://www.zonneplan.nl/energie/zonnepanelen, quotes: 'de vaste inkoopvergoeding van € 0,02 per kWh (incl. btw)' and 'Ook vanaf 1 januari 2027 krijg je bij Zonneplan bovenop de marktprijs de inkoopvergoeding terug'. Same figure on https://www.zonneplan.nl/energie/dynamisch-energiecontract ('Inkoopvergoeding: €0,02 (incl. btw)'). Retrieved 2026-12-16. Profile version 2: a user who confirmed version 1 is asked to confirm again, because this component changes the import price.",
           "source_url": "https://www.zonneplan.nl/energie/zonnepanelen",
           "source_date": "2026-12-16"
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": 6.25,
+          "unit": "eur",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "status": "assumed",
+          "source_url": "https://www.zonneplan.nl/energie/jouw-energierekening-met-een-dynamische-energiecontract",
+          "source_date": "2026-12-20",
+          "note": "Unconfirmed: the source (page last edited 2026-07-01) states a fixed monthly fee of 6.25 but neither a VAT basis nor a year. incl_vat true is only the nearest schema value, as for the Tibber entries. calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until confirmed. Retrieved 2026-12-20."
         }
       ]
     },
