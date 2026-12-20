@@ -774,6 +774,55 @@ def test_worse_optimum_allow_mismatch_downgrades_to_flag(tmp_path, capsys, monke
     assert "optimum_worse_than_actual" in _history(p)[-1]["quality"]
 
 
+def _seed_and_spy(monkeypatch):
+    """Seed a hugely worse optimum before the real check runs; count the calls."""
+    real = tool._check_optimum_not_worse
+    calls = []
+
+    def fake(rec, flags):
+        rec.update(
+            actual_basis_eur=1.0,
+            optimum_basis_eur=100.0,
+            actual_basis_cash_eur=1.0,
+            optimum_basis_cash_eur=100.0,
+            actual_basis_netting_eur=0.0,
+            optimum_basis_netting_eur=0.0,
+            wear_actual_eur=0.0,
+            wear_opt_eur=0.0,
+        )
+        calls.append(1)
+        real(rec, flags)
+
+    monkeypatch.setattr(tool, "_check_optimum_not_worse", fake)
+    return calls
+
+
+def test_worse_basis_is_not_checked_when_optimum_status_not_ok(
+    tmp_path, capsys, monkeypatch
+):
+    calls = _seed_and_spy(monkeypatch)
+    p = write_case(
+        tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC, capacity=None
+    )
+    assert tool.main(argv(p)) == 0
+    rec = _history(p)[-1]
+    assert rec["optimum_status"] == "no_capacity"
+    assert calls == []  # the check sits behind the status guard
+    assert "optimum_worse_than_actual" not in rec["quality"]
+    assert capsys.readouterr().err == ""
+
+
+def test_seeded_worse_basis_is_flagged_when_optimum_status_ok(
+    tmp_path, capsys, monkeypatch
+):
+    """Positive control for the test above: the same seed fails on an ok status."""
+    calls = _seed_and_spy(monkeypatch)
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
+    assert tool.main(argv(p)) == 2
+    assert calls == [1]
+    assert "optimum_worse_than_actual" in capsys.readouterr().err
+
+
 def test_worse_optimum_within_tolerance_is_not_flagged(tmp_path, monkeypatch):
     p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
     assert tool.main(argv(p, *WEAR_ARGS)) == 0
