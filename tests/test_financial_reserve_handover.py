@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
+    FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     FINANCIAL_SMALL_DROP_PCT,
     BackupReserveWriter,
 )
@@ -30,6 +31,7 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target import (
     financial_reserve_target,
 )
+from custom_components.alpha_ems_manager.ems.insight.explain import Action
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems_plan_view import (
     HoldExecutionRecord,
@@ -38,6 +40,9 @@ from custom_components.alpha_ems_manager.ems_plan_view import (
     lp_series_rows,
 )
 
+from .ems.insight.test_decision_text import CONFIRMED, UNCONFIRMED
+from .ems.insight.test_decision_text import _explain as _explain_decision
+from .ems.insight.test_decision_text import _step as _decision_step
 from .ems.integration.conftest import requires_solver
 from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
 from .test_backup_reserve_startup_path import setup  # noqa: F401
@@ -848,3 +853,136 @@ async def test_restart_restore_is_bounded_by_the_twelve_hour_cap(
     await s.coord._async_backup_reserve_step(_NOW)
     expected = [(BACKUP_RESERVE_WRITE_REGISTER, 96)] if restored else []
     assert s.hub.writes == expected
+
+
+# -- a charge below the minimum benefit does not release the hold (#3256) -----
+
+
+def _charge_explanation(
+    stored_value: float, assessment=CONFIRMED, action=Action.CHARGE
+):
+    """The real ``explain_decision`` for a 1 kWh charge: benefit = value - 0.20."""
+    step = _decision_step(
+        charge_ac_kwh=1.0,
+        import_kwh=1.0,
+        soc_kwh=6.0,
+        stored_energy_value_eur_kwh=stored_value,
+    )
+    return _explain_decision(step, action, assessment, import_price=0.2)
+
+
+def _low_benefit_handover(monkeypatch, explanation, soc=80.4):
+    """Raise during the hold quarter, then the charge quarter with headroom."""
+    h = _Handover(monkeypatch, soc=soc, rows=_rows(*_HOLD_LONG))
+    h.coord.backup_reserve = SimpleNamespace(
+        release_withheld=None, financial_hold_available=True
+    )
+    assert h.run(START)["financial_target"] == 80.0
+    h.coord.decision_explanation = explanation
+    return h
+
+
+@pytest.mark.parametrize(
+    ("stored_value", "benefit"), [(0.2, 0.0), (0.205, 0.0), (0.21, 0.01)]
+)
+def test_known_benefit_below_the_minimum_keeps_the_raise(
+    monkeypatch, stored_value, benefit
+) -> None:
+    explanation = _charge_explanation(stored_value)
+    assert explanation.benefit_eur == benefit
+    h = _low_benefit_handover(monkeypatch, explanation)
+    out = h.run(START + timedelta(minutes=30))
+    assert out["financial_target"] == 80.0
+    assert h.coord._financial_anchor == START
+    assert out["financial_until"] > time.monotonic()
+    assert h.coord.backup_reserve.release_withheld == {
+        "reason": "below_min_benefit",
+        "benefit_eur": benefit,
+        "at": (START + timedelta(minutes=30)).isoformat(),
+    }
+
+
+def test_benefit_at_or_above_the_minimum_releases(monkeypatch) -> None:
+    at = _charge_explanation(0.22)
+    assert at.benefit_eur == FINANCIAL_RELEASE_MIN_BENEFIT_EUR
+    for explanation in (at, _charge_explanation(0.4)):
+        h = _low_benefit_handover(monkeypatch, explanation)
+        assert h.run(START + timedelta(minutes=30)) == {}
+        assert h.coord._financial_anchor is None
+        assert h.coord.backup_reserve.release_withheld is None
+
+
+def test_unknown_benefit_releases_but_known_zero_keeps(monkeypatch) -> None:
+    unknown = _charge_explanation(0.2, UNCONFIRMED)
+    assert unknown.benefit_eur is None
+    h = _low_benefit_handover(monkeypatch, unknown)
+    assert h.run(START + timedelta(minutes=30)) == {}
+    assert h.coord.backup_reserve.release_withheld is None
+    known = _charge_explanation(0.2)
+    assert known.benefit_eur == 0.0
+    h = _low_benefit_handover(monkeypatch, known)
+    assert h.run(START + timedelta(minutes=30)) != {}
+
+
+@pytest.mark.parametrize("explanation", [None, "hold"])
+def test_no_explanation_or_another_action_releases(monkeypatch, explanation) -> None:
+    if explanation == "hold":
+        explanation = _charge_explanation(0.2, action=Action.HOLD)
+    h = _low_benefit_handover(monkeypatch, explanation)
+    assert h.run(START + timedelta(minutes=30)) == {}
+
+
+def test_withheld_keep_stops_at_the_twelve_hour_cap(monkeypatch) -> None:
+    h = _low_benefit_handover(monkeypatch, _charge_explanation(0.2))
+    h.coord._financial_anchor = START - timedelta(hours=11, minutes=10)
+    h.coord._financial_last = (80, START + timedelta(hours=5))
+    out = h.run(START + timedelta(minutes=30))
+    assert out != {}
+    remaining = out["financial_until"] - time.monotonic()
+    assert remaining <= 20 * 60 + 1
+    assert h.run(START + timedelta(minutes=51)) == {}
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+@pytest.mark.parametrize(
+    ("stored_value", "kept"), [(0.2, True), (0.21, True), (0.4, False), (None, False)]
+)
+async def test_real_step_low_benefit_charge_with_headroom_keeps_the_raise(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    stored_value,
+    kept,
+) -> None:
+    """A non-default threshold of 0.15 EUR; benefit 0.00/0.01 keep, 0.20 or
+    unknown releases."""
+    monkeypatch.setattr(mod, "FINANCIAL_RELEASE_MIN_BENEFIT_EUR", 0.15)
+    s = setup
+    soc = [80.4]
+    _real_step_setup(s, _charge_view(), soc, emergency)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 80)
+    writer = s.coord.backup_reserve
+    writes = list(s.hub.writes)
+    counters = _counters(s)
+    if stored_value is None:
+        s.coord.decision_explanation = _charge_explanation(0.4, UNCONFIRMED)
+    else:
+        s.coord.decision_explanation = _charge_explanation(stored_value)
+
+    later = _NOW + timedelta(minutes=16)
+    with freeze_time(later):
+        out = s.coord._financial_reserve_handover(later)
+        await s.coord._async_backup_reserve_step(later)
+    if kept:
+        assert out["financial_target"] == 80.0
+        assert s.hub.writes == writes
+        assert _counters(s) == counters
+        assert writer.financial_raised_level == 80
+        withheld = writer.snapshot()["release_withheld"]
+        assert withheld["reason"] == "below_min_benefit"
+        assert withheld["benefit_eur"] in (0.0, 0.01)
+    else:
+        assert out == {}
+        assert s.hub.writes[-1][1] < 80
+        assert writer.snapshot()["release_withheld"] is None

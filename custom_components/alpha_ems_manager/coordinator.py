@@ -112,6 +112,7 @@ from .api import load_forecast_from
 from .backup_reserve import (
     CHARGE_START_MIN_HEADROOM_KWH,
     FINANCIAL_MAX_RAISE_S,
+    FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
     BackupReserveWriter,
     async_write_backup_reserve,
@@ -1328,6 +1329,46 @@ def _financial_keep_for_charge(
         "financial_until": time.monotonic() + (until - now).total_seconds(),
         "soc_pct": soc,
     }
+
+
+def _financial_keep_for_low_benefit_charge(
+    coordinator: Any, rows: list[dict[str, Any]], now: datetime
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Keep the raise through a charge whose known benefit is too small.
+
+    The figure is ``coordinator.decision_explanation.benefit_eur`` of the plan's
+    current step. Unknown (``None``, no explanation, another action) keeps the
+    release; a known 0.00 does not. Returns ``(handover, withheld)``; the end is
+    bounded by the 12 h cap and the anchor is not reset.
+    """
+    last = getattr(coordinator, "_financial_last", None)
+    anchor = getattr(coordinator, "_financial_anchor", None)
+    if last is None or anchor is None or charge_row_now(rows, now) is None:
+        return {}, None
+    explanation = getattr(coordinator, "decision_explanation", None)
+    benefit = getattr(explanation, "benefit_eur", None)
+    if (
+        getattr(explanation, "action", None) != "charge"
+        or not isinstance(benefit, float)
+        or benefit >= FINANCIAL_RELEASE_MIN_BENEFIT_EUR
+    ):
+        return {}, None
+    target, last_until = last
+    until = min(last_until, anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S))
+    if until <= now:
+        return {}, None
+    soc = coordinator._read_soc_percent()
+    handover = {
+        "financial_target": float(target),
+        "financial_until": time.monotonic() + (until - now).total_seconds(),
+        "soc_pct": soc,
+    }
+    withheld = {
+        "reason": "below_min_benefit",
+        "benefit_eur": benefit,
+        "at": now.isoformat(),
+    }
+    return handover, withheld
 
 
 def _probe_unit(raw: Any) -> int:
@@ -3647,6 +3688,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             kept = _financial_keep_for_charge(self, rows, soc, now)
             if kept:
                 return kept
+            kept, withheld = _financial_keep_for_low_benefit_charge(self, rows, now)
+            if kept:
+                writer = getattr(self, "backup_reserve", None)
+                if writer is not None:
+                    writer.release_withheld = withheld
+                return kept
+            writer = getattr(self, "backup_reserve", None)
+            if writer is not None:
+                writer.release_withheld = None
             self._financial_anchor = None
             self._financial_last = None
             return {}
@@ -3654,6 +3704,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A spent daily budget cannot carry a new or changed raise: hand over
         # only a raise that is already in place at its level (no write needed).
         writer = getattr(self, "backup_reserve", None)
+        if writer is not None:
+            writer.release_withheld = None
         if (
             writer is not None
             and not writer.financial_hold_available

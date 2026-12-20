@@ -60,6 +60,9 @@ FINANCIAL_RESTORE_RESERVED_WRITES: Final = 1
 FINANCIAL_MIN_HOLD_S: Final = 30 * 60.0
 #: A financial raise always ends: at most this long, and never without an end.
 FINANCIAL_MAX_RAISE_S: Final = 12 * 3600.0
+#: Minimum estimated decision benefit (EUR) a charge needs before it may
+#: release a financial hold. A known benefit below it keeps the raise.
+FINANCIAL_RELEASE_MIN_BENEFIT_EUR: Final = 0.02
 #: A planned charge cannot start with less SoC headroom than the smaller of its
 #: row energy and this figure; the raise is then kept (#3222).
 CHARGE_START_MIN_HEADROOM_KWH: Final = 1.0
@@ -340,6 +343,9 @@ class BackupReserveWriter:
         #: ISO UTC time of a failed or timed-out release on unload (persisted,
         #: cleared by the first successful step after the next start).
         self.release_failed_at: str | None = None
+        #: A release the coordinator withheld for a low-benefit charge:
+        #: ``{reason, benefit_eur, at}``; None when nothing is withheld.
+        self.release_withheld: dict[str, Any] | None = None
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -1101,6 +1107,9 @@ class BackupReserveWriter:
             "last_return_to_emergency_at": self.last_return_to_emergency_at,
             "release_failed": self.release_failed_at is not None,
             "release_failed_at": self.release_failed_at,
+            "release_withheld": (
+                None if self.release_withheld is None else dict(self.release_withheld)
+            ),
             "mismatch": self.mismatch,
             "armed": self.armed,
             "reason": self.reason,
