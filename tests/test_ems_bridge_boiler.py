@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner as r
@@ -281,3 +282,105 @@ def test_stored_t_max_above_device_max_is_planned_at_60_unchanged() -> None:
     assert inp is not None
     assert inp.t_max_c == 60
     assert opts == before
+
+
+# --- legionella run: extra energy on the due day (P-1610) ---
+
+
+def _legionella_coord(last_cycle):
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    tracker = LegionellaTracker()
+    tracker.last_cycle = last_cycle
+    coord = _coord({"sensor.tank": "45.0"})  # at the comfort minimum: no slack
+    coord.legionella_tracker = tracker
+    return coord
+
+
+_DUE_TOMORROW = T0 + timedelta(days=-6, hours=12)  # due on day 2 at 12:00
+_CHEAP = range(150, 166)  # inside the due day in every test time zone
+
+
+def _cheap_snap(inp) -> b.BridgeSnapshot:
+    prices = tuple(0.12 if i in _CHEAP else 0.3 for i in range(192))
+    return _snap(boiler=inp, import_prices=prices)
+
+
+def _boiler_kw(inp) -> list[float]:
+    problem = _loads(_cheap_snap(inp))
+    return list(solve_plan(problem).loads["boiler_buffer"])
+
+
+def _due_steps() -> list[int]:
+    day = dt_util.as_local(_DUE_TOMORROW + timedelta(days=7)).date()
+    return [
+        i
+        for i in range(192)
+        if dt_util.as_local(T0 + timedelta(minutes=15 * i)).date() == day
+    ]
+
+
+def _with_and_without_run(monkeypatch, options):
+    coord = _legionella_coord(_DUE_TOMORROW)
+    with_run = r.boiler_from_options(coord, options, now=T0)
+    monkeypatch.setattr(r, "BOILER_LEGIONELLA_EXTRA_KWH", 0.0)
+    return with_run, r.boiler_from_options(coord, options, now=T0)
+
+
+def test_due_day_draw_carries_the_extra_energy(monkeypatch) -> None:
+    with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
+    assert sum(with_run.draw_kwh_th) - sum(no_run.draw_kwh_th) == pytest.approx(1.6)
+    due = _due_steps()
+    # Only the steps of the local due day carry the extra energy.
+    assert with_run.draw_kwh_th[: due[0]] == no_run.draw_kwh_th[: due[0]]
+    assert all(with_run.draw_kwh_th[i] > no_run.draw_kwh_th[i] for i in due)
+
+
+def test_due_day_extra_energy_is_planned_in_the_cheapest_steps(monkeypatch) -> None:
+    with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
+    kw_run, kw_base = _boiler_kw(with_run), _boiler_kw(no_run)
+    cheap_extra = sum(kw_run[i] - kw_base[i] for i in _CHEAP) * 0.25
+    other_extra = (
+        sum(kw_run[i] - kw_base[i] for i in range(192) if i not in _CHEAP) * 0.25
+    )
+    assert cheap_extra > 0.1
+    assert cheap_extra > other_extra
+
+
+def test_due_day_extra_energy_raises_the_planned_boiler_energy(monkeypatch) -> None:
+    # The comfort band is soft in the buffer model, so a part of the run's
+    # extra draw is absorbed by the tank instead of being replaced: the plan
+    # carries more electric energy than the no-run plan, not the full 1.6 kWh.
+    opts = {**SIGNAL, CONF_BOILER_T_MIN_C: 59, CONF_BOILER_VOLUME_L: 50}
+    with_run, no_run = _with_and_without_run(monkeypatch, opts)
+    extra = (sum(_boiler_kw(with_run)) - sum(_boiler_kw(no_run))) * 0.25
+    assert 0.2 < extra <= 1.6 + 1e-6
+
+
+def test_unknown_next_due_leaves_the_plan_unchanged() -> None:
+    coord = _legionella_coord(None)
+    inp = r.boiler_from_options(coord, SIGNAL, now=T0)
+    assert inp.draw_kwh_th == (4.0 / 96,) * 192
+    assert r.boiler_legionella_due_in_horizon(coord, SIGNAL, now=T0) is False
+
+
+def test_due_day_outside_the_horizon_leaves_the_plan_unchanged() -> None:
+    coord = _legionella_coord(T0 + timedelta(days=3))
+    inp = r.boiler_from_options(coord, SIGNAL, now=T0)
+    assert inp.draw_kwh_th == (4.0 / 96,) * 192
+    assert r.boiler_legionella_due_in_horizon(coord, SIGNAL, now=T0) is False
+
+
+def test_due_in_horizon_flag_and_no_setpoint_above_60(monkeypatch) -> None:
+    coord = _legionella_coord(_DUE_TOMORROW)
+    assert r.boiler_legionella_due_in_horizon(coord, SIGNAL, now=T0) is True
+    assert r.boiler_legionella_due_in_horizon(coord, {}, now=T0) is False
+    inp = r.boiler_from_options(coord, {**SIGNAL, CONF_BOILER_T_MAX_C: 65}, now=T0)
+    assert inp.t_max_c <= 60
+    problem = _loads(_cheap_snap(inp))
+    (load,) = problem.loads
+    raw = build_and_solve(problem)
+    n = load.steps
+    assert all(t <= 60.0 + 1e-6 for t in raw.load_values[load.name][n : 2 * n + 1])

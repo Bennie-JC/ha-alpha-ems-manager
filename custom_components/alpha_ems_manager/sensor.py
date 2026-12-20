@@ -96,6 +96,7 @@ from .const import (
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_OPTIONS,
     BATTERY_SOC_PRECISION,
+    BOILER_HEAT_UP_REASON_LEGIONELLA,
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
@@ -3809,12 +3810,30 @@ def _component_reason(
     )
 
 
+def _boiler_legionella_in_horizon(coordinator: AlphaEmsCoordinator) -> bool:
+    """True while the boiler plan carries the legionella run of its due day."""
+    from .ems_runner import boiler_legionella_due_in_horizon
+
+    try:
+        return boiler_legionella_due_in_horizon(coordinator, entry_options(coordinator))
+    except Exception:  # an attribute never breaks the sensor
+        return False
+
+
 def _expectation_attributes(
     field: str, component: str | None = None
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
     """Say what the state covers and give tomorrow's figure beside it."""
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        attrs = _expectation_attributes_base(coordinator)
+        if component == "boiler" and _boiler_legionella_in_horizon(coordinator):
+            attrs["heat_up_reason"] = BOILER_HEAT_UP_REASON_LEGIONELLA
+        return attrs
+
+    def _expectation_attributes_base(
+        coordinator: AlphaEmsCoordinator,
+    ) -> dict[str, Any]:
         tomorrow = _expectation_day_or_forecast(coordinator, 1)
         if tomorrow is None:
             return _component_reason(coordinator, field, component, {})

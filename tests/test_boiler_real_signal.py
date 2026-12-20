@@ -185,7 +185,13 @@ def test_unreachable_setup_is_a_state_not_an_error(monkeypatch) -> None:
 def test_planning_off_has_no_legionella_values(monkeypatch) -> None:
     _fresh_tracker(monkeypatch)
     report = r.boiler_legionella_report(_coord({}), {}, now=T0)
-    assert report == {"last_cycle": None, "next_due": None, "by_step": None}
+    assert report == {
+        "last_cycle": None,
+        "next_due": None,
+        "peak_c": None,
+        "window_count": 0,
+        "by_step": None,
+    }
     assert r.boiler_planning_state(_coord({}), {}) == "off"
 
 
@@ -257,3 +263,16 @@ def test_planning_makes_no_service_call_at_runtime(monkeypatch) -> None:
     r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
     assert coordinator.hass.services.mock_calls == []
     coordinator.hass.states.async_set.assert_not_called()
+
+
+def test_report_carries_peak_and_window_count(monkeypatch) -> None:
+    tracker = _fresh_tracker(monkeypatch)
+    coordinator = _coord({"sensor.tank": "48.0"})
+    report = r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
+    assert report["peak_c"] is None
+    assert report["window_count"] == 0
+    tracker.peak_c = 63.5
+    tracker.windows = [{"start": "a", "end": "b", "peak_c": 63.5}]
+    report = r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
+    assert report["peak_c"] == 63.5
+    assert report["window_count"] == 1

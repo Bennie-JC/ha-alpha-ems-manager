@@ -266,6 +266,31 @@ def test_expected_boiler_state_read_failure_keeps_not_planned(monkeypatch):
     assert _reason("expected_boiler", coordinator) == "not_planned"
 
 
+@pytest.mark.parametrize(
+    ("in_horizon", "expected"), [(True, "legionella"), (False, None)]
+)
+def test_expected_boiler_heat_up_reason_follows_the_due_day(
+    in_horizon, expected, monkeypatch
+):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    monkeypatch.setattr(
+        ems_runner,
+        "boiler_legionella_due_in_horizon",
+        lambda c, o, now=None: in_horizon,
+    )
+    coordinator = _Empty(None)
+    monkeypatch.setattr(
+        sensor_module, "_expectation_day_or_forecast", lambda c, d: None
+    )
+    coordinator.entry.options = {"boiler_planning_enabled": True}
+    attrs = sensor_module.EXPECTATION_BOILER_SENSOR.attributes_fn(coordinator)
+    assert attrs.get("heat_up_reason") == expected
+    assert ("heat_up_reason" in attrs) is in_horizon
+    other = sensor_module.EXPECTATION_EV_SENSOR.attributes_fn(coordinator)
+    assert "heat_up_reason" not in other
+
+
 def test_every_default_reason_is_in_the_catalogue() -> None:
     from custom_components.alpha_ems_manager.sensor_provider import DEFAULT_REASONS
 
