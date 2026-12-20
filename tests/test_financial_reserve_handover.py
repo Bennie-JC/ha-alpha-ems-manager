@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     NEVER_WRITE_REGISTERS,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_SMALL_DROP_PCT,
     BackupReserveWriter,
@@ -766,3 +767,84 @@ async def test_restart_restores_a_released_hold_with_a_spent_plan_budget(
         await s.coord._async_backup_reserve_step(_NOW)
         assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
         assert writer.snapshot()["writes_today_financial_reassert"] == 1
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_restore_spends_no_emergency_write_and_never_blocks_one(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """AC-4: a restore uses the reassert budget only, also at the combined cap."""
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    _released_state(s, emergency, until=_NOW + timedelta(hours=1), reassert=2)
+    emergency_before = writer.snapshot()["writes_today_emergency"]
+    await s.coord._async_backup_reserve_step(_NOW)
+    snap = writer.snapshot()
+    assert s.hub.writes[-1][1] == 96
+    assert snap["writes_today_financial_reassert"] == 3  # combined sum is now 6
+    assert snap["writes_today_emergency"] == emergency_before  # none consumed
+    # The combined raise cap is spent, yet an emergency raise is still written.
+    writer.drop_financial()
+    writer._fin_raised = False
+    writer._clear_released()
+    writer.readback_pct = float(emergency)
+    writer._real.last_level = int(emergency)
+    writer._real.last_at = None
+    s.hub.value = int(emergency)
+    higher = int(emergency) + 5
+    before = len(s.hub.writes)
+    await writer.async_step(
+        now=time.monotonic(),
+        day=_NOW.date().isoformat(),
+        now_iso=_NOW.isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=float(higher),
+        cutoff_pct=10.0,
+        outage_suspected=False,
+    )
+    assert s.hub.writes[before:] == [(BACKUP_RESERVE_WRITE_REGISTER, higher)]
+    assert writer.snapshot()["writes_today_emergency"] == emergency_before + 1
+    assert writer.snapshot()["writes_today_financial_reassert"] == 3
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+@pytest.mark.parametrize(
+    ("extra_s", "restored"), [(0, True), (1, False)], ids=["at-12h", "past-12h"]
+)
+async def test_restart_restore_is_bounded_by_the_twelve_hour_cap(
+    setup,  # noqa: F811
+    emergency,
+    extra_s,
+    restored,
+) -> None:
+    """AC-4: a stored release end beyond FINANCIAL_MAX_RAISE_S restores nothing."""
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    s.hub.value = int(emergency)
+    until = _NOW + timedelta(seconds=FINANCIAL_MAX_RAISE_S + extra_s)
+    raw = {
+        "day": _NOW.date().isoformat(),
+        "today": 3,
+        "total": 3,
+        "financial_today": 3,
+        "last_at": (_NOW - timedelta(hours=2)).isoformat(),
+        "last_level": int(emergency),
+        "released_level": 96,
+        "released_until": until.isoformat(),
+    }
+    writer.restore(
+        raw,
+        day=_NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=7200.0,
+        now_utc=_NOW.timestamp(),
+    )
+    assert writer.financial_restore_available(_NOW.timestamp()) is restored
+    s.hub.writes.clear()
+    await s.coord._async_backup_reserve_step(_NOW)
+    expected = [(BACKUP_RESERVE_WRITE_REGISTER, 96)] if restored else []
+    assert s.hub.writes == expected
