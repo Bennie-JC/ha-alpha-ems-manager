@@ -309,6 +309,9 @@ class BackupReserveWriter:
         #: persisted, so a restart can enforce its end.
         self._fin_target: float | None = None
         self._fin_until_utc: float | None = None
+        #: The SoC of the last ``async_update`` (runtime only, never persisted;
+        #: ``None`` after a restart and when the update had no SoC).
+        self._last_soc: float | None = None
         #: The raise released last (level as written, end as UTC epoch); a
         #: persisted, single-use memory so the re-raise after a restart is
         #: recognised as a re-assert.
@@ -616,6 +619,7 @@ class BackupReserveWriter:
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back."""
         self._now = now
+        self._last_soc = soc_pct
         self.release_enabled = release_enabled
         self.armed, self.reason = self._arming(option_on, hub_set)
         self.last_decision_reason = DECISION_NONE
@@ -992,6 +996,14 @@ class BackupReserveWriter:
 
     # -- diagnostics ----------------------------------------------------------
 
+    def _capped_financial_target(self) -> int | None:
+        soc = self._last_soc
+        if self._fin_target is None or soc is None:
+            return None
+        if not (math.isfinite(self._fin_target) and math.isfinite(soc)):
+            return None
+        return math.floor(min(self._fin_target, soc))
+
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         """The ``backup_reserve`` diagnostics block (no entity ids, no secrets)."""
         ref = now if now is not None else self._now
@@ -1036,7 +1048,10 @@ class BackupReserveWriter:
             "financial_hold_available": self.financial_hold_available,
             "financial_writes_remaining": self.financial_writes_remaining,
             "write_log_today": [dict(e) for e in self._real.write_log],
+            # Raw last handover target: can be stale (restored) or above the SoC.
             "financial_target": self._fin_target,
+            # The level allowed now: floor(min(raw target, last SoC)).
+            "financial_target_capped": self._capped_financial_target(),
             "financial_until": self._financial_until_iso(),
             "raised_reserve_active": raised,
             "raised_reserve_until": self._financial_until_iso() if raised else None,

@@ -15,6 +15,7 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
     block = backup_reserve_block(None)
     for key in (
         "financial_target",
+        "financial_target_capped",
         "financial_until",
         "emergency_level",
         "effective_level",

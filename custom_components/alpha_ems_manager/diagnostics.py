@@ -2395,6 +2395,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "financial_writes_remaining": 0,
         "write_log_today": [],
         "financial_target": None,
+        "financial_target_capped": None,
         "financial_until": None,
         "raised_reserve_active": False,
         "raised_reserve_until": None,
