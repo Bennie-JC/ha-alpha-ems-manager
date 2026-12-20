@@ -229,7 +229,7 @@ def test_zonneplan_2027_fixed_monthly_is_unconfirmed_and_not_priced() -> None:
     assert _zonneplan_quarter(registry).fixed_monthly_eur == 0.0
 
 
-def test_zonneplan_2027_confirmation_of_version_2_leaves_fixed_monthly_unconfirmed() -> None:  # noqa: E501
+def test_zonneplan_2027_confirmation_of_v2_leaves_fixed_monthly_unconfirmed() -> None:
     from custom_components.alpha_ems_manager.ems.tariffs.terms import (
         UserTerms,
         resolve,
