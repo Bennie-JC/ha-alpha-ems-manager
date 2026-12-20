@@ -58,9 +58,9 @@ KIND_EMERGENCY: Final = "emergency"
 KIND_FINANCIAL: Final = "financial"
 KIND_FINANCIAL_END: Final = "financial_end"
 #: A raise to the level of the raise just released, inside that raise's end
-#: (a restart or install cycle). Own counter and cap, inside the D-0380 bound.
+#: (a restart or install cycle). Own counter, limited only by the combined
+#: raise cap, inside the D-0380 bound.
 KIND_FINANCIAL_REASSERT: Final = "financial_reassert"
-FINANCIAL_REASSERT_MAX_WRITES_PER_DAY: Final = 2
 #: Raise writes (financial + re-assert) per day: the D-0380 figure.
 RAISE_MAX_WRITES_PER_DAY: Final = 6
 #: A read-back older than two probe rounds is stale.
@@ -774,12 +774,6 @@ class BackupReserveWriter:
             if (
                 kind == KIND_FINANCIAL
                 and ledger.financial_today >= FINANCIAL_MAX_WRITES_PER_DAY
-            ):
-                return REASON_PENDING_DAILY_CAP
-            if (
-                kind == KIND_FINANCIAL_REASSERT
-                and ledger.financial_reassert_today
-                >= FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
             ):
                 return REASON_PENDING_DAILY_CAP
             return None if ledger.allows_interval(now) else REASON_PENDING_INTERVAL

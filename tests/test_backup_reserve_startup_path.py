@@ -376,20 +376,21 @@ async def test_a_raise_whose_end_passed_during_the_restart_is_a_normal_write(
     _assert_cycle_safe(c)
 
 
-async def test_the_reassert_cap_holds_across_a_restart(
+async def test_the_combined_raise_cap_holds_across_a_restart(
     hass: HomeAssistant, cycle
 ) -> None:
     c = cycle
     coord = await _real_setup(hass, c)
     await _cycle_step(coord, c)
-    coord.backup_reserve._real.financial_reassert_today = 2  # persisted below
+    real = coord.backup_reserve._real
+    real.financial_today, real.financial_reassert_today = 2, 4  # persisted below
     await _real_unload(hass, c)
     n = len(c.hub.writes)
     coord = await _real_setup(hass, c)
     await _cycle_step(coord, c)
     assert len(c.hub.writes) == n  # the re-raise is held back, nothing written
     assert coord.backup_reserve.last_decision_reason == "held_back:pending_daily_cap"
-    assert coord.backup_reserve.to_dict()["financial_reassert_today"] == 2
+    assert coord.backup_reserve.to_dict()["financial_reassert_today"] == 4
     _assert_cycle_safe(c)
 
 
