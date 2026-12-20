@@ -203,6 +203,11 @@ def _coordinator(writer):
         _outage_gate_open=lambda: False,
     )
     coord.runtime_store.set_section = lambda *a, **k: coord.saved.append(a)
+    # The step compares the stored section (incl. the 12 h anchor) with the
+    # live state, so the fake store must answer reads like the real one.
+    coord.runtime_store.get = lambda key, default=None: dict(coord.saved).get(
+        key, default
+    )
     coord.saved = []
     for name in (
         "_bind_backup_reserve_writer",
