@@ -9,6 +9,9 @@ every referenced entity against the ids the integration creates.
 
 from __future__ import annotations
 
+import json
+import re
+
 import pytest
 
 from custom_components.alpha_ems_manager import sensor
@@ -21,6 +24,7 @@ from scripts.dashboard_registry_check import collect_entities
 from scripts.export_dashboard import default_entity_ids
 
 # Created on every install; the boiler sensors are registered conditionally.
+_ID_IN_TEXT = re.compile(r"\b(?:binary_)?sensor\.[a-z0-9_]+")
 ALWAYS = default_entity_ids()
 ALL_IDS = {
     **ALWAYS,
@@ -40,7 +44,9 @@ def _missing(profile: InstallationProfile, language: str, resolver=None) -> set[
     # references an id that is not created.
     config = build_dashboard(profile, resolver or ALL_IDS.get, language=language)
     created = _created(profile.has_boiler_plan)
-    return {e for e in collect_entities(config) if e not in created}
+    # Markdown cards embed ids in templates, which collect_entities cannot see.
+    referenced = collect_entities(config) | set(_ID_IN_TEXT.findall(json.dumps(config)))
+    return {e for e in referenced if e not in created}
 
 
 def _profile(plan: bool) -> InstallationProfile:
