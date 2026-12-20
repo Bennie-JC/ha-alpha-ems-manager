@@ -321,6 +321,35 @@ def _reserve(diag: dict[str, Any]) -> Any:
     return diag.get("emergency_reserve")
 
 
+def _add_basis(
+    rec, series, pi, pe, dates, assume, opt_import, opt_export, opt_dc
+):  # fmt: skip
+    """Actual and optimum on one basis: clamped export price, netting, wear."""
+    if opt_import is None or opt_export is None or opt_dc is None:
+        return
+    pe_c = [
+        None if i is None or e is None else min(e, i)
+        for i, e in zip(pi, pe, strict=True)
+    ]
+    imp, exp = series["grid_import"], series["grid_export"]
+    act = cost.window_cost(imp, exp, pi, pe_c, dates)
+    low = cost.window_cost(opt_import, opt_export, pi, pe_c, dates)
+    rate = assume["wear_eur_per_dc_kwh"]
+    discharge = series["battery_discharge"]
+    have_battery = all(v is not None for v in discharge)
+    actual_dc = sum(discharge) if have_battery else 0.0  # type: ignore[arg-type]
+    wear_actual = rate * actual_dc
+    wear_opt = rate * opt_dc
+    rec["actual_basis_cash_eur"] = act["cash_eur"]
+    rec["actual_basis_netting_eur"] = act["netting_credit_eur"]
+    rec["optimum_basis_cash_eur"] = low["cash_eur"]
+    rec["optimum_basis_netting_eur"] = low["netting_credit_eur"]
+    rec["wear_actual_eur"] = wear_actual
+    rec["wear_opt_eur"] = wear_opt
+    rec["actual_basis_eur"] = act["total_eur"] + wear_actual
+    rec["optimum_basis_eur"] = low["total_eur"] + wear_opt
+
+
 def _add_optimum(
     rec, args, start_diag, spec_file, assume, series, levels, pi, pe, window, actual,
     flags,
@@ -392,6 +421,9 @@ def _add_optimum(
     if out.get("assumptions") is not None:
         rec["assumptions_optimum"] = out.pop("assumptions")
     opt_cash = out.pop("_opt_cash", None)
+    opt_import = out.pop("_opt_import", None)
+    opt_export = out.pop("_opt_export", None)
+    opt_dc = out.pop("_opt_dc", None)
     labels = out.pop("_labels", None)
     rec.update(out)
     rec["optimum_eur"] = out["optimum_eur"]
@@ -399,6 +431,17 @@ def _add_optimum(
         return
     if actual["netting_active"]:
         flags.append("optimum_netting_approximation")
+    _add_basis(
+        rec,
+        series,
+        pi,
+        pe,
+        window.local_dates(),
+        assume,
+        opt_import,
+        opt_export,
+        opt_dc,
+    )
     opt_eur = out["optimum_eur"]
     rec["actual_minus_optimum_eur"] = rec["actual_eur"] - opt_eur
     rec["actual_gap_pct_of_saving"] = optimum.gap_percent(
