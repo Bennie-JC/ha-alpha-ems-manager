@@ -80,6 +80,7 @@ from .alphaess_device import (
     SERVICE_TURN_ON,
     CommandStep,
     action_refusal,
+    arms_legacy_charge_family,
     build_command,
     device_cutoff_percent,
     device_power_kw,
@@ -538,6 +539,7 @@ from .const import (
     SHORTFALL_QUARTER_EXPIRED,
     SHORTFALL_SENSOR_INCOHERENCE,
     SHORTFALL_TARGET_REACHED,
+    SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
     START_REFUSAL_CUTOFF_BELOW_INVERTER,
@@ -10884,6 +10886,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
 
+    @callback
+    def _note_advisory_arm_skipped(self, now: datetime, reason: str) -> None:
+        """Record in the control event trail why an advisory arm was not sent."""
+        self._control_events.insert(
+            0,
+            {
+                "at": now.isoformat(),
+                "state": reason,
+                "inhibit_reason": None,
+                "refusal": reason,
+                "branch": "advisory",
+            },
+        )
+        del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+
     def _start_refusal_reason(
         self, live_intent: Any, setpoint: Any, command: Any
     ) -> str:
@@ -20067,6 +20084,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # conflicting families -- but nothing here commands them. A split runtime
         # would be worse than either surface alone: an arm on one and a stop on
         # the other cannot be reasoned about at all.
+        skipped_plan: tuple[Any, ...] = ()
         stage_one: tuple[Any, ...] = ()
         stage_two: tuple[Any, ...] = ()
         verify: str | None = None
@@ -20205,6 +20223,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stage_two = plan_arm_parameters(command)
             stage_one = plan_marker_claim() if stage_two else ()
             verify = EXECUTION_VERIFY_MARKER_ON if stage_one else None
+            # **Planned for shadow reporting, never handed to execution when the
+            # send site is certain to refuse it (#3218).** An arm ends in a turn-on
+            # of the legacy Force Charging activation, and the #3026 guard refuses
+            # such a list whole; sending it only produced an ERROR log line. The
+            # plan is kept in ``skipped_plan`` and the reason is recorded.
+            if arms_legacy_charge_family(stage_one + stage_two):
+                skipped_plan = stage_one + stage_two
+                stage_one = stage_two = ()
+                verify = None
+                self._note_advisory_arm_skipped(
+                    now, SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE
+                )
         elif not (
             setpoint is not None
             and setpoint.applied_kw != 0.0
@@ -20390,6 +20420,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # read back" are different guarantees and beta.24 had only the first.
             "stage_one": [step.as_dict() for step in stage_one],
             "stage_two": [step.as_dict() for step in stage_two],
+            "skipped_plan": [step.as_dict() for step in skipped_plan],
             "stage_verification": verify,
             "staging_rule": (
                 "stage two is conditional. an arm may not reach its activation "
