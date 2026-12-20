@@ -5,8 +5,7 @@ name: EMS NG HiGHS smoke (aarch64 musl)
 #   approved exception); they are not merged into ci.yml and have no paths filter.
 # W6: no label trigger or label gate exists in any workflow; keep it that way.
 # W14: the arm jobs run on ubuntu-24.04-arm (approved exception, no aarch64
-#   pool); the light jobs lint, impact and gate use the guarded light-tier
-#   expression, every other job keeps the guarded pool expression in runs-on.
+#   pool); every other job keeps the guarded pool expression in runs-on.
 
 # Runs the HiGHS smoke script on a native arm64 runner (no emulation), the same
 # platform as Home Assistant OS on aarch64, in three explicit solver legs: Alpine
@@ -51,7 +50,7 @@ concurrency:
 jobs:
   impact:
     name: HiGHS smoke impact
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'orchestrator-light' }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 5
     outputs:
       relevant: ${{ steps.impact.outputs.relevant }}
@@ -245,7 +244,7 @@ jobs:
     name: HiGHS smoke gate
     needs: [impact, smoke-py313, smoke-py314, smoke-ha-core, smoke-ha-integration, smoke-ha-integration-arm]
     if: always()
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'orchestrator-light' }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 5
     steps:
       - name: Check the impact job and the smoke legs
