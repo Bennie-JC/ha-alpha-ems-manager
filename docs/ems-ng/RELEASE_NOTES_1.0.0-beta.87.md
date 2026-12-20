@@ -7,14 +7,16 @@ Release on 1.0.0-beta.86 that makes the financial reserve hold more robust (it s
 These lines are checked by the release workflow
 (see [`RELEASE_READINESS.md`](RELEASE_READINESS.md)). The proof is synthetic,
 not live proof. Nothing in this release is proven on the installation yet. The
-gates are listed as evidence, not as pass: the dispatched runs below were still
-running when these notes were written, and the full CI on the release PR decides pass.
+gates are listed as evidence, not as pass: the full CI on the release PR decides pass.
+Between 559c432 and e28dcf8 only a docs formatting change was made (#3288); the
+nightly run for gates 7 to 10 is on e28dcf8, the restart cycle run for gate 11 is on
+559c432. Gate 11 was still in progress when these notes were written.
 
-- Gate 7: evidence Nightly run 50675834687 on 559c432 (financial correctness: the financial hold, the daily performance comparison basis and the wear rate; tests/test_backup_reserve_writer.py, tests/test_financial_reserve_handover.py and the daily performance tests; the full CI on the release PR decides pass)
-- Gate 8: evidence Nightly run 50675834687 on 559c432 (backup reserve writer: raise cap, restart restore, persisted write log and read-back refresh; tests/test_backup_reserve_writer.py; all synthetic; the full CI on the release PR decides pass)
-- Gate 9: evidence Nightly run 50675834687 on 559c432 (diagnostics: reserve decision log, read-back age, SoC-capped financial target, price cross-check, 2027 tariff gate and legionella fields; tests/test_diagnostics.py and tests/test_diagnostics_ems.py; the full CI on the release PR decides pass)
-- Gate 10: evidence Nightly run 50675834687 on 559c432 (regression: the tests listed under gates 7 to 9, the planner shift-without-wear pin and the load forecast tests; the full CI on the release PR decides pass)
-- Gate 11: evidence Restart cycle run 50675840670 on 559c432 (restart-cycle harness in scripts/restart_cycle/ and POST_RESTART_CHECKLIST.md; the run was still in progress when these notes were written; pass or fail is set by the release step only)
+- Gate 7: evidence Nightly run 50679285882 on e28dcf8 (financial correctness: the financial hold, the daily performance comparison basis and the wear rate; tests/test_backup_reserve_writer.py, tests/test_financial_reserve_handover.py and the daily performance tests; the full CI on the release PR decides pass)
+- Gate 8: evidence Nightly run 50679285882 on e28dcf8 (backup reserve writer: raise cap, restart restore, persisted write log and read-back refresh; tests/test_backup_reserve_writer.py; all synthetic; the full CI on the release PR decides pass)
+- Gate 9: evidence Nightly run 50679285882 on e28dcf8 (diagnostics: reserve decision log, read-back age, SoC-capped financial target, price cross-check, 2027 tariff gate and legionella fields; tests/test_diagnostics.py and tests/test_diagnostics_ems.py; the full CI on the release PR decides pass)
+- Gate 10: evidence Nightly run 50679285882 on e28dcf8 (regression: the tests listed under gates 7 to 9, the planner shift-without-wear pin and the load forecast tests; the full CI on the release PR decides pass)
+- Gate 11: evidence Restart cycle run 50675840670 on 559c432 (restart-cycle harness in scripts/restart_cycle/ and POST_RESTART_CHECKLIST.md; pass or fail is set by the release step only)
 
 ## What changed
 
@@ -70,6 +72,7 @@ running when these notes were written, and the full CI on the release PR decides
 ### Tests only
 
 - Dashboard e2e fails on "Entiteit niet gevonden" for profiles with and without boiler planning. (#3270)
+- Docs formatting of the terminal value review note. (#3288)
 - Reassert tests aligned with the combined raise cap.
 
 ## How to verify after installation
