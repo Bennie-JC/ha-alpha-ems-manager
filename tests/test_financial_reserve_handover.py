@@ -343,3 +343,59 @@ def test_a_non_charge_row_after_a_hold_releases(monkeypatch) -> None:
     h.run(START)
     h.rows = _rows((0, "hold", 0.0), (15, "self_consume", -1.0), (60, "hold", 0.0))
     assert h.run(START + timedelta(minutes=20)) == {}
+
+
+# -- boundary of the startability rule and the real writer (#3222) ------------
+
+
+def _rows_kw(kw: float):
+    return _rows(
+        (0, "hold", 0.0), (15, "hold", 0.0), (30, "charge", kw), (45, "discharge", -3.0)
+    )
+
+
+@pytest.mark.parametrize(
+    ("kw", "soc", "kept"),
+    [
+        # Row of 1.28 kWh: the 1.0 kWh floor is the bound (capacity 10 kWh).
+        (5.12, 90.0, False),  # headroom 1.0 == bound: startable
+        (5.12, 90.1, True),  # just below
+        # Row of 0.5 kWh (smaller than 1.0): the row energy is the bound.
+        (2.0, 95.0, False),  # headroom 0.5 == bound: startable
+        (2.0, 95.1, True),  # just below
+        (2.0, 92.0, False),  # 0.8 kWh headroom is enough for a 0.5 kWh row
+    ],
+)
+def test_startability_boundary(monkeypatch, kw, soc, kept) -> None:
+    h = _Handover(monkeypatch, soc=soc, rows=_rows_kw(kw))
+    assert h.run(START)
+    out = h.run(START + timedelta(minutes=30))
+    assert bool(out) is kept
+
+
+async def test_kept_raise_is_a_no_op_for_the_real_writer(
+    monkeypatch,
+) -> None:
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    h = _Handover(monkeypatch, soc=96.4, rows=_rows_kw(5.12))
+
+    async def feed(out) -> None:
+        until = driver.t + (out["financial_until"] - time.monotonic())
+        await _fin(driver, 20.0, out["financial_target"], out["soc_pct"], until=until)
+
+    await feed(h.run(START))
+    ledger = driver.writer._real
+    writes = list(hub.writes)
+    counters = (ledger.financial_today, ledger.financial_reassert_today)
+    assert writes and writes[-1][1] == 96  # the hold raised the reserve
+    assert driver.writer.financial_raised_level == 96
+
+    kept = h.run(START + timedelta(minutes=30))
+    assert kept["financial_target"] == 96.0
+    await feed(kept)
+    await feed(h.run(START + timedelta(minutes=31)))
+    assert hub.writes == writes  # no release, no new write
+    assert (ledger.financial_today, ledger.financial_reassert_today) == counters
+    level = driver.writer.financial_raised_level
+    assert level is not None and 20 <= level <= 96  # [emergency, floor(SoC)]
