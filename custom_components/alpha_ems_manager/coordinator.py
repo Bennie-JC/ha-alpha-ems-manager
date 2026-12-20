@@ -114,6 +114,7 @@ from .backup_reserve import (
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
+    READBACK_REFRESH_S,
     BackupReserveWriter,
     async_write_backup_reserve,
     reserve_target_source,
@@ -4096,6 +4097,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
         self.entry.async_on_unload(
+            async_track_time_interval(
+                self.hass,
+                self._handle_backup_reserve_readback,
+                timedelta(seconds=READBACK_REFRESH_S),
+            )
+        )
+        self.entry.async_on_unload(
             async_track_time_change(
                 self.hass,
                 self._handle_quarter_boundary,
@@ -4656,6 +4664,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self._start_price_watch()
         self.hass.async_create_task(self.async_refresh())
+
+    async def _handle_backup_reserve_readback(self, _now: datetime) -> None:
+        """Refresh the backup reserve read-back (read only, never writes)."""
+        writer = self._bind_backup_reserve_writer()
+        if writer is not None:
+            await writer.async_refresh_readback_only(time.monotonic())
 
     @callback
     def _handle_safety_sample(self, now: datetime) -> None:

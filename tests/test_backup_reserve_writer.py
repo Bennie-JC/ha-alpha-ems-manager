@@ -1828,3 +1828,137 @@ def test_financial_restore_available_follows_memory_and_combined_cap() -> None:
     writer._real.financial_reassert_today = 0
     assert writer.financial_restore_available(200.0) is False  # expired at its end
     assert writer.financial_restore_available(199.9) is True
+
+
+# -- read-back refresh (read only) ------------------------------------------------
+
+
+async def _armed_driver(hub) -> Driver:
+    driver = Driver(_writer(hub))
+    await driver.step(reserve=40.0)
+    assert driver.writer.armed is True
+    return driver
+
+
+def _age(driver: Driver, now: float) -> float:
+    return now - driver.writer._readback_at
+
+
+async def test_a_write_leaves_a_zero_age_readback_equal_to_the_level(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    assert hub.writes == [(FAKE_REGISTER, 40)]
+    assert driver.writer.readback_pct == 40
+    assert driver.writer._readback_at == pytest.approx(1000.0)
+    assert driver.writer.snapshot()["readback_age_s"] == pytest.approx(0.0, abs=1.0)
+
+
+async def test_armed_stale_readback_is_reread_after_the_refresh_interval(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    base = len(hub.reads)
+    start = driver.writer._readback_at
+    await driver.writer.async_refresh_readback_only(start + br.READBACK_REFRESH_S - 1)
+    assert len(hub.reads) == base  # still fresh
+    await driver.writer.async_refresh_readback_only(start + br.READBACK_REFRESH_S)
+    assert [a for a, _ in hub.reads[base:]] == [
+        FAKE_REGISTER,
+        FLAG_REGISTER,
+    ]
+    assert hub.writes == [(FAKE_REGISTER, 40)]
+    assert driver.writer._readback_at == start + br.READBACK_REFRESH_S
+
+
+async def test_the_step_refreshes_at_the_shorter_interval_too(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    base = len(hub.reads)
+    driver.t = driver.writer._readback_at + br.READBACK_REFRESH_S + 1
+    await driver.step(reserve=40.0)
+    assert len(hub.reads) == base + 2
+    assert len(hub.writes) == 1
+
+
+async def test_unarmed_writer_never_reads_on_refresh(hub, unconfirmed) -> None:
+    driver = Driver(_writer(hub))
+    await driver.step(reserve=40.0)
+    assert driver.writer.armed is False
+    await driver.writer.async_refresh_readback_only(10_000.0)
+    assert hub.calls == 0
+
+
+async def test_refresh_is_skipped_while_a_step_is_in_flight(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    base = hub.calls
+    driver.writer._busy = True
+    await driver.writer.async_refresh_readback_only(10_000.0)
+    assert hub.calls == base
+
+
+async def test_refresh_never_writes_or_changes_mismatch_and_ledger(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    before = driver.writer.to_dict()
+    hub.value = 55  # someone else changed the register
+    await driver.writer.async_refresh_readback_only(10_000.0)
+    assert driver.writer.readback_pct == 55
+    assert hub.writes == [(FAKE_REGISTER, 40)]
+    assert driver.writer.mismatch is False
+    assert driver.writer.to_dict() == before
+    assert driver.writer._busy is False
+
+
+async def test_readback_age_stays_bounded_in_a_simulated_run(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    timer = br.READBACK_REFRESH_S
+    now = driver.writer._readback_at
+    worst = 0.0
+    for _ in range(200):
+        now += 60.0
+        if int(now - 1000.0) % int(timer) == 0:  # the timer fires
+            await driver.writer.async_refresh_readback_only(now)
+        worst = max(worst, _age(driver, now))
+    assert worst <= br.READBACK_REFRESH_S + timer
+    assert {a for a, _ in hub.writes} == {FAKE_REGISTER}
+    forbidden = {0x0712, 0x084F}
+    assert not forbidden & {a for a, _ in hub.writes}
+
+
+async def test_the_coordinator_timer_handler_only_refreshes_the_readback(
+    hub, armed_constants
+) -> None:
+    from unittest.mock import MagicMock
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    driver = await _armed_driver(hub)
+    coord = MagicMock()
+    coord._bind_backup_reserve_writer.return_value = driver.writer
+    base_reads = len(hub.reads)
+    # Far in the future on the monotonic clock: the read-back is stale.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("time.monotonic", lambda: 50_000.0)
+        await AlphaEmsCoordinator._handle_backup_reserve_readback(coord, None)
+    assert len(hub.reads) == base_reads + 2
+    assert hub.writes == [(FAKE_REGISTER, 40)]
+    assert br.READBACK_REFRESH_S == 300.0
+    coord._bind_backup_reserve_writer.return_value = None
+    await AlphaEmsCoordinator._handle_backup_reserve_readback(coord, None)
+
+
+def test_the_safety_sample_keeps_its_callback_decorator() -> None:
+    """A timer handler inserted above it must not steal its ``@callback``."""
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    assert hasattr(AlphaEmsCoordinator._handle_safety_sample, "_hass_callback")
+    assert not hasattr(
+        AlphaEmsCoordinator._handle_backup_reserve_readback, "_hass_callback"
+    )
