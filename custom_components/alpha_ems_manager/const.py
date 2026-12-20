@@ -1582,6 +1582,12 @@ START_REFUSAL_REASONS: Final = (
     START_REFUSAL_NO_SETPOINT,
 )
 
+# Why the advisory branch planned an arm but handed nothing to execution: its steps
+# end in a turn-on of the legacy Force Charging activation, which the #3026 guard
+# at the send site refuses whole. Kept apart from START_REFUSAL_REASONS (start
+# branch only).
+SKIP_LEGACY_CHARGE_ARM_NOT_EXECUTABLE: Final = "legacy_charge_arm_not_executable"
+
 #: Minimum gap between two commands that start or increase battery movement.
 #:
 #: One planning interval, because the plan is rebuilt once per interval and

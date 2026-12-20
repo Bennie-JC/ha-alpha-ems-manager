@@ -1118,6 +1118,19 @@ def plan_arm_parameters(command: DeviceCommand) -> tuple[CommandStep, ...]:
     )
 
 
+def arms_legacy_charge_family(steps: tuple[CommandStep, ...]) -> bool:
+    """Return whether ``steps`` turn on the legacy Force Charging family.
+
+    The same shape the send-site guard (#3026) refuses whole, so the planner can
+    skip an arm that is certain to be refused instead of sending it.
+    """
+    return any(
+        step.service == "turn_on"
+        and step.entity_id in (CHARGE_FAMILY.activate, CHARGE_FAMILY.hold)
+        for step in steps
+    )
+
+
 def plan_sustain(command: DeviceCommand) -> tuple[CommandStep, ...]:
     """Return the steps that keep an already-armed dispatch alive.
 
