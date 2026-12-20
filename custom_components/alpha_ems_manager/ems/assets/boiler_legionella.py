@@ -245,9 +245,14 @@ class LegionellaTracker:
                 peak = _parse_float(item.get("peak_c"))
                 if start is None or end is None or peak is None or end < start:
                     continue
-                windows.append(
-                    {"start": start.isoformat(), "end": end.isoformat(), "peak_c": peak}
-                )
+                window: dict[str, object] = {
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                    "peak_c": peak,
+                }
+                if item.get("source") == "stats":
+                    window["source"] = "stats"
+                windows.append(window)
             tracker.windows = windows[-LEGIONELLA_MAX_WINDOWS:]
             tracker.last_cycle = _parse_time(raw.get("last_cycle"))
             tracker.peak_c = _parse_float(raw.get("peak_c"))
