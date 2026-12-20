@@ -329,3 +329,64 @@ def test_executed_floor_is_the_rounded_write_floor_not_the_policy_floor():
     coord = _coord(_hold_view(50.0), reserve)
     _, floor = sensor_module._plan_limits_and_executed_floor(coord)
     assert floor == float(rounded_cutoff_percent(30.0)) != 15.0
+
+
+def _capped_coord(view, *, available=False, readback=15.0, target=86.0, record=True):
+    coord = _coord(view, _reserve(None))
+    coord.hold_execution_record = _record() if record else None
+    coord.backup_reserve = SimpleNamespace(
+        target_pct=target,
+        readback_pct=readback,
+        _real=SimpleNamespace(last_level=readback),
+        financial_hold_available=available,
+    )
+    return coord
+
+
+def test_capped_financial_hold_is_not_shown_as_hold(monkeypatch):
+    """AC-1/AC-5: writes exhausted, target above read-back: no hold rows."""
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _capped_coord(_hold_view(60.0))
+    rows = sensor_module._lp_series(coord)
+    assert [r["action"] for r in rows] == ["self_consume"] * 3
+    assert {r["reason"] for r in rows} == {"financial_cap"}
+    assert rows[0]["battery_kw"] < 0
+    # Same without a per-quarter record: the cap alone decides.
+    coord = _capped_coord(_hold_view(60.0), record=False)
+    assert sensor_module._lp_series(coord)[0]["reason"] == "financial_cap"
+
+
+def test_capped_hold_at_the_realised_reserve_stays_hold(monkeypatch):
+    """The inverter really holds when the SoC is at the realised reserve."""
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _capped_coord(_hold_view(60.0), readback=60.0)
+    row = sensor_module._lp_series(coord)[0]
+    assert row["action"] == "hold"
+    assert row["reason"] == "reserve_hold"
+
+
+def test_uncapped_overlay_is_unchanged(monkeypatch):
+    """AC-3: budget available and read-back at target: same rows as before."""
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    for kwargs in (
+        {"available": True},
+        {"available": False, "readback": 86.0},
+    ):
+        coord = _capped_coord(_hold_view(60.0), **kwargs)
+        rows = sensor_module._lp_series(coord)
+        reason = "reserve_hold" if kwargs.get("readback") else "self_consume_estimate"
+        assert rows[0]["reason"] == reason
+        assert rows[0]["action"] == (
+            "hold" if kwargs.get("readback") else "self_consume"
+        )
+    # budget left, read-back below target: the writer can still raise it
+    coord = _capped_coord(_hold_view(60.0), available=True)
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+
+
+def test_financial_cap_follows_the_cap_input_not_the_series_memo(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _capped_coord(_hold_view(60.0))
+    assert sensor_module._lp_series(coord)[0]["reason"] == "financial_cap"
+    coord.backup_reserve.financial_hold_available = True
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
