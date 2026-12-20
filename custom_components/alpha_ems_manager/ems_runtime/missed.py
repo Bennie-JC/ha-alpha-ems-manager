@@ -26,6 +26,8 @@ from ..ems.insight.daily_evaluation import (
     build_record,
     not_computed_record,
 )
+from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
+from ..ems.insight.day_history import EVALUATION_FIELDS, evaluation_fields
 from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.insight.regret_ladder import (
@@ -93,6 +95,45 @@ def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
             store.merge_section(day.isoformat(), SECTION_EVALUATION, record)
     except Exception:
         _LOGGER.debug("Evaluation record for %s not stored", day, exc_info=True)
+
+
+def complete_finance_row(coord: Any, day: date | str) -> bool:
+    """Fill the open evaluation figures of the sealed finance row of ``day``.
+
+    Reads the stored evaluation of the day; returns whether the row changed
+    (never raises).
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        evaluation = read_evaluation_record(evidence.get_day(iso))
+        if evaluation is None:
+            return False
+        values, reasons = evaluation_fields(evaluation)
+        return bool(finance.complete_row(iso, values, reasons))
+    except Exception:
+        _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
+        return False
+
+
+def complete_open_finance_rows(coord: Any) -> int:
+    """Complete every sealed finance row with open evaluation figures (never raises)."""
+    done = 0
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        if finance is None:
+            return 0
+        for row in finance.rows():
+            if any(
+                row.get(name) is None for name, _key in EVALUATION_FIELDS
+            ) and complete_finance_row(coord, str(row.get("date") or "")):
+                done += 1
+    except Exception:
+        _LOGGER.debug("Open finance rows not completed", exc_info=True)
+    return done
 
 
 def _store_regret(coord: Any, day: date, record: dict[str, Any]) -> None:
@@ -287,6 +328,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 day_quarters=record.interval_count,
             ),
         )
+        complete_finance_row(coord, day)
         try:
             reserve = coord._reserve_percent_now()
             reserve_frac = None if reserve is None else float(reserve) / 100.0
