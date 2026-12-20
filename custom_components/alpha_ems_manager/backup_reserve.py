@@ -973,6 +973,22 @@ class BackupReserveWriter:
             < FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
         )
 
+    def financial_restore_available(self, now_utc: float) -> bool:
+        """Whether a released hold could be restored now (read only).
+
+        Mirrors the KIND_FINANCIAL_REASSERT cap of ``_held_back``: the released
+        memory is still valid and the combined raise cap is not spent. The
+        4-cap on plan updates does not bind a restore.
+        """
+        ledger = self._real
+        return (
+            self._released_level is not None
+            and self._released_until_utc is not None
+            and now_utc < self._released_until_utc
+            and ledger.financial_today + ledger.financial_reassert_today
+            < RAISE_MAX_WRITES_PER_DAY
+        )
+
     @property
     def financial_raised_level(self) -> int | None:
         """The financial level currently raised in the inverter, else ``None``."""

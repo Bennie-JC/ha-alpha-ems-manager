@@ -19,6 +19,9 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_SMALL_DROP_PCT,
     BackupReserveWriter,
 )
+from custom_components.alpha_ems_manager.backup_reserve import (
+    MIN_WRITE_INTERVAL_S as MIN_WRITE_INTERVAL_S,
+)
 from custom_components.alpha_ems_manager.const import (
     CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
     CONTROL_MODE_ACTIVE,
@@ -608,3 +611,158 @@ async def test_real_step_ignores_a_small_soc_drop_while_the_raise_holds(
     low = 98.0 - FINANCIAL_SMALL_DROP_PCT
     assert writer.financial_target_needs_write(low, low + 0.4) is True
     assert writer.financial_target_needs_write(100.0, 100.4) is True
+
+
+# -- restore a released hold when the plan-update budget is spent (#3255) -----
+
+
+def _released_state(s, emergency, *, until, fin_today=3, reassert=0) -> None:
+    """The hold was released (never started); plan updates spent, inverter at
+    the emergency level, the released memory valid until ``until``."""
+    w = s.coord.backup_reserve
+    w.drop_financial()
+    w._fin_raised = False
+    w._clear_released()
+    w._released_level = 96
+    w._released_until_utc = until.timestamp()
+    w._real.financial_today = fin_today
+    w._real.financial_reassert_today = reassert
+    w._real.last_at = None
+    s.hub.value = int(emergency)
+    w.readback_pct = float(emergency)
+    w._real.last_level = int(emergency)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_restores_a_released_hold_with_a_spent_plan_budget(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    _released_state(s, emergency, until=_NOW + timedelta(hours=1))
+    # Plan updates stop at 3 (4-cap minus the reserved restore room).
+    assert writer.financial_hold_available is False
+    assert writer.financial_restore_available(_NOW.timestamp()) is True
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    snap = writer.snapshot()
+    assert snap["writes_today_financial"] == 3
+    assert snap["writes_today_financial_reassert"] == 1
+    assert writer.financial_raised_level == 96
+    assert writer.target_pct >= 96 > emergency
+    assert s.hub.writes[-1][1] >= max(int(emergency), 10)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_restore_obeys_the_combined_cap(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """Restores at sums 3, 4, 5 are written; the sum-6 restore is refused."""
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    for reassert in (0, 1, 2):
+        _released_state(
+            s, emergency, until=_NOW + timedelta(hours=1), reassert=reassert
+        )
+        before = len(s.hub.writes)
+        now = _NOW + timedelta(seconds=10 * reassert)
+        await s.coord._async_backup_reserve_step(now)
+        assert len(s.hub.writes) == before + 1
+        assert s.hub.writes[-1][1] == 96
+        assert writer.snapshot()["writes_today_financial_reassert"] == reassert + 1
+        assert writer.snapshot()["writes_today_financial"] == 3
+    _released_state(s, emergency, until=_NOW + timedelta(hours=1), reassert=3)
+    assert writer.financial_restore_available(_NOW.timestamp()) is False
+    before = len(s.hub.writes)
+    await s.coord._async_backup_reserve_step(_NOW + timedelta(seconds=40))
+    assert len(s.hub.writes) == before
+    assert writer.snapshot()["writes_today_financial_reassert"] == 3
+    # The writer itself refuses a restore at the combined cap.
+    await writer.async_step(
+        now=time.monotonic(),
+        day=_NOW.date().isoformat(),
+        now_iso=_NOW.isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=float(emergency),
+        cutoff_pct=10.0,
+        outage_suspected=False,
+        financial_target=96.0,
+        financial_until=time.monotonic() + 3600,
+        soc_pct=96.4,
+    )
+    assert writer.last_decision_reason.endswith("pending_daily_cap")
+    assert len(s.hub.writes) == before
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_an_expired_release_memory_restores_nothing(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    _released_state(s, emergency, until=_NOW - timedelta(seconds=1))
+    assert writer.financial_restore_available(_NOW.timestamp()) is False
+    assert s.coord._financial_reserve_handover(_NOW) == {}
+    before = len(s.hub.writes)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert len(s.hub.writes) == before
+    assert writer.snapshot()["writes_today_financial_reassert"] == 0
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+@pytest.mark.parametrize("age_s", [7200.0, 5.0], ids=["old-write", "young-write"])
+async def test_restart_restores_a_released_hold_with_a_spent_plan_budget(
+    setup,  # noqa: F811
+    emergency,
+    age_s,
+) -> None:
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    writer = s.coord.backup_reserve
+    s.hub.value = int(emergency)
+    raw = {
+        "day": _NOW.date().isoformat(),
+        "today": 3,
+        "total": 3,
+        "financial_today": 3,
+        "financial_reassert_today": 0,
+        "last_at": (_NOW - timedelta(seconds=age_s)).isoformat(),
+        "last_level": int(emergency),
+        "released_level": 96,
+        "released_until": (_NOW + timedelta(hours=1)).isoformat(),
+    }
+    writer.restore(
+        raw,
+        day=_NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=age_s,
+        now_utc=_NOW.timestamp(),
+    )
+    assert writer.financial_restore_available(_NOW.timestamp()) is True
+    s.hub.writes.clear()
+    today_before = writer.snapshot()["writes_today"]
+    await s.coord._async_backup_reserve_step(_NOW)
+    snap = writer.snapshot()
+    if age_s > 3600:
+        assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+        assert snap["writes_today_financial"] == 3
+        assert snap["writes_today_financial_reassert"] == 1
+        assert snap["writes_today"] == today_before + 1
+    else:
+        assert s.hub.writes == []
+        assert "pending_interval" in writer.last_decision_reason
+        assert snap["writes_today_financial_reassert"] == 0
+        assert snap["writes_today"] == today_before
+        # The next round after the interval writes the restore.
+        s.hub.writes.clear()
+        writer._real.last_at -= MIN_WRITE_INTERVAL_S  # the interval has passed
+        await s.coord._async_backup_reserve_step(_NOW)
+        assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+        assert writer.snapshot()["writes_today_financial_reassert"] == 1
