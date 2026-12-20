@@ -259,7 +259,7 @@ def test_the_guard_result_is_the_same_in_every_reserve_state(
     coord.backup_reserve = _writer(age=age)
     assert coord.backup_reserve.guard(CLOCK)[0] == expected
     assert coord._inverter_guards_reserve() is (expected == GUARD_INVERTER)
-    assert READBACK_MAX_AGE_S == 2 * BackupReserveWriter().probe_interval_s
+    assert 2 * BackupReserveWriter().probe_interval_s == READBACK_MAX_AGE_S
 
 
 async def test_a_refresh_does_not_change_the_guard_choice(
