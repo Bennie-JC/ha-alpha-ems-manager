@@ -443,8 +443,14 @@ BOILER_STATE_ACTIVE = "active"
 BOILER_STATE_LEGIONELLA_UNREACHABLE = "legionella_unreachable"
 #: Fixed reachability window (one day of quarters), independent of the horizon.
 BOILER_LEGIONELLA_CHECK_STEPS = 96
-#: One tracker per process; only the planning path observes, diagnostics read.
+#: Fallback tracker for coordinators without one; the coordinator's own is fed
+#: by ``ems_runtime.legionella.feed_legionella``, planners only read.
 _legionella_tracker = LegionellaTracker()
+
+
+def _tracker(coordinator: Any) -> LegionellaTracker:
+    """The coordinator's tracker, else the module fallback."""
+    return getattr(coordinator, "legionella_tracker", None) or _legionella_tracker
 
 
 def _boiler_build(
@@ -452,7 +458,6 @@ def _boiler_build(
     options: Mapping[str, Any],
     horizon_steps: int,
     now: datetime | None = None,
-    observe: bool = False,
 ) -> tuple[str, BoilerInputs | None]:
     """Planning state and, only when ``active``, the buffer inputs. Never raises."""
     global _boiler_invalid_logged, _boiler_no_signal_logged
@@ -506,8 +511,6 @@ def _boiler_build(
         return BOILER_STATE_NO_SIGNAL, None
     if now is None:
         now = dt_util.utcnow()
-    if observe:
-        _legionella_tracker.observe(now, start)
     reachable = earliest_reachable_step(
         start_temp_c=start,
         target_c=BOILER_LEGIONELLA_MIN_C,
@@ -521,7 +524,7 @@ def _boiler_build(
     if reachable is None:
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
     by_step = legionella_by_step(
-        _legionella_tracker.last_cycle, now, STEP_H * 60, reachable, horizon_steps
+        _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
     )
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
@@ -545,10 +548,10 @@ def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
 def boiler_legionella_report(
     coordinator: Any, options: Mapping[str, Any], now: datetime | None = None
 ) -> dict[str, Any]:
-    """Last cycle, next due and the planned step. Read only: never observes."""
+    """Last cycle, next due and the planned step. Read only."""
     now = now or dt_util.utcnow()
     inputs = _boiler_build(coordinator, options, MAX_STEPS, now)[1]
-    last = _legionella_tracker.last_cycle
+    last = _tracker(coordinator).last_cycle
     due = next_cycle_due(last)
     return {
         "last_cycle": last.isoformat() if last else None,
@@ -571,7 +574,7 @@ def boiler_from_options(
     there is no default start temperature, so an unreadable sensor means no LP
     boiler load and no write intent.
     """
-    return _boiler_build(coordinator, options, horizon_steps, now, observe=True)[1]
+    return _boiler_build(coordinator, options, horizon_steps, now)[1]
 
 
 def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:

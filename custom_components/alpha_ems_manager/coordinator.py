@@ -593,6 +593,7 @@ from .economic_snapshot import (
     floor_reached_index,
     start_energy_at_index,
 )
+from .ems.assets.boiler_legionella import LegionellaTracker
 from .ems.discovery.profile import InstallationProfile
 from .ems.emergency_reserve.enforcement_status import (
     BLOCK_COMMAND_FAILED,
@@ -751,6 +752,7 @@ from .ems_runtime.learned import (
     record_source_samples,
     restore_bias_correction,
 )
+from .ems_runtime.legionella import feed_legionella, restore_legionella
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.outage_autodetect import OutageAutodetectCache
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
@@ -2653,6 +2655,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._grid_export_accumulator: QuarterAccumulator | None = None
         #: Sub-meter energy per classified device role (EMS-NG, additive evidence).
         self._role_entities: dict[str, tuple[str, ...]] = {}
+        #: Recognised legionella runs (restored from the runtime store).
+        self.legionella_tracker = LegionellaTracker()
         self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
@@ -3756,6 +3760,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
         restore_bias_correction(self)  # corrections survive a restart
+        restore_legionella(self)
         # The store always exists: realized and external-sensor price days are
         # persisted whatever the option says. Only the option decides whether
         # stored days are read back into planning (see _own_prices_active).
@@ -11755,6 +11760,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         role_results = sample_roles(
             self.hass, self._role_accumulators, self._role_entities, moment
         )
+        feed_legionella(self, moment)
 
         power = None
         if (
