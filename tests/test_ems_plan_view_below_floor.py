@@ -390,3 +390,54 @@ def test_financial_cap_follows_the_cap_input_not_the_series_memo(monkeypatch):
     assert sensor_module._lp_series(coord)[0]["reason"] == "financial_cap"
     coord.backup_reserve.financial_hold_available = True
     assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+
+
+# --- #3197: the shifted SoC series is clamped to the executed floor ----------------
+
+
+def _shift_view(socs: tuple[float, ...], soc0: float) -> LpPlanView:
+    view = _hold_view(50.0, load_kwh=2.0)
+    steps = tuple(
+        SimpleNamespace(**{**vars(step), "soc_kwh": soc})
+        for step, soc in zip(view.plan.steps, socs, strict=True)
+    )
+    return LpPlanView(
+        anchor=view.anchor,
+        step_h=view.step_h,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=view.import_price,
+        export_price=view.export_price,
+        load_kwh=view.load_kwh,
+        pv_kwh=view.pv_kwh,
+        soc0_kwh=soc0,
+    )
+
+
+def test_shifted_series_ends_at_the_floor_not_below_it():
+    # Row 0 discharges 3 kW (0.75 kWh): the later LP rows (4.2 kWh) shift to
+    # 3.45 kWh, below the 4.0 kWh (40 %) floor, and must end at the floor.
+    view = _shift_view((5.0, 4.2, 4.2), 5.0)
+    rows = lp_series_rows(
+        view,
+        _EnergyLimits(),
+        hold_execution=_record(),
+        max_discharge_kw=3.0,
+        executed_floor_percent=40.0,
+    )
+    assert rows[0]["battery_kw"] == -3.0
+    assert min(r["soc_kwh"] for r in rows) >= 4.0 - 1e-9
+    assert rows[-1]["soc_kwh"] == pytest.approx(4.0)
+    # AC-3: the first row is the start SoC plus its own battery energy.
+    assert rows[0]["soc_kwh"] == pytest.approx(5.0 + rows[0]["battery_kw"] * 0.25)
+
+
+def test_shifted_series_without_a_floor_keeps_the_zero_clamp():
+    view = _shift_view((5.0, 4.2, 4.2), 5.0)
+    rows = lp_series_rows(
+        view,
+        _EnergyLimits(),
+        hold_execution=_record(),
+        max_discharge_kw=3.0,
+        executed_floor_percent=None,
+    )
+    assert rows[-1]["soc_kwh"] == pytest.approx(3.45)
