@@ -1962,3 +1962,25 @@ def test_the_safety_sample_keeps_its_callback_decorator() -> None:
     assert not hasattr(
         AlphaEmsCoordinator._handle_backup_reserve_readback, "_hass_callback"
     )
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_the_soc_cap_wins_over_the_small_drop_rule(
+    hub, armed_constants, budget, reserve, emergency
+) -> None:
+    """A held level follows the SoC down; a small plan lowering within it waits."""
+    _, _, small = budget
+    driver = Driver(_writer(hub))
+    # The SoC cap is the real floor here; the plan target is the policy value.
+    top = 98.0
+    await _fin(driver, reserve, top, soc=98.4)
+    assert driver.writer.target_pct == 98
+    writes = len(hub.writes)
+    # The SoC falls below the held level: the level follows (floor of the SoC).
+    await _fin(driver, reserve, top, soc=97.6)
+    assert driver.writer.target_pct == 97
+    # A plan target that is only slightly lower, SoC still above it: no write.
+    low = 97.0 - (small - 1)
+    await _fin(driver, reserve, low, soc=97.6)
+    assert driver.writer.target_pct == 97
+    assert len(hub.writes) == writes + 1
