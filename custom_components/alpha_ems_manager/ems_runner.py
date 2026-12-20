@@ -193,6 +193,7 @@ from .ems.insight.evidence_sections import (
     execution_entry,
     history_entry,
     merge_quarter,
+    missing_history_rows,
     plan_entry,
     quarter_key,
 )
@@ -2459,6 +2460,7 @@ class ShadowRunner:
     #: Counts only, for diagnostics: evidence sections kept and quarters seen.
     evidence_sections_written: int = 0
     evidence_quarters_recorded: int = 0
+    evidence_quarters_filled: int = 0
     #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
     load_source: str | None = None
     #: ``"corrected"`` or ``"legacy"``: where the last LP PV series came from.
@@ -3455,8 +3457,31 @@ class ShadowRunner:
                 if store.merge_section(day, section, merged):
                     self.evidence_sections_written += 1
             self.evidence_quarters_recorded += 1
+            self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
+
+    def _fill_history_gaps(self, store: Any, trace: Any, day: str, tz: Any) -> None:
+        """Give every elapsed quarter a history row; never overwrite one.
+
+        Fills the quarters of ``day`` before this one and, when the previous
+        day is in the store, the rest of that day (no-trace rows).
+        """
+        previous = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+        targets = [(day, trace.slot_start)]
+        if store.get_day(previous) is not None:
+            targets.append((previous, None))
+        for target, before in targets:
+            current = (store.get_day(target) or {}).get(SECTION_QUARTER_HISTORY)
+            rows = missing_history_rows(current, target, tz, before)
+            if not rows:
+                continue
+            merged = {"quarters": dict((current or {}).get("quarters") or {})}
+            merged["quarters"].update(rows)
+            merged["quarters"] = dict(sorted(merged["quarters"].items()))
+            if store.merge_section(target, SECTION_QUARTER_HISTORY, merged):
+                self.evidence_sections_written += 1
+                self.evidence_quarters_filled += len(rows)
 
     def _note_would_write(self, coordinator: Any, device: str, planned: bool) -> None:
         """Publish whether the cycle's plan holds a command for ``device``."""
