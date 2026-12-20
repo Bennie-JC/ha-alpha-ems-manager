@@ -53,10 +53,14 @@ from .ev_adapter import (
     async_actuate,
     ev_permission,
 )
+from .log_throttle import ThrottledLogger
 from .own_context import OwnContextRegistry
 from .write_targets import resolve_step
 
 _LOGGER = logging.getLogger(__name__)
+# A charger that stays unreachable fails the same write every cycle: log the
+# first failure and one summary per throttle window, not every attempt.
+_WRITE_LOG = ThrottledLogger(_LOGGER)
 
 #: Seconds a single service call may take.
 WRITE_TIMEOUT_S = 10
@@ -257,11 +261,17 @@ async def async_write_ev_limit(
                 await hass.services.async_call(
                     domain, service, body, blocking=True, **extra
                 )
+            if _WRITE_LOG.clear("limit_write"):
+                _LOGGER.info("EV charger limit write works again")
         except TimeoutError:
-            _LOGGER.warning("EV charger limit write timed out")
+            _WRITE_LOG.warning("limit_write", "EV charger limit write timed out")
             raise
         except Exception as err:  # never raise out of the cycle
-            _LOGGER.warning("EV charger limit write failed: %s", type(err).__name__)
+            _WRITE_LOG.warning(
+                "limit_write",
+                "EV charger limit write failed: %s",
+                type(err).__name__,
+            )
             raise
 
     async def read_all() -> tuple[float, float, float]:

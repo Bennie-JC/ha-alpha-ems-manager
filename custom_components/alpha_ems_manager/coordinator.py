@@ -415,7 +415,6 @@ from .const import (
     LIFETIME_INCOMPLETE_DAYS_MISSING,
     LIFETIME_INCOMPLETE_HISTORY_STARTS_LATE,
     LIFETIME_INCOMPLETE_NO_INVESTMENT_DATE,
-    LOG_THROTTLE_SECONDS,
     MAX_ABORTED_CAMPAIGNS_REMEMBERED,
     MAX_ARM_MEASUREMENTS_REPORTED,
     MAX_CAMPAIGN_BOOKING_ROWS,
@@ -859,6 +858,7 @@ from .frank_source import (
 )
 from .frank_source import discover as discover_frank
 from .history_store import ForecastHistoryStore
+from .log_throttle import ThrottledLogger as _ThrottledLogger
 from .normalization import (
     PowerFlows,
     describe_power_problem,
@@ -2431,67 +2431,6 @@ def plan_projection(
 def _tally(counts: dict[str, int], key: str) -> None:
     """Increment ``key`` in a bounded counter mapping."""
     counts[key] = counts.get(key, 0) + 1
-
-
-class _ThrottledLogger:
-    """Emits each distinct warning at most once per throttle window.
-
-    An entity that stays unavailable for a day would otherwise produce a warning
-    every minute, which buries anything genuinely new in the log.
-    """
-
-    def __init__(self) -> None:
-        self._last: dict[str, datetime] = {}
-        self._suppressed: dict[str, int] = {}
-
-    def warning(self, key: str, message: str, *args: Any) -> bool:
-        """Log ``message`` unless the same ``key`` fired recently.
-
-        Returns whether the line was actually emitted. Callers that record a
-        user-visible "last warning" timestamp must consult it: reporting a
-        warning that the throttle swallowed makes diagnostics contradict the log
-        it is meant to explain, and sends the reader looking for an entry that
-        was never written.
-        """
-        now = dt_util.utcnow()
-        previous = self._last.get(key)
-        if previous is not None and (now - previous) < timedelta(
-            seconds=LOG_THROTTLE_SECONDS
-        ):
-            self._suppressed[key] = self._suppressed.get(key, 0) + 1
-            return False
-        skipped = self._suppressed.pop(key, 0)
-        self._last[key] = now
-        if skipped:
-            # Formatted defensively: a caller whose message carries a literal
-            # ``%`` and no arguments would otherwise raise from inside the
-            # logging call, turning a suppressed-warning tally into an exception
-            # on the sampling path.
-            try:
-                rendered = message % args
-            except (TypeError, ValueError):
-                rendered = message
-            _LOGGER.warning("%s (%d further occurrences suppressed)", rendered, skipped)
-        else:
-            _LOGGER.warning(message, *args)
-        return True
-
-    def clear(self, key: str) -> None:
-        """Note that ``key``'s condition has resolved.
-
-        The throttle window is deliberately **not** reset here. Clearing it let a
-        flapping source defeat the throttle entirely: a charger that alternates
-        between a value and ``unavailable`` resolves and re-fails between
-        successive reads, and since these run on every state change of a
-        fast-updating house-load sensor, that produced a warning per read --
-        indefinitely, and at whatever rate the fastest source publishes. That is
-        precisely the log burial this class exists to prevent.
-
-        Only the suppression tally is dropped, so the next genuine warning after
-        the throttle window expires does not claim occurrences that belonged to an
-        earlier, already-resolved episode.
-        """
-        self._suppressed.pop(key, None)
 
 
 BATTERY_RETURN_DELTA_DAYS = 31
@@ -12203,8 +12142,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif sanitize_ev_w(value_w) is None:
             self._ev_problem = REJECT_VALUE_IMPLAUSIBLE
         else:
-            self._log.clear("invalid_ev")
-            self._log.clear("missing_ev")
+            recovered = self._log.clear("invalid_ev")
+            recovered = self._log.clear("missing_ev") or recovered
+            if recovered:
+                # One line per state change; the warning itself stays throttled.
+                _LOGGER.info("EV charger entity %s is readable again", entity_id)
             # Readable once means readable ever: a later disappearance is a real
             # fault and warns immediately rather than spending the grace again.
             self._ev_seen = True
