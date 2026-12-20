@@ -28,7 +28,7 @@ from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
     cycles_per_year_estimate,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
-    calendar_marginal_factor,
+    CALENDAR_MIN_EVIDENCE_DAYS,
 )
 from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
 from custom_components.alpha_ems_manager.normalization import PowerFlows
@@ -178,18 +178,15 @@ def test_cycles_and_wear_follow_throughput_and_discharge():
     # per-throughput rate). The applied rate is that base times the calendar
     # marginal factor of the rig's cycles-per-year estimate (default calendar
     # life and marginal wear floor), so it lies below the base here.
-    base = 9750.0 / (10000 * CAPACITY_KWH)
+    base = 9750.0 / (10000 * CAPACITY_KWH * 0.9)  # usable window
     resolution = resolved_wear_dc(rig.coord)
     assert resolution.inputs["average_eur_per_dc_kwh"] == pytest.approx(base)
-    cpy_est, _ = cycles_per_year_estimate(rig.wear.days, CAPACITY_KWH)
-    factor = calendar_marginal_factor(
-        cpy_est,
-        resolution.inputs["expected_life_cycles"],
-        resolution.inputs["calendar_life_years"],
-        resolution.inputs["marginal_wear_floor"],
-    )
-    assert factor < 1.0
-    assert rate == pytest.approx(base * factor)
+    # The rig holds fewer days than the calendar factor needs as evidence, so
+    # the measured estimate is ignored and the applied rate is the base.
+    _, n_days = cycles_per_year_estimate(rig.wear.days, CAPACITY_KWH)
+    assert n_days < CALENDAR_MIN_EVIDENCE_DAYS
+    assert resolution.inputs["marginal_factor"] == 1.0
+    assert rate == pytest.approx(base)
     assert rate > 0
     assert abs(net.wear_eur) == pytest.approx(rate * discharge, abs=TOL)
 

@@ -106,8 +106,9 @@ does a recorded last PV command that differs from the read-back; with no
 command history it does not close. It is always closed while the mode-1 flag is
 closed. Unknown means refuse, and the mode-2-only behaviour stays.
 
-- Transitions: PV-only charge and PV off never jump from or to discharge; they
-  pass through hold, and the dwell applies.
+- Transitions: PV-only charge never jumps from or to discharge; it passes
+  through hold, and the dwell applies. No PV-off command is written; only a
+  leftover claim is released by switching PV on.
 - Limits: charge and discharge power, SoC window, AC power and export limit are
   checked on the plan; the cutoff rounds in the safe direction.
 - Restore: stop (enable off), then, after the readback, cleanup with the PV

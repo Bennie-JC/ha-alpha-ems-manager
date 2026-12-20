@@ -755,6 +755,9 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "fallback_reason",
         "solve_time_ms",
         "plan_horizon_h",
+        "plan_horizon_steps",
+        "plan_horizon_limit_reason",
+        "plan_day2_pv_used",
         "plan_net_cost_eur",
         "plan_terminal_value_eur",
         "plan_terminal_slope_eur_kwh",
@@ -1799,11 +1802,9 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]
-    capacity = block["wear"]["inputs"]["capacity_kwh"]
-    # No history: the 365 cycles per year prior over 10000 / 15 per year.
-    assert block["wear"]["value"] == pytest.approx(
-        9750.0 / (10000 * capacity * 2) * (365 / (10000 / 15))
-    )
+    capacity = block["wear"]["inputs"]["used_capacity_kwh"]
+    # No history: too few evidence days, so the factor is 1.0 on usable capacity.
+    assert block["wear"]["value"] == pytest.approx(9750.0 / (10000 * capacity * 2))
     assert block["wear"]["unit"] == "EUR/kWh throughput"
     assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
@@ -1876,13 +1877,11 @@ async def test_parameter_provenance_reports_the_derived_wear(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]["wear"]
-    capacity = block["inputs"]["capacity_kwh"]
+    capacity = block["inputs"]["used_capacity_kwh"]
     assert block["source"] == "derived"
     assert block["inputs"]["capacity_source"] in ("system", "option")
     assert block["unit"] == "EUR/kWh throughput"
-    assert block["value"] == pytest.approx(
-        10000.0 / (10000 * capacity * 2) * (365 / (10000 / 15))
-    )
+    assert block["value"] == pytest.approx(10000.0 / (10000 * capacity * 2))
 
 
 async def test_wear_cost_block_shape_and_value(
@@ -1919,6 +1918,10 @@ async def test_wear_cost_block_shape_and_value(
         "warranty_basis",
         "inputs",
         "base_value",
+        "undiscounted_eur_per_dc_kwh",
+        "applied_eur_per_dc_kwh",
+        "stress_eur_per_dc_kwh",
+        "evidence_days",
         "marginal_factor",
         "cpy_est",
         "days_of_data",
@@ -1960,7 +1963,7 @@ async def test_wear_cost_block_shape_and_value(
     assert block["eur_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
     assert block["throughput_unit"] == "EUR/kWh throughput"
     cap = block["inputs"]
-    assert cap["used_capacity_kwh"] == cap["capacity_kwh"]
+    assert 0 < cap["used_capacity_kwh"] < cap["capacity_kwh"]
     assert cap["nominal_capacity_kwh"] > 0
     assert cap["learned_capacity_kwh"] is None or cap["learned_capacity_kwh"] > 0
     assert cap["capacity_range_frac"] == [0.7, 1.05]
@@ -1970,9 +1973,13 @@ async def test_wear_cost_block_shape_and_value(
         "wear",
         "trade_gain",
         "grid_charge_margin",
+        "hold_threshold",
+        "export_margin",
     }
     assert hurdle["effective_hurdle_eur_per_kwh"] >= 0
     assert set(hurdle["inputs"]) == {
+        "hold_threshold_eur_per_kwh",
+        "export_margin_eur_per_kwh",
         "minimum_trade_gain_eur",
         "usable_kwh",
         "grid_charge_margin_eur_per_kwh",
@@ -2132,7 +2139,7 @@ async def test_wear_cost_inputs_show_nominal_learned_used_capacity(
     )
     assert inputs["nominal_capacity_kwh"] > 0
     assert "learned_capacity_kwh" in inputs
-    assert inputs["used_capacity_kwh"] == inputs["capacity_kwh"]
+    assert 0 < inputs["used_capacity_kwh"] < inputs["capacity_kwh"]
     assert inputs["capacity_range_frac"] == [0.7, 1.05]
 
 
@@ -2514,7 +2521,9 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
     assert block["cpy_est"] == pytest.approx(365.0)
     assert block["days_of_data"] == 0
-    assert block["marginal_factor"] == pytest.approx(365 / (10000 / 15))
+    assert block["evidence_days"] == 0
+    # Below the minimum evidence days the measured estimate is not used.
+    assert block["marginal_factor"] == 1.0
     assert block["calendar_life_years"] == 15
     assert block["calendar_life_years_source"].startswith("assumption")
     assert block["value"] == pytest.approx(
@@ -2522,7 +2531,7 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     )
     assert block["value_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
     assert block["cost_per_full_cycle"] == pytest.approx(
-        block["value"] * block["capacity_kwh"]
+        block["value"] * block["inputs"]["used_capacity_kwh"]
     )
     json.dumps(block)
 
@@ -3108,7 +3117,7 @@ CURTAILMENT_KEYS = ("allowed", "reason")
         (None, None),
         ("allowed", True),
         ("pv_curtail_not_supported", False),
-        ("steering_ems_lp_no_executable_command", False),
+        ("no_executable_curtail_path", False),
     ],
 )
 def test_curtailment_block_has_exactly_the_documented_keys(reason, allowed) -> None:
@@ -3120,6 +3129,50 @@ def test_curtailment_block_has_exactly_the_documented_keys(reason, allowed) -> N
     block = _curtailment_block(coord)
     assert tuple(block) == CURTAILMENT_KEYS
     assert block == {"allowed": allowed, "reason": reason}
+
+
+EXPORT_LIMIT_SHADOW_KEYS = ("would_apply", "reason", "day", "quarters", "kwh", "eur")
+
+
+def test_export_limit_shadow_block_has_exactly_the_documented_keys() -> None:
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _export_limit_shadow_block,
+    )
+
+    empty = _export_limit_shadow_block(SimpleNamespace(ems_shadow=SimpleNamespace()))
+    assert tuple(empty) == EXPORT_LIMIT_SHADOW_KEYS
+    assert (empty["would_apply"], empty["reason"], empty["day"]) == (None,) * 3
+    assert (empty["quarters"], empty["kwh"], empty["eur"]) == (0, 0.0, 0.0)
+    json.dumps(empty)
+
+
+async def test_diagnostics_price_block_carries_the_export_limit_shadow(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import json
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price"]["export_limit_shadow"]
+    assert tuple(block) == EXPORT_LIMIT_SHADOW_KEYS
+    json.dumps(block)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_export_limit_shadow_keys_are_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = [
+        k
+        for k in ("export_limit_shadow", *EXPORT_LIMIT_SHADOW_KEYS)
+        if f"`{k}`" not in text
+    ]
+    assert not missing
 
 
 async def test_diagnostics_price_block_carries_the_curtailment(
@@ -3139,7 +3192,7 @@ def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
     reasons = (
         "allowed",
         "pv_curtail_not_supported",
-        "steering_ems_lp_no_executable_command",
+        "no_executable_curtail_path",
     )
     missing = [k for k in (*CURTAILMENT_KEYS, *reasons) if f"`{k}`" not in text]
     assert not missing

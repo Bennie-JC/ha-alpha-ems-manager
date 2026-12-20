@@ -238,6 +238,7 @@ Wat er **op dit moment** economisch gebeurt.
 `started_at`, `capability_action`, `grid_export_kw`, `battery_discharge_kw`,
 `execution_blocked_reason`. Zonder uitvoeringsweergave volgt de status het huidige
 plankwartier; export onder de batterijontlading geeft `idle` (een deel ging naar het huis).
+Het huidige plankwartier wint van de uitvoeringsweergave, behalve als een eigen opdracht met vermogen ongelijk aan nul draait.
 
 **`execution_blocked_reason` is het attribuut dat je het vaakst nodig hebt.** Het zegt
 waarom er niets verstuurd wordt: `execution_not_enabled`, `mode_not_active`,

@@ -59,6 +59,7 @@ EXPECTED_KEYS = (
     "entity.sensor.ng_decision_reason.state.reserve_source_last_good",
     "entity.sensor.ng_decision_reason.state.reserve_source_fallback",
     "entity.sensor.ng_decision_reason.state.lp_not_steering",
+    "entity.sensor.ng_decision_reason.state.holding_benefit",
     "entity.sensor.ng_fallback_reason.name",
     "entity.sensor.ng_fallback_reason.state.none",
     "entity.sensor.ng_fallback_reason.state.solver_failed",

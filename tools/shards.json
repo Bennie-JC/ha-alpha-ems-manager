@@ -183,7 +183,8 @@
    "tests/test_reserve_published.py",
    "tests/test_shadow_diagnostic_fixes.py",
    "tests/test_source_availability_visibility.py",
-   "tests/test_stage_b_mutations.py"
+   "tests/test_stage_b_mutations.py",
+   "tests/test_strategy_sim.py"
   ]
  ],
  "projected_seconds": [
@@ -194,6 +195,6 @@
   768.785,
   768.764,
   768.774,
-  684.646
+  694.646
  ]
 }

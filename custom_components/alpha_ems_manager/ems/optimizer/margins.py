@@ -96,11 +96,18 @@ def explain(
     grid_charge_margin_eur_kwh: float,
     wear_eur_per_dc_kwh: float,
     eta_charge: float,
+    hold_threshold_eur_kwh: float = 0.0,
+    export_margin_eur_kwh: float = 0.0,
 ) -> str:
-    """Name the binding margin: ``trade_gain``, ``grid_charge_margin`` or ``wear``.
+    """Name the binding margin.
 
-    Returns ``none`` when every margin is zero.
+    One of ``trade_gain``, ``grid_charge_margin``, ``wear``, ``hold_threshold``
+    or ``export_margin``. The hold threshold (per kWh stored) and the export
+    margin (per kWh exported) bind when they exceed every margin of the
+    grid-charge hurdle; the hold threshold wins a tie. Returns ``none`` when
+    every margin is zero.
     """
+    _check(hold_threshold_eur_kwh, export_margin_eur_kwh)
     hurdle = effective_hurdle(
         min_trade_gain_eur,
         cycle_kwh,
@@ -110,8 +117,16 @@ def explain(
     )
     trade = _per_kwh_trade(min_trade_gain_eur, cycle_kwh)
     wear = wear_eur_per_dc_kwh * eta_charge
-    if max(trade, grid_charge_margin_eur_kwh, wear) <= 0:
+    base = max(trade, grid_charge_margin_eur_kwh, wear)
+    if max(base, hold_threshold_eur_kwh, export_margin_eur_kwh) <= 0:
         return "none"
+    if (
+        hold_threshold_eur_kwh > base
+        and hold_threshold_eur_kwh >= export_margin_eur_kwh
+    ):
+        return "hold_threshold"
+    if export_margin_eur_kwh > base:
+        return "export_margin"
     if hurdle <= 0:
         return "wear"
     return "trade_gain" if trade >= grid_charge_margin_eur_kwh else "grid_charge_margin"

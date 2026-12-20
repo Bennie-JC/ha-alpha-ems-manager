@@ -55,6 +55,41 @@ def test_explain_names_the_binding_margin() -> None:
     assert explain(0.0, 10.0, 0.0, 0.0, 0.95) == "none"
 
 
+def test_explain_names_hold_threshold_and_export_margin() -> None:
+    assert explain(0.0, 10.0, 0.04, 0.0, 1.0, hold_threshold_eur_kwh=0.05) == (
+        "hold_threshold"
+    )
+    assert explain(0.0, 10.0, 0.04, 0.0, 1.0, export_margin_eur_kwh=0.05) == (
+        "export_margin"
+    )
+    assert explain(0.0, 10.0, 0.0, 0.0, 1.0, hold_threshold_eur_kwh=0.02) == (
+        "hold_threshold"
+    )
+    # tie between the two new ones goes to the hold threshold
+    assert (
+        explain(
+            0.0,
+            10.0,
+            0.0,
+            0.0,
+            1.0,
+            hold_threshold_eur_kwh=0.02,
+            export_margin_eur_kwh=0.02,
+        )
+        == "hold_threshold"
+    )
+    # a smaller new margin does not take over from the existing binding one
+    assert explain(0.5, 10.0, 0.04, 0.0, 1.0, hold_threshold_eur_kwh=0.02) == (
+        "trade_gain"
+    )
+    assert explain(0.0, 10.0, 0.05, 0.06, 0.95, export_margin_eur_kwh=0.02) == "wear"
+    assert explain(0.0, 10.0, 0.04, 0.0, 1.0, hold_threshold_eur_kwh=0.01) == (
+        "grid_charge_margin"
+    )
+    with pytest.raises(ValueError, match="must"):
+        explain(0.0, 10.0, 0.0, 0.0, 1.0, hold_threshold_eur_kwh=-0.01)
+
+
 @pytest.mark.parametrize("bad", [(-1, 10, 0, 0, 1), (0, 0, 0, 0, 1), (0, 10, 0, 0, 0)])
 def test_invalid_inputs_raise(bad) -> None:
     with pytest.raises(ValueError, match="must"):
@@ -295,3 +330,13 @@ def test_net_benefit_rejects_invalid_inputs() -> None:
         charge_net_benefit_eur(1.0, 0.2, 0.4, 0.0, 0.0, 0.9)
     with pytest.raises(ValueError, match="must be"):
         charge_net_benefit_eur(-1.0, 0.2, 0.4, 0.0, 0.9, 0.9)
+
+
+def test_export_margin_is_a_single_max_never_summed_with_wear() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+        effective_export_margin,
+    )
+
+    assert effective_export_margin(0.02, 0.0) == pytest.approx(0.02)
+    assert effective_export_margin(0.02, 0.01) == pytest.approx(0.02)
+    assert effective_export_margin(0.02, 0.03) == pytest.approx(0.03)

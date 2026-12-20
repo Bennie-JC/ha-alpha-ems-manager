@@ -358,3 +358,70 @@ def test_ac7_other_select_calls_keep_the_default_false() -> None:
     assert "hold_executable: bool = False" in inspect.getsource(
         ems_runner.LiveSelector.select
     )
+
+
+# --- #3118: no zero write and no dead-man renewal once the quarter ended ------
+
+
+@pytest.fixture
+def live_surface(hass, control_surface):
+    from ..test_beta24_live_charge import LiveSurface
+
+    return LiveSurface(hass)
+
+
+async def test_no_zero_dispatch_write_after_the_quarter_ends(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    """A satisfied rest while the quarter is active, then the quarter ends."""
+    from custom_components.alpha_ems_manager.alphaess_adapter import read_snapshot
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_DURATION,
+        DISPATCH_ENABLE,
+        DISPATCH_POWER,
+    )
+    from custom_components.alpha_ems_manager.const import (
+        HOLD_REASON_QUARTER_SATISFIED,
+    )
+
+    from ..forecast_helpers import NORMAL, local
+    from ..test_beta36_lifecycle import start_the_charge_campaign
+    from ..test_safe_dispatch_cutoff_paths import _record
+
+    coordinator = await start_the_charge_campaign(
+        hass, config_data, frank, live_surface, monkeypatch
+    )
+    assert hass.states.get(DISPATCH_ENABLE).state == "on"
+    # Active and satisfied: the rest keeps its dead-man (AC-3 behaviour).
+    moment = local(NORMAL, 10, 46)
+    live_surface.at(moment)
+    assert coordinator._quarter is not None
+    await coordinator._async_hold_at_zero(
+        moment, read_snapshot(hass), HOLD_REASON_QUARTER_SATISFIED
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(DISPATCH_ENABLE).state == "on"
+    assert coordinator._hold_reason == HOLD_REASON_QUARTER_SATISFIED
+
+    # The quarter ends: the same tick releases the dispatch (AC-1).
+    coordinator._quarter = None
+    moment = local(NORMAL, 10, 47)
+    live_surface.at(moment)
+    await coordinator._async_hold_at_zero(
+        moment, read_snapshot(hass), HOLD_REASON_QUARTER_SATISFIED
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+    assert coordinator._hold_reason is None
+
+    # AC-2: three further ticks write no 0 W and no dead-man renewal.
+    seen = _record(hass)
+    seen.clear()
+    for minute in (48, 49, 50):
+        moment = local(NORMAL, 10, minute)
+        live_surface.at(moment)
+        await coordinator._async_physical_tick(moment)
+        await hass.async_block_till_done()
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+    assert [c for c in seen if c.get("entity_id") == DISPATCH_POWER] == []
+    assert [c for c in seen if c.get("entity_id") == DISPATCH_DURATION] == []

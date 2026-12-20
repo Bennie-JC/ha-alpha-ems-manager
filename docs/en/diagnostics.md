@@ -428,18 +428,35 @@ enters the wear value per kWh or the LP.
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
 last plan was allowed to curtail PV at negative feed-in prices, and why. Under `ems_lp`
-steering curtailment stays off unless the PV-switch flag is open (only then does an
-executable curtail command exist), with the reason `steering_ems_lp_no_executable_command`;
-the plan avoids negative-price export by charging the battery and shifting load instead.
-With the flag open, PV is switched off only for a quarter in which the plan curtails at a
-negative export value and the battery cannot take the energy, and it is switched on again
-afterwards, after a restart and on any failure. Before
+steering curtailment is always off, whatever the PV-switch flag says, with the reason
+`no_executable_curtail_path`: no PV-off command is written, so a planned curtail could not
+be executed. The plan avoids negative-price export by charging the battery and shifting
+load instead. A PV-off claim left over from an earlier version is still released.
+Before
 the first plan has run, both values are `null`.
 
 | Key | Meaning |
 |---|---|
 | `allowed` | `true` when the plan may curtail PV, otherwise `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp` and the PV-switch flag is closed). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `no_executable_curtail_path` (steering is `ems_lp`). |
+
+## Would an export limit have applied?
+
+The `price` block holds an `export_limit_shadow` block next to `curtailment`. It is evidence
+only: nothing is written to the inverter. Each planned quarter the EMS checks whether a limit
+on grid export would have applied: the export value is negative (supplier export costs
+included), there is a PV surplus and the battery cannot absorb it. The counters are for the
+current day and reset on a day change; re-planning the same quarter does not count it twice.
+Before the first plan the verdict values are `null` and the counters are 0.
+
+| Key | Meaning |
+|---|---|
+| `would_apply` | `true` when a limit would apply in the current quarter, otherwise `false`. |
+| `reason` | `negative_export_value_battery_full`, `export_value_not_negative`, `battery_can_absorb`, `no_surplus` or `unknown_input`. |
+| `day` | The local date (`YYYY-MM-DD`) the counters belong to. |
+| `quarters` | Number of quarters of that day that would have been limited. |
+| `kwh` | Estimated PV surplus (kWh) in those quarters, the export a limit would have avoided. |
+| `eur` | Estimated EUR avoided: that surplus times the negative export value. |
 
 ---
 
@@ -545,7 +562,7 @@ A failing block never stops the others. The probe state is in memory only and re
 
 ## What did the managed backup reserve do? (`backup_reserve` block)
 
-Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only). Financial layer: `financial_target`, `financial_until` (end time), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reason>`, `capped_by_soc`, `unchanged` or `none`), `writes_today_emergency`, `writes_today_financial` and `last_return_to_emergency_at`. `eps_safe` is a constant, not a measurement: it is always `false` and `eps_safe_state` is `unproven`, because nothing proves that the raised reserve keeps off-grid supply safe.
+Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only). Financial layer: `financial_target`, `financial_until` (end time), `raised_reserve_active` (a raised reserve was actually written to the inverter and has not returned; a restored but not yet confirmed raise does not count), `raised_reserve_until` (its end time, otherwise empty), `raised_reserve_stays_if_ha_down` (same value: the raised level stays in the inverter if Home Assistant stops), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reason>`, `capped_by_soc`, `unchanged` or `none`), `writes_today_emergency`, `writes_today_financial` and `last_return_to_emergency_at`. `eps_safe` is a constant, not a measurement: it is always `false` and `eps_safe_state` is `unproven`, because nothing proves that the raised reserve keeps off-grid supply safe.
 
 `reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart.
 

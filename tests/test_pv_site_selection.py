@@ -727,6 +727,38 @@ async def test_one_request_covers_both_days(
     assert len(solcast.forecast_calls) == 1
     assert coordinator.pv_forecasts[NORMAL].available is True
     assert coordinator.pv_forecasts[NORMAL + timedelta(days=1)].available is True
+    day2 = coordinator.pv_forecasts[NORMAL + timedelta(days=2)]
+    assert day2.available is True
+    assert len(day2.intervals) == day2.interval_count == 96
+
+
+async def test_a_provider_without_day_two_marks_only_day_two_unavailable(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    solcast_config_entry: MockConfigEntry,
+    solcast: FakeSolcast,
+) -> None:
+    """Day+2 degrades on its own, with the named reason and no values."""
+    from custom_components.alpha_ems_manager.const import PV_UNAVAILABLE_NO_ROWS
+
+    enable_forecast(setup_integration, hass, solcast_config_entry)
+    await hass.config_entries.async_reload(setup_integration.entry_id)
+    coordinator = setup_integration.runtime_data
+    await drive(coordinator, solcast=solcast)
+    full = dict(coordinator.pv_forecasts)
+
+    solcast.series_end = local(NORMAL + timedelta(days=2), 0, 0)
+    await drive(coordinator, solcast=solcast)
+    forecasts = coordinator.pv_forecasts
+
+    assert len(solcast.forecast_calls) == 1
+    for day in (NORMAL, NORMAL + timedelta(days=1)):
+        assert forecasts[day].available is True
+        assert forecasts[day].intervals == full[day].intervals
+    day2 = forecasts[NORMAL + timedelta(days=2)]
+    assert day2.available is False
+    assert day2.unavailable_reason == PV_UNAVAILABLE_NO_ROWS
+    assert not any(v for v in day2.intervals or ())
 
 
 async def test_the_request_is_undampened_explicitly(

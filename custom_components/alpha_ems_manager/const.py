@@ -2784,6 +2784,22 @@ DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.02
 MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.0
 MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 1.0
 
+#: Minimum net benefit for financial holding. beta.82.
+#:
+#: **Basis: EUR per AC kWh stored for later** (every ``charge_ac`` kWh, from PV
+#: surplus or from the grid). The planner stores energy for later only when the
+#: expected benefit per kWh exceeds this; it reaches the planner as
+#: ``Problem.hold_threshold_eur_kwh``. Linked to the export margin above (same
+#: 0.02 default): export must beat self-consumption by that much, holding must
+#: beat not storing by this much. It is additive on grid-charged kWh with the
+#: grid-charge hurdle (that one covers the buying cost, this one every stored
+#: kWh) and it is not wear. Holding stays executed only through the dynamic
+#: backup reserve, never through a dispatch HOLD. 0 restores the old behaviour.
+CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH: Final = "battery_hold_threshold_eur_per_kwh"
+DEFAULT_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH: Final = 0.02
+MIN_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH: Final = 0.0
+MAX_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH: Final = 1.0
+
 #: Upper bound of the forecast-uncertainty margin on battery export. beta.72.
 #:
 #: **Basis: EUR per AC kWh the battery exports.** The bridge derives a

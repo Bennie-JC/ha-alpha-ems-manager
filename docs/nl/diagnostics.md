@@ -431,17 +431,35 @@ weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
 plan PV mocht afknijpen bij negatieve terugleverprijzen, en waarom. Onder `ems_lp`-sturing
-blijft curtailment uit zolang de PV-schakelaarvlag dicht is (pas dan bestaat er een
-uitvoerbaar curtail-commando); met de vlag open gaat PV alleen uit in een kwartier waarin
-het plan afknijpt bij een negatieve exportwaarde en de batterij de energie niet kan
-opnemen, en daarna, na een herstart en bij elke fout gaat PV weer aan. Het plan
-vermijdt export tegen een negatieve prijs door de batterij te laden en belasting te
-verschuiven. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
+staat curtailment altijd uit, wat de PV-schakelaarvlag ook zegt, met de reden
+`no_executable_curtail_path`: er wordt geen PV-uit-commando geschreven, dus een gepland
+curtail zou niet uitgevoerd kunnen worden. Het plan vermijdt export tegen een negatieve
+prijs door de batterij te laden en belasting te verschuiven. Een PV-uit-claim die uit een
+eerdere versie is overgebleven, wordt nog wel opgeheven door PV aan te zetten. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
 
 | Sleutel | Betekenis |
 |---|---|
 | `allowed` | `true` als het plan PV mag afknijpen, anders `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp` en de PV-schakelaarvlag is dicht). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `no_executable_curtail_path` (sturing is `ems_lp`). |
+
+## Zou een exportlimiet hebben gegolden?
+
+Het `price`-blok bevat een `export_limit_shadow`-blok naast `curtailment`. Het is alleen
+bewijsmateriaal: er wordt niets naar de omvormer geschreven. Elk geplande kwartier kijkt het
+EMS of een limiet op netexport zou hebben gegolden: de exportwaarde is negatief (inclusief
+exportkosten van de leverancier), er is een PV-overschot en de batterij kan dat niet opnemen.
+De tellers gelden voor de huidige dag en worden bij een dagwissel gereset; opnieuw plannen van
+hetzelfde kwartier telt het niet dubbel.
+Voordat het eerste plan gedraaid heeft zijn de oordeelwaarden `null` en de tellers 0.
+
+| Sleutel | Betekenis |
+|---|---|
+| `would_apply` | `true` als in het huidige kwartier een limiet zou gelden, anders `false`. |
+| `reason` | `negative_export_value_battery_full`, `export_value_not_negative`, `battery_can_absorb`, `no_surplus` of `unknown_input`. |
+| `day` | De lokale datum (`YYYY-MM-DD`) waar de tellers bij horen. |
+| `quarters` | Aantal kwartieren van die dag dat beperkt zou zijn. |
+| `kwh` | Geschat PV-overschot (kWh) in die kwartieren, de export die een limiet had vermeden. |
+| `eur` | Geschatte vermeden EUR: dat overschot maal de negatieve exportwaarde. |
 
 ---
 
@@ -513,7 +531,7 @@ Een falend blok stopt de andere niet. De probestatus staat alleen in het geheuge
 
 ## Wat deed de beheerde back-upreserve? (`backup_reserve`-blok)
 
-Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen). Financiële laag: `financial_target`, `financial_until` (eindtijd), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reden>`, `capped_by_soc`, `unchanged` of `none`), `writes_today_emergency`, `writes_today_financial` en `last_return_to_emergency_at`. `eps_safe` is een constante, geen meting: altijd `false`, en `eps_safe_state` is `unproven`, omdat niets bewijst dat de verhoogde reserve de noodstroomlevering veilig houdt.
+Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s`, `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen). Financiële laag: `financial_target`, `financial_until` (eindtijd), `raised_reserve_active` (een verhoogde reserve is echt naar de omvormer geschreven en nog niet teruggekeerd; een hersteld maar nog niet bevestigd verhoogd niveau telt niet mee), `raised_reserve_until` (de eindtijd, anders leeg), `raised_reserve_stays_if_ha_down` (zelfde waarde: het verhoogde niveau blijft in de omvormer staan als Home Assistant stopt), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reden>`, `capped_by_soc`, `unchanged` of `none`), `writes_today_emergency`, `writes_today_financial` en `last_return_to_emergency_at`. `eps_safe` is een constante, geen meting: altijd `false`, en `eps_safe_state` is `unproven`, omdat niets bewijst dat de verhoogde reserve de noodstroomlevering veilig houdt.
 
 `reason` is `option_off`, `no_hub`, `armed`, of na een mislukte controle `readback_mismatch` (de uitlezing wijkt af van het geschreven niveau) of `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` of `pending_outage` (een wijziging wacht), `readback_mismatch_flag_off` (hetzelfde, met de tijdperiode-vlag uit: de omvormer negeerde de schrijfactie waarschijnlijk). Bij een mismatch wordt niets meer geschreven tot het doel verandert. De tellers overleven een herstart.
 

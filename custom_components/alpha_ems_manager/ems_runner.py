@@ -60,6 +60,7 @@ from .const import (
     DEFAULT_AIRCO_HEAT_BELOW_C,
     DEFAULT_AIRCO_POWER_MAX_KW,
     DEFAULT_ALLOW_GRID_CHARGING,
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
@@ -122,6 +123,10 @@ from .ems.execution.decision import (
 )
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
+from .ems.execution.export_limit_shadow import (
+    ExportLimitShadowTally,
+    export_limit_decision,
+)
 from .ems.execution.ownership import OwnershipState, decide
 from .ems.execution.purchase_class import (
     PurchaseMarket,
@@ -178,6 +183,7 @@ from .ems.insight.decision_text import (
     MAX_STATE_CHARS,
     explain_decision,
     explain_held_at_reserve,
+    with_holding_benefit,
 )
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.evidence_sections import (
@@ -190,7 +196,7 @@ from .ems.insight.evidence_sections import (
     plan_entry,
     quarter_key,
 )
-from .ems.insight.explain import Action
+from .ems.insight.explain import Action, holding_benefit_explanation
 from .ems.insight.plan_execution import PlanExecutionTrace, UnplannedQuarter
 from .ems.insight.recovery_label import (
     RecoveryContext,
@@ -303,6 +309,8 @@ from .ems_bridge import (
     efficiency_evidence_fields,
     entry_options,
     ev_phase_indices,
+    evidence_days_for,
+    holding_benefit_report,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
     shadow_pv_only_problem,
@@ -981,7 +989,10 @@ def _day_values(forecast: Any) -> list[float | None] | None:
 def _pv_share(view: RefreshView) -> float | None:
     """Tomorrow's PV total relative to the best daily total held (``None``: unknown)."""
     totals: dict[date, float] = {}
+    horizon = (view.today, view.today + timedelta(days=1))
     for day, forecast in view.pv_forecasts.items():
+        if day not in horizon:
+            continue
         values = _day_values(forecast)
         if values is None or any(v is None for v in values):
             continue
@@ -1634,8 +1645,15 @@ def _extended_pv(
     pv: ForecastSeries | None, view: RefreshView, now: datetime
 ) -> ForecastSeries | None:
     """Append coarse PV for day +2 and +3 from the daily totals, when present."""
+    return _extended_pv_flagged(pv, view, now)[0]
+
+
+def _extended_pv_flagged(
+    pv: ForecastSeries | None, view: RefreshView, now: datetime
+) -> tuple[ForecastSeries | None, bool]:
+    """``_extended_pv`` plus whether a day +2 total was actually appended."""
     if pv is None:
-        return None
+        return None, False
     totals: list[float] = []
     for offset in (2, 3):
         forecast = view.pv_forecasts.get(view.today + timedelta(days=offset))
@@ -1644,16 +1662,16 @@ def _extended_pv(
             break
         totals.append(float(sum(values)))
     if not totals:
-        return pv
+        return pv, False
     try:
         coarse = extend_days(
             view.tz, now, view.today + timedelta(days=2), len(totals), totals
         ).series
     except ValueError:
-        return pv
+        return pv, False
     if pv.start + len(pv.p50) * _STEP != coarse.start:
-        return pv
-    return _make(pv.start, now, [*pv.p50, *coarse.p50])
+        return pv, False
+    return _make(pv.start, now, [*pv.p50, *coarse.p50]), True
 
 
 def _source_updated_at(forecasts: Iterable[Any]) -> datetime | None:
@@ -1819,6 +1837,7 @@ def snapshot_from_refresh(
     if sources is not None:
         sources["pv"] = pv_source
     extended = options.get(CONF_HORIZON_EXTENDED_ENABLED, False) is True
+    day2_appended = False
     horizon_steps = MAX_STEPS_EXTENDED if extended else MAX_STEPS
     if extended:
         count = view.today_interval_count + tomorrow_count
@@ -1828,7 +1847,7 @@ def snapshot_from_refresh(
         )
         if sources is not None and load_extension is not None:
             sources["load_extension"] = load_extension
-        pv = _extended_pv(pv, view, now) if pv is not None else None
+        pv, day2_appended = _extended_pv_flagged(pv, view, now)
 
     by_start: dict[datetime, Any] = {}
     for forecast in view.price_forecasts.values():
@@ -1955,6 +1974,7 @@ def snapshot_from_refresh(
         first,
         len(imports),
     )
+    outlook = _later_outlook(view, load, imports, exports, extended)
     return BridgeSnapshot(
         now=now,
         # The mode-1 flag the coordinator set from its last gate evaluation;
@@ -2044,12 +2064,17 @@ def snapshot_from_refresh(
         airco=airco,
         aircos=_airco_units(airco, options),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
-        later_outlook=_later_outlook(view, load, imports, exports, extended),
+        later_outlook=outlook,
+        day2_pv_used=outlook is not None or day2_appended,
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
         **_fill_detail(view, first, supplier_steps, len(imports)),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
-        pv_updated_at=_source_updated_at(view.pv_forecasts.values()),
+        pv_updated_at=_source_updated_at(
+            f
+            for d, f in view.pv_forecasts.items()
+            if d in (view.today, view.today + timedelta(days=1))
+        ),
         allow_grid_charging=bool(
             getattr(cfg, "allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)
         ),
@@ -2069,8 +2094,14 @@ def snapshot_from_refresh(
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
         wear_usage_ratio=usage_ratio_for(coordinator, options),
+        wear_evidence_days=evidence_days_for(coordinator),
         battery_export_margin_eur_per_kwh=getattr(
-            cfg, "battery_export_margin_eur_per_kwh", 0.0
+            cfg,
+            "battery_export_margin_eur_per_kwh",
+            DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+        ),
+        battery_hold_threshold_eur_per_kwh=getattr(
+            cfg, "battery_hold_threshold_eur_per_kwh", 0.0
         ),
         export_uncertainty_cap_eur_per_kwh=getattr(
             cfg, "export_uncertainty_cap_eur_per_kwh", 0.0
@@ -2722,6 +2753,7 @@ class ShadowRunner:
             )
         self._set_insight(coordinator, now, result.inputs, outcome, view)
         self._set_trading_gain(coordinator, inputs, outcome)
+        self._set_holding_benefit(coordinator, inputs, outcome)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
         if outcome.status != "idle":
@@ -2856,6 +2888,31 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("Trading gain failed", exc_info=True)
 
+    def _set_holding_benefit(self, coordinator: Any, inputs: Any, outcome: Any) -> None:
+        """Publish ``what_if.holding`` for a holding plan; never raises.
+
+        Idle cycles keep the previous figure; any other cycle without a holding
+        plan removes it, and a plan that does not hold costs no second solve.
+        """
+        try:
+            if outcome.status == "idle":
+                return
+            report = None
+            if (
+                outcome.status == STATUS_OK
+                and outcome.plan is not None
+                and not outcome.horizon_fallback
+            ):
+                report = holding_benefit_report(
+                    inputs.problem,
+                    outcome.plan,
+                    self.tariff_assessment or TariffAssessment(False),
+                    soc_value_eur_kwh=self.net_return.stored_value_now(),
+                )
+            coordinator.holding_benefit = report
+        except Exception:
+            _LOGGER.debug("Holding benefit failed", exc_info=True)
+
     def _set_insight(
         self,
         coordinator: Any,
@@ -2911,6 +2968,8 @@ class ShadowRunner:
                     else problem.terminal.slopes_eur_kwh[0]
                 ),
                 terminal_basis=problem.terminal_basis,
+                horizon_limit_reason=problem.horizon_limit_reason,
+                day2_pv_used=problem.day2_pv_used,
                 recovery=recovery_ctx,
                 **self.net_return.snapshot_fields(),
             )
@@ -2990,6 +3049,17 @@ class ShadowRunner:
                 reserve_level=mode.level.name.lower(),
                 level_source=mode.source,
             )
+        held_benefit = getattr(coordinator, "holding_benefit", None)
+        if action is Action.HOLD and isinstance(held_benefit, dict):
+            value = held_benefit.get("benefit_eur")
+            if isinstance(value, (int, float)) and holding_benefit_explanation(
+                action, float(value)
+            ):
+                explanation = replace(
+                    explanation,
+                    text_en=with_holding_benefit(explanation.text_en, value, "en"),
+                    text_nl=with_holding_benefit(explanation.text_nl, value, "nl"),
+                )
         coordinator.decision_explanation = explanation
 
     def feed_net_return(self, coordinator: Any, now: datetime, view: Any) -> None:
@@ -4642,6 +4712,9 @@ class LiveSelector:
         #: value (EUR/kWh) and the PV surplus (kW) the LP curtails there. Empty
         #: whenever the plan is not the LP's. Read by the PV-switch step only.
         self.curtail_rows: dict[datetime, tuple[float, float]] = {}
+        #: Shadow of an export limit (evidence only, nothing is written): the
+        #: current verdict and the counters of the current day.
+        self.export_limit_shadow = ExportLimitShadowTally()
         #: One frozen decision per quarter of the last selected plan.
         self.quarter_decisions: tuple[QuarterDecision, ...] = ()
         #: Grid-charge targets of the last ``select`` withheld as a tiny
@@ -4881,6 +4954,33 @@ class LiveSelector:
                 step.curtailed_kwh / STEP_H,
             )
         return out
+
+    def _record_export_limit_shadow(
+        self, plan: PlanResult, rows: tuple[RowSpec, ...]
+    ) -> None:
+        """Evaluate the export-limit shadow for the current quarter. Never raises.
+
+        Reads the problem's export price and PV surplus; the battery cannot
+        absorb when the step ends at its maximum SoC. Records evidence only.
+        """
+        problem = self.problem
+        if problem is None or not plan.steps or not rows:
+            return
+        try:
+            step = plan.steps[0]
+            t = step.step
+            value = float(problem.export_price[t])
+            surplus_kwh = max(
+                0.0, float(problem.pv_kwh[t]) - float(problem.load_kwh[t])
+            )
+            decision = export_limit_decision(
+                value, surplus_kwh / STEP_H, "soc_max" not in step.binding
+            )
+            self.export_limit_shadow.record(
+                rows[0].start, decision, surplus_kwh, -value * surplus_kwh
+            )
+        except Exception:  # pragma: no cover - evidence must not affect steering
+            _LOGGER.debug("export-limit shadow failed", exc_info=True)
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
@@ -5445,6 +5545,7 @@ class LiveSelector:
             )
             self.skipped_modelled_quarters = skipped
             self.curtail_rows = self._curtail_rows_of(rounded, quarter_rows)
+            self._record_export_limit_shadow(rounded, quarter_rows)
             self._measure_non_steerable(outcome.plan, rows, anchor)
             start_soc = _first_charge_start_soc(
                 outcome.plan, rows, anchor, measured_soc_kwh

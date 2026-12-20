@@ -9,6 +9,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from custom_components.alpha_ems_manager.const import (
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH as DEFAULT_MARGIN,
+)
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
     EfficiencyBand,
@@ -106,3 +109,18 @@ def test_margin_just_above_the_gap_resolves_to_self_consumption(floor) -> None:
     assert above.discharge_ac_kwh[1] == pytest.approx(1.0, abs=1e-4)
     below = _solve(EXPORT, GAP - 1e-4, floor)
     assert float(np.sum(below.export_kwh)) > 0.5
+
+
+@pytest.mark.parametrize("floor", FLOORS.values(), ids=FLOORS.keys())
+def test_default_margin_prefers_self_consumption_below_it(floor) -> None:
+    """A 0.0065 gap is below the 0.02 default: own load wins."""
+    sol = _solve(EXPORT, DEFAULT_MARGIN, floor)
+    assert float(np.sum(sol.export_kwh)) == pytest.approx(0.0, abs=TOL)
+    assert sol.discharge_ac_kwh[1] == pytest.approx(1.0, abs=TOL)
+
+
+@pytest.mark.parametrize("floor", FLOORS.values(), ids=FLOORS.keys())
+def test_default_margin_still_exports_above_it(floor) -> None:
+    """A gap of 0.05 is above the 0.02 default: the battery still exports."""
+    sol = _solve(SELF_CONSUMPTION + 0.05, DEFAULT_MARGIN, floor)
+    assert float(np.sum(sol.export_kwh)) > 0.5
