@@ -91,6 +91,8 @@ class WearExposureState:
     lifetime_throughput_kwh: float = 0.0
     lifetime_days_observed: int = 0
     lifetime_last_folded_date: str | None = None
+    #: Days dropped by the last restore (malformed); a plain counter, never persisted.
+    dropped_on_restore: int = 0
 
     def record_quarter(
         self,
@@ -224,6 +226,8 @@ class WearExposureState:
             bucket = _restore_day(value)
             if isinstance(key, str) and bucket is not None:
                 state.days[key] = bucket
+            else:
+                state.dropped_on_restore += 1
         state.last_soc_percent = _number(raw.get("last_soc_percent"))
         throughput = _number(raw.get("lifetime_throughput_kwh"))
         observed = raw.get("lifetime_days_observed")
@@ -259,16 +263,44 @@ EFC_DEFINITION = (
 )
 
 
+def _step_quarters(day: Any) -> float | None:
+    """Step quarters of a day bucket, None when it is not a usable bucket."""
+    if not isinstance(day, dict):
+        return None
+    return _number(day.get("step_quarters")) or 0
+
+
+def _day_counts(day: Any) -> bool:
+    """The one definition of a counted day (shared by the EFC and the breakdown)."""
+    steps = _step_quarters(day)
+    return steps is not None and steps >= TIME_BOUND_MIN_STEP_QUARTERS
+
+
+def evidence_breakdown(days: dict[str, dict[str, Any]]) -> dict[str, int]:
+    """Counts that explain ``days_of_data``; counts only, no dates or per-day keys.
+
+    ``counted_days`` equals the day count of :func:`cycles_per_year_estimate`.
+    ``no_step_data`` days have no measured SoC step at all, and
+    ``below_min_step_quarters`` days have some but fewer than the minimum.
+    Pure and total.
+    """
+    values = list(days.values()) if isinstance(days, dict) else []
+    counted = sum(1 for d in values if _day_counts(d))
+    none = sum(1 for d in values if _step_quarters(d) == 0)
+    return {
+        "window_days": len(values),
+        "counted_days": counted,
+        "below_min_step_quarters": len(values) - counted - none,
+        "no_step_data": none,
+        "min_step_quarters": TIME_BOUND_MIN_STEP_QUARTERS,
+    }
+
+
 def _annualised_efc(
     days: dict[str, dict[str, Any]], capacity_kwh: float | None
 ) -> tuple[int, float | None]:
     """Counted days and equivalent cycles per year over them (None if unknown)."""
-    counted = [
-        d
-        for d in days.values()
-        if isinstance(d, dict)
-        and (_number(d.get("step_quarters")) or 0) >= TIME_BOUND_MIN_STEP_QUARTERS
-    ]
+    counted = [d for d in days.values() if _day_counts(d)]
     n_days = len(counted)
     if not n_days:
         return 0, None

@@ -18,6 +18,8 @@ from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
     WearExposureState,
     _new_day,
     calendar_ageing_report,
+    cycles_per_year_estimate,
+    evidence_breakdown,
     percentile,
     time_bound_report,
 )
@@ -483,3 +485,51 @@ def test_expected_life_status_values() -> None:
     assert none["expected_life_status"] == "no_limit"
     assert none["expected_life_years"] is None
     assert none["expected_life_binding_limit"] is None
+
+
+def test_evidence_breakdown_threshold_and_empty() -> None:
+    """AC-2/AC-5: 71 quarters is below, 72 and 96 count; counts only."""
+    days = {
+        "a": {"step_quarters": 71},
+        "b": {"step_quarters": 72},
+        "c": {"step_quarters": 96},
+        "d": {"step_quarters": 0},
+        "e": "junk",  # unusable bucket: not counted, not a step-less day
+    }
+    out = evidence_breakdown(days)
+    assert out == {
+        "window_days": 5,
+        "counted_days": 2,
+        "below_min_step_quarters": 2,
+        "no_step_data": 1,
+        "min_step_quarters": 72,
+    }
+    assert all(isinstance(v, int) for v in out.values())
+    assert evidence_breakdown({})["counted_days"] == 0
+
+
+@pytest.mark.parametrize("quarters", [0, 71, 72, 96])
+def test_evidence_breakdown_counted_matches_cycles_estimate(quarters: int) -> None:
+    """AC-1: counted_days is the day count of cycles_per_year_estimate."""
+    days = _hist(7, 10.0, quarters=quarters)
+    days.update(_hist(3, 10.0, quarters=96))
+    assert (
+        evidence_breakdown(days)["counted_days"]
+        == cycles_per_year_estimate(days, 10.0)[1]
+    )
+
+
+def test_restore_counts_dropped_days_and_keeps_others() -> None:
+    """AC-3: one malformed day is dropped and counted, not persisted."""
+    state = WearExposureState()
+    for q in range(3):
+        state.record_quarter("2026-01-01", 50.0 + q, 1.0, 10.0)
+    raw = state.to_dict()
+    bad = dict(raw["days"]["2026-01-01"])
+    del bad["quarters"]
+    raw["days"]["2026-01-02"] = bad
+    restored = WearExposureState.from_dict(raw)
+    assert restored.dropped_on_restore == 1
+    assert list(restored.days) == ["2026-01-01"]
+    assert "dropped_on_restore" not in restored.to_dict()
+    assert WearExposureState.from_dict(state.to_dict()).dropped_on_restore == 0

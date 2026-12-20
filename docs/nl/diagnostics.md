@@ -373,7 +373,7 @@ Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`,
 `marginal_factor` (begrensde `cpy_est` over verwachte levensduurcycli / `calendar_life_years`, tussen
 `marginal_wear_floor` en 1), `cpy_est` (equivalente volle cycli per jaar over het voortschrijdende
 venster, gemengd met een aanname van 1 cyclus per dag zolang er minder dan 14 dagen zijn: 365 zonder
-data), `days_of_data`, `calendar_life_years` en `calendar_life_years_source`, `marginal_wear_floor`
+data), `days_of_data`, `evidence_breakdown` (alleen aantallen: `window_days`, `counted_days`, `below_min_step_quarters` voor dagen onder 72 gemeten stapkwartieren, `no_step_data`, `min_step_quarters`, `dropped_on_restore`; null zonder venster), `calendar_life_years` en `calendar_life_years_source`, `marginal_wear_floor`
 en `marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (met `capacity_source`),
 `value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
 `average_eur_per_dc_kwh` (gelijk aan `base_value`), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),

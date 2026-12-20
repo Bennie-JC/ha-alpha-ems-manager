@@ -1926,6 +1926,7 @@ async def test_wear_cost_block_shape_and_value(
         "marginal_factor",
         "cpy_est",
         "days_of_data",
+        "evidence_breakdown",
         "calendar_life_years",
         "calendar_life_years_source",
         "marginal_wear_floor",
@@ -2571,6 +2572,30 @@ async def test_wear_cost_floor_above_derived_binds(
     assert block["source"] == "floor"
     assert block["floor_binding"] is True
     assert block["value"] == pytest.approx(block["floor_eur_per_dc_kwh"])
+
+
+def test_wear_evidence_breakdown_block_is_none_safe_and_counts_only() -> None:
+    """AC-4/AC-5: counts incl. dropped_on_restore; None without a window."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _wear_evidence_breakdown,
+    )
+
+    assert _wear_evidence_breakdown(SimpleNamespace()) is None
+    state = SimpleNamespace(
+        days={"2026-01-01": {"step_quarters": 71}, "2026-01-02": {"step_quarters": 72}},
+        dropped_on_restore=2,
+    )
+    out = _wear_evidence_breakdown(SimpleNamespace(wear_exposure=state))
+    assert out == {
+        "window_days": 2,
+        "counted_days": 1,
+        "below_min_step_quarters": 1,
+        "no_step_data": 0,
+        "min_step_quarters": 72,
+        "dropped_on_restore": 2,
+    }
 
 
 async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
