@@ -1213,9 +1213,11 @@ def sealed_wear_rate_range(days: Any) -> tuple[float | None, float | None]:
 def _applied_wear_rate_now(coordinator: Any) -> float | None:
     """The applied wear rate now: the same call as ``wear_cost.value``."""
     try:
-        from .ems_bridge import resolved_wear_dc
+        from .ems_bridge import WEAR_APPLY_RAISE, resolved_wear_dc
 
-        return resolved_wear_dc(coordinator).eur_per_dc_kwh
+        return resolved_wear_dc(
+            coordinator, apply_raise=WEAR_APPLY_RAISE
+        ).eur_per_dc_kwh
     except Exception:
         return None
 
