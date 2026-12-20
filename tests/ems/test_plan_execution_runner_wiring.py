@@ -280,3 +280,80 @@ def test_unplanned_quarter_reaches_wear_exposure_only_once_resolved() -> None:
     assert isinstance(unplanned, UnplannedQuarter)
     assert unplanned.measured_battery_kw == pytest.approx(4.0)
     assert unplanned.measured_reason is None
+
+
+# --- #3278: the history books the plan view's modelled self-consumption -------
+
+
+def _modelled_hold_runner(*, modelled: bool):
+    """Plan whose quarter 0 is a plain LP hold; optionally modelled as self-consume."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import DECISION_MODEL_SELF_CONSUME
+    from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
+
+    coord = _coordinator(_real_step_solver(0.2, 0.0, 0.0))
+    if modelled:
+        coord._hold_execution_record = SimpleNamespace(
+            quarter_start=iso_utc(SLOT),
+            decision=DECISION_MODEL_SELF_CONSUME,
+            reason="test",
+        )
+    return coord, _planned(coord)
+
+
+def _series_row0(coord):
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    view = coord.ems_shadow.last_plan_view
+    return lp_series_rows(
+        view,
+        None,
+        True,
+        hold_execution=getattr(coord, "hold_execution_record", None),
+        max_discharge_kw=coord.config.battery_max_discharge_kw,
+    )[0]
+
+
+def test_3278_modelled_self_consume_is_booked_not_hold_zero(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import sensor
+
+    # a coordinator stub has no battery plan: the series needs no floor or limits
+    monkeypatch.setattr(sensor, "_financial_cap_active", lambda _c: False)
+    coord, runner = _modelled_hold_runner(modelled=True)
+    step0 = coord.ems_shadow.last_plan_view.plan.steps[0]
+    # the LP step itself carries no battery flow: this is what was booked before
+    assert step0.charge_ac_kwh - step0.discharge_ac_kwh == 0.0
+    row = _series_row0(coord)
+    assert row["action"] == "self_consume" and row["battery_kw"] < 0
+    booked = runner.plan_execution._planned[SLOT].battery_kwh
+    # AC side, discharge negative, the series row's own energy (AC-2, AC-4)
+    assert booked == pytest.approx(row["battery_kw"] * 0.25)
+    assert booked < 0
+    # the hold counter input is untouched
+    assert runner.plan_execution._planned[SLOT].no_command is True
+
+
+def test_3278_a_plain_hold_without_modelled_flow_still_books_zero() -> None:
+    coord, runner = _modelled_hold_runner(modelled=False)
+    assert _series_row0(coord)["action"] == "hold"
+    assert runner.plan_execution._planned[SLOT].battery_kwh == 0.0
+
+
+def test_3278_executing_the_modelled_energy_leaves_no_gap(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import sensor
+
+    monkeypatch.setattr(sensor, "_financial_cap_active", lambda _c: False)
+    coord, runner = _modelled_hold_runner(modelled=True)
+    trace_plan = runner.plan_execution
+    # the quarter executes exactly what the plan view models (AC side)
+    executed = _series_row0(coord)["battery_kw"] * 0.25
+    assert executed < 0
+    discharge_w = -executed / 0.25 * 1000.0
+    trace_plan.sample(SLOT + timedelta(minutes=8), 0.0, discharge_w)
+    trace_plan.sample(SLOT + timedelta(minutes=16), 0.0, discharge_w)
+    trace_plan.resolve(SLOT, executed * 4, executed, "meter", None, 1.0)
+    summary = trace_plan.summary()
+    assert summary["quarters"] == 1
+    assert summary["mean_abs_deviation_kwh"] <= 0.01
+    assert abs(summary["mean_signed_bias_kwh"]) <= 0.01

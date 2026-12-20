@@ -2874,9 +2874,13 @@ class ShadowRunner:
                     price = float(inputs.problem.import_price[0])
                 except Exception:
                     _LOGGER.debug("Plan-execution price read failed", exc_info=True)
+                planned_kwh = step.charge_ac_kwh - step.discharge_ac_kwh
+                modelled_kwh = self._modelled_self_consume_kwh(coordinator, action)
+                if modelled_kwh is not None:
+                    planned_kwh = modelled_kwh
                 self.plan_execution.plan(
                     _quarter_floor(now),
-                    step.charge_ac_kwh - step.discharge_ac_kwh,
+                    planned_kwh,
                     no_command=no_command,
                     import_kwh=step.import_kwh,
                     day=_quarter_floor(now).astimezone(view.tz).date(),
@@ -2896,6 +2900,33 @@ class ShadowRunner:
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
+
+    def _modelled_self_consume_kwh(
+        self, coordinator: Any, action: str | None
+    ) -> float | None:
+        """Signed net battery AC energy (kWh) the plan view models for step 0.
+
+        A hold the executor does not write runs as self-consumption: the plan
+        view then shows ``self_consume`` with the modelled discharge, while the
+        LP step has no battery flow (#3278). The value comes from the very series
+        the plan view publishes, so the two cannot drift apart. ``None`` when
+        the quarter is not such a modelled hold: the LP step's own energy stays.
+        """
+        if action != ACTION_HOLD or self.last_plan_view is None:
+            return None
+        try:
+            from .sensor import _lp_series  # lazy: sensor imports this module
+
+            view = self.last_plan_view
+            rows = _lp_series(coordinator, view)
+            # Step 0 of the plan is the quarter being recorded.
+            if not rows or rows[0]["action"] != ACTION_SELF_CONSUME:
+                return None
+            kwh = float(rows[0]["battery_kw"]) * view.step_h
+            return kwh if math.isfinite(kwh) else None
+        except Exception:
+            _LOGGER.debug("Modelled self-consume read failed", exc_info=True)
+            return None
 
     def _record_ev_week(self, inputs: Any, plan: Any, plan_start: datetime) -> None:
         """Store the planned EV quarters for the weekly metrics; never raises."""
