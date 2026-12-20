@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.86]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.86.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.86.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Added
+
+- Backup reserve diagnostics: `financial_hold_available`, `financial_writes_remaining` and `write_log_today` (bounded to 12 entries, memory only). (#3192)
+- Plan view: reason `financial_cap` for a modelled hold shown as `self_consume` because the desired reserve is above the realised one and no financial write is left. (#3195)
+- Wear audit: `applied_now_mismatch_days` and `applied_now_mismatch` in `wear_rate_audit`. (#3196)
+- Quarter history: a row with `measured_reason` `no_trace` for each elapsed quarter without a closed trace (today and the rest of the previous day), `no_samples` when no measured battery energy exists, and `quarters_filled` in the evidence counts. (#3194)
+
+### Changed
+
+- Plan overlay and `next_action` follow the realised reserve (read-back, else last written level) and not the desired one; a capped financial hold counts as self-consumption in the plan, in `next_action` and in the cache inputs. (#3195)
+- Plan and reserve handover: with the daily raise budget spent, no financial hold is handed over when it would need a new or changed write; a raise already in place within the hysteresis band is kept. (#3202)
+- Backup reserve writer: the release-window re-assert no longer requires the target to equal the released level, so restart and reload cycles do not spend the financial write budget. (#3203)
+- Wear: one `apply_raise` setting (`WEAR_APPLY_RAISE`) for the displayed applied rate and for the rate a settlement is sealed with (settlement was `apply_raise=False`). (#3196)
+- Plan view: the displayed SoC series is clamped to the executed floor when one is known. (#3197)
+
+### Tests
+
+- Synthetic day-figure parity test (self-consumption saving, `battery_return` delta, insight comparison). (#3193)
+- Reconciliation test: `net_return_after_wear` `wear_eur` equals the sum of `finance_days` `wear_eur`. (#3198)
+- New and extended tests for the items above; no production change for #3193 and #3198.
+
 ## [1.0.0-beta.85]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.85.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.85.md). All proof is synthetic.
