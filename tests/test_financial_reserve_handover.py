@@ -7,25 +7,35 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from freezegun import freeze_time
 
 from custom_components.alpha_ems_manager import coordinator as mod
+from custom_components.alpha_ems_manager.alphaess_device import (
+    BACKUP_RESERVE_WRITE_REGISTER,
+    NEVER_WRITE_REGISTERS,
+)
 from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_MAX_WRITES_PER_DAY,
     BackupReserveWriter,
 )
-from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+from custom_components.alpha_ems_manager.const import (
+    CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
+    CONTROL_MODE_ACTIVE,
+)
 from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target import (
     financial_reserve_target,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems_plan_view import (
     HoldExecutionRecord,
+    LpPlanView,
     build_plan_view,
     lp_series_rows,
 )
 
 from .ems.integration.conftest import requires_solver
 from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
+from .test_backup_reserve_startup_path import setup  # noqa: F401
 from .test_backup_reserve_writer import Driver, FakeHub, _fin, _writer
 
 
@@ -423,3 +433,145 @@ async def test_kept_raise_is_a_no_op_for_the_real_writer(
     assert (ledger.financial_today, ledger.financial_reassert_today) == counters
     level = driver.writer.financial_raised_level
     assert level is not None and 20 <= level <= 96  # [emergency, floor(SoC)]
+
+
+# -- the same case through the real step, writer and plan rows (#3249) --------
+
+_NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+_CHARGE_AC_KWH = 0.87  # one 15 min quarter, benefit EUR 0.00
+_EMERGENCY_STATES = [
+    pytest.param(15.0, id="emergency-off"),
+    pytest.param(20.0, id="emergency-on-not-raised"),
+    pytest.param(40.0, id="emergency-on-raised"),
+]
+
+
+def _plan_step(i: int, charge: float = 0.0, discharge: float = 0.0) -> SimpleNamespace:
+    return SimpleNamespace(
+        step=i,
+        import_kwh=charge,
+        export_kwh=0.0,
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        grid_charge_kwh=charge,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=9.6,
+        stored_energy_value_eur_kwh=0.1,
+    )
+
+
+def _charge_view() -> LpPlanView:
+    """Hold, one 0.87 kWh charge quarter (benefit 0.00), then a discharge."""
+    steps = (
+        _plan_step(0),
+        _plan_step(1, charge=_CHARGE_AC_KWH),
+        _plan_step(2, discharge=1.0),
+        _plan_step(3, discharge=1.0),
+    )
+    return LpPlanView(
+        anchor=_NOW,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.2,) * 4,
+        export_price=(0.05,) * 4,
+        load_kwh=(0.1,) * 4,
+        pv_kwh=(0.0,) * 4,
+        soc0_kwh=9.64,
+    )
+
+
+class _Cfg:
+    """The real config with the plan-related fields set."""
+
+    control_execution_enabled = True
+    allow_grid_charging = True
+    battery_capacity_kwh = 10.0  # not the default capacity
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _real_step_setup(s, view, soc, emergency) -> None:
+    c = s.coord
+    c._outage_gate_open = lambda: False
+    c.control_mode = CONTROL_MODE_ACTIVE
+    c.config = _Cfg(c.config)
+    c.lp_plan_view = lambda: view
+    c._read_soc_percent = lambda: soc[0]
+    c._reserve_percent_now = lambda: emergency
+
+
+def _counters(s) -> dict:
+    d = s.coord.backup_reserve.to_dict()
+    return {k: d[k] for k in d if k.startswith("writes_today")}
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_keeps_a_held_raise_for_a_zero_benefit_charge_without_headroom(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, emergency)
+    rows = lp_series_rows(view, None, True)
+    assert [r["action"] for r in rows[:2]] == ["hold", "charge"]
+    assert rows[1]["battery_kw"] == pytest.approx(_CHARGE_AC_KWH * 4)
+
+    # Round 1 (hold quarter): the raise goes to floor(96.4) = 96.
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    writer = s.coord.backup_reserve
+    assert writer.financial_raised_level == 96
+    writes = list(s.hub.writes)
+    calls = list(s.service_calls)
+    counters = _counters(s)
+
+    # Round 2 (charge quarter, 0.36 kWh headroom < 0.87 kWh row): keep.
+    later = _NOW + timedelta(minutes=16)
+    with freeze_time(later):
+        out = s.coord._financial_reserve_handover(later)
+        await s.coord._async_backup_reserve_step(later)
+    assert out["financial_target"] == 96.0
+    assert s.hub.writes == writes  # AC-1: no reserve write
+    assert s.service_calls == calls
+    assert _counters(s) == counters  # AC-2: nothing spent
+    assert writer.financial_raised_level == 96
+    gaps = [
+        g for g in s.coord._dispatch_gap_records if g["kind"] == "charge_not_started"
+    ]
+    assert len(gaps) == 1  # AC-3
+    assert gaps[0]["reason"] == CHARGE_NOT_STARTED_NO_SOC_HEADROOM
+    assert gaps[0]["reason"] == "no_soc_headroom"
+    assert gaps[0]["soc_pct"] == 96.4
+    addresses = {a for a, _ in s.hub.writes}
+    assert addresses == {BACKUP_RESERVE_WRITE_REGISTER}
+    assert not addresses & set(NEVER_WRITE_REGISTERS)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_releases_the_raise_when_the_charge_can_start(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    soc = [96.4]
+    _real_step_setup(s, _charge_view(), soc, emergency)
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+
+    soc[0] = 80.0  # 2 kWh headroom: the charge is startable (AC-4)
+    later = _NOW + timedelta(minutes=16)
+    assert s.coord._financial_reserve_handover(later) == {}
+    await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes[-1][0] == BACKUP_RESERVE_WRITE_REGISTER
+    assert s.hub.writes[-1][1] < 96  # released towards the emergency level
+    assert not [
+        g for g in s.coord._dispatch_gap_records if g["kind"] == "charge_not_started"
+    ]
