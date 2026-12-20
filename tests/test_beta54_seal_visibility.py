@@ -44,6 +44,18 @@ from .test_beta42_battery_return import TODAY, _sealed, invested  # noqa: F401
 from .test_beta42_day_finalisation import _complete_day, sealable  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _wall_clock_on_the_fixture_day(freezer) -> None:
+    """Hold the wall clock on the day ``planning_coordinator`` plans for.
+
+    ``setup_integration`` runs a refresh on the real clock before the ``sealable``
+    fixture pins its plan day to 2026-08-19, so the seal pass could see a set-up
+    that disagreed with the fixture about what day it is. Autouse fixtures start
+    first, so the freeze is already in place when the integration is set up.
+    """
+    freezer.move_to("2026-08-19T12:00:00+00:00")
+
+
 def _invested_on(coordinator, day: date) -> None:
     """Point the configured purchase date at ``day``."""
     coordinator.config = replace(
