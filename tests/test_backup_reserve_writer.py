@@ -13,8 +13,10 @@ import pytest
 from custom_components.alpha_ems_manager import alphaess_device as device
 from custom_components.alpha_ems_manager.backup_reserve import (
     FALLBACK_EMERGENCY_PCT,
+    FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_MIN_HOLD_S,
+    FINANCIAL_REASSERT_MAX_WRITES_PER_DAY,
     MAX_WRITES_PER_DAY,
     MIN_WRITE_INTERVAL_S,
     BackupReserveWriteDisabled,
@@ -428,6 +430,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "writes_today_emergency",
         "writes_today_financial",
         "writes_today_financial_end",
+        "writes_today_financial_reassert",
         "writes_total",
         "financial_target",
         "financial_until",
@@ -751,6 +754,7 @@ async def test_financial_writes_never_use_the_emergency_budget(
         snap["writes_today_emergency"]
         + snap["writes_today_financial"]
         + snap["writes_today_financial_end"]
+        + snap["writes_today_financial_reassert"]
     )
     assert base == (emergency or 0)
 
@@ -1031,3 +1035,269 @@ async def test_a_held_back_raise_is_not_active(hub, armed_constants) -> None:
     snap = driver.writer.snapshot()
     assert snap["last_decision_reason"] == "held_back:pending_outage"
     assert _raised(driver.writer) == (False, None, False)
+
+
+# -- re-assert of a just released raise (restart / install cycles) -----------
+
+T0 = datetime(2026, 12, 19, 12, 0, tzinfo=UTC).timestamp()
+DAY = "2026-12-19"
+
+
+class _Clock:
+    """A fixed, steppable clock whose ISO string matches the epoch seconds."""
+
+    def __init__(self) -> None:
+        self.t = T0
+
+
+async def _iso_step(
+    writer, clk: _Clock, target, *, hours=2.0, outage=False, soc=90.0
+) -> None:
+    await writer.async_step(
+        now=clk.t,
+        day=DAY,
+        now_iso=datetime.fromtimestamp(clk.t, UTC).isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=20.0,
+        cutoff_pct=10.0,
+        outage_suspected=outage,
+        financial_target=target,
+        financial_until=None if target is None else clk.t + hours * 3600.0,
+        soc_pct=soc,
+    )
+
+
+async def _raise_and_unload(hub, hours=2.0):
+    """Raise to 60, then release as the unload does; return writer and clock."""
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 60.0, hours=hours)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    clk.t += MIN_WRITE_INTERVAL_S
+    writer.drop_financial()
+    await _iso_step(writer, clk, None)
+    assert hub.writes[-1] == (FAKE_REGISTER, 20)
+    return writer, clk
+
+
+async def test_a_same_level_raise_inside_the_released_end_is_a_reassert(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    assert writer._released_level == 60  # captured on the unload path
+    assert writer._released_until_utc == T0 + 2 * 3600.0
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    real = writer._real
+    assert (real.financial_today, real.financial_reassert_today) == (1, 1)
+    snap = writer.snapshot()
+    assert snap["writes_today_financial_reassert"] == 1
+    assert snap["writes_today"] == 3
+
+
+async def test_the_plan_ending_while_running_captures_the_memory(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 60.0)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, None)  # the plan ends: not-active branch
+    assert hub.writes[-1] == (FAKE_REGISTER, 20)
+    assert writer._released_level == 60
+    assert writer._released_until_utc == T0 + 2 * 3600.0
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert writer._real.financial_reassert_today == 1
+    assert writer._real.financial_today == 1
+
+
+async def test_a_different_level_is_a_normal_financial_write(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 80.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 80)
+    assert (writer._real.financial_today, writer._real.financial_reassert_today) == (
+        2,
+        0,
+    )
+    assert writer._released_level is None  # a new raise ends the memory
+
+
+async def test_a_raise_after_the_released_end_is_a_normal_financial_write(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub, hours=0.5)
+    clk.t = T0 + 0.5 * 3600.0 + 1  # past the released end
+    await _iso_step(writer, clk, 60.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 60)
+    assert (writer._real.financial_today, writer._real.financial_reassert_today) == (
+        2,
+        0,
+    )
+
+
+async def test_a_normal_financial_write_still_stops_at_the_cap(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub, hours=0.5)
+    writer._real.financial_today = FINANCIAL_MAX_WRITES_PER_DAY
+    clk.t = T0 + 0.5 * 3600.0 + 1
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 60.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
+
+
+async def test_a_reassert_is_single_use(hub, armed_constants) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert writer._real.financial_reassert_today == 1
+    assert writer._released_level is None
+    clk.t += MIN_WRITE_INTERVAL_S
+    writer.drop_financial()  # released again: a fresh memory ...
+    await _iso_step(writer, clk, None)
+    writer._clear_released()  # ... which a restart that lost it would not have
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 60.0)
+    assert writer._real.financial_reassert_today == 1  # a normal write now
+    assert writer._real.financial_today == 2
+
+
+async def test_the_reassert_has_its_own_daily_cap(hub, armed_constants) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    writer._real.financial_reassert_today = FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+    clk.t += MIN_WRITE_INTERVAL_S
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 60.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
+    assert writer._real.financial_reassert_today == 2
+
+
+async def test_the_reassert_obeys_the_combined_raise_ceiling(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    writer._real.financial_today = 6  # financial + re-assert already at 6
+    clk.t += MIN_WRITE_INTERVAL_S
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 60.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
+    assert writer._real.financial_reassert_today == 0
+
+
+async def test_raise_writes_never_exceed_six_a_day(hub, armed_constants) -> None:
+    writer, clk = _writer(hub), _Clock()
+    for _ in range(5):  # raise, release, re-raise cycles
+        await _iso_step(writer, clk, 60.0)
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer.drop_financial()
+        await _iso_step(writer, clk, None)
+        clk.t += MIN_WRITE_INTERVAL_S
+    real = writer._real
+    assert real.financial_reassert_today <= FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+    assert real.financial_today + real.financial_reassert_today <= 6
+
+
+async def test_the_reassert_waits_for_the_interval(hub, armed_constants) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S - 60.0
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 60.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_interval"
+    clk.t += 120.0
+    await _iso_step(writer, clk, 60.0)
+    assert writer._real.financial_reassert_today == 1
+
+
+async def test_an_open_outage_gate_refuses_the_reassert(hub, armed_constants) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 60.0, outage=True)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_outage"
+    await _iso_step(writer, clk, 60.0, outage=None)
+    assert len(hub.writes) == n
+
+
+async def test_released_memory_round_trips(hub, armed_constants) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    stored = writer.to_dict()
+    assert stored["released_level"] == 60
+    fresh = BackupReserveWriter()
+    fresh.restore(stored, day=DAY, now=0.0, age_s=None, now_utc=clk.t)
+    assert fresh._released_level == 60
+    assert fresh._released_until_utc == T0 + 2 * 3600.0
+
+
+def _released(level, until):
+    return {"released_level": level, "released_until": until}
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        _released(60, datetime(2026, 12, 19, 12, 0, tzinfo=UTC).isoformat()),  # expired
+        _released(60, "2026-12-19T15:00:00"),  # tz-naive
+        _released(60, "not-a-date"),
+        _released(60, None),
+        _released(60.0, "2026-12-19T15:00:00+00:00"),  # non-int level
+        _released("60", "2026-12-19T15:00:00+00:00"),
+        _released(True, "2026-12-19T15:00:00+00:00"),
+        _released(None, "2026-12-19T15:00:00+00:00"),
+        _released(60, "2026-12-20T15:00:00+00:00"),  # beyond the 12 h cap
+    ],
+)
+def test_an_invalid_released_memory_restores_as_none(stored) -> None:
+    writer = BackupReserveWriter()
+    writer.restore({"day": DAY, **stored}, day=DAY, now=0.0, age_s=None, now_utc=T0 + 1)
+    assert writer._released_level is None
+    assert writer._released_until_utc is None
+    assert writer.to_dict()["released_level"] is None
+
+
+def test_the_released_memory_needs_a_clock() -> None:
+    writer = BackupReserveWriter()
+    writer.restore(
+        {"day": DAY, **_released(60, "2026-12-19T15:00:00+00:00")},
+        day=DAY,
+        now=0.0,
+        age_s=None,
+    )
+    assert writer._released_level is None
+
+
+def test_a_valid_released_memory_restores() -> None:
+    writer = BackupReserveWriter()
+    writer.restore(
+        {"day": DAY, **_released(60, "2026-12-19T15:00:00+00:00")},
+        day=DAY,
+        now=0.0,
+        age_s=None,
+        now_utc=T0,
+    )
+    assert writer._released_level == 60
+    assert FINANCIAL_MAX_RAISE_S == 12 * 3600
+
+
+def test_the_reassert_counter_round_trips_and_resets() -> None:
+    writer = BackupReserveWriter()
+    writer.restore({"day": DAY, "today": 0, "total": 1}, day=DAY, now=0.0, age_s=None)
+    assert writer.snapshot()["writes_today_financial_reassert"] == 0  # missing key
+    writer._real.financial_reassert_today = 2
+    stored = writer.to_dict()
+    assert stored["financial_reassert_today"] == 2
+    same = BackupReserveWriter()
+    same.restore(stored, day=DAY, now=0.0, age_s=None)
+    assert same.snapshot()["writes_today_financial_reassert"] == 2
+    assert same.snapshot()["writes_today"] == 2
+    nextday = BackupReserveWriter()
+    nextday.restore(stored, day="2026-12-20", now=0.0, age_s=None)
+    assert nextday.snapshot()["writes_today_financial_reassert"] == 0

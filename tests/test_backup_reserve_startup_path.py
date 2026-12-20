@@ -21,7 +21,9 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from freezegun import freeze_time
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
@@ -235,20 +237,182 @@ async def test_unload_release_leaves_the_financial_budget_alone(setup) -> None:
 async def test_unload_release_plus_startup_reraise_spends_one_financial_write(
     setup, freezer
 ) -> None:
-    """One unload release and one re-raise leave financial_today at 1, not 2."""
+    """The step before the unload wrote the raise; the re-raise is a re-assert."""
     s = setup
     w = s.coord.backup_reserve
-    w._real.financial_today = 0  # a fresh day: only the re-raise is financial
+    w._real.financial_today = 0  # a fresh day: only the raise below is financial
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(NOW)  # validates the restored raise
     await s.coord.async_release_financial_reserve()
     assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
     later = NOW + timedelta(minutes=16)  # past the 15 min write interval
     freezer.move_to(later)
-    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
     await s.coord._async_backup_reserve_step(later)
     assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, RAISED)
-    assert w.to_dict()["financial_today"] == 1
+    assert w.to_dict()["financial_today"] == 0
+    assert w.to_dict()["financial_reassert_today"] == 1
     assert w.to_dict()["financial_end_today"] == 1
     _assert_safe(s)
+
+
+# --- real unload / setup cycles ----------------------------------------------
+
+CYCLE_TARGET = 80
+
+
+@pytest.fixture
+def cycle(hass: HomeAssistant, hass_storage: dict, mock_config_entry, source_entities):
+    """A real entry with the managed reserve on; setup and unload are the real ones."""
+    hub = FakeHub()
+    hub.value = int(EMERGENCY)
+    _Reader.hub = hub
+    calls: list[dict[str, Any]] = []
+
+    async def _write(call: ServiceCall) -> None:
+        calls.append(dict(call.data))
+        hub.value = call.data["value"][0]
+        hub.writes.append((call.data["address"], call.data["value"][0]))
+
+    hass.services.async_register("modbus", "write_register", _write)
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={CONF_PROBE_HUB: HUB, CONF_MANAGED_BACKUP_RESERVE: True},
+    )
+    state: dict[str, Any] = {"until_s": 2 * 3600.0}
+
+    def _target_handover(self: Any, now: datetime) -> dict[str, Any]:
+        if state.get("plan_off"):
+            return {}
+        return {
+            "financial_target": float(CYCLE_TARGET),
+            "financial_until": time.monotonic() + state["until_s"],
+            "soc_pct": 90.0,
+        }
+
+    with (
+        patch.object(coord_mod, "HubHoldingReader", _Reader),
+        patch.object(AlphaEmsCoordinator, "_start_register_probe"),
+        patch.object(AlphaEmsCoordinator, "_seed_own_prices"),
+        patch.object(
+            AlphaEmsCoordinator, "_reserve_percent_now", lambda self: EMERGENCY
+        ),
+        patch.object(
+            AlphaEmsCoordinator, "_financial_reserve_handover", _target_handover
+        ),
+        # Time runs on from NOW (so waits in setup finish); tick() moves it.
+        freeze_time(NOW, tick=True) as clock,
+    ):
+        state["clock"] = clock
+        yield type(
+            "Cycle",
+            (),
+            {"hub": hub, "calls": calls, "entry": mock_config_entry, "state": state},
+        )
+
+
+async def _real_setup(hass: HomeAssistant, c: Any) -> AlphaEmsCoordinator:
+    assert await hass.config_entries.async_setup(c.entry.entry_id)
+    await hass.async_block_till_done()
+    coord = c.entry.runtime_data
+    coord.backup_reserve._settle_s = 0
+    return coord
+
+
+async def _real_unload(hass: HomeAssistant, c: Any) -> None:
+    """The config entry unload runs the real ``async_unload_entry`` hook."""
+    assert await hass.config_entries.async_unload(c.entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _cycle_step(coord: AlphaEmsCoordinator, c: Any) -> None:
+    c.state["clock"].tick(timedelta(minutes=16))  # past the 15 min write interval
+    await coord._async_backup_reserve_step(dt_util.now())
+
+
+async def test_restart_cycles_keep_the_financial_budget_for_a_new_raise(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    assert c.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)]
+    for n in (1, 2):
+        await _real_unload(hass, c)
+        assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY))
+        stored = coord.runtime_store.get("backup_reserve")
+        until = datetime.fromisoformat(stored["released_until"])
+        assert stored["released_level"] == CYCLE_TARGET
+        assert until > dt_util.utcnow()  # the released end is still ahead
+        c.state["clock"].tick(timedelta(minutes=1))
+        coord = await _real_setup(hass, c)
+        await _cycle_step(coord, c)
+        assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)
+        real = coord.backup_reserve.to_dict()
+        assert real["financial_today"] == 1
+        assert real["financial_reassert_today"] == n
+    # The third raise is still written: the budget was not starved.
+    assert len(c.hub.writes) == 1 + 2 * 2
+    _assert_cycle_safe(c)
+
+
+async def test_a_raise_whose_end_passed_during_the_restart_is_a_normal_write(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    c.state["until_s"] = 20 * 60.0  # the raise ends 20 min after the first step
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    await _real_unload(hass, c)
+    c.state["clock"].tick(timedelta(minutes=30))  # the released end passes while down
+    c.state["until_s"] = 2 * 3600.0
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve._released_level is None
+    await _cycle_step(coord, c)
+    real = coord.backup_reserve.to_dict()
+    assert (real["financial_today"], real["financial_reassert_today"]) == (2, 0)
+    _assert_cycle_safe(c)
+
+
+async def test_the_reassert_cap_holds_across_a_restart(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    coord.backup_reserve._real.financial_reassert_today = 2  # persisted below
+    await _real_unload(hass, c)
+    n = len(c.hub.writes)
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    assert len(c.hub.writes) == n  # the re-raise is held back, nothing written
+    assert coord.backup_reserve.last_decision_reason == "held_back:pending_daily_cap"
+    assert coord.backup_reserve.to_dict()["financial_reassert_today"] == 2
+    _assert_cycle_safe(c)
+
+
+async def test_a_plan_ending_while_running_then_a_reraise_is_a_reassert(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)  # the raise is written
+    c.state["plan_off"] = True
+    await _cycle_step(coord, c)  # the plan ends while running: released
+    assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY))
+    assert coord.backup_reserve.to_dict()["released_level"] == CYCLE_TARGET
+    c.state["plan_off"] = False
+    await _cycle_step(coord, c)
+    assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)
+    real = coord.backup_reserve.to_dict()
+    assert (real["financial_today"], real["financial_reassert_today"]) == (1, 1)
+    _assert_cycle_safe(c)
+
+
+def _assert_cycle_safe(c: Any) -> None:
+    addresses = {a for a, _ in c.hub.writes}
+    assert not addresses & set(NEVER_WRITE_REGISTERS)
+    assert addresses <= {BACKUP_RESERVE_WRITE_REGISTER}
 
 
 # --- persisted financial anchor (12 h cap survives a restart) ---------------
