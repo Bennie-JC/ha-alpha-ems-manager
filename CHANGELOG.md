@@ -35,6 +35,13 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.87.md`](docs/ems-ng/R
 - The repeated EV charger unavailable warning after an HA restart is rate-limited. (#3285)
 - Boiler legionella run energy is kept out of learned boiler demand. (#3248)
 
+### Fixed (after the first line runs)
+
+- Docs formatting of the terminal value review note. (#3288)
+- The full-profile dashboard golden hash is repaired after the boiler card. (#3289)
+- The SoC cap wins over the small-drop rule for the financial hold. (#3290)
+- Diagnostics record why a financial hold was kept or a charge campaign did not start. (#3291)
+
 ### Tests
 
 - Pins: shifting discharge carries no extra wear, zero-benefit charge releases nothing, 31-12 plan with an incomplete 2027 profile, dashboard e2e without missing entities; research test of the terminal battery value. (#3259, #3260, #3262, #3270, #3286)
