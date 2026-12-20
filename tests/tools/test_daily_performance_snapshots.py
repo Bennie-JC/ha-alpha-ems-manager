@@ -441,7 +441,6 @@ def test_snapshot_without_statistics_runs_no_optimum_check(
         raise AssertionError("the optimum check must not run without --statistics")
 
     monkeypatch.setattr(tool, "_check_optimum_not_worse", boom)
-    monkeypatch.setattr()
     code, cap = run(tmp_path, capsys)
     assert code == 0
     assert cap.err == ""
