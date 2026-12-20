@@ -1318,7 +1318,9 @@ def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     quarter = report.get("quarter") or {}
     admitted = report.get("admitted_plan") or {}
     target = report.get("target") or {}
-    intent = quarter.get("intent") or admitted.get("intent") or report.get("intent")
+    # Only the open quarter decides the intent: an admitted-plan or report
+    # intent can be a stale ``grid_charge`` from an earlier round.
+    intent = quarter.get("intent")
     if not isinstance(intent, str) or not intent:
         return {}
     ownership = report.get("ownership") or {}
@@ -1560,10 +1562,20 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     if coordinator.lp_plan_view() is not None:
         # Under the LP the DP outcome is not consulted (#534): the execution
         # view first, else the action of the current LP step.
+        row_action = _lp_current_row_action(coordinator)
         view = _executing_view(coordinator)
-        action = (
-            _executing_action(view) if view else _lp_current_row_action(coordinator)
-        )
+        action = row_action
+        if view:
+            exec_action = _executing_action(view)
+            power = view.get("power_kw")
+            running = (
+                bool(view.get("owned"))
+                and isinstance(power, int | float)
+                and not isinstance(power, bool)
+                and power != 0
+            )
+            # The current LP quarter wins unless an owned command really runs.
+            action = exec_action if exec_action == row_action or running else row_action
         return action if action in ECONOMIC_ACTION_OPTIONS else None
     return None
 

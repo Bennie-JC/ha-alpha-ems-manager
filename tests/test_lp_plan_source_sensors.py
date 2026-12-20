@@ -1136,18 +1136,93 @@ def test_every_row_action_maps_to_an_economic_option():
     )
 
 
-def test_economic_action_follows_the_execution_view_over_the_lp_step(monkeypatch):
+def _exec_coord(
+    *, quarter, admitted=None, report_intent=None, owned=False, power=None, step=None
+):
     coord = fake_coordinator(
-        source="lp",
-        view=_row_view(_row_step(0, charge_ac_kwh=1.0, import_kwh=1.0)),
+        source="lp", view=_row_view(step if step is not None else _row_step(0))
+    )
+    report = {
+        "quarter": quarter,
+        "admitted_plan": admitted or {},
+        "ownership": {"state": "owned" if owned else "shadow"},
+        "power": {"applied_kw": power},
+    }
+    if report_intent:
+        report["intent"] = report_intent
+    coord.data = {"control": {"mode": "active", "execution": report}}
+    return coord
+
+
+def _stale_coord(**kw):
+    return _exec_coord(
+        admitted={"intent": "grid_charge"}, report_intent="grid_charge", **kw
+    )
+
+
+def test_economic_action_ignores_a_stale_admitted_or_report_intent(monkeypatch):
+    coord = _stale_coord(quarter={})
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert sensor_module._executing_view(coord) == {}
+    assert sensor_module._economic_action_value(coord) == ECONOMIC_ACTION_IDLE
+
+
+def test_economic_action_hold_row_beats_a_stale_charge_quarter(monkeypatch):
+    # Planned -0.355 kW with intent hold: the row is a hold, nothing runs.
+    coord = _stale_coord(quarter={"intent": "grid_charge"}, owned=False, power=-0.355)
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert sensor_module._economic_action_value(coord) == ECONOMIC_ACTION_IDLE
+    attrs = sensor_module._economic_action_attributes(coord)
+    assert attrs["owned"] is False
+
+
+@pytest.mark.parametrize(
+    ("intent", "kwargs", "expected"),
+    [
+        ("grid_charge", {}, ECONOMIC_ACTION_CHARGE),
+        ("net_export", {}, ECONOMIC_ACTION_EXPORT),
+    ],
+)
+def test_economic_action_follows_the_execution_view_over_the_lp_step(
+    monkeypatch, intent, kwargs, expected
+):
+    # An owned command with applied power runs, so it wins over a hold row.
+    coord = _exec_coord(quarter={"intent": intent}, owned=True, power=3.0)
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert sensor_module._economic_action_value(coord) == expected
+    attrs = sensor_module._economic_action_attributes(coord)
+    assert attrs["owned"] is True and attrs["power_kw"] == 3.0
+
+
+def test_economic_action_view_and_row_agree(monkeypatch):
+    step = _row_step(0, charge_ac_kwh=1.0, import_kwh=1.0)
+    coord = _exec_coord(
+        quarter={"intent": "grid_charge"}, owned=False, power=None, step=step
     )
     monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
-    monkeypatch.setattr(
-        sensor_module, "_executing_view", lambda _c: {"intent": "net_export"}
-    )
-    monkeypatch.setattr(sensor_module, "_executing_action", lambda _v: "export")
     _at(monkeypatch, ANCHOR + timedelta(minutes=5))
-    assert sensor_module._economic_action_value(coord) == ECONOMIC_ACTION_EXPORT
+    assert sensor_module._economic_action_value(coord) == ECONOMIC_ACTION_CHARGE
+
+
+@pytest.mark.parametrize(("owned", "power"), [(False, 3.0), (True, 0), (True, None)])
+def test_economic_action_row_wins_when_no_owned_command_runs(monkeypatch, owned, power):
+    coord = _exec_coord(quarter={"intent": "net_export"}, owned=owned, power=power)
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert sensor_module._economic_action_value(coord) == ECONOMIC_ACTION_IDLE
+
+
+def test_steering_status_ignores_a_stale_charge_intent(monkeypatch):
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert ss._executable_action(_stale_coord(quarter={})) is False
+    running = _exec_coord(quarter={"intent": "grid_charge"}, owned=True, power=2.0)
+    assert ss._executable_action(running) is True
 
 
 def test_economic_action_attributes_carry_the_lp_meta(monkeypatch):
