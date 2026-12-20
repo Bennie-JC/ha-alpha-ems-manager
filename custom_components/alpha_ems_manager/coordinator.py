@@ -774,6 +774,7 @@ from .ems_runtime.roles import (
     read_role_w,
     role_entities,
     sample_roles,
+    unmapped_role_sources,
 )
 from .ems_runtime.weather_notice import WeatherNotice
 from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
@@ -2663,6 +2664,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._grid_export_accumulator: QuarterAccumulator | None = None
         #: Sub-meter energy per classified device role (EMS-NG, additive evidence).
         self._role_entities: dict[str, tuple[str, ...]] = {}
+        #: Role statistics skipped at setup: no power mapping and a non-power state.
+        self._role_unmapped: tuple[str, ...] = ()
         #: Recognised legionella runs (restored from the runtime store).
         self.legionella_tracker = LegionellaTracker()
         self._role_accumulators: dict[str, QuarterAccumulator] = {}
@@ -3881,7 +3884,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.config.grid_power_entity
             else None
         )
-        self._role_entities = role_entities(ev_options(self))
+        self._role_entities = role_entities(ev_options(self), self.hass)
+        self._role_unmapped = unmapped_role_sources(ev_options(self), self.hass)
+        if self._role_unmapped:
+            _LOGGER.warning(
+                "Role sub-meters without a usable power entity are skipped: %s. "
+                "Map a power entity for them in the device options",
+                ", ".join(self._role_unmapped),
+            )
         self._role_accumulators = build_role_accumulators(self._role_entities, tz)
         # Charging only, and the load sanitiser for the same reason the grid pair
         # uses it: once the configured sign is resolved this is a plain
