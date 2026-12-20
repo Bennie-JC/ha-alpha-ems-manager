@@ -1235,6 +1235,17 @@ def _restore_backup_reserve(coordinator: Any) -> None:
         age_s=age,
         now_utc=dt_util.utcnow().timestamp(),
     )
+    # The start of the continuous financial raise survives a restart, so the
+    # 12 h cap keeps counting from the real start of the hold. Unusable values
+    # (unparseable, in the future, older than the cap) restore as None.
+    coordinator._financial_anchor = None
+    stored = raw.get("financial_anchor") if isinstance(raw, dict) else None
+    if isinstance(stored, str) and (anchor := dt_util.parse_datetime(stored)):
+        if anchor.tzinfo is None:
+            anchor = anchor.replace(tzinfo=dt_util.UTC)
+        held = (dt_util.utcnow() - anchor).total_seconds()
+        if 0 <= held < FINANCIAL_MAX_RAISE_S:
+            coordinator._financial_anchor = anchor
 
 
 def _probe_unit(raw: Any) -> int:
@@ -3462,8 +3473,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             season_reserve_pct=self._season_reserve_percent(now),
             **financial,
         )
-        if writer.to_dict() != before or writer.mismatch != before_mismatch:
-            self.runtime_store.set_section("backup_reserve", writer.to_dict())
+        # The anchor lives on the coordinator, so the writer state alone does not
+        # change when it is set or cleared: compare it with the stored one too.
+        anchor = getattr(self, "_financial_anchor", None)
+        anchor_iso = anchor.isoformat() if anchor is not None else None
+        stored = self.runtime_store.get("backup_reserve")
+        stored_anchor = (
+            stored.get("financial_anchor") if isinstance(stored, dict) else None
+        )
+        if (
+            writer.to_dict() != before
+            or writer.mismatch != before_mismatch
+            or anchor_iso != stored_anchor
+        ):
+            self.runtime_store.set_section(
+                "backup_reserve",
+                {**writer.to_dict(), "financial_anchor": anchor_iso},
+            )
 
     @staticmethod
     def _season_reserve_percent(now: datetime) -> float:
