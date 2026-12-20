@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .score import ForecastScore
@@ -439,4 +439,100 @@ def apply_bias_factor(series: ForecastSeries, factor: float) -> ForecastSeries:
         p10=tuple(v * f for v in series.p10),
         p50=tuple(v * f for v in series.p50),
         p90=tuple(v * f for v in series.p90),
+    )
+
+
+#: Intraday correction bands (local hours, start inclusive, end exclusive).
+INTRADAY_BANDS: tuple[tuple[int, int], ...] = ((6, 12), (12, 18), (18, 24))
+#: The intraday factor stays within 1 +/- this bound.
+INTRADAY_MAX_DEVIATION = 0.15
+#: A finished band with fewer realised quarters than this gives factor 1.
+INTRADAY_MIN_EVIDENCE_QUARTERS = 8
+#: Shrink weight is ``n / (n + INTRADAY_SHRINK_QUARTERS)``.
+INTRADAY_SHRINK_QUARTERS = 16
+
+
+def _band_of(local: datetime) -> int:
+    """Index of the band holding the local time; -1 before the first band."""
+    for index, (lo, hi) in enumerate(INTRADAY_BANDS):
+        if lo <= local.hour < hi:
+            return index
+    return -1
+
+
+def intraday_factors(
+    quarters: Mapping[datetime, tuple[float, float]],
+    day: date,
+    now: datetime,
+    tz: tzinfo,
+) -> dict[int, float]:
+    """Factor per finished band of ``day`` from the realised ``(actual, forecast)``.
+
+    ``quarters`` maps a quarter start (aware) to the realised and the forecast
+    kWh. Only finished bands with enough finite quarters get a factor; it is the
+    actual/forecast ratio shrunk towards 1 and bounded by ``INTRADAY_MAX_DEVIATION``.
+    """
+    now_local = now.astimezone(tz)
+    if now_local.date() != day:
+        return {}
+    current = _band_of(now_local)
+    sums: dict[int, list[float]] = {}
+    for start, pair in quarters.items():
+        local = start.astimezone(tz)
+        band = _band_of(local)
+        if local.date() != day or band < 0 or band >= current:
+            continue
+        actual, forecast = _finite(pair[0]), _finite(pair[1])
+        if actual is None or forecast is None or actual < 0 or forecast <= 0:
+            continue
+        bucket = sums.setdefault(band, [0.0, 0.0, 0.0])
+        bucket[0] += actual
+        bucket[1] += forecast
+        bucket[2] += 1
+    out: dict[int, float] = {}
+    for band, (actual, forecast, n) in sums.items():
+        if n < INTRADAY_MIN_EVIDENCE_QUARTERS:
+            continue
+        weight = n / (n + INTRADAY_SHRINK_QUARTERS)
+        factor = 1.0 + weight * (actual / forecast - 1.0)
+        out[band] = min(
+            max(factor, 1.0 - INTRADAY_MAX_DEVIATION), 1.0 + INTRADAY_MAX_DEVIATION
+        )
+    return out
+
+
+def apply_intraday_factors(
+    series: ForecastSeries,
+    quarters: Mapping[datetime, tuple[float, float]],
+    day: date,
+    now: datetime,
+    tz: tzinfo,
+) -> ForecastSeries:
+    """Scale the quarters of today's later bands by the latest finished band's factor.
+
+    A quarter in band ``b`` uses the factor of the nearest finished band before
+    ``b``, so the band itself, earlier bands, a band still running as a source
+    and other days never feed or receive a factor.
+    """
+    factors = intraday_factors(quarters, day, now, tz)
+    if not factors:
+        return series
+    step = timedelta(minutes=series.step_minutes)
+    scale: list[float] = []
+    for i in range(len(series.p50)):
+        local = (series.start + i * step).astimezone(tz)
+        band = _band_of(local)
+        f = 1.0
+        if local.date() == day:
+            earlier = [b for b in factors if b < band]
+            if earlier:
+                f = factors[max(earlier)]
+        scale.append(f)
+    if all(f == 1.0 for f in scale):
+        return series
+    return replace(
+        series,
+        p10=tuple(v * f for v, f in zip(series.p10, scale, strict=True)),
+        p50=tuple(v * f for v, f in zip(series.p50, scale, strict=True)),
+        p90=tuple(v * f for v, f in zip(series.p90, scale, strict=True)),
     )

@@ -151,7 +151,7 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
-from .ems.forecast.error_trend import apply_bias_factor
+from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
 from .ems.forecast.load_components import (
     BOILER_OK,
     FALLBACK_NO_HEATING,
@@ -1547,8 +1547,13 @@ def _bias_scaled(
     picked: tuple[ForecastSeries | None, str],
     learned_source: str,
     view: RefreshView,
+    now: datetime | None = None,
 ) -> tuple[ForecastSeries | None, str]:
-    """Scale the learned series by its own bias factor (never raises)."""
+    """Scale the learned series by its own bias factor (never raises).
+
+    The load series also gets the intraday correction of today's later bands.
+    """
+    now = now or datetime.now(UTC)
     series, source = picked
     if series is None or source != learned_source:
         return picked
@@ -1560,7 +1565,18 @@ def _bias_scaled(
 
         state = restore_bias_correction(coordinator)
         factor, _source, _reason = state.effective(quantity, view.today)
-        return apply_bias_factor(series, factor), source
+        scaled = apply_bias_factor(series, factor)
+        quarters = getattr(coordinator, "_ems_intraday_load", None)
+        if quantity == "load" and quarters:
+            # Recomputed each round from today's realised quarters, not stored.
+            scaled = apply_intraday_factors(
+                scaled,
+                quarters,
+                view.today,
+                now,
+                view.tz,
+            )
+        return scaled, source
     except Exception as err:
         _LOGGER.warning("EMS %s bias correction skipped (%s)", quantity, err)
         return picked
@@ -1571,7 +1587,7 @@ def _load_series(
 ) -> tuple[ForecastSeries | None, str]:
     """The LP load series, scaled by the learned load bias factor when learned."""
     picked = _load_series_unscaled(coordinator, now, view, legacy)
-    return _bias_scaled(coordinator, "load", picked, LOAD_SOURCE_LEARNED, view)
+    return _bias_scaled(coordinator, "load", picked, LOAD_SOURCE_LEARNED, view, now)
 
 
 def _pv_series(
