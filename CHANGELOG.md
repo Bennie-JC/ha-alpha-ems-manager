@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.85]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.85.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.85.md). All proof is synthetic.
+
+### Added
+
+- Tariff catalogue: an unconfirmed Zonneplan `fixed_monthly` component of 6.25 EUR (status `assumed`, `confirmed: false`) in the 2027 profile (version 2). The source states neither a VAT basis nor a year. The calculator counts only confirmed `fixed_monthly` components, so it is never priced and a confirmation of the other components leaves it unconfirmed. (#3188; PR #3189)
+
+### Changed
+
+- Tariff catalogue: the 2027 statutory energy tax is 0.08802 EUR/kWh excl. VAT (was 0.088), source Rijksoverheid table 35; its status stays `announced`. The built-in fallback in `ems/tariffs/rules.py` (`RULES_2027`) carries the same value. (#3188; PR #3189)
+- Tariff catalogue: `data_version` 16 (was 15), with `generated_at` and the `registry_index.json` checksum updated. (#3188; PR #3189)
+- Docs: `docs/en/economics.md` and `docs/nl/economics.md` name 0.08802 and link the Rijksoverheid source for the 2027 energy tax and the tax reduction rows. (#3188; PR #3189)
+
+### Tests
+
+- New tests that Zonneplan 2027 `fixed_monthly` is unconfirmed and not priced, and stays unconfirmed after confirming the other components (`tests/test_supplier_catalogue.py`); the expected registry entry in `tests/ems/test_tariffs_registry_fields.py`. (#3188)
+- Updated tests for the 2027 energy tax 0.08802 and `data_version` 16 in the tariff registry, rules, statutory, rule status, automatic rules, from-options, registry notice, statutory wiring and year transition tests. (#3188)
+
 ## [1.0.0-beta.84]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.84.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.84.md). All proof is synthetic.
