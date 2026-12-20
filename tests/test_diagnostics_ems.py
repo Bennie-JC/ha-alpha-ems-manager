@@ -312,6 +312,7 @@ def test_non_steerable_block_holds_only_numbers_and_counts() -> None:
         "non_steerable_share",
         "violations_by_code",
         "not_executable_by_reason",
+        "hold_reason_by_reason",
     }
     assert block["non_steerable_share"] == 0.75
     assert not any(ENTITY_ID.match(k) for k in block["not_executable_by_reason"])

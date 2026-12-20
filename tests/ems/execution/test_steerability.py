@@ -137,3 +137,24 @@ def test_runner_diagnostics_block_after_select():
     runner.non_steerable_source = selector
     block = runner.diagnostics()["non_steerable"]
     assert block["total_quarters"] == 4 and block["steerable_quarters"] == 1
+
+
+def test_hold_reason_is_counted_apart_and_does_not_make_a_row_non_steerable() -> None:
+    """#3276: a floor-held quarter keeps its cause but is steerable."""
+    from dataclasses import replace
+
+    p = plan(step(0), step(1))
+    rows = plan_to_quarter_rows(p, NOW)
+    rows = (
+        replace(rows[0], not_executable=None, hold_reason="hold_not_executable"),
+        replace(
+            rows[1],
+            not_executable="hold_not_executable",
+            hold_reason="hold_not_executable",
+        ),
+    )
+    stats = sm.count_non_steerable(p, rows, None, NOW)
+    assert stats.steerable_quarters == 1
+    assert stats.not_executable_by_reason == {"hold_not_executable": 1}
+    assert stats.hold_reason_by_reason == {"hold_not_executable": 2}
+    assert stats.as_dict()["hold_reason_by_reason"] == {"hold_not_executable": 2}

@@ -121,7 +121,11 @@ def test_threshold_builds_no_hold_command(threshold) -> None:
     _s, _o, _p, held, reasons = _plan(problem, hold_executable=flag)
     rows = plan_to_quarter_rows(held, START)
     rows = tuple(
-        ems_runner._held_row(r, reasons[st.step]) if st.step in reasons else r
+        ems_runner._held_row(
+            r, reasons[st.step], st.discharge_ac_kwh > ems_runner._NATURAL_TOL_KWH
+        )
+        if st.step in reasons
+        else r
         for st, r in zip(held.steps, rows, strict=True)
     )
     assert rows
@@ -129,7 +133,8 @@ def test_threshold_builds_no_hold_command(threshold) -> None:
     assert holds
     # every hold row is display-only: it carries a not-executable reason, so no
     # dispatch HOLD (mode 2, power 0) is ever written for it
-    assert all(r.not_executable is not None for r in holds)
+    # (#3276: a quarter the floor holds names the cause in ``hold_reason``)
+    assert all(r.not_executable is not None or r.hold_reason for r in holds)
     assert all(
         t.step_has_no_battery_command(st, START, True, flag)
         for st, r in zip(held.steps, rows, strict=True)

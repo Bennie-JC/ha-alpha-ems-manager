@@ -29,6 +29,10 @@ class NonSteerableStats:
     steerable_quarters: int
     violations_by_code: dict[str, int] = field(default_factory=dict)
     not_executable_by_reason: dict[str, int] = field(default_factory=dict)
+    #: Rows whose plain hold is not executed as a hold but whose action is
+    #: executable (the floor holds it, or it self-consumes), per cause. Not
+    #: counted as non-steerable by themselves.
+    hold_reason_by_reason: dict[str, int] = field(default_factory=dict)
 
     @property
     def non_steerable_quarters(self) -> int:
@@ -49,6 +53,7 @@ class NonSteerableStats:
             "non_steerable_share": self.non_steerable_share,
             "violations_by_code": dict(self.violations_by_code),
             "not_executable_by_reason": dict(self.not_executable_by_reason),
+            "hold_reason_by_reason": dict(self.hold_reason_by_reason),
         }
 
 
@@ -79,6 +84,7 @@ def count_non_steerable(
     by_reason: Counter[str] = Counter(
         r.not_executable for r in rows if r.not_executable
     )
+    by_hold_reason: Counter[str] = Counter(r.hold_reason for r in rows if r.hold_reason)
     steerable = sum(
         1
         for r in rows
@@ -89,4 +95,5 @@ def count_non_steerable(
         steerable_quarters=steerable,
         violations_by_code=dict(by_code),
         not_executable_by_reason=dict(by_reason),
+        hold_reason_by_reason=dict(by_hold_reason),
     )

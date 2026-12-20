@@ -2874,9 +2874,13 @@ class ShadowRunner:
                     price = float(inputs.problem.import_price[0])
                 except Exception:
                     _LOGGER.debug("Plan-execution price read failed", exc_info=True)
+                planned_kwh = step.charge_ac_kwh - step.discharge_ac_kwh
+                modelled_kwh = self._modelled_self_consume_kwh(coordinator, action)
+                if modelled_kwh is not None:
+                    planned_kwh = modelled_kwh
                 self.plan_execution.plan(
                     _quarter_floor(now),
-                    step.charge_ac_kwh - step.discharge_ac_kwh,
+                    planned_kwh,
                     no_command=no_command,
                     import_kwh=step.import_kwh,
                     day=_quarter_floor(now).astimezone(view.tz).date(),
@@ -2896,6 +2900,33 @@ class ShadowRunner:
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
         return outcome
+
+    def _modelled_self_consume_kwh(
+        self, coordinator: Any, action: str | None
+    ) -> float | None:
+        """Signed net battery AC energy (kWh) the plan view models for step 0.
+
+        A hold the executor does not write runs as self-consumption: the plan
+        view then shows ``self_consume`` with the modelled discharge, while the
+        LP step has no battery flow (#3278). The value comes from the very series
+        the plan view publishes, so the two cannot drift apart. ``None`` when
+        the quarter is not such a modelled hold: the LP step's own energy stays.
+        """
+        if action != ACTION_HOLD or self.last_plan_view is None:
+            return None
+        try:
+            from .sensor import _lp_series  # lazy: sensor imports this module
+
+            view = self.last_plan_view
+            rows = _lp_series(coordinator, view)
+            # Step 0 of the plan is the quarter being recorded.
+            if not rows or rows[0]["action"] != ACTION_SELF_CONSUME:
+                return None
+            kwh = float(rows[0]["battery_kw"]) * view.step_h
+            return kwh if math.isfinite(kwh) else None
+        except Exception:
+            _LOGGER.debug("Modelled self-consume read failed", exc_info=True)
+            return None
 
     def _record_ev_week(self, inputs: Any, plan: Any, plan_start: datetime) -> None:
         """Store the planned EV quarters for the weekly metrics; never raises."""
@@ -4397,21 +4428,23 @@ def mark_modelled_rows(
     return tuple(out), skipped
 
 
-def _held_row(row: RowSpec, reason: str) -> RowSpec:
+def _held_row(row: RowSpec, reason: str, discharging: bool = False) -> RowSpec:
     """``row`` carrying the hold ``reason``.
 
     A hold the executor cannot write is modelled as self-consumption in the
-    rounded plan, but the LP plan series shows it as the hold it is (0 kW).
-    The published decision must carry the same action, so the row keeps
-    ``hold`` (#2738); a real discharge never has ``HOLD_NOT_EXECUTABLE``.
+    rounded plan. ``discharging`` says whether the battery really discharges in
+    that quarter (the floor does not hold it); the row then states the
+    executable action ``self_consume`` (#3276) and keeps ``not_executable``,
+    because the planned hold is genuinely not executed. When the floor already
+    holds the battery the quarter is physically the hold the LP planned: the
+    row is ``hold`` with the cause in ``hold_reason`` only, so it does not count
+    as not executable (#2738, #3276). The cause is always in ``hold_reason``.
     """
-    if (
-        reason == HOLD_NOT_EXECUTABLE
-        and row.action == ACTION_SELF_CONSUME
-        and row.battery_kwh == 0.0
-    ):
-        return replace(row, action=ACTION_HOLD, not_executable=reason)
-    return replace(row, not_executable=reason)
+    if reason != HOLD_NOT_EXECUTABLE:
+        return replace(row, not_executable=reason)
+    if discharging or row.action not in (ACTION_HOLD, ACTION_SELF_CONSUME):
+        return replace(row, not_executable=reason, hold_reason=reason)
+    return replace(row, action=ACTION_HOLD, not_executable=None, hold_reason=reason)
 
 
 def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
@@ -5632,7 +5665,9 @@ class LiveSelector:
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(
-                    _held_row(r, held[st.step]) if st.step in held else r
+                    _held_row(r, held[st.step], st.discharge_ac_kwh > _NATURAL_TOL_KWH)
+                    if st.step in held
+                    else r
                     for st, r in zip(rounded.steps, quarter_rows, strict=True)
                 )
             rows, skipped = mark_modelled_rows(

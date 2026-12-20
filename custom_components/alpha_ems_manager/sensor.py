@@ -2004,14 +2004,20 @@ _LP_SERIES_MEMO: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], list]] = 
 )
 
 
-def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
+def _lp_series(
+    coordinator: AlphaEmsCoordinator, view: Any = None
+) -> list[dict[str, Any]]:
     """Return the per-quarter LP series, empty without a plan view (#530).
+
+    ``view`` overrides the coordinator's display view (the runner books the
+    plan it just solved before the source is chosen, #3278).
 
     Memoised per coordinator on all seven ``lp_series_rows`` inputs: the plan view
     by identity (a new solve replaces it), the others by equality. Callers only
     read the returned list.
     """
-    view = coordinator.display_plan_view()
+    if view is None:
+        view = coordinator.display_plan_view()
     if view is None:
         return []
     config = getattr(coordinator, "config", None)
