@@ -638,8 +638,15 @@ def test_lp_daily_delta_is_read_from_the_lp_sealed_days_ascending_and_bounded():
     assert len(rows) == 31 and dates == sorted(dates)
     assert out["daily_delta_through"] == "2030-01-09" == dates[-1]
     assert out["daily_delta_unit"] == "EUR"
-    assert rows[-1] == {"date": "2030-01-09", "delta_eur": 1.01, "sealed": True}
-    # the SoC revaluation never enters the per-day delta
+    assert rows[-1] == {
+        "date": "2030-01-09",
+        "delta_eur": 1.01,
+        "soc_adjust_eur": 9.0,
+        "total_eur": 10.01,
+        "sealed": True,
+    }
+    # the SoC revaluation never enters the per-day delta, it is only exposed
+    assert out["daily_delta_basis"] == "realised_excluding_soc_revaluation"
 
 
 def test_lp_daily_delta_sums_to_the_cumulative_figure_and_skips_gaps():
