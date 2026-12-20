@@ -833,3 +833,17 @@ async def test_a_malformed_stored_release_failure_reads_as_false(
         coord = await _real_setup(hass, c)
     snap = coord.backup_reserve.snapshot()
     assert (snap["release_failed"], snap["release_failed_at"]) == (False, None)
+
+
+async def test_the_write_log_survives_the_real_restore_path(setup) -> None:
+    from custom_components.alpha_ems_manager.diagnostics import backup_reserve_block
+
+    s = setup
+    log = [
+        {"at": f"t{i}", "level": 35 + i, "kind": "financial", "reason": f"r{i}"}
+        for i in range(4)
+    ]
+    s.coord.runtime_store.set_section("backup_reserve", {**_saved(s), "write_log": log})
+    coord_mod._restore_backup_reserve(s.coord)
+    assert backup_reserve_block(s.coord.backup_reserve)["write_log_today"] == log
+    assert s.coord.backup_reserve.to_dict()["write_log"] == log
