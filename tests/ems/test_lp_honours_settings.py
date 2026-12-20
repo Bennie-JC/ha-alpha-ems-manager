@@ -218,8 +218,9 @@ def test_bridge_passes_the_effective_hurdle_wear_and_switch() -> None:
 def test_bridge_defaults_add_no_hurdle_and_the_derived_default_wear() -> None:
     problem = bridge.build_problem_inputs(_snap()).inputs.problem
     assert problem.hurdle_eur_kwh == 0.0
-    # 9750 EUR net / (10000 cycles x 10 kWh), per DC kWh discharged (2 x throughput)
-    assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(0.0975)
+    # #3117: wear is derived on the usable capacity (10 kWh nominal, 9 kWh
+    # usable), not the nominal one: 9750 EUR net / (10000 cycles x 9 kWh).
+    assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(9750 / (10000 * 9))
     assert problem.allow_grid_charging is True
 
 
