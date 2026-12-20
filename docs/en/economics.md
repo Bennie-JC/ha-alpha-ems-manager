@@ -224,6 +224,12 @@ Diagnostics also carries `net_cash_flow_eur`: import less export. There, a **neg
 value means money came in. That is not a profit and does not belong in a sum with the
 rest.
 
+The daily figures of the last closed day can differ in sign and size on purpose:
+`daily_delta_eur` is the realised amount without the SoC revaluation, the
+`savings_vs_self_consumption` sensor has its own `basis`, and `saving_vs_baseline_eur` is
+baseline cost minus realised cost. They differ in the SoC revaluation, the baseline
+definition and the day boundary, so do not compare them one to one.
+
 ### So which amounts may you add?
 
 There is an attribute for that: **`figure_basis`**. It names the basis of every amount on
@@ -294,6 +300,11 @@ days are never re-rated when the configured rate changes. The attributes
 `wear_rate_min_eur_per_dc_kwh` and `wear_rate_max_eur_per_dc_kwh` show the range of rates
 across the summed days, so a mixed-rate sum is visible. They are empty (unknown, never 0)
 for days sealed before the rate was recorded.
+Sealed days are not re-rated on purpose: the figures are the history as it was booked. The
+attribute `wear_rate_applied_now_eur_per_dc_kwh` shows the rate applied now (the same value as
+`wear_cost.value` in the diagnostics), so a difference with the sealed range is visible. The
+diagnostics block `wear_cost.wear_rate_audit` lists the sealed and stored evaluation rate per
+day and flags a difference. Wear is counted once, in the total.
 
 ---
 

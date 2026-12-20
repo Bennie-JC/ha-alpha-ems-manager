@@ -264,3 +264,70 @@ async def test_entry_removal_removes_finance_store(
     assert key in hass_storage
     await async_remove_entry(hass, setup_integration)
     assert key not in hass_storage
+
+
+def _open_row(day: str) -> dict[str, Any]:
+    return day_history.encode_row(
+        day_history.build_day_row(day, "1.0.0", None, 4.0, "", 1.0, 0.1, 0.5, None)
+    )
+
+
+_EVAL = {
+    "actual_net_cost_eur": 2.0,
+    "plain_self_consumption_cost_eur": 3.0,
+    "missed_eur": 0.5,
+}
+
+
+async def test_complete_row_fills_open_figures_and_keeps_the_rest(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    before = _open_row("2026-06-01")
+    store.put_row("2026-06-01", before)
+    assert store.complete_row("2026-06-01", _EVAL, {}) is True
+    row = store.get_row("2026-06-01")
+    for name, value in _EVAL.items():
+        assert row[name] == value
+        assert name not in row["reasons"]
+    for name in (
+        "cost_without_battery_eur",
+        "planned_net_cost_eur",
+        "wear_eur",
+        "cycles",
+        "version",
+        "efficiency_source",
+    ):
+        assert row[name] == before[name]
+    await store.async_flush()
+    assert (await _restart(hass)).get_row("2026-06-01") == row
+
+
+async def test_complete_row_never_overwrites_a_value(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    first = _open_row("2026-06-01")
+    first["actual_net_cost_eur"] = 9.0
+    first["reasons"].pop("actual_net_cost_eur", None)
+    store.put_row("2026-06-01", first)
+    assert store.complete_row("2026-06-01", _EVAL, {}) is True
+    row = store.get_row("2026-06-01")
+    assert row["actual_net_cost_eur"] == 9.0
+    assert row["missed_eur"] == 0.5
+    assert store.complete_row("2026-06-01", _EVAL, {}) is False
+
+
+async def test_complete_row_leaves_unknown_day_readonly_and_unusable_values(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    store.put_row("2026-06-01", _open_row("2026-06-01"))
+    assert store.complete_row("2026-06-02", _EVAL, {}) is False
+    none_values = dict.fromkeys(_EVAL)
+    assert store.complete_row("2026-06-01", none_values, {}) is False
+    assert store.complete_row("2026-06-01", {"missed_eur": float("nan")}, {}) is False
+    row = store.get_row("2026-06-01")
+    assert row["actual_net_cost_eur"] is None
+    assert row["reasons"]["actual_net_cost_eur"] == "no_evaluation"
+    store._read_only = True
+    assert store.complete_row("2026-06-01", _EVAL, {}) is False
+    assert store.get_row("2026-06-01")["missed_eur"] is None

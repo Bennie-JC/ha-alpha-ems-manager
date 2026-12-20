@@ -265,6 +265,7 @@ def test_comparison_settles_the_stored_day_in_euros() -> None:
     assert out["regret_eur"] == 0.5
     assert out["issued_plan_cost_eur"] == 2.25
     assert out["saving_vs_baseline_eur"] == 1.5  # baseline - realised
+    assert out["basis"] == "baseline_cost_minus_realised_cost"
     assert out["realised_end_soc_kwh"] == 4.0
     assert out["baseline_end_soc_kwh"] == 3.0
     assert out["labels"]["realised_cost_eur"] == "derived"
@@ -295,6 +296,7 @@ def test_comparison_names_the_reason_for_a_missing_figure() -> None:
     cmp = out["comparison"]
     assert cmp["baseline_cost_eur"] is None
     assert cmp["saving_vs_baseline_eur"] is None
+    assert cmp["basis"] is None
     assert cmp["realised_cost_eur"] == 2.0
     assert cmp["reason"] == "no_baseline"
 
