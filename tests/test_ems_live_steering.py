@@ -2217,3 +2217,69 @@ def test_a_step_past_the_plan_horizon_leaves_the_command_unknown(policy, floor):
     _hook(coord, idle, later)
     assert coord.ems_live.source == "lp"
     assert coord.ems_live.commanded_battery_kw is None
+
+
+# --- steering status of the start check through the real selector (#3219) -----
+
+
+def _status_of(selector, at):
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    coordinator = SimpleNamespace(
+        control_mode="active",
+        entry=SimpleNamespace(data={}, options={}),
+        ems_live=selector,
+        lp_plan_view=lambda: None,
+    )
+    with patch.object(ss.dt_util, "utcnow", return_value=at):
+        return ss.status_report(coordinator)["state"]
+
+
+@pytest.mark.parametrize("reserve", ["off", "on-not-raised", "on-raised"])
+def test_marker_restart_shows_start_check_until_the_first_round(reserve):
+    # off / on-not-raised / on-raised only differ in the floor the gate sees.
+    floor = {"off": None, "on-not-raised": 0.0, "on-raised": 4.0}[reserve]
+    kw = {} if floor is None else {"reserve_floor_kwh": floor}
+    selector = ems_runner.LiveSelector()
+    selector.arm_restart(True)
+    at = selector.armed_at + timedelta(seconds=2)
+    # Gate pending because the reserve floor is not in place yet.
+    _gate_select(selector, reserve_ready=False, **kw)
+    assert selector.reason == "lp_gate_pending"
+    assert _status_of(selector, at) == "battery.startup_check"
+    assert selector.chain.recovery_started_at is None
+    _gate_select(selector, reserve_ready=True, **kw)
+    assert selector.gate_pending is False
+    assert _status_of(selector, at) != "battery.startup_check"
+    assert selector.chain.recovery_started_at is None
+
+
+def test_stuck_gate_shows_recovering_after_the_start_check_window():
+    from custom_components.alpha_ems_manager.steering_status import (
+        STARTUP_CHECK_MAX_SECONDS,
+    )
+
+    selector = ems_runner.LiveSelector()
+    selector.arm_restart(True)
+    for _ in range(5):
+        _gate_select(selector, reserve_ready=False)
+        assert selector.reason == "lp_gate_pending"
+        assert selector.chain.recovery_started_at is None
+    armed = selector.armed_at
+    inside = armed + timedelta(seconds=STARTUP_CHECK_MAX_SECONDS)
+    past = armed + timedelta(seconds=STARTUP_CHECK_MAX_SECONDS + 60)
+    assert _status_of(selector, inside) == "battery.startup_check"
+    assert _status_of(selector, past) == "battery.recovering"
+    assert selector.chain.recovery_started_at is None
+
+
+def test_cold_restart_shows_recovering_until_three_ok_rounds():
+    selector = ems_runner.LiveSelector()
+    selector.arm_restart(False)
+    at = selector.armed_at + timedelta(seconds=2)
+    _gate_select(selector)
+    assert _status_of(selector, at) == "battery.recovering"
+    _gate_select(selector)
+    assert _status_of(selector, at) == "battery.recovering"
+    _gate_select(selector)
+    assert _status_of(selector, at) != "battery.recovering"

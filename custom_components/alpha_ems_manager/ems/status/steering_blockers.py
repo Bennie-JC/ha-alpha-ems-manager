@@ -43,6 +43,8 @@ STEP_NOT_AVAILABLE = "steering.step.not_available_in_release"
 # Codes that reuse a refusal code from ``safety`` end in that constant.
 BLOCKER_NOT_PLANNED = "not_planned"
 BLOCKER_RECOVERING = "recovering"
+#: The normal start check after a restart (battery only); not a recovery.
+BLOCKER_STARTUP_CHECK = "startup_check"
 #: The reserve recovery expired; takes precedence over ``recovering``.
 BLOCKER_RECOVERY_TIMED_OUT = "recovery_timed_out"
 BLOCKER_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
@@ -83,6 +85,8 @@ class SteeringFacts:
     dry_run: bool = True
     lp_plan_exists: bool = False
     lp_recovering: bool = False
+    #: The first-action gate is pending right after a valid-marker restart.
+    lp_startup_check: bool = False
     #: The recovery expired (fallback reason ``recovery_timeout``).
     lp_recovery_timed_out: bool = False
     #: Cause of the expired recovery as text placeholders (``ok_solves``,
@@ -151,6 +155,8 @@ def _battery(f: SteeringFacts) -> list[Blocker]:
         out.append(_b(COMPONENT_BATTERY, BLOCKER_TARIFFS_UNCONFIRMED))
     elif f.lp_recovery_timed_out:
         out.append(timed_out_blocker(COMPONENT_BATTERY, f.recovery_cause))
+    elif f.lp_startup_check:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_STARTUP_CHECK))
     elif f.lp_recovering:
         out.append(_b(COMPONENT_BATTERY, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:

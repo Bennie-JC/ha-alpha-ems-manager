@@ -175,10 +175,108 @@ def test_lp_recovering_is_unchanged(component):
 
 @pytest.mark.parametrize("component", COMPONENTS)
 def test_gate_pending_still_shows_recovering(component):
-    codes = _codes(_steering_coordinator("lp_gate_pending"), component)
+    # A cold start (no valid marker) keeps the recovering status.
+    coordinator = _steering_coordinator("lp_gate_pending")
+    codes = _codes(coordinator, component)
     assert f"{component}.recovering" in codes
     assert f"{component}.recovery_timed_out" not in codes
     assert f"{component}.not_planned" not in codes
+    assert "battery.startup_check" not in _codes(coordinator, "battery")
+
+
+# -- battery start check after a restart with a valid marker (#3219) ------------
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+
+from custom_components.alpha_ems_manager import steering_status as _ss  # noqa: E402
+
+_ARMED = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+
+
+def _marker_coordinator(
+    *, marker=True, streak=3, recovery=None, armed_at=_ARMED, reason="lp_gate_pending"
+):
+    coordinator = _steering_coordinator(reason)
+    coordinator.ems_live.marker_honoured = marker
+    coordinator.ems_live.armed_at = armed_at
+    coordinator.ems_live.chain = SimpleNamespace(
+        ok_streak=streak, recovery_started_at=recovery
+    )
+    return coordinator
+
+
+def _at(seconds):
+    return patch.object(
+        _ss.dt_util, "utcnow", return_value=_ARMED + timedelta(seconds=seconds)
+    )
+
+
+def _state(coordinator, seconds=1):
+    with _at(seconds):
+        return _ss.status_report(coordinator)["state"]
+
+
+def test_marker_start_check_shows_startup_check_not_recovering():
+    coordinator = _marker_coordinator()
+    with _at(1):
+        report = _ss.status_report(coordinator)
+        facts = _ss.build_facts(coordinator)
+    assert report["state"] == "battery.startup_check"
+    assert "battery.recovering" not in [b["code"] for b in report["blockers"]]
+    # The device facts keep the recovering fact for EV, boiler and airco.
+    assert facts.lp_recovering is True and facts.lp_startup_check is True
+
+
+@pytest.mark.parametrize("component", ["ev", "boiler", "airco"])
+def test_start_check_keeps_recovering_for_the_other_components(component):
+    with _at(1):
+        codes = _codes(_marker_coordinator(), component)
+    assert f"{component}.recovering" in codes
+    assert not any("startup_check" in c for c in codes)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"marker": False},
+        {"marker": False, "streak": 0},
+        {"streak": 2},
+        {"recovery": _ARMED},
+        {"armed_at": None},
+        {"armed_at": "yesterday"},
+    ],
+    ids=["no-marker", "cold", "short-streak", "open-recovery", "no-arm", "bad-arm"],
+)
+def test_other_pending_gates_keep_recovering(kw):
+    assert _state(_marker_coordinator(**kw)) == "battery.recovering"
+
+
+def test_start_check_window_edges():
+    coordinator = _marker_coordinator()
+    limit = _ss.STARTUP_CHECK_MAX_SECONDS
+    assert limit == 120
+    assert _state(coordinator, 0) == "battery.startup_check"
+    assert _state(coordinator, limit) == "battery.startup_check"
+    assert _state(coordinator, limit + 1) == "battery.recovering"
+    assert _state(coordinator, -1) == "battery.recovering"
+
+
+@pytest.mark.parametrize(
+    ("reason", "code"),
+    [
+        ("lp_recovering", "battery.recovering"),
+        ("recovery_timeout", "battery.recovery_timed_out"),
+    ],
+)
+def test_other_reasons_never_show_the_start_check(reason, code):
+    assert _state(_marker_coordinator(reason=reason)) == code
+
+
+def test_startup_check_is_a_known_code():
+    assert "battery.startup_check" in _ss.ALL_CODES
+    assert "battery_startup_check" in _ss.STATE_OPTIONS
 
 
 @pytest.mark.parametrize("component", COMPONENTS)
