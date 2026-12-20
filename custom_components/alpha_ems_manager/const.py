@@ -1299,6 +1299,11 @@ MAX_BOILER_TEMP_C: Final = 85
 #: Constants of the boiler input (not options). The bridge plans no legionella
 #: deadline, so ``legionella_by_step`` stays ``None``.
 BOILER_LEGIONELLA_MIN_C: Final = 60.0
+#: Estimated extra thermal energy of the device's own legionella run, planned
+#: on its due day so the LP pre-heats in the cheapest or sunniest steps.
+BOILER_LEGIONELLA_EXTRA_KWH: Final = 1.6
+#: ``heat_up_reason`` attribute value while the plan horizon holds the due day.
+BOILER_HEAT_UP_REASON_LEGIONELLA: Final = "legionella"
 BOILER_LOSS_PER_STEP: Final = 0.002
 BOILER_AMBIENT_C: Final = 15.0
 #: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.

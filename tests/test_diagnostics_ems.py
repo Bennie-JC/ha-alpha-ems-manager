@@ -532,6 +532,8 @@ async def test_device_demand_block_defaults_and_override(
     assert block["boiler_legionella"] == {
         "last_cycle": None,
         "next_due": None,
+        "peak_c": None,
+        "window_count": 0,
         "by_step": None,
     }
 

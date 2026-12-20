@@ -33,6 +33,7 @@ from .const import (
     AIRCO_OUTDOOR_RANGE_C,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
+    BOILER_LEGIONELLA_EXTRA_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_SETPOINT_MAX_C,
@@ -166,7 +167,7 @@ from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
-from .ems.forecast.thermal import CopParams
+from .ems.forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
@@ -454,6 +455,35 @@ def _tracker(coordinator: Any) -> LegionellaTracker:
     return getattr(coordinator, "legionella_tracker", None) or _legionella_tracker
 
 
+def _legionella_due_steps(
+    last_cycle: datetime | None, now: datetime, horizon_steps: int
+) -> range:
+    """Horizon steps that fall on the local due day; empty when unknown/outside."""
+    due = next_cycle_due(last_cycle)
+    if due is None or horizon_steps <= 0:
+        return range(0)
+    day = dt_util.as_local(due).date()
+    hits = [
+        i
+        for i in range(horizon_steps)
+        if dt_util.as_local(now + timedelta(hours=STEP_H * i)).date() == day
+    ]
+    return range(hits[0], hits[-1] + 1) if hits else range(0)
+
+
+def boiler_legionella_due_in_horizon(
+    coordinator: Any, options: Mapping[str, Any], now: datetime | None = None
+) -> bool:
+    """True when boiler planning is active and the horizon holds the due day."""
+    now = now or dt_util.utcnow()
+    inputs = _boiler_build(coordinator, options, MAX_STEPS, now)[1]
+    if inputs is None:
+        return False
+    return (
+        len(_legionella_due_steps(_tracker(coordinator).last_cycle, now, MAX_STEPS)) > 0
+    )
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -512,6 +542,23 @@ def _boiler_build(
         return BOILER_STATE_NO_SIGNAL, None
     if now is None:
         now = dt_util.utcnow()
+    # Per-step thermal draw: the daily draw plus the run's extra energy on the
+    # due day. The reachability check sees the same draw as the LP.
+    base_draw = BOILER_DAILY_DRAW_KWH_TH / 96
+    draw = [base_draw] * horizon_steps
+    due_steps = _legionella_due_steps(
+        _tracker(coordinator).last_cycle, now, horizon_steps
+    )
+    # The extra energy is electric: the buffer model counts thermal draw, so
+    # it is scaled by the heating COP the LP uses at the ambient temperature.
+    extra_th = BOILER_LEGIONELLA_EXTRA_KWH * cop_heating(
+        BOILER_AMBIENT_C, DEFAULT_COP_HEATING
+    )
+    for i in due_steps:
+        draw[i] += extra_th / len(due_steps)
+    check_draw = (draw + [base_draw] * BOILER_LEGIONELLA_CHECK_STEPS)[
+        :BOILER_LEGIONELLA_CHECK_STEPS
+    ]
     reachable = earliest_reachable_step(
         start_temp_c=start,
         target_c=BOILER_LEGIONELLA_MIN_C,
@@ -520,7 +567,7 @@ def _boiler_build(
         volume_l=volume,
         loss_per_step=BOILER_LOSS_PER_STEP,
         t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
-        draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * BOILER_LEGIONELLA_CHECK_STEPS,
+        draw_kwh_th=check_draw,
     )
     if reachable is None:
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
@@ -535,7 +582,7 @@ def _boiler_build(
         start_temp_c=start,
         loss_per_step=BOILER_LOSS_PER_STEP,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
-        draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * horizon_steps,
+        draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=by_step,
     )
@@ -557,6 +604,8 @@ def boiler_legionella_report(
     return {
         "last_cycle": last.isoformat() if last else None,
         "next_due": due.isoformat() if due else None,
+        "peak_c": _tracker(coordinator).peak_c,
+        "window_count": len(_tracker(coordinator).windows),
         "by_step": inputs.legionella_by_step if inputs else None,
     }
 
