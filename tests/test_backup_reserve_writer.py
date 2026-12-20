@@ -436,6 +436,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_writes_remaining",
         "write_log_today",
         "financial_target",
+        "financial_target_capped",
         "financial_until",
         "raised_reserve_active",
         "raised_reserve_until",
@@ -1579,3 +1580,89 @@ def test_the_day_roll_after_a_restore_clears_log_and_counters() -> None:
     writer._real.roll("d1")
     assert writer.snapshot()["write_log_today"] == []
     assert writer._real.today == 0
+
+
+# -- the SoC cap on the financial level (floor(SoC), #3157 / #3232) ------------
+
+
+@pytest.mark.parametrize(("soc", "cap"), [(60.8, 60), (60.0, 60), (60.99, 60)])
+async def test_written_level_and_capped_target_are_at_most_floor_soc(
+    hub, armed_constants, soc, cap
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 61.0, soc=soc)
+    assert hub.writes
+    assert hub.writes[-1] == (FAKE_REGISTER, cap)
+    snap = writer.snapshot()
+    assert snap["financial_target"] == 61.0  # the raw handover target
+    assert snap["financial_target_capped"] == cap
+
+
+async def test_a_soc_drop_between_plan_and_write_caps_the_level(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 61.0, soc=61.2)
+    assert hub.writes[-1] == (FAKE_REGISTER, 61)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 61.0, soc=60.8)
+    assert hub.writes[-1][1] <= 60
+    assert writer.snapshot()["financial_target_capped"] == 60
+
+
+async def test_the_hysteresis_band_never_holds_above_floor_soc(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 62.0, soc=90.0)
+    assert hub.writes[-1] == (FAKE_REGISTER, 62)
+    before = len(hub.writes)
+    # Inside the min-hold the band keeps 62 as the wanted level; the cap wins.
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 62.0, soc=60.8)
+    snap = writer.snapshot()
+    assert snap["effective_level"] <= 60
+    assert snap["financial_target_capped"] == 60
+    assert all(level <= 60 for _, level in hub.writes[before:])
+
+
+async def test_a_restored_target_above_soc_is_capped(hub, armed_constants) -> None:
+    writer = _writer(hub)
+    until = datetime(2026, 1, 1, 13, 0, tzinfo=UTC)
+    writer.restore(
+        {
+            "financial_target": 61.0,
+            "financial_until": until.isoformat(),
+            "last_level": 61,
+        },
+        day="d0",
+        now=0.0,
+        age_s=None,
+        now_utc=until.timestamp() - 3600,
+    )
+    assert writer.snapshot()["financial_target_capped"] is None  # no SoC yet
+    assert "_last_soc" not in writer.to_dict()
+    clk = _Clock()
+    clk.t = until.timestamp() - 3600
+    await _iso_step(writer, clk, None, soc=61.2)  # restored target, no handover
+    assert writer.snapshot()["effective_level"] == 61
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, None, soc=60.8)
+    snap = writer.snapshot()
+    assert snap["effective_level"] <= 60
+    assert snap["financial_target_capped"] == 60
+    assert all(level <= 60 for _, level in hub.writes[1:])
+
+
+async def test_the_capped_target_is_none_without_target_or_soc(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 61.0, soc=None)
+    assert writer.snapshot()["financial_target_capped"] is None
+    await _iso_step(writer, clk, 61.0, soc=60.8)
+    assert writer.snapshot()["financial_target_capped"] == 60
+    await _iso_step(writer, clk, 61.0, soc=None)  # a stale SoC never lingers
+    assert writer.snapshot()["financial_target_capped"] is None
+    fresh = _writer(hub)
+    assert fresh.snapshot()["financial_target_capped"] is None

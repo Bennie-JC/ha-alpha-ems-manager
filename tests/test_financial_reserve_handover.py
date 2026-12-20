@@ -59,6 +59,30 @@ def test_handover_carries_target_end_and_soc() -> None:
 
 
 @requires_solver
+async def test_handover_at_a_fractional_soc_writes_at_most_floor_soc() -> None:
+    hub = FakeHub()
+    writer = _writer(hub)
+    out = _coord(soc=60.8, writer=writer)(START)
+    assert out["financial_target"] <= 60.0
+    await writer.async_step(
+        now=time.monotonic(),
+        day="d0",
+        now_iso="2026-12-20T12:00:00+00:00",
+        option_on=True,
+        hub_set=True,
+        reserve_pct=20.0,
+        cutoff_pct=10.0,
+        outage_suspected=False,
+        financial_target=out["financial_target"],
+        financial_until=out["financial_until"],
+        soc_pct=out["soc_pct"],
+    )
+    assert hub.writes
+    assert all(level <= 60 for _, level in hub.writes)
+    assert writer.snapshot()["financial_target_capped"] <= 60
+
+
+@requires_solver
 @pytest.mark.parametrize(
     "kwargs",
     [
