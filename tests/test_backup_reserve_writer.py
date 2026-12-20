@@ -1118,18 +1118,86 @@ async def test_the_plan_ending_while_running_captures_the_memory(
     assert writer._real.financial_today == 1
 
 
-async def test_a_different_level_is_a_normal_financial_write(
+async def test_a_different_level_raise_inside_the_released_end_is_a_reassert(
     hub, armed_constants
 ) -> None:
     writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 59.0)  # the SoC drifted down during the restart
+    assert hub.writes[-1] == (FAKE_REGISTER, 59)
+    assert (writer._real.financial_today, writer._real.financial_reassert_today) == (
+        1,
+        1,
+    )
+    assert writer._released_level is None  # single use
+
+
+async def test_a_second_different_level_raise_is_a_normal_financial_write(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 59.0)  # re-assert, memory cleared
+    clk.t += MIN_WRITE_INTERVAL_S
+    writer.drop_financial()
+    await _iso_step(writer, clk, None)
+    writer._clear_released()  # a restart that lost the memory
     clk.t += MIN_WRITE_INTERVAL_S
     await _iso_step(writer, clk, 80.0)
     assert hub.writes[-1] == (FAKE_REGISTER, 80)
     assert (writer._real.financial_today, writer._real.financial_reassert_today) == (
         2,
-        0,
+        1,
     )
-    assert writer._released_level is None  # a new raise ends the memory
+
+
+async def test_two_restart_cycles_leave_the_financial_budget_untouched(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)  # one real hold write
+    for soc_target in (59.0, 58.0):  # setup, SoC one point lower, unload again
+        clk.t += MIN_WRITE_INTERVAL_S
+        await _iso_step(writer, clk, soc_target)
+        assert hub.writes[-1] == (FAKE_REGISTER, int(soc_target))
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer.drop_financial()
+        await _iso_step(writer, clk, None)
+    real = writer._real
+    assert real.financial_today == 1
+    assert real.financial_reassert_today == FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+
+
+async def test_a_different_level_reassert_beyond_its_cap_is_held_back(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    writer._real.financial_reassert_today = FINANCIAL_REASSERT_MAX_WRITES_PER_DAY
+    clk.t += MIN_WRITE_INTERVAL_S
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 59.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
+    assert writer._real.financial_reassert_today == 2
+    assert writer._real.financial_today == 1
+
+
+async def test_real_holds_alone_still_reach_the_financial_cap(
+    hub, armed_constants
+) -> None:
+    writer, clk = _writer(hub), _Clock()
+    for level in (60.0, 62.0, 64.0, 66.0):
+        await _iso_step(writer, clk, level)
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer._clear_released()  # no restart: nothing to re-assert
+        writer.drop_financial()
+        await _iso_step(writer, clk, None)
+        clk.t += MIN_WRITE_INTERVAL_S
+        writer._clear_released()
+    assert writer._real.financial_today == FINANCIAL_MAX_WRITES_PER_DAY
+    n = len(hub.writes)
+    await _iso_step(writer, clk, 68.0)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
 
 
 async def test_a_raise_after_the_released_end_is_a_normal_financial_write(
