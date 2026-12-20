@@ -370,6 +370,7 @@ def test_gate_announced_tax_without_usable_prefix_blocks_arbitrage():
     assert gate.regime_end == "post_netting_2027"
     assert "missing_energy_tax" in gate.reasons
     assert gate.safe_behaviour == "block_arbitrage"
+    assert gate.confirmed_steps is None
 
 
 def test_gate_announced_tax_with_a_day_of_confirmed_quarters_truncates():
@@ -378,6 +379,7 @@ def test_gate_announced_tax_with_a_day_of_confirmed_quarters_truncates():
     assert gate.tariff_status == "announced"
     assert gate.safe_behaviour == "truncate_horizon"
     assert gate.blocked_steps > 0
+    assert gate.confirmed_steps == 192
 
 
 def test_gate_fully_confirmed_window_is_none_not_truncate():

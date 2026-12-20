@@ -84,6 +84,11 @@ MAX_CATCHUP_SECONDS: Final = 86_400
 #: source entity is quiet. Exactly one timer is registered per config entry.
 SAFETY_SAMPLE_SECONDS: Final = 60
 
+# Tariff gate diagnostics: which quarters the last plan was based on.
+PLANNING_BASIS_CONFIRMED: Final = "confirmed"
+PLANNING_BASIS_CONFIRMED_QUARTERS_ONLY: Final = "confirmed_quarters_only"
+PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED: Final = "none_arbitrage_blocked"
+
 #: Minimum fraction of a quarter that must be covered by valid samples before
 #: the quarter is accepted for learning.
 #:

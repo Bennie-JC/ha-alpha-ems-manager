@@ -324,6 +324,10 @@ value except `regime_today` is `null`.
 | `blocked_steps` | Number of quarters of the window that cannot be trusted for trading. |
 | `reasons` | Sorted list of reason codes, for example `missing_energy_tax`. |
 | `safe_behaviour` | `none`, `truncate_horizon` (plan only the confirmed quarters) or `block_arbitrage`. |
+| `planning_basis` | Which quarters the last plan used: `confirmed` (whole window), `confirmed_quarters_only` (only the confirmed leading quarters; the rest get no tariff-based planning) or `none_arbitrage_blocked` (no tariff-based planning). No other year's profile is ever substituted. |
+| `confirmed_quarters` | Number of confirmed leading quarters the plan used, or `null`. |
+| `next_year_missing_kinds` | Sorted next-year profile fields that are missing for the selected contract, from the daily check; `null` before its first run. |
+| `next_year_unconfirmed_kinds` | Sorted next-year profile fields that are announced but not confirmed; `null` before the first run. |
 
 ---
 
