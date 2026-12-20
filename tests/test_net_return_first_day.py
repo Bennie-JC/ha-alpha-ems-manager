@@ -376,6 +376,7 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
                 "findings_quarter",
                 "findings_day",
                 "quarters_recorded",
+                "quarters_filled",
             ),
             "not computed: evidence store not available",
         ),

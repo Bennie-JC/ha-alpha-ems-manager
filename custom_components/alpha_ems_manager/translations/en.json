@@ -1134,6 +1134,12 @@
     "steering_status_step_battery_recovering": {
       "message": "Wait for the next planning round; the plan resumes by itself."
     },
+    "steering_status_blocker_battery_startup_check": {
+      "message": "The integration is running its start check after a restart, so nothing is sent to the battery for a moment."
+    },
+    "steering_status_step_battery_startup_check": {
+      "message": "No action needed; steering resumes after the first planning round."
+    },
     "steering_status_blocker_battery_execution_unavailable": {
       "message": "This release does not ship battery commands."
     },
@@ -1836,6 +1842,7 @@
           "battery_tariffs_unconfirmed": "Battery: tariffs unconfirmed",
           "battery_not_planned": "Battery: no plan",
           "battery_recovering": "Battery: plan recovering",
+          "battery_startup_check": "Battery: start check",
           "battery_execution_unavailable": "Battery: not in this release",
           "battery_mode_not_active": "Battery: Control Mode not Live",
           "battery_execution_not_enabled": "Battery: sending not enabled",

@@ -2055,11 +2055,31 @@ def test_wear_rate_audit_flags_only_real_differences():
     assert "reason" not in audit
 
 
+def test_wear_rate_audit_flags_sealed_days_against_applied_now():
+    coord = _audit_coordinator(
+        [("2026-03-01", 0.02024), ("2026-03-02", 0.04774)],
+        {
+            "2026-03-01": {"wear_eur_per_dc_kwh": 0.02024},
+            "2026-03-02": {"wear_eur_per_dc_kwh": 0.04774},
+        },
+    )
+    audit = diagnostics._wear_rate_audit(coord, 0.04774)
+    assert audit["mismatch_days"] == []
+    assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
+    assert audit["applied_now_mismatch"] is True
+    audit = diagnostics._wear_rate_audit(coord, None)
+    assert audit["applied_now_mismatch_days"] == []
+    assert audit["applied_now_mismatch"] is False
+
+
 def test_wear_rate_audit_matching_rates_have_no_mismatch():
     coord = _audit_coordinator(
         [("2026-03-01", 0.0202)], {"2026-03-01": {"wear_eur_per_dc_kwh": 0.0202}}
     )
-    assert diagnostics._wear_rate_audit(coord, 0.0202)["mismatch_days"] == []
+    audit = diagnostics._wear_rate_audit(coord, 0.0202)
+    assert audit["mismatch_days"] == []
+    assert audit["applied_now_mismatch_days"] == []
+    assert audit["applied_now_mismatch"] is False
 
 
 def test_wear_rate_audit_caps_at_31_days_and_survives_a_broken_store():

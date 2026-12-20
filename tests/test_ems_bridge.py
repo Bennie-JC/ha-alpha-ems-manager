@@ -1447,6 +1447,24 @@ def test_every_reader_returns_the_same_wear_for_the_same_state():
     assert no_raise.inputs["cpy_est"] == outside.inputs["cpy_est"]
 
 
+def test_settlement_assumptions_and_applied_now_use_one_apply_raise():
+    from custom_components.alpha_ems_manager import sensor_provider as sp
+
+    coord = _wear_coordinator(_exposure(40, 12.0))
+    seen: list[bool] = []
+    real = b.resolved_wear_dc
+
+    def spy(c, today=None, *, apply_raise=True):
+        seen.append(apply_raise)
+        return real(c, today, apply_raise=apply_raise)
+
+    with patch.object(b, "resolved_wear_dc", spy):
+        settled = b.settlement_assumptions(coord)["wear_eur_per_dc_kwh"]
+        applied = sp._applied_wear_rate_now(coord)
+    assert settled == pytest.approx(applied)
+    assert seen == [b.WEAR_APPLY_RAISE, b.WEAR_APPLY_RAISE]
+
+
 def test_lp_wear_coefficient_grows_with_the_usage_history():
     values = {}
     for name, tp in {"low": 3.0, "mid": 12.0, "high": 25.0}.items():

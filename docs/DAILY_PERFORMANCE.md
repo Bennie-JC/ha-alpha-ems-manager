@@ -116,8 +116,23 @@ window with the measured house load, PV and the prices as a perfect forecast
 without Home Assistant). Flexible loads are not modelled: the measured load is
 fixed. Without `highspy` the tool still exits 0 with `optimum_status:
 unavailable` and `optimum_eur: null`. Export prices are clamped to the import
-price; in 2026 the netting credit cannot be expressed per quarter, so the
-optimum is an approximation (`optimum_netting_approximation`).
+price. `optimum_eur` itself has no netting credit (flag
+`optimum_netting_approximation` in 2026), so it is not comparable with
+`actual_eur`; both stay unchanged.
+
+### Common cost basis
+
+For a like-for-like comparison the record also has basis fields. Both the
+measured flows and the LP flows are priced with the same clamped export price
+`min(export, import)` per quarter, through the same netting rules
+(`cost.window_cost`: credit before 2027-01-01, 0 after), and both carry wear at
+the resolved rate on their DC discharge:
+
+- `actual_basis_eur = actual_basis_cash_eur - actual_basis_netting_eur + wear_actual_eur`
+- `optimum_basis_eur = optimum_basis_cash_eur - optimum_basis_netting_eur + wear_opt_eur`
+- `wear_actual_eur = rate x` measured DC discharge, `wear_opt_eur = rate x`
+  `optimum_dc_discharge_kwh`; `rate` is `wear_eur_per_dc_kwh` from the
+  assumptions (the wear cycles option is not changed).
 
 ### Where the LP inputs come from
 
@@ -170,6 +185,12 @@ markdown prints an "Assumptions" line.
   and the optimum uses the `BatterySpec` default bands (`spec_default`).
 - If the efficiency or wear of the results differ the run is refused (exit 2);
   with `--allow-mismatch` it continues and sets `assumption_mismatch`.
+- Self-check: when the optimum status is `ok` and `optimum_basis_eur` is higher
+  than `actual_basis_eur` plus 0.01 EUR, the flag `optimum_worse_than_actual` is
+  set and the tool exits with code 2 after it has written its output (history
+  and markdown, or report and chart in snapshot mode with `--statistics`). The
+  message on stderr names the cash, netting credit and wear of both sides.
+  `--allow-mismatch` downgrades this to the flag only (exit 0).
 - `--sensitivity-round-trip-percent <pct>` (for example a meter-derived value)
   adds a separate `sensitivity` object (labelled, `round_trip_source`
   `cli_sensitivity`) with its own optimum; the four main results do not change.

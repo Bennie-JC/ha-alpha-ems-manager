@@ -10,7 +10,7 @@ a reason, never 0. No prices and no settings are stored.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .plan_execution import QuarterTrace
@@ -154,7 +154,8 @@ def history_entry(
         "measured_battery_kw": trace.measured_battery_kw,
         "measured_battery_kwh": trace.measured_battery_kwh,
         "measured_source": trace.measured_source,
-        "measured_reason": trace.measured_reason,
+        "measured_reason": trace.measured_reason
+        or ("no_samples" if trace.measured_battery_kwh is None else None),
         "counter_reason": trace.counter_reason,
         "measured_coverage": trace.measured_coverage,
         "soc_start_pct": trace.soc_start_pct,
@@ -172,3 +173,53 @@ def merge_quarter(
     quarters = dict((existing or {}).get("quarters") or {})
     quarters[key] = entry
     return {"quarters": dict(sorted(quarters.items()))}
+
+
+NO_TRACE_REASON = "no_trace"
+
+
+def no_trace_history_entry(slot_start: datetime) -> dict[str, Any]:
+    """A ``quarter_history`` row for a quarter that left no closed trace."""
+    return {
+        "quarter_start": slot_start.astimezone(UTC).isoformat(),
+        "planned_action": None,
+        "planned_battery_kw": None,
+        "planned_battery_kwh": None,
+        "price": None,
+        "measured_battery_kw": None,
+        "measured_battery_kwh": None,
+        "measured_source": None,
+        "measured_reason": NO_TRACE_REASON,
+        "counter_reason": None,
+        "measured_coverage": None,
+        "soc_start_pct": None,
+        "soc_end_pct": None,
+        "soc_delta_kwh": None,
+        "soc_mismatch": None,
+        "command_written": None,
+    }
+
+
+def missing_history_rows(
+    existing: dict[str, Any] | None,
+    day: str,
+    tz: tzinfo,
+    before: datetime | None = None,
+) -> dict[str, dict[str, Any]]:
+    """No-trace rows for the local quarters of ``day`` that have no row yet.
+
+    Only quarters starting before ``before`` (all when None) are filled, and a
+    key already present is never returned, so an existing row is kept.
+    """
+    have = (existing or {}).get("quarters") or {}
+    local_day = date.fromisoformat(day)
+    slot = datetime.combine(local_day, datetime.min.time(), tzinfo=tz).astimezone(UTC)
+    rows: dict[str, dict[str, Any]] = {}
+    while slot.astimezone(tz).date() == local_day:
+        if before is not None and slot >= before:
+            break
+        key = slot.astimezone(tz).strftime("%H:%M")
+        if key not in have and key not in rows:
+            rows[key] = no_trace_history_entry(slot)
+        slot += timedelta(minutes=15)
+    return rows
