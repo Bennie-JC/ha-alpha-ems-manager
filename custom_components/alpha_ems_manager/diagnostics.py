@@ -2282,6 +2282,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "writes_today_emergency": 0,
         "writes_today_financial": 0,
         "writes_today_financial_end": 0,
+        "writes_today_financial_reassert": 0,
         "writes_total": 0,
         "financial_target": None,
         "financial_until": None,
