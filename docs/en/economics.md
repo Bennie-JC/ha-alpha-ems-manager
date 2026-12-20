@@ -371,7 +371,7 @@ Alpha EMS Manager ships a small registry of supplier tariff profiles and a rule 
 
 **When it applies.** The supplier path runs when a supplier and contract are chosen (`supplier_id`, `contract_id`). The rules date is automatic; a date stored by an older version (`tariff_rules_from`) is kept and overrides the statutory netting end. Without a supplier, prices are still built from the statutory rules, never from the bare market price.
 
-**Energy tax.** Without your own setting the energy tax comes from the statutory table by date: 0.09161 EUR/kWh excl. VAT in 2026 and 0.0880 from 2027-01-01. A flat energy tax above 0 or an energy tax table overrides it. A flat 0.0 counts as unset, so it cannot switch the tax off. If the statutory value for a date is missing, the price is never computed with tax 0: those intervals keep the supplier-finished price and are flagged unconfirmed. Users who left the energy tax unset see import prices rise by the statutory tax.
+**Energy tax.** Without your own setting the energy tax comes from the statutory table by date: 0.09161 EUR/kWh excl. VAT in 2026 and 0.08802 from 2027-01-01. A flat energy tax above 0 or an energy tax table overrides it. A flat 0.0 counts as unset, so it cannot switch the tax off. If the statutory value for a date is missing, the price is never computed with tax 0: those intervals keep the supplier-finished price and are flagged unconfirmed. Users who left the energy tax unset see import prices rise by the statutory tax.
 
 **What the registry holds.** Per supplier and contract: dated components such as a purchase markup, a feed-in markup, a per-kWh fee, a bonus or a fixed monthly fee, each with a source and a version. The registry holds no personal data. It is bundled with the integration. No remote update is switched on: the integration does not download registry data by itself, and a downloaded file would only be accepted after strict checks and never applied without your confirmation.
 
@@ -395,8 +395,8 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 |---|---|---|---|
 | Energy tax 0.09161 EUR/kWh (up to 10,000 kWh) | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
 | Tax reduction 519.80 EUR/year per connection | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
-| Energy tax 0.0880 EUR/kWh | 2027 | announced | passed the Tweede Kamer on 2026-11-12; no official page linked |
-| Tax reduction 519.58 EUR/year | 2027 | announced | secondary sources only; no official page linked |
+| Energy tax 0.08802 EUR/kWh | 2027 | announced | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); not yet in the Staatsblad |
+| Tax reduction 519.58 EUR/year | 2027 | announced | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); not yet in the Staatsblad |
 | End of net metering 2027-01-01 | 2027 | confirmed | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statuses: confirmed, announced (not final yet) or missing (not published, never 0) |
 | VAT 21% | all | confirmed | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 

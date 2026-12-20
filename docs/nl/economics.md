@@ -381,7 +381,7 @@ Alpha EMS Manager bevat een klein register met tariefprofielen van leveranciers 
 
 **Wanneer het geldt.** Het leveranciersspoor draait als een leverancier en contract zijn gekozen (`supplier_id`, `contract_id`). De regeldatum is automatisch; een datum die een oudere versie heeft opgeslagen (`tariff_rules_from`) blijft behouden en het wettelijke einde van salderen overschrijft. Zonder leverancier worden prijzen nog steeds uit de wettelijke regels opgebouwd, nooit uit de kale marktprijs.
 
-**Energiebelasting.** Zonder eigen instelling komt de energiebelasting per datum uit de wettelijke tabel: 0,09161 EUR/kWh excl. btw in 2026 en 0,0880 vanaf 2027-01-01. Een vast bedrag boven 0 of een energiebelastingtabel overschrijft dit. Een vaste 0,0 telt als niet ingesteld en zet de belasting dus niet uit. Ontbreekt de wettelijke waarde voor een datum, dan wordt de prijs nooit met belasting 0 berekend: die intervallen houden de door de leverancier afgewerkte prijs en worden als onbevestigd gemarkeerd. Gebruikers die de energiebelasting leeg lieten, zien de inkoopprijzen met de wettelijke belasting stijgen.
+**Energiebelasting.** Zonder eigen instelling komt de energiebelasting per datum uit de wettelijke tabel: 0,09161 EUR/kWh excl. btw in 2026 en 0,08802 vanaf 2027-01-01. Een vast bedrag boven 0 of een energiebelastingtabel overschrijft dit. Een vaste 0,0 telt als niet ingesteld en zet de belasting dus niet uit. Ontbreekt de wettelijke waarde voor een datum, dan wordt de prijs nooit met belasting 0 berekend: die intervallen houden de door de leverancier afgewerkte prijs en worden als onbevestigd gemarkeerd. Gebruikers die de energiebelasting leeg lieten, zien de inkoopprijzen met de wettelijke belasting stijgen.
 
 **Wat het register bevat.** Per leverancier en contract: gedateerde componenten zoals een inkoopopslag, een terugleveropslag, een vergoeding per kWh, een bonus of een vast maandbedrag, elk met een bron en een versie. Het register bevat geen persoonsgegevens. Het wordt met de integratie meegeleverd. Er staat geen remote update aan: de integratie haalt zelf geen registergegevens op, en een gedownload bestand wordt pas na strenge controles geaccepteerd en nooit toegepast zonder jouw bevestiging.
 
@@ -405,8 +405,8 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 |---|---|---|---|
 | Energiebelasting 0,09161 EUR/kWh (tot 10.000 kWh) | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
 | Belastingvermindering 519,80 EUR/jaar per aansluiting | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
-| Energiebelasting 0,0880 EUR/kWh | 2027 | aangekondigd | door de Tweede Kamer op 2026-11-12; geen officiële pagina gelinkt |
-| Belastingvermindering 519,58 EUR/jaar | 2027 | aangekondigd | alleen secundaire bronnen; geen officiële pagina gelinkt |
+| Energiebelasting 0,08802 EUR/kWh | 2027 | aangekondigd | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); nog niet in het Staatsblad |
+| Belastingvermindering 519,58 EUR/jaar | 2027 | aangekondigd | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); nog niet in het Staatsblad |
 | Einde salderingsregeling 2027-01-01 | 2027 | bevestigd | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statussen: bevestigd, aangekondigd (nog niet definitief) of ontbreekt (niet gepubliceerd, nooit 0) |
 | Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 
