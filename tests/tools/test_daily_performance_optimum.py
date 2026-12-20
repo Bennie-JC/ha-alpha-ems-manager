@@ -625,3 +625,110 @@ def test_gaps_dst_length_windows_work_with_one_gap(n):
     out = _gapped(n, load_kwh=load)
     assert out["optimum_status"] == "ok"
     assert "gaps_filled:1" in out["_flags"]
+
+
+# --- Basis fields: actual and optimum on one cost basis (issue #3225) -------------
+
+WEAR_ARGS = ("--wear-eur-per-dc-kwh", "0.05")
+PRIVATE_KEYS = ("_opt_import", "_opt_export", "_opt_dc")
+
+
+def _basis_rec(tmp_path, day, *extra, flows=None, **case):
+    p = write_case(tmp_path, day, flows=flows or standard_flows(), **case)
+    assert tool.main(argv(p, *extra)) == 0
+    return _history(p)[-1], p
+
+
+def test_basis_2026_has_netting_credit_on_both_sides(tmp_path):
+    rec, _ = _basis_rec(tmp_path, "2026-06-10", *WEAR_ARGS, soc=(50.0, 50.0))
+    assert rec["actual_basis_netting_eur"] > 0
+    assert rec["optimum_basis_netting_eur"] >= 0
+    assert rec["actual_basis_eur"] == pytest.approx(
+        rec["actual_basis_cash_eur"]
+        - rec["actual_basis_netting_eur"]
+        + rec["wear_actual_eur"]
+    )
+    assert rec["optimum_basis_eur"] == pytest.approx(
+        rec["optimum_basis_cash_eur"]
+        - rec["optimum_basis_netting_eur"]
+        + rec["wear_opt_eur"]
+    )
+
+
+def test_basis_2027_has_no_netting_credit(tmp_path):
+    rec, _ = _basis_rec(tmp_path, WIN, *WEAR_ARGS, soc=(50.0, 50.0))
+    assert rec["actual_basis_netting_eur"] == 0.0
+    assert rec["optimum_basis_netting_eur"] == 0.0
+    assert rec["actual_netting_credit_eur"] == 0.0
+
+
+def test_basis_wear_is_rate_times_dc_discharge(tmp_path):
+    rec, _ = _basis_rec(tmp_path, WIN, *WEAR_ARGS, soc=(50.0, 50.0))
+    # standard_flows: 48 quarters x 0.1 kWh discharge
+    assert rec["wear_actual_eur"] == pytest.approx(0.05 * 4.8)
+    assert rec["wear_opt_eur"] == pytest.approx(0.05 * rec["optimum_dc_discharge_kwh"])
+    assert rec["wear_opt_eur"] > 0
+
+
+@pytest.mark.parametrize("day", ["2026-06-10", WIN])
+def test_basis_difference_identity_with_export_above_import(tmp_path, day):
+    # export price above import price: the actual side must be clamped
+    rec, _ = _basis_rec(
+        tmp_path,
+        day,
+        *WEAR_ARGS,
+        soc=(50.0, 50.0),
+        import_price=0.20,
+        export_price=0.35,
+    )
+    raw_actual_cash = rec["actual_eur"] + rec["actual_netting_credit_eur"]
+    clamp = rec["actual_basis_cash_eur"] - raw_actual_cash
+    assert clamp > 0  # lower export price: the clamp really changes the cash
+    assert rec["optimum_basis_cash_eur"] == pytest.approx(rec["optimum_cash_eur"])
+    netting = rec["actual_netting_credit_eur"] - rec["actual_basis_netting_eur"]
+    netting_opt = rec["optimum_basis_netting_eur"]
+    diff_old = rec["actual_eur"] - rec["optimum_eur"]
+    wear = rec["wear_actual_eur"] - (rec["wear_opt_eur"] - rec["extra_wear_eur"])
+    # the optimum already carries extra_wear_eur; the basis charges both sides
+    expected = diff_old + clamp + netting + netting_opt + wear
+    assert rec["actual_basis_eur"] - rec["optimum_basis_eur"] == pytest.approx(
+        expected, abs=1e-6
+    )
+    assert rec["wear_actual_eur"] > 0
+
+
+def test_basis_keeps_old_fields_and_hides_private_keys(tmp_path):
+    rec, _ = _basis_rec(tmp_path, WIN, soc=(50.0, 50.0))
+    assert rec["actual_minus_optimum_eur"] == pytest.approx(
+        rec["actual_eur"] - rec["optimum_eur"]
+    )
+    assert not any(k in rec for k in PRIVATE_KEYS)
+    assert not any(k.startswith("_") for k in rec)
+
+
+@pytest.mark.parametrize("day", ["2027-03-27", "2026-10-24"])
+def test_basis_dst_day_matches_normal_day_per_quarter(tmp_path, day):
+    flows = {
+        "load": lambda i: 0.4,
+        "pv": lambda i: 0.0,
+        "battery_discharge": lambda i: 0.1,
+        "battery_charge": lambda i: 0.0,
+        "grid_import": lambda i: 0.3,
+        "grid_export": lambda i: 0.0,
+    }
+    ref, _ = _basis_rec(
+        _mk(tmp_path / "ref"), "2027-03-10", *WEAR_ARGS, flows=flows, soc=(50.0, 50.0)
+    )
+    dst, _ = _basis_rec(
+        _mk(tmp_path / "dst"), day, *WEAR_ARGS, flows=flows, soc=(50.0, 50.0)
+    )
+    assert dst["quarters"] != ref["quarters"]
+    for key in ("actual_basis_cash_eur", "wear_actual_eur", "actual_basis_eur"):
+        assert dst[key] / dst["quarters"] == pytest.approx(
+            ref[key] / ref["quarters"], rel=1e-6
+        )
+
+
+def _mk(path):
+    path.mkdir(parents=True, exist_ok=True)
+    return path
