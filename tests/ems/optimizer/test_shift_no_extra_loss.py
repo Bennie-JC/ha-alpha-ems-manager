@@ -73,7 +73,7 @@ LOAD = [3.0, 3.0]
 def test_ac1_pure_shift_gains_price_difference_times_delivered() -> None:
     # Spread 0.04 is far below the round trip + wear: no extra charging pays,
     # so only the existing 1 kWh DC moves.
-    flat, sol_flat = _cost([0.30, 0.30], LOAD, SOC0)
+    flat, _ = _cost([0.30, 0.30], LOAD, SOC0)
     shifted, sol_shift = _cost([0.30, 0.34], LOAD, SOC0)
     # Discharge sits in the dearer quarter (it saves 0.34 per AC kWh there).
     assert float(sol_shift.discharge_ac_kwh[1]) == pytest.approx(DELIVERED_AC)
