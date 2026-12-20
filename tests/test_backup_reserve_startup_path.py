@@ -847,3 +847,94 @@ async def test_the_write_log_survives_the_real_restore_path(setup) -> None:
     coord_mod._restore_backup_reserve(s.coord)
     assert backup_reserve_block(s.coord.backup_reserve)["write_log_today"] == log
     assert s.coord.backup_reserve.to_dict()["write_log"] == log
+
+
+# -- the level over the first control round after a restart (#3253) ----------
+#
+# The 10 seen on the helper right after a restart is the read-back of an unset
+# or reset register (the fake hub below returns it), not a value the EMS
+# chooses: the EMS only ever writes ``target_pct`` through the managed writer,
+# and it never writes below the owner's 10 % cutoff. These tests pin that the
+# level the EMS intends and writes in the first round is the restored raise
+# while valid, else the emergency level, never the fallback 10.
+
+FALLBACK = 10
+# emergency reserve states: off (no level), on-not-raised, on-raised
+EMERGENCY_STATES = {"off": None, "on_not_raised": 20.0, "on_raised": 35.0}
+
+
+def _block(s: _Setup) -> dict[str, Any]:
+    return s.coord.backup_reserve.snapshot()
+
+
+def _written(s: _Setup) -> list[int]:
+    return [c["value"][0] for c in s.service_calls]
+
+
+@pytest.mark.parametrize("state", list(EMERGENCY_STATES), ids=lambda k: k)
+@pytest.mark.parametrize("stored", ["valid", "expired", "absent"])
+async def test_first_round_after_restart_never_lands_on_the_fallback(
+    setup, freezer, state, stored
+) -> None:
+    s = setup
+    emergency = EMERGENCY_STATES[state]
+    s.coord._reserve_percent_now = lambda: emergency
+    w = s.coord.backup_reserve
+    if stored == "absent":
+        w.drop_financial()
+    elif stored == "expired":
+        freezer.move_to(NOW + timedelta(hours=3))
+    now = dt_util.now()
+    s.hub.value = FALLBACK  # the read-back right after the restart
+    handover = _handover(float(RAISED), 7200.0)
+    s.coord._financial_reserve_handover = (
+        handover if stored == "valid" else (lambda n: {})
+    )
+    await s.coord._async_backup_reserve_step(now)
+    block = _block(s)
+    values = _written(s) + [
+        v for v in (block["target_pct"], block["intended_write_pct"]) if v is not None
+    ]
+    assert FALLBACK not in values
+    if stored == "valid":
+        assert block["target_pct"] == RAISED
+        assert block["intended_write_pct"] == RAISED
+        assert _written(s) == [RAISED]
+    elif emergency is not None:
+        assert block["target_pct"] == int(emergency)
+        assert _written(s) == [int(emergency)]
+    else:
+        assert block["target_pct"] is None or block["target_pct"] != FALLBACK
+    _assert_safe(s)
+
+
+@pytest.mark.parametrize("state", list(EMERGENCY_STATES), ids=lambda k: k)
+async def test_no_round_after_restart_lands_on_the_fallback_or_spends_budget(
+    setup, freezer, state
+) -> None:
+    """Rounds through the raise, its end and after: never 10, no extra spend."""
+    s = setup
+    emergency = EMERGENCY_STATES[state]
+    s.coord._reserve_percent_now = lambda: emergency
+    s.hub.value = FALLBACK
+    before = s.coord.backup_reserve.to_dict()["financial_today"]
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    seen: list[int | None] = []
+    for minutes, active in ((0, True), (30, True), (60, True), (125, False)):
+        freezer.move_to(NOW + timedelta(minutes=minutes))
+        s.coord._financial_reserve_handover = (
+            _handover(float(RAISED), 7200.0 - minutes * 60.0)
+            if active
+            else (lambda n: {})
+        )
+        await s.coord._async_backup_reserve_step(dt_util.now())
+        b = _block(s)
+        seen += [b["target_pct"], b["intended_write_pct"]]
+        assert b["target_pct"] != FALLBACK
+        assert b["intended_write_pct"] != FALLBACK
+        assert FALLBACK not in _written(s)
+    # the raise is written once; the end writes the emergency level, if any
+    assert _written(s)[:1] == [RAISED]
+    assert s.coord.backup_reserve.to_dict()["financial_today"] == before + 1
+    assert s.coord.backup_reserve.to_dict()["financial_end_today"] <= 1
+    _assert_safe(s)
