@@ -17764,6 +17764,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
 
         yesterday = today - timedelta(days=1)
+        # Evidence covers today and tomorrow only: the day+2 series (#3130) feeds
+        # the planner and leaves the stored evidence days unchanged.
+        forecasts = {
+            day: forecast
+            for day, forecast in forecasts.items()
+            if day <= today + timedelta(days=1)
+        }
         days = sorted({*forecasts, yesterday})
         try:
             await self.history.async_ensure_days(days)
