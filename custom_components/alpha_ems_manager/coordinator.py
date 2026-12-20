@@ -459,7 +459,15 @@ from .const import (
     POST_ARM_OBSERVE_SECONDS,
     PRICE_BASIS_LIVE_FORECAST,
     PRICE_BASIS_STORED_SNAPSHOT,
+    PRICE_CROSS_CHECK_AGREES,
     PRICE_CROSS_CHECK_DISAGREES,
+    PRICE_CROSS_CHECK_NOT_COMPARABLE,
+    PRICE_CROSS_CHECK_REASON_NO_ALL_IN_PRICE,
+    PRICE_CROSS_CHECK_REASON_NO_CURRENT_INTERVAL,
+    PRICE_CROSS_CHECK_REASON_NO_SUPPLIER_SOURCE,
+    PRICE_CROSS_CHECK_REASON_SOURCE_UNREADABLE,
+    PRICE_CROSS_CHECK_STATUS_NOT_RUN,
+    PRICE_CROSS_CHECK_STATUS_RAN,
     PRICE_EXPORT_BASIS_ADJUSTMENT_VAT,
     PRICE_EXPORT_BASIS_API_FIELD,
     PRICE_EXPORT_BASIS_UNKNOWN,
@@ -18812,6 +18820,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("own price forecast failed", exc_info=True)
                 own = None
             if own is not None:
+                # The own series leads, so the supplier path's cross-check never
+                # saw it: run it here, on every round and both call sites.
+                own = self._price_cross_checked(own, self.price_capability, now)
                 merged[day] = own
                 self.price_leading_source[day] = "own"
             else:
@@ -19168,17 +19179,42 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A disagreement is recorded. It never overrides the series, and it reaches
         no decision, because nothing in the decision layer reads prices.
         """
+        if not capability.usable:
+            return self._cross_check_not_run(
+                forecast, PRICE_CROSS_CHECK_REASON_NO_SUPPLIER_SOURCE
+            )
         current = forecast.interval_at(now)
         if current is None:
-            return forecast
+            return self._cross_check_not_run(
+                forecast, PRICE_CROSS_CHECK_REASON_NO_CURRENT_INTERVAL
+            )
+        if current.import_price_eur_kwh is None:
+            return self._cross_check_not_run(
+                forecast, PRICE_CROSS_CHECK_REASON_NO_ALL_IN_PRICE
+            )
 
         their_import, their_export = read_current_prices(self.hass, capability)
+        if their_import is None and their_export is None:
+            return self._cross_check_not_run(
+                forecast,
+                PRICE_CROSS_CHECK_REASON_SOURCE_UNREADABLE,
+                result=PRICE_CROSS_CHECK_NOT_COMPARABLE,
+            )
+        tax = forecast.provenance.energy_tax_eur_kwh
         import_result = cross_check_import(
-            current.import_price_eur_kwh,
-            their_import,
-            forecast.provenance.energy_tax_eur_kwh,
+            current.import_price_eur_kwh, their_import, tax
         )
         export_result = cross_check(current.export_price_eur_kwh, their_export)
+
+        deviations: list[float] = []
+        if their_import is not None:
+            dev = abs(current.import_price_eur_kwh - their_import)
+            if import_result == PRICE_CROSS_CHECK_AGREES and tax:
+                # Agreed on the tax-exclusive basis: that is the deviation.
+                dev = min(dev, abs(current.import_price_eur_kwh - tax - their_import))
+            deviations.append(dev)
+        if their_export is not None and current.export_price_eur_kwh is not None:
+            deviations.append(abs(current.export_price_eur_kwh - their_export))
 
         flags = list(forecast.flags)
         if import_result == PRICE_CROSS_CHECK_DISAGREES:
@@ -19193,6 +19229,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 forecast.provenance,
                 import_cross_check=import_result,
                 export_cross_check=export_result,
+                cross_check_status=PRICE_CROSS_CHECK_STATUS_RAN,
+                cross_check_reason=None,
+                cross_check_max_deviation_eur_kwh=(
+                    max(deviations) if deviations else None
+                ),
+                cross_check_compared=len(deviations),
+            ),
+        )
+
+    @staticmethod
+    def _cross_check_not_run(
+        forecast: PriceForecast, reason: str, result: str | None = None
+    ) -> PriceForecast:
+        """Record that the cross-check did not run and why; prices stay as they are."""
+        return replace(
+            forecast,
+            provenance=replace(
+                forecast.provenance,
+                import_cross_check=result,
+                export_cross_check=result,
+                cross_check_status=PRICE_CROSS_CHECK_STATUS_NOT_RUN,
+                cross_check_reason=reason,
+                cross_check_max_deviation_eur_kwh=None,
+                cross_check_compared=0,
             ),
         )
 

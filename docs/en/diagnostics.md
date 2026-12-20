@@ -576,6 +576,19 @@ Keys: `resolved_level` (the reserve percent the reserve system resolved), `targe
 
 `reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart.
 
+## Did the price cross-check run? (`price.provenance`)
+
+The current quarter of the price series is compared with the two live figures of
+the supplier source (current import price and current return price). It runs on
+every plan round, also on a day the own price store leads. A disagreement is
+recorded and never changes a price or a decision. The `price.provenance` block
+carries: `import_cross_check` and `export_cross_check` (`agrees`, `disagrees` or
+`not_comparable`), `cross_check_status` (`ran` or `not_run`), `cross_check_reason`
+(`null` when it ran; otherwise `no_supplier_source`, `source_unreadable`,
+`no_current_interval` or `no_all_in_price`), `cross_check_max_deviation_eur_kwh`
+(largest absolute deviation of the compared pairs, `null` when nothing was
+compared) and `cross_check_compared` (number of values compared: 0, 1 or 2).
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
