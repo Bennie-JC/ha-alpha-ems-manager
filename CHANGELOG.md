@@ -7,9 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.82]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.82.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.82.md). All proof is synthetic.
+
+### Added
+
+- Planner: self-consumption is preferred over battery export below a small margin. (#3125)
+- Holding: a threshold mode for financial holding (off, fixed, dynamic; default off) with a minimum net benefit. (#3145)
+- Insight: the financial benefit of holding is exposed in what_if and the explanation. (#3146)
+- Forecast: day+2 PV forecast, with graceful degradation when the provider lacks it. (#3136)
+- Diagnostics: plan horizon length and the reason for a short horizon. (#3149)
+- Diagnostics: the raised backup reserve is shown as active, until when, and that it stays if Home Assistant is down. (#3135)
+- Export-limit shadow: a pure decision function (#3142), published in diagnostics with per-day counters (#3151). Diagnostics only, no inverter write.
+- Tools: an offline strategy simulation tool, `tools/strategy_sim.py`. (#3147)
+
+### Changed
+
+- Wear: the calculation uses the usable capacity, an evidence-gated calendar factor and a stress case. (#3124)
+- Forecast: the fallback household load forecast uses a day-of-week split and measures MAE. (#3126)
+- Planner: the terminal value uses a full-day stand-in when the horizon is shorter than 96 quarters. (#3150)
+- Planner: the LP curtail is forced to 0 under ems_lp steering while no executable PV-curtail path exists. (#3144)
+- Planner: economic_action follows the current quarter's plan instead of a stale grid_charge intent. (#3163)
+
+### Fixed
+
+- Dispatch: a zero-power hold is released when the run ends. (#3123)
+- Backup reserve: the financial_end release no longer counts against the daily financial write budget. (#3166)
+- Backup reserve: the 12 h financial reserve anchor is persisted across restarts. (#3167)
+
 ### Documentation
 
 - Correction to beta.81: the statement that the reserve returns to the emergency level when the EMS or Home Assistant fails while it is raised does not hold for a complete Home Assistant outage. The inverter keeps the last written level, including a financially raised one, until Alpha EMS runs again; no inverter-side timer is known. Only a clean unload or reload returns the raise to the emergency level. (#3129)
+- Docs that still described PV-off being sent are corrected (dead PV-off code removed). (#3148)
+- A raised backup reserve stays in force while Home Assistant is down. (#3143)
+
+### Tests
+
+- Startup path of a stored raised reserve, with no plan target and with a failed first refresh. (#3134)
+- Synthetic acceptance test: the planner makes room for tomorrow's solar. (#3152)
+- The seal-visibility test fixture freezes the wall clock. (#3162)
 
 ## [1.0.0-beta.81.2]
 
