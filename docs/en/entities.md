@@ -251,6 +251,7 @@ What is economically happening **right now**.
 `started_at`, `capability_action`, `grid_export_kw`, `battery_discharge_kw`,
 `execution_blocked_reason`. Without an execution view the state follows the current plan
 quarter; export below the battery discharge reads `idle` (part of it served the house).
+The current plan quarter wins over the execution view unless an owned command with non-zero applied power is running.
 
 **`execution_blocked_reason` is the attribute you will need most.** It says why nothing is
 sent: `execution_not_enabled`, `mode_not_active`, `battery_export_not_permitted`,
