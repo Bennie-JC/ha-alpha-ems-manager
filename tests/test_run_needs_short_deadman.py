@@ -131,6 +131,9 @@ def test_the_hourly_retry_clears_it_and_the_next_arm_is_the_verification() -> No
     minutes = coordinator._deadman_minutes(None, later, arm=True)
     assert minutes == DISPATCH_DEADMAN_MINUTES[0] == 3.0
     assert coordinator._deadman_pending == (3.0, later)
+    coordinator._deadman_write_landed(
+        (SimpleNamespace(entity_id=DISPATCH_DURATION, value=3.0),), later
+    )
     # ... and its read-back decides: a mismatch falls back again.
     check = later + timedelta(seconds=60)
     assert coordinator._deadman_confirmed_short(_mismatch(later), check) is False
@@ -352,3 +355,44 @@ async def test_the_zero_hold_inside_a_run_stops_it_when_unconfirmed(
     )
     await hass.async_block_till_done()
     assert hass.states.get(DISPATCH_ENABLE).state == "off"
+
+
+# -- a chosen duration is judged only once its write has landed ----------------
+
+
+def test_a_read_back_from_before_the_write_is_not_judged() -> None:
+    """The restart-cycle flake: the duration was chosen, the write never landed.
+
+    The read-back still shows the helper's resting 0 s, which is not a refusal of
+    the 180 s that was never written.
+    """
+    coordinator = _bare()
+    coordinator._deadman_unlanded = False
+    assert coordinator._deadman_minutes(None, NOW, arm=True) == 3.0
+    assert coordinator._deadman_unlanded is True
+    stale = SimpleNamespace(dispatch_time_s=0.0, dispatch_timer_finishes_at=None)
+    later = NOW + timedelta(seconds=120)
+    assert coordinator._deadman_confirmed_short(stale, later) is True
+    assert coordinator._deadman_fallback_since is None
+
+
+def test_a_contradiction_after_the_write_landed_still_falls_back() -> None:
+    coordinator = _bare()
+    coordinator._deadman_unlanded = False
+    coordinator._deadman_minutes(None, NOW, arm=True)
+    coordinator._deadman_write_landed(
+        (SimpleNamespace(entity_id=DISPATCH_DURATION, value=3.0),), NOW
+    )
+    later = NOW + timedelta(seconds=120)
+    assert coordinator._deadman_confirmed_short(_mismatch(NOW), later) is False
+    assert coordinator._deadman_fallback_since == later
+
+
+async def test_a_landed_run_arm_makes_the_write_reviewable(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    coordinator = await start_the_charge_campaign(
+        hass, config_data, frank, live_surface, monkeypatch
+    )
+    assert coordinator._deadman_pending is not None
+    assert coordinator._deadman_unlanded is False

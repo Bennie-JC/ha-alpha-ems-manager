@@ -3368,6 +3368,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: 5/10 minute fallback episode (``None`` = short values in use) and whether
         #: its single warning was logged.
         self._deadman_pending: tuple[float, datetime] | None = None
+        #: Whether ``_deadman_pending`` was chosen but its write has not landed.
+        self._deadman_unlanded = False
         self._deadman_fallback_since: datetime | None = None
         self._deadman_warned = False
         #: Diagnostics only: the last read-back verdict (``None`` = nothing read back
@@ -9376,6 +9378,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._deadman_pending = None if fallback else (minutes, now)
             if not fallback:
                 self._deadman_written_at = now
+                # Chosen is not written: the review waits for the write to land
+                # (:meth:`_deadman_write_landed`).
+                self._deadman_unlanded = True
         return minutes
 
     @staticmethod
@@ -9460,7 +9465,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._deadman_readback_s = self._deadman_readback(
                 snapshot, getattr(self, "_deadman_written_at", None)
             )
-        if pending is not None and snapshot is not None:
+        if pending is not None and getattr(self, "_deadman_unlanded", False):
+            # The duration was chosen but no write carrying it has landed (the
+            # command was not sent, failed or was superseded by a stop). The
+            # read-back then shows the previous value, not a refusal of this one,
+            # so there is nothing to judge. Aged out like any pending write.
+            if now - pending[1] > timedelta(minutes=10):
+                self._deadman_pending = None
+                self._deadman_unlanded = False
+        elif pending is not None and snapshot is not None:
             minutes, written_at = pending
             age = now - written_at
             if age > timedelta(minutes=10):
@@ -9487,6 +9500,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._deadman_fallback_since = None
             self._deadman_verdict = None
         return entered
+
+    def _deadman_write_landed(self, commands: Any, now: datetime) -> None:
+        """Note that a successful write carried the duration the review judges."""
+        if not any(step.entity_id == DISPATCH_DURATION for step in commands):
+            return
+        self._deadman_unlanded = False
 
     @staticmethod
     def _deadman_not_applied(
@@ -19377,6 +19396,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # different cadence found the ending.
                 self._note_lifecycle(LIFECYCLE_STOPPED, now)
                 self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+            self._deadman_write_landed(commands, now)
             if any(step.entity_id == DISPATCH_DURATION for step in commands):
                 # **Recorded on the re-arm, not on the activation.**
                 #
