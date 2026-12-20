@@ -396,3 +396,17 @@ async def test_a_landed_run_arm_makes_the_write_reviewable(
     )
     assert coordinator._deadman_pending is not None
     assert coordinator._deadman_unlanded is False
+
+
+def test_a_resting_duration_write_does_not_make_the_short_write_reviewable() -> None:
+    coordinator = _bare()
+    coordinator._deadman_unlanded = False
+    coordinator._deadman_minutes(None, NOW, arm=True)
+    coordinator._deadman_write_landed(
+        (SimpleNamespace(entity_id=DISPATCH_DURATION, value=5.0),), NOW
+    )
+    assert coordinator._deadman_unlanded is True
+    stale = SimpleNamespace(dispatch_time_s=300.0, dispatch_timer_finishes_at=None)
+    later = NOW + timedelta(seconds=120)
+    assert coordinator._deadman_confirmed_short(stale, later) is True
+    assert coordinator._deadman_fallback_since is None

@@ -9502,10 +9502,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return entered
 
     def _deadman_write_landed(self, commands: Any, now: datetime) -> None:
-        """Note that a successful write carried the duration the review judges."""
-        if not any(step.entity_id == DISPATCH_DURATION for step in commands):
+        """Note that a successful write carried the duration the review judges.
+
+        Keyed on the value, not only the entity: a stop or cleanup writes the
+        resting duration (``CONTROL_MIN_DURATION_MINUTES``), which is not the
+        pending short write and must not make it reviewable.
+        """
+        pending = getattr(self, "_deadman_pending", None)
+        if pending is None:
             return
-        self._deadman_unlanded = False
+        if any(
+            step.entity_id == DISPATCH_DURATION
+            and step.value is not None
+            and abs(float(step.value) - pending[0]) < 1e-9
+            for step in commands
+        ):
+            self._deadman_unlanded = False
 
     @staticmethod
     def _deadman_not_applied(
