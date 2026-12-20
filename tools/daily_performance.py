@@ -159,7 +159,15 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--wear-eur-per-dc-kwh", type=float)
     p.add_argument("--round-trip-percent", type=float)
     p.add_argument("--sensitivity-round-trip-percent", type=float)
-    p.add_argument("--allow-mismatch", action="store_true")
+    p.add_argument(
+        "--allow-mismatch",
+        action="store_true",
+        help=(
+            "continue on an assumption mismatch between results (flag "
+            "assumption_mismatch) and on an optimum worse than the actual on "
+            "the same basis (flag optimum_worse_than_actual, no exit 2)"
+        ),
+    )
     p.add_argument("--max-charge-kw", type=float)
     p.add_argument("--max-discharge-kw", type=float)
     p.add_argument("--terminal-value", type=float)
@@ -350,6 +358,31 @@ def _add_basis(
     rec["optimum_basis_eur"] = low["total_eur"] + wear_opt
 
 
+OPTIMUM_TOLERANCE_EUR = 0.01
+
+
+def _check_optimum_not_worse(rec, flags) -> None:
+    """Flag a hindsight optimum that costs more than the actual (same basis)."""
+    actual = rec.get("actual_basis_eur")
+    optimum_basis = rec.get("optimum_basis_eur")
+    if actual is None or optimum_basis is None:
+        return
+    if optimum_basis <= actual + OPTIMUM_TOLERANCE_EUR:
+        return
+    flags.append("optimum_worse_than_actual")
+    rec["_check_error"] = (
+        f"optimum_worse_than_actual: optimum {optimum_basis:.4f} EUR is above "
+        f"actual {actual:.4f} EUR on the same basis (tolerance "
+        f"{OPTIMUM_TOLERANCE_EUR} EUR); "
+        f"cash actual {rec['actual_basis_cash_eur']:.4f} / optimum "
+        f"{rec['optimum_basis_cash_eur']:.4f}, "
+        f"netting credit actual {rec['actual_basis_netting_eur']:.4f} / optimum "
+        f"{rec['optimum_basis_netting_eur']:.4f}, "
+        f"wear actual {rec['wear_actual_eur']:.4f} / optimum "
+        f"{rec['wear_opt_eur']:.4f}"
+    )
+
+
 def _add_optimum(
     rec, args, start_diag, spec_file, assume, series, levels, pi, pe, window, actual,
     flags,
@@ -442,6 +475,7 @@ def _add_optimum(
         opt_export,
         opt_dc,
     )
+    _check_optimum_not_worse(rec, flags)
     opt_eur = out["optimum_eur"]
     rec["actual_minus_optimum_eur"] = rec["actual_eur"] - opt_eur
     rec["actual_gap_pct_of_saving"] = optimum.gap_percent(
@@ -517,11 +551,13 @@ def run_snapshot(args: argparse.Namespace) -> int:
     window_note = None
     window_optimum = None
     window_row = None
+    rec_error = None
     if args.statistics:
         args.start_diagnostics = str(plan_path)
         args.later_diagnostics = [str(current_path)]
         args.window_start = times["window_start"]
         rec = run(args)
+        rec_error = rec.get("_check_error")
         flags.extend(f for f in rec["quality"] if f not in flags)
         opt = rec.get("optimum_eur")
         if rec.get("optimum_status") == "ok" and opt is not None:
@@ -562,6 +598,14 @@ def run_snapshot(args: argparse.Namespace) -> int:
         json.dumps(chart, sort_keys=True, indent=1) + "\n", encoding="utf-8"
     )
     sys.stdout.write(text)
+    return _check_exit(args, rec_error)
+
+
+def _check_exit(args: argparse.Namespace, error: str | None) -> int:
+    """Exit 2 with the check message unless --allow-mismatch downgrades it."""
+    if error and not args.allow_mismatch:
+        print(f"daily_performance: {error}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -579,11 +623,12 @@ def main(argv: list[str] | None = None) -> int:
     except (inputs.InputError, ValueError) as err:
         print(f"daily_performance: {err}", file=sys.stderr)
         return 2
+    check_error = rec.get("_check_error")
     for key in [k for k in rec if k.startswith("_")]:
         del rec[key]
     report.append_history(args.history, rec)
     sys.stdout.write(report.markdown_table(rec))
-    return 0
+    return _check_exit(args, check_error)
 
 
 if __name__ == "__main__":

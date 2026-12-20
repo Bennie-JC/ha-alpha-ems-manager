@@ -202,7 +202,7 @@ def test_ac5_reserve_states_give_expected_floors(block, expected):
 def test_ac4_cli_flags_reserve_change_between_diagnostics(tmp_path, capsys):
     block = {"write_floor_percent": 20.0, "protection_floor_percent": 10.0}
     paths = write_case(
-        tmp_path, WIN, flows=standard_flows(), soc=(50.0, 50.0), reserve=block
+        tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC, reserve=block
     )
     end = tmp_path / "end.json"
     end.write_text(
@@ -215,7 +215,7 @@ def test_ac4_cli_flags_reserve_change_between_diagnostics(tmp_path, capsys):
     # same floor in both: no flag
     paths2 = (
         write_case(
-            tmp_path / "x", WIN, flows=standard_flows(), soc=(50.0, 50.0), reserve=block
+            tmp_path / "x", WIN, flows=standard_flows(), soc=FEASIBLE_SOC, reserve=block
         )
         if (tmp_path / "x").mkdir() is None
         else None
@@ -231,14 +231,14 @@ def _history(paths):
 
 def test_ac6_capacity_from_diagnostics_then_flag_then_none(tmp_path, capsys):
     p = write_case(
-        tmp_path, WIN, flows=standard_flows(), soc=(50.0, 50.0), capacity=10.0
+        tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC, capacity=10.0
     )
     assert tool.main(argv(p)) == 0
     assert _history(p)[0]["optimum_status"] == "ok"
 
     (tmp_path / "b").mkdir()
     p = write_case(
-        tmp_path / "b", WIN, flows=standard_flows(), soc=(50.0, 50.0), capacity=None
+        tmp_path / "b", WIN, flows=standard_flows(), soc=FEASIBLE_SOC, capacity=None
     )
     assert tool.main(argv(p)) == 0
     assert _history(p)[0]["optimum_status"] == "no_capacity"
@@ -252,7 +252,8 @@ def test_ac6_diagnostics_capacity_wins_over_flag(tmp_path, capsys):
     p = write_case(
         tmp_path, WIN, flows=standard_flows(), soc=(50.0, 50.0), capacity=10.0
     )
-    assert tool.main(argv(p, "--battery-capacity-kwh", "99")) == 0
+    # the synthetic day is not about the optimum check: --allow-mismatch keeps exit 0
+    assert tool.main(argv(p, "--battery-capacity-kwh", "99", "--allow-mismatch")) == 0
     assert _history(p)[0]["start_soc_kwh"] == pytest.approx(5.0)
 
 
@@ -395,7 +396,7 @@ def test_ac9_gap_percent_and_tiny_denominator(
 
 
 def test_ac9_cli_reports_gap_in_eur_and_percent(tmp_path, capsys):
-    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=(50.0, 50.0))
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
     assert tool.main(argv(p, "--max-charge-kw", "2", "--max-discharge-kw", "2")) == 0
     rec = _history(p)[0]
     assert rec["actual_minus_optimum_eur"] == pytest.approx(
@@ -468,7 +469,7 @@ def test_ac10_cause_rules(override, label):
 
 
 def test_cli_top_missed_has_causes_from_the_fixed_set(tmp_path, capsys):
-    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=(50.0, 50.0))
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
     assert tool.main(argv(p)) == 0
     rec = _history(p)[0]
     top = rec["top_missed_quarters"]
@@ -497,7 +498,7 @@ def test_ac11_without_highspy_exit_zero_and_fields_intact(
 
 
 def test_ac12_history_gains_fields_and_is_appended(tmp_path, capsys):
-    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=(50.0, 50.0))
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
     assert tool.main(argv(p)) == 0
     first = Path(p["history"]).read_bytes()
     assert tool.main(argv(p)) == 0
@@ -522,7 +523,7 @@ def test_ac12_history_gains_fields_and_is_appended(tmp_path, capsys):
 
 
 def test_ac13_cli_with_optimum_runs_without_homeassistant(tmp_path):
-    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=(50.0, 50.0))
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
     code = textwrap.dedent(
         f"""
         import runpy, sys
@@ -629,18 +630,21 @@ def test_gaps_dst_length_windows_work_with_one_gap(n):
 
 # --- Basis fields: actual and optimum on one cost basis (issue #3225) -------------
 
+FEASIBLE_SOC = (80.0, 56.0)  # actual flows fit the 10 % floor and the end SoC
 WEAR_ARGS = ("--wear-eur-per-dc-kwh", "0.05")
 PRIVATE_KEYS = ("_opt_import", "_opt_export", "_opt_dc")
 
 
 def _basis_rec(tmp_path, day, *extra, flows=None, **case):
     p = write_case(tmp_path, day, flows=flows or standard_flows(), **case)
-    assert tool.main(argv(p, *extra)) == 0
+    # These days test the basis formulas, not the optimum check (the optimum
+    # may be worse with netting or flows that do not fit): --allow-mismatch.
+    assert tool.main(argv(p, "--allow-mismatch", *extra)) == 0
     return _history(p)[-1], p
 
 
 def test_basis_2026_has_netting_credit_on_both_sides(tmp_path):
-    rec, _ = _basis_rec(tmp_path, "2026-06-10", *WEAR_ARGS, soc=(50.0, 50.0))
+    rec, _ = _basis_rec(tmp_path, "2026-06-10", *WEAR_ARGS, soc=FEASIBLE_SOC)
     assert rec["actual_basis_netting_eur"] > 0
     assert rec["optimum_basis_netting_eur"] >= 0
     assert rec["actual_basis_eur"] == pytest.approx(
@@ -656,14 +660,14 @@ def test_basis_2026_has_netting_credit_on_both_sides(tmp_path):
 
 
 def test_basis_2027_has_no_netting_credit(tmp_path):
-    rec, _ = _basis_rec(tmp_path, WIN, *WEAR_ARGS, soc=(50.0, 50.0))
+    rec, _ = _basis_rec(tmp_path, WIN, *WEAR_ARGS, soc=FEASIBLE_SOC)
     assert rec["actual_basis_netting_eur"] == 0.0
     assert rec["optimum_basis_netting_eur"] == 0.0
     assert rec["actual_netting_credit_eur"] == 0.0
 
 
 def test_basis_wear_is_rate_times_dc_discharge(tmp_path):
-    rec, _ = _basis_rec(tmp_path, WIN, *WEAR_ARGS, soc=(50.0, 50.0))
+    rec, _ = _basis_rec(tmp_path, WIN, *WEAR_ARGS, soc=FEASIBLE_SOC)
     # standard_flows: 48 quarters x 0.1 kWh discharge
     assert rec["wear_actual_eur"] == pytest.approx(0.05 * 4.8)
     assert rec["wear_opt_eur"] == pytest.approx(0.05 * rec["optimum_dc_discharge_kwh"])
@@ -677,7 +681,7 @@ def test_basis_difference_identity_with_export_above_import(tmp_path, day):
         tmp_path,
         day,
         *WEAR_ARGS,
-        soc=(50.0, 50.0),
+        soc=FEASIBLE_SOC,
         import_price=0.20,
         export_price=0.35,
     )
@@ -698,7 +702,7 @@ def test_basis_difference_identity_with_export_above_import(tmp_path, day):
 
 
 def test_basis_keeps_old_fields_and_hides_private_keys(tmp_path):
-    rec, _ = _basis_rec(tmp_path, WIN, soc=(50.0, 50.0))
+    rec, _ = _basis_rec(tmp_path, WIN, soc=FEASIBLE_SOC)
     assert rec["actual_minus_optimum_eur"] == pytest.approx(
         rec["actual_eur"] - rec["optimum_eur"]
     )
@@ -717,10 +721,10 @@ def test_basis_dst_day_matches_normal_day_per_quarter(tmp_path, day):
         "grid_export": lambda i: 0.0,
     }
     ref, _ = _basis_rec(
-        _mk(tmp_path / "ref"), "2027-03-10", *WEAR_ARGS, flows=flows, soc=(50.0, 50.0)
+        _mk(tmp_path / "ref"), "2027-03-10", *WEAR_ARGS, flows=flows, soc=FEASIBLE_SOC
     )
     dst, _ = _basis_rec(
-        _mk(tmp_path / "dst"), day, *WEAR_ARGS, flows=flows, soc=(50.0, 50.0)
+        _mk(tmp_path / "dst"), day, *WEAR_ARGS, flows=flows, soc=FEASIBLE_SOC
     )
     assert dst["quarters"] != ref["quarters"]
     for key in ("actual_basis_cash_eur", "wear_actual_eur", "actual_basis_eur"):
@@ -732,3 +736,172 @@ def test_basis_dst_day_matches_normal_day_per_quarter(tmp_path, day):
 def _mk(path):
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+# --- Self-check: optimum worse than actual (issue #3226) --------------------------
+
+
+def _worsen_optimum(monkeypatch, delta):
+    """Make the optimum cost `delta` EUR more than it really does on the basis."""
+    real = tool._add_basis
+
+    def fake(rec, *a, **kw):
+        real(rec, *a, **kw)
+        rec["optimum_basis_eur"] += delta
+
+    monkeypatch.setattr(tool, "_add_basis", fake)
+
+
+def test_worse_optimum_exits_2_after_writing_output(tmp_path, capsys, monkeypatch):
+    _worsen_optimum(monkeypatch, 5.0)
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
+    assert tool.main(argv(p, *WEAR_ARGS)) == 2
+    cap = capsys.readouterr()
+    assert "optimum_worse_than_actual" in cap.err
+    for part in ("cash", "netting", "wear"):
+        assert part in cap.err
+    assert "Optimum" in cap.out  # markdown was written first
+    rec = _history(p)[-1]
+    assert "optimum_worse_than_actual" in rec["quality"]
+    assert not any(k.startswith("_") for k in rec)
+
+
+def test_worse_optimum_allow_mismatch_downgrades_to_flag(tmp_path, capsys, monkeypatch):
+    _worsen_optimum(monkeypatch, 5.0)
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
+    assert tool.main(argv(p, *WEAR_ARGS, "--allow-mismatch")) == 0
+    assert capsys.readouterr().err == ""
+    assert "optimum_worse_than_actual" in _history(p)[-1]["quality"]
+
+
+def _seed_and_spy(monkeypatch):
+    """Seed a hugely worse optimum before the real check runs; count the calls."""
+    real = tool._check_optimum_not_worse
+    calls = []
+
+    def fake(rec, flags):
+        rec.update(
+            actual_basis_eur=1.0,
+            optimum_basis_eur=100.0,
+            actual_basis_cash_eur=1.0,
+            optimum_basis_cash_eur=100.0,
+            actual_basis_netting_eur=0.0,
+            optimum_basis_netting_eur=0.0,
+            wear_actual_eur=0.0,
+            wear_opt_eur=0.0,
+        )
+        calls.append(1)
+        real(rec, flags)
+
+    monkeypatch.setattr(tool, "_check_optimum_not_worse", fake)
+    return calls
+
+
+def test_worse_basis_is_not_checked_when_optimum_status_not_ok(
+    tmp_path, capsys, monkeypatch
+):
+    calls = _seed_and_spy(monkeypatch)
+    p = write_case(
+        tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC, capacity=None
+    )
+    assert tool.main(argv(p)) == 0
+    rec = _history(p)[-1]
+    assert rec["optimum_status"] == "no_capacity"
+    assert calls == []  # the check sits behind the status guard
+    assert "optimum_worse_than_actual" not in rec["quality"]
+    assert capsys.readouterr().err == ""
+
+
+def test_seeded_worse_basis_is_flagged_when_optimum_status_ok(
+    tmp_path, capsys, monkeypatch
+):
+    """Positive control for the test above: the same seed fails on an ok status."""
+    calls = _seed_and_spy(monkeypatch)
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
+    assert tool.main(argv(p)) == 2
+    assert calls == [1]
+    assert "optimum_worse_than_actual" in capsys.readouterr().err
+
+
+def test_worse_optimum_within_tolerance_is_not_flagged(tmp_path, monkeypatch):
+    p = write_case(tmp_path, WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
+    assert tool.main(argv(p, *WEAR_ARGS)) == 0
+    rec = _history(p)[-1]
+    gap = rec["actual_basis_eur"] - rec["optimum_basis_eur"]
+    (tmp_path / "b").mkdir()
+    p2 = write_case(tmp_path / "b", WIN, flows=standard_flows(), soc=FEASIBLE_SOC)
+    _worsen_optimum(monkeypatch, gap + 0.009)
+    assert tool.main(argv(p2, *WEAR_ARGS)) == 0
+    assert "optimum_worse_than_actual" not in _history(p2)[-1]["quality"]
+
+
+# --- Regression: optimum <= actual on the same basis (issue #3227) ----------------
+
+TOL = 0.01
+SMALL_BATTERY_KWH = 2.0
+SMALL_BATTERY_SOC = (80.0, 44.0)  # the actual 0.72 kWh of discharge fits 2 kWh
+
+
+def _two_tariff_flows():
+    """Dear first half with a little battery use, cheap second half with PV export."""
+    first = lambda i: i < 48  # noqa: E731
+    return {
+        "load": lambda i: 0.4 if first(i) else 0.2,
+        "pv": lambda i: 0.0 if first(i) else 0.3,
+        "battery_discharge": lambda i: 0.015 if first(i) else 0.0,
+        "battery_charge": lambda i: 0.0,
+        "grid_import": lambda i: 0.385 if first(i) else 0.0,
+        "grid_export": lambda i: 0.0 if first(i) else 0.1,
+    }
+
+
+def _tariff_rec(tmp_path, day, *, imp, exp, extra=()):
+    """One synthetic day: price (import, export) per half of the day."""
+    p = write_case(
+        tmp_path,
+        day,
+        flows=_two_tariff_flows(),
+        soc=SMALL_BATTERY_SOC,
+        capacity=SMALL_BATTERY_KWH,
+    )
+    prices = json.loads(Path(p["prices"]).read_text())
+    for i, row in enumerate(prices):
+        half = 0 if i < 48 else 1
+        row["import_eur_kwh"], row["export_eur_kwh"] = imp[half], exp[half]
+    Path(p["prices"]).write_text(json.dumps(prices))
+    assert tool.main(argv(p, *WEAR_ARGS, *extra)) == 0  # exit 2 = optimum worse
+    return _history(p)[-1]
+
+
+def _assert_not_worse(rec):
+    assert rec["optimum_status"] == "ok"
+    assert rec["optimum_basis_eur"] <= rec["actual_basis_eur"] + TOL
+    assert "optimum_worse_than_actual" not in rec["quality"]
+    assert rec["wear_actual_eur"] > 0  # 0.72 kWh discharged at 0.05 EUR/kWh
+    assert rec["wear_opt_eur"] > 0
+
+
+def test_optimum_not_worse_2026_with_netting_and_wear(tmp_path):
+    rec = _tariff_rec(tmp_path, "2026-06-10", imp=(0.40, 0.10), exp=(0.05, 0.05))
+    _assert_not_worse(rec)
+    assert rec["actual_basis_netting_eur"] > 0
+    assert rec["optimum_basis_netting_eur"] > 0
+
+
+def test_optimum_not_worse_2027_without_netting(tmp_path):
+    rec = _tariff_rec(tmp_path, "2027-03-10", imp=(0.40, 0.10), exp=(0.05, 0.05))
+    _assert_not_worse(rec)
+    assert rec["actual_basis_netting_eur"] == 0.0
+    assert rec["optimum_basis_netting_eur"] == 0.0
+
+
+@pytest.mark.parametrize("day", ["2026-06-10", "2027-03-10"])
+def test_optimum_not_worse_with_export_above_import(tmp_path, day):
+    rec = _tariff_rec(tmp_path, day, imp=(0.30, 0.20), exp=(0.40, 0.40))
+    _assert_not_worse(rec)
+    # actual side: the export price is clamped to the import price (0.20)
+    imported = 0.385 * 48 * 0.30
+    exported = 4.8 * 0.20
+    assert rec["actual_basis_cash_eur"] == pytest.approx(imported - exported)
+    # optimum side: the basis cash is the optimum's own clamped cash
+    assert rec["optimum_basis_cash_eur"] == pytest.approx(rec["optimum_cash_eur"])

@@ -80,7 +80,7 @@ def test_snapshot_mode_with_statistics_runs_optimum(tmp_path, capsys):
 
     (tmp_path / "in").mkdir()
     paths = write_case(
-        tmp_path / "in", "2027-03-10", flows=standard_flows(), soc=(50.0, 20.0)
+        tmp_path / "in", "2027-03-10", flows=standard_flows(), soc=(80.0, 56.0)
     )
     code, _ = run(
         tmp_path, capsys,
@@ -381,3 +381,69 @@ def test_dst_windows_give_correct_actual(
     assert chart["window"]["quarters"] == quarters
     # 0.4 kWh imported per quarter at 0.30 EUR/kWh
     assert chart["window"]["actual"] == pytest.approx(0.4 * 0.30 * quarters)
+
+
+def _snapshot_stats_args(tmp_path):
+    from .helpers import standard_flows
+
+    (tmp_path / "in").mkdir()
+    paths = write_case(
+        tmp_path / "in", "2027-03-10", flows=standard_flows(), soc=(80.0, 56.0)
+    )
+    return [
+        "--statistics", paths["statistics"], "--entity-map", paths["entity-map"],
+        "--prices", paths["prices"],
+    ]  # fmt: skip
+
+
+def _worsen(monkeypatch):
+    real = tool._add_basis
+
+    def fake(rec, *a, **kw):
+        real(rec, *a, **kw)
+        rec["optimum_basis_eur"] += 5.0
+
+    monkeypatch.setattr(tool, "_add_basis", fake)
+
+
+def test_snapshot_worse_optimum_exits_2_after_writing_output(
+    tmp_path, capsys, monkeypatch
+):
+    _worsen(monkeypatch)
+    code, cap = run(tmp_path, capsys, *_snapshot_stats_args(tmp_path))
+    assert code == 2
+    assert "optimum_worse_than_actual" in cap.err
+    assert "Optimum status: ok" in cap.out
+    assert "Optimum status: ok" in (tmp_path / "r.md").read_text()
+    chart = json.loads((tmp_path / "c.json").read_text())
+    assert "optimum_worse_than_actual" in chart["quality"]
+    assert "_check_error" not in json.dumps(chart)
+    assert "_check_error" not in (tmp_path / "r.md").read_text()
+
+
+def test_snapshot_worse_optimum_allow_mismatch_exits_0(tmp_path, capsys, monkeypatch):
+    _worsen(monkeypatch)
+    code, cap = run(
+        tmp_path, capsys, *_snapshot_stats_args(tmp_path), "--allow-mismatch"
+    )
+    assert code == 0
+    assert cap.err == ""
+    chart = json.loads((tmp_path / "c.json").read_text())
+    assert "optimum_worse_than_actual" in chart["quality"]
+    assert "_check_error" not in json.dumps(chart)
+    assert "_check_error" not in (tmp_path / "r.md").read_text()
+
+
+def test_snapshot_without_statistics_runs_no_optimum_check(
+    tmp_path, capsys, monkeypatch
+):
+    def boom(*a, **kw):
+        raise AssertionError("the optimum check must not run without --statistics")
+
+    monkeypatch.setattr(tool, "_check_optimum_not_worse", boom)
+    code, cap = run(tmp_path, capsys)
+    assert code == 0
+    assert cap.err == ""
+    chart = json.loads((tmp_path / "c.json").read_text())
+    assert "optimum_worse_than_actual" not in chart["quality"]
+    assert "_check_error" not in json.dumps(chart)

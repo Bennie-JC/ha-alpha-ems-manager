@@ -44,7 +44,8 @@ def history(paths: dict[str, str]) -> list[dict]:
 # Baseline: import 0.4*48 = 19.2 kWh -> 5.76; export 0.1*48 = 4.8 kWh -> -0.48: 5.28.
 def test_values_match_hand_computation_without_netting(tmp_path, capsys):
     paths = write_case(tmp_path, WIN_2027, flows=standard_flows(), soc=(50.0, 20.0))
-    code, _ = run_tool(paths, capsys)
+    # hand computation of the actual figures, not of the optimum check
+    code, _ = run_tool(paths, capsys, "--allow-mismatch")
     assert code == 0
     (rec,) = history(paths)
     assert rec["planned_eur"] == pytest.approx(4.0, abs=1e-6)
@@ -60,6 +61,7 @@ def test_values_match_hand_computation_without_netting(tmp_path, capsys):
         "wear_default_zero",
         "inverter_assumed",
         "reserve_unknown",
+        "optimum_worse_than_actual",  # the 50 -> 20 % day does not fit the optimum
     ]
 
 
