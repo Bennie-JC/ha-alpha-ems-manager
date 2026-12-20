@@ -9,15 +9,29 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import coordinator as mod
+from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_MAX_WRITES_PER_DAY,
+    BackupReserveWriter,
+)
 from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target import (
+    financial_reserve_target,
+)
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
-from custom_components.alpha_ems_manager.ems_plan_view import build_plan_view
+from custom_components.alpha_ems_manager.ems_plan_view import (
+    HoldExecutionRecord,
+    build_plan_view,
+    lp_series_rows,
+)
 
 from .ems.integration.conftest import requires_solver
 from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
+from .test_backup_reserve_writer import Driver, FakeHub, _fin, _writer
 
 
-def _coord(*, active=True, outage=False, steering=True, soc=55.5, reserve=20.0):
+def _coord(
+    *, active=True, outage=False, steering=True, soc=55.5, reserve=20.0, writer=None
+):
     problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
     view = build_plan_view(solve_plan(problem), problem, START)
     coord = SimpleNamespace(
@@ -29,6 +43,7 @@ def _coord(*, active=True, outage=False, steering=True, soc=55.5, reserve=20.0):
         lp_plan_view=lambda: view if steering else None,
         _read_soc_percent=lambda: soc,
         _reserve_percent_now=lambda: reserve,
+        backup_reserve=writer,
     )
     return mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
 
@@ -97,3 +112,105 @@ def test_a_restored_anchor_is_kept_on_the_stand_in_and_never_moved(kwargs) -> No
     assert handover(START) == {}
     assert coord._financial_anchor == anchor
     assert coord._financial_anchor_restored
+
+
+# -- a spent daily financial write budget (#3202) -----------------------------
+
+
+def _spend_budget(writer: BackupReserveWriter) -> None:
+    """Pretend today's financial writes are used up (the writer's own ledger)."""
+    writer._real.financial_today = FINANCIAL_MAX_WRITES_PER_DAY
+    assert writer.financial_hold_available is False
+
+
+@requires_solver
+def test_spent_budget_and_no_raise_hands_over_nothing() -> None:
+    writer = BackupReserveWriter()
+    _spend_budget(writer)
+    handover = _coord(writer=writer)
+    assert writer.financial_raised_level is None
+    assert handover(START) == {}
+
+
+@requires_solver
+async def test_spent_budget_keeps_a_raise_already_at_target() -> None:
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    writer = driver.writer
+    handover = _coord(writer=writer)
+    await _fin(driver, 20.0, 55.0, soc=55.5)  # raise in place (one write)
+    assert writer.financial_raised_level == 55
+    _spend_budget(writer)
+    writes = list(hub.writes)
+    snap = writer.snapshot()
+    out = handover(START)
+    assert out["financial_target"] == 55.0
+    await _fin(driver, 20.0, out["financial_target"], soc=55.5)
+    after = writer.snapshot()
+    assert hub.writes == writes
+    assert after["writes_today_financial_end"] == snap["writes_today_financial_end"]
+    assert writer.financial_raised_level == 55
+
+
+@requires_solver
+async def test_spent_budget_ends_a_raise_whose_target_needs_a_new_write() -> None:
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    writer = driver.writer
+    await _fin(driver, 20.0, 55.0, soc=55.5)
+    _spend_budget(writer)
+    before = writer.snapshot()
+    # SoC moved up: the hold row now asks for level 60, a changed raise write.
+    handover = _coord(writer=writer, soc=60.5)
+    assert handover(START) == {}
+    await driver.writer.async_step(
+        now=driver.t,
+        day="d0",
+        now_iso=f"t{int(driver.t)}",
+        option_on=True,
+        hub_set=True,
+        reserve_pct=20.0,
+        cutoff_pct=10.0,
+        outage_suspected=False,
+    )
+    after = writer.snapshot()
+    assert after["writes_today_financial"] == before["writes_today_financial"]
+    assert (
+        after["writes_today_financial_end"] == before["writes_today_financial_end"] + 1
+    )
+    assert hub.writes[-1][1] == 20
+    assert writer.financial_raised_level is None
+
+
+@requires_solver
+def test_available_budget_hands_over_as_before() -> None:
+    writer = BackupReserveWriter()
+    assert writer.financial_hold_available is True
+    assert _coord(writer=writer)(START)["financial_target"] == 55.0
+
+
+@requires_solver
+async def test_executed_plan_rows_carry_no_hold_and_the_reserve_stays_emergency() -> (
+    None
+):
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    raw = lp_series_rows(view, None, True)
+    assert raw[0]["action"] == "hold"
+    record = HoldExecutionRecord(
+        quarter_start=raw[0]["start"],
+        decision="model_self_consume",
+        reason="not_live",
+    )
+    rows = lp_series_rows(view, None, True, hold_execution=record, max_discharge_kw=3.0)
+    assert rows[0]["action"] != "hold"
+    assert financial_reserve_target(rows, 55.5, 20.0, START, 43200.0) is None
+    # The budget-spent handover on the raw plan hands over nothing either, so
+    # the writer keeps the emergency level.
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    _spend_budget(driver.writer)
+    assert _coord(writer=driver.writer)(START) == {}
+    await _fin(driver, 20.0, None, soc=55.5, until=None)
+    assert driver.writer.target_pct == 20
+    assert driver.writer.financial_raised_level is None
