@@ -185,6 +185,12 @@ markdown prints an "Assumptions" line.
   and the optimum uses the `BatterySpec` default bands (`spec_default`).
 - If the efficiency or wear of the results differ the run is refused (exit 2);
   with `--allow-mismatch` it continues and sets `assumption_mismatch`.
+- Self-check: when the optimum status is `ok` and `optimum_basis_eur` is higher
+  than `actual_basis_eur` plus 0.01 EUR, the flag `optimum_worse_than_actual` is
+  set and the tool exits with code 2 after it has written its output (history
+  and markdown, or report and chart in snapshot mode with `--statistics`). The
+  message on stderr names the cash, netting credit and wear of both sides.
+  `--allow-mismatch` downgrades this to the flag only (exit 0).
 - `--sensitivity-round-trip-percent <pct>` (for example a meter-derived value)
   adds a separate `sensitivity` object (labelled, `round_trip_source`
   `cli_sensitivity`) with its own optimum; the four main results do not change.
