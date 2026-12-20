@@ -3581,6 +3581,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._financial_anchor = None
             return {}
         target, until = result
+        # A spent daily budget cannot carry a new or changed raise: hand over
+        # only a raise that is already in place at its level (no write needed).
+        writer = getattr(self, "backup_reserve", None)
+        if (
+            writer is not None
+            and not writer.financial_hold_available
+            and writer.financial_target_needs_write(target, soc)
+        ):
+            self._financial_anchor = None
+            return {}
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
         anchor = getattr(self, "_financial_anchor", None)
