@@ -2293,6 +2293,8 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "effective_level": None,
         "last_decision_reason": None,
         "last_return_to_emergency_at": None,
+        "release_failed": False,
+        "release_failed_at": None,
         "mismatch": False,
         "armed": False,
         "reason": "option_off",
