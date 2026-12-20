@@ -99,7 +99,7 @@ def test_runner_prices_follow_the_registry_rate(with_block, monkeypatch):
     imports_const, _ = _prices()
     assert imports_block[0] != imports_const[0]
     assert imports_const[0] - imports_block[0] == pytest.approx(
-        (0.0880 - INVENTED_TAX) * 1.21
+        (0.08802 - INVENTED_TAX) * 1.21
     )
 
 
@@ -146,7 +146,7 @@ def test_options_flow_and_diagnostics_show_registry_status(monkeypatch):
 def test_effective_rules_is_the_constant_set_without_a_block(without_block):
     assert registry_notice.effective_rules() is DUTCH_RULES
     bundled_rules = rules_from_registry(load_bundled())
-    assert energy_tax_at(DAY, bundled_rules)[0] == 0.0880
+    assert energy_tax_at(DAY, bundled_rules)[0] == 0.08802
 
 
 # Missing statutory year: None (never 0), the safety block applies.
@@ -205,7 +205,7 @@ def test_runner_snapshot_prices_and_extension_follow_the_registry(monkeypatch):
     assert len(const) == len(block) > 20
     # Supplier quarters (_tariff_prices) and forecast quarters (_extend_prices).
     for k in (0, 19, 20, len(const) - 1):
-        assert const[k] - block[k] == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+        assert const[k] - block[k] == pytest.approx((0.08802 - INVENTED_TAX) * 1.21)
 
 
 def test_runner_assessment_follows_the_registry_status(monkeypatch):
@@ -244,7 +244,7 @@ def test_coordinator_priced_quarters_follow_the_registry(monkeypatch):
 
     const, block = _both(monkeypatch, run)
     assert const and len(const) == len(block)
-    assert const[0][2] - block[0][2] == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+    assert const[0][2] - block[0][2] == pytest.approx((0.08802 - INVENTED_TAX) * 1.21)
 
 
 def test_coordinator_priced_quarters_cache_keys_on_the_rules(monkeypatch):
@@ -284,7 +284,7 @@ def test_coordinator_all_in_forecast_follows_the_registry(monkeypatch):
         return out.intervals[0].import_price_eur_kwh
 
     const, block = _both(monkeypatch, run)
-    assert const - block == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+    assert const - block == pytest.approx((0.08802 - INVENTED_TAX) * 1.21)
 
 
 def test_coordinator_day_prices_follow_the_registry(monkeypatch):
@@ -296,7 +296,7 @@ def test_coordinator_day_prices_follow_the_registry(monkeypatch):
         return buy[0]
 
     const, block = _both(monkeypatch, run)
-    assert const - block == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+    assert const - block == pytest.approx((0.08802 - INVENTED_TAX) * 1.21)
 
 
 def test_registry_health_uncertain_follows_the_registry(monkeypatch):

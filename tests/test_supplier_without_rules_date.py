@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import PRICE_SENSOR_PRECISION
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_effective
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from tests import test_price_sensors as ps
@@ -62,4 +63,6 @@ def test_lp_import_price_is_all_in_and_differs_from_export():
     # the sensors show the same series the LP gets
     coord = ps.make_coordinator(config=make_config())
     sensor_imp = ps.attrs_of("import_price", coord)["prices"]["values"]
-    assert sensor_imp == pytest.approx(imports)
+    # The sensor shows the LP series at its display precision; the 2027 energy
+    # tax (#3188) gives the LP values a 7th decimal.
+    assert sensor_imp == [round(x, PRICE_SENSOR_PRECISION) for x in imports]

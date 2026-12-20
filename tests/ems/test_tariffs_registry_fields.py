@@ -67,6 +67,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
         ),
         # Published incl. VAT and stated to continue from 2027 (#2647).
         ("purchase_markup", None): (0.02, "supplier_cost", True, True),
+        # Source states neither VAT basis nor year; unconfirmed (#3188).
+        ("fixed_monthly", None): (6.25, "fixed_cost", True, False),
     },
     ("tibber", D("2026-09-01")): {
         ("purchase_markup", None): (0.018, "supplier_cost", True, False),

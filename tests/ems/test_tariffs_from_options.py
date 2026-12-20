@@ -449,7 +449,7 @@ def test_automatic_tax_from_table_and_user_override():
     assert tax_at(o, date(2027, 6, 1)) == energy_tax_at(date(2027, 6, 1))[0]
     assert energy_tax_unset(o, date(2027, 6, 1)) is False
     assert tax_at(o, date(2026, 12, 31)) == 0.09161
-    assert tax_at(o, date(2027, 1, 1)) == 0.0880
+    assert tax_at(o, date(2027, 1, 1)) == 0.08802
     flat = options_from_mapping({"energy_tax_eur_kwh": 0.05})
     assert tax_at(flat, date(2027, 6, 1)) == 0.05
     table = options_from_mapping({"energy_tax_table": [["2027-01-01", 0.07]]})

@@ -239,6 +239,9 @@ def test_unconfirmed_component_never_changes_a_price(profile, index):
         pytest.skip(f"{_id(profile)}/{comp.kind}: status missing, value is None")
     if comp.confirmed:
         pytest.skip("component is confirmed; unconfirmed case needs a copy below")
+    # A confirmed fraction bonus elsewhere in the profile (Zonneplan 2027, #3188)
+    # is refused by the calculator and is unrelated to the component under test.
+    profile = _isolated(profile, index)
     base = _with_component(profile, index, confirmed=False, status="assumed")
     raised = _with_component(
         profile, index, confirmed=False, status="assumed", value=comp.value + STEP
@@ -324,6 +327,8 @@ PINNED_2027 = {
         "feed_in_markup": "confirmed",
         "feed_in_bonus": "confirmed",
         "purchase_markup": "confirmed",
+        # #3188: the 2027 fixed monthly fee stays unconfirmed (assumed).
+        "fixed_monthly": "assumed",
     },
     "tibber": {
         "purchase_markup": "assumed",

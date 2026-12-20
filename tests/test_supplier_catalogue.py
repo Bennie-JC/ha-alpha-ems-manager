@@ -171,3 +171,82 @@ def test_nextenergy_2027_feed_in_is_floored_at_half_the_bare_price() -> None:
             # is never negative), so the quarter price passes through.
             assert t.net_feed_in >= m
             assert t.net_feed_in == pytest.approx(m)
+
+
+def _zonneplan_2027():
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+    )
+
+    registry = load_bundled()
+    profile = next(
+        p
+        for p in registry.profiles
+        if p.supplier_id == "zonneplan" and p.valid_from == date(2027, 1, 1)
+    )
+    return registry, profile
+
+
+def _zonneplan_quarter(registry):
+    import dataclasses
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+        supplier_quarter_tariffs,
+    )
+
+    # The calculator refuses the confirmed 'fraction' feed_in_bonus (priced in
+    # the comparison simulator), so drop it; fixed_monthly is left untouched.
+    profiles = tuple(
+        dataclasses.replace(
+            p,
+            components=tuple(c for c in p.components if c.kind != "feed_in_bonus"),
+        )
+        if p.supplier_id == "zonneplan"
+        else p
+        for p in registry.profiles
+    )
+    (tariff,) = supplier_quarter_tariffs(
+        [0.10],
+        [datetime(2027, 3, 1, 12, 0, tzinfo=UTC)],
+        dataclasses.replace(registry, profiles=profiles),
+        "zonneplan",
+        "dynamic",
+        UTC,
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    assert tariff is not None
+    return tariff
+
+
+def test_zonneplan_2027_fixed_monthly_is_unconfirmed_and_not_priced() -> None:
+    registry, profile = _zonneplan_2027()
+    comp = next(c for c in profile.components if c.kind == "fixed_monthly")
+    assert comp.value == 6.25
+    assert comp.confirmed is False
+    assert comp.status == "assumed"
+    assert _zonneplan_quarter(registry).fixed_monthly_eur == 0.0
+
+
+def test_zonneplan_2027_confirmation_of_v2_leaves_fixed_monthly_unconfirmed() -> None:
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        UserTerms,
+        resolve,
+    )
+
+    registry, profile = _zonneplan_2027()
+    assert profile.version == 2
+    # Every kind that was unconfirmed before this change (none: all confirmed).
+    terms = UserTerms().confirm_profile(
+        profile, [c.kind for c in profile.components if c.kind != "fixed_monthly"]
+    )
+    res = resolve(registry, terms, "zonneplan", "dynamic", date(2027, 3, 1))
+    assert res.profile is not None
+    assert res.profile.version == 2
+    applied = {c.kind: c for c in res.profile.components}
+    assert applied["fixed_monthly"].confirmed is False
+    confirmed = {k for conf in terms.confirmations for k in conf.components}
+    assert "fixed_monthly" not in confirmed
+    assert any("fixed_monthly" in r for r in res.reasons)
+    assert _zonneplan_quarter(registry).fixed_monthly_eur == 0.0

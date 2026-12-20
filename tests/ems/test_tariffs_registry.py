@@ -594,6 +594,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "feed_in_markup": 0.02,
         "feed_in_bonus": 0.1,
         "purchase_markup": 0.02,
+        "fixed_monthly": 6.25,
     }
     assert got["tibber"] == {
         "purchase_markup": 0.018,
@@ -652,8 +653,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_fifteen():
-    assert load_bundled().data_version == 15
+def test_bundled_data_version_is_sixteen():
+    assert load_bundled().data_version == 16
 
 
 @pytest.mark.parametrize("with_status", [False, True])
@@ -771,10 +772,10 @@ def test_bundled_confirmed_2026_rule_still_loads_without_quote():
     assert rule.source_quote is None
 
 
-def test_bundled_2027_energy_tax_is_announced_with_value_0_088():
+def test_bundled_2027_energy_tax_is_announced_with_value_0_08802():
     rule = next(r for r in load_bundled().statutory_rules if r.year == 2027)
     assert rule.status == "announced"
-    assert rule.energy_tax_eur_kwh == 0.088
+    assert rule.energy_tax_eur_kwh == 0.08802
     assert rule.source_quote is None
 
 

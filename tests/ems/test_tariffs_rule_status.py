@@ -29,7 +29,7 @@ def test_2026_all_confirmed():
 def test_2027_tax_and_reduction_announced():
     f = _by_name(date(2027, 1, 1))
     assert f["energy_tax_eur_kwh"].status == "announced"
-    assert f["energy_tax_eur_kwh"].value == 0.0880
+    assert f["energy_tax_eur_kwh"].value == 0.08802
     assert f["tax_reduction_eur_year"].status == "announced"
     assert f["vat"].status == "confirmed"
     assert f["netting_end"].status == "confirmed"
@@ -78,10 +78,10 @@ def test_dutch_rules_netting_end_value_is_confirmed():
 
 
 def test_2027_energy_tax_is_announced_not_confirmed_via_rule_statuses():
-    # Frank 2027 guard: the 0.0880 energy tax stays ANNOUNCED until re-checked.
+    # Frank 2027 guard: the 0.08802 energy tax stays ANNOUNCED until re-checked.
     for day in (date(2027, 1, 1), date(2027, 6, 1)):
         tax = _by_name(day)["energy_tax_eur_kwh"]
-        assert tax.value == 0.0880
+        assert tax.value == 0.08802
         assert tax.status == "announced"
         assert tax.status != "confirmed"
     assert rules.RULES_2027.energy_tax_eur_kwh.status == rules.ANNOUNCED
