@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.insight.value_labels import VALUE_LABELS
 from custom_components.alpha_ems_manager.sensor_provider import (
     HouseholdLoad,
     household_load_from_record,
@@ -304,3 +305,92 @@ def test_reliability_threshold_matches_the_sensor_constant():
         == sensor.FORECAST_RELIABILITY_MIN_SAMPLES
     )
     assert "96" in sensor_provider.UNAVAILABLE_REASONS["too_few_samples"]
+
+
+# --- One synthetic day through the three "saving" figures --------------------
+#
+# Definitions (all in EUR, a positive figure is a gain for the owner):
+#   * saving vs self-consumption (sensor): realised total of the system
+#     (import saving + export gain + wear + SoC revaluation) minus the total of
+#     plain self-consumption (cash plus its SoC value) over the same flows.
+#   * battery_return ``daily_delta_eur``: the realised cash flow of the day
+#     (import saving + export gain + wear) WITHOUT the SoC revaluation; a gain
+#     is positive. It has no baseline: it is not a difference to anything.
+#   * insight comparison ``saving_vs_baseline_eur``: baseline COST minus
+#     realised COST. A cost is minus a return, so a gain is positive too.
+# Hence a saving and a delta may differ in size (basis) but, for a day whose
+# whole saving is cash, never in sign.
+
+
+def _synthetic_day_figures(
+    import_saving, export_gain, wear, soc_adjust, baseline_cash, baseline_soc
+):
+    from custom_components.alpha_ems_manager.coordinator import _daily_delta_attrs
+    from custom_components.alpha_ems_manager.ems.insight.report import _comparison
+    from custom_components.alpha_ems_manager.net_return import SealedDay
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        SAVINGS_SELF_CONSUMPTION_KEY,
+        realised_savings,
+    )
+
+    day = date.min + timedelta(days=1)
+    total = import_saving + export_gain + wear + soc_adjust
+    baseline_total = baseline_cash + baseline_soc
+    sealed = SealedDay(
+        day.isoformat(), import_saving, export_gain, wear, soc_adjust, total,
+        96, 0.0, True, baseline_cash, None, None, baseline_total,
+    )  # fmt: skip
+    accumulator = SimpleNamespace(sealed_days=lambda: (sealed,), no_soc_source=False)
+    coordinator = SimpleNamespace(ems_shadow=SimpleNamespace(net_return=accumulator))
+    sensor = realised_savings(coordinator, SAVINGS_SELF_CONSUMPTION_KEY).value
+
+    cash = import_saving + export_gain + wear
+    rows = [(day, cash, soc_adjust, total)]
+    delta = _daily_delta_attrs(rows)["daily_delta_eur"][0]["delta_eur"]
+
+    def figure(cost):
+        return {"value": cost, "label": VALUE_LABELS[0]}
+
+    # Costs are minus the returns of the same two runs.
+    record = {
+        "realised_cost_eur": figure(-total),
+        "baseline_cost_eur": figure(-baseline_total),
+    }
+    insight = _comparison(day.isoformat(), record)["saving_vs_baseline_eur"]
+    return sensor, delta, insight, cash, total, baseline_total
+
+
+def test_one_day_saving_delta_and_insight_comparison_relations():
+    sensor, delta, insight, cash, total, baseline_total = _synthetic_day_figures(
+        import_saving=3.0, export_gain=1.0, wear=-0.4, soc_adjust=-0.5,
+        baseline_cash=1.5, baseline_soc=-0.2,
+    )  # fmt: skip
+    # Basis: sensor and insight comparison share one basis (total incl. SoC
+    # value versus the self-consumption baseline) and so agree exactly.
+    assert sensor == pytest.approx(total - baseline_total)
+    assert insight == pytest.approx(sensor)
+    # Basis: the delta is cash only, without SoC revaluation and baseline.
+    assert delta == pytest.approx(cash)
+    assert delta - sensor == pytest.approx(0.5 + baseline_total)
+    # Sign: a gain over self-consumption is a gain in both figures.
+    assert sensor > 0 and insight > 0 and delta > 0
+
+
+def test_one_day_cash_only_saving_and_delta_never_have_opposite_signs():
+    # No SoC revaluation on either side: the cash delta and the saving over a
+    # self-consumption baseline of zero are the same quantity.
+    for cash_parts, baseline in (((2.0, 0.5, -0.3), 0.0), ((0.0, 0.0, -0.3), 0.0)):
+        sensor, delta, insight, *_ = _synthetic_day_figures(
+            *cash_parts, 0.0, baseline, 0.0
+        )
+        assert sensor == pytest.approx(delta)
+        assert insight == pytest.approx(delta)
+        assert (sensor > 0) == (delta > 0) == (insight > 0)
+
+
+def test_one_day_soc_revaluation_alone_may_split_delta_and_saving():
+    # Documented, not a bug: cash is negative (wear only) while the stored
+    # energy gained value, so the saving over self-consumption is positive.
+    sensor, delta, insight, *_ = _synthetic_day_figures(0.0, 0.0, -0.3, 1.0, 0.0, 0.0)
+    assert delta < 0 < sensor
+    assert insight == pytest.approx(sensor)
