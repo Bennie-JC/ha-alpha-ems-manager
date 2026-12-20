@@ -302,6 +302,10 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
+    DEFAULT_EMERGENCY_TARGET_NORMAL,
+    DEFAULT_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_WINTER_END_MONTH,
+    DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -3455,10 +3459,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # is never a floor for the emergency level (the fixed 10 % is).
             cutoff_pct=None,
             outage_suspected=self._outage_gate_open(),
+            season_reserve_pct=self._season_reserve_percent(now),
             **financial,
         )
         if writer.to_dict() != before or writer.mismatch != before_mismatch:
             self.runtime_store.set_section("backup_reserve", writer.to_dict())
+
+    @staticmethod
+    def _season_reserve_percent(now: datetime) -> float:
+        """The season default emergency reserve in percent (winter 40, else 30)."""
+        winter = (
+            now.month >= DEFAULT_EMERGENCY_WINTER_START_MONTH
+            or now.month <= DEFAULT_EMERGENCY_WINTER_END_MONTH
+        )
+        target = (
+            DEFAULT_EMERGENCY_TARGET_WINTER
+            if winter
+            else DEFAULT_EMERGENCY_TARGET_NORMAL
+        )
+        return 100.0 * target
 
     def _financial_reserve_handover(self, now: datetime) -> dict[str, Any]:
         """The financial target and its end for the writer, from the live plan.

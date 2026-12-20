@@ -12,6 +12,7 @@ import pytest
 
 from custom_components.alpha_ems_manager import alphaess_device as device
 from custom_components.alpha_ems_manager.backup_reserve import (
+    FALLBACK_EMERGENCY_PCT,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_MIN_HOLD_S,
     MAX_WRITES_PER_DAY,
@@ -769,8 +770,9 @@ async def test_the_return_to_emergency_is_written_with_both_caps_spent(
     driver.writer._real.today = MAX_WRITES_PER_DAY
     driver.t -= CYCLE_S - 1  # well inside the minimum interval
     await _fin(driver, reserve, None)
-    # With no resolved emergency level the raise still ends, at the 10 % floor.
-    low = emergency if emergency is not None else device.BACKUP_RESERVE_MIN
+    # With no resolved emergency level the raise still ends, at the season
+    # fallback and never at the 10 % protection floor.
+    low = emergency if emergency is not None else int(FALLBACK_EMERGENCY_PCT)
     assert len(hub.writes) == writes_before + 1
     assert hub.writes[-1] == (FAKE_REGISTER, low)
     snap = driver.writer.snapshot()

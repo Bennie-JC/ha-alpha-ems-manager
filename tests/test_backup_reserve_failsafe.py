@@ -22,7 +22,7 @@ _MONO0 = time.monotonic()
 
 # The three emergency-reserve states [7f243f0f]: off, on-not-raised, on-raised.
 EMERGENCY_STATES = [
-    pytest.param(None, 10, id="off"),
+    pytest.param(None, 30, id="off"),  # no level known: the season fallback
     pytest.param(20.0, 20, id="on-not-raised"),
     pytest.param(60.0, 60, id="on-raised"),
 ]
@@ -199,6 +199,7 @@ def _coordinator(writer):
         runtime_store=SimpleNamespace(set_section=AsyncMock()),
         emergency_reserve=None,
         _reserve_percent_now=lambda: 20.0,
+        _season_reserve_percent=lambda now: 40.0,
         _outage_gate_open=lambda: False,
     )
     coord.runtime_store.set_section = lambda *a, **k: coord.saved.append(a)

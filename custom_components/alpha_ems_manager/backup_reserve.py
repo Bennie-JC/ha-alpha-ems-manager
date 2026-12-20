@@ -173,6 +173,11 @@ def target_level(reserve_pct: float | None, cutoff_pct: float | None) -> int | N
     return min(device.BACKUP_RESERVE_MAX, max(device.BACKUP_RESERVE_MIN, level))
 
 
+#: Last resort for releasing a raise without any known emergency level (the
+#: lower, normal-season default); the coordinator hands over the season value.
+FALLBACK_EMERGENCY_PCT = 30.0
+
+
 def effective_reserve(
     emergency: int | None, financial_target: float | None, soc: float | None
 ) -> int | None:
@@ -189,7 +194,10 @@ def effective_reserve(
 
     level: float | None = None
     if _ok(financial_target) and _ok(soc):
-        level = min(float(financial_target), float(soc))  # type: ignore[arg-type]
+        # Round down: a reserve above the SoC makes the inverter grid-charge.
+        level = float(
+            math.floor(min(float(financial_target), float(soc)))  # type: ignore[arg-type]
+        )
     if level is None:
         if emergency is None:
             return None
@@ -273,6 +281,9 @@ class BackupReserveWriter:
         self._fin_capped = False
         #: The emergency level of the last cycle (before any financial raise).
         self._emergency_level: int | None = None
+        #: The last emergency level that was actually resolved (persisted): the
+        #: level a raise is released to when none is resolved at that moment.
+        self._last_emergency: int | None = None
         #: Why the last cycle did or did not write; and when the reserve last
         #: returned to the emergency level (a ``financial_end`` write).
         self.last_decision_reason: str | None = None
@@ -312,6 +323,7 @@ class BackupReserveWriter:
             "mismatch_level": self._mismatch_level,
             "financial_target": self._fin_target,
             "financial_until": self._financial_until_iso(),
+            "last_emergency": self._last_emergency,
         }
 
     def _financial_until_iso(self) -> str | None:
@@ -417,6 +429,13 @@ class BackupReserveWriter:
         )
         if self._mismatch_level is None:
             self.mismatch = False
+        last_emergency = raw.get("last_emergency")
+        if (
+            isinstance(last_emergency, int)
+            and not isinstance(last_emergency, bool)
+            and device.BACKUP_RESERVE_MIN < last_emergency <= device.BACKUP_RESERVE_MAX
+        ):
+            self._last_emergency = last_emergency
         self._restore_financial(raw, now_utc)
 
     def bind(self, read: ReadFn, write: WriteFn) -> None:
@@ -458,6 +477,7 @@ class BackupReserveWriter:
         financial_target: float | None = None,
         financial_until: float | None = None,
         soc_pct: float | None = None,
+        season_reserve_pct: float | None = None,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back."""
         self._now = now
@@ -467,8 +487,18 @@ class BackupReserveWriter:
         emergency = target_level(reserve_pct, cutoff_pct)
         if emergency is None and self._fin_raised:
             # No emergency level resolved, but a raise is in force: it ends at
-            # the protection floor (10 % / read cutoff), never stays raised.
-            emergency = target_level(0.0, cutoff_pct)
+            # the last resolved emergency level, else the season default. Never
+            # at the 10 % protection floor, which is not an emergency level.
+            emergency = self._last_emergency
+            if emergency is None:
+                emergency = target_level(
+                    season_reserve_pct
+                    if season_reserve_pct is not None
+                    else FALLBACK_EMERGENCY_PCT,
+                    cutoff_pct,
+                )
+        elif emergency is not None:
+            self._last_emergency = emergency
         fin = self._financial_level(
             now, emergency, financial_target, financial_until, soc_pct, now_iso
         )
