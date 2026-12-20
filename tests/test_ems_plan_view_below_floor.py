@@ -329,3 +329,115 @@ def test_executed_floor_is_the_rounded_write_floor_not_the_policy_floor():
     coord = _coord(_hold_view(50.0), reserve)
     _, floor = sensor_module._plan_limits_and_executed_floor(coord)
     assert floor == float(rounded_cutoff_percent(30.0)) != 15.0
+
+
+def _capped_coord(view, *, available=False, readback=15.0, target=86.0, record=True):
+    coord = _coord(view, _reserve(None))
+    coord.hold_execution_record = _record() if record else None
+    coord.backup_reserve = SimpleNamespace(
+        target_pct=target,
+        readback_pct=readback,
+        _real=SimpleNamespace(last_level=readback),
+        financial_hold_available=available,
+    )
+    return coord
+
+
+def test_capped_financial_hold_is_not_shown_as_hold(monkeypatch):
+    """AC-1/AC-5: writes exhausted, target above read-back: no hold rows."""
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _capped_coord(_hold_view(60.0))
+    rows = sensor_module._lp_series(coord)
+    assert [r["action"] for r in rows] == ["self_consume"] * 3
+    assert {r["reason"] for r in rows} == {"financial_cap"}
+    assert rows[0]["battery_kw"] < 0
+    # Same without a per-quarter record: the cap alone decides.
+    coord = _capped_coord(_hold_view(60.0), record=False)
+    assert sensor_module._lp_series(coord)[0]["reason"] == "financial_cap"
+
+
+def test_capped_hold_at_the_realised_reserve_stays_hold(monkeypatch):
+    """The inverter really holds when the SoC is at the realised reserve."""
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _capped_coord(_hold_view(60.0), readback=60.0)
+    row = sensor_module._lp_series(coord)[0]
+    assert row["action"] == "hold"
+    assert row["reason"] == "reserve_hold"
+
+
+def test_uncapped_overlay_is_unchanged(monkeypatch):
+    """AC-3: budget available and read-back at target: same rows as before."""
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    for kwargs in (
+        {"available": True},
+        {"available": False, "readback": 86.0},
+    ):
+        coord = _capped_coord(_hold_view(60.0), **kwargs)
+        rows = sensor_module._lp_series(coord)
+        reason = "reserve_hold" if kwargs.get("readback") else "self_consume_estimate"
+        assert rows[0]["reason"] == reason
+        assert rows[0]["action"] == (
+            "hold" if kwargs.get("readback") else "self_consume"
+        )
+    # budget left, read-back below target: the writer can still raise it
+    coord = _capped_coord(_hold_view(60.0), available=True)
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+
+
+def test_financial_cap_follows_the_cap_input_not_the_series_memo(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _capped_coord(_hold_view(60.0))
+    assert sensor_module._lp_series(coord)[0]["reason"] == "financial_cap"
+    coord.backup_reserve.financial_hold_available = True
+    assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+
+
+# --- #3197: the shifted SoC series is clamped to the executed floor ----------------
+
+
+def _shift_view(socs: tuple[float, ...], soc0: float) -> LpPlanView:
+    view = _hold_view(50.0, load_kwh=2.0)
+    steps = tuple(
+        SimpleNamespace(**{**vars(step), "soc_kwh": soc})
+        for step, soc in zip(view.plan.steps, socs, strict=True)
+    )
+    return LpPlanView(
+        anchor=view.anchor,
+        step_h=view.step_h,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=view.import_price,
+        export_price=view.export_price,
+        load_kwh=view.load_kwh,
+        pv_kwh=view.pv_kwh,
+        soc0_kwh=soc0,
+    )
+
+
+def test_shifted_series_ends_at_the_floor_not_below_it():
+    # Row 0 discharges 3 kW (0.75 kWh): the later LP rows (4.2 kWh) shift to
+    # 3.45 kWh, below the 4.0 kWh (40 %) floor, and must end at the floor.
+    view = _shift_view((5.0, 4.2, 4.2), 5.0)
+    rows = lp_series_rows(
+        view,
+        _EnergyLimits(),
+        hold_execution=_record(),
+        max_discharge_kw=3.0,
+        executed_floor_percent=40.0,
+    )
+    assert rows[0]["battery_kw"] == -3.0
+    assert min(r["soc_kwh"] for r in rows) >= 4.0 - 1e-9
+    assert rows[-1]["soc_kwh"] == pytest.approx(4.0)
+    # AC-3: the first row is the start SoC plus its own battery energy.
+    assert rows[0]["soc_kwh"] == pytest.approx(5.0 + rows[0]["battery_kw"] * 0.25)
+
+
+def test_shifted_series_without_a_floor_keeps_the_zero_clamp():
+    view = _shift_view((5.0, 4.2, 4.2), 5.0)
+    rows = lp_series_rows(
+        view,
+        _EnergyLimits(),
+        hold_execution=_record(),
+        max_discharge_kw=3.0,
+        executed_floor_percent=None,
+    )
+    assert rows[-1]["soc_kwh"] == pytest.approx(3.45)

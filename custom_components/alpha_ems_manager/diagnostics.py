@@ -1667,6 +1667,7 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         counts["quarters_recorded"] = int(
             getattr(runner, "evidence_quarters_recorded", 0)
         )
+        counts["quarters_filled"] = int(getattr(runner, "evidence_quarters_filled", 0))
         return counts
     except Exception:
         reason = "evidence store not available"
@@ -1682,6 +1683,7 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
                 "findings_quarter",
                 "findings_day",
                 "quarters_recorded",
+                "quarters_filled",
             ),
             f"not computed: {reason}",
         )
@@ -2087,12 +2089,16 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     Read-only and total: an unreadable source gives an empty list and a
     ``reason``. Capped at the newest ``_WEAR_AUDIT_MAX_DAYS`` days. A day is a
     mismatch only when both rates exist and differ by more than 1e-6.
+    ``applied_now_mismatch_days`` lists sealed days whose rate differs from
+    ``applied_now`` by more than that; ``applied_now_mismatch`` is the flag.
     """
     audit: dict[str, Any] = {
         "applied_now": applied_now,
         "sealed_days": [],
         "evaluation_days": [],
         "mismatch_days": [],
+        "applied_now_mismatch_days": [],
+        "applied_now_mismatch": False,
     }
     reasons: list[str] = []
     sealed: list[dict[str, Any]] = []
@@ -2135,6 +2141,17 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         and eval_by_date.get(d) is not None
         and abs(rate - eval_by_date[d]) > _WEAR_AUDIT_TOLERANCE
     )
+    applied = _audit_rate(applied_now)
+    audit["applied_now_mismatch_days"] = (
+        []
+        if applied is None
+        else sorted(
+            d
+            for d, rate in sealed_by_date.items()
+            if rate is not None and abs(rate - applied) > _WEAR_AUDIT_TOLERANCE
+        )
+    )
+    audit["applied_now_mismatch"] = bool(audit["applied_now_mismatch_days"])
     if reasons:
         audit["reason"] = "; ".join(reasons)
     return audit
@@ -2357,6 +2374,9 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "writes_today_financial_end": 0,
         "writes_today_financial_reassert": 0,
         "writes_total": 0,
+        "financial_hold_available": False,
+        "financial_writes_remaining": 0,
+        "write_log_today": [],
         "financial_target": None,
         "financial_until": None,
         "raised_reserve_active": False,
