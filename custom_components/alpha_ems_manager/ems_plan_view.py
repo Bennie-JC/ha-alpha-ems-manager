@@ -454,7 +454,11 @@ def lp_series_rows(
     delta_kwh = 0.0
     min_kwh = max_kwh = None
     if callable(getattr(limits, "energy_for_soc", None)):
-        min_kwh = float(limits.energy_for_soc(0.0))
+        # The shifted series may not end below the executed floor when one is
+        # known; without a floor the clamp stays at 0 %.
+        min_kwh = (
+            floor_kwh if floor_kwh is not None else float(limits.energy_for_soc(0.0))
+        )
         max_kwh = float(
             limits.energy_for_soc(getattr(limits, "max_soc_percent", 100.0))
         )
