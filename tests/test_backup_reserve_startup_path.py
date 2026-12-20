@@ -439,6 +439,9 @@ class _Cfg:
         return getattr(self._inner, name)
 
 
+_ROW = object()  # a non-empty plan: the target function is patched
+
+
 def _patched_target(result_fn):
     return patch.object(coord_mod, "financial_reserve_target", result_fn)
 
@@ -477,7 +480,7 @@ async def test_restored_anchor_ends_the_raise_at_anchor_plus_cap(setup) -> None:
         return float(RAISED), NOW + timedelta(hours=8)
 
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
         _patched_target(_target),
     ):
         out = s.coord._financial_reserve_handover(NOW)
@@ -487,6 +490,7 @@ async def test_restored_anchor_ends_the_raise_at_anchor_plus_cap(setup) -> None:
         )  # anchor + 12 h, not now + 12 h / plan end
         out = s.coord._financial_reserve_handover(anchor + timedelta(hours=12))
         assert out == {}  # cap spent
+        assert not s.coord._financial_anchor_restored
 
 
 @pytest.mark.parametrize("gate", ["control_off", "outage", "no_hold"], ids=lambda g: g)
@@ -505,7 +509,7 @@ async def test_anchor_clears_and_persists_none(setup, gate) -> None:
     else:
         result = None
     with (
-        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
         _patched_target(lambda *a: result),
     ):
         await s.coord._async_backup_reserve_step(NOW)
@@ -574,3 +578,152 @@ async def test_anchor_alone_triggers_the_save_when_the_writer_is_unchanged(
     s.coord._financial_anchor = None
     await s.coord._async_backup_reserve_step(NOW)
     assert _saved(s)["financial_anchor"] is None
+
+
+# --- a restored anchor survives the first gated or empty rounds (#3171) ------
+
+RESTORED = NOW - timedelta(hours=10)
+
+
+def _restore(s: _Setup, anchor: datetime = RESTORED) -> None:
+    s.coord.runtime_store.set_section(
+        "backup_reserve", {**_saved(s), "financial_anchor": anchor.isoformat()}
+    )
+    coord_mod._restore_backup_reserve(s.coord)
+    _real_handover(s, None)
+
+
+def _gate(s: _Setup, gate: str) -> None:
+    if gate == "control_off":
+        s.coord.control_mode = "off"
+    elif gate in ("outage", "blind_source"):
+        # The outage gate is open for a blind (unknown) source as well.
+        s.coord._outage_gate_open = lambda: True
+
+
+def _kept(s: _Setup, anchor: datetime = RESTORED) -> None:
+    assert s.coord._financial_anchor == anchor
+    assert s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] == anchor.isoformat()
+
+
+GATES = ["control_off", "outage", "blind_source", "empty_rows"]
+
+
+@pytest.mark.parametrize("gate", GATES)
+async def test_restored_anchor_survives_the_first_round(setup, gate) -> None:
+    s = setup
+    _restore(s)
+    assert s.coord._financial_anchor_restored
+    _gate(s, gate)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
+    ):
+        assert s.coord._financial_reserve_handover(NOW) == {}
+        await s.coord._async_backup_reserve_step(NOW)
+    _kept(s)
+
+
+async def test_empty_rows_without_a_restored_anchor_is_unchanged(setup) -> None:
+    s = setup  # first boot / migration: nothing stored, anchor = now
+    s.coord.runtime_store.set_section(
+        "backup_reserve",
+        {k: v for k, v in _saved(s).items() if k != "financial_anchor"},
+    )
+    coord_mod._restore_backup_reserve(s.coord)
+    assert s.coord._financial_anchor is None
+    assert not s.coord._financial_anchor_restored
+    _real_handover(s, None)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: []),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
+    ):
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.coord._financial_anchor == NOW
+    assert _saved(s)["financial_anchor"] == NOW.isoformat()
+
+
+async def test_rows_without_a_hold_clear_the_restored_anchor(setup) -> None:
+    s = setup
+    _restore(s)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: None),
+    ):
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.coord._financial_anchor is None
+    assert not s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] is None
+
+
+async def test_a_holding_plan_round_keeps_the_anchor_and_never_extends(setup) -> None:
+    s = setup
+    _restore(s)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=8))),
+    ):
+        out = s.coord._financial_reserve_handover(NOW)
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.coord._financial_anchor == RESTORED
+    assert not s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] == RESTORED.isoformat()
+    assert out["financial_until"] - time.monotonic() <= 2 * 3600 + 5
+
+
+@pytest.mark.parametrize("gate", ["control_off", "blind_source", "outage"])
+async def test_spent_cap_clears_the_restored_anchor_while_gated(setup, gate) -> None:
+    s = setup
+    _restore(s)
+    _gate(s, gate)
+    later = RESTORED + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    with patch.object(coord_mod, "lp_series_rows", lambda *a: []):
+        await s.coord._async_backup_reserve_step(later - timedelta(seconds=1))
+        _kept(s)
+        await s.coord._async_backup_reserve_step(later)
+    assert s.coord._financial_anchor is None
+    assert not s.coord._financial_anchor_restored
+    assert _saved(s)["financial_anchor"] is None
+
+
+async def test_control_active_but_blind_keeps_the_anchor_until_the_cap(setup) -> None:
+    s = setup
+    _restore(s)
+    s.coord._outage_gate_open = lambda: True  # active control, source blind
+    await s.coord._async_backup_reserve_step(NOW)
+    _kept(s)
+    later = RESTORED + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    await s.coord._async_backup_reserve_step(later)
+    assert s.coord._financial_anchor is None
+    assert _saved(s)["financial_anchor"] is None
+
+
+async def test_restored_raise_is_released_by_its_own_end_and_not_extended(
+    setup, freezer
+) -> None:
+    s = setup
+    anchor = NOW - timedelta(hours=8)  # cap ends after the stored raise
+    _restore(s, anchor)
+    stored_until = _saved(s)["financial_until"]
+    s.coord.control_mode = "off"
+    later = NOW + timedelta(hours=2, minutes=1)
+    freezer.move_to(later)
+    await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert s.coord._financial_anchor == anchor  # kept, never moved later
+    assert not s.coord.backup_reserve.financial_active
+    assert _saved(s)["financial_until"] in (None, stored_until)
+    _assert_safe(s)
+
+
+async def test_spent_cap_still_holds_nothing_with_a_restored_anchor(setup) -> None:
+    s = setup
+    _restore(s)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=20))),
+    ):
+        later = RESTORED + timedelta(hours=12, seconds=1)
+        assert s.coord._financial_reserve_handover(later) == {}
+        assert s.coord._financial_anchor == RESTORED
