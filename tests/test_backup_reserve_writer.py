@@ -11,13 +11,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.alpha_ems_manager import alphaess_device as device
+from custom_components.alpha_ems_manager import backup_reserve as br
 from custom_components.alpha_ems_manager.backup_reserve import (
     FALLBACK_EMERGENCY_PCT,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_MIN_HOLD_S,
     FINANCIAL_RESTORE_RESERVED_WRITES,
-    FINANCIAL_SMALL_DROP_PCT,
     KIND_EMERGENCY,
     KIND_FINANCIAL,
     KIND_FINANCIAL_END,
@@ -1681,23 +1681,43 @@ async def test_the_capped_target_is_none_without_target_or_soc(
 # -- restore room: plan updates stop at 3 of the combined 6 (#3254) --------------
 
 
-def test_the_plan_cap_is_the_financial_cap_minus_the_restore_reserve() -> None:
+@pytest.fixture(
+    params=[
+        pytest.param((4, 1, 6, 5), id="default-budget"),
+        pytest.param((6, 2, 9, 3), id="non-default-budget"),
+    ]
+)
+def budget(request, monkeypatch):
+    """(plan cap, combined cap, small drop) with the module budget patched."""
+    fin_max, reserved, raise_max, small = request.param
+    for name, value in (
+        ("FINANCIAL_MAX_WRITES_PER_DAY", fin_max),
+        ("FINANCIAL_RESTORE_RESERVED_WRITES", reserved),
+        ("RAISE_MAX_WRITES_PER_DAY", raise_max),
+        ("FINANCIAL_SMALL_DROP_PCT", small),
+    ):
+        monkeypatch.setattr(br, name, value)
+    return fin_max - reserved, raise_max, small
+
+
+def test_the_default_plan_cap_is_3_of_the_combined_6() -> None:
     assert PLAN_CAP == 3
     assert FINANCIAL_MAX_WRITES_PER_DAY == 4  # the 4-cap alone no longer binds plans
     assert RAISE_MAX_WRITES_PER_DAY == 6
 
 
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
-def test_a_fourth_plan_update_is_refused_with_pending_daily_cap(
-    reserve, emergency
+def test_a_plan_update_past_the_plan_cap_is_refused_with_pending_daily_cap(
+    budget, reserve, emergency
 ) -> None:
+    plan_cap, _, _ = budget
     ledger = BackupReserveWriter()._real
-    ledger.financial_today = PLAN_CAP
+    ledger.financial_today = plan_cap
     assert (
         BackupReserveWriter._held_back(ledger, 1e9, False, 60, 40, KIND_FINANCIAL)
         == "pending_daily_cap"
     )
-    ledger.financial_today = PLAN_CAP - 1
+    ledger.financial_today = plan_cap - 1
     assert (
         BackupReserveWriter._held_back(ledger, 1e9, False, 60, 40, KIND_FINANCIAL)
         is None
@@ -1705,10 +1725,13 @@ def test_a_fourth_plan_update_is_refused_with_pending_daily_cap(
 
 
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
-def test_restores_run_to_the_combined_6_cap_not_the_4_cap(reserve, emergency) -> None:
+def test_restores_run_to_the_combined_cap_not_the_financial_cap(
+    budget, reserve, emergency
+) -> None:
+    plan_cap, raise_max, _ = budget
     ledger = BackupReserveWriter()._real
-    ledger.financial_today = PLAN_CAP
-    for done in range(RAISE_MAX_WRITES_PER_DAY - PLAN_CAP):  # sums 3, 4, 5
+    ledger.financial_today = plan_cap
+    for done in range(raise_max - plan_cap):  # default: sums 3, 4, 5
         ledger.financial_reassert_today = done
         assert (
             BackupReserveWriter._held_back(
@@ -1716,7 +1739,7 @@ def test_restores_run_to_the_combined_6_cap_not_the_4_cap(reserve, emergency) ->
             )
             is None
         )
-    ledger.financial_reassert_today = RAISE_MAX_WRITES_PER_DAY - PLAN_CAP  # sum 6
+    ledger.financial_reassert_today = raise_max - plan_cap  # default: sum 6
     assert (
         BackupReserveWriter._held_back(
             ledger, 1e9, False, 60, 40, KIND_FINANCIAL_REASSERT
@@ -1727,32 +1750,51 @@ def test_restores_run_to_the_combined_6_cap_not_the_4_cap(reserve, emergency) ->
 
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
 def test_the_emergency_level_is_never_blocked_by_the_plan_cap(
-    reserve, emergency
+    budget, reserve, emergency
 ) -> None:
+    plan_cap, raise_max, _ = budget
     ledger = BackupReserveWriter()._real
-    ledger.financial_today = PLAN_CAP
-    ledger.financial_reassert_today = RAISE_MAX_WRITES_PER_DAY - PLAN_CAP
+    ledger.financial_today = plan_cap
+    ledger.financial_reassert_today = raise_max - plan_cap
     for kind in (KIND_EMERGENCY, KIND_FINANCIAL_END):
         assert BackupReserveWriter._held_back(ledger, 1e9, False, 60, 40, kind) is None
 
 
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
-async def test_a_small_target_drop_spends_no_write_while_the_raise_holds(
-    hub, armed_constants, reserve, emergency
+def test_the_reserved_slots_and_remaining_follow_the_budget(
+    budget, reserve, emergency
 ) -> None:
+    plan_cap, _, _ = budget
+    writer = BackupReserveWriter()
+    snap = writer.snapshot()
+    assert snap["financial_slots_reserved"] == br.FINANCIAL_RESTORE_RESERVED_WRITES
+    assert snap["financial_writes_remaining"] == plan_cap
+    writer._real.financial_today = plan_cap
+    assert writer.financial_hold_available is False
+    assert writer.snapshot()["financial_writes_remaining"] == 0
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_a_small_target_drop_spends_no_write_while_the_raise_holds(
+    hub, armed_constants, budget, reserve, emergency
+) -> None:
+    _, _, small = budget
     driver = Driver(_writer(hub))
     await _fin(driver, reserve, 98.0, soc=99.0)
     writes, today = len(hub.writes), driver.writer._real.financial_today
     driver.t += FINANCIAL_MIN_HOLD_S
-    await _fin(driver, reserve, 96.0, soc=99.0)
+    await _fin(driver, reserve, 96.0, soc=99.0)  # 2 points: below every threshold
     assert len(hub.writes) == writes
     assert driver.writer._real.financial_today == today
     assert driver.writer.financial_target_needs_write(96.0, 99.0) is False
-    # A drop at the threshold writes as before.
+    # Just below the threshold is ignored, at the threshold writes as before.
     driver.t += FINANCIAL_MIN_HOLD_S
-    await _fin(driver, reserve, 98.0 - FINANCIAL_SMALL_DROP_PCT, soc=99.0)
+    await _fin(driver, reserve, 98.0 - (small - 1), soc=99.0)
+    assert len(hub.writes) == writes
+    driver.t += FINANCIAL_MIN_HOLD_S
+    await _fin(driver, reserve, 98.0 - small, soc=99.0)
     assert len(hub.writes) == writes + 1
-    assert hub.writes[-1][1] == 93
+    assert hub.writes[-1][1] == 98 - small
     # A raise is never ignored.
     driver.t += FINANCIAL_MIN_HOLD_S
     await _fin(driver, reserve, 99.0, soc=99.0)
