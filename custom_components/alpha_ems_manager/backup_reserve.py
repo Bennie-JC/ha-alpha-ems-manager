@@ -311,6 +311,9 @@ class BackupReserveWriter:
         #: returned to the emergency level (a ``financial_end`` write).
         self.last_decision_reason: str | None = None
         self.last_return_to_emergency_at: str | None = None
+        #: ISO UTC time of a failed or timed-out release on unload (persisted,
+        #: cleared by the first successful step after the next start).
+        self.release_failed_at: str | None = None
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -335,7 +338,13 @@ class BackupReserveWriter:
     def to_dict(self) -> dict[str, Any]:
         """The state worth surviving a restart: the real write counters."""
         r = self._real
+        failed = (
+            {"release_failed_at": self.release_failed_at}
+            if self.release_failed_at is not None
+            else {}
+        )
         return {
+            **failed,
             "day": r.day,
             "today": r.today,
             "financial_today": r.financial_today,
@@ -954,6 +963,8 @@ class BackupReserveWriter:
             "effective_level": self.target_pct,
             "last_decision_reason": self.last_decision_reason,
             "last_return_to_emergency_at": self.last_return_to_emergency_at,
+            "release_failed": self.release_failed_at is not None,
+            "release_failed_at": self.release_failed_at,
             "mismatch": self.mismatch,
             "armed": self.armed,
             "reason": self.reason,

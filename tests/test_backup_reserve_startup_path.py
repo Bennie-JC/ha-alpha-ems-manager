@@ -15,6 +15,8 @@ Pinned outcomes (no production change here):
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -727,3 +729,106 @@ async def test_spent_cap_still_holds_nothing_with_a_restored_anchor(setup) -> No
         later = RESTORED + timedelta(hours=12, seconds=1)
         assert s.coord._financial_reserve_handover(later) == {}
         assert s.coord._financial_anchor == RESTORED
+
+
+# --- failed release on unload is visible after the restart --------------------
+
+
+async def _failed_unload(hass: HomeAssistant, c: Any, coord: Any, how: str) -> None:
+    """Unload through the real hook while the release step fails or times out."""
+    real = AlphaEmsCoordinator._async_run_backup_reserve_step
+
+    async def _step(self: Any, writer: Any, now: datetime, **kw: Any) -> None:
+        if writer.financial_active and not kw and how == "raise":
+            raise RuntimeError("hub gone")
+        if writer.financial_active and not kw and how == "timeout":
+            await asyncio.sleep(30)
+        await real(self, writer, now, **kw)
+
+    with (
+        patch.object(AlphaEmsCoordinator, "_async_run_backup_reserve_step", _step),
+        patch.object(coord_mod, "_RELEASE_FINANCIAL_TIMEOUT_S", 0.01),
+    ):
+        await _real_unload(hass, c)
+
+
+@pytest.mark.parametrize(
+    ("how", "word"), [("raise", "failed"), ("timeout", "timed out")]
+)
+async def test_a_failed_release_is_visible_after_unload_and_setup(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture, how: str, word: str
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)  # the raise is written
+    n = len(c.hub.writes)
+    assert coord.backup_reserve.snapshot()["release_failed"] is False
+    with caplog.at_level(logging.WARNING, logger=coord_mod.__name__):
+        await _failed_unload(hass, c, coord, how)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("Financial reserve release" in m and word in m for m in warnings)
+    assert len(c.hub.writes) == n  # nothing was written: the raise stays
+    stored = coord.runtime_store.get("backup_reserve")
+    assert datetime.fromisoformat(stored["release_failed_at"]).tzinfo is not None
+    assert stored["financial_target"] == float(CYCLE_TARGET)  # raise intact
+    # The first refresh of the new setup runs a real step, which would clear
+    # the flag at once: hold it back here to see what the restore produced.
+    with patch.object(AlphaEmsCoordinator, "_async_backup_reserve_step"):
+        coord = await _real_setup(hass, c)
+    snap = coord.backup_reserve.snapshot()
+    assert snap["release_failed"] is True
+    assert datetime.fromisoformat(snap["release_failed_at"]).tzinfo is not None
+    # The first successful step clears the flag and the stored key.
+    await _cycle_step(coord, c)
+    snap = coord.backup_reserve.snapshot()
+    assert (snap["release_failed"], snap["release_failed_at"]) == (False, None)
+    assert "release_failed_at" not in coord.runtime_store.get("backup_reserve")
+    _assert_cycle_safe(c)
+
+
+async def test_a_successful_release_logs_no_warning_and_sets_no_flag(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    with caplog.at_level(logging.WARNING, logger=coord_mod.__name__):
+        await _real_unload(hass, c)
+    assert not [r for r in caplog.records if "release" in r.getMessage().lower()]
+    assert "release_failed_at" not in coord.runtime_store.get("backup_reserve")
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve.snapshot()["release_failed"] is False
+
+
+async def test_an_unload_without_a_raise_writes_nothing_and_sets_no_flag(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = cycle
+    c.state["plan_off"] = True  # no plan target: no raise is ever written
+    coord = await _real_setup(hass, c)
+    assert not coord.backup_reserve.financial_active
+    with caplog.at_level(logging.WARNING, logger=coord_mod.__name__):
+        await _real_unload(hass, c)
+    assert c.hub.writes == []
+    assert not [r for r in caplog.records if "release" in r.getMessage().lower()]
+    assert "release_failed_at" not in (coord.runtime_store.get("backup_reserve") or {})
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve.snapshot()["release_failed"] is False
+
+
+@pytest.mark.parametrize(
+    "bad", ["garbage", "2026-12-19T12:00:00", 5, None, ""], ids=repr
+)
+async def test_a_malformed_stored_release_failure_reads_as_false(
+    hass: HomeAssistant, hass_storage: dict, cycle, bad: Any
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    await _failed_unload(hass, c, coord, "raise")
+    key = RUNTIME_STORAGE_KEY.format(entry_id=c.entry.entry_id)
+    hass_storage[key]["data"]["backup_reserve"]["release_failed_at"] = bad
+    with patch.object(AlphaEmsCoordinator, "_async_backup_reserve_step"):
+        coord = await _real_setup(hass, c)
+    snap = coord.backup_reserve.snapshot()
+    assert (snap["release_failed"], snap["release_failed_at"]) == (False, None)

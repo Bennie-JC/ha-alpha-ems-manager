@@ -441,6 +441,8 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "effective_level",
         "last_decision_reason",
         "last_return_to_emergency_at",
+        "release_failed",
+        "release_failed_at",
         "mismatch",
         "armed",
         "reason",
