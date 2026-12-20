@@ -538,3 +538,49 @@ def test_3276_twelve_floor_held_quarters_report_zero_not_executable() -> None:
     stats = _count(plan, rows)
     assert HOLD_NOT_EXECUTABLE not in stats.not_executable_by_reason
     assert stats.hold_reason_by_reason == {HOLD_NOT_EXECUTABLE: len(held_steps)}
+
+
+# write floor 20 % (what the planner and the writer use) against an effective
+# floor of 45 % that must never be read (lesson 9f4c9193): with SoC 57.6 % the
+# battery still discharges above the write floor, so the quarter is a real
+# self-consume. Reading the effective floor would call it floor-bound.
+@pytest.mark.parametrize(
+    "frac", [None, 0.25], ids=["reserve-off", "reserve-on-not-raised"]
+)
+@requires_solver
+def test_3276_floor_decision_follows_write_floor_not_effective_floor(frac) -> None:
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+
+    reserve = BatteryReserve(
+        configured_min_soc_percent=10.0,
+        effective_min_soc_percent=70.0,
+        source="configured",
+        discharge_floor_percent=20.0,
+    )
+    assert reserve.write_floor_percent == 20.0
+    assert reserve.effective_min_soc_percent != reserve.write_floor_percent
+    base = _problem(_PREFER_KEEP, soc0=5.76, load=[1.5 * DT] * 4 + [2.0] * 4)
+    problem = replace(
+        base,
+        battery=replace(base.battery, min_soc_frac=reserve.write_floor_percent / 100),
+    )
+    if frac is not None:
+        problem = replace(problem, emergency_floor_frac=[frac] * 8)
+    _s, _o, _p, held, reasons = _plan(problem, hold_executable=False)
+    assert reasons[0] == HOLD_NOT_EXECUTABLE
+    assert held.steps[0].discharge_ac_kwh > 0.1  # above the write floor
+    rows = _held_rows(held, reasons, plan_to_quarter_rows(held, START))
+    rows = attach_decisions(rows, floor_kwh=0.0, soc_kwh=5.76)
+    assert rows[0].action == t.ACTION_SELF_CONSUME
+    assert rows[0].decision.action == "self_consume"
+    assert rows[0].not_executable == HOLD_NOT_EXECUTABLE
+    assert rows[0].hold_reason == HOLD_NOT_EXECUTABLE
+    # the published forms carry the cause apart from ``reason``
+    from custom_components.alpha_ems_manager.ems.execution.decision import as_view
+
+    assert as_view(rows[0].decision)["hold_reason"] == HOLD_NOT_EXECUTABLE
+    assert rows[0].as_dict()["hold_reason"] == HOLD_NOT_EXECUTABLE
+    # not testable for the raised-above-SoC state: the LP then charges to reach
+    # the floor, so the quarter is no plain hold; that state is covered by the
+    # floor-bound simulation in test_3276_hold_not_executable_states_the_
+    # executable_action[on-raised].
