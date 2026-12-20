@@ -1804,8 +1804,11 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     capacity = block["wear"]["inputs"]["used_capacity_kwh"]
-    # No history: too few evidence days, so the factor is 1.0 on usable capacity.
-    assert block["wear"]["value"] == pytest.approx(9750.0 / (10000 * capacity * 2))
+    # No history: the 365/yr prior is applied (factor 365 / (10000 / 15)).
+    factor = 365.0 / (10000 / 15)
+    assert block["wear"]["value"] == pytest.approx(
+        9750.0 / (10000 * capacity * 2) * factor
+    )
     assert block["wear"]["unit"] == "EUR/kWh throughput"
     assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
@@ -1882,7 +1885,10 @@ async def test_parameter_provenance_reports_the_derived_wear(
     assert block["source"] == "derived"
     assert block["inputs"]["capacity_source"] in ("system", "option")
     assert block["unit"] == "EUR/kWh throughput"
-    assert block["value"] == pytest.approx(10000.0 / (10000 * capacity * 2))
+    # No history: the 365/yr prior gives factor 365 / (10000 / 15).
+    assert block["value"] == pytest.approx(
+        10000.0 / (10000 * capacity * 2) * (365.0 / (10000 / 15))
+    )
 
 
 async def test_wear_cost_block_shape_and_value(
@@ -2608,8 +2614,8 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     assert block["cpy_est"] == pytest.approx(365.0)
     assert block["days_of_data"] == 0
     assert block["evidence_days"] == 0
-    # Below the minimum evidence days the measured estimate is not used.
-    assert block["marginal_factor"] == 1.0
+    # Below the prior length the blended estimate still applies (no gate).
+    assert block["marginal_factor"] == pytest.approx(365.0 / (10000 / 15))
     assert block["calendar_life_years"] == 15
     assert block["calendar_life_years_source"].startswith("assumption")
     assert block["value"] == pytest.approx(
