@@ -60,7 +60,7 @@ from custom_components.alpha_ems_manager.solcast_source import discover
 from .conftest import ACHTERKANT, VOORKANT, FakeSolcast
 from .forecast_helpers import NORMAL, frozen, local
 from .live_capability import assert_charge_only_capability
-from .test_pv_site_selection import drive, enable_forecast
+from .test_pv_site_selection import drive, enable_forecast, no_real_clock_refresh
 
 
 async def diagnostics_at_the_driven_instant(
@@ -312,6 +312,46 @@ async def test_a_source_that_appears_after_setup_is_picked_up(
 
     assert coordinator.pv_capability.usable is True
     assert coordinator.pv_forecasts[NORMAL].available is True
+
+
+async def test_real_clock_work_cannot_overwrite_the_pinned_day(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    solcast_config_entry: MockConfigEntry,
+) -> None:
+    """The guard behind the test above: pending real-clock work is dropped.
+
+    A debounced price refresh and a debounced plan refresh left pending by the
+    reload would fire ``async_refresh`` on the real clock inside the pinned
+    window and replace the driven day's forecast with the real day's. Both are
+    queued here and the pinned refresh must still end on the driven day.
+    """
+    enable_forecast(setup_integration, hass, solcast_config_entry)
+    await hass.config_entries.async_reload(setup_integration.entry_id)
+    coordinator = setup_integration.runtime_data
+
+    await coordinator._price_refresh_debouncer.async_call()
+    await coordinator.async_request_refresh()
+    assert coordinator._price_refresh_debouncer._timer_task is not None
+
+    refreshes: list[bool] = []
+    original = coordinator.async_refresh
+
+    async def counted() -> None:
+        refreshes.append(True)
+        await original()
+
+    with patch.object(coordinator, "async_refresh", counted):
+        await drive(coordinator)
+        # Inside the guarded window nothing new may be queued either.
+        with no_real_clock_refresh(coordinator):
+            await coordinator._price_refresh_debouncer.async_call()
+            await coordinator.async_request_refresh()
+            assert coordinator._price_refresh_debouncer._timer_task is None
+
+    assert coordinator.pv_forecasts[NORMAL] is not None
+    # Only drive()'s own pinned refresh ran: no stray real-clock refresh.
+    assert refreshes == [True]
 
 
 async def test_home_assistant_starting_triggers_a_refresh(
