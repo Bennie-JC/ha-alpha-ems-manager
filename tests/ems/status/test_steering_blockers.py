@@ -226,23 +226,55 @@ def test_module_is_pure_and_has_no_owned_comparison():
             assert "owned" not in ast.unparse(node)
 
 
-def test_bundled_frank_2027_quarter_blocks_trading(released):
+def _frank_2027_assessment(profile):
     from datetime import date
 
     from custom_components.alpha_ems_manager.ems.tariffs import (
         TariffOptions,
         assess_tariffs,
     )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    day = date(2027, 3, 1)
+    opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
+    return assess_tariffs(opts, Resolution(profile, False, ()), day)
+
+
+def test_bundled_frank_2027_quarter_no_longer_blocks_trading(released):
+    """#3396/#3397 confirmed the bundled Frank 2027 profile: no blocker."""
+    from datetime import date
+
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
         load_bundled,
         profile_at,
     )
-    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
 
-    day = date(2027, 3, 1)
-    profile = profile_at(load_bundled(), "frank-energie", "dynamic", day)
-    opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
-    assessment = assess_tariffs(opts, Resolution(profile, False, ()), day)
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 3, 1))
+    assessment = _frank_2027_assessment(profile)
+    got = codes(replace(OPEN, blocked_unconfirmed_tariffs=not assessment.confirmed))
+    assert "battery.tariffs_unconfirmed" not in got
+
+
+def test_unconfirmed_2027_profile_blocks_trading(released):
+    """A synthetic 2027 profile with purchase_markup missing keeps the blocker."""
+    from dataclasses import replace as dc_replace
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 3, 1))
+    components = tuple(
+        dc_replace(c, confirmed=False, status="missing", value=None)
+        if c.kind == "purchase_markup"
+        else c
+        for c in profile.components
+    )
+    synthetic = dc_replace(profile, components=components)
+    assessment = _frank_2027_assessment(synthetic)
+    assert not assessment.confirmed
     got = codes(replace(OPEN, blocked_unconfirmed_tariffs=not assessment.confirmed))
     assert got[0] == "battery.tariffs_unconfirmed"
 

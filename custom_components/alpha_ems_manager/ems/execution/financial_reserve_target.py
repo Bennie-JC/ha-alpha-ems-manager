@@ -122,6 +122,43 @@ def financial_reserve_target(
     return target, until
 
 
+def hold_window_seconds(rows: Sequence[dict[str, Any]], now: datetime) -> float:
+    """Length (s) of the consecutive hold rows from the row covering ``now``.
+
+    0.0 when no row covers ``now`` or that row is not a hold. The window ends at
+    the first non-hold row, or at the end of the plan (last row length is the
+    default row length).
+    """
+    if now.tzinfo is None:
+        return 0.0
+    starts = [_instant(row.get("start")) for row in rows]
+    current: int | None = None
+    for k, start in enumerate(starts):
+        if start is None:
+            continue
+        nxt = next((s for s in starts[k + 1 :] if s is not None), None)
+        end = nxt if nxt is not None else start + timedelta(seconds=_DEFAULT_ROW_S)
+        if start <= now < end:
+            current = k
+            break
+    if current is None or not _is_hold(rows[current]):
+        return 0.0
+    begin = starts[current]
+    window_end: datetime | None = None
+    last_start = begin
+    for k in range(current + 1, len(rows)):
+        start = starts[k]
+        if start is None:
+            continue
+        if not _is_hold(rows[k]):
+            window_end = start
+            break
+        last_start = start
+    if window_end is None:
+        window_end = last_start + timedelta(seconds=_DEFAULT_ROW_S)  # type: ignore[operator]
+    return (window_end - begin).total_seconds()  # type: ignore[operator]
+
+
 def charge_row_now(
     rows: Sequence[dict[str, Any]], now: datetime
 ) -> tuple[float, datetime, float] | None:
@@ -144,3 +181,58 @@ def charge_row_now(
                 return None
             return power, start, (end - start).total_seconds()
     return None
+
+
+def charge_ahead(
+    rows: Sequence[dict[str, Any]], now: datetime, horizon_s: float
+) -> bool:
+    """Whether a charge row starts in ``(now, now + horizon_s]``.
+
+    A charge row has ``battery_kw > HOLD_EPSILON_KW``. A row exactly at the
+    horizon end counts, one just beyond it or already started does not.
+    """
+    if now.tzinfo is None or horizon_s <= 0:
+        return False
+    end = now + timedelta(seconds=horizon_s)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _instant(row.get("start"))
+        power = _number(row.get("battery_kw"))
+        if start is None or power is None or power <= HOLD_EPSILON_KW:
+            continue
+        if now < start <= end:
+            return True
+    return False
+
+
+def hold_window_protects_charge(rows: Sequence[dict[str, Any]], now: datetime) -> bool:
+    """Whether the hold window covering ``now`` ends at a charge row.
+
+    True when the row covering ``now`` is a hold and the first non-hold row
+    after the window is a charge row (``battery_kw > HOLD_EPSILON_KW``).
+    """
+    if now.tzinfo is None:
+        return False
+    if not all(isinstance(row, dict) for row in rows):
+        return False
+    starts = [_instant(row.get("start")) for row in rows]
+    current: int | None = None
+    for k, start in enumerate(starts):
+        if start is None:
+            continue
+        nxt = next((s for s in starts[k + 1 :] if s is not None), None)
+        end = nxt if nxt is not None else start + timedelta(seconds=_DEFAULT_ROW_S)
+        if start <= now < end:
+            current = k
+            break
+    if current is None or not _is_hold(rows[current]):
+        return False
+    for k in range(current + 1, len(rows)):
+        if starts[k] is None:
+            continue
+        if _is_hold(rows[k]):
+            continue
+        power = _number(rows[k].get("battery_kw"))
+        return power is not None and power > HOLD_EPSILON_KW
+    return False

@@ -427,6 +427,18 @@ class Resolution:
     #: Profile valid on the date but not confirmed; ``profile`` may then be an
     #: older confirmed one kept for display only. Assessment blocks on it.
     pending: Profile | None = None
+    #: Whether the confirmation state blocks the tariff gate. ``None`` means
+    #: "not set" (hand-built resolutions) and falls back to
+    #: ``needs_confirmation``; ``needs_confirmation`` and ``reasons`` stay the
+    #: informational "something awaits confirmation" notice.
+    blocks_gate: bool | None = None
+
+    @property
+    def gate_blocking(self) -> bool:
+        """True when the confirmation state must block trading."""
+        if self.blocks_gate is None:
+            return self.needs_confirmation
+        return self.blocks_gate
 
     @property
     def feed_in_fee_fixed_month_eur(self) -> float:
@@ -456,11 +468,15 @@ def _confirmed_fallback(
     return best
 
 
-def _apply(profile: Profile, terms: UserTerms) -> tuple[Profile, list[str]]:
-    """Apply overrides and bonus gating; return the profile and reasons."""
+def _apply(profile: Profile, terms: UserTerms) -> tuple[Profile, list[str], list[str]]:
+    """Apply overrides and bonus gating; return profile, reasons, blocking reasons.
+
+    The blocking reasons are the subset about decision-relevant kinds.
+    """
     overrides = dict(terms.overrides_for(profile))
     vat_basis = dict(terms.incl_vat_for(profile))
     reasons: list[str] = []
+    blocking: list[str] = []
     used: list[Component] = []
     confirmed_conditions = terms.conditions_for(profile)
     confirmed_components = terms.components_for(profile)
@@ -481,9 +497,12 @@ def _apply(profile: Profile, terms: UserTerms) -> tuple[Profile, list[str]]:
             if comp.kind in confirmed_components and comp.value is not None:
                 used.append(replace(comp, confirmed=True))
                 continue
-            reasons.append(f"component {comp.kind} is unconfirmed")
+            reason = f"component {comp.kind} is unconfirmed"
+            reasons.append(reason)
+            if is_decision_relevant(comp.kind):
+                blocking.append(reason)
         used.append(comp)
-    return replace(profile, components=tuple(used)), reasons
+    return replace(profile, components=tuple(used)), reasons, blocking
 
 
 def resolve(
@@ -503,17 +522,19 @@ def resolve(
     if current is None:
         return Resolution(None, False, ("no profile valid on this date",))
     if terms.is_confirmed(current):
-        profile, reasons = _apply(current, terms)
-        return Resolution(profile, bool(reasons), tuple(reasons))
+        profile, reasons, blocking = _apply(current, terms)
+        return Resolution(
+            profile, bool(reasons), tuple(reasons), blocks_gate=bool(blocking)
+        )
     reasons = [
         f"profile version {current.version} valid from {current.valid_from} "
         "is not confirmed"
     ]
     old = _confirmed_fallback(registry, supplier_id, contract_id, terms)
     if old is None:
-        return Resolution(None, True, tuple(reasons), current)
-    applied, extra = _apply(old, terms)
-    return Resolution(applied, True, tuple(reasons + extra), current)
+        return Resolution(None, True, tuple(reasons), current, blocks_gate=True)
+    applied, extra, _ = _apply(old, terms)
+    return Resolution(applied, True, tuple(reasons + extra), current, blocks_gate=True)
 
 
 #: Kinds that never block trading when unconfirmed: fixed monthly amounts and

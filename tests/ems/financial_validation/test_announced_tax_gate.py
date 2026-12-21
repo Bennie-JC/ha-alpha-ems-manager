@@ -33,6 +33,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
     priced_intervals_checked,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.gate import build_tariff_gate
+from tests.announced_rules import ANNOUNCED_RULES
 from tests.ems.financial_validation.test_netting_horizon_crossing import (
     _market,
     _problem,
@@ -42,6 +43,8 @@ from tests.ems.test_netting_transition import AMS, _quarters
 from tests.ems.test_tariff_assessment import _comp, _resolution
 
 END = DUTCH_RULES.netting_ends
+# The bundled 2027 values are confirmed since #3390; this module keeps testing
+# the announced-tax gate against a synthetic announced rule set.
 FLOW_TOL_KWH = 1e-3
 NO_OVERRIDE = TariffOptions(rules_from=END, purchase_margin_eur_kwh=0.02)
 OVERRIDE = TariffOptions(
@@ -72,12 +75,15 @@ class _Cfg:
 
 def _runner_like(starts: list[datetime], options: TariffOptions) -> b.BridgeSnapshot:
     mkt = _market(len(starts))
-    res = priced_intervals_checked(mkt, starts, options, AMS, mkt, mkt)
+    res = priced_intervals_checked(
+        mkt, starts, options, AMS, mkt, mkt, rules=ANNOUNCED_RULES
+    )
     imp, exp = tuple(res.imports), tuple(res.exports)
     assessment = assess_tariffs(
         options,
         None,
         starts[0].astimezone(AMS).date(),
+        ANNOUNCED_RULES,
         import_prices=imp,
         export_prices=exp,
         starts=starts,
@@ -90,6 +96,7 @@ def _runner_like(starts: list[datetime], options: TariffOptions) -> b.BridgeSnap
         [_CONFIRMED] * len(starts),
         starts,
         AMS,
+        ANNOUNCED_RULES,
         import_prices=imp,
         export_prices=exp,
         supplier_configured=True,
@@ -107,7 +114,7 @@ def _runner_like(starts: list[datetime], options: TariffOptions) -> b.BridgeSnap
         starts,
         AMS,
         {
-            d: config_rule_statuses(cfg, d)
+            d: config_rule_statuses(cfg, d, ANNOUNCED_RULES)
             for d in {s.astimezone(AMS).date() for s in starts}
         },
         reasons,

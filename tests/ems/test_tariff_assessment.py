@@ -26,6 +26,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.rules import (
     RuleValue,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+from tests.announced_rules import ANNOUNCED_RULES
 
 D26 = date(2026, 6, 1)
 D27 = date(2027, 3, 1)
@@ -81,8 +82,15 @@ def test_unconfirmed_supplier_profile_names_the_kinds() -> None:
     assert out.reasons == ("unconfirmed_supplier_profile:purchase_markup",)
 
 
-def test_missing_energy_tax_for_the_year_of_the_date() -> None:
+def test_confirmed_2027_energy_tax_is_not_missing() -> None:
+    # #3390: the bundled 2027 tax is confirmed, so it is no reason on its own.
     out = assess_tariffs(OPTS, None, D27)
+    assert out.confirmed
+    assert out.reasons == ()
+
+
+def test_missing_energy_tax_for_the_year_of_the_date() -> None:
+    out = assess_tariffs(OPTS, None, D27, ANNOUNCED_RULES)
     assert not out.confirmed
     assert out.reasons == ("missing_energy_tax",)
 
@@ -192,7 +200,7 @@ def test_reasons_are_sorted_deduplicated_and_deterministic() -> None:
         _comp("purchase_markup", False),
         _comp("feed_in_fee", False),
     )
-    args = (None, res, D27)
+    args = (None, res, D27, ANNOUNCED_RULES)
     kw = {"import_prices": [0.2], "export_prices": [0.2]}
     first = assess_tariffs(*args, **kw)
     assert first == assess_tariffs(*args, **kw)
@@ -241,7 +249,7 @@ _CROSS = _starts(date(2026, 12, 31), date(2027, 1, 1))
 
 
 def test_window_crossing_into_announced_year_is_assessed_on_every_date() -> None:
-    out = assess_tariffs(OPTS, None, date(2026, 12, 31), starts=_CROSS)
+    out = assess_tariffs(OPTS, None, date(2026, 12, 31), ANNOUNCED_RULES, starts=_CROSS)
     assert out.reasons == ("missing_energy_tax",)
 
 
@@ -260,7 +268,7 @@ def test_user_tax_table_only_covers_dates_from_its_first_row() -> None:
     covered = replace(OPTS, energy_tax_table=((date(2026, 1, 1), 0.1),))
     assert assess_tariffs(covered, None, D26, starts=_CROSS).confirmed
     late = replace(OPTS, energy_tax_table=((date(2027, 1, 2), 0.1),))
-    out = assess_tariffs(late, None, D26, starts=_CROSS)
+    out = assess_tariffs(late, None, D26, ANNOUNCED_RULES, starts=_CROSS)
     assert out.reasons == ("missing_energy_tax",)
     boundary = replace(OPTS, energy_tax_table=((date(2027, 1, 1), 0.1),))
     assert assess_tariffs(boundary, None, D26, starts=_CROSS).confirmed
@@ -320,7 +328,7 @@ def test_missing_profiles_without_supplier_block_only_from_netting_end() -> None
         assert blocked is (start.astimezone(AMS).date() >= DUTCH_RULES.netting_ends)
 
 
-def test_bundled_frank_2027_blocks_with_one_reason_per_missing_term() -> None:
+def test_bundled_frank_2027_has_no_notice_since_fixed_monthly_is_confirmed() -> None:
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
         load_bundled,
         profile_at,
@@ -328,9 +336,9 @@ def test_bundled_frank_2027_blocks_with_one_reason_per_missing_term() -> None:
 
     profile = profile_at(load_bundled(), "frank-energie", "dynamic", D27)
     out = assess_tariffs(OPTS_TAX, Resolution(profile, False, ()), D27)
-    assert not out.confirmed
-    assert out.reasons == ("unconfirmed_supplier_profile:purchase_markup",)
-    assert out.notices == ("unconfirmed_supplier_profile:fixed_monthly",)
+    assert out.confirmed
+    assert out.reasons == ()
+    assert out.notices == ()
 
 
 _BLOCKING = ["purchase_markup", "feed_in_markup", "feed_in_fee_per_kwh", "mystery_kind"]
@@ -402,8 +410,8 @@ def test_by_step_unconfirmed_component_of_the_later_profile_blocks_its_quarters(
 
 def test_by_step_missing_energy_tax_is_per_step():
     ok = _resolution(_comp("purchase_markup", True))
-    out = _by_step([ok, ok, ok], options=OPTS)
-    # 2026 is covered by the rules, 2027 has no tax yet.
+    out = _by_step([ok, ok, ok], options=OPTS, rule_set=ANNOUNCED_RULES)
+    # 2026 is covered by the rules, the announced 2027 tax needs the user.
     assert out.blocked == (False, True, True)
     assert out.step_reasons[1] == ("missing_energy_tax",)
 
@@ -565,3 +573,30 @@ def test_configured_supplier_without_profile_keeps_no_profile_for_date() -> None
     )
     assert "no_profile_for_date" in out.step_reasons[0]
     assert "no_supplier_profile" not in out.step_reasons[0]
+
+
+def test_non_blocking_only_resolution_has_no_needs_confirmation_reason() -> None:
+    res = replace(
+        _resolution(_comp("purchase_markup", True), _comp("fixed_monthly", False)),
+        needs_confirmation=True,
+        reasons=("component fixed_monthly is unconfirmed",),
+        blocks_gate=False,
+    )
+    out = assess_tariffs_by_step(
+        OPTS_TAX, [res], _starts(D27), UTC, supplier_configured=True
+    )
+    assert "profile_needs_confirmation" not in out.step_reasons[0]
+    assert out.blocked == (False,)
+
+
+def test_blocking_resolution_keeps_needs_confirmation_reason() -> None:
+    res = replace(
+        _resolution(_comp("purchase_markup", True)),
+        needs_confirmation=True,
+        reasons=("component purchase_markup is unconfirmed",),
+        blocks_gate=True,
+    )
+    out = assess_tariffs_by_step(
+        OPTS_TAX, [res], _starts(D27), UTC, supplier_configured=True
+    )
+    assert "profile_needs_confirmation" in out.step_reasons[0]

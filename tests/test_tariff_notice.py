@@ -149,11 +149,14 @@ def test_profile_terms_flag_non_blocking_unconfirmed_amounts():
         profile_terms_excl_vat,
     )
 
-    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 3, 1))
+    # Zonneplan 2027 keeps an assumed (unconfirmed) fixed_monthly; Frank 2027
+    # fixed_monthly was confirmed by #3397 and no longer flags.
+    profile = profile_at(load_bundled(), "zonneplan", "dynamic", date(2027, 3, 1))
     terms = profile_terms_excl_vat(profile)
     assert "fixed_monthly" in terms.unconfirmed_non_blocking
-    assert "purchase_markup" not in terms.unconfirmed_non_blocking
-    assert "purchase_markup" in terms.unconfirmed
+    assert "purchase_markup" not in terms.unconfirmed
+    frank = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 3, 1))
+    assert profile_terms_excl_vat(frank).unconfirmed == ()
 
 
 async def test_setup_deletes_leftover_issues_of_the_retired_ids(

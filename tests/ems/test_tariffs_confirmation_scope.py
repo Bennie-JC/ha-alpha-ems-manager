@@ -272,7 +272,7 @@ def test_unconfirmed_2027_quarter_is_blocked_not_assessed_via_2026(registry):
     ]
     out = assess_tariffs_by_step(opts, [r26, r27], starts, tz, supplier_configured=True)
     assert out.blocked == (False, True)
-    assert "unconfirmed_supplier_profile:purchase_markup" in out.step_reasons[1]
+    assert "unconfirmed_supplier_profile" in out.step_reasons[1]
     assert out.step_reasons[0] == ()
 
 

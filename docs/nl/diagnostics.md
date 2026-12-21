@@ -336,6 +336,8 @@ is elke waarde behalve `regime_today` `null`.
 | `safe_behaviour` | `none`, `truncate_horizon` (alleen de bevestigde kwartieren plannen) of `block_arbitrage`. |
 | `planning_basis` | Welke kwartieren het laatste plan gebruikte: `confirmed` (hele venster), `confirmed_quarters_only` (alleen de bevestigde eerste kwartieren; de rest krijgt geen tariefgebaseerde planning) of `none_arbitrage_blocked` (geen tariefgebaseerde planning). Het profiel van een ander jaar wordt nooit ingezet. |
 | `confirmed_quarters` | Aantal bevestigde eerste kwartieren dat het plan gebruikte, of `null`. |
+| `awaiting_components` | Gesorteerde componentsoorten (bijvoorbeeld `purchase_markup`, `energy_tax`) waarop de poort nog wacht; `[]` zonder, `null` voor een plan. Alleen soorten, nooit een waarde. |
+| `blocked_from` | Lokale datum (ISO) van de eerste geblokkeerde planstap, of `null` zonder blokkade of voor een plan. |
 | `next_year_missing_kinds` | Gesorteerde profielvelden van volgend jaar die ontbreken voor het gekozen contract, uit de dagelijkse controle; `null` vóór de eerste run. |
 | `next_year_unconfirmed_kinds` | Gesorteerde profielvelden van volgend jaar die aangekondigd maar niet bevestigd zijn; `null` vóór de eerste run. |
 

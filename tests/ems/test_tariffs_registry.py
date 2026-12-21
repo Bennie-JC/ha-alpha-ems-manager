@@ -200,6 +200,7 @@ def test_bundled_confirmed_only_with_official_site_source():
 OFFICIAL_HOSTS = frozenset(
     {
         "frankenergie.nl",
+        "www.frankenergie.nl",
         "www.zonneplan.nl",
         "tibber.com",
         "www.anwb.nl",
@@ -338,14 +339,33 @@ def test_frank_2026_notes_state_vat_basis_and_both_sources():
         assert "jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14" in note
 
 
-def test_frank_2027_purchase_and_fixed_stay_missing_with_recheck_note():
+def test_frank_2027_purchase_and_fixed_monthly_confirmed():
     reg = load_bundled()
     p = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
-    for c in p.components:
-        if c.kind in ("purchase_markup", "fixed_monthly"):
-            assert c.value is None
-            assert c.confirmed is False
-            assert "2026-12-16" in c.note
+    by_kind = {c.kind: c for c in p.components}
+    assert set(by_kind) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    pm = by_kind["purchase_markup"]
+    assert (pm.value, pm.unit, pm.incl_vat) == (0.01815, "eur_per_kwh", True)
+    assert (pm.confirmed, pm.status) == (True, "confirmed")
+    assert pm.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
+    assert str(pm.source_date) == "2026-12-21"
+    assert "Inkoopvergoeding van €0,0182 per kWh" in pm.note
+    assert "no 2027-specific amount" in pm.note
+    assert "selectra.nl" in pm.note
+    fm = by_kind["fixed_monthly"]
+    assert (fm.value, fm.unit, fm.incl_vat) == (7.25, "eur", True)
+    assert (fm.confirmed, fm.status) == (True, "confirmed")
+    assert fm.source_url == (
+        "https://www.frankenergie.nl/nl/dynamisch-energiecontract/"
+        "dynamisch-energiecontract-vergelijken"
+    )
+    assert str(fm.source_date) == "2026-12-21"
+    assert "April 2026" in fm.note
+    assert "non-blocking" in fm.note
+    assert "Vaste leveringsvergoeding (€/m) | € 7,25" in fm.note
+    assert "no VAT basis" in fm.note
+    assert "no explicit 2027 statement" in fm.note
+    assert by_kind["feed_in_markup"].value == 0.5
 
 
 def test_frank_2026_confirmed_fixed_and_markup_vat_conversion():
@@ -589,8 +609,8 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         # profile as unconfirmed (assumed) entries; see the pinned set below.
     assert got["frank-energie"] == {
         "feed_in_markup": 0.5,
-        "purchase_markup": None,
-        "fixed_monthly": None,
+        "purchase_markup": 0.01815,
+        "fixed_monthly": 7.25,
     }
     assert got["zonneplan"] == {
         "feed_in_markup": 0.02,
@@ -618,7 +638,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
 
 
 _SOURCED_CONFIRMED = {
-    ("frank-energie", 2027): {"feed_in_markup"},
+    ("frank-energie", 2027): {"feed_in_markup", "purchase_markup", "fixed_monthly"},
     ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus", "purchase_markup"},
     ("tibber", 2026): {"feed_in_fee_per_kwh"},
     ("tibber", 2027): set(),
@@ -656,8 +676,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_seventeen():
-    assert load_bundled().data_version == 17
+def test_bundled_data_version_is_twenty():
+    assert load_bundled().data_version == 20
 
 
 @pytest.mark.parametrize("with_status", [False, True])
@@ -681,7 +701,7 @@ def test_bundled_frank_2027_floor_has_source_fields():
     assert floor.source_date is not None
 
 
-def test_bundled_frank_2027_blocks_on_purchase_markup_only():
+def test_bundled_frank_2027_has_no_purchase_markup_block_reason():
     from custom_components.alpha_ems_manager.ems.tariffs import (
         TariffOptions,
         assess_tariffs,
@@ -693,17 +713,19 @@ def test_bundled_frank_2027_blocks_on_purchase_markup_only():
     profile = profile_at(load_bundled(), "frank-energie", "dynamic", day)
     opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
     reasons = assess_tariffs(opts, Resolution(profile, False, ()), day).reasons
-    assert "unconfirmed_supplier_profile:purchase_markup" in reasons
-    assert "unconfirmed_supplier_profile:fixed_monthly" not in reasons
+    assert "unconfirmed_supplier_profile:purchase_markup" not in reasons
     fixed = next(c for c in profile.components if c.kind == "fixed_monthly")
     assert "non-blocking" in fixed.note
 
 
-def test_bundled_2027_energy_tax_stays_announced_without_primary_vote_source():
+def test_bundled_2027_statutory_rule_is_confirmed_by_the_ministry_document():
+    # #3390: both figures are shown by the Ministry of Finance document.
     reg = load_bundled()
     rule = next(r for r in reg.statutory_rules if r.year == 2027)
-    assert rule.status == "announced"
-    assert "not yet seen in the Staatsblad" in rule.note
+    assert rule.status == "confirmed"
+    assert rule.source_url.startswith("https://open.overheid.nl/")
+    assert str(rule.source_date) == "2026-12-21"
+    assert "statute text itself (wetten.overheid.nl) was not read" in rule.note
 
 
 # --- quoted-value check for confirming a statutory year ---------------------
@@ -775,11 +797,12 @@ def test_bundled_confirmed_2026_rule_still_loads_without_quote():
     assert rule.source_quote is None
 
 
-def test_bundled_2027_energy_tax_is_announced_with_value_0_08802():
+def test_bundled_2027_energy_tax_is_confirmed_with_value_0_08802_and_quote():
     rule = next(r for r in load_bundled().statutory_rules if r.year == 2027)
-    assert rule.status == "announced"
+    assert rule.status == "confirmed"
     assert rule.energy_tax_eur_kwh == 0.08802
-    assert rule.source_quote is None
+    assert rule.tax_reduction_eur_year == 519.58
+    assert "0,08802" in rule.source_quote
 
 
 # --- optional contract type, price source and per-component status ---------
@@ -942,11 +965,10 @@ def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
     profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
     kinds = {c.kind: c for c in profile.components}
     assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
-    for kind in ("purchase_markup", "fixed_monthly"):
-        assert kinds[kind].status == "missing"
-        assert kinds[kind].value is None
-        assert kinds[kind].confirmed is False
-        assert "not published" in kinds[kind].note
+    assert kinds["purchase_markup"].status == "confirmed"
+    assert kinds["fixed_monthly"].status == "confirmed"
+    assert kinds["fixed_monthly"].value == 7.25
+    assert kinds["fixed_monthly"].confirmed is True
     assert "left out" not in kinds["feed_in_markup"].note
     # the 2026 profile is a different version and keeps its values
     p26 = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))

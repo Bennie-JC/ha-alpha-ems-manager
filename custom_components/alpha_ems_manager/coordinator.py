@@ -111,6 +111,9 @@ from .alphaess_recognition import (
 from .api import load_forecast_from
 from .backup_reserve import (
     CHARGE_START_MIN_HEADROOM_KWH,
+    FINANCIAL_CHARGE_PROTECT_HORIZON_S,
+    FINANCIAL_HOLD_MIN_BENEFIT_EUR,
+    FINANCIAL_HOLD_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
@@ -629,8 +632,11 @@ from .ems.execution.export_gate import (
 )
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import (
+    charge_ahead,
     charge_row_now,
     financial_reserve_target,
+    hold_window_protects_charge,
+    hold_window_seconds,
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -3588,7 +3594,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             writer.to_dict() != before
             or writer.mismatch != before_mismatch
             or anchor_iso != stored_anchor
+            or getattr(writer, "skips_unsaved", False) is True
         ):
+            writer.skips_unsaved = False
             self._persist_backup_reserve_section(writer)
 
     def _persist_backup_reserve_section(self, writer: Any) -> None:
@@ -3641,6 +3649,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not rows and _keep_restored_anchor(self, now):
             return {}  # plan not built yet: the restored anchor waits
         soc = self._read_soc_percent()
+        # Tell the writer whether a charge lies ahead and whether a raise now
+        # would protect it, so an intraday hold keeps a slot back for it.
+        ahead = charge_ahead(rows, now, FINANCIAL_CHARGE_PROTECT_HORIZON_S)
+        protects = ahead and hold_window_protects_charge(rows, now)
+        flag_writer = getattr(self, "backup_reserve", None)
+        if flag_writer is not None:
+            flag_writer.charge_ahead = ahead
+            flag_writer.protects_charge = protects
         result = financial_reserve_target(
             rows,
             soc,
@@ -3691,6 +3707,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._financial_anchor = None
             self._financial_last = None
             return {}
+        # A raise that would need a new write must be worth a flash write: a
+        # known benefit below the hurdle or a window of a single quarter is
+        # skipped. A raise already in place is never touched here.
+        needs_write = getattr(writer, "financial_target_needs_write", None)
+        if needs_write is not None and needs_write(target, soc):
+            benefit = getattr(
+                getattr(self, "decision_explanation", None), "benefit_eur", None
+            )
+            skip: str | None = None
+            if isinstance(benefit, float) and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
+                skip = "hold_below_min_benefit"
+            elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
+                skip = "hold_too_short"
+            if skip is not None:
+                note_hold = getattr(writer, "note_hold_skip", None)
+                if note_hold is not None:
+                    note_hold(skip, until.isoformat(), now.date().isoformat())
+                note_skip = getattr(self, "_note_reserve_decision", None)
+                if note_skip is not None:
+                    note_skip(
+                        "hold_skipped",
+                        value=float(target),
+                        source="financial_plan",
+                        reason=skip,
+                        benefit_eur=benefit if isinstance(benefit, float) else None,
+                        at=now.isoformat(),
+                    )
+                self._financial_anchor = None
+                self._financial_last = None
+                return {}
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
         anchor = getattr(self, "_financial_anchor", None)
@@ -3703,10 +3749,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
         note = getattr(self, "_note_reserve_decision", None)
+        benefit = getattr(
+            getattr(self, "decision_explanation", None), "benefit_eur", None
+        )
+        handover_benefit = benefit if isinstance(benefit, float) else None
         if note is not None and (previous is None or previous[0] != target):
-            benefit = getattr(
-                getattr(self, "decision_explanation", None), "benefit_eur", None
-            )
             note(
                 "financial_decision",
                 value=float(target),
@@ -3719,6 +3766,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "financial_target": float(target),
             "financial_until": time.monotonic() + (until - now).total_seconds(),
             "soc_pct": soc,
+            # Estimate for the write log and the low-benefit counter only.
+            "financial_benefit_eur": handover_benefit,
+            "charge_ahead": ahead,
+            "protects_charge": protects,
         }
 
     async def _async_backup_reserve_step(self, now: datetime) -> None:
@@ -10972,7 +11023,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "kind": f"write_{w.get('kind')}",
                     "value": w.get("level"),
                     "source": w.get("source"),
-                    "benefit_eur": None,
+                    "benefit_eur": w.get("benefit_eur"),
                     "reason": w.get("reason"),
                     "quarter_start": None,
                 }

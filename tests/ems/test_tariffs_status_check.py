@@ -459,7 +459,7 @@ def mod_path():
     return mod.__file__
 
 
-def test_frank_2027_is_not_ready_while_markup_and_monthly_fee_are_unpublished():
+def test_frank_2027_is_not_ready_while_the_monthly_fee_is_unpublished():
     timeline = _timeline(BUNDLED, "frank-energie", "dynamic")
     result = check_next_year(timeline, DUTCH_RULES, date(2026, 12, 31))
     prof = timeline.at_local_date(date(2027, 1, 1))
@@ -472,9 +472,12 @@ def test_frank_2027_is_not_ready_while_markup_and_monthly_fee_are_unpublished():
         assert "purchase_markup" not in result.missing_kinds
         return
     # Unpublished: never read as 0, listed as missing, not ready.
-    for kind in ("purchase_markup", "fixed_monthly"):
-        assert comps[kind].value is None and not comps[kind].confirmed
-        assert kind in result.missing_kinds
+    assert comps["purchase_markup"].confirmed
+    assert comps["purchase_markup"].value == 0.01815
+    assert "purchase_markup" not in result.missing_kinds
+    assert comps["fixed_monthly"].value is None
+    assert not comps["fixed_monthly"].confirmed
+    assert "fixed_monthly" in result.missing_kinds
     assert result.next_year_ready is False
 
 

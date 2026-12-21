@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.92]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.92.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.92.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Changed
+
+- Tariff gate: diagnostics show the awaited 2027 components and from when the gate blocks. (#3389)
+- Tariff catalogue (`data_version` 17 → 20): 2027 energy tax 0.08802 and tax reduction 519.58 confirmed from the Ministry of Finance document (the statute text was not read). (#3390)
+- Tariff catalogue: Frank Energie dynamic 2027 `purchase_markup` and `fixed_monthly` (7.25) confirmed. (#3396, #3397)
+- Financial reserve: holds with a low expected benefit are skipped and hold is not toggled for a single quarter. (#3384)
+- Financial reserve: every write reports its reason and benefit in diagnostics, with a persistent daily summary (additive optional keys, no migration). (#3385)
+- Financial reserve: write budget is kept for the planned charge protection when raising for intraday holds. (#3386)
+
+### Fixed
+
+- Tariff gate: a confirmed 2027 profile that lists only non-blocking kinds (such as `fixed_monthly`) as unconfirmed no longer blocks the gate. (#3395)
+
+### Tests and documentation
+
+- 2027 year-boundary regression tests for the tariff gate. (#3387)
+- `RULES_2027` constant notes reconciled with the registry; status stays announced. (#3388)
+
 ## [1.0.0-beta.91]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.91.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.91.md). All proof is synthetic; nothing is proven on the installation yet.

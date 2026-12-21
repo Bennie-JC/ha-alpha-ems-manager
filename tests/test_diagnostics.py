@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_TIMER,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_CHARGE_PROTECT_WRITES,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from custom_components.alpha_ems_manager.diagnostics import (
@@ -1336,6 +1337,12 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert not [k for k in guard if k.startswith("fallback_hold_")]
     # #3254: the daily write slots kept for restoring a released hold.
     assert guard["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
+    assert guard["financial_charge_slots_reserved"] == FINANCIAL_CHARGE_PROTECT_WRITES
+    # #3385: the persistent daily summary of wasted financial writes.
+    assert guard["financial_write_summary"] == {
+        "low_benefit_writes": 0,
+        "hold_skips": {},
+    }
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
@@ -3039,12 +3046,16 @@ TARIFF_GATE_KEYS = (
     "safe_behaviour",
     "planning_basis",
     "confirmed_quarters",
+    "awaiting_components",
+    "blocked_from",
     "next_year_missing_kinds",
     "next_year_unconfirmed_kinds",
 )
 
 
-def _gate_for(start, confirmed_steps, status="announced"):
+def _gate_for(
+    start, confirmed_steps, status="announced", reasons=("missing_energy_tax",)
+):
     from datetime import timedelta
     from types import SimpleNamespace
     from zoneinfo import ZoneInfo
@@ -3065,7 +3076,7 @@ def _gate_for(start, confirmed_steps, status="announced"):
         starts,
         tz,
         by_date,
-        ["missing_energy_tax"],
+        list(reasons),
         blocked,
         confirmed_steps is None,
         confirmed_steps,
@@ -3075,6 +3086,71 @@ def _gate_for(start, confirmed_steps, status="announced"):
         ems_shadow=SimpleNamespace(tariff_gate=gate),
         config=SimpleNamespace(supplier_id="s", contract_id="c"),
     )
+
+
+def test_tariff_gate_block_names_awaited_components_and_blocked_from() -> None:
+    import json
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    reasons = ("unconfirmed_supplier_profile:purchase_markup",)
+    block = _tariff_gate_block(
+        _gate_for(start, 96, reasons=reasons), date(2026, 12, 30)
+    )
+    assert block["awaiting_components"] == ["purchase_markup"]
+    assert block["blocked_from"] == "2027-01-01"
+    json.dumps(block)
+
+
+def test_tariff_gate_block_awaiting_filters_fixed_monthly_maps_energy_tax() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    fixed = _tariff_gate_block(
+        _gate_for(start, 96, reasons=("unconfirmed_supplier_profile:fixed_monthly",)),
+        date(2026, 12, 30),
+    )
+    assert fixed["awaiting_components"] == []
+    both = _tariff_gate_block(
+        _gate_for(
+            start,
+            96,
+            reasons=(
+                "missing_energy_tax",
+                "unconfirmed_supplier_profile:purchase_markup",
+            ),
+        ),
+        date(2026, 12, 30),
+    )
+    assert both["awaiting_components"] == ["energy_tax", "purchase_markup"]
+
+
+def test_tariff_gate_block_confirmed_gate_awaits_nothing() -> None:
+    from datetime import date, datetime
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [datetime(2027, 1, 5, 0, 0, tzinfo=tz)]
+    gate = build_tariff_gate(starts, tz, {}, [], [False], False, None, True)
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=gate),
+        config=SimpleNamespace(supplier_id="s", contract_id="c"),
+    )
+    block = _tariff_gate_block(coord, date(2027, 1, 5))
+    assert block["awaiting_components"] == []
+    assert block["blocked_from"] is None
 
 
 def test_tariff_gate_block_has_exactly_the_documented_keys() -> None:
@@ -3157,6 +3233,8 @@ def test_tariff_gate_block_new_values_none_before_plan_and_check() -> None:
     assert tuple(block) == TARIFF_GATE_KEYS
     assert block["planning_basis"] is None
     assert block["confirmed_quarters"] is None
+    assert block["awaiting_components"] is None
+    assert block["blocked_from"] is None
     assert block["next_year_missing_kinds"] is None
     assert block["next_year_unconfirmed_kinds"] is None
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from datetime import date
@@ -19,7 +20,11 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     Profile,
     Source,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.rules import DUTCH_RULES
+from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    ANNOUNCED,
+    DUTCH_RULES,
+    RuleValue,
+)
 
 N = 96
 MARKET = [0.05 + 0.10 * ((i * 7) % 10) / 9 for i in range(N)]
@@ -77,11 +82,29 @@ def test_unconfirmed_component_is_labeled_and_widens_the_range() -> None:
 
 
 def test_energy_tax_2027_is_provisional_while_unconfirmed() -> None:
-    row = report({"a": make_case("a", 0.02)})["contracts"][0]
+    # #3390: the bundled 2027 values are confirmed, so the provisional path is
+    # exercised with a synthetic rule set whose 2027 values are announced.
+    announced = dataclasses.replace(
+        DUTCH_RULES,
+        years=(
+            DUTCH_RULES.years[0],
+            dataclasses.replace(
+                DUTCH_RULES.years[1],
+                energy_tax_eur_kwh=RuleValue(0.08802, ANNOUNCED, "synthetic"),
+            ),
+        ),
+    )
+    row = report({"a": make_case("a", 0.02)}, rule_set=announced)["contracts"][0]
     tax = next(c for c in row["components"] if c["name"] == "energy_tax")
     assert tax["status"] == "unconfirmed" and tax["provisional"] is True
     assert row["provisional"] is True
-    assert DUTCH_RULES.years[1].energy_tax_eur_kwh.status == "announced"
+
+
+def test_energy_tax_2027_is_confirmed_and_not_provisional() -> None:
+    row = report({"a": make_case("a", 0.02)})["contracts"][0]
+    tax = next(c for c in row["components"] if c["name"] == "energy_tax")
+    assert tax["status"] == "confirmed" and tax["provisional"] is False
+    assert DUTCH_RULES.years[1].energy_tax_eur_kwh.status == "confirmed"
 
 
 def test_no_advice_or_ranking_words_in_rendered_text() -> None:
