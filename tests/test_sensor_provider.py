@@ -80,6 +80,15 @@ def test_missing_ev_reading_quarter_counts_total_and_residual():
     assert_invariant(load)
 
 
+def test_unsplit_quarters_among_split_ones_go_to_the_residual():
+    load = household_load_from_record(make_day([0.5] * 5, [None, None, None, 0.0, 0.0]))
+    assert load.total_kwh == pytest.approx(2.5)
+    assert load.base_kwh == pytest.approx(1.0)
+    assert load.ev_kwh == pytest.approx(0.0)
+    assert load.residual_kwh == pytest.approx(1.5)
+    assert_invariant(load)
+
+
 def test_day_with_only_unsplit_quarters_keeps_the_total():
     load = household_load_from_record(make_day([0.5, 0.5], [None, None]))
     assert load.total_kwh == pytest.approx(1.0)
