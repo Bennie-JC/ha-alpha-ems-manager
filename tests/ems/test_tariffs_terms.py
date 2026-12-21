@@ -420,7 +420,10 @@ def test_field_status_confirmed_condition_confirms_the_bonus():
 
 def test_field_status_user_confirmed_component_is_confirmed():
     rows = _rows(_terms(components={"fixed_monthly"}))
-    assert rows["fixed_monthly"] == ("confirmed", "catalogue")
+    assert rows["fixed_monthly"] == ("confirmed", "user")
+    assert _reasons(_terms(components={"fixed_monthly"}))["fixed_monthly"] == (
+        "user_confirmed"
+    )
     # only the confirmed kind changes; the others keep their status
     assert rows["feed_in_markup"] == ("missing", "catalogue")
     assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
@@ -506,3 +509,71 @@ def test_decision_relevant_kinds_come_from_the_registry_kinds():
     assert not DECISION_RELEVANT_KINDS & NON_BLOCKING_KINDS
     assert is_decision_relevant("never_heard_of_it")
     assert not is_decision_relevant("fixed_monthly")
+
+
+@pytest.mark.parametrize(
+    ("kind", "blocks"),
+    [
+        ("purchase_markup", True),
+        ("feed_in_markup", True),
+        ("fixed_monthly", False),
+        ("feed_in_bonus", False),
+    ],
+)
+def test_unconfirmed_kind_blocks_only_when_decision_relevant(kind, blocks):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs import TariffOptions
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        is_decision_relevant,
+        unconfirmed_kinds,
+    )
+
+    reg = _registry(
+        _profile(1, "2026-01-01", None, [_comp(kind, 0.02, confirmed=False)])
+    )
+    assert unconfirmed_kinds(reg.profiles[0]) == (kind,)
+    assert is_decision_relevant(kind) is blocks
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [datetime(2026, 6, 1, 12, 0, tzinfo=tz)]
+    # own energy tax: a statutory gap must not mask or fake the block
+    opts = TariffOptions(rules_from=START26, energy_tax_table=((START26, 0.1),))
+    reason = f"unconfirmed_supplier_profile:{kind}"
+
+    def verdict(terms):
+        res = resolve(reg, terms, "s", "c", D26)
+        out = assess_tariffs(
+            opts, res, D26, supplier_configured=True, starts=starts, tz=tz
+        )
+        gate = build_tariff_gate(
+            starts,
+            tz,
+            {},
+            out.reasons,
+            [not out.confirmed],
+            False,
+            None,
+            out.confirmed,
+        )
+        return out, gate
+
+    out, gate = verdict(_terms())
+    if blocks:
+        assert not out.confirmed and out.reasons == (reason,)
+        assert out.notices == ()
+        assert gate.tariff_status != "confirmed" and gate.blocked_steps == 1
+    else:
+        # never blocks: only a notice, the gate stays confirmed
+        assert out.confirmed and out.reasons == () and out.notices == (reason,)
+        assert gate.tariff_status == "confirmed" and gate.blocked_steps == 0
+    # the user confirming the kind lifts the block and the notice
+    out, gate = verdict(_terms(components={kind}))
+    assert out.confirmed and out.reasons == () and out.notices == ()
+    assert gate.tariff_status == "confirmed" and gate.blocked_steps == 0
