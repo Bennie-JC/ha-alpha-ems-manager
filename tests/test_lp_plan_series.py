@@ -1298,3 +1298,156 @@ def test_a_changed_backup_reserve_flips_the_cached_current_row():
     assert (rows[0]["action"], rows[0]["reason"]) == ("hold", "reserve_hold")
     coord.backup_reserve.target_pct = 30.0
     assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+
+
+# --- #3348: the planned-power attributes read the memoised series ----------
+
+
+def _memo_coordinator(view, record, cap=3.0):
+    """A weak-referenceable coordinator, so the per-coordinator memo applies."""
+    coord = fake_coordinator(view)
+    coord.hold_execution_record = record
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=cap
+    )
+    coord.battery_plan = None
+    return coord
+
+
+def _spy_series_builders(monkeypatch):
+    """Count the real ``lp_series_rows`` and ``plan_to_quarter_rows`` calls."""
+    from custom_components.alpha_ems_manager.ems.execution import translate
+
+    calls = {"rows": 0, "quarters": 0}
+    real_rows = sensor_module.lp_series_rows
+    real_quarters = translate.plan_to_quarter_rows
+
+    def rows_spy(*args, **kwargs):
+        calls["rows"] += 1
+        return real_rows(*args, **kwargs)
+
+    def quarters_spy(*args, **kwargs):
+        calls["quarters"] += 1
+        return real_quarters(*args, **kwargs)
+
+    monkeypatch.setattr(sensor_module, "lp_series_rows", rows_spy)
+    monkeypatch.setattr(translate, "plan_to_quarter_rows", quarters_spy)
+    return calls
+
+
+def test_repeated_attribute_updates_build_the_series_once(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    view = _hold_view(0.5, 0.1)
+    coord = _memo_coordinator(view, _record(START0))
+    reads = []
+    coord.display_plan_view = lambda: reads.append(1) or view
+    calls = _spy_series_builders(monkeypatch)
+    for _ in range(5):
+        assert sensor_module._self_consume_power_kw(coord) == -1.6
+        assert (
+            sensor_module._ng_next_action_attributes(coord)["planned_battery_kw"]
+            == -1.6
+        )
+    assert calls["rows"] == 1
+    assert calls["quarters"] <= 1
+
+
+def test_self_consume_power_reads_the_display_view_once(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    view = _hold_view(0.5, 0.1)
+    coord = _memo_coordinator(view, _record(START0))
+    reads = []
+    coord.display_plan_view = lambda: reads.append(1) or view
+    sensor_module._self_consume_power_kw(coord)
+    assert len(reads) == 1
+
+
+def test_a_new_view_or_changed_input_rebuilds_the_series_once(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    view = _hold_view(0.5, 0.1)
+    coord = _memo_coordinator(view, _record(START0))
+    calls = _spy_series_builders(monkeypatch)
+    assert sensor_module._self_consume_power_kw(coord) == -1.6
+    assert calls["rows"] == 1
+
+    # A new solve: a new view object with other flows.
+    view2 = _hold_view(0.7, 0.1)
+    coord.display_plan_view = lambda: view2
+    for _ in range(3):
+        assert sensor_module._self_consume_power_kw(coord) == -2.4
+    assert calls["rows"] == 2
+
+    # A changed hold record.
+    coord.hold_execution_record = _record(START0, "write_hold")
+    for _ in range(3):
+        assert sensor_module._self_consume_power_kw(coord) is None
+    assert calls["rows"] == 3
+
+    # A changed reserve and a changed floor.
+    coord.hold_execution_record = _record(START0)
+    sensor_module._self_consume_power_kw(coord)
+    assert calls["rows"] == 4
+    monkeypatch.setattr(sensor_module, "_effective_reserve_percent", lambda c: 42.0)
+    for _ in range(2):
+        sensor_module._self_consume_power_kw(coord)
+    assert calls["rows"] == 5
+    monkeypatch.setattr(
+        sensor_module, "_plan_limits_and_executed_floor", lambda c: (None, 33.0)
+    )
+    for _ in range(2):
+        sensor_module._self_consume_power_kw(coord)
+    assert calls["rows"] == 6
+
+
+@pytest.mark.parametrize(
+    ("minute", "expected_action"),
+    [(0, "self_consume"), (20, "charge"), (35, "hold")],
+)
+def test_planned_kw_equals_the_direct_series_for_natural_quarters(
+    minute, expected_action, monkeypatch
+):
+    coord = _natural_coordinator(minute, monkeypatch)
+    view = coord.display_plan_view()
+    direct = lp_series_rows(
+        view,
+        coord.battery_plan.state.limits,
+        True,
+        hold_execution=coord.hold_execution_record,
+        max_discharge_kw=getattr(coord.config, "battery_max_discharge_kw", None),
+        executed_floor_percent=None,
+        effective_reserve_percent=sensor_module._effective_reserve_percent(coord),
+        financial_cap=sensor_module._financial_cap_active(coord),
+    )
+    k = sensor_module._lp_current_index(view)
+    assert direct[k]["action"] == expected_action
+    old = (
+        round(direct[k]["battery_kw"], sensor_module.BATTERY_KW_PRECISION)
+        if direct[k]["action"] == "self_consume"
+        else None
+    )
+    assert sensor_module._self_consume_power_kw(coord) == old
+    assert sensor_module._lp_series(coord) == direct
+
+
+def test_planned_kw_equals_the_direct_series_for_a_modelled_hold_and_no_plan(
+    monkeypatch,
+):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    view = _hold_view(0.5, 0.1)
+    coord = _memo_coordinator(view, _record(START0))
+    direct = lp_series_rows(
+        view,
+        None,
+        True,
+        hold_execution=coord.hold_execution_record,
+        max_discharge_kw=3.0,
+        executed_floor_percent=None,
+        effective_reserve_percent=sensor_module._effective_reserve_percent(coord),
+        financial_cap=sensor_module._financial_cap_active(coord),
+    )
+    assert direct[0]["action"] == "self_consume"
+    assert sensor_module._self_consume_power_kw(coord) == round(
+        direct[0]["battery_kw"], sensor_module.BATTERY_KW_PRECISION
+    )
+    empty = _memo_coordinator(None, None)
+    assert sensor_module._self_consume_power_kw(empty) is None
