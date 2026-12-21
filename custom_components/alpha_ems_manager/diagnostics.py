@@ -2523,6 +2523,8 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "intended_write_pct": None,
         "readback_pct": None,
         "readback_age_s": None,
+        "readback_target_differs": False,
+        "readback_target_differs_since_s": None,
         "last_write_at": None,
         "writes_today": 0,
         "writes_today_emergency": 0,

@@ -58,3 +58,9 @@ def test_release_withheld_is_pinned_in_the_block() -> None:
         "at": "2026-12-19T12:16:00+00:00",
     }
     assert set(block["release_withheld"]) == {"reason", "benefit_eur", "at"}
+
+
+def test_the_unarmed_shape_has_the_readback_difference_keys() -> None:
+    block = backup_reserve_block(None)
+    assert block["readback_target_differs"] is False
+    assert block["readback_target_differs_since_s"] is None
