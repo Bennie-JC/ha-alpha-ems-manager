@@ -449,3 +449,69 @@ def test_startup_completes_open_rows_and_never_raises() -> None:
         )
         == 0
     )
+
+
+class _SectionStore:
+    def __init__(self) -> None:
+        self.sections: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def merge_section(self, day: str, section: str, record: dict[str, Any]) -> None:
+        self.sections[(day, section)] = record
+
+
+def _day96(covered: int) -> tuple[DayRecord, dict]:
+    record = DayRecord(day=DAY, tz_key=str(TZ), interval_count=96)
+    for i in range(96):
+        record.record_interval(
+            i,
+            measured_kwh=0.1,
+            ev_kwh=None,
+            ev_expected=False,
+            soc_percent=50.0,
+            pv_kwh=0.0,
+            grid_import_kwh=0.1,
+            grid_export_kwh=0.0,
+        )
+    prices = {interval_start_utc(DAY, i, TZ): (0.2, 0.1) for i in range(covered)}
+    return record, prices
+
+
+def _evaluation(coord: Any) -> dict[str, Any]:
+    return coord.evidence_store.sections[(DAY.isoformat(), "evaluation")]
+
+
+def test_incomplete_inputs_record_the_covered_quarter_count() -> None:
+    record, prices = _day96(89)
+    coord = _coord(record)
+    coord._day_prices = {DAY: prices}
+    coord.evidence_store = _SectionStore()
+    _run(coord)
+    stored = _evaluation(coord)
+    assert stored["realised_cost_eur"]["reason"] == "incomplete_inputs"
+    assert stored["coverage_quarters"] == 89
+    assert stored["min_coverage_quarters"] == 90
+
+
+def test_no_prices_carries_no_count_keys() -> None:
+    record, _ = _day96(0)
+    coord = _coord(record)
+    coord._day_prices = {DAY: {}}
+    coord.evidence_store = _SectionStore()
+    _run(coord)
+    stored = _evaluation(coord)
+    assert stored["realised_cost_eur"]["reason"] == "no_prices"
+    assert "coverage_quarters" not in stored
+    assert "min_coverage_quarters" not in stored
+
+
+def test_no_battery_capacity_carries_no_count_keys() -> None:
+    record, prices = _day96(89)
+    coord = _coord(record)
+    coord._day_prices = {DAY: prices}
+    coord.config.battery_capacity_kwh = None
+    coord.evidence_store = _SectionStore()
+    _run(coord)
+    stored = _evaluation(coord)
+    assert stored["realised_cost_eur"]["reason"] == "no_battery_capacity"
+    assert "coverage_quarters" not in stored
+    assert "min_coverage_quarters" not in stored
