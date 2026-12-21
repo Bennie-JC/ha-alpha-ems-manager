@@ -49,6 +49,8 @@ class TariffGateState:
     safe_behaviour: SafeBehaviour
     # Leading confirmed quarters of the window, as given to build_tariff_gate.
     confirmed_steps: int | None = None
+    # Local date of the first blocked plan step; None when nothing is blocked.
+    first_blocked_date: date | None = None
 
 
 def _field_status(state: str) -> TariffStatus:
@@ -111,6 +113,11 @@ def build_tariff_gate(
     blocked_count = sum(1 for b in blocked if b)
     if global_block:
         blocked_count = max(blocked_count, len(plan_starts))
+    first_blocked = dates[0] if global_block else None
+    if first_blocked is None:
+        first_blocked = next(
+            (d for d, b in zip(dates, blocked, strict=False) if b), None
+        )
     return TariffGateState(
         window_start=plan_starts[0],
         window_end=plan_starts[-1] + _STEP,
@@ -123,6 +130,7 @@ def build_tariff_gate(
             len(plan_starts), blocked_count, confirmed_steps, tariffs_confirmed
         ),
         confirmed_steps=confirmed_steps,
+        first_blocked_date=first_blocked,
     )
 
 
