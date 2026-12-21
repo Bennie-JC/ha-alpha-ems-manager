@@ -58,6 +58,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_OFF,
     CONTROL_MODE_SHADOW,
     CONTROL_POWER_STEP_KW,
+    CONTROL_REFUSAL_REASONS,
     INHIBIT_AT_OR_BELOW_FLOOR,
     INHIBIT_BATTERY_NOT_CONFIGURED,
     INHIBIT_BATTERY_POWER_STALE,
@@ -97,6 +98,7 @@ from custom_components.alpha_ems_manager.const import (
     REFUSE_LIVE_ACTION_NOT_PERMITTED,
     REFUSE_MODE_NOT_ACTIVE,
     REFUSE_NO_COMMANDS,
+    REFUSE_NOTHING_TO_COMMAND,
     REFUSE_UNSAFE,
 )
 from custom_components.alpha_ems_manager.control import ControlIntent, translate
@@ -938,6 +940,36 @@ def test_an_unsafe_verdict_is_never_authorized() -> None:
     assert decision.authorized is False
     assert decision.refusal == REFUSE_UNSAFE
     assert decision.unsafe_reason == INHIBIT_SOC_UNUSABLE
+
+
+def test_a_hold_quarter_is_reported_as_nothing_to_command_not_unsafe() -> None:
+    """No intent is not a hazard: the label says so, and nothing is allowed."""
+    verdict = evaluate(None, make_context())
+    decision = authorize(
+        verdict, make_context(), commands_planned=0, starts_or_increases=False
+    )
+
+    assert verdict.inhibit_reason == INHIBIT_NOTHING_TO_COMMAND
+    assert decision.authorized is False
+    assert decision.refusal == REFUSE_NOTHING_TO_COMMAND
+    assert decision.refusal in CONTROL_REFUSAL_REASONS
+
+
+@pytest.mark.parametrize(
+    ("reason", "overrides"), GATE_CASES, ids=[case[0] for case in GATE_CASES]
+)
+def test_every_other_unsafe_reason_still_reports_unsafe(
+    reason: str, overrides: dict[str, object]
+) -> None:
+    """Only the no-intent reason is relabelled; real refusals keep ``unsafe``."""
+    verdict = evaluate(make_intent(energy_ac_kwh=0.5), make_context(**overrides))
+    decision = authorize(
+        verdict, make_context(), commands_planned=5, starts_or_increases=True
+    )
+
+    assert decision.authorized is False
+    assert decision.refusal == REFUSE_UNSAFE
+    assert decision.unsafe_reason == reason
 
 
 def test_shadow_is_refused_for_the_mode_and_nothing_worse() -> None:
