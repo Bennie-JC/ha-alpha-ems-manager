@@ -61,6 +61,7 @@ from .const import (
 )
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
+from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
 from .easee_write import EvWriteState
 from .ems.discovery.export import redacted_profile
@@ -2636,12 +2637,19 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
     return {**report, "device": device}
 
 
+#: Largest serialised pre-rebuild dashboard config shown in diagnostics (bytes).
+_DASHBOARD_BACKUP_CAP_BYTES: Final = 200 * 1024
+
+
 async def _dashboard_block(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry, coordinator: Any
 ) -> dict[str, Any]:
     """Dashboard sync outcome plus the presence of the pre-rebuild backup.
 
-    Hashes and versions only; the backed-up config itself is never included.
+    The backed-up config is included redacted and bounded: over
+    ``_DASHBOARD_BACKUP_CAP_BYTES`` it is replaced by a truncated marker. The
+    ``backup_hash`` is of the unredacted config (same function as
+    ``stored_hash`` and ``live_hash``), so the content can be matched.
     """
     block: dict[str, Any] = {
         "stored_hash": None,
@@ -2652,6 +2660,8 @@ async def _dashboard_block(
         "backup_present": False,
         "backup_version": None,
         "backup_saved_at": None,
+        "backup_config": None,
+        "backup_hash": None,
     }
     block.update(dashboard_state(coordinator))
     try:
@@ -2662,7 +2672,29 @@ async def _dashboard_block(
         block["backup_present"] = True
         block["backup_version"] = backup.get("version")
         block["backup_saved_at"] = backup.get("saved_at")
+        _add_backup_config(block, backup["config"])
     return block
+
+
+def _add_backup_config(block: dict[str, Any], config: object) -> None:
+    """Add the redacted, size-capped backup config and its hash (read-only)."""
+    if not isinstance(config, dict):
+        return
+    try:
+        block["backup_hash"] = config_hash(config)
+        size = len(json.dumps(config, sort_keys=True).encode("utf-8"))
+        if size > _DASHBOARD_BACKUP_CAP_BYTES:
+            block["backup_config"] = {
+                "truncated": True,
+                "size_bytes": size,
+                "cap_bytes": _DASHBOARD_BACKUP_CAP_BYTES,
+            }
+        else:
+            to_redact = _ENTRY_REDACT_FLOOR | _secret_like_keys(config)
+            block["backup_config"] = async_redact_data(config, to_redact)
+    except (TypeError, ValueError):  # a malformed backup must not break diagnostics
+        block["backup_config"] = None
+        block["backup_hash"] = None
 
 
 async def async_get_config_entry_diagnostics(
