@@ -558,6 +558,12 @@ class _Cfg:
 _ROW = object()  # a non-empty plan: the target function is patched
 
 
+@pytest.fixture(autouse=True)
+def _long_hold_window(monkeypatch):
+    """The plan rows here are placeholders: the hold-window gate sees a long hold."""
+    monkeypatch.setattr(coord_mod, "hold_window_seconds", lambda *a: 4 * 3600.0)
+
+
 def _patched_target(result_fn):
     return patch.object(coord_mod, "financial_reserve_target", result_fn)
 
