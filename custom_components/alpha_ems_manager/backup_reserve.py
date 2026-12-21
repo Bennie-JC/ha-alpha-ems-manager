@@ -330,6 +330,8 @@ def _marks_busy(func: Any) -> Any:
             await func(self, *args, **kwargs)
         finally:
             self._busy = False
+            # The step may have changed the target: keep the tracker in step.
+            self._track_readback_difference(self._now)
 
     return wrapper
 
@@ -410,6 +412,7 @@ class BackupReserveWriter:
         self.intended_write_pct: int | None = None
         self.readback_pct: float | None = None
         self._readback_at: float | None = None
+        self._differs_since: float | None = None
         self.mismatch = False
         self._mismatch_level: int | None = None
         self.armed = False
@@ -1005,6 +1008,23 @@ class BackupReserveWriter:
             and 0 <= ref - self._readback_at <= 2 * self.probe_interval_s
         )
 
+    def _readback_differs(self, now: float | None) -> bool:
+        """Fresh read-back present, target known and the two differ."""
+        return (
+            self.readback_pct is not None
+            and self.target_pct is not None
+            and self._readback_fresh(now)
+            and round(self.readback_pct) != self.target_pct
+        )
+
+    def _track_readback_difference(self, now: float | None) -> None:
+        """Remember since when the fresh read-back differs from the target."""
+        if self._readback_differs(now):
+            if self._differs_since is None:
+                self._differs_since = now
+        else:
+            self._differs_since = None
+
     def guard(self, now: float | None = None) -> tuple[str, str]:
         """Which guard holds the reserve now, and why: ``(guard, reason)``.
 
@@ -1044,9 +1064,11 @@ class BackupReserveWriter:
             raw = int(values[0])
         except Exception:
             self.readback_pct = None
+            self._track_readback_difference(now)
             return False
         self.readback_pct = raw / scale
         self._readback_at = now
+        self._track_readback_difference(now)
         return True
 
     async def _refresh_readback(self, now: float) -> None:
@@ -1210,6 +1232,12 @@ class BackupReserveWriter:
             else None
         )
         guard, guard_reason = self.guard(now)
+        differs = self._readback_differs(ref)
+        differs_since = (
+            round(ref - self._differs_since, 1)
+            if differs and ref is not None and self._differs_since is not None
+            else None
+        )
         # A raise is in the inverter only when the last level actually written
         # is above the current emergency level. Not ``financial_active``: that
         # also reads true for a restored, still unvalidated raise.
@@ -1230,6 +1258,8 @@ class BackupReserveWriter:
             "intended_write_pct": self.intended_write_pct,
             "readback_pct": self.readback_pct,
             "readback_age_s": age,
+            "readback_target_differs": differs,
+            "readback_target_differs_since_s": differs_since,
             "last_write_at": self._real.last_iso,
             "writes_today": (
                 self._real.today
