@@ -71,12 +71,24 @@ def no_real_clock_refresh(coordinator):
     ``async_request_refresh()``. Landing inside the pinned refresh it rebuilds
     the forecasts for the real day and the driven day's key goes missing, so
     the request is dropped for the length of the pinned window.
+
+    The price refresh debouncer is the same hazard: its trailing timer runs on
+    the real clock, outside ``async_block_till_done``, and calls
+    ``async_refresh`` directly. Timers already pending from setup or a reload
+    are cancelled on entry and new calls are dropped for the window.
     """
 
     async def dropped(*args: Any, **kwargs: Any) -> None:
         return None
 
-    with patch.object(coordinator, "async_request_refresh", dropped):
+    price = coordinator._price_refresh_debouncer
+    price.async_cancel()
+    coordinator._debounced_refresh.async_cancel()
+    with (
+        patch.object(coordinator, "async_request_refresh", dropped),
+        patch.object(price, "async_call", dropped),
+        patch.object(price, "async_schedule_call", lambda: None),
+    ):
         yield
 
 
