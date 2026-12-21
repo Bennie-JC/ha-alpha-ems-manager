@@ -62,6 +62,36 @@ class DayInputs:
     coverage_quarters: int = 0
 
 
+def _quarter_values(
+    record: DayRecord,
+    prices: Mapping[datetime, tuple[float, float]],
+    tz: Any,
+    index: int,
+) -> tuple[float, float, float, float, float, tuple[float, float]] | None:
+    """Complete values of one quarter, ``None`` when any is missing."""
+    load = record.total_load_at(index)
+    pv = record.pv_at(index)
+    imp = record.grid_import_at(index)
+    exp = record.grid_export_at(index)
+    soc_pct = record.soc_at(index)
+    price = prices.get(interval_start_utc(record.day, index, tz))
+    if None in (load, pv, imp, exp, soc_pct) or price is None or None in price:
+        return None
+    return load, pv, imp, exp, soc_pct, price
+
+
+def count_covered_quarters(
+    record: DayRecord,
+    prices: Mapping[datetime, tuple[float, float]],
+    tz: Any,
+) -> int:
+    """Quarters of the day that carry complete inputs (the skip rule of the build)."""
+    return sum(
+        _quarter_values(record, prices, tz, index) is not None
+        for index in range(max(record.interval_count, 0))
+    )
+
+
 def build_day_inputs(
     record: DayRecord,
     prices: Mapping[datetime, tuple[float, float]],
@@ -86,14 +116,10 @@ def build_day_inputs(
         prev_kwh = prev_soc_percent / 100.0 * capacity_kwh
         soc_start = prev_kwh
     for index in range(record.interval_count):
-        load = record.total_load_at(index)
-        pv = record.pv_at(index)
-        imp = record.grid_import_at(index)
-        exp = record.grid_export_at(index)
-        soc_pct = record.soc_at(index)
-        price = prices.get(interval_start_utc(record.day, index, tz))
-        if None in (load, pv, imp, exp, soc_pct) or price is None or None in price:
+        values = _quarter_values(record, prices, tz, index)
+        if values is None:
             continue
+        load, pv, imp, exp, soc_pct, price = values
         soc_end = soc_pct / 100.0 * capacity_kwh
         if prev_kwh is None:
             prev_kwh = soc_start = soc_end

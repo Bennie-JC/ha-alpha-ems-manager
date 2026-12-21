@@ -427,6 +427,21 @@ def test_partial_coverage_is_flagged_and_shown() -> None:
     assert full["coverage_quarters"] == 96 and full["flags"] == []
 
 
+def test_not_computed_record_shows_the_coverage_count_only_when_stored() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.daily_evaluation import (
+        not_computed_record,
+    )
+
+    old = _settle(not_computed_record("incomplete_inputs"))
+    assert old["coverage_quarters"] is None
+    new = _settle(
+        not_computed_record(
+            "incomplete_inputs", coverage_quarters=89, min_coverage_quarters=90
+        )
+    )
+    assert new["coverage_quarters"] == 89
+
+
 def test_report_shows_cash_stored_value_and_sum() -> None:
     snap = SimpleNamespace(net_today_eur=-0.5, soc_revaluation_today_eur=0.669)
     out = insight_report(snap, None, None)
