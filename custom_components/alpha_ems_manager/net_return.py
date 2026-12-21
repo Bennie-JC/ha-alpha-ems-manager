@@ -107,6 +107,12 @@ class SealedDay:
     quarters included) and ``estimated_quarters`` (how many of those quarters
     were estimated) are optional too: absent in older documents, ``None``
     there. They let a finished day's equivalent cycles be computed later.
+
+    ``wear_inputs`` (optional, ``None`` in older documents) holds the inputs
+    behind the sealed wear rate, from the same resolution: ``cpy_est``,
+    ``evidence_days``, ``marginal_factor``, ``average``, ``basis`` and
+    ``cpy_known`` (``False`` when the day was sealed while the cycles-per-year
+    estimate was unknown). Diagnostic only: it never changes the stored rate.
     """
 
     date: str
@@ -123,6 +129,7 @@ class SealedDay:
     estimated_quarters: int | None = None
     self_consumption_total_eur: float | None = None
     wear_rate_eur_per_dc_kwh: float | None = None
+    wear_inputs: Mapping[str, Any] | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -137,6 +144,8 @@ class SealedDay:
             extra["self_consumption_total_eur"] = self.self_consumption_total_eur
         if self.wear_rate_eur_per_dc_kwh is not None:
             extra["wear_rate_eur_per_dc_kwh"] = self.wear_rate_eur_per_dc_kwh
+        if self.wear_inputs is not None:
+            extra["wear_inputs"] = dict(self.wear_inputs)
         if self.throughput_dc_kwh is not None:
             extra["throughput_dc_kwh"] = self.throughput_dc_kwh
         if self.estimated_quarters is not None:
@@ -188,6 +197,9 @@ class SealedDay:
         wear_rate = data.get("wear_rate_eur_per_dc_kwh")
         if wear_rate is not None and (not _finite(wear_rate) or wear_rate < 0):
             raise ValueError("sealed day wear rate is not valid")
+        wear_inputs = data.get("wear_inputs")
+        if wear_inputs is not None and not isinstance(wear_inputs, Mapping):
+            raise TypeError("sealed day wear inputs must be a mapping")
         throughput = data.get("throughput_dc_kwh")
         if throughput is not None and (not _finite(throughput) or throughput < 0):
             raise ValueError("sealed day throughput is not valid")
@@ -207,6 +219,7 @@ class SealedDay:
             quarters,
             None if baseline_total is None else float(baseline_total),
             None if wear_rate is None else float(wear_rate),
+            None if wear_inputs is None else dict(wear_inputs),
         )
 
 
@@ -588,6 +601,7 @@ class NetReturnAccumulator:
         wear: float,
         price: tuple[float, float],
         battery_fn: Callable[[], BatterySpec | None] | None = None,
+        wear_inputs: Mapping[str, Any] | None = None,
     ) -> None:
         """Seal each unsealed day before today that the flows still hold."""
         today = now.astimezone(tz).strftime("%Y-%m-%d")
@@ -642,6 +656,7 @@ class NetReturnAccumulator:
                     int(gap.get("estimated_quarters", 0.0)),
                     None if base is None else base.total_eur,
                     wear,
+                    None if wear_inputs is None else dict(wear_inputs),
                 )
             )
         if new:
@@ -691,6 +706,7 @@ class NetReturnAccumulator:
         round_trip_efficiency_percent: float | None = None,
         terminal_slope_eur_kwh: float | None = None,
         measured_battery: Callable[[datetime], MeasuredQuarter | None] | None = None,
+        wear_inputs: Mapping[str, Any] | None = None,
     ) -> tuple[float | None, float | None]:
         """Record one refresh and return ``(today_eur, month_eur)``.
 
@@ -785,7 +801,7 @@ class NetReturnAccumulator:
         if soc_kwh is not None and _finite(soc_kwh):
             self._last_soc_kwh = float(soc_kwh)
         self._seal_finished_days(
-            now, tz, wear_eur_per_dc_kwh, value_price, baseline_battery
+            now, tz, wear_eur_per_dc_kwh, value_price, baseline_battery, wear_inputs
         )
         self._drop_old_months(now, tz)
         self._trim_ledger(now)
