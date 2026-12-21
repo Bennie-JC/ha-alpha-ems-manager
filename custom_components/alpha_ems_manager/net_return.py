@@ -74,6 +74,9 @@ def _aware(raw: Any) -> datetime | None:
 
 #: Number of sealed LP days kept in the net-return document.
 SEALED_DAYS_KEPT = 400
+#: Consecutive refreshes a finished day's seal waits for the cycles-per-year
+#: estimate (``wear_inputs.cpy_known``) before it is sealed with the fallback.
+SEAL_DEFER_MAX_REFRESHES = 12
 
 
 @dataclass(frozen=True)
@@ -288,6 +291,8 @@ class NetReturnAccumulator:
         #: Last seal attempt (date, outcome, reason, count); no amounts. Shown
         #: in the diagnostics; ``None`` until the first attempt.
         self._last_seal: dict[str, Any] | None = None
+        #: Consecutive refreshes the seal waited for a known wear estimate.
+        self._seal_deferrals = 0
         self._sealed_days: list[SealedDay] = []
         #: Outcome of the last ``restore`` (counts, day, reason; no amounts);
         #: ``None`` until ``restore`` ran. Shown in the EMS diagnostics.
@@ -619,8 +624,28 @@ class NetReturnAccumulator:
                 "sealed_count": 0,
             }
             return
-        self._day = today
         sealed = {d.date for d in self._sealed_days}
+        if (
+            isinstance(wear_inputs, Mapping)
+            and wear_inputs.get("cpy_known") is False
+            and self._seal_deferrals < SEAL_DEFER_MAX_REFRESHES
+        ):
+            pending = {f.start.astimezone(tz).strftime("%Y-%m-%d") for f in self._flows}
+            pending = {k for k in pending if k < today and k not in sealed}
+            # Never defer a day of an earlier month: ``_drop_old_months`` runs
+            # right after this and would delete its flows.
+            if pending and all(k[:7] == today[:7] for k in pending):
+                self._seal_deferrals += 1
+                self._last_seal = {
+                    "date": today,
+                    "outcome": "deferred",
+                    "reason": "wear_estimate_unknown",
+                    "sealed_count": 0,
+                    "deferrals": self._seal_deferrals,
+                }
+                return
+        self._seal_deferrals = 0
+        self._day = today
         stored_value = self._stored_value(price)
         days = aggregate(
             self._flows,
