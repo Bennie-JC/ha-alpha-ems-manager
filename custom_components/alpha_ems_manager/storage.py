@@ -367,6 +367,7 @@ class DayRecord:
     def baseline_at(self, index: int) -> float | None:
         """Return the baseline energy of one interval, or ``None`` if invalid.
 
+        This is the strict reading (see :meth:`total_load_at` for the loose one).
         Invalid means either no measured reading, or a configured flexible load
         with no usable reading for that interval. Guessing zero for a missing EV
         sample would quietly fold a charging session into the baseline.
@@ -378,31 +379,36 @@ class DayRecord:
     def total_load_at(self, index: int) -> float | None:
         """Return the whole household's energy for one interval, or ``None``.
 
-        **The same reading as :meth:`baseline_at` without the flexible load taken
-        out**, and it exists because the two are not interchangeable and beta.42
-        found them being differenced against each other.
+        The house meter includes the EV, so the total is known whenever the house
+        was measured, even if an EV meter is configured and its sample for this
+        interval is missing: only the base/EV *split* is unknown then. This is the
+        looser sibling of :meth:`baseline_at`, which stays strict (no usable EV
+        sample means no baseline) so learning and forecasting keep that rule.
 
-        The baseline is what the *forecast* wants: it excludes an electric vehicle
-        so the optimiser never reserves battery energy to cover a charging session
-        it may itself schedule. The realised counterfactual wants the opposite. It
-        asks what the meter would have read with no battery, and it compares that
-        against ``grid_import_at`` -- which is the whole house, vehicle included. Fed
-        the baseline, ``max(0, baseline - pv) - import`` went to zero on every
-        interval the vehicle drew, so realised avoidance silently read as no battery
-        benefit at all, while those intervals still counted as priced.
-
-        Validity is the baseline's rule and not a looser one. A missing measurement
-        is ``None``; and an interval where a flexible load was expected but not
-        recorded is ``None`` too, because the total is then unknown by exactly the
-        amount nobody measured. Returning the bare measured figure there would be
-        the same class of error in the other direction.
+        It is the whole house, vehicle included, which is what the realised
+        counterfactual compares against ``grid_import_at``; feeding it the
+        baseline made avoidance read as zero on every interval the vehicle drew.
+        Use :meth:`is_ev_unsplit` to find the intervals whose split is unknown.
         """
         measured = self.measured[index]
         if measured is None:
             return None
-        if self.ev_expected[index] and self.ev[index] is None:
-            return None
         return max(measured, 0.0)
+
+    def is_ev_unsplit(self, index: int) -> bool:
+        """Return whether the interval is measured but its EV sample is missing."""
+        return (
+            self.measured[index] is not None
+            and bool(self.ev_expected[index])
+            and self.ev[index] is None
+        )
+
+    @property
+    def unsplit_ev_count(self) -> int:
+        """Return how many measured intervals lack the EV sample for the split."""
+        return sum(
+            1 for index in range(self.interval_count) if self.is_ev_unsplit(index)
+        )
 
     def soc_at(self, index: int) -> float | None:
         """Return the recorded state of charge at the end of one interval."""

@@ -3913,3 +3913,27 @@ def test_diagnostics_finance_days_publishes_seal_gap_days() -> None:
         finance_day_store=_FakeFinanceStore(_FINANCE_ROWS), _seal_pass_report=boom
     )
     assert _finance_days_block(coord)["seal_gap_days"] == []
+
+
+def test_current_day_report_counts_unsplit_ev_quarters() -> None:
+    """Three measured quarters lack an EV sample; an unmeasured one is not counted."""
+    import json
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _current_day_report
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    day = date(2026, 6, 1)
+    record = DayRecord(day=day, tz_key="Europe/Amsterdam", interval_count=96)
+    record.measured = [0.2, 0.2, 0.2, 0.2, None] + [None] * 91
+    record.ev = [0.1] + [None] * 95
+    record.ev_expected = [True] * 5 + [False] * 91
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=tz)
+
+    assert record.unsplit_ev_count == 3
+    report = _current_day_report(record, day, tz, now)
+    assert report["unsplit_ev_intervals"] == 3
+    assert _current_day_report(None, day, tz, now)["unsplit_ev_intervals"] == 0
+    json.dumps(report)

@@ -4113,8 +4113,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         the interval is written at all, so it looks like the only one that matters --
         but restoring it without the others turns one failure into a worse one.
         Without the flexible load, ``ev_expected`` is written ``True`` against an
-        ``ev`` that is still ``None`` and the day fails ``load_boundary_incomplete``
-        instead: the same permanent hole wearing a different name. Without generation
+        ``ev`` that is still ``None``: the whole-house total is still known, so the
+        day can seal, but its base/EV split is permanently lost for that quarter
+        (counted by ``unsplit_ev_count``). Without generation
         and the two grid legs the day *does* seal, at a number the realised window
         quietly shortened -- an interval missing both grid legs is skipped, and the
         counterfactual leg needs production the actual legs do not. A day that does
@@ -17587,10 +17588,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False, "intervals_missing"
         gaps = frozenset(verdict.gap_indexes)
         # Separate from the clause above, because they fail for different reasons
-        # and only one of them is fixable. ``total_load_at`` is also ``None`` when a
-        # flexible load was expected and never recorded -- the whole-house figure is
-        # then unknown by exactly the amount nobody measured, which is not a smaller
-        # day, it is an unpriceable one.
+        # and only one of them is fixable. ``total_load_at`` is ``None`` only when
+        # the house itself was not measured; a missing EV sample no longer makes it
+        # ``None`` (the total is known, only the split is not). Any such quarter is
+        # normally already a gap handled by ``classify_day_gaps`` above, so this
+        # refusal is a defensive backstop that is rarely reachable.
         if any(
             record.total_load_at(index) is None
             for index in range(count)

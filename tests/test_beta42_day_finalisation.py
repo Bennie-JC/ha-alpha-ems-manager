@@ -356,13 +356,11 @@ def test_a_gap_day_still_refuses_a_missing_figure_at_a_non_gap_quarter(
 ) -> None:
     """Only the three predicates skip the gap quarters, and only at those."""
     coordinator, _plan, yesterday, today, record = _gap_day(sealable)
-    # load: a flexible load expected and never recorded at a non-gap quarter
+    # load: a measured quarter whose EV sample is missing keeps its known total,
+    # so it no longer refuses the seal
     record.ev_expected = [False] * record.interval_count
     record.ev_expected[20] = True
-    assert coordinator.day_finalizable(yesterday, today) == (
-        False,
-        "load_boundary_incomplete",
-    )
+    assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
     record.ev_expected[20] = False
     # grid flow
     record.grid_import[30] = None
@@ -535,24 +533,18 @@ def test_the_gap_marker_round_trips_and_malformed_ones_are_ignored() -> None:
     assert "gq" not in zero.final_benefit
 
 
-def test_an_expected_but_unrecorded_flexible_load_withholds_the_seal(
-    sealable,
-) -> None:
-    """The whole-house figure is then unknown by exactly the amount nobody measured.
+def test_an_expected_but_unrecorded_flexible_load_still_seals(sealable) -> None:
+    """The house meter includes the EV, so the whole-house figure is known.
 
-    That is not a smaller day. It is an unpriceable one, and the failure carries its
-    own reason so a reader is not told the intervals are missing when they are all
-    present.
+    Only the base/EV split is unknown for that quarter, so the day can seal.
     """
     coordinator, _plan, yesterday, today = sealable
     record = coordinator.store.days[yesterday]
     record.ev_expected[10] = True
     record.ev[10] = None
 
-    assert coordinator.day_finalizable(yesterday, today) == (
-        False,
-        "load_boundary_incomplete",
-    )
+    assert record.total_load_at(10) is not None
+    assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
 
 
 def test_a_day_with_no_stored_prices_is_not_sealed_at_a_smaller_number(
