@@ -120,16 +120,19 @@ def test_coordinator_rules_missing_follows_the_registry(monkeypatch):
     state.config.tariff_rules_from = ""
     monkeypatch.setattr(registry_notice, "_BUNDLED", None)
     AlphaEmsCoordinator._sync_tariff_rules_issue(state, DAY)
-    assert state.tariff_rules_missing is True  # 2027 is only announced
+    assert state.tariff_rules_missing is False  # constants: confirmed (#3390)
+    monkeypatch.setattr(registry_notice, "_BUNDLED", _announced_registry())
+    AlphaEmsCoordinator._sync_tariff_rules_issue(state, DAY)
+    assert state.tariff_rules_missing is True  # the registry says announced
     monkeypatch.setattr(registry_notice, "_BUNDLED", _registry())
     AlphaEmsCoordinator._sync_tariff_rules_issue(state, DAY)
     assert state.tariff_rules_missing is False  # the registry confirms it
-    assert seen == [True, False]
+    assert seen == [False, True, False]
 
 
 def test_options_flow_and_diagnostics_show_registry_status(monkeypatch):
     cfg = SimpleNamespace(tariff_rules_from="")
-    monkeypatch.setattr(registry_notice, "_BUNDLED", None)
+    monkeypatch.setattr(registry_notice, "_BUNDLED", _announced_registry())
     flow = config_flow._tariff_rules_placeholders({}, DAY, "en")
     diag = _tariff_rules_block(cfg, DAY)
     assert "energy_tax_eur_kwh" in flow["rules_unconfirmed"]
@@ -189,9 +192,15 @@ def test_year_absent_from_constants_and_block_is_missing():
 _AUTO_CFG = SimpleNamespace(tariff_rules_from="", feed_in_fee_eur_kwh=0.02)
 
 
-def _both(monkeypatch, run):
-    """``run()`` with the constants only, then with the registry block."""
-    monkeypatch.setattr(registry_notice, "_BUNDLED", None)
+def _announced_registry():
+    # The bundled 2027 values are confirmed since #3390, so the constants no
+    # longer show an announced tax: an announced registry block stands in.
+    return _registry("announced")
+
+
+def _both(monkeypatch, run, first=None):
+    """``run()`` with ``first`` (default: constants only), then the registry block."""
+    monkeypatch.setattr(registry_notice, "_BUNDLED", first)
     without = run()
     monkeypatch.setattr(registry_notice, "_BUNDLED", _registry())
     return without, run()
@@ -212,8 +221,9 @@ def test_runner_assessment_follows_the_registry_status(monkeypatch):
     const, block = _both(
         monkeypatch,
         lambda: _snap(_view(), energy_tax_eur_kwh=None).tariff_reasons,
+        _announced_registry(),
     )
-    assert any("energy_tax" in r for r in const)  # 2027 announced
+    assert any("energy_tax" in r for r in const)  # registry: announced
     assert not any("energy_tax" in r for r in block)  # registry confirms it
 
 
@@ -228,7 +238,7 @@ def test_runner_tariff_field_warning_follows_the_registry(monkeypatch, caplog):
         )
         return caplog.text
 
-    const, block = _both(monkeypatch, warn)
+    const, block = _both(monkeypatch, warn, _announced_registry())
     assert "energy_tax_eur_kwh (announced)" in const
     assert "energy_tax_eur_kwh" not in block
 
@@ -303,6 +313,7 @@ def test_registry_health_uncertain_follows_the_registry(monkeypatch):
     const, block = _both(
         monkeypatch,
         lambda: registry_notice.registry_health(_AUTO_CFG, DAY)["uncertain"],
+        _announced_registry(),
     )
     assert "energy_tax_eur_kwh" in const
     assert "energy_tax_eur_kwh" not in block
@@ -343,7 +354,13 @@ def test_contract_comparison_uses_the_registry_rules(monkeypatch):
 
     with_block = cc.build_comparison(coord, reg, DAY)
     constants = cc.build_comparison(coord, plain, DAY)
-    assert energy_tax(constants)["status"] == "unconfirmed"  # 2027 announced
+    announced = cc.build_comparison(
+        coord,
+        dataclasses.replace(reg, statutory_rules=_announced_registry().statutory_rules),
+        DAY,
+    )
+    assert energy_tax(announced)["status"] == "unconfirmed"  # registry: announced
+    assert energy_tax(constants)["status"] == "confirmed"  # constants (#3390)
     assert energy_tax(with_block)["status"] == "confirmed"
     assert (
         with_block["contracts"][0]["annual_cost_eur"]

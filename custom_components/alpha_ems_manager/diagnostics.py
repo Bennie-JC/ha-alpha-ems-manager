@@ -27,7 +27,10 @@ from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
 from .alphaess_adapter import read_snapshot
-from .backup_reserve import FINANCIAL_RESTORE_RESERVED_WRITES
+from .backup_reserve import (
+    FINANCIAL_CHARGE_PROTECT_WRITES,
+    FINANCIAL_RESTORE_RESERVED_WRITES,
+)
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -282,6 +285,19 @@ _PLANNING_BASIS = {
 }
 
 
+def _awaiting_components(reasons: Any) -> list[str]:
+    """Component kinds the gate awaits, from its reasons (kinds only)."""
+    prefix = "unconfirmed_supplier_profile:"
+    kinds = {
+        r[len(prefix) :]
+        for r in reasons
+        if r.startswith(prefix) and r[len(prefix) :] != "fixed_monthly"
+    }
+    if "missing_energy_tax" in reasons:
+        kinds.add("energy_tax")
+    return sorted(kinds)
+
+
 def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
     """The tariff gate of the last plan: ids, statuses, counts and reasons only.
 
@@ -309,6 +325,14 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
             None if gate is None else _PLANNING_BASIS.get(gate.safe_behaviour)
         ),
         "confirmed_quarters": None if gate is None else gate.confirmed_steps,
+        "awaiting_components": (
+            None if gate is None else _awaiting_components(gate.reasons)
+        ),
+        "blocked_from": (
+            None
+            if gate is None or gate.first_blocked_date is None
+            else gate.first_blocked_date.isoformat()
+        ),
         "next_year_missing_kinds": (
             None if check is None else sorted(check.missing_kinds)
         ),
@@ -2537,7 +2561,9 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "financial_hold_available": False,
         "financial_writes_remaining": 0,
         "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
+        "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
         "write_log_today": [],
+        "financial_write_summary": {"low_benefit_writes": 0, "hold_skips": {}},
         "financial_target": None,
         "financial_target_capped": None,
         "financial_until": None,

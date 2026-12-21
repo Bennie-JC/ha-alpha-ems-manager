@@ -701,7 +701,7 @@ def _assert_serialisable(result: dict[str, Any]) -> None:
     )
 
 
-async def test_next_profile_confirmation_settles_the_2027_blocking_kind(
+async def test_next_profile_confirmation_settles_the_2027_unconfirmed_kind(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     from custom_components.alpha_ems_manager.ems.tariffs.terms import (
@@ -714,7 +714,8 @@ async def test_next_profile_confirmation_settles_the_2027_blocking_kind(
         for p in registry.profiles
         if p.supplier_id == "frank-energie" and p.valid_from == date(2027, 1, 1)
     )
-    assert "purchase_markup" in unconfirmed_kinds(profile_2027)
+    # fixed_monthly was confirmed by #3397, so nothing is left unconfirmed
+    assert unconfirmed_kinds(profile_2027) == ()
     step = await submit(
         hass,
         setup_integration.entry_id,
@@ -738,7 +739,7 @@ async def test_next_profile_confirmation_settles_the_2027_blocking_kind(
 
     res = resolve(registry, terms, "frank-energie", "dynamic", date(2027, 1, 1))
     assert res.profile.version == profile_2027.version
-    assert "purchase_markup" not in unconfirmed_kinds(res.profile)
+    assert "fixed_monthly" not in unconfirmed_kinds(res.profile)
 
 
 @pytest.mark.parametrize("step_id", ["supplier_terms", "supplier_terms_next"])

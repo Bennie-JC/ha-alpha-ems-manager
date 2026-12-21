@@ -558,6 +558,12 @@ class _Cfg:
 _ROW = object()  # a non-empty plan: the target function is patched
 
 
+@pytest.fixture(autouse=True)
+def _long_hold_window(monkeypatch):
+    """The plan rows here are placeholders: the hold-window gate sees a long hold."""
+    monkeypatch.setattr(coord_mod, "hold_window_seconds", lambda *a: 4 * 3600.0)
+
+
 def _patched_target(result_fn):
     return patch.object(coord_mod, "financial_reserve_target", result_fn)
 
@@ -959,7 +965,7 @@ async def test_the_write_log_survives_the_real_restore_path(setup) -> None:
     s.coord.runtime_store.set_section("backup_reserve", {**_saved(s), "write_log": log})
     coord_mod._restore_backup_reserve(s.coord)
     # Entries stored before #3257 carry no source: it is derived from the kind.
-    expected = [{**e, "source": "financial_plan"} for e in log]
+    expected = [{**e, "source": "financial_plan", "benefit_eur": None} for e in log]
     assert backup_reserve_block(s.coord.backup_reserve)["write_log_today"] == expected
     assert s.coord.backup_reserve.to_dict()["write_log"] == expected
 

@@ -320,8 +320,9 @@ PROFILES_2027 = [p for p in PROFILES if p.valid_from.isoformat() == "2027-01-01"
 PINNED_2027 = {
     "frank-energie": {
         "feed_in_markup": "confirmed",
-        "purchase_markup": "missing",
-        "fixed_monthly": "missing",
+        "purchase_markup": "confirmed",
+        # confirmed by #3397 (Frank comparison page, April 2026 table)
+        "fixed_monthly": "confirmed",
     },
     "zonneplan": {
         "feed_in_markup": "confirmed",

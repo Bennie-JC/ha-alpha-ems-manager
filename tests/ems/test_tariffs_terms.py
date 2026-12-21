@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     resolve,
     uncertain_terms,
 )
+from tests.announced_rules import announced_2027_rules
 
 
 def _comp(kind, value, condition=None, confirmed=True):
@@ -350,9 +351,16 @@ def test_module_imports_nothing_from_homeassistant():
     assert "homeassistant" not in roots
 
 
+def _announced_2027():
+    return announced_2027_rules()
+
+
 def test_uncertain_terms_lists_unconfirmed_rule_values_by_name():
-    names = uncertain_terms(None, local_date=date(2027, 3, 1))
+    # #3390: the bundled 2027 values are confirmed; a synthetic announced set
+    # keeps covering the unconfirmed rule values.
+    names = uncertain_terms(None, _announced_2027(), local_date=date(2027, 3, 1))
     assert names == ("energy_tax_eur_kwh", "tax_reduction_eur_year")
+    assert uncertain_terms(None, local_date=date(2027, 3, 1)) == ()
     # 2026: energy tax and the tax reduction (519.80, #826) are confirmed
     assert uncertain_terms(None, local_date=date(2026, 3, 1)) == ()
     assert uncertain_terms(None) == ()
@@ -364,7 +372,7 @@ def test_uncertain_terms_adds_unconfirmed_profile_kinds():
     )
     terms = _terms()
     res = resolve(_registry(v), terms, "s", "c", D27)
-    assert uncertain_terms(res, local_date=D27) == (
+    assert uncertain_terms(res, _announced_2027(), local_date=D27) == (
         "energy_tax_eur_kwh",
         "purchase_markup",
         "tax_reduction_eur_year",
@@ -481,7 +489,7 @@ def test_override_replaces_only_its_field_and_keeps_others_unconfirmed():
     assert by_kind["feed_in_markup"].value is None  # a gap stays a gap, not 0
 
 
-def test_bundled_frank_2027_unconfirmed_kinds_are_the_missing_terms():
+def test_bundled_frank_2027_has_no_unconfirmed_kinds():
     from datetime import date
 
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
@@ -493,7 +501,7 @@ def test_bundled_frank_2027_unconfirmed_kinds_are_the_missing_terms():
     )
 
     profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 6, 1))
-    assert unconfirmed_kinds(profile) == ("fixed_monthly", "purchase_markup")
+    assert unconfirmed_kinds(profile) == ()
 
 
 def test_decision_relevant_kinds_come_from_the_registry_kinds():
@@ -577,3 +585,82 @@ def test_unconfirmed_kind_blocks_only_when_decision_relevant(kind, blocks):
     out, gate = verdict(_terms(components={kind}))
     assert out.confirmed and out.reasons == () and out.notices == ()
     assert gate.tariff_status == "confirmed" and gate.blocked_steps == 0
+
+
+def test_gate_first_blocked_date_partial_global_and_none():
+    from datetime import date, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    # 23:00 UTC on 31 Dec is already 00:00 local on 1 Jan 2027
+    first = datetime(2026, 12, 31, 22, 0, tzinfo=ZoneInfo("UTC"))
+    starts = [first + timedelta(minutes=15 * i) for i in range(12)]
+
+    def gate(blocked, global_block):
+        return build_tariff_gate(starts, tz, {}, ["r"], blocked, global_block, 4, False)
+
+    partial = gate([i >= 6 for i in range(12)], False)
+    assert partial.first_blocked_date == date(2027, 1, 1)
+    assert partial.blocked_steps == 6
+    assert partial.safe_behaviour == "truncate_horizon"
+    glob = build_tariff_gate(starts, tz, {}, ["r"], [False] * 12, True, None, False)
+    assert glob.first_blocked_date == date(2026, 12, 31)
+    assert glob.blocked_steps == 12
+    assert glob.safe_behaviour == "block_arbitrage"
+    none = build_tariff_gate(starts, tz, {}, [], [False] * 12, False, None, True)
+    assert none.first_blocked_date is None
+    assert none.blocked_steps == 0 and none.safe_behaviour == "none"
+
+
+def _gate(comps, terms=None, version=1, valid_from="2026-01-01"):
+    v = _profile(version, valid_from, None, comps)
+    return resolve(_registry(v), terms or _terms(), "s", "c", D27)
+
+
+def test_non_blocking_gap_keeps_notice_but_does_not_block_gate():
+    res = _gate(
+        [_comp("purchase_markup", 0.02), _comp("fixed_monthly", 0.01, None, False)]
+    )
+    assert res.needs_confirmation
+    assert res.reasons == ("component fixed_monthly is unconfirmed",)
+    assert res.blocks_gate is False
+    assert not res.gate_blocking
+
+
+def test_decision_relevant_gap_blocks_gate():
+    for kind in ("purchase_markup", "feed_in_fee_per_kwh", "feed_in_markup"):
+        res = _gate([_comp(kind, 0.02, None, False)])
+        assert res.gate_blocking
+        assert res.reasons == (f"component {kind} is unconfirmed",)
+
+
+def test_mixed_gap_blocks_and_lists_all_reasons():
+    res = _gate(
+        [
+            _comp("fixed_monthly", 0.01, None, False),
+            _comp("purchase_markup", 0.02, None, False),
+        ]
+    )
+    assert res.gate_blocking
+    assert res.needs_confirmation
+    assert len(res.reasons) == 2
+
+
+def test_unconfirmed_profile_blocks_with_and_without_fallback():
+    reg = _registry(V1, V2)
+    old = resolve(reg, _terms(), "s", "c", D27)
+    assert old.profile is not None and old.pending is not None
+    assert old.gate_blocking
+    none = resolve(_registry(V2), UserTerms(), "s", "c", D27)
+    assert none.profile is None and none.gate_blocking
+
+
+def test_hand_built_resolution_without_flag_keeps_old_behaviour():
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    assert Resolution(None, True, ("x",)).gate_blocking
+    assert not Resolution(None, False, ()).gate_blocking

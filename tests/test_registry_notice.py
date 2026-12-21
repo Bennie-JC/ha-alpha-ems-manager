@@ -551,8 +551,8 @@ def test_bad_override_raises_one_invalid_issue(spies):
         "valid": False,
         "expired": False,
         "reason": "override_invalid",
-        "uncertain": ["energy_tax_eur_kwh", "tax_reduction_eur_year"],
-        "any_uncertain": True,
+        "uncertain": [],  # #3390: the 2027 values are confirmed
+        "any_uncertain": False,
         "profile_fields": {"current": None, "year_2027": None},
     }
 
@@ -624,7 +624,7 @@ def test_health_lists_unconfirmed_profile_kinds_and_no_amounts(at):
         health = registry_notice.registry_health(_cfg(), date(2027, 7, 1))
     assert health["any_uncertain"] is True
     assert "feed_in_bonus" in health["uncertain"]
-    assert "energy_tax_eur_kwh" in health["uncertain"]
+    assert "energy_tax_eur_kwh" not in health["uncertain"]  # confirmed, #3390
     assert all(isinstance(k, str) for k in health["uncertain"])
 
 

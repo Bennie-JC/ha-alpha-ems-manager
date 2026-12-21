@@ -303,3 +303,41 @@ def test_a_held_back_write_is_logged_as_a_refusal() -> None:
 )
 def test_the_doc_names_the_key_and_every_kind(token: str) -> None:
     assert token in DOC.read_text(encoding="utf-8")
+
+
+def test_a_skipped_hold_is_logged_once_with_its_reason(monkeypatch) -> None:
+    shell = _shell()
+    coord = _handover_coordinator(0.005, shell)
+    coord.backup_reserve = SimpleNamespace(
+        release_withheld=None,
+        financial_hold_available=True,
+        financial_target_needs_write=lambda target, soc: True,
+    )
+    monkeypatch.setattr(
+        mod, "financial_reserve_target", lambda *a, **k: (80, T0 + timedelta(hours=2))
+    )
+    monkeypatch.setattr(
+        mod,
+        "lp_series_rows",
+        lambda *a, **k: [
+            {"start": (T0 + timedelta(minutes=15 * k)).isoformat(), "action": "hold"}
+            for k in range(4)
+        ],
+    )
+    handover = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    assert handover(T0) == {}
+    assert handover(T0 + timedelta(minutes=1)) == {}  # same skip: logged once
+    (entry,) = shell.reserve_decision_log
+    assert entry["kind"] == "hold_skipped"
+    assert entry["reason"] == "hold_below_min_benefit"
+    assert entry["benefit_eur"] == 0.005
+    assert entry["value"] == 80.0
+
+
+def test_a_write_entry_shows_the_benefit_of_the_write() -> None:
+    c = _shell()
+    c.backup_reserve._real.roll("d0")
+    c.backup_reserve._real.record(0.0, "t0", 50, "financial", "r", None, 0.01)
+    c.backup_reserve._real.record(1.0, "t1", 40, "emergency", "r")
+    entries = [e for e in c.reserve_decision_log if e["kind"].startswith("write_")]
+    assert [e["benefit_eur"] for e in entries] == [0.01, None]

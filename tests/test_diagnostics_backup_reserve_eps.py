@@ -36,11 +36,13 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
 
 def test_the_unarmed_block_carries_the_reserved_restore_slots() -> None:
     from custom_components.alpha_ems_manager.backup_reserve import (
+        FINANCIAL_CHARGE_PROTECT_WRITES,
         FINANCIAL_RESTORE_RESERVED_WRITES,
     )
 
     block = backup_reserve_block(None)
     assert block["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
+    assert block["financial_charge_slots_reserved"] == FINANCIAL_CHARGE_PROTECT_WRITES
 
 
 def test_release_withheld_is_pinned_in_the_block() -> None:

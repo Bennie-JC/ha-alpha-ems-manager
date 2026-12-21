@@ -362,9 +362,25 @@ def _gate(first_local: datetime, count: int, rules: RuleSet = DUTCH_RULES):
     )
 
 
+def _announced_rules() -> RuleSet:
+    # Bundled 2027 values are confirmed since #3390: use a synthetic announced set.
+    from tests.announced_rules import ANNOUNCED_RULES
+
+    return ANNOUNCED_RULES
+
+
+def test_gate_confirmed_2027_tax_has_no_missing_energy_tax_reason():
+    # #3390 (AC-5): with the bundled confirmed 2027 values a window over the
+    # year change and a confirmed supplier profile has no missing_energy_tax.
+    gate = _gate(datetime(2026, 12, 31, 12, 0), 48 + 96)
+    assert gate.tariff_status == "confirmed"
+    assert "missing_energy_tax" not in gate.reasons
+    assert gate.safe_behaviour == "none"
+
+
 def test_gate_announced_tax_without_usable_prefix_blocks_arbitrage():
     # 31-12 12:00 .. 2-1 local: only 48 pre-2027 quarters.
-    gate = _gate(datetime(2026, 12, 31, 12, 0), 48 + 96)
+    gate = _gate(datetime(2026, 12, 31, 12, 0), 48 + 96, _announced_rules())
     assert gate.tariff_status == "announced"
     assert gate.regime_start == "netting_2026"
     assert gate.regime_end == "post_netting_2027"
@@ -375,7 +391,7 @@ def test_gate_announced_tax_without_usable_prefix_blocks_arbitrage():
 
 def test_gate_announced_tax_with_a_day_of_confirmed_quarters_truncates():
     # 30-12 00:00 .. 2-1 local: >= 96 confirmed quarters before 1-1.
-    gate = _gate(datetime(2026, 12, 30, 0, 0), 192 + 96)
+    gate = _gate(datetime(2026, 12, 30, 0, 0), 192 + 96, _announced_rules())
     assert gate.tariff_status == "announced"
     assert gate.safe_behaviour == "truncate_horizon"
     assert gate.blocked_steps > 0

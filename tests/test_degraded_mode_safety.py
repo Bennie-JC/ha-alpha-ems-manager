@@ -35,7 +35,21 @@ from tests.test_ems_shadow_runner import (
 )
 from tests.test_ems_unconfirmed_market_plan import _market_only_view
 
-pytestmark = pytest.mark.usefixtures("no_registry_cache")
+pytestmark = pytest.mark.usefixtures("no_registry_cache", "announced_tax")
+
+
+@pytest.fixture
+def announced_tax(monkeypatch):
+    """The bundled 2027 tax is confirmed since #3390: plan against announced.
+
+    The degraded (market-only) view only exists while the 2027 tax is announced,
+    so the fixture keeps the same safety behaviour under test.
+    """
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+    from tests.announced_rules import ANNOUNCED_RULES
+
+    monkeypatch.setattr(registry_notice, "effective_rules", lambda: ANNOUNCED_RULES)
+
 
 FLOOR_FRAC = 0.5
 
