@@ -32,6 +32,9 @@ class Coordinator:
         self.ems_shadow = ems_runner.ShadowRunner()
         self.insight = SimpleNamespace(net_today=None)
         self.prices = (0.2, 0.1)
+        # An empty window gives the 14-day prior, so the cycles-per-year
+        # estimate is known and a finished day is sealed at once (#3373).
+        self.wear_exposure = SimpleNamespace(days={})
 
     def priced_quarters(self):
         return [(ems_runner._quarter_floor(self.now), 0.0, *self.prices)]
