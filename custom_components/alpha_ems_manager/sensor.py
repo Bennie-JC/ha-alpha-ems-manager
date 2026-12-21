@@ -1497,18 +1497,7 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     k = _lp_current_index(view)
     if k is None:
         return None
-    config = getattr(coordinator, "config", None)
-    limits, floor = _plan_limits_and_executed_floor(coordinator)
-    rows = lp_series_rows(
-        view,
-        limits,
-        bool(getattr(config, "allow_grid_charging", True)),
-        hold_execution=getattr(coordinator, "hold_execution_record", None),
-        max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
-        executed_floor_percent=floor,
-        effective_reserve_percent=_effective_reserve_percent(coordinator),
-        financial_cap=_financial_cap_active(coordinator),
-    )
+    rows = _lp_series(coordinator, view)
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
     return _round(rows[k]["battery_kw"], BATTERY_KW_PRECISION)
