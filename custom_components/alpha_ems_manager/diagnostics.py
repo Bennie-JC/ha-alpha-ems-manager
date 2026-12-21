@@ -74,10 +74,12 @@ from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
+from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.efficiency_resolve import rejected_estimate
 from .ems.forecast.error_trend import BiasCorrectionState
 from .ems.forecast.load_components import (
     BOILER_NO_BOILER,
+    BOILER_NO_FORECAST,
     BOILER_OK,
     COMPONENTS,
     FALLBACK_NONE,
@@ -620,16 +622,22 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
             "bias": round(correction, 4),
         }
     status = heating.get("status")
+    fallback = getattr(coordinator, "_ems_load_fallback", FALLBACK_NONE)
+    if components["boiler"]["forecast_kwh_next_24h"] > 0:
+        boiler_status = BOILER_OK
+    elif "boiler" not in resolve_device_roles(entry_options(coordinator)).values():
+        boiler_status = BOILER_NO_BOILER
+    elif fallback != FALLBACK_NONE:
+        # A mapped boiler with an empty forecast: name the cause, not "no boiler".
+        boiler_status = f"fallback_{fallback}"
+    else:
+        boiler_status = BOILER_NO_FORECAST
     return {
-        "fallback_reason": getattr(coordinator, "_ems_load_fallback", FALLBACK_NONE),
+        "fallback_reason": fallback,
         "heating_status": status if isinstance(status, str) else HEATING_TOO_FEW_DAYS,
         "heating_slope_kwh_per_k": _num(heating.get("slope_kwh_per_k")),
         "balance_temp_c": _num(heating.get("t_heat")),
-        "boiler_status": (
-            BOILER_OK
-            if components["boiler"]["forecast_kwh_next_24h"] > 0
-            else BOILER_NO_BOILER
-        ),
+        "boiler_status": boiler_status,
         **components,
     }
 
