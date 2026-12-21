@@ -301,6 +301,7 @@ from .ems_bridge import (
     MIN_STEPS,
     OK,
     STEP_H,
+    WEAR_APPLY_RAISE,
     AircoInputs,
     BoilerInputs,
     BridgeSnapshot,
@@ -2311,7 +2312,7 @@ def _measured_soc_kwh(coordinator: Any) -> float | None:
 
 def _configured_wear_dc(coordinator: Any) -> float:
     """The resolved wear as the DC-discharge rate (EUR per DC kWh)."""
-    return resolved_wear_dc(coordinator).eur_per_dc_kwh
+    return resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE).eur_per_dc_kwh
 
 
 def wear_inputs_record(resolution: Any) -> dict[str, Any]:
@@ -3293,7 +3294,7 @@ class ShadowRunner:
             quarter_prices = self._quarter_prices(coordinator)
             price = quarter_prices.get(_quarter_floor(now))
             meter = getattr(coordinator, "battery_flow_meter", None)
-            wear_res = resolved_wear_dc(coordinator)
+            wear_res = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
             self.net_totals = self.net_return.add(
                 now,
                 flows,

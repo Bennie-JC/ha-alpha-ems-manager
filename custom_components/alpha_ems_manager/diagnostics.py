@@ -128,6 +128,7 @@ from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import (
+    WEAR_APPLY_RAISE,
     cpy_unavailable_reason_for,
     entry_options,
     hurdle_report,
@@ -2298,7 +2299,7 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
 
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
-    wear = resolved_wear_dc(coordinator)
+    wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
     inputs = wear.inputs
     # ``unit`` names ``value``; the two explicit fields state both unit values
     # (throughput = discharge value / ``throughput_factor``, charge and
@@ -3294,6 +3295,7 @@ async def async_get_config_entry_diagnostics(
         entry_options(coordinator),
         None if trend is None else trend.raise_factor(dt_util.utcnow().date()),
         None if trend is None else trend.status,
+        # Deliberate: the provenance report shows the un-raised wear value.
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
