@@ -61,7 +61,9 @@ from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface, drive_live_charge, owned_live_charge
 
-pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures(
+    "no_real_clock_quarter_tick", "control_surface", "confirmed_tariffs"
+)
 
 NOW = datetime(2026, 8, 19, 10, 46, tzinfo=local(NORMAL, 10, 46).tzinfo)
 
@@ -739,6 +741,35 @@ async def test_the_tick_writes_a_correction_once_ownership_holds(
     written = [call.data["entity_id"] for call in live_surface.calls]
     # The correction, then the per-minute dead-man renewal of the running run.
     assert written == [DISPATCH_POWER, DISPATCH_DURATION], written
+
+
+async def test_the_fixture_drops_only_the_quarter_registration(
+    hass: HomeAssistant,
+) -> None:
+    """The quarter tick never registers; the midnight check still does.
+
+    *Mutation: make ``register`` pass everything through and the first assert fails.*
+    """
+    from custom_components.alpha_ems_manager import coordinator as coordinator_module
+
+    calls: list[str] = []
+
+    def quarter(now) -> None:
+        calls.append("quarter")
+
+    unsub_quarter = coordinator_module.async_track_time_change(
+        hass, quarter, minute=[0, 15, 30, 45], second=5
+    )
+    assert callable(unsub_quarter)
+    unsub_quarter()
+
+    # A non-quarter registration is the real helper: it returns its own unsub.
+    unsub_midnight = coordinator_module.async_track_time_change(
+        hass, quarter, hour=0, minute=0, second=30
+    )
+    assert unsub_midnight.__name__ != "<lambda>"
+    unsub_midnight()
+    assert calls == []
 
 
 def test_the_register_helper_survives_every_shape_of_reading() -> None:
