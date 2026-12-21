@@ -147,6 +147,7 @@ from .const import (
     REFUSE_MARKER_STILL_DISPATCHING,
     REFUSE_MODE_NOT_ACTIVE,
     REFUSE_NO_COMMANDS,
+    REFUSE_NOTHING_TO_COMMAND,
     REFUSE_OWNER_NOT_AUTOMATIC,
     REFUSE_RESET_ACTION_UNKNOWN,
     REFUSE_RESET_NOT_OWNED,
@@ -1158,6 +1159,10 @@ def authorize_start(
     than whichever one a particular refresh happened to reach.
     """
     if not verdict.safe:
+        if verdict.inhibit_reason == INHIBIT_NOTHING_TO_COMMAND:
+            return ExecutionDecision(
+                False, REFUSE_NOTHING_TO_COMMAND, verdict.inhibit_reason
+            )
         return ExecutionDecision(False, REFUSE_UNSAFE, verdict.inhibit_reason)
     if context.mode != CONTROL_MODE_ACTIVE:
         return ExecutionDecision(False, REFUSE_MODE_NOT_ACTIVE)
