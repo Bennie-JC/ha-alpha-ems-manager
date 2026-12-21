@@ -2284,6 +2284,29 @@ def _configured_wear_dc(coordinator: Any) -> float:
     return resolved_wear_dc(coordinator).eur_per_dc_kwh
 
 
+def wear_inputs_record(resolution: Any) -> dict[str, Any]:
+    """The inputs behind a wear rate, as stored with a sealed day (total).
+
+    ``cpy_known`` is ``False`` when the cycles-per-year estimate is missing.
+    """
+    inputs = getattr(resolution, "inputs", None)
+    if not isinstance(inputs, Mapping):
+        inputs = {}
+    cpy = inputs.get("cpy_est")
+    return {
+        "cpy_est": cpy,
+        "evidence_days": inputs.get("evidence_days"),
+        "marginal_factor": inputs.get("marginal_factor"),
+        "average": inputs.get("average_eur_per_dc_kwh"),
+        "basis": inputs.get("wear_basis"),
+        "cpy_known": (
+            isinstance(cpy, (int, float))
+            and not isinstance(cpy, bool)
+            and math.isfinite(cpy)
+        ),
+    }
+
+
 def _apply_totals(
     coordinator: Any,
     today: float | None,
@@ -3214,13 +3237,14 @@ class ShadowRunner:
             quarter_prices = self._quarter_prices(coordinator)
             price = quarter_prices.get(_quarter_floor(now))
             meter = getattr(coordinator, "battery_flow_meter", None)
+            wear_res = resolved_wear_dc(coordinator)
             self.net_totals = self.net_return.add(
                 now,
                 flows,
                 _measured_soc_kwh(coordinator),
                 price,
                 view.tz,
-                _configured_wear_dc(coordinator),
+                wear_res.eur_per_dc_kwh,
                 quarter_prices,
                 lambda: baseline_battery_spec(coordinator, now),
                 resolve_coordinator_efficiency(coordinator).value_pct,
@@ -3230,6 +3254,7 @@ class ShadowRunner:
                     None,
                 ),
                 meter.closed_quarter if isinstance(meter, BatteryFlowMeter) else None,
+                wear_inputs_record(wear_res),
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
                 self.soc_source_warned = True

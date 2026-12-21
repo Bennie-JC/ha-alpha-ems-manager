@@ -2128,6 +2128,8 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     Read-only and total: an unreadable source gives an empty list and a
     ``reason``. Capped at the newest ``_WEAR_AUDIT_MAX_DAYS`` days. A day is a
     mismatch only when both rates exist and differ by more than 1e-6.
+    ``sealed_cpy_unknown_days`` lists sealed days whose stored ``wear_inputs``
+    say ``cpy_known`` is false (days without stored inputs are not listed).
     ``applied_now_mismatch_days`` lists sealed days whose rate differs from
     ``applied_now`` by more than that; ``applied_now_mismatch`` is the flag.
     """
@@ -2138,11 +2140,18 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         "mismatch_days": [],
         "applied_now_mismatch_days": [],
         "applied_now_mismatch": False,
+        "sealed_cpy_unknown_days": [],
     }
     reasons: list[str] = []
     sealed: list[dict[str, Any]] = []
+    unknown_cpy: list[str] = []
     try:
         days = coordinator.ems_shadow.net_return.sealed_days()
+        for d in days:
+            inputs = getattr(d, "wear_inputs", None)
+            if isinstance(inputs, dict) and inputs.get("cpy_known") is False:
+                unknown_cpy.append(d.date)
+        unknown_cpy = unknown_cpy[-_WEAR_AUDIT_MAX_DAYS:]
         sealed = [
             {
                 "date": d.date,
@@ -2169,6 +2178,7 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     except Exception as err:
         evaluation = []
         reasons.append(f"evaluation days unreadable ({type(err).__name__})")
+    audit["sealed_cpy_unknown_days"] = unknown_cpy
     sealed_by_date = {e["date"]: e["rate"] for e in sealed}
     eval_by_date = {e["date"]: e["rate"] for e in evaluation}
     audit["sealed_days"] = sealed

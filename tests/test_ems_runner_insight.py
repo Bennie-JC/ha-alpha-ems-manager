@@ -263,6 +263,37 @@ def test_feed_net_return_charges_the_configured_wear():
     assert runner.net_totals[0] == pytest.approx(-0.20 * 1.0)
 
 
+def test_feed_net_return_passes_the_wear_inputs_of_the_same_resolution():
+    coord = MagicMock()
+    coord.config = SimpleNamespace(
+        battery_round_trip_efficiency_percent=100.0, battery_capacity_kwh=10.0
+    )
+    coord.entry = SimpleNamespace(data={}, options={})
+    coord.read_flows.return_value = _flows()
+    coord.read_soc_percent.return_value = 50.0
+    coord.priced_quarters.return_value = []
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.net_return = MagicMock()
+    runner.net_return.restored = True
+    runner.net_return.add.return_value = (None, None)
+    runner.net_return.no_soc_source = False
+    runner.plan_execution = MagicMock()
+    runner.pending_quarters = []
+    runner.net_totals = (None, None)
+    runner.soc_source_warned = False
+    runner.feed_net_return(
+        coord, datetime(2027, 1, 5, 10, 0, tzinfo=TZ), SimpleNamespace(tz=TZ)
+    )
+    args = runner.net_return.add.call_args.args
+    resolution = ems_runner.resolved_wear_dc(coord)
+    assert args[5] == resolution.eur_per_dc_kwh
+    assert args[-1] == ems_runner.wear_inputs_record(resolution)
+    assert set(args[-1]) == {
+        "cpy_est", "evidence_days", "marginal_factor", "average", "basis",
+        "cpy_known",
+    }  # fmt: skip
+
+
 def test_unplanned_quarter_reaches_only_wear_exposure():
     from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
         UnplannedQuarter,

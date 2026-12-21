@@ -2080,7 +2080,13 @@ def _audit_coordinator(sealed, evaluations, store_days=None):
     store = SimpleNamespace(days=lambda: sorted(days), get_day=days.get)
     net = SimpleNamespace(
         sealed_days=lambda: tuple(
-            SimpleNamespace(date=d, wear_rate_eur_per_dc_kwh=r) for d, r in sealed
+            SimpleNamespace(
+                date=d,
+                wear_rate_eur_per_dc_kwh=r,
+                wear_inputs=None if known is None else {"cpy_known": known},
+            )
+            for d, r, *rest in sealed
+            for known in [rest[0] if rest else None]
         )
     )
     return SimpleNamespace(
@@ -2126,6 +2132,22 @@ def test_wear_rate_audit_flags_sealed_days_against_applied_now():
     audit = diagnostics._wear_rate_audit(coord, None)
     assert audit["applied_now_mismatch_days"] == []
     assert audit["applied_now_mismatch"] is False
+
+
+def test_wear_rate_audit_lists_days_sealed_with_unknown_cpy():
+    coord = _audit_coordinator(
+        [
+            ("2026-03-01", 0.0477, False),
+            ("2026-03-02", 0.03, True),
+            ("2026-03-03", 0.03),
+            ("2026-03-04", 0.0477, False),
+        ],
+        {},
+    )
+    audit = diagnostics._wear_rate_audit(coord, 0.03)
+    assert audit["sealed_cpy_unknown_days"] == ["2026-03-01", "2026-03-04"]
+    old = _audit_coordinator([("2026-03-03", 0.03)], {})
+    assert diagnostics._wear_rate_audit(old, 0.03)["sealed_cpy_unknown_days"] == []
 
 
 def test_wear_rate_audit_matching_rates_have_no_mismatch():

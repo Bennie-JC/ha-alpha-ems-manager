@@ -34,6 +34,78 @@ def test_round_trip_and_old_documents():
             SealedDay.from_dict({**day.to_dict(), "wear_rate_eur_per_dc_kwh": bad})
 
 
+_INPUTS = {
+    "cpy_est": 120.0, "evidence_days": 20, "marginal_factor": 0.8,
+    "average": 0.06, "basis": "marginal", "cpy_known": True,
+}  # fmt: skip
+
+
+def test_wear_inputs_round_trip_with_and_without():
+    with_inputs = SealedDay(
+        "2026-03-01", 1.0, 0.5, -0.1, 0.0, 1.4, 96, 0.0, True,
+        wear_rate_eur_per_dc_kwh=0.05, wear_inputs=dict(_INPUTS),
+    )  # fmt: skip
+    data = with_inputs.to_dict()
+    assert data["wear_inputs"] == _INPUTS
+    assert SealedDay.from_dict(data) == with_inputs
+    plain = _day(0.05)
+    assert "wear_inputs" not in plain.to_dict()
+    loaded = SealedDay.from_dict(plain.to_dict())
+    assert loaded == plain
+    assert loaded.wear_inputs is None
+    with pytest.raises(TypeError, match="wear inputs"):
+        SealedDay.from_dict({**data, "wear_inputs": 5})
+
+
+def test_seal_stores_wear_inputs_and_leaves_rate_and_wear_unchanged():
+    start = datetime(2026, 3, 10, 22, 0, tzinfo=UTC)
+    with_inputs = NetReturnAccumulator()
+    without = NetReturnAccumulator()
+    for acc, inputs in ((with_inputs, _INPUTS), (without, None)):
+        now = start
+        flows = PowerFlows(
+            house_load_w=1000.0, pv_w=0.0, battery_charge_w=0.0,
+            battery_discharge_w=0.0, grid_import_w=1000.0, grid_export_w=0.0,
+        )  # fmt: skip
+        for _ in range(4 * 30):
+            acc.add(
+                now, flows, 5.0, (0.30, 0.10), TZ, 0.053, None, None,
+                wear_inputs=inputs,
+            )  # fmt: skip
+            now += timedelta(minutes=15)
+    a, b = with_inputs.sealed_days(), without.sealed_days()
+    assert a
+    assert all(d.wear_inputs == _INPUTS for d in a)
+    assert all(d.wear_inputs is None for d in b)
+    for x, y in zip(a, b, strict=True):
+        assert (x.wear_rate_eur_per_dc_kwh, x.wear_eur, x.total_eur) == (
+            y.wear_rate_eur_per_dc_kwh,
+            y.wear_eur,
+            y.total_eur,
+        )
+
+
+def test_wear_inputs_record_marks_unknown_cpy():
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runner import wear_inputs_record
+
+    res = SimpleNamespace(
+        inputs={
+            "cpy_est": None, "evidence_days": 3, "marginal_factor": 1.0,
+            "average_eur_per_dc_kwh": 0.0477, "wear_basis": "marginal",
+        }
+    )  # fmt: skip
+    rec = wear_inputs_record(res)
+    assert rec == {
+        "cpy_est": None, "evidence_days": 3, "marginal_factor": 1.0,
+        "average": 0.0477, "basis": "marginal", "cpy_known": False,
+    }  # fmt: skip
+    known = wear_inputs_record(SimpleNamespace(inputs={"cpy_est": 150.0}))
+    assert known["cpy_known"] is True
+    assert wear_inputs_record(None)["cpy_known"] is False
+
+
 def _seal(acc, start, wear):
     now = start
     flows = PowerFlows(
