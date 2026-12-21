@@ -3,9 +3,10 @@ name: EMS-NG CI
 # CI-standard deviations, settled (see tests/test_ems_ci_workflow.py):
 # W4: this workflow and ems-ng-highspy-smoke.yml stay separate PR workflows (an
 #   approved exception); they are not merged into ci.yml and have no paths filter.
-# W6: no label trigger or label gate exists in any workflow; keep it that way.
+# W6: the one heavy label `ci:heavy` exists only in ci.yml and the dashboard e2e workflow;
+#   this workflow has no `labeled` trigger and its heavy jobs never run on a PR push.
 # W14: the arm jobs run on ubuntu-24.04-arm (approved exception, no aarch64
-#   pool); the light job lint uses the guarded light-tier
+#   pool); the light jobs lint and impact use the guarded light-tier
 #   expression (orchestrator-light), every other job keeps the guarded pool
 #   expression in runs-on.
 
@@ -36,7 +37,7 @@ jobs:
   impact:
     name: Impact
     if: github.event_name != 'pull_request'
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'orchestrator-light' }}
     timeout-minutes: 5
     concurrency:
       group: ems-ng-light-${{ github.event.pull_request.number || github.ref_name == 'agent/ems-ng-base-check' && 'basecheck' || 'nightly' }}-impact

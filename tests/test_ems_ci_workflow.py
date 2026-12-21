@@ -855,15 +855,6 @@ def _branch_matches(pattern: str, branch: str) -> bool:
     return re.fullmatch(regex, branch) is not None
 
 
-def test_no_workflow_has_a_label_trigger_or_heavy_label():
-    for path in ALL_WORKFLOWS:
-        text = path.read_text()
-        assert "ci:heavy" not in text, path.name
-        assert "'labeled'" not in text, path.name
-        pr = _on_of(path).get("pull_request") or {}
-        assert "labeled" not in (pr.get("types") or []), path.name
-
-
 ARM_RUNNER = "ubuntu-24.04-arm"
 ARM_JOBS = {
     "ci.yml": {"ha_smoke_arm", "highspy_smoke_314"},
@@ -922,6 +913,7 @@ def test_required_checks_always_report():
         assert "paths" not in pr, path.name
         assert "paths-ignore" not in pr, path.name
     assert "if" not in _load()["jobs"]["lint"]
+    assert "paths" not in (_on_of(CI).get("pull_request") or {})
     assert _smoke_wf()["jobs"]["gate"]["if"] == "always()"
     ci_jobs = yaml.safe_load(CI.read_text())["jobs"]
     ci_names = {str(j.get("name", "")) for j in ci_jobs.values()}
@@ -956,18 +948,131 @@ def test_ci_every_job_has_a_timeout():
         assert isinstance(job.get("timeout-minutes"), int), name
 
 
-def test_ci_only_three_jobs_have_a_job_level_if_and_none_excludes_dispatch():
+def test_ci_job_conditions_never_exclude_dispatch_or_push():
     jobs = _ci_wf()["jobs"]
     conds = {n: j["if"] for n, j in jobs.items() if "if" in j}
-    assert set(conds) == {"test", "coverage-report", "twin"}
+    # Every job except the unconditional arm-free ones carries a guard, and none
+    # names a branch or excludes a dispatch.
     for name, cond in conds.items():
-        assert "event_name" not in cond, name
         assert "github.ref" not in cond, name
+        assert "workflow_dispatch" not in cond, name
     # The skip gate outputs already_passed=false for a dispatch (see
     # tests/test_ci_skip.py), so these conditions are true.
-    skip = "needs.verify_sha.outputs.already_passed != 'true'"
-    assert conds["test"] == skip
-    assert conds["twin"] == skip
-    assert (
-        conds["coverage-report"] == "${{ always() && needs.test.result != 'skipped' }}"
+    assert " ".join(conds["coverage-report"].split()) == (
+        "${{ always() && needs.test.result != 'skipped' && "
+        "(github.event.action != 'labeled' || "
+        "github.event.label.name == 'ci:heavy') }}"
     )
+
+
+def _eval_cond(cond, event, labels, already_passed="false", action="synchronize"):
+    """Evaluate a ci.yml job condition (the subset of expression syntax it uses)."""
+    py = " ".join(str(cond).split()).replace("&&", " and ").replace("||", " or ")
+    py = re.sub(
+        r"contains\(github\.event\.pull_request\.labels\.\*\.name, '([^']+)'\)",
+        r"('\1' in L)",
+        py,
+    )
+    py = py.replace("needs.verify_sha.outputs.already_passed", "P")
+    py = py.replace("github.event_name", "E")
+    py = py.replace("github.event.action", "A").replace("github.event.label.name", "N")
+    scope = {"P": already_passed, "E": event, "L": labels, "A": action, "N": "x"}
+    return bool(eval(py, scope))
+
+
+HEAVY_COND = (
+    "needs.verify_sha.outputs.already_passed != 'true' && "
+    "(github.event_name != 'pull_request' || "
+    "contains(github.event.pull_request.labels.*.name, 'ci:heavy'))"
+)
+LABEL_GUARD = (
+    "github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'"
+)
+LIGHT_RUNS_ON = (
+    "${{ github.event.pull_request && "
+    "github.event.pull_request.head.repo.full_name != github.repository && "
+    "'ubuntu-latest' || 'orchestrator-light' }}"
+)
+
+
+def test_ci_heavy_jobs_run_on_a_pull_request_only_with_the_heavy_label():
+    jobs = _ci_wf()["jobs"]
+    for name in ("test", "twin"):
+        cond = jobs[name]["if"]
+        assert cond == HEAVY_COND, name
+        assert _eval_cond(cond, "pull_request", []) is False, name
+        assert _eval_cond(cond, "pull_request", ["other"]) is False, name
+        assert _eval_cond(cond, "pull_request", ["ci:heavy"]) is True, name
+        assert _eval_cond(cond, "pull_request", ["ci:heavy"], "true") is False, name
+        for event in ("push", "workflow_dispatch", "workflow_call"):
+            assert _eval_cond(cond, event, []) is True, (name, event)
+            assert _eval_cond(cond, event, [], "true") is False, (name, event)
+
+
+def test_ci_every_job_but_the_heavy_ones_has_the_unrelated_label_guard():
+    for name, job in _ci_wf()["jobs"].items():
+        if name in ("test", "twin"):
+            continue
+        assert LABEL_GUARD in " ".join(str(job.get("if", "")).split()), name
+    # The heavy jobs are skipped on an unrelated label because their needs are.
+    jobs = _ci_wf()["jobs"]
+    assert "lint" in jobs["test"]["needs"] and "verify_sha" in jobs["test"]["needs"]
+    assert jobs["twin"]["needs"] == ["verify_sha"]
+
+
+def test_ci_concurrency_gives_an_unrelated_label_event_its_own_group():
+    conc = _ci_wf()["concurrency"]
+    assert (
+        "${{ github.event.action == 'labeled' && github.event.label.name != "
+        "'ci:heavy' && github.run_id || '' }}" in conc["group"]
+    )
+    assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def test_ci_pull_request_types_include_labeled_without_paths():
+    pr = _on_of(CI)["pull_request"]
+    assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
+    assert pr["branches"] == ["main"]
+    assert "paths" not in pr and "paths-ignore" not in pr
+
+
+def test_heavy_label_is_the_only_label_and_only_two_workflows_have_labeled():
+    labeled = set()
+    for path in ALL_WORKFLOWS:
+        text = path.read_text()
+        names = set(re.findall(r"label\.name\s*[!=]=\s*'([^']+)'", text))
+        names |= set(re.findall(r"labels\.\*\.name, '([^']+)'", text))
+        assert names <= {"ci:heavy"}, path.name
+        assert "unlabeled" not in text, path.name
+        pr = _on_of(path).get("pull_request") or {}
+        if "labeled" in (pr.get("types") or []):
+            labeled.add(path.name)
+    assert labeled == {"ci.yml", "dashboard-e2e.yml"}
+
+
+def test_ems_ng_ci_never_runs_its_heavy_jobs_on_a_pull_request():
+    assert "labeled" not in (_on_of(WORKFLOW)["pull_request"].get("types") or [])
+    jobs = _load()["jobs"]
+    for name in ("targeted", "twin", "heavy", "install"):
+        cond = " ".join(str(jobs[name].get("if", "")).split())
+        assert "github.event_name != 'pull_request'" in cond or (
+            "github.event_name == 'push'" in cond
+        ), name
+        assert "label" not in cond, name
+
+
+LIGHT_WORKFLOW_JOBS = (
+    ("ci.yml", "lint"),
+    ("ems-ng-ci.yml", "impact"),
+    ("nightly.yml", "nightly-gate"),
+)
+
+
+def test_three_light_jobs_use_the_light_tier_and_need_no_docker():
+    names = {"lint": "Lint", "impact": "Impact", "nightly-gate": "Nightly gate"}
+    for file, job_id in LIGHT_WORKFLOW_JOBS:
+        job = yaml.safe_load((WORKFLOW.parent / file).read_text())["jobs"][job_id]
+        assert job["runs-on"] == LIGHT_RUNS_ON, (file, job_id)
+        assert job["name"] == names[job_id]
+        assert "container" not in job and "services" not in job, (file, job_id)
+        assert "docker" not in yaml.safe_dump(job["steps"]).lower(), (file, job_id)

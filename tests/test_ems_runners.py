@@ -23,7 +23,7 @@ GUARD = (
     "'ubuntu-latest' || "
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
-# Light tier: the three light jobs run on the light runner label; the fork
+# Light tier: the light jobs run on the light runner label; the fork
 # exception stays the same fail-closed form.
 LIGHT_GUARD = (
     "${{ github.event.pull_request && "
@@ -32,6 +32,9 @@ LIGHT_GUARD = (
 )
 LIGHT_JOBS = {
     ("ems-ng-ci.yml", "lint"),
+    ("ems-ng-ci.yml", "impact"),
+    ("ci.yml", "lint"),
+    ("nightly.yml", "nightly-gate"),
     ("ems-ng-highspy-smoke.yml", "impact"),
     ("ems-ng-highspy-smoke.yml", "gate"),
 }
@@ -537,6 +540,9 @@ def test_light_guard_is_rejected_on_any_other_job():
 def test_light_guard_is_accepted_on_the_three_named_jobs():
     assert {
         ("ems-ng-ci.yml", "lint"),
+        ("ems-ng-ci.yml", "impact"),
+        ("ci.yml", "lint"),
+        ("nightly.yml", "nightly-gate"),
         ("ems-ng-highspy-smoke.yml", "impact"),
         ("ems-ng-highspy-smoke.yml", "gate"),
     } == LIGHT_JOBS

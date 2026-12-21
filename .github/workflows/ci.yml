@@ -9,6 +9,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+    # `labeled` exists only for the heavy label `ci:heavy` (see the job guards).
+    types: [opened, synchronize, reopened, labeled]
     branches: [main]
   workflow_dispatch:
   workflow_call:
@@ -23,7 +25,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_type }}-${{ github.ref }}-${{ inputs.programme_ref }}
+  # An unrelated `labeled` event gets its own group, so it never cancels a run.
+  group: ${{ github.workflow }}-${{ github.ref_type }}-${{ github.ref }}-${{ inputs.programme_ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:heavy' && github.run_id || '' }}
   # Only superseded PR runs are cancelled; a running main or tag run never is.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -37,7 +40,9 @@ env:
 jobs:
   lint:
     name: Lint
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'orchestrator-light' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -69,6 +74,8 @@ jobs:
   # TREE ran the heavy jobs and no run on that tree failed; anything less runs.
   verify_sha:
     name: Prior verification
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     outputs:
@@ -107,7 +114,7 @@ jobs:
       PIP_CACHE_DIR: /github/home/.cache/pip
     timeout-minutes: 60
     needs: [lint, verify_sha]
-    if: needs.verify_sha.outputs.already_passed != 'true'
+    if: needs.verify_sha.outputs.already_passed != 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
     strategy:
       fail-fast: false
       matrix:
@@ -233,7 +240,7 @@ jobs:
     timeout-minutes: 15
     continue-on-error: true
     needs: [test]
-    if: ${{ always() && needs.test.result != 'skipped' }}
+    if: ${{ always() && needs.test.result != 'skipped' && (github.event.action != 'labeled' || github.event.label.name == 'ci:heavy') }}
     env:
       PIP_CACHE_DIR: /github/home/.cache/pip
     steps:
@@ -282,6 +289,8 @@ jobs:
 
   hassfest:
     name: Hassfest
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     steps:
@@ -299,6 +308,8 @@ jobs:
 
   hacs:
     name: HACS validation
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     steps:
@@ -320,6 +331,8 @@ jobs:
 
   ha_smoke:
     name: HA 2026.11 integration smoke
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 20
     env:
@@ -357,6 +370,8 @@ jobs:
 
   ha_smoke_arm:
     name: HA 2026.11 integration smoke (aarch64)
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
     # ubuntu-24.04-arm is the approved W14 exception for the aarch64 legs, already
     # used by the nightly (ems-ng-highspy-smoke.yml).
     runs-on: ubuntu-24.04-arm
@@ -396,6 +411,8 @@ jobs:
 
   highspy_smoke_314:
     name: HiGHS smoke (aarch64 musl, 3.14)
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
     # ubuntu-24.04-arm is the approved W14 exception for the aarch64 legs, already
     # used by the nightly (ems-ng-highspy-smoke.yml).
     runs-on: ubuntu-24.04-arm
@@ -437,7 +454,7 @@ jobs:
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 15
     needs: [verify_sha]
-    if: needs.verify_sha.outputs.already_passed != 'true'
+    if: needs.verify_sha.outputs.already_passed != 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
     steps:
       - uses: actions/checkout@v5
         with:
@@ -457,6 +474,8 @@ jobs:
 
   install:
     name: Clean install
+    # An unrelated label event skips the job (a skipped job reports success).
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # Same image as the heavy shards: lru-dict needs gcc, which the pool lacks.
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
