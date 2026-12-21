@@ -408,8 +408,8 @@ Leave "confirm" off and the profile stays unconfirmed and is not applied.
 |---|---|---|---|
 | Energy tax 0.09161 EUR/kWh (up to 10,000 kWh) | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
 | Tax reduction 519.80 EUR/year per connection | 2026 | confirmed | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
-| Energy tax 0.08802 EUR/kWh | 2027 | announced | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); not yet in the Staatsblad |
-| Tax reduction 519.58 EUR/year | 2027 | announced | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); not yet in the Staatsblad |
+| Energy tax 0.08802 EUR/kWh | 2027 | confirmed | [Ministry of Finance: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); statute text on wetten.overheid.nl not read (#3390) |
+| Tax reduction 519.58 EUR/year | 2027 | confirmed | [Ministry of Finance: Belangrijkste wijzigingen belastingen 2027, table 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); statute text on wetten.overheid.nl not read (#3390) |
 | End of net metering 2027-01-01 | 2027 | confirmed | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statuses: confirmed, announced (not final yet) or missing (not published, never 0) |
 | VAT 21% | all | confirmed | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 

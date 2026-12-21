@@ -417,8 +417,8 @@ Laat je "bevestigen" uit, dan blijft het profiel onbevestigd en wordt het niet t
 |---|---|---|---|
 | Energiebelasting 0,09161 EUR/kWh (tot 10.000 kWh) | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 59](https://wetten.overheid.nl/jci1.3:c:BWBR0007168&hoofdstuk=4&artikel=59&z=2026-01-01&g=2026-01-01) |
 | Belastingvermindering 519,80 EUR/jaar per aansluiting | 2026 | bevestigd | [Wet belastingen op milieugrondslag, art. 63(1)](https://wetten.overheid.nl/BWBR0007168/2026-01-01) |
-| Energiebelasting 0,08802 EUR/kWh | 2027 | aangekondigd | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); nog niet in het Staatsblad |
-| Belastingvermindering 519,58 EUR/jaar | 2027 | aangekondigd | [Rijksoverheid: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); nog niet in het Staatsblad |
+| Energiebelasting 0,08802 EUR/kWh | 2027 | bevestigd | [Ministerie van Financiën: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); wettekst op wetten.overheid.nl niet gelezen (#3390) |
+| Belastingvermindering 519,58 EUR/jaar | 2027 | bevestigd | [Ministerie van Financiën: Belangrijkste wijzigingen belastingen 2027, tabel 35](https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171); wettekst op wetten.overheid.nl niet gelezen (#3390) |
 | Einde salderingsregeling 2027-01-01 | 2027 | bevestigd | [Rijksoverheid: Salderingsregeling stopt in 2027](https://www.rijksoverheid.nl/themas/klimaat-milieu-en-natuur/energie-thuis/salderingsregeling). Statussen: bevestigd, aangekondigd (nog niet definitief) of ontbreekt (niet gepubliceerd, nooit 0) |
 | Btw 21% | alle | bevestigd | [business.gov.nl](https://business.gov.nl/finance-and-taxes/vat/vat-rates-and-exemptions/) |
 

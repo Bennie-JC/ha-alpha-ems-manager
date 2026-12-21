@@ -41,10 +41,11 @@ def test_override_flags_only_their_own_field():
     assert fields["tax_reduction_eur_year"]["status"] == "override"
 
 
-def test_announced_2027_value_is_reported_and_not_confirmed():
+def test_confirmed_2027_value_is_reported_as_confirmed():
+    # #3390: the 2027 values are confirmed by the Ministry of Finance document.
     block = _tariff_rules_block(SimpleNamespace(tariff_rules_from=""), date(2027, 3, 1))
-    assert _by_name(block)["energy_tax_eur_kwh"]["status"] == "announced"
-    assert block["confirmed"] is False
+    assert _by_name(block)["energy_tax_eur_kwh"]["status"] == "confirmed"
+    assert block["confirmed"] is True
 
 
 def test_missing_value_is_missing_and_not_confirmed(monkeypatch):
@@ -81,7 +82,7 @@ def test_future_rules_from_adds_values_at_that_date():
     today = _by_name(block)["energy_tax_eur_kwh"]
     future = {f["name"]: f for f in block["fields_at_rules_from"]}
     at_2027 = future["energy_tax_eur_kwh"]
-    assert at_2027["status"] == "announced"
+    assert at_2027["status"] == "confirmed"
     assert at_2027["value"] != today["value"]
     expected = _by_name(_tariff_rules_block(cfg, date(2027, 1, 1)))
     assert expected["energy_tax_eur_kwh"]["value"] == at_2027["value"]

@@ -26,21 +26,22 @@ def test_2026_all_confirmed():
     assert rs.tariff_rules_confirmed(date(2026, 6, 1))
 
 
-def test_2027_tax_and_reduction_announced():
+def test_2027_tax_and_reduction_confirmed():
+    # #3390: confirmed by the Ministry of Finance document.
     f = _by_name(date(2027, 1, 1))
-    assert f["energy_tax_eur_kwh"].status == "announced"
+    assert f["energy_tax_eur_kwh"].status == "confirmed"
     assert f["energy_tax_eur_kwh"].value == 0.08802
-    assert f["tax_reduction_eur_year"].status == "announced"
+    assert f["tax_reduction_eur_year"].status == "confirmed"
     assert f["vat"].status == "confirmed"
     assert f["netting_end"].status == "confirmed"
-    assert not rs.tariff_rules_confirmed(date(2027, 1, 1))
+    assert rs.tariff_rules_confirmed(date(2027, 1, 1))
 
 
 def test_override_applies_to_that_field_only():
     f = _by_name(date(2027, 1, 1), energy_tax_override=True)
     assert f["energy_tax_eur_kwh"].status == "override"
-    assert f["tax_reduction_eur_year"].status == "announced"
-    assert not rs.tariff_rules_confirmed(date(2027, 1, 1), energy_tax_override=True)
+    assert f["tax_reduction_eur_year"].status == "confirmed"
+    assert rs.tariff_rules_confirmed(date(2027, 1, 1), energy_tax_override=True)
     assert rs.tariff_rules_confirmed(
         date(2027, 1, 1), energy_tax_override=True, tax_reduction_override=True
     )
@@ -77,11 +78,10 @@ def test_dutch_rules_netting_end_value_is_confirmed():
     assert rules.DUTCH_RULES.netting_end_value.source
 
 
-def test_2027_energy_tax_is_announced_not_confirmed_via_rule_statuses():
-    # Frank 2027 guard: the 0.08802 energy tax stays ANNOUNCED until re-checked.
+def test_2027_energy_tax_is_confirmed_via_rule_statuses():
+    # #3390: the 0.08802 energy tax is confirmed (Frank purchase_markup is separate).
     for day in (date(2027, 1, 1), date(2027, 6, 1)):
         tax = _by_name(day)["energy_tax_eur_kwh"]
         assert tax.value == 0.08802
-        assert tax.status == "announced"
-        assert tax.status != "confirmed"
-    assert rules.RULES_2027.energy_tax_eur_kwh.status == rules.ANNOUNCED
+        assert tax.status == "confirmed"
+    assert rules.RULES_2027.energy_tax_eur_kwh.status == rules.CONFIRMED
