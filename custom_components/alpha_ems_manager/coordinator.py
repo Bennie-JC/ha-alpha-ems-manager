@@ -775,7 +775,7 @@ from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.outage_autodetect import OutageAutodetectCache
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
-from .ems_runtime.prices import update_price_history
+from .ems_runtime.prices import HISTORY_RETENTION, update_price_history
 from .ems_runtime.registry_notice import (
     catalogue_and_terms,
     effective_rules,
@@ -18945,6 +18945,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return discover_frank(self.hass, entry_id).current_price_entity_id
 
+    def _seed_past_price_days(self, now: datetime, today: date) -> None:
+        """Load the complete past days of the store into the price history.
+
+        The store holds market prices per UTC quarter, the same values
+        ``update_price_history`` keeps. Missing or incomplete days are skipped,
+        and nothing older than the history retention is loaded.
+        """
+        store = self.price_store if self._own_prices_active() else None
+        if store is None:
+            return
+        cutoff = now - HISTORY_RETENTION
+        for back in range(HISTORY_RETENTION.days, 0, -1):
+            try:
+                stored = store.get_day(today - timedelta(days=back))
+                if stored is None or not stored.complete:
+                    continue
+                for start, price in stored.prices:
+                    if start >= cutoff and price is not None:
+                        self.price_history[start] = float(price)
+            except Exception:
+                _LOGGER.debug("past price day seeding failed", exc_info=True)
+
     def _seed_own_prices(self) -> None:
         """Seed the price history and day capture from the store at startup."""
         try:
@@ -18952,6 +18974,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now = dt_util.now()
             seeded = self._with_own_prices({}, now, now.date(), tz)
             update_price_history(self.price_history, seeded, now)
+            self._seed_past_price_days(now, now.date())
             capture_day_prices(self._day_prices, seeded, tz)
             self._persist_price_days(seeded, now)
             if seeded:
