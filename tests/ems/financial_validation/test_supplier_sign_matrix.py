@@ -329,6 +329,8 @@ PINNED_2027 = {
         "purchase_markup": "confirmed",
         # #3188: the 2027 fixed monthly fee stays unconfirmed (assumed).
         "fixed_monthly": "assumed",
+        # #3367: only fixed feed-in costs are excluded; stays unconfirmed.
+        "feed_in_fee_per_kwh": "assumed",
     },
     "tibber": {
         "purchase_markup": "assumed",
