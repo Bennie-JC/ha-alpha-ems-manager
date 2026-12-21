@@ -308,13 +308,12 @@ def test_smoke_legs_runner_timeout_and_needs():
     jobs = _smoke_wf()["jobs"]
     assert set(jobs) == {"impact", *ALL_LEGS, "gate"}
     for leg in LEGS:
-        assert jobs[leg]["runs-on"] == "ubuntu-24.04-arm"
+        assert jobs[leg]["runs-on"] == POOL_RUNS_ON
         assert jobs[leg]["timeout-minutes"] == 20
         assert jobs[leg]["needs"] == "impact"
         assert "concurrency" not in jobs[leg]
     integration = jobs[INTEGRATION_LEG]
     assert integration["runs-on"] == POOL_RUNS_ON
-    assert integration["runs-on"] != "ubuntu-24.04-arm"
     assert integration["timeout-minutes"] == 20
     assert integration["needs"] == "impact"
     assert "concurrency" not in integration
@@ -352,7 +351,7 @@ MIRROR = "public.ecr.aws/docker/library/"
 
 
 def _assert_mirror_pull_retry(runs: str, image: str) -> None:
-    assert f"docker pull {MIRROR}{image}" in runs
+    assert f"docker pull --platform linux/arm64 {MIRROR}{image}" in runs
     assert f"-w /w {MIRROR}{image} sh" in runs
     assert "for i in 1 2 3; do" in runs
     assert "exit 1" in runs and "sleep $((i * 15))" in runs
@@ -403,7 +402,11 @@ def test_smoke_ha_core_leg_pins_image_and_bypasses_entrypoint():
 def test_smoke_ha_core_job_uses_one_image_variable():
     job = _smoke_wf()["jobs"]["smoke-ha-core"]
     assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
-    docker_runs = [s["run"] for s in job["steps"] if "docker run" in s.get("run", "")]
+    docker_runs = [
+        s["run"]
+        for s in job["steps"]
+        if "docker run" in s.get("run", "") and s.get("name") != PRECHECK
+    ]
     assert len(docker_runs) == 2
     assert all('"$HA_IMAGE"' in r for r in docker_runs)
     # One pinned tag per job that runs the image: smoke-ha-core and both
@@ -855,7 +858,7 @@ def _branch_matches(pattern: str, branch: str) -> bool:
     return re.fullmatch(regex, branch) is not None
 
 
-ARM_RUNNER = "ubuntu-24.04-arm"
+OLD_ARM_RUNNER = "ubuntu-24.04-" + "arm"  # split so a repo grep stays empty
 ARM_JOBS = {
     "ci.yml": {"ha_smoke_arm", "highspy_smoke_314"},
     "ems-ng-highspy-smoke.yml": {
@@ -865,18 +868,83 @@ ARM_JOBS = {
         "smoke-ha-integration-arm",
     },
 }
+AMD64_DOCKER_JOBS = {
+    "ci.yml": {"ha_smoke"},
+    "ems-ng-highspy-smoke.yml": {"smoke-ha-integration"},
+}
+POOL_EXPR = (
+    "${{ github.event.pull_request && "
+    "github.event.pull_request.head.repo.full_name != github.repository && "
+    "'ubuntu-latest' || "
+    'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
+)
+PRECHECK = "Register arm64 emulation"
+PLATFORM = "--platform linux/arm64"
 
 
-def test_w14_arm_jobs_run_on_arm_runner_and_amd64_leg_does_not():
+def _docker_steps(job: dict) -> list[int]:
+    return [
+        i
+        for i, st in enumerate(job["steps"])
+        if st.get("name") != PRECHECK
+        and re.search(r"docker (pull|run)", st.get("run", ""))
+    ]
+
+
+def test_w14_no_workflow_uses_the_arm_runner():
+    for path in WORKFLOW.parent.glob("*.yml"):
+        assert OLD_ARM_RUNNER not in path.read_text(), path.name
+
+
+def test_w14_arm_jobs_run_emulated_on_the_pool():
     wf_dir = WORKFLOW.parent
     for name, ids in ARM_JOBS.items():
         jobs = yaml.safe_load((wf_dir / name).read_text())["jobs"]
         for job_id in ids:
-            assert jobs[job_id]["runs-on"] == ARM_RUNNER, (name, job_id)
-    smoke = yaml.safe_load((wf_dir / "ems-ng-highspy-smoke.yml").read_text())["jobs"]
-    amd = smoke["smoke-ha-integration"]["runs-on"]
-    assert ARM_RUNNER not in amd
-    assert "alpha-ems-ci" in amd
+            job = jobs[job_id]
+            where = (name, job_id)
+            assert job["runs-on"] == POOL_EXPR, where
+            assert job["timeout-minutes"] == 20, where
+            steps = job["steps"]
+            names = [st.get("name") for st in steps]
+            assert names.count(PRECHECK) == 1, where
+            first_docker = _docker_steps(job)[0]
+            assert names.index(PRECHECK) < first_docker, where
+            pre = steps[names.index(PRECHECK)]["run"]
+            assert "docker info" in pre and "--install arm64" in pre, where
+            assert "emulation precheck failed" in pre, where
+            assert "aarch64" in pre, where
+            assert "@sha256:" in job["env"]["BINFMT_IMAGE"], where
+            for i in _docker_steps(job):
+                for line in steps[i]["run"].splitlines():
+                    if re.search(r"docker (pull|run)\b", line):
+                        assert PLATFORM in line, (where, line)
+
+
+def test_w14_amd64_docker_jobs_have_no_arm_platform_flag():
+    wf_dir = WORKFLOW.parent
+    for name, ids in AMD64_DOCKER_JOBS.items():
+        jobs = yaml.safe_load((wf_dir / name).read_text())["jobs"]
+        for job_id in ids:
+            job = jobs[job_id]
+            assert _docker_steps(job), (name, job_id)
+            assert PLATFORM not in json.dumps(job), (name, job_id)
+            assert PRECHECK not in [st.get("name") for st in job["steps"]]
+
+
+def test_w14_job_names_are_unchanged():
+    jobs = yaml.safe_load((WORKFLOW.parent / "ci.yml").read_text())["jobs"]
+    assert jobs["ha_smoke_arm"]["name"] == "HA 2026.11 integration smoke (aarch64)"
+    assert jobs["highspy_smoke_314"]["name"] == "HiGHS smoke (aarch64 musl, 3.14)"
+    smoke = _smoke_wf()["jobs"]
+    assert {j: smoke[j]["name"] for j in LEGS} == {
+        "smoke-py313": "HiGHS smoke (aarch64 musl, 3.13)",
+        "smoke-py314": "HiGHS smoke (aarch64 musl, 3.14)",
+        "smoke-ha-core": "HiGHS smoke (HA core 2026.11, aarch64 musl)",
+        "smoke-ha-integration-arm": "HA 2026.11 integration smoke (aarch64)",
+    }
+    assert smoke["gate"]["name"] == "HiGHS smoke gate"
+    assert smoke["gate"]["if"] == "always()"
 
 
 def test_w4_pr_workflows_have_no_paths_filter():

@@ -10,13 +10,12 @@ POOL = (
     " != github.repository && 'ubuntu-latest' || "
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
-ARM = "ubuntu-24.04-arm"
 PROGRAM_BRANCH = "agent/ems-beta60"
 
 EXPECTED = {
     "HA 2026.11 integration smoke": POOL,
-    "HA 2026.11 integration smoke (aarch64)": ARM,
-    "HiGHS smoke (aarch64 musl, 3.14)": ARM,
+    "HA 2026.11 integration smoke (aarch64)": POOL,
+    "HiGHS smoke (aarch64 musl, 3.14)": POOL,
     "Twin tests": POOL,
     "Clean install": POOL,
 }
