@@ -373,6 +373,9 @@ def _modelled_discharge_kw(
     return -min(max(house_load_kw - pv_kw, 0.0), float(max_discharge_kw))
 
 
+_LIMITED_TO_HOLD_ACTIONS: Final = frozenset({"self_consume", "export", "charge"})
+
+
 def lp_series_rows(
     view: LpPlanView | None,
     limits: Any,
@@ -420,9 +423,14 @@ def lp_series_rows(
     and grid flows; only their SoC is carried: each emitted SoC is the LP step's
     SoC plus the constant shift ``delta`` (emitted minus LP SoC of the last
     rewritten row), so a row starts at the previous row's end SoC. A shifted SoC
-    is clamped to the limits' energy range (0 to the max SoC); after a clamp
-    ``delta`` is recomputed from the clamped value. Without a rewrite
-    ``delta`` is 0 and the SoC is the LP's.
+    is never clamped. Instead the row's ``battery_kw`` is limited to the energy
+    above the executed floor (the rounded write floor; 0 % without one) for a
+    discharge and to the energy up to the max SoC for a charge. A limited row
+    gets ``import_kw``/``export_kw`` from ``load - pv + battery_kw`` and its SoC
+    is the start SoC plus ``battery_kw * step_h``; one limited to 0 kW becomes
+    ``hold`` (reason ``reserve_floor_hold`` when it sat at the floor), one that
+    still discharges keeps its action. ``delta`` is then recomputed from the
+    emitted SoC. Without a rewrite ``delta`` is 0 and the rows are the LP's.
 
     An ``export`` row below the minimum delivery is published as
     ``self_consume`` (``battery_kw`` unchanged, negative); ``reason`` carries the
@@ -536,7 +544,26 @@ def lp_series_rows(
         elif delta_kwh:
             soc += delta_kwh
             if min_kwh is not None and max_kwh is not None:
-                soc = min(max(soc, min_kwh), max_kwh)
+                # Limit the power to the energy the carried SoC really has
+                # (above the floor, up to the maximum) instead of clamping the
+                # SoC: power, grid flows and SoC stay one energy flow.
+                low_kw = -max(start_kwh - min_kwh, 0.0) / h
+                high_kw = max(max_kwh - start_kwh, 0.0) / h
+                limited_kw = min(max(battery_kw, low_kw), high_kw)
+                # A shifted SoC outside the range (LP efficiency losses, or a
+                # step whose SoC moves without power) counts as limited too.
+                out_of_range = not (min_kwh - 1e-6 <= soc <= max_kwh + 1e-6)
+                if abs(limited_kw - battery_kw) > 1e-6 or out_of_range:
+                    discharge_cut = battery_kw < 0.0
+                    battery_kw = round(limited_kw, 3) + 0.0
+                    net = load_kw - pv_kw + battery_kw
+                    import_kw = round(max(net, 0.0), 3) + 0.0
+                    export_kw = round(max(-net, 0.0), 3) + 0.0
+                    soc = start_kwh + battery_kw * h
+                    if battery_kw == 0.0 and action in _LIMITED_TO_HOLD_ACTIONS:
+                        action = "hold"
+                        if discharge_cut:
+                            hold_reason = REASON_RESERVE_FLOOR_HOLD
         delta_kwh = soc - float(step.soc_kwh)
         prev_soc_kwh = soc
         out.append(

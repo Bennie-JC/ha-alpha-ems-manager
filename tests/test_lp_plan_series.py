@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -975,7 +976,7 @@ def test_series_without_a_rewrite_is_identical_with_or_without_a_reserve():
     assert [r["soc_kwh"] for r in plain] == [3.0, 3.0, 3.5, 3.5, 4.0]
 
 
-def test_a_clamp_recomputes_the_shift_and_rows_chain_from_the_previous_end():
+def test_a_shifted_row_is_limited_in_power_not_clamped_in_soc():
     # Row 0 raises the LP soc by a large offset; the later LP rise hits 100 %.
     view = _carry_view(socs=(1.0, 1.0, 5.0, 5.0, 5.0), soc0=9.0)
     rows = lp_series_rows(
@@ -988,12 +989,128 @@ def test_a_clamp_recomputes_the_shift_and_rows_chain_from_the_previous_end():
     rows = _carry_rows(view, 10.0)  # discharge -> delta = 9 - 0.4 - 1.0 = 7.6
     socs = [r["soc_kwh"] for r in rows]
     assert socs[1] == 8.6
-    assert socs[2] == 10.0  # 5.0 + 7.6 clamped to the 10 kWh maximum
-    # delta now 5.0: the next rows follow the LP from the clamped value.
-    assert socs[3] == 10.0 and socs[4] == 10.0
-    view2 = _carry_view(socs=(1.0, 1.0, 5.0, 4.0, 3.0), soc0=9.0)
-    socs2 = [r["soc_kwh"] for r in _carry_rows(view2, 10.0)]
-    assert socs2[2:] == [10.0, 9.0, 8.0]
+    # LP soc 5.0 + 7.6 would pass the 10 kWh maximum with no power behind it:
+    # the row keeps its 0 kW and the SoC follows the power, not the shift.
+    assert socs == [8.6, 8.6, 8.6, 8.6, 8.6]
+    assert all(r["battery_kw"] == 0.0 for r in rows[1:])
+    for prev, row in pairwise(rows):
+        assert row["soc_kwh"] - prev["soc_kwh"] == pytest.approx(
+            row["battery_kw"] * 0.25, abs=2e-3
+        )
+
+
+def test_a_charge_row_is_limited_to_the_energy_up_to_the_maximum():
+    view = _plan_view([(0, 0, 0), (1.0, 0, 0), (1.0, 0, 0)])
+    for step, soc in zip(view.plan.steps, (1.0, 2.0, 3.0), strict=True):
+        step.soc_kwh = soc
+    view = replace(view, soc0_kwh=9.0)
+    rows = lp_series_rows(
+        view, _Limits(), hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    # Row 0 is the -2 kW overlay (soc 8.5, shift +7.5); row 1 charges 4 kW.
+    assert [r["soc_kwh"] for r in rows] == [8.5, 9.5, 10.0]
+    assert [r["battery_kw"] for r in rows] == [-2.0, 4.0, 2.0]
+    for prev, row in pairwise([{"soc_kwh": 9.0}, *rows]):
+        assert row["soc_kwh"] - prev["soc_kwh"] == pytest.approx(
+            row["battery_kw"] * 0.25, abs=2e-3
+        )
+    _flow_ok(rows[2])  # the limited row
+
+
+# --- #3300: SoC and battery_kw agree on every row -----------------------------
+
+_FLOOR_CASES = [
+    # (emergency reserve, policy floor, write floor, effective reserve)
+    ("off", 15.0, 41.0, None),
+    ("on-not-raised", 15.0, 41.0, 30.0),
+    ("on-raised", 40.0, 60.0, 60.0),
+]
+
+
+def _pinned_view(write_floor: float):
+    """A floor-hold row followed by four 1.6 kW LP discharge rows."""
+    floor = write_floor * 0.1  # _Limits: 10 kWh
+    view = _plan_view([(0, 0, 0)] + [(0, 0.4, 0)] * 4)
+    lp_socs = (floor + 1.0, floor + 0.6, floor + 0.2, floor - 0.2, floor - 0.6)
+    for step, soc in zip(view.plan.steps, lp_socs, strict=True):
+        step.soc_kwh = soc
+    return replace(view, soc0_kwh=floor + 0.1), floor
+
+
+def _assert_chained(rows, soc0, h=0.25):
+    prev = soc0
+    for row in rows:
+        assert row["soc_kwh"] - prev == pytest.approx(row["battery_kw"] * h, abs=2e-3)
+        _flow_ok(row)
+        prev = row["soc_kwh"]
+
+
+@pytest.mark.parametrize(("emergency", "policy", "write", "reserve"), _FLOOR_CASES)
+def test_soc_pinned_at_the_floor_never_shows_discharge(
+    emergency, policy, write, reserve
+):
+    view, floor = _pinned_view(write)
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=3.0,
+        effective_reserve_percent=reserve,
+        executed_floor_percent=write,  # never the policy floor
+    )
+    assert rows[0]["action"] == "hold" and rows[0]["reason"] == "reserve_floor_hold"
+    _assert_chained(rows, view.soc0_kwh)
+    for prev_soc, row in zip(
+        [view.soc0_kwh] + [r["soc_kwh"] for r in rows], rows, strict=False
+    ):
+        assert row["soc_kwh"] >= floor - 2e-3
+        if prev_soc <= floor + 2e-3:
+            assert row["battery_kw"] >= 0.0
+    # Row 1 still discharges the 0.1 kWh above the floor, limited from -1.6 kW.
+    assert rows[1]["action"] == "self_consume"
+    assert rows[1]["battery_kw"] == pytest.approx(-0.4, abs=2e-3)
+    assert rows[1]["import_kw"] == pytest.approx(1.6, abs=2e-3)
+    assert rows[1]["soc_kwh"] == pytest.approx(floor, abs=2e-3)
+    # Rows at the floor are held at 0 kW, not self_consume with a negative power.
+    for row in rows[2:]:
+        assert (row["action"], row["battery_kw"]) == ("hold", 0.0)
+        assert row["reason"] == "reserve_floor_hold"
+        assert row["import_kw"] == pytest.approx(2.0)
+    assert policy != write  # the floor test sets the two floors apart
+
+
+def test_rows_without_a_rewrite_are_unchanged_by_the_limit():
+    view = _carry_view(socs=(3.0, 3.0, 3.5, 3.5, 4.0), soc0=3.0)
+    plain = lp_series_rows(view, _Limits(), executed_floor_percent=41.0)
+    assert [r["soc_kwh"] for r in plain] == [3.0, 3.0, 3.5, 3.5, 4.0]
+    assert [r["action"] for r in plain] == ["hold"] * 5
+
+
+@pytest.mark.parametrize(("emergency", "policy", "write", "reserve"), _FLOOR_CASES)
+def test_a_limited_row_matches_the_old_output_where_the_limit_does_not_bind(
+    emergency, policy, write, reserve
+):
+    # Plenty of energy above the floor: every row keeps the LP power and the
+    # shifted SoC, as before the change.
+    floor = write * 0.1
+    view = _plan_view([(0, 0, 0)] + [(0, 0.1, 0)] * 3)
+    for step, soc in zip(view.plan.steps, (9.0, 8.9, 8.8, 8.7), strict=True):
+        step.soc_kwh = soc
+    view = replace(view, soc0_kwh=floor + 3.0)
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=_record(START0),
+        max_discharge_kw=3.0,
+        effective_reserve_percent=reserve,
+        executed_floor_percent=write,
+    )
+    delta = rows[0]["soc_kwh"] - 9.0
+    assert [r["battery_kw"] for r in rows[1:]] == [-0.4, -0.4, -0.4]
+    assert [r["action"] for r in rows[1:]] == ["self_consume"] * 3
+    assert [r["soc_kwh"] for r in rows[1:]] == pytest.approx(
+        [8.9 + delta, 8.8 + delta, 8.7 + delta], abs=1e-3
+    )
 
 
 @pytest.mark.parametrize(
