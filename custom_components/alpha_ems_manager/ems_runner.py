@@ -201,6 +201,7 @@ from .ems.insight.evidence_sections import (
 )
 from .ems.insight.explain import Action, holding_benefit_explanation
 from .ems.insight.plan_execution import PlanExecutionTrace, UnplannedQuarter
+from .ems.insight.plan_inputs import build_plan_input_record
 from .ems.insight.recovery_label import (
     RecoveryContext,
     RecoveryStep,
@@ -256,7 +257,7 @@ from .ems.planner.fallback import (
     FallbackReason,
     choose,
 )
-from .ems.planner.loop import SEASON, PlannerLoop, PlannerOutcome
+from .ems.planner.loop import PRICE_SET, SEASON, PlannerLoop, PlannerOutcome
 from .ems.planner.restart_marker import (
     PLAN_SLOT,
     FirstActionGate,
@@ -2526,6 +2527,11 @@ class ShadowRunner:
     _last_round_at: datetime | None = None
     #: Netting budget of the last bridge run (diagnostics only), or ``None``.
     netting: dict[str, Any] | None = None
+    #: Hour (tz-aware, floored) of the last stored plan-input record.
+    _plan_input_hour: datetime | None = None
+    #: Plan-input records stored / refused by the evidence store (diagnostics).
+    plan_inputs_written: int = 0
+    plan_inputs_refused: int = 0
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
     #: When the last price event was seen and not yet answered by a replan.
@@ -2867,6 +2873,10 @@ class ShadowRunner:
                 self._record_committed(inputs, outcome.plan, now, view, snapshot)
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
+            try:
+                self._record_plan_inputs(coordinator, inputs, outcome, now)
+            except Exception:
+                _LOGGER.debug("Plan-input record failed", exc_info=True)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
                 step = outcome.plan.steps[0]
@@ -3289,6 +3299,28 @@ class ShadowRunner:
             for start, _market, imp, exp in rows
             if imp is not None and exp is not None and _finite(imp) and _finite(exp)
         }
+
+    def _record_plan_inputs(
+        self, coordinator: Any, inputs: Any, outcome: Any, now: datetime
+    ) -> None:
+        """Store one plan-input record per hour and on every price_set/season.
+
+        Read-only on the plan; the caller wraps this in try/except.
+        """
+        store = getattr(coordinator, "evidence_store", None)
+        if store is None:
+            return
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        if outcome.trigger not in (PRICE_SET, SEASON) and self._plan_input_hour == hour:
+            return
+        record = build_plan_input_record(
+            inputs.problem, outcome.plan, outcome.trigger, now
+        )
+        if store.append_plan_input(now.date().isoformat(), record):
+            self._plan_input_hour = hour
+            self.plan_inputs_written += 1
+        else:
+            self.plan_inputs_refused += 1
 
     def _record_committed(
         self,
