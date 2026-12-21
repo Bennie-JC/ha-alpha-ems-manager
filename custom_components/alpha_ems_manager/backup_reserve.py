@@ -60,6 +60,11 @@ FINANCIAL_SMALL_DROP_PCT: Final = 5
 #: Daily writes of the combined raise cap kept for restoring a released hold
 #: (``KIND_FINANCIAL_REASSERT``): plan updates may use only the rest.
 FINANCIAL_RESTORE_RESERVED_WRITES: Final = 1
+#: Of the plan-raise slots, how many an intraday hold raise leaves for a raise
+#: that protects a planned grid charge (internal constant, not an option).
+FINANCIAL_CHARGE_PROTECT_WRITES: Final = 1
+#: A charge row starting within this horizon counts as a planned charge.
+FINANCIAL_CHARGE_PROTECT_HORIZON_S: Final = 24 * 3600.0
 #: ... and not sooner than this after the previous financial move.
 FINANCIAL_MIN_HOLD_S: Final = 30 * 60.0
 #: A financial raise always ends: at most this long, and never without an end.
@@ -137,6 +142,18 @@ READBACK_SETTLE_S: Final = 2.0
 ReadFn = Callable[[int, int], Awaitable[list[int]]]
 #: ``(register, level_percent)``; the scale is applied at the write site.
 WriteFn = Callable[[int, int], Awaitable[None]]
+
+
+def _financial_plan_slots(charge_ahead: bool, protects_charge: bool) -> int:
+    """Daily slots a KIND_FINANCIAL raise may use (shared by every reader).
+
+    An intraday hold raise leaves ``FINANCIAL_CHARGE_PROTECT_WRITES`` back while
+    a charge lies ahead; the raise that protects that charge may use them.
+    """
+    slots = FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
+    if charge_ahead and not protects_charge:
+        slots -= FINANCIAL_CHARGE_PROTECT_WRITES
+    return slots
 
 
 class BackupReserveWriteDisabled(RuntimeError):
@@ -433,6 +450,8 @@ class BackupReserveWriter:
         #: A release the coordinator withheld for a low-benefit charge:
         #: ``{reason, benefit_eur, at}``; None when nothing is withheld.
         self.release_withheld: dict[str, Any] | None = None
+        self.charge_ahead = False
+        self.protects_charge = False
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -795,6 +814,8 @@ class BackupReserveWriter:
         soc_pct: float | None = None,
         season_reserve_pct: float | None = None,
         financial_benefit_eur: float | None = None,
+        charge_ahead: bool | None = None,
+        protects_charge: bool | None = None,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back.
 
@@ -802,6 +823,10 @@ class BackupReserveWriter:
         low-benefit counter; no write decision reads it.
         """
         self._write_benefit_eur = financial_benefit_eur
+        if charge_ahead is not None:
+            self.charge_ahead = charge_ahead
+        if protects_charge is not None:
+            self.protects_charge = protects_charge
         self._now = now
         self._last_soc = soc_pct
         self.release_enabled = release_enabled
@@ -895,6 +920,7 @@ class BackupReserveWriter:
             reference,
             kind,
             interval_applies=self._start_return_pending,
+            plan_slots=_financial_plan_slots(self.charge_ahead, self.protects_charge),
         )
         if held is not None:
             self.last_decision_reason = f"{DECISION_HELD_BACK}:{held}"
@@ -1020,6 +1046,7 @@ class BackupReserveWriter:
         reference: int | None,
         kind: str = KIND_EMERGENCY,
         interval_applies: bool = False,
+        plan_slots: int | None = None,
     ) -> str | None:
         """Why the change waits, or ``None`` when it may be written now.
 
@@ -1036,16 +1063,14 @@ class BackupReserveWriter:
                 return REASON_PENDING_INTERVAL
             return None
         if kind in (KIND_FINANCIAL, KIND_FINANCIAL_REASSERT):
+            if plan_slots is None:
+                plan_slots = _financial_plan_slots(False, False)
             if (
                 ledger.financial_today + ledger.financial_reassert_today
                 >= RAISE_MAX_WRITES_PER_DAY
             ):
                 return REASON_PENDING_DAILY_CAP
-            if (
-                kind == KIND_FINANCIAL
-                and ledger.financial_today
-                >= FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
-            ):
+            if kind == KIND_FINANCIAL and ledger.financial_today >= plan_slots:
                 return REASON_PENDING_DAILY_CAP
             return None if ledger.allows_interval(now) else REASON_PENDING_INTERVAL
         if ledger.today >= MAX_WRITES_PER_DAY:
@@ -1232,7 +1257,7 @@ class BackupReserveWriter:
             ledger.financial_today + ledger.financial_reassert_today
             < RAISE_MAX_WRITES_PER_DAY
             and ledger.financial_today
-            < FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
+            < _financial_plan_slots(self.charge_ahead, self.protects_charge)
         )
 
     def financial_restore_available(self, now_utc: float) -> bool:
@@ -1282,8 +1307,7 @@ class BackupReserveWriter:
         return max(
             0,
             min(
-                FINANCIAL_MAX_WRITES_PER_DAY
-                - FINANCIAL_RESTORE_RESERVED_WRITES
+                _financial_plan_slots(self.charge_ahead, self.protects_charge)
                 - ledger.financial_today,
                 RAISE_MAX_WRITES_PER_DAY
                 - ledger.financial_today
@@ -1353,6 +1377,7 @@ class BackupReserveWriter:
             "financial_hold_available": self.financial_hold_available,
             "financial_writes_remaining": self.financial_writes_remaining,
             "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
+            "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
             "write_log_today": [dict(e) for e in self._real.write_log],
             "financial_write_summary": {
                 "low_benefit_writes": self._real.low_benefit_writes_today,

@@ -111,6 +111,7 @@ from .alphaess_recognition import (
 from .api import load_forecast_from
 from .backup_reserve import (
     CHARGE_START_MIN_HEADROOM_KWH,
+    FINANCIAL_CHARGE_PROTECT_HORIZON_S,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_HOLD_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
@@ -631,8 +632,10 @@ from .ems.execution.export_gate import (
 )
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import (
+    charge_ahead,
     charge_row_now,
     financial_reserve_target,
+    hold_window_protects_charge,
     hold_window_seconds,
 )
 from .ems.execution.translate import ACTION_HOLD
@@ -3646,6 +3649,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not rows and _keep_restored_anchor(self, now):
             return {}  # plan not built yet: the restored anchor waits
         soc = self._read_soc_percent()
+        # Tell the writer whether a charge lies ahead and whether a raise now
+        # would protect it, so an intraday hold keeps a slot back for it.
+        ahead = charge_ahead(rows, now, FINANCIAL_CHARGE_PROTECT_HORIZON_S)
+        protects = ahead and hold_window_protects_charge(rows, now)
+        flag_writer = getattr(self, "backup_reserve", None)
+        if flag_writer is not None:
+            flag_writer.charge_ahead = ahead
+            flag_writer.protects_charge = protects
         result = financial_reserve_target(
             rows,
             soc,
@@ -3757,6 +3768,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "soc_pct": soc,
             # Estimate for the write log and the low-benefit counter only.
             "financial_benefit_eur": handover_benefit,
+            "charge_ahead": ahead,
+            "protects_charge": protects,
         }
 
     async def _async_backup_reserve_step(self, now: datetime) -> None:

@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_TIMER,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_CHARGE_PROTECT_WRITES,
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from custom_components.alpha_ems_manager.diagnostics import (
@@ -1336,6 +1337,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert not [k for k in guard if k.startswith("fallback_hold_")]
     # #3254: the daily write slots kept for restoring a released hold.
     assert guard["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
+    assert guard["financial_charge_slots_reserved"] == FINANCIAL_CHARGE_PROTECT_WRITES
     # #3385: the persistent daily summary of wasted financial writes.
     assert guard["financial_write_summary"] == {
         "low_benefit_writes": 0,

@@ -16,7 +16,9 @@ from custom_components.alpha_ems_manager.ems.execution import (
     financial_reserve_target as module,
 )
 from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target import (
+    charge_ahead,
     financial_reserve_target,
+    hold_window_protects_charge,
     hold_window_seconds,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
@@ -217,3 +219,37 @@ def test_hold_window_seconds_is_zero_without_a_covering_hold_row() -> None:
 def test_hold_window_seconds_runs_from_the_row_covering_now() -> None:
     rows = _hold_rows(*"hhh")
     assert hold_window_seconds(rows, START + timedelta(minutes=20)) == 1800.0
+
+
+def _plan(*specs):
+    return [_row(k, a, kw) for k, a, kw in specs]
+
+
+def test_charge_ahead_horizon_boundary() -> None:
+    horizon = 4 * 900.0
+    exactly = _plan((0, "hold", 0.0), (4, "charge", 3.0))
+    beyond = _plan((0, "hold", 0.0), (5, "charge", 3.0))
+    assert charge_ahead(exactly, START, horizon) is True
+    assert charge_ahead(beyond, START, horizon) is False
+
+
+def test_charge_ahead_ignores_a_charge_row_already_started() -> None:
+    past = _plan((0, "charge", 3.0), (1, "hold", 0.0))
+    assert charge_ahead(past, START, 24 * 3600.0) is False
+    assert charge_ahead(past, START - timedelta(minutes=1), 24 * 3600.0) is True
+
+
+def test_charge_ahead_needs_a_charging_power() -> None:
+    rows = _plan((0, "hold", 0.0), (1, "discharge", -3.0), (2, "hold", 0.005))
+    assert charge_ahead(rows, START, 24 * 3600.0) is False
+
+
+def test_hold_window_protects_charge_only_when_it_ends_at_a_charge() -> None:
+    to_charge = _plan((0, "hold", 0.0), (1, "hold", 0.0), (2, "charge", 3.0))
+    to_discharge = _plan((0, "hold", 0.0), (1, "discharge", -3.0), (2, "charge", 3.0))
+    open_end = _plan((0, "hold", 0.0), (1, "hold", 0.0))
+    not_hold = _plan((0, "charge", 3.0), (1, "hold", 0.0))
+    assert hold_window_protects_charge(to_charge, START) is True
+    assert hold_window_protects_charge(to_discharge, START) is False
+    assert hold_window_protects_charge(open_end, START) is False
+    assert hold_window_protects_charge(not_hold, START) is False

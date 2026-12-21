@@ -1095,3 +1095,47 @@ def test_the_hold_defaults_and_the_daily_cap() -> None:
     assert FINANCIAL_HOLD_MIN_BENEFIT_EUR == FINANCIAL_RELEASE_MIN_BENEFIT_EUR
     assert FINANCIAL_HOLD_MIN_QUARTERS == 2
     assert FINANCIAL_MAX_WRITES_PER_DAY == 4
+
+
+@pytest.mark.parametrize(
+    ("specs", "ahead", "protects", "slots"),
+    [
+        # hold -> charge: the raise protects the charge
+        ([(0, "hold", 0.0), (30, "hold", 0.0), (60, "charge", 3.0)], True, True, 3),
+        # hold -> discharge, a charge later: an intraday hold
+        (
+            [(0, "hold", 0.0), (60, "discharge", -3.0), (120, "charge", 3.0)],
+            True,
+            False,
+            2,
+        ),
+        # no charge in the horizon
+        ([(0, "hold", 0.0), (60, "discharge", -3.0)], False, False, 3),
+    ],
+)
+@pytest.mark.parametrize("reserve_state", ["off", "on-not-raised", "on-raised"])
+def test_handover_flags_the_writer_and_the_gate_follows(
+    monkeypatch, specs, ahead, protects, slots, reserve_state
+) -> None:
+    rows = _rows(*specs)
+    h = _Handover(monkeypatch, soc=55.5, rows=rows)
+    writer = BackupReserveWriter()
+    h.coord.backup_reserve = writer
+    h.coord._reserve_percent_now = lambda: {
+        "off": None,
+        "on-not-raised": 20.0,
+        "on-raised": 40.0,
+    }[reserve_state]
+    writer._real.day = START.date().isoformat()  # today: no rollover reset
+    writer._real.financial_today = 2  # old rule: one slot left
+    out = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(h.coord)(START)
+    assert (writer.charge_ahead, writer.protects_charge) == (ahead, protects)
+    assert writer.financial_writes_remaining == max(0, slots - 2)
+    if ahead and not protects:
+        assert out == {}  # gate: no slot left for an intraday hold
+        assert writer.financial_hold_available is False
+    else:
+        assert out["financial_target"] == 55.0
+        assert out["charge_ahead"] is ahead
+        assert out["protects_charge"] is protects
+        assert writer.financial_hold_available is True
