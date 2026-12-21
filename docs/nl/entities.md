@@ -438,7 +438,7 @@ prijs). Onbekend zonder prijzen.
 en 30d-venster). **Attributen:** `samples`, `window` (zolang bekend), `samples_7d`,
 `samples_30d` en `reason` (`too_few_samples`, `trend_bias_missing` of
 `active_predictor_missing` zolang onbekend). Dit is niet de op WAPE gebaseerde
-nauwkeurigheid in het kwaliteitsrapport van de diagnostiek, dus de twee cijfers verschillen.
+nauwkeurigheid in het kwaliteitsrapport van de diagnostiek, dus de twee cijfers verschillen. Tot er een challenger-voorspelling is uitgegeven blijft de sensor onbekend met `unavailable_reason` `no_challenger_forecast` (`comparison_disabled` als de vergelijking bewust uit staat).
 
 ### Plansensoren en plan_source
 
@@ -555,7 +555,7 @@ nooit `0`.
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies; alleen aangemaakt als een apparaat de rol uitstelbaar heeft |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
-| Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data |
+| Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.

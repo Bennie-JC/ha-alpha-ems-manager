@@ -449,7 +449,7 @@ price). Unknown without prices.
 and 30d windows). **Attributes:** `samples`, `window` (while known), `samples_7d`,
 `samples_30d` and `reason` (`too_few_samples`, `trend_bias_missing` or
 `active_predictor_missing` while unknown). This is not the WAPE-based accuracy in the
-diagnostics quality report, so the two figures differ.
+diagnostics quality report, so the two figures differ. Until a challenger forecast is issued it stays unknown with `unavailable_reason` `no_challenger_forecast` (`comparison_disabled` when the comparison is off by design).
 
 ### Plan sensors and plan_source
 
@@ -576,7 +576,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice; created only when a device has the deferrable role |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by twice the configured nominal capacity (the plan only as fallback); a proxy, not a battery-health measure |
-| Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data |
+| Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data. The load and COP sensors stay unknown with `unavailable_reason` `no_challenger_forecast` until a challenger forecast is issued (`comparison_disabled` when the comparison is off by design); the PV sensor stays unknown with `no_pv_forecast_issued` until a PV forecast is issued |
 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
 `export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
