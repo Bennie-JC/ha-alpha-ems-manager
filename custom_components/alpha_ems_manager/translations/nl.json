@@ -2210,6 +2210,21 @@
         }
       }
     },
+    "dashboard_outdated": {
+      "title": "Je Alpha EMS-dashboard is verouderd",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Dashboard opnieuw opbouwen",
+            "description": "Er is een nieuwer Alpha EMS-dashboard beschikbaar, maar je aangepaste versie is ongemoeid gelaten. Bevestig om het te vervangen door het nieuwe. Je huidige dashboard wordt eerst als back-up bewaard."
+          }
+        },
+        "abort": {
+          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
+          "rebuild_failed": "Het dashboard kon niet opnieuw worden opgebouwd. Je dashboard is niet gewijzigd en de back-up blijft bewaard."
+        }
+      }
+    },
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",
       "description": "De lokale registeroverschrijving is ongeldig of het meegeleverde leveranciersregister is onleesbaar (redencode: {reason}). Alpha EMS gebruikt het meegeleverde register zolang dat kan, anders geldt er geen leveranciersprofiel. Herstel of verwijder het overschrijvingsbestand, of installeer de integratie opnieuw."

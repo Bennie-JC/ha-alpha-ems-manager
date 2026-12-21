@@ -183,9 +183,15 @@ def dashboard_issue_id(entry_id: str) -> str:
     return f"dashboard_modified_{entry_id}"
 
 
+def dashboard_outdated_issue_id(entry_id: str) -> str:
+    """Issue id of the fixable "dashboard is outdated" repair of one entry."""
+    return f"dashboard_outdated_{entry_id}"
+
+
 def clear_dashboard_issue(hass: Any, entry_id: str) -> None:
-    """Delete the repair issue (entry unload)."""
+    """Delete the legacy and the outdated repair issue (entry unload)."""
     ir.async_delete_issue(hass, DOMAIN, dashboard_issue_id(entry_id))
+    ir.async_delete_issue(hass, DOMAIN, dashboard_outdated_issue_id(entry_id))
 
 
 def clear_stale_dashboard_issues(hass: Any) -> None:
@@ -467,6 +473,24 @@ async def _run_locked(hass: Any, entry: Any, async_get_integration: Any) -> None
         info=info,
     )
     _record_state(entry.runtime_data, bool(config.auto_dashboard), action, info)
+    state = dashboard_state(entry.runtime_data)
+    issue_id = dashboard_outdated_issue_id(entry.entry_id)
+    if (
+        config.auto_dashboard
+        and action is DashboardAction.OWNER_MODIFIED
+        and state.get("stored_version") != state.get("generated_version")
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="dashboard_outdated",
+            data={"entry_id": entry.entry_id},
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def async_rebuild_dashboard(
@@ -528,6 +552,9 @@ async def async_rebuild_dashboard(
                     "language": language,
                     **backup_info,
                 },
+            )
+            ir.async_delete_issue(
+                hass, DOMAIN, dashboard_outdated_issue_id(entry.entry_id)
             )
     except DashboardUnavailable as err:
         _LOGGER.info("Alpha EMS dashboard rebuild skipped: %s", err)

@@ -2210,6 +2210,21 @@
         }
       }
     },
+    "dashboard_outdated": {
+      "title": "Your Alpha EMS dashboard is out of date",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Rebuild the dashboard",
+            "description": "A newer Alpha EMS dashboard is available, but your edited version was left untouched. Confirm to replace it with the new one. Your current dashboard is saved as a backup first."
+          }
+        },
+        "abort": {
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "rebuild_failed": "The dashboard could not be rebuilt. Your dashboard was not changed and the backup is kept."
+        }
+      }
+    },
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",
       "description": "The local registry override is invalid or the bundled supplier registry is unreadable (reason code: {reason}). Alpha EMS keeps using the bundled registry when it can, otherwise no supplier profile applies. Fix or remove the override file, or reinstall the integration."
