@@ -44,7 +44,7 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     },
     ("frank-energie", D("2027-01-01")): {
         # Unpublished: the registry lists these as missing (null, never 0).
-        ("purchase_markup", None): (None, "supplier_cost", False, False),
+        ("purchase_markup", None): (0.01815, "supplier_cost", True, True),
         ("fixed_monthly", None): (None, "fixed_cost", False, False),
         ("feed_in_markup", None): (0.5, "compensation", False, True),
     },
