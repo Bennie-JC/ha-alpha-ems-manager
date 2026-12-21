@@ -52,6 +52,7 @@ from ..ems_insight_inputs import (
     MIN_HINDSIGHT_COVERAGE_QUARTERS,
     build_day_inputs,
     build_missed_problem,
+    count_covered_quarters,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -251,10 +252,18 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 if not prices
                 else "incomplete_inputs"
             )
+            counts: dict[str, int] = {}
+            if reason == "incomplete_inputs":
+                counts = {
+                    "coverage_quarters": count_covered_quarters(record, prices, tz),
+                    "min_coverage_quarters": MIN_HINDSIGHT_COVERAGE_QUARTERS,
+                }
             _store_evaluation(
                 coord,
                 day,
-                not_computed_record(reason, assumptions=settlement_assumptions(coord)),
+                not_computed_record(
+                    reason, assumptions=settlement_assumptions(coord), **counts
+                ),
             )
             _store_regret(coord, day, unavailable_record(reason))
             return
