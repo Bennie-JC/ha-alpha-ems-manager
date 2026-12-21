@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager import alphaess_device as device
 from custom_components.alpha_ems_manager import backup_reserve as br
 from custom_components.alpha_ems_manager.backup_reserve import (
     FALLBACK_EMERGENCY_PCT,
+    FINANCIAL_CHARGE_PROTECT_WRITES,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
@@ -29,6 +30,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     WRITE_LOG_MAX,
     BackupReserveWriteDisabled,
     BackupReserveWriter,
+    _financial_plan_slots,
     effective_reserve,
     target_level,
     write_backup_reserve_register_disabled,
@@ -448,6 +450,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_hold_available",
         "financial_writes_remaining",
         "financial_slots_reserved",
+        "financial_charge_slots_reserved",
         "write_log_today",
         "financial_write_summary",
         "financial_target",
@@ -683,7 +686,15 @@ EMERGENCY_STATES = [
 ]
 
 
-async def _fin(driver, reserve, target, soc=90.0, until="auto", outage=False):
+async def _fin(
+    driver,
+    reserve,
+    target,
+    soc=90.0,
+    until="auto",
+    outage=False,
+    **flags,
+):
     if until == "auto":  # a raise needs an end time (P-1540)
         until = driver.t + 3600.0
     await driver.writer.async_step(
@@ -698,6 +709,7 @@ async def _fin(driver, reserve, target, soc=90.0, until="auto", outage=False):
         financial_target=target,
         financial_until=until,
         soc_pct=soc,
+        **flags,
     )
     driver.t += CYCLE_S
 
@@ -2174,3 +2186,66 @@ async def test_write_decisions_do_not_depend_on_the_benefit(
     baseline = await _write_sequence(hub, None)
     assert len(baseline) >= 2
     assert await _write_sequence(hub, benefit) == baseline
+
+
+_OLD_SLOTS = FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
+
+
+@pytest.mark.parametrize("protects", [False, True])
+@pytest.mark.parametrize("ahead", [False, True])
+@pytest.mark.parametrize("used", range(FINANCIAL_MAX_WRITES_PER_DAY + 1))
+def test_charge_slot_limit_agrees_across_the_three_readers(
+    used: int, ahead: bool, protects: bool
+) -> None:
+    """AC-1..AC-4: limit, availability, remaining and ``_held_back`` agree."""
+    writer = BackupReserveWriter()
+    writer.charge_ahead = ahead
+    writer.protects_charge = protects
+    writer._real.financial_today = used
+    reserved = FINANCIAL_CHARGE_PROTECT_WRITES if ahead and not protects else 0
+    slots = _OLD_SLOTS - reserved
+    assert _financial_plan_slots(ahead, protects) == slots
+    held = BackupReserveWriter._held_back(
+        writer._real,
+        1e9,
+        False,
+        60,
+        None,
+        KIND_FINANCIAL,
+        plan_slots=_financial_plan_slots(ahead, protects),
+    )
+    refused = held == "pending_daily_cap"
+    assert refused == (used >= slots)
+    assert writer.financial_hold_available is (used < slots)
+    assert writer.financial_writes_remaining == max(0, slots - used)
+    # The restore never sees the charge reserve.
+    restore = BackupReserveWriter._held_back(
+        writer._real,
+        1e9,
+        False,
+        60,
+        None,
+        KIND_FINANCIAL_REASSERT,
+        plan_slots=_financial_plan_slots(ahead, protects),
+    )
+    assert restore is None
+
+
+async def test_a_charge_ahead_hold_raise_is_refused_at_the_reserved_slot(
+    hub, armed_constants
+) -> None:
+    writer = _writer(hub)
+    driver = Driver(writer)
+    await _fin(driver, 20.0, None)  # opens today's ledger (a new day resets it)
+    writer._real.financial_today = _OLD_SLOTS - FINANCIAL_CHARGE_PROTECT_WRITES
+    n = len(hub.writes)
+    await _fin(driver, 20.0, 55.0, soc=55.5, charge_ahead=True, protects_charge=False)
+    assert len(hub.writes) == n
+    assert writer.last_decision_reason == "held_back:pending_daily_cap"
+    assert snap_reserved(writer) == FINANCIAL_CHARGE_PROTECT_WRITES
+    await _fin(driver, 20.0, 55.0, soc=55.5, charge_ahead=True, protects_charge=True)
+    assert hub.writes[-1][1] == 55
+
+
+def snap_reserved(writer: BackupReserveWriter) -> int:
+    return writer.snapshot()["financial_charge_slots_reserved"]
