@@ -6,8 +6,11 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-#: Market prices older than this (against ``now``) are dropped.
-HISTORY_RETENTION = timedelta(days=14)
+from ..ems.forecast.price import PROFILE_DAYS
+
+#: Market prices older than this (against ``now``) are dropped. One day more
+#: than the profile window, so the partial oldest local day stays complete.
+HISTORY_RETENTION = timedelta(days=PROFILE_DAYS + 1)
 
 
 def update_price_history(

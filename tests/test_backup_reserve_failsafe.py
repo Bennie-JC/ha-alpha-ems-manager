@@ -106,6 +106,196 @@ async def test_startup_with_an_expired_raise_writes_emergency_with_spent_budget(
     assert writer.target_pct == emergency
 
 
+def _expired(**extra: object) -> dict[str, object]:
+    return {
+        "day": DAY,
+        "financial_target": 80.0,
+        "financial_until": (T0 - timedelta(minutes=1)).isoformat(),
+        **extra,
+    }
+
+
+async def _outage_step(writer: BackupReserveWriter, at: datetime, reserve, outage):
+    mono = _MONO0 + (at - T0).total_seconds()
+    await writer.async_step(
+        now=mono,
+        day=DAY,
+        now_iso=at.isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=reserve,
+        cutoff_pct=10.0,
+        outage_suspected=outage,
+    )
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_waits_for_the_readback_then_writes_once(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    hub.fail_read = True  # no fresh read-back yet
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    assert writer.snapshot()["last_start_path"] == "expired_at_start"
+    await _step(writer, T0, reserve)
+    assert hub.writes == []  # never write blind
+    hub.fail_read = False
+    await _step(writer, T0 + timedelta(seconds=30), reserve)
+    assert hub.writes == [(hub.writes[0][0], emergency)]
+    await _step(writer, T0 + timedelta(minutes=30), reserve)
+    assert len(hub.writes) == 1
+    assert writer._start_return_pending is False
+    assert writer.snapshot()["last_start_path"] == "expired_at_start"
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_with_the_register_at_base_writes_nothing(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = emergency
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    assert writer._start_return_pending is False
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_waits_for_the_interval_then_writes(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    writer._real.last_at = _MONO0 - 300  # the last write was 5 minutes ago
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    assert writer.last_decision_reason == "held_back:pending_interval"
+    await _step(writer, T0 + timedelta(minutes=11), reserve)
+    assert [lvl for _, lvl in hub.writes] == [emergency]
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_ignores_the_daily_budget(reserve, emergency) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    _restore(
+        writer,
+        _expired(
+            today=MAX_WRITES_PER_DAY,
+            financial_today=99,
+            last_at=(T0 - timedelta(hours=1)).isoformat(),
+        ),
+        T0,
+    )
+    await _step(writer, T0, reserve)
+    assert [lvl for _, lvl in hub.writes] == [emergency]
+    assert writer.to_dict()["financial_end_today"] == 1
+
+
+@pytest.mark.parametrize("outage", [True, None])
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_is_not_written_during_an_outage(
+    reserve, emergency, outage
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    await _outage_step(writer, T0, reserve, outage)
+    assert hub.writes == []
+    assert writer._start_return_pending is True
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_failed_write_is_retried_on_later_steps(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    hub.drop_write = True  # the write is ignored: read-back mismatch
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    await _step(writer, T0, reserve)
+    assert len(hub.writes) == 1  # no retry loop inside one step
+    assert writer.mismatch
+    assert writer._fin_raised and writer._start_return_pending
+    # inside the interval: held back, not written
+    await _step(writer, T0 + timedelta(minutes=5), reserve)
+    assert len(hub.writes) == 1
+    # next step after the interval: retried, once per step, still unended
+    await _step(writer, T0 + timedelta(minutes=20), reserve)
+    assert len(hub.writes) == 2
+    assert writer._fin_raised and writer._start_return_pending
+    # the inverter now honours the write: the return completes, no more writes
+    hub.drop_write = False
+    await _step(writer, T0 + timedelta(minutes=40), reserve)
+    assert len(hub.writes) == 3
+    assert [lvl for _, lvl in hub.writes] == [emergency] * 3
+    assert not writer.mismatch
+    assert not writer._fin_raised and not writer._start_return_pending
+    await _step(writer, T0 + timedelta(minutes=60), reserve)
+    assert len(hub.writes) == 3
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_in_run_end_of_a_raise_still_bypasses_the_interval(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    until = T0 + timedelta(hours=2)
+    _restore(
+        writer,
+        {
+            "day": DAY,
+            "financial_target": 80.0,
+            "financial_until": until.isoformat(),
+            "last_at": (until - timedelta(minutes=1)).isoformat(),
+        },
+        T0,
+    )
+    assert writer.snapshot()["last_start_path"] == "kept_at_start"
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    # the stored end passes with a write 1 min old: financial_end ignores the interval
+    writer._start_return_pending = False
+    writer._real.last_at = _MONO0 + (until - T0).total_seconds() - 5
+    await _step(writer, until + timedelta(seconds=1), reserve)
+    assert [lvl for _, lvl in hub.writes] == [emergency]
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_kept_start_with_no_readback_writes_nothing(reserve, emergency) -> None:
+    hub = FakeHub()
+    hub.fail_read = True
+    writer = _writer(hub)
+    _restore(
+        writer,
+        {
+            "day": DAY,
+            "financial_target": 80.0,
+            "financial_until": (T0 + timedelta(hours=2)).isoformat(),
+        },
+        T0,
+    )
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    assert writer.snapshot()["last_start_path"] == "kept_at_start"
+
+
+def test_no_stored_raise_sets_no_start_path() -> None:
+    writer = _writer(FakeHub())
+    _restore(writer, {"day": DAY}, T0)
+    assert writer.snapshot()["last_start_path"] is None
+
+
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
 async def test_a_valid_stored_raise_is_kept_until_its_end(reserve, emergency) -> None:
     hub = FakeHub()
@@ -213,6 +403,8 @@ def _coordinator(writer):
         "_bind_backup_reserve_writer",
         "_async_run_backup_reserve_step",
         "async_release_financial_reserve",
+        "async_keep_financial_reserve",
+        "_persist_backup_reserve_section",
     ):
         setattr(coord, name, getattr(AlphaEmsCoordinator, name).__get__(coord))
     return coord
@@ -236,6 +428,7 @@ async def test_unload_with_a_raise_writes_emergency_and_without_writes_nothing(
     writer._real.today = MAX_WRITES_PER_DAY
     await coord.async_release_financial_reserve()
     assert hub.writes[-1][1] == 20
+    assert coord.saved[-1][1]["last_unload_path"] == "released_on_disable"
     assert coord.saved[-1][0] == "backup_reserve"
     assert coord.saved[-1][1]["financial_target"] is None
     n = len(hub.writes)
@@ -246,13 +439,70 @@ async def test_unload_with_a_raise_writes_emergency_and_without_writes_nothing(
 # -- wiring: async_unload_entry --------------------------------------------------
 
 
-async def test_unload_entry_releases_the_raise_before_the_shutdown(
+async def test_a_kept_raise_writes_nothing_and_is_stored(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "read_discharge_cutoff_percent", lambda hass: 10.0)
+    hub = FakeHub()
+    writer = _writer(hub)
+    coord = _coordinator(writer)
+
+    await coord.async_keep_financial_reserve()  # nothing raised: no claim
+    assert (hub.writes, coord.saved, writer.last_unload_path) == ([], [], None)
+
+    await _step(writer, T0, 20.0, target=80.0, until_s=3600.0)
+    n = len(hub.writes)
+    coord.saved.clear()
+    await coord.async_keep_financial_reserve()
+    assert len(hub.writes) == n
+    section = coord.saved[-1][1]
+    assert section["last_unload_path"] == "kept_on_unload"
+    assert section["financial_target"] == 80.0
+    assert section["financial_until"] is not None
+
+
+async def test_unload_entry_keeps_the_raise_before_the_shutdown(
     hass, setup_integration
 ) -> None:
-    """The real unload path awaits the release first, then the shutdown."""
+    """Normal unload: keep (stores) before the shutdown, flush after it."""
     from unittest.mock import patch
 
     from custom_components.alpha_ems_manager import async_unload_entry
+
+    coordinator = setup_integration.runtime_data
+    order: list[str] = []
+
+    async def shutdown() -> None:
+        order.append("shutdown")
+
+    async def flush() -> None:
+        order.append("flush")
+
+    def set_section(key, value) -> None:
+        order.append(f"set_section:{key}")
+
+    release = AsyncMock()
+    writer = coordinator._bind_backup_reserve_writer()
+    with (
+        patch.object(coordinator, "async_release_financial_reserve", release),
+        patch.object(coordinator, "async_shutdown", shutdown),
+        patch.object(type(writer), "financial_active", True),
+        patch.object(coordinator.runtime_store, "set_section", set_section),
+        patch.object(coordinator.runtime_store, "async_flush", flush),
+    ):
+        assert await async_unload_entry(hass, setup_integration)
+    assert order.index("set_section:backup_reserve") < order.index("shutdown")
+    assert order.index("shutdown") < order.index("flush")
+    release.assert_not_awaited()
+
+
+async def test_unload_entry_releases_a_disabled_entry_before_the_shutdown(
+    hass, setup_integration
+) -> None:
+    """A disabled entry releases the raise first, then the shutdown."""
+    from unittest.mock import patch
+
+    from homeassistant.config_entries import ConfigEntryDisabler
 
     coordinator = setup_integration.runtime_data
     order: list[str] = []
@@ -263,12 +513,18 @@ async def test_unload_entry_releases_the_raise_before_the_shutdown(
     async def shutdown() -> None:
         order.append("shutdown")
 
+    keep = AsyncMock()
     with (
         patch.object(coordinator, "async_release_financial_reserve", release),
+        patch.object(coordinator, "async_keep_financial_reserve", keep),
         patch.object(coordinator, "async_shutdown", shutdown),
     ):
-        assert await async_unload_entry(hass, setup_integration)
+        # The real core call sets ``disabled_by`` before it unloads the entry.
+        await hass.config_entries.async_set_disabled_by(
+            setup_integration.entry_id, ConfigEntryDisabler.USER
+        )
     assert order == ["release", "shutdown"]
+    keep.assert_not_awaited()
 
 
 async def test_a_failed_platform_unload_releases_nothing(

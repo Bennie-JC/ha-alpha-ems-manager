@@ -59,6 +59,8 @@ FALLBACK_REASONS = frozenset(
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
 PRICE_SOURCES = frozenset({"supplier", "local_forecast"})
 SUPPLIER_STATES = frozenset({"available", "unavailable"})
+FORECAST_MODES = frozenset({"profile", "flat", "none"})
+FORECAST_QUALITIES = frozenset({"ok", "low"})
 #: Why no missed-value figure exists: ``no_closed_day`` (nothing stored yet),
 #: ``not_computed`` (stored without a usable reason) or the stored reason.
 MISSED_REASONS = frozenset(
@@ -334,6 +336,9 @@ def _price_fill(fill: Any) -> dict[str, Any]:
         "supplier_tomorrow_state": _enum(
             get("supplier_tomorrow_state"), SUPPLIER_STATES
         ),
+        "forecast_mode": _enum(get("forecast_mode"), FORECAST_MODES),
+        "forecast_history_days": _count(get("forecast_history_days")),
+        "forecast_quality": _enum(get("forecast_quality"), FORECAST_QUALITIES),
     }
 
 

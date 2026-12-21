@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.89]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.89.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.89.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Added
+
+- Backup reserve: a normal unload keeps a financial raise (`last_unload_path` = `kept_on_unload`); only a disabled entry releases it (`released_on_disable`); removing the entry releases a kept raise. (#3346, #3347)
+- Backup reserve: an expired stored raise is returned to the base level at start through the managed write route (interval held, daily budget bypassed, retried each step); `last_start_path` records `kept_at_start` or `expired_at_start`. (#3361)
+- Diagnostics: `backup_reserve.readback_target_differs` and `readback_target_differs_since_s`. (#3363)
+- Diagnostics: `execution.published_age_s`, and `plan_id`, `row_start` and `row_end` on young `quarter_expired` stop records. (#3334, #3336)
+- Diagnostics: `ems_shadow.last_failure` for plan rounds that produced no plan. (#3362)
+- Diagnostics: price-fill `forecast_mode`, `forecast_history_days` and `forecast_quality`. (#3359)
+- Diagnostics: `dashboard.backup_config` (redacted, capped at 200 KiB) and `dashboard.backup_hash`. (#3358)
+- Diagnostics: `price.entry_cleared_in_options`, `price.entry_in_data` and `price.cross_check_note`. (#3364)
+- Net return sensors carry the attributes `baseline` (`house_without_battery`) and `basis_note`. (#3360)
+- CI: single `ci:heavy` gate on the PR heavy jobs with the light jobs on the light tier (#3339).
+- CI: the aarch64 smoke jobs stay on the arm runner; moving them to the own x64 pool under QEMU emulation (#3338) is deferred, because the emulation failed on the current CI pool (exec format error).
+
+### Changed
+
+- A hold quarter refused with the `nothing_to_command` verdict is reported as the refusal `nothing_to_command`, not `unsafe`. (#3335)
+- The price history is seeded from the complete past days of the own price archive at startup; the history retention is `PROFILE_DAYS + 1` days (was 14). (#3357)
+- `price.entry_selected` follows the price entry discovery rule: an empty id counts as not selected. (#3364)
+- The planned battery power sensor reads the memoised plan series. (#3356)
+- Every `quarter_expired` stop is logged with plan id, row window and run age; the refresh path now records its stop. (#3334)
+
+### Fixed
+
+- A young run is no longer stopped by `quarter_expired` on the ended-row and `end_row` paths while its own quarter is still running. (#3334)
+
+### Documentation
+
+- The load forecast error trend sensor is documented as unknown while no challenger forecast exists (documentation and test only). (#3355)
+
 ## [1.0.0-beta.88]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.88.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.88.md). All proof is synthetic; nothing is proven on the installation yet.

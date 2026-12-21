@@ -380,7 +380,6 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
             ),
             "not computed: evidence store not available",
         ),
-        # Added on purpose by #3321 (bounded plan_inputs summary).
         "plan_inputs": {"reason": "not computed: plan inputs not available"},
     }
     empty = diagnostics.runtime_store_diagnostics(SimpleNamespace())

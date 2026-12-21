@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+from datetime import datetime
 from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
@@ -74,6 +75,31 @@ def _strings(value):
 
 def test_section_absent_before_first_run() -> None:
     assert ShadowRunner().diagnostics() is None
+
+
+def test_last_failure_is_null_after_successful_rounds() -> None:
+    assert _ran_runner(2).diagnostics()["last_failure"] is None
+
+
+def test_last_failure_holds_only_closed_strings_and_the_timestamp() -> None:
+    runner = _ran_runner(2)
+    runner.last_failure = {
+        "at": "2027-01-05T10:07:00+01:00",
+        "status": "timeout",
+        "reason": "quarter",
+        "input_reason": "ok",
+    }
+    block = runner.diagnostics()["last_failure"]
+    assert set(block) == {"at", "status", "reason", "input_reason"}
+    assert {v for k, v in block.items() if k != "at"} <= CLOSED | {
+        "skipped",
+        "timeout",
+        "infeasible",
+        "error",
+        "no_solver",
+        "no_inputs",
+    }
+    datetime.fromisoformat(block["at"])
 
 
 def test_p95_and_status_after_a_run() -> None:
@@ -198,6 +224,7 @@ async def test_diagnostics_include_the_section_only_after_a_run(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow = ShadowRunner()  # no round yet, not even a skipped one
     before = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert "ems_shadow" not in before
     coordinator.ems_shadow = _ran_runner(2)

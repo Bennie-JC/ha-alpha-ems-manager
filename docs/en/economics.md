@@ -319,6 +319,8 @@ days (`realized_eur`: import saving + export gain − wear, without the SoC reva
 | `sensor.alpha_ems_battery_return` | The same sum as a percentage of the net investment | Same window |
 | Net return today / this month (`ng_net_return_*`) | The same figures for the current day or month, also with the day in progress | Today / this month |
 
+Both net return sensors carry the attributes `baseline` (`house_without_battery`) and `basis_note`, a plain English string that is not translated: the figure is the saving against a house without a battery, not import minus export, and the stored-energy value (`soc_adjust_eur`, `soc_revaluation_eur`) is theoretical, not cash.
+
 So `economic_value` divided by the net investment is `battery_return`, and the closed days
 inside `ng_net_return_month` are part of the same sum. When no day is closed yet,
 `economic_value` is `unknown` with `unavailable_reason` `no_finalised_days` (or

@@ -435,6 +435,8 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "intended_write_pct",
         "readback_pct",
         "readback_age_s",
+        "readback_target_differs",
+        "readback_target_differs_since_s",
         "last_write_at",
         "writes_today",
         "writes_today_emergency",
@@ -458,6 +460,8 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "last_return_to_emergency_at",
         "release_failed",
         "release_failed_at",
+        "last_unload_path",
+        "last_start_path",
         "release_withheld",
         "mismatch",
         "armed",
@@ -890,6 +894,30 @@ def test_financial_end_today_round_trips_and_resets() -> None:
     nextday = BackupReserveWriter()
     nextday.restore(stored, day="d1", now=0.0, age_s=None)
     assert nextday.snapshot()["writes_today_financial_end"] == 0
+
+
+@pytest.mark.parametrize("path", ["kept_on_unload", "released_on_disable"])
+def test_last_unload_path_round_trips(path: str) -> None:
+    writer = BackupReserveWriter()
+    assert "last_unload_path" not in writer.to_dict()  # only written when set
+    writer.last_unload_path = path
+    same = BackupReserveWriter()
+    same.restore(writer.to_dict(), day="d0", now=0.0, age_s=None)
+    assert same.last_unload_path == path
+    assert same.snapshot()["last_unload_path"] == path
+
+
+@pytest.mark.parametrize("bad", ["garbage", 5, None, "", ["kept_on_unload"]], ids=repr)
+def test_a_corrupt_last_unload_path_restores_as_none(bad: object) -> None:
+    writer = BackupReserveWriter()
+    writer.restore(
+        {"day": "d0", "today": 0, "total": 0, "last_unload_path": bad},
+        day="d0",
+        now=0.0,
+        age_s=None,
+    )
+    assert writer.last_unload_path is None
+    assert writer.snapshot()["last_unload_path"] is None
 
 
 def test_a_ledger_without_financial_today_loads_and_round_trips() -> None:
@@ -1912,6 +1940,64 @@ async def test_refresh_never_writes_or_changes_mismatch_and_ledger(
     assert driver.writer.mismatch is False
     assert driver.writer.to_dict() == before
     assert driver.writer._busy is False
+
+
+async def test_differing_readback_is_flagged_with_a_growing_age(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    snap = driver.writer.snapshot()
+    assert snap["readback_target_differs"] is False
+    assert snap["readback_target_differs_since_s"] is None
+    t0 = driver.writer._readback_at + br.READBACK_REFRESH_S
+    t1 = t0 + br.READBACK_REFRESH_S
+    hub.value = 55
+    await driver.writer.async_refresh_readback_only(t0)
+    snap = driver.writer.snapshot(t0)
+    assert snap["readback_target_differs"] is True
+    assert snap["readback_target_differs_since_s"] == 0.0
+    snap = driver.writer.snapshot(t0 + 30.0)
+    assert snap["readback_target_differs"] is True
+    assert snap["readback_target_differs_since_s"] == 30.0
+    hub.value = 40
+    await driver.writer.async_refresh_readback_only(t1)
+    snap = driver.writer.snapshot(t1)
+    assert snap["readback_target_differs"] is False
+    assert snap["readback_target_differs_since_s"] is None
+    assert hub.writes == [(FAKE_REGISTER, 40)]
+
+
+async def test_stale_or_missing_readback_or_target_is_not_flagged(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    t0 = driver.writer._readback_at + br.READBACK_REFRESH_S
+    hub.value = 55
+    await driver.writer.async_refresh_readback_only(t0)
+    assert driver.writer.snapshot(t0)["readback_target_differs"] is True
+    stale = t0 + 2 * driver.writer.probe_interval_s + 1
+    snap = driver.writer.snapshot(stale)
+    assert snap["readback_target_differs"] is False
+    assert snap["readback_target_differs_since_s"] is None
+    driver.writer.target_pct = None
+    snap = driver.writer.snapshot(t0)
+    assert snap["readback_target_differs"] is False
+    assert snap["readback_target_differs_since_s"] is None
+    fresh = BackupReserveWriter().snapshot()
+    assert fresh["readback_target_differs"] is False
+    assert fresh["readback_target_differs_since_s"] is None
+
+
+async def test_a_step_that_changes_the_target_updates_the_tracker(
+    hub, armed_constants
+) -> None:
+    driver = await _armed_driver(hub)
+    driver.t = 1100.0
+    await driver.step(reserve=60.0)  # target 60, readback 40, write held
+    snap = driver.writer.snapshot(1100.0)
+    assert snap["target_pct"] == 60
+    assert snap["readback_target_differs"] is True
+    assert isinstance(snap["readback_target_differs_since_s"], float)
 
 
 async def test_readback_age_stays_bounded_in_a_simulated_run(

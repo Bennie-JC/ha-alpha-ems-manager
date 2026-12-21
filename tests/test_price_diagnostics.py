@@ -13,17 +13,20 @@ built to preserve, because a support request that loses any of them is unreadabl
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_FRANK_ENTRY_ID,
     PRICE_CROSS_CHECK_AGREES,
     PRICE_EXPORT_BASIS_ADJUSTMENT,
     PRICE_MAPPING_VERSION,
     PRICE_TOMORROW_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_ENTITY_MISSING,
 )
+from custom_components.alpha_ems_manager.coordinator import SourceConfig
 from custom_components.alpha_ems_manager.diagnostics import (
     REASON_NOT_BUILT,
     async_get_config_entry_diagnostics,
@@ -569,3 +572,71 @@ def test_the_price_source_block_key_set_is_pinned() -> None:
         "backfill_last_run",
         "backfill_reason",
     }
+
+
+async def _price_with_entry_id(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    *,
+    data_id: object,
+    options: dict | None,
+) -> dict:
+    """Rebuild the live config from chosen data/options and download the block."""
+    coordinator = entry.runtime_data
+    new_data = {**entry.data, CONF_FRANK_ENTRY_ID: data_id}
+    new_options = {
+        k: v for k, v in entry.options.items() if k != CONF_FRANK_ENTRY_ID
+    } | (options or {})
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        hass.config_entries.async_update_entry(
+            entry, data=new_data, options=new_options
+        )
+    coordinator.config = SourceConfig.from_entry(entry)
+    return await download(hass, entry)
+
+
+async def test_entry_selected_follows_truthiness_of_the_effective_id(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Empty string and None read as not selected; a real id reads selected."""
+    for value, expected in (("", False), (None, False), ("abc123", True)):
+        price = await _price_with_entry_id(
+            hass, setup_integration, data_id=value, options=None
+        )
+        assert price["entry_selected"] is expected
+        assert ("cross_check_note" in price) is (not expected)
+
+
+async def test_cleared_in_options_shadows_the_id_in_data(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """An explicit None in the options wins over the id still in the data."""
+    price = await _price_with_entry_id(
+        hass,
+        setup_integration,
+        data_id="abc123",
+        options={CONF_FRANK_ENTRY_ID: None},
+    )
+
+    assert price["entry_selected"] is False
+    assert price["entry_cleared_in_options"] is True
+    assert price["entry_in_data"] is True
+    note = price["cross_check_note"]
+    assert "no price entry is selected" in note
+    assert "inactive" in note
+    for word in ("deliberate", "cleared", "intentional", "chose"):
+        assert word not in note
+
+
+async def test_id_set_and_not_cleared_is_not_flagged_as_cleared(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """With the id set and no explicit None, nothing reads as cleared."""
+    price = await _price_with_entry_id(
+        hass, setup_integration, data_id="abc123", options=None
+    )
+
+    assert price["entry_selected"] is True
+    assert price["entry_cleared_in_options"] is False
+    assert price["entry_in_data"] is True
+    assert "cross_check_note" not in price
