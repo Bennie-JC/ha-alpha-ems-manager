@@ -30,6 +30,10 @@ from .storage_layout import month_of
 
 _LOGGER = logging.getLogger(__name__)
 
+SECTION_PLAN_INPUTS = "plan_inputs"
+PLAN_INPUTS_RETENTION_DAYS = 28
+PLAN_INPUTS_MAX_PER_DAY = 48
+
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
@@ -158,6 +162,13 @@ class EmsEvidenceStore:
     def _cutoff(self) -> str:
         return (self._now().date() - timedelta(days=self._retention_days)).isoformat()
 
+    def _section_cutoff(self, section: str) -> str:
+        """Oldest kept ISO day of ``section`` (``plan_inputs`` keeps 28 days)."""
+        if section == SECTION_PLAN_INPUTS:
+            days = min(PLAN_INPUTS_RETENTION_DAYS, self._retention_days)
+            return (self._now().date() - timedelta(days=days)).isoformat()
+        return self._cutoff()
+
     def _window_months(self) -> list[str]:
         """Return the months that can hold a retained day, oldest first."""
         current = month_of(self._now().date().isoformat())
@@ -243,7 +254,7 @@ class EmsEvidenceStore:
             self._refused += 1
             return False
         month = month_of(day)
-        if day < self._cutoff() or month in self._read_only:
+        if day < self._section_cutoff(section) or month in self._read_only:
             return False
         part = self._months.setdefault(month, {"days": {}})
         record = part["days"].setdefault(day, {})
@@ -255,14 +266,41 @@ class EmsEvidenceStore:
         self.schedule_save()
         return True
 
+    def append_plan_input(self, day: str, record: dict[str, Any]) -> bool:
+        """Append ``record`` to the ``plan_inputs`` of ``day``; return if kept.
+
+        Keeps the newest ``PLAN_INPUTS_MAX_PER_DAY`` records. Refused (False)
+        for a read-only month, a day past the section retention or a record
+        that is not JSON.
+        """
+        current = (self.get_day(day) or {}).get(SECTION_PLAN_INPUTS, {})
+        records = current.get("records")
+        records = list(records) if isinstance(records, list) else []
+        records.append(record)
+        return self.merge_section(
+            day,
+            SECTION_PLAN_INPUTS,
+            {"records": records[-PLAN_INPUTS_MAX_PER_DAY:]},
+        )
+
     def _prune(self) -> None:
-        """Drop days older than the retention (marks a touched month dirty)."""
+        """Drop days and sections past their retention (marks months dirty)."""
         cutoff = self._cutoff()
+        plan_cutoff = self._section_cutoff(SECTION_PLAN_INPUTS)
         for month, part in self._months.items():
-            old = [d for d in part["days"] if d < cutoff]
-            if old and month not in self._read_only:
-                for day in old:
+            if month in self._read_only:
+                continue
+            changed = False
+            for day in list(part["days"]):
+                if day < cutoff:
                     del part["days"][day]
+                    changed = True
+                elif day < plan_cutoff and SECTION_PLAN_INPUTS in part["days"][day]:
+                    del part["days"][day][SECTION_PLAN_INPUTS]
+                    if not part["days"][day]:
+                        del part["days"][day]
+                    changed = True
+            if changed:
                 self._dirty.add(month)
 
     def schedule_save(self) -> None:

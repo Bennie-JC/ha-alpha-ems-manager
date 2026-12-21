@@ -307,3 +307,72 @@ async def test_recent_quarter_history_survives_flush_and_reload(
     await fresh.async_load()
     assert fresh.recent_quarter_history(96) == before
     assert len(before) == 20
+
+
+def _rec(i: int, size: int = 0) -> dict[str, Any]:
+    return {"i": i, "pad": "x" * size}
+
+
+async def test_plan_inputs_kept_28_days_pruned_29(hass: HomeAssistant) -> None:
+    store = _store(hass)
+    await store.async_load()
+    store._months["2026-05"] = {
+        "days": {
+            "2026-05-18": {"plan_inputs": {"records": []}},  # today-28
+            "2026-05-17": {"plan_inputs": {"records": []}},  # today-29
+        }
+    }
+    store.merge_section("2026-06-15", "a", {"v": 1})  # triggers prune
+    assert store.get_day("2026-05-18") == {"plan_inputs": {"records": []}}
+    assert store.get_day("2026-05-17") is None
+    assert "2026-05" in store._dirty
+
+
+async def test_other_sections_keep_400_days_and_survive_plan_inputs_removal(
+    hass: HomeAssistant,
+) -> None:
+    store = _store(hass)
+    await store.async_load()
+    store._months["2026-05"] = {
+        "days": {
+            "2026-05-17": {"regret": {"v": 1}, "plan_inputs": {"records": [1]}},
+            "2026-05-16": {"plan_inputs": {"records": [1]}},
+        }
+    }
+    store.merge_section("2026-06-15", "a", {"v": 1})
+    assert store.get_day("2026-05-17") == {"regret": {"v": 1}}
+    assert store.get_day("2026-05-16") is None
+    assert store.merge_section("2026-05-17", "regret", {"v": 2})
+
+
+async def test_append_plan_input_caps_at_48_newest_in_order(
+    hass: HomeAssistant,
+) -> None:
+    store = _store(hass)
+    await store.async_load()
+    for i in range(49):
+        assert store.append_plan_input("2026-06-15", _rec(i))
+    records = store.get_day("2026-06-15")["plan_inputs"]["records"]
+    assert [r["i"] for r in records] == list(range(1, 49))
+
+
+async def test_append_plan_input_refused_for_old_day_and_read_only_month(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[_key("2026-06")] = _doc("2026-06", {}, version=99)
+    store = _store(hass)
+    await store.async_load()
+    assert not store.append_plan_input("2026-06-10", _rec(1))
+    assert store.get_day("2026-06-10") is None
+    assert not store.append_plan_input("2026-05-17", _rec(1))
+    assert store.append_plan_input("2026-05-18", _rec(1))
+    assert store.get_day("2026-05-17") is None
+
+
+async def test_plan_inputs_day_payload_is_bounded(hass: HomeAssistant) -> None:
+    store = _store(hass)
+    await store.async_load()
+    for i in range(48):
+        store.append_plan_input("2026-06-15", _rec(i, 3400))
+    payload = store.get_day("2026-06-15")["plan_inputs"]
+    assert len(json.dumps(payload)) <= 200 * 1024
