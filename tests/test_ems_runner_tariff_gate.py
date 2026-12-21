@@ -408,7 +408,29 @@ def test_listed_unconfirmed_fixed_monthly_does_not_block(monkeypatch):
     assert _gate_block(snap)["planning_basis"] == "confirmed"
 
 
+def test_confirmed_2027_energy_tax_does_not_block_without_a_user_value(monkeypatch):
+    # #3390 (AC-5): the bundled 2027 tax is confirmed, so a window with a
+    # confirmed supplier profile and no user energy tax has no missing_energy_tax.
+    unset = {**TARIFF, "energy_tax_eur_kwh": None}
+    snap, _days, _view = _confirmed_2027_window(
+        monkeypatch, _LONG_PREFIX, options=unset
+    )
+    assert "missing_energy_tax" not in snap.tariff_reasons
+    assert not any(snap.tariff_blocked_steps)
+
+
 def test_announced_energy_tax_blocks_2027_until_the_user_confirms_it(monkeypatch):
+    # The registry (not the user) holds an announced 2027 tax, as before #3390.
+    bundled = load_bundled()
+    announced_rules = tuple(
+        dataclasses.replace(y, status="announced") if y.year == 2027 else y
+        for y in bundled.statutory_rules
+    )
+    monkeypatch.setattr(
+        registry_notice,
+        "_BUNDLED",
+        dataclasses.replace(bundled, statutory_rules=announced_rules),
+    )
     announced = {**TARIFF, "energy_tax_eur_kwh": None}
     snap, days, _view = _confirmed_2027_window(
         monkeypatch, _LONG_PREFIX, options=announced

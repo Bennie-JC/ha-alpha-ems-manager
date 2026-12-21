@@ -90,19 +90,23 @@ RULES_2027 = YearRules(
     valid_from=date(2027, 1, 1),
     energy_tax_eur_kwh=RuleValue(
         0.08802,
-        ANNOUNCED,
-        "Belastingplan 2027 passed the Tweede Kamer on 2026-11-12 and was "
-        "adopted by the Eerste Kamer on 2026-12-15. Figure from Rijksoverheid "
-        "'Belangrijkste wijzigingen belastingen 2027', table 35; not yet seen "
-        "in the Staatsblad, so this stays announced.",
+        CONFIRMED,
+        "Energy tax on electricity 2027, excl. VAT, 0 - 2,900 kWh and up to "
+        "10,000 kWh per connection: Ministry of Finance 'Belangrijkste "
+        "wijzigingen belastingen 2027' v1.0, table 8 (0,09161 in 2026, 0,08802 "
+        "in 2027). Belastingplan 2027 (Stb. 2026, 484) does not amend Wbm art. "
+        "59/63; the statute text on wetten.overheid.nl was not read (#3390).",
+        "https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/"
+        "069a9693-c0ec-4c94-ac6e-249532632171",
     ),
     tax_reduction_eur_year=RuleValue(
         519.58,
-        ANNOUNCED,
-        "Per connection, excl. VAT; Belastingplan 2027 adopted by the Eerste "
-        "Kamer on 2026-12-15. Figure from Rijksoverheid 'Belangrijkste "
-        "wijzigingen belastingen 2027', table 35; not yet seen in the "
-        "Staatsblad, so this stays announced.",
+        CONFIRMED,
+        "Per connection, excl. VAT: same document, section 3.1.1 and table 35 "
+        "(519,80 in 2026, 519,58 in 2027); also the Eerste Kamer letter of "
+        "2026-09-18 (corrected fiscal key table) (#3390).",
+        "https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/"
+        "069a9693-c0ec-4c94-ac6e-249532632171",
     ),
 )
 

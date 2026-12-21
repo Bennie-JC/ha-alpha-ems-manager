@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     resolve,
     uncertain_terms,
 )
+from tests.announced_rules import announced_2027_rules
 
 
 def _comp(kind, value, condition=None, confirmed=True):
@@ -350,9 +351,16 @@ def test_module_imports_nothing_from_homeassistant():
     assert "homeassistant" not in roots
 
 
+def _announced_2027():
+    return announced_2027_rules()
+
+
 def test_uncertain_terms_lists_unconfirmed_rule_values_by_name():
-    names = uncertain_terms(None, local_date=date(2027, 3, 1))
+    # #3390: the bundled 2027 values are confirmed; a synthetic announced set
+    # keeps covering the unconfirmed rule values.
+    names = uncertain_terms(None, _announced_2027(), local_date=date(2027, 3, 1))
     assert names == ("energy_tax_eur_kwh", "tax_reduction_eur_year")
+    assert uncertain_terms(None, local_date=date(2027, 3, 1)) == ()
     # 2026: energy tax and the tax reduction (519.80, #826) are confirmed
     assert uncertain_terms(None, local_date=date(2026, 3, 1)) == ()
     assert uncertain_terms(None) == ()
@@ -364,7 +372,7 @@ def test_uncertain_terms_adds_unconfirmed_profile_kinds():
     )
     terms = _terms()
     res = resolve(_registry(v), terms, "s", "c", D27)
-    assert uncertain_terms(res, local_date=D27) == (
+    assert uncertain_terms(res, _announced_2027(), local_date=D27) == (
         "energy_tax_eur_kwh",
         "purchase_markup",
         "tax_reduction_eur_year",

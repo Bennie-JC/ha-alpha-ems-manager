@@ -34,7 +34,15 @@ from tests.test_ems_shadow_runner import (
     no_registry_cache,  # noqa: F401
 )
 
-pytestmark = pytest.mark.usefixtures("no_registry_cache")
+pytestmark = pytest.mark.usefixtures("no_registry_cache", "announced_tax")
+
+
+@pytest.fixture
+def announced_tax(monkeypatch):
+    """The bundled 2027 tax is confirmed since #3390: plan against announced."""
+    from tests.announced_rules import ANNOUNCED_RULES
+
+    monkeypatch.setattr(registry_notice, "effective_rules", lambda: ANNOUNCED_RULES)
 
 
 def _market_only_view(market: bool = True):

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 18,
+  "data_version": 19,
   "generated_at": "2026-12-21T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -18,10 +18,11 @@
       "valid_from": "2027-01-01",
       "energy_tax_eur_kwh": 0.08802,
       "tax_reduction_eur_year": 519.58,
-      "status": "announced",
-      "source_url": "https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027",
-      "source_date": "2026-12-15",
-      "note": "Belastingplan 2027 (bill 37.022): passed the Tweede Kamer on 2026-11-12 and was adopted by the Eerste Kamer on 2026-12-15 (https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027 and https://www.eerstekamer.nl/nieuws/20261215/senaat_stemt_voor_pakket). The energy tax figure is not yet seen in the Staatsblad, Rijksoverheid or the Belastingdienst table, so this stays announced. Per connection, excl. VAT. The reduction of 519.58 is confirmed excl. VAT by https://www.rijksoverheid.nl/documenten/vraag-en-antwoord/energie-thuis/opbouw-energierekening. The energy tax of 0.08802 EUR/kWh excl. VAT (both brackets up to 10,000 kWh per connection, from 2027-01-01) and the reduction of 519.58 are taken from the Rijksoverheid document 'Belangrijkste wijzigingen belastingen 2027' v1.0, table 35 (https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171), which lists 0.09161 to 0.08802 and 519.80 to 519.58. The source is a PDF and the Staatsblad, wetten.nl and the Belastingdienst table do not show 2027 yet, so this stays announced. Re-check against the Belastingdienst table."
+      "status": "confirmed",
+      "source_url": "https://open.overheid.nl/overheid/openbaarmakingen/api/v0/attachment/069a9693-c0ec-4c94-ac6e-249532632171",
+      "source_date": "2026-12-21",
+      "source_quote": "Tarieven energiebelasting in 2026 en 2027 voor elektriciteit per kWh (excl. btw): 0 - 2.900 kWh elektriciteit € 0,09161 € 0,08802",
+      "note": "Per connection, excl. VAT. Primary source: Ministry of Finance 'Belangrijkste wijzigingen belastingen 2027' v1.0 (source_url): table 8 (energy tax on electricity per kWh excl. VAT, 0 - 2.900 kWh: 0,09161 in 2026, 0,08802 in 2027), section 3.1.1 (the tax reduction is lowered by 0,22 to 519,58 in 2027, excl. VAT) and table 35 (tax reduction per connection: 519,80 in 2026, 519,58 in 2027). Second source: the corrected fiscal key table in the Eerste Kamer letter of 2026-09-18 (https://www.eerstekamer.nl/brief_in/20260918/correctie_fiscale_sleuteltabel/f=/vn14dh649iqy.pdf): 0 - 2.900 kWh 8,80 cents per kWh (rounded) and 'Verhogen belastingvermindering EB per aansluiting 519,58'. The Belastingplan 2027 (Stb. 2026, 484) does not amend Wbm art. 59/63; the 2027 amounts follow from earlier tax plans and indexation. The Belastingplan 2027 was adopted by the Eerste Kamer on 2026-12-15. The statute text itself (wetten.overheid.nl) was not read; the Belastingdienst table still shows up to 2026. Confirmed by issue #3390."
     }
   ],
   "profiles": [

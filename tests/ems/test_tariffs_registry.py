@@ -666,8 +666,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_eighteen():
-    assert load_bundled().data_version == 18
+def test_bundled_data_version_is_nineteen():
+    assert load_bundled().data_version == 19
 
 
 @pytest.mark.parametrize("with_status", [False, True])
@@ -708,11 +708,14 @@ def test_bundled_frank_2027_has_no_purchase_markup_block_reason():
     assert "non-blocking" in fixed.note
 
 
-def test_bundled_2027_energy_tax_stays_announced_without_primary_vote_source():
+def test_bundled_2027_statutory_rule_is_confirmed_by_the_ministry_document():
+    # #3390: both figures are shown by the Ministry of Finance document.
     reg = load_bundled()
     rule = next(r for r in reg.statutory_rules if r.year == 2027)
-    assert rule.status == "announced"
-    assert "not yet seen in the Staatsblad" in rule.note
+    assert rule.status == "confirmed"
+    assert rule.source_url.startswith("https://open.overheid.nl/")
+    assert str(rule.source_date) == "2026-12-21"
+    assert "statute text itself (wetten.overheid.nl) was not read" in rule.note
 
 
 # --- quoted-value check for confirming a statutory year ---------------------
@@ -784,11 +787,12 @@ def test_bundled_confirmed_2026_rule_still_loads_without_quote():
     assert rule.source_quote is None
 
 
-def test_bundled_2027_energy_tax_is_announced_with_value_0_08802():
+def test_bundled_2027_energy_tax_is_confirmed_with_value_0_08802_and_quote():
     rule = next(r for r in load_bundled().statutory_rules if r.year == 2027)
-    assert rule.status == "announced"
+    assert rule.status == "confirmed"
     assert rule.energy_tax_eur_kwh == 0.08802
-    assert rule.source_quote is None
+    assert rule.tax_reduction_eur_year == 519.58
+    assert "0,08802" in rule.source_quote
 
 
 # --- optional contract type, price source and per-component status ---------

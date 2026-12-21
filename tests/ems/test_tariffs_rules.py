@@ -8,20 +8,21 @@ from custom_components.alpha_ems_manager.ems.tariffs import rules
 
 def test_energy_tax_switches_on_2027_01_01():
     assert rules.energy_tax_at(date(2026, 12, 31)) == (0.09161, "confirmed")
-    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.08802, "announced")
+    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.08802, "confirmed")
     assert rules.energy_tax_at(date(2026, 1, 1)) == (0.09161, "confirmed")
 
 
-def test_2027_values_are_unconfirmed():
+def test_2027_values_are_confirmed():
+    # #3390: both figures are shown by the Ministry of Finance document.
     y = rules.RULES_2027
-    assert y.energy_tax_eur_kwh.status == "announced"
-    assert y.tax_reduction_eur_year.status == "announced"
+    assert y.energy_tax_eur_kwh.status == "confirmed"
+    assert y.tax_reduction_eur_year.status == "confirmed"
     assert y.tax_reduction_eur_year.value == 519.58
 
 
-def test_unconfirmed_value_stays_unconfirmed_never_zero():
+def test_2027_reduction_is_sourced_and_never_zero():
     y = rules.RULES_2027.tax_reduction_eur_year
-    assert y.status == "announced" and y.value != 0
+    assert y.status == "confirmed" and y.value != 0 and y.source_url
 
 
 def test_netting_end_and_vat():
@@ -53,7 +54,7 @@ def test_describe_lists_every_value_with_status_and_source():
     ]
     by_key = {(r["year"], r["name"]): r for r in rows}
     assert by_key[(2026, "tax_reduction_eur_year")]["value"] == 519.80
-    assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "announced"
+    assert by_key[(2027, "energy_tax_eur_kwh")]["status"] == "confirmed"
     assert by_key[(2027, "tax_reduction_eur_year")]["value"] == 519.58
 
 
@@ -140,7 +141,7 @@ def test_2026_tax_reduction_is_pinned_to_the_law():
     assert (tr.value, tr.status) == (519.80, "confirmed")
     assert tr.source_url == "https://wetten.overheid.nl/BWBR0007168/2026-01-01"
     assert "art. 63(1)" in tr.source and "BWBR0007168" in tr.source
-    assert rules.RULES_2027.tax_reduction_eur_year.status == "announced"
+    assert rules.RULES_2027.tax_reduction_eur_year.status == "confirmed"
 
 
 def _reductions(rule_set):
@@ -241,8 +242,8 @@ def test_rules_at_uses_valid_from_not_the_calendar_year():
     assert rules.rules_at(date(2026, 7, 1), rs) is mid
 
 
-def test_frank_2027_energy_tax_is_not_confirmed_at_the_year_edge():
-    # Guard for the Frank 2027 profile: the 2027 energy tax never reads as confirmed.
-    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.08802, "announced")
-    assert rules.energy_tax_at(date(2027, 12, 31))[1] != "confirmed"
-    assert rules.RULES_2027.energy_tax_eur_kwh.status != "confirmed"
+def test_2027_energy_tax_is_confirmed_at_the_year_edge():
+    # #3390: confirmed; Frank's unconfirmed purchase_markup is a profile matter.
+    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.08802, "confirmed")
+    assert rules.energy_tax_at(date(2027, 12, 31))[1] == "confirmed"
+    assert rules.RULES_2027.energy_tax_eur_kwh.status == "confirmed"
