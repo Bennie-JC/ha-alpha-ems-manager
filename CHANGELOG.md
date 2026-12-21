@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.91]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.91.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.91.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Fixed
+
+- Net return: a finished day is no longer sealed with the fallback wear rate while the cycles-per-year estimate is unknown; the seal waits (at most 12 refreshes, same month only) and reports `deferred` / `wear_estimate_unknown`. (#3373, #3377)
+- Planner rate: the shared `WEAR_APPLY_RAISE` is passed at every planner-rate `resolved_wear_dc` call, so finance day rows and the wear rate in insight/finance match the planner rate. (#3375, #3379)
+
+### Changed
+
+- Finance day row: stores the sealed wear rate (`wear_rate_eur_per_dc_kwh`) and its `wear_cpy_known` flag; both are optional and additive, row `schema` stays 1, older stored days load unchanged (the fields read as `None`). No migration. (#3376, #3380)
+- Daily comparison: an `incomplete_inputs` record carries `coverage_quarters` and `min_coverage_quarters`. (#3374, #3378)
+
+### Tests
+
+- Regression test: a user-confirmed Frank Energie 2026 dynamic profile passes the trading gate end to end. (#3381, #3382)
+
 ## [1.0.0-beta.90]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.90.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.90.md). All proof is synthetic; nothing is proven on the installation yet.
