@@ -116,6 +116,7 @@ from .backup_reserve import (
     GUARD_INVERTER,
     READBACK_REFRESH_S,
     UNLOAD_KEPT,
+    UNLOAD_PATHS,
     UNLOAD_RELEASED,
     BackupReserveWriter,
     async_write_backup_reserve,
@@ -3756,23 +3757,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 at=now.isoformat(),
             )
 
-    async def async_keep_financial_reserve(self) -> None:
+    async def async_keep_financial_reserve(self) -> bool:
         """Keep a financially raised reserve on a normal unload (stop, reload).
 
         Writes nothing to the inverter: the raise stays in the register and in
         the stored section, so the plan re-asserts it after the restart without
         a new write. The section is stored here, before ``async_shutdown``; the
         flush to disk follows in ``async_shutdown_store``. With no raise active
-        nothing is claimed and no path is recorded.
+        nothing is claimed and no path is recorded. Returns ``True`` when an
+        active raise was kept (the caller then holds the coordinator for a later
+        release on removal), else ``False``.
         """
         writer = self._bind_backup_reserve_writer()
         if writer is None or not writer.financial_active:
-            return
+            return False
         writer.last_unload_path = UNLOAD_KEPT
         _LOGGER.info(
             "Financial reserve kept on unload (last_unload_path=%s)", UNLOAD_KEPT
         )
         self._persist_backup_reserve_section(writer)
+        return True
 
     async def async_release_financial_reserve(
         self, path: str = UNLOAD_RELEASED
@@ -3788,7 +3792,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         writer = self._bind_backup_reserve_writer()
         if writer is None or not writer.financial_active:
             return
-        writer.last_unload_path = path
+        if path in UNLOAD_PATHS:
+            # Other paths (released_on_remove) are log-only.
+            writer.last_unload_path = path
         _LOGGER.info("Financial reserve released on unload (last_unload_path=%s)", path)
         try:
             writer.drop_financial()

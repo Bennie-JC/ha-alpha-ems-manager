@@ -50,6 +50,7 @@ from .const import (
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     LEGACY_UNTOUCHED_WEAR_DEFAULT,
+    PENDING_RELEASE_DATA_KEY,
     PLATFORMS,
     RELOAD_TOKEN_DATA_KEY,
     SERVICE_TAKE_OVER,
@@ -509,6 +510,8 @@ _MINOR_STEPS = {
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
+    # A reload must not leave a pending release behind.
+    hass.data.get(PENDING_RELEASE_DATA_KEY, {}).pop(entry.entry_id, None)
     attach_log_handler()
     config = SourceConfig.from_entry(entry)
 
@@ -705,10 +708,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # A normal unload (stop, reload, upgrade) keeps a financially raised
         # backup reserve; only a disabled entry returns it to the emergency
         # level. Both run before the coordinator shuts down (best effort).
+        kept = False
         if entry.disabled_by is not None:
             await coordinator.async_release_financial_reserve()
         else:
-            await coordinator.async_keep_financial_reserve()
+            kept = await coordinator.async_keep_financial_reserve() is True
         # Cheap insurance. Recent cores register this themselves, but on the
         # declared minimum a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
@@ -726,6 +730,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
+        if kept:
+            # In memory only: a removal of this entry releases the raise.
+            hass.data.setdefault(PENDING_RELEASE_DATA_KEY, {})[entry.entry_id] = (
+                coordinator
+            )
         ems_store = hass.data.get(EMS_STORE_DATA_KEY, {}).pop(entry.entry_id, None)
         if ems_store is not None:
             await ems_store.async_flush()
@@ -768,6 +777,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     is removed: the index is what names the partitions, and without reading it
     first every month file but the current one would survive.
     """
+    pending = hass.data.get(PENDING_RELEASE_DATA_KEY, {}).pop(entry.entry_id, None)
+    if pending is not None:
+        # Before any store removal; best effort, never raises.
+        await pending.async_release_financial_reserve(path="released_on_remove")
     _clear_fqp_notice(hass)
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
