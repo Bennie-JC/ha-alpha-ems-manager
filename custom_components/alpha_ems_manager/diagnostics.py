@@ -125,6 +125,7 @@ from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import (
+    cpy_unavailable_reason_for,
     entry_options,
     hurdle_report,
     resolve_coordinator_efficiency,
@@ -2246,6 +2247,8 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "base_value": inputs.get("average_eur_per_dc_kwh"),
         "marginal_factor": inputs.get("marginal_factor"),
         "cpy_est": inputs.get("cpy_est"),
+        # None when the estimate is available; else why the factor is 1.0.
+        "cpy_unavailable_reason": cpy_unavailable_reason_for(coordinator),
         "days_of_data": _wear_days_of_data(coordinator),
         "evidence_breakdown": _wear_evidence_breakdown(coordinator),
         "calendar_life_years": inputs.get("calendar_life_years"),
