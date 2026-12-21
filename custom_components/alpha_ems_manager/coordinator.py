@@ -4730,6 +4730,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_pv_switch(now, snapshot)
         await self._async_outage_stop(now, snapshot)
 
+        if (
+            ended is not None
+            and self._quarter is None
+            and self._quarter_expired_is_premature_for_row(now, ended)
+        ):
+            # A young run whose own quarter is still running is not stopped because
+            # the plan stopped yielding the row (a re-plan): it keeps its quarter
+            # until it is old enough or the quarter ends (#3331).
+            self._note_early_quarter_stop(now, "ended_row", prevented=True, row=ended)
+            self._quarter = quarter = ended
+            ended = None
         if ended is not None:
             # The row that was being executed has finished. Close it whatever
             # follows: the shortfall belongs to the row it happened in.
@@ -5161,6 +5172,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # The restore lasts exactly as long as the bookkeeping does; the
         # ``_reset_quarter_progress`` at the end of this method rebases onto the
         # successor again, as it always did.
+        if stop and self._quarter_expired_is_premature_for_row(now, row):
+            # Still inside its own quarter and young: not stopped, not recorded as
+            # completed (#3331).
+            self._note_early_quarter_stop(now, "end_row", prevented=True, row=row)
+            return
         if measured is not None:
             self._restore_quarter_progress(measured)
             self._quarter_clamps = set(() if clamps is None else clamps)
@@ -5187,7 +5203,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # mechanism: a double call is already harmless.
         self._accrue_campaign_progress(row, self._row_objective_kwh(row))
         if stop:
-            self._note_early_quarter_stop(now, "end_row")
+            self._note_early_quarter_stop(now, "end_row", row=row)
             # **Which scope, and beta.36 is the first release that asks. **
             #
             # ``stop`` means "no row covers *this instant*", which is not the same
@@ -7963,6 +7979,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # ended the dispatch is released through the stop/cleanup plans on
             # this very tick instead of waiting for its dead-man to lapse.
             self._hold_reason = None
+            self._note_early_quarter_stop(now, "refresh")
             scope = self._completion_scope(now)
             if await self._async_stop_dispatch(
                 now,
@@ -10706,10 +10723,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return not any(row.end <= now for row in plan.rows)
 
     @callback
+    def _quarter_expired_is_premature_for_row(
+        self, now: datetime, row: CarriedQuarter
+    ) -> bool:
+        """Return whether stopping the ended ``row`` would cut a young run short.
+
+        Premature when the run is younger than the minimum age and the row's *own*
+        quarter is still running. The row is the one handed back by
+        ``_refresh_executing_quarter``, not a row of the current plan: a replaced
+        plan no longer yields it, which is how #3331 slipped past the plan-based
+        guard above.
+        """
+        return self._quarter_expired_is_early(now) and now < row.quarter_end
+
+    @callback
     def _note_early_quarter_stop(
-        self, now: datetime, site: str, *, prevented: bool = False
+        self,
+        now: datetime,
+        site: str,
+        *,
+        prevented: bool = False,
+        row: CarriedQuarter | None = None,
     ) -> None:
-        """Record a ``quarter_expired`` stop younger than the minimum age (#3084)."""
+        """Log every ``quarter_expired`` stop and record a young one (#3084, #3331)."""
+        plan = self._plan
+        row = row if row is not None else self._quarter
+        run = self._carried
+        if row is not None:
+            plan_id, start, end = row.plan_id, row.quarter_start, row.quarter_end
+        elif run is not None:
+            # No open row (orphan and refresh stops): the run's own window.
+            plan_id = run.plan_id
+            start, end = run.target.window_start, run.target.window_end
+        else:
+            plan_id = None if plan is None else getattr(plan, "plan_id", None)
+            start = end = None
+        row_start = None if start is None else start.isoformat()
+        row_end = None if end is None else end.isoformat()
+        _LOGGER.info(
+            "quarter_expired %s at %s: plan %s row %s..%s age %s s",
+            "prevented" if prevented else "stop",
+            site,
+            plan_id,
+            row_start,
+            row_end,
+            self._run_age_seconds(now),
+        )
         if not self._quarter_expired_is_early(now):
             return
         self._note_dispatch_gap(
@@ -10720,6 +10779,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "site": site,
                 "age_seconds": round(self._run_age_seconds(now) or 0.0, 1),
                 "prevented": prevented,
+                "plan_id": plan_id,
+                "row_start": row_start,
+                "row_end": row_end,
             }
         )
 
