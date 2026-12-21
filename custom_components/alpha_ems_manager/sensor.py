@@ -235,7 +235,7 @@ from .ems.execution.translate import (
     MIN_DELIVERY_KWH,
     plan_to_quarter_rows,
 )
-from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.device_roles import has_deferrable_device
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
@@ -4716,15 +4716,6 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
 )
 
 
-def _has_deferrable_device(options: dict[str, Any]) -> bool:
-    """Whether at least one device has the deferrable role (as the start advice)."""
-    try:
-        roles = resolve_device_roles(options)
-    except Exception:
-        return False
-    return "deferrable" in roles.values()
-
-
 #: Sensors that no longer exist. Their registry entries are removed silently at
 #: every setup, with the reserve enabled or disabled (no repair issue).
 _RETIRED_SENSOR_KEYS: frozenset[str] = frozenset({"emergency_next_change"})
@@ -4783,7 +4774,7 @@ async def async_setup_entry(
         descriptions = (*descriptions, BOILER_LEGIONELLA_NEXT_SENSOR)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
-    if not _has_deferrable_device(options):
+    if not has_deferrable_device(options):
         descriptions = tuple(
             d for d in descriptions if d.key != SENSOR_NG_START_ADVICE_TIME
         )

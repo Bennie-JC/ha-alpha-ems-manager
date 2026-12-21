@@ -235,6 +235,37 @@ async def test_overlapping_runs_are_serialised_and_see_no_false_edit(
     assert "was edited" not in caplog.text
 
 
+async def test_sync_passes_the_start_advice_flag_from_the_entry(
+    hass: HomeAssistant,
+) -> None:
+    """The real call site derives has_start_advice from the entry options."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    for options, expected in (
+        ({}, False),
+        ({"device_roles": {"sensor.b": "deferrable"}}, True),
+    ):
+        entry = SimpleNamespace(
+            entry_id=ENTRY,
+            runtime_data=_Coordinator(),
+            data={},
+            options=options,
+        )
+        entry.runtime_data.config = SimpleNamespace(auto_dashboard=True)
+        with (
+            patch.object(ds, "async_sync_dashboard", AsyncMock(return_value=None)),
+            patch.object(ds, "_device_views", return_value=()),
+            patch.object(ds, "profile_from_config") as pfc,
+            patch(
+                "homeassistant.loader.async_get_integration",
+                AsyncMock(return_value=SimpleNamespace(version="1.0")),
+            ),
+        ):
+            await ds.async_run_dashboard_sync(hass, entry)
+        assert pfc.call_args.kwargs["has_start_advice"] is expected
+
+
 async def test_user_edit_is_reported_in_state_and_logged_once(
     hass: HomeAssistant, caplog
 ) -> None:
@@ -763,6 +794,30 @@ def test_profile_from_config_carries_ev_planning() -> None:
     for options, expected in (({}, False), ({"ev_planning_enabled": True}, True)):
         entry = SimpleNamespace(data={}, options=options)
         assert ds._ev_planning_enabled(entry) is expected
+
+
+def test_profile_from_config_carries_start_advice() -> None:
+    cfg = _config_with()
+    assert ds.profile_from_config(cfg).has_start_advice is True
+    assert ds.profile_from_config(cfg, has_start_advice=False).has_start_advice is False
+
+
+def test_start_advice_follows_the_deferrable_role() -> None:
+    from types import SimpleNamespace
+
+    cases = (
+        ({}, False),
+        ({"device_roles": {"sensor.a": "base_load"}}, False),
+        ({"device_roles": {"sensor.a": "base_load", "sensor.b": "deferrable"}}, True),
+    )
+    for options, expected in cases:
+        entry = SimpleNamespace(data={}, options=options)
+        assert ds._has_start_advice(entry) is expected
+    # Entry data counts as well as options, like the EV planning flag.
+    data_entry = SimpleNamespace(
+        data={"device_roles": {"sensor.b": "deferrable"}}, options={}
+    )
+    assert ds._has_start_advice(data_entry) is True
 
 
 async def test_own_sensor_removal_and_creation_resync_the_dashboard(

@@ -46,6 +46,7 @@ from ..dashboard import (
 )
 from ..dashboard.profile_stub import DeviceView
 from ..dashboard.titles import DEFAULT_LANGUAGE, normalize_language
+from ..ems.forecast.device_roles import has_deferrable_device
 from .device_functions import (
     async_apply_device_functions,
     device_function_results,
@@ -265,6 +266,7 @@ def profile_from_config(
     config: Any,
     devices: tuple[DeviceView, ...] = (),
     ev_planning: bool = True,
+    has_start_advice: bool = True,
 ) -> InstallationProfile:
     """The equipment the dashboard shows, from the effective source config."""
     return InstallationProfile(
@@ -277,8 +279,21 @@ def profile_from_config(
         has_boiler_plan=bool(config.has_boiler_plan),
         boiler_temperature_entity=str(config.boiler_temperature_entity or ""),
         has_outage_management=bool(config.has_outage_management),
+        has_start_advice=has_start_advice,
         devices=tuple(devices),
     )
+
+
+def _merged_entry_options(entry: Any) -> dict[str, Any]:
+    return {
+        **(getattr(entry, "data", None) or {}),
+        **(getattr(entry, "options", None) or {}),
+    }
+
+
+def _has_start_advice(entry: Any) -> bool:
+    """True when a deferrable device is mapped, so the start advice exists."""
+    return has_deferrable_device(_merged_entry_options(entry))
 
 
 def _ev_planning_enabled(entry: Any) -> bool:
@@ -399,6 +414,7 @@ async def _run_locked(hass: Any, entry: Any, async_get_integration: Any) -> None
             config,
             _device_views(entry.runtime_data, hass),
             ev_planning=_ev_planning_enabled(entry),
+            has_start_advice=_has_start_advice(entry),
         ),
         version=str(integration.version),
         resolve=resolver,
