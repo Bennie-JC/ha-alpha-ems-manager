@@ -15,9 +15,9 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.config_entries import ConfigEntryDisabler
 
 from custom_components.alpha_ems_manager import alphaess_device as device
-from custom_components.alpha_ems_manager import async_unload_entry
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.backup_reserve import BackupReserveWriter
 from custom_components.alpha_ems_manager.coordinator import _restore_backup_reserve
@@ -59,6 +59,13 @@ def _wire(entry, hub: _Hub, monkeypatch, *, resolved: float | None, when=WINTER)
     return coord
 
 
+async def _disable(hass, entry) -> None:
+    """Only a disabled entry releases the raise on unload: use the real core call."""
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+
+
 async def _step(coord, when=WINTER):
     await coord._async_backup_reserve_step(when)
 
@@ -71,7 +78,7 @@ async def test_unload_with_a_raise_writes_the_resolved_emergency_level(
     coord._financial_reserve_handover = _raise(81.0)
     await _step(coord)
     assert coord.backup_reserve.financial_active
-    assert await async_unload_entry(hass, setup_integration)
+    await _disable(hass, setup_integration)
     assert hub.writes == [(REG, 40)]
 
 
@@ -90,7 +97,7 @@ async def test_unload_without_a_resolved_level_uses_the_persisted_one(
     coord.runtime_store.set_section("backup_reserve", stored)
     _restore_backup_reserve(coord)
     coord.emergency_reserve = None
-    assert await async_unload_entry(hass, setup_integration)
+    await _disable(hass, setup_integration)
     assert hub.writes[-1] == (REG, 55)
 
 
@@ -101,7 +108,7 @@ async def test_unload_without_any_known_level_uses_the_season_default(
     hub = _Hub(81)
     coord = _wire(setup_integration, hub, monkeypatch, resolved=None, when=when)
     coord.backup_reserve._fin_raised = True  # a raise restored from storage
-    assert await async_unload_entry(hass, setup_integration)
+    await _disable(hass, setup_integration)
     assert hub.writes == [(REG, level)]
 
 
