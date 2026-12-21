@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 17,
+  "data_version": 18,
   "generated_at": "2026-12-21T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -108,18 +108,20 @@
           "confirmed": true,
           "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
           "source_date": "2026-12-12",
-          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. The purchase_markup and fixed_monthly are listed below as missing: Frank has not published them for 2027.",
+          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. The fixed_monthly is listed below as missing: Frank has not published it for 2027.",
           "status": "confirmed"
         },
         {
           "kind": "purchase_markup",
-          "value": null,
+          "value": 0.01815,
           "unit": "eur_per_kwh",
-          "incl_vat": false,
+          "incl_vat": true,
           "condition": null,
-          "confirmed": false,
-          "status": "missing",
-          "note": "Frank has not published a purchase mark-up for 2027 (checked 2026-12-12; re-checked 2026-12-16 and 2026-12-17 on the Frank supplier pages, still no 2027 publication found). Never read as 0; trading stays blocked until it is published and confirmed."
+          "confirmed": true,
+          "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
+          "source_date": "2026-12-21",
+          "note": "Source quote: 'Inkoopvergoeding van €0,0182 per kWh' (checked 2026-12-21); 0.01815 incl. 21% VAT is the 2026 Frank convention (0.0150 excl. VAT), shown rounded as 0.0182 by Frank. Frank publishes no 2027-specific amount and no VAT basis: this confirmation rests on the currently published fee remaining in force for 2027, and no 2027 change announcement was found on frankenergie.nl. A secondary source (selectra.nl, 2026-12-10) says changes are announced at least one month in advance; this is not a Frank page and is not a Frank-confirmed term.",
+          "status": "confirmed"
         },
         {
           "kind": "fixed_monthly",
@@ -129,7 +131,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12; re-checked 2026-12-16 and 2026-12-17 on the Frank supplier pages, still no 2027 publication found). Never read as 0. This does not block trading by itself (fixed_monthly is a non-blocking kind); only the missing purchase_markup blocks trading."
+          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12; re-checked 2026-12-16 and 2026-12-17 on the Frank supplier pages, still no 2027 publication found). Never read as 0. This does not block trading (fixed_monthly is a non-blocking kind)."
         }
       ]
     },

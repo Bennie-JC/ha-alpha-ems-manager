@@ -493,7 +493,7 @@ def test_bundled_frank_2027_unconfirmed_kinds_are_the_missing_terms():
     )
 
     profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 6, 1))
-    assert unconfirmed_kinds(profile) == ("fixed_monthly", "purchase_markup")
+    assert unconfirmed_kinds(profile) == ("fixed_monthly",)
 
 
 def test_decision_relevant_kinds_come_from_the_registry_kinds():

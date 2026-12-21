@@ -215,12 +215,14 @@ def test_frank_2027_blocks_trading_from_local_midnight_not_before():
     for when in (_local(2027, 1, 1, 0, 0), datetime(2026, 12, 31, 23, 0, tzinfo=UTC)):
         profile, terms = _frank_2027_terms(tl, when)
         assert profile.valid_from.year == 2027
-        assert terms.purchase_margin is None  # unknown, never 0
-        assert terms.missing == ("purchase_markup",)
-        assert missing_component_reason(terms) == "missing_component:purchase_markup"
+        # purchase markup confirmed (0.01815 incl. VAT = 0.015 excl.): no block
+        assert terms.purchase_margin == pytest.approx(0.015)
+        assert terms.missing == ()
+        assert missing_component_reason(terms) is None
         kinds = {c.kind: c for c in profile.components}
-        for kind in ("purchase_markup", "fixed_monthly"):
-            assert kinds[kind].value is None and kinds[kind].status == "missing"
+        assert kinds["purchase_markup"].status == "confirmed"
+        assert kinds["fixed_monthly"].value is None
+        assert kinds["fixed_monthly"].status == "missing"
 
 
 def test_frank_2027_fraction_floor_is_never_a_per_kwh_export_price():
@@ -233,7 +235,7 @@ def test_frank_2027_fraction_floor_is_never_a_per_kwh_export_price():
     assert terms.feed_in_floor_fraction == 0.5
 
 
-def test_frank_2027_numbers_left_unconfirmed_still_block_trading():
+def test_synthetic_frank_2027_unconfirmed_purchase_number_still_blocks_trading():
     doc = json.loads(
         (Path(registry_module.__file__).parent / "data" / "registry.json").read_text()
     )
@@ -243,14 +245,13 @@ def test_frank_2027_numbers_left_unconfirmed_still_block_trading():
         if p["supplier_id"] == "frank-energie" and p["valid_from"] == "2027-01-01"
     )
     for comp in p27["components"]:
-        if comp["kind"] == "purchase_markup":
-            comp["value"] = 0.02
-        elif comp["kind"] == "fixed_monthly":
-            comp["value"] = 7.0
-        else:
+        if comp["kind"] != "purchase_markup":
             continue
-        comp.pop("status")  # numbers, not "missing"; still confirmed False
-        assert comp["confirmed"] is False
+        # synthetic: a number that is not confirmed (the bundled one is)
+        comp.update(value=0.02, confirmed=False)
+        comp.pop("status")
+        comp.pop("source_url")
+        comp.pop("source_date")
     tl = _frank_timeline(load_registry(doc))
     profile, terms = _frank_2027_terms(tl, _local(2027, 1, 1, 0, 0))
     kinds = {c.kind: c for c in profile.components}
