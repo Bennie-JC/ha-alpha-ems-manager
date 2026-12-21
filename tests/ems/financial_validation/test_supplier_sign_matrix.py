@@ -321,7 +321,8 @@ PINNED_2027 = {
     "frank-energie": {
         "feed_in_markup": "confirmed",
         "purchase_markup": "confirmed",
-        "fixed_monthly": "missing",
+        # confirmed by #3397 (Frank comparison page, April 2026 table)
+        "fixed_monthly": "confirmed",
     },
     "zonneplan": {
         "feed_in_markup": "confirmed",

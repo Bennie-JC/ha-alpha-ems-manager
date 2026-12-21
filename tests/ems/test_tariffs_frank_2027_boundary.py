@@ -79,12 +79,12 @@ def test_plan_window_over_the_year_end_has_no_purchase_markup_block():
     assert out.blocked == (False,) * 8
 
 
-def test_frank_2027_keeps_fixed_monthly_missing_and_has_no_feed_in_bonus():
+def test_frank_2027_fixed_monthly_is_confirmed_and_has_no_feed_in_bonus():
     by_kind = {c.kind: c for c in _frank(2027).components}
     assert set(by_kind) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
     assert (by_kind["fixed_monthly"].value, by_kind["fixed_monthly"].status) == (
-        None,
-        "missing",
+        7.25,
+        "confirmed",
     )
     assert by_kind["purchase_markup"].confirmed is True
     assert "feed_in_bonus" not in by_kind

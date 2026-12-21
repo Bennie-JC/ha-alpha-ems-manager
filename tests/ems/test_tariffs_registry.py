@@ -339,7 +339,7 @@ def test_frank_2026_notes_state_vat_basis_and_both_sources():
         assert "jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14" in note
 
 
-def test_frank_2027_purchase_confirmed_and_fixed_stays_missing():
+def test_frank_2027_purchase_and_fixed_monthly_confirmed():
     reg = load_bundled()
     p = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
     by_kind = {c.kind: c for c in p.components}
@@ -353,8 +353,18 @@ def test_frank_2027_purchase_confirmed_and_fixed_stays_missing():
     assert "no 2027-specific amount" in pm.note
     assert "selectra.nl" in pm.note
     fm = by_kind["fixed_monthly"]
-    assert (fm.value, fm.confirmed, fm.status) == (None, False, "missing")
-    assert "2026-12-16" in fm.note
+    assert (fm.value, fm.unit, fm.incl_vat) == (7.25, "eur", True)
+    assert (fm.confirmed, fm.status) == (True, "confirmed")
+    assert fm.source_url == (
+        "https://www.frankenergie.nl/nl/dynamisch-energiecontract/"
+        "dynamisch-energiecontract-vergelijken"
+    )
+    assert str(fm.source_date) == "2026-12-21"
+    assert "April 2026" in fm.note
+    assert "non-blocking" in fm.note
+    assert "Vaste leveringsvergoeding (€/m) | € 7,25" in fm.note
+    assert "no VAT basis" in fm.note
+    assert "no explicit 2027 statement" in fm.note
     assert by_kind["feed_in_markup"].value == 0.5
 
 
@@ -600,7 +610,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     assert got["frank-energie"] == {
         "feed_in_markup": 0.5,
         "purchase_markup": 0.01815,
-        "fixed_monthly": None,
+        "fixed_monthly": 7.25,
     }
     assert got["zonneplan"] == {
         "feed_in_markup": 0.02,
@@ -628,7 +638,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
 
 
 _SOURCED_CONFIRMED = {
-    ("frank-energie", 2027): {"feed_in_markup", "purchase_markup"},
+    ("frank-energie", 2027): {"feed_in_markup", "purchase_markup", "fixed_monthly"},
     ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus", "purchase_markup"},
     ("tibber", 2026): {"feed_in_fee_per_kwh"},
     ("tibber", 2027): set(),
@@ -666,8 +676,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_nineteen():
-    assert load_bundled().data_version == 19
+def test_bundled_data_version_is_twenty():
+    assert load_bundled().data_version == 20
 
 
 @pytest.mark.parametrize("with_status", [False, True])
@@ -956,10 +966,9 @@ def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
     kinds = {c.kind: c for c in profile.components}
     assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
     assert kinds["purchase_markup"].status == "confirmed"
-    assert kinds["fixed_monthly"].status == "missing"
-    assert kinds["fixed_monthly"].value is None
-    assert kinds["fixed_monthly"].confirmed is False
-    assert "not published" in kinds["fixed_monthly"].note
+    assert kinds["fixed_monthly"].status == "confirmed"
+    assert kinds["fixed_monthly"].value == 7.25
+    assert kinds["fixed_monthly"].confirmed is True
     assert "left out" not in kinds["feed_in_markup"].note
     # the 2026 profile is a different version and keeps its values
     p26 = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
