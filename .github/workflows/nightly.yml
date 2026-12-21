@@ -30,7 +30,7 @@ concurrency:
 jobs:
   nightly-gate:
     name: Nightly gate
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'orchestrator-light' }}
     timeout-minutes: 10
     outputs:
       run: ${{ steps.gate.outputs.run }}
