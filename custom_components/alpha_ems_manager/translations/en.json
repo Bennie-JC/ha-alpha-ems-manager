@@ -109,6 +109,8 @@
   },
   "options": {
     "error": {
+      "auto_dashboard_off": "The Alpha EMS dashboard is switched off (Advanced: control), so it is not rebuilt.",
+      "rebuild_failed": "The dashboard could not be rebuilt. Your dashboard was left as it was; see the log for details.",
       "netting_period_invalid_date": "Month and day do not form a real date. Use a valid date such as 1 July (29 February is not accepted).",
       "netting_baseline_invalid_date": "The baseline date is not a valid date.",
       "netting_baseline_future_date": "The baseline date cannot be in the future.",
@@ -835,7 +837,18 @@
           "energy": "Advanced: energy dashboard",
           "advanced": "Advanced: learned and overrides",
           "supplier_advanced": "Supplier: statutory values",
-          "control_targets": "Advanced: control targets"
+          "control_targets": "Advanced: control targets",
+          "dashboard_rebuild": "Advanced: rebuild dashboard"
+        }
+      },
+      "dashboard_rebuild": {
+        "title": "Rebuild dashboard",
+        "description": "Replace the Alpha EMS dashboard with a freshly generated one. Your current dashboard is saved as a backup first; only the last backup is kept.\n\n{origins}",
+        "data": {
+          "confirm": "Yes, rebuild the dashboard"
+        },
+        "data_description": {
+          "confirm": "Tick to confirm. Leave it unticked to go back without changes."
         }
       },
       "control_targets": {

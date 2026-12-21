@@ -49,14 +49,18 @@ STEPS = (
     "control_mode",
     "control",
     "control_targets",
+    "dashboard_rebuild",
     "preferences",
     "advanced_menu",
     "advanced",
     "energy",
 )
 
-#: Steps that show a menu or redirect instead of a form of their own.
-NAVIGATION_STEPS = frozenset({"advanced_menu", "heating", "ev_vehicle"})
+#: Steps that show a menu or redirect instead of a form of their own, or whose
+#: confirmation (default off) returns to the menu instead of saving.
+NAVIGATION_STEPS = frozenset(
+    {"advanced_menu", "heating", "ev_vehicle", "dashboard_rebuild"}
+)
 
 #: Steps that hand over to another form: ``heating`` and ``ev_vehicle`` are
 #: aliases of the boiler and EV pages, and ``supplier_terms`` falls back to the

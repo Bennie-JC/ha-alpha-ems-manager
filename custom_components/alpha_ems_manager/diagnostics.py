@@ -139,7 +139,7 @@ from .ems_runner import (
     boiler_legionella_report,
     boiler_planning_state,
 )
-from .ems_runtime.dashboard_sync import dashboard_state
+from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
 from .ems_runtime.load_challenge import LoadScoreDay
@@ -2537,6 +2537,35 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
     return {**report, "device": device}
 
 
+async def _dashboard_block(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry, coordinator: Any
+) -> dict[str, Any]:
+    """Dashboard sync outcome plus the presence of the pre-rebuild backup.
+
+    Hashes and versions only; the backed-up config itself is never included.
+    """
+    block: dict[str, Any] = {
+        "stored_hash": None,
+        "live_hash": None,
+        "generated_version": None,
+        "stored_version": None,
+        "language": None,
+        "backup_present": False,
+        "backup_version": None,
+        "backup_saved_at": None,
+    }
+    block.update(dashboard_state(coordinator))
+    try:
+        backup = await dashboard_backup_store(hass, entry.entry_id).async_load()
+    except Exception:  # diagnostics must not fail on a broken store
+        backup = None
+    if isinstance(backup, dict) and backup.get("config"):
+        block["backup_present"] = True
+        block["backup_version"] = backup.get("version")
+        block["backup_saved_at"] = backup.get("saved_at")
+    return block
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -2626,7 +2655,7 @@ async def async_get_config_entry_diagnostics(
             "slots_per_day": SLOTS_PER_DAY,
         },
         "installation_profile": _installation_profile(coordinator),
-        "dashboard": dashboard_state(coordinator),
+        "dashboard": await _dashboard_block(hass, entry, coordinator),
         "sources": {
             "house_load": _source_report(hass, config.house_load_entity),
             "daily_house_load_validation": _source_report(
