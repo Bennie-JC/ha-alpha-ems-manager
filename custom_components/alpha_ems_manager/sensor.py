@@ -670,6 +670,18 @@ def last_campaign_trade_fields(coordinator: Any) -> dict[str, Any]:
     }
 
 
+NET_RETURN_BASELINE = "house_without_battery"
+_NG_NET_RETURN_BASIS_NOTE = (
+    "The figure is the saving against a house without a battery, not import "
+    "minus export and not a cash balance. soc_adjust_eur and "
+    "soc_revaluation_eur are a theoretical stored-energy value, not cash."
+)
+_NET_RETURN_AFTER_WEAR_BASIS_NOTE = (
+    "The figure is the saving against a house without a battery. Battery wear "
+    "is included; no stored-energy value is. It is not a cash balance."
+)
+
+
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -692,7 +704,11 @@ def _ng_net_return_attributes(
         if snapshot is None:
             return extra
         incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
-        attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        attrs: dict[str, Any] = {
+            "incomplete_minutes": float(incomplete or 0.0),
+            "baseline": NET_RETURN_BASELINE,
+            "basis_note": _NG_NET_RETURN_BASIS_NOTE,
+        }
         soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
         if soc is not None:
             attrs["soc_revaluation_eur"] = soc
@@ -3118,6 +3134,8 @@ def _net_return_after_wear_attributes(
     rate_min, rate_max = sealed_wear_rate_range(days)
     attrs = {
         "basis": "import_saving + export_gain + wear",
+        "baseline": NET_RETURN_BASELINE,
+        "basis_note": _NET_RETURN_AFTER_WEAR_BASIS_NOTE,
         "wear_rate_min_eur_per_dc_kwh": rate_min,
         "wear_rate_max_eur_per_dc_kwh": rate_max,
         "import_saving_eur": parts.get("import_saving_eur"),

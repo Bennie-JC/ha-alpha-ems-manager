@@ -16,7 +16,7 @@ never replaced by a guess or a zero.
 |---|---|---|---|
 | `savings_vs_no_battery` | import saving + export gain, versus no battery and no smart boiler (gross of wear) | EUR | realised |
 | `savings_vs_self_consumption` | total of the system (net return after wear plus the value of its change in stored energy) minus the total of plain self-consumption over the same flows (its cash after wear plus the value of its simulated change in battery content, at the same stored-energy value); sealed days without a stored baseline total are excluded and counted in the attribute `legacy_baseline_days_excluded` | EUR | realised |
-| `net_return_after_wear` | import saving + export gain + wear (wear is stored negative) | EUR | realised |
+| `net_return_after_wear` | import saving + export gain + wear (wear is stored negative); the attributes `baseline` (`house_without_battery`) and `basis_note` name the baseline | EUR | realised |
 | `residual_value` | investment x max(0, 1 - age / life) | EUR | realised |
 | `payback_time` | (investment - cumulative net return) / mean daily net return over the last 90 sealed complete days (at least 30; below that `insufficient_history`) | days | realised |
 
@@ -33,6 +33,7 @@ subtracted again. `roundtrip_loss_kwh` reports the loss in kWh from the
 efficiency band of the battery at the given power (`EfficiencyBand`,
 `BatterySpec.roundtrip_efficiency_at`) and is carried in the reading basis.
 The SoC revaluation (`soc_adjust_eur`) is not part of the realised return.
+The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
 Netting: under net metering the import and export prices of a step are the
 effective prices of that step as supplied by the caller; this module applies

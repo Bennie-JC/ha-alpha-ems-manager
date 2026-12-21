@@ -26,7 +26,13 @@ from custom_components.alpha_ems_manager.ems.insight.explain import (
 )
 from custom_components.alpha_ems_manager.ems.insight.snapshot import InsightSnapshot
 from custom_components.alpha_ems_manager.ems_runner import NetReturnAccumulator
-from custom_components.alpha_ems_manager.sensor import SENSORS, AlphaEmsSensor
+from custom_components.alpha_ems_manager.sensor import (
+    _NG_NET_RETURN_BASIS_NOTE as NG_BASIS_NOTE,
+)
+from custom_components.alpha_ems_manager.sensor import (
+    SENSORS,
+    AlphaEmsSensor,
+)
 
 AMS = ZoneInfo("Europe/Amsterdam")
 NG = {d.key: d for d in SENSORS if d.key.startswith("ng_")}
@@ -152,6 +158,8 @@ def test_unknown_values_are_none_not_zero() -> None:
     assert _sensor("ng_decision_reason", snap).native_value is None
     assert _sensor("ng_net_return_today", snap).extra_state_attributes == {
         "incomplete_minutes": 0.0,
+        "baseline": "house_without_battery",
+        "basis_note": NG_BASIS_NOTE,
         "unavailable_reason": "no_day_data",
         "unavailable_reason_text": (
             "The ledger has no data for this period yet, so there is no value to show."
@@ -461,6 +469,8 @@ def test_net_return_sensors_expose_incomplete_minutes() -> None:
     )
     assert _sensor("ng_net_return_today", snap).extra_state_attributes == {
         "incomplete_minutes": 12.5,
+        "baseline": "house_without_battery",
+        "basis_note": NG_BASIS_NOTE,
         "unavailable_reason": None,
         "unavailable_reason_text": None,
     }
@@ -1079,3 +1089,36 @@ def test_next_planned_action_skips_self_consume_while_held() -> None:
         assert attrs["held_at_reserve"] is held
     coordinator, _ = _next_action_coordinator((0, 0.8, 0), held=True, targets=[target])
     assert sensor_module._next_planned_action_value(coordinator) == "charge"
+
+
+def test_net_return_sensors_name_the_baseline_and_call_stored_value_theoretical() -> (
+    None
+):
+    snap = _snapshot(net_today_eur=-0.5, soc_revaluation_today_eur=0.669)
+    for key in ("ng_net_return_today", "ng_net_return_month"):
+        sensor = _sensor(key, snap)
+        attrs = sensor.extra_state_attributes
+        assert attrs["baseline"] == "house_without_battery"
+        assert attrs["basis_note"] == NG_BASIS_NOTE
+        assert "theoretical" in attrs["basis_note"]
+        assert "not a cash balance" in attrs["basis_note"]
+    today = _sensor("ng_net_return_today", snap)
+    assert today.native_value == -0.5
+    attrs = today.extra_state_attributes
+    assert attrs["cash_result_eur"] == -0.5
+    assert attrs["soc_revaluation_eur"] == 0.669
+    assert attrs["net_incl_stored_value_eur"] == pytest.approx(0.169)
+    assert "soc_adjust_eur" in attrs
+
+
+def test_net_return_basis_note_is_a_plain_string_not_a_translation_key() -> None:
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).parents[1] / "custom_components" / "alpha_ems_manager"
+    for name in ("strings.json", "translations/en.json"):
+        path = root / name
+        if path.exists():
+            assert "basis_note" not in path.read_text(encoding="utf-8")
+    assert isinstance(NG_BASIS_NOTE, str) and NG_BASIS_NOTE
+    assert json.dumps(NG_BASIS_NOTE)

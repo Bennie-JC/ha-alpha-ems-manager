@@ -459,3 +459,12 @@ def test_net_return_after_wear_attributes_show_the_rate_range():
         _coordinator([_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)])
     )
     assert old["wear_rate_min_eur_per_dc_kwh"] is None
+
+
+def test_net_return_after_wear_names_the_baseline_and_keeps_the_basis():
+    days = [_rated("2026-03-01", 0.053), _rated("2026-03-02", 0.021)]
+    sensor = SENSOR_BY_KEY["net_return_after_wear"]
+    attrs = sensor.attributes_fn(_coordinator(days))
+    assert attrs["basis"] == "import_saving + export_gain + wear"
+    assert attrs["baseline"] == "house_without_battery"
+    assert "no stored-energy value" in attrs["basis_note"]
