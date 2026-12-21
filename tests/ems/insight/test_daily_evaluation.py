@@ -144,6 +144,15 @@ def test_settlement_assumptions_stored_once() -> None:
     assert built["assumptions"] == given
     assert "assumptions" not in de.build_record(report, 0.5, 1.0, 96)
     assert "assumptions" not in de.not_computed_record("x")
+    bare = de.not_computed_record("x")
+    assert "coverage_quarters" not in bare and "min_coverage_quarters" not in bare
+    counted = de.not_computed_record(
+        "x", coverage_quarters=89, min_coverage_quarters=90
+    )
+    assert counted["coverage_quarters"] == 89
+    assert counted["min_coverage_quarters"] == 90
+    zero = de.not_computed_record("x", coverage_quarters=0)
+    assert zero["coverage_quarters"] == 0 and "min_coverage_quarters" not in zero
 
 
 @pytest.mark.parametrize(
