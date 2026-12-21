@@ -208,6 +208,10 @@ def target_level(reserve_pct: float | None, cutoff_pct: float | None) -> int | N
 #: Last resort for releasing a raise without any known emergency level (the
 #: lower, normal-season default); the coordinator hands over the season value.
 FALLBACK_EMERGENCY_PCT = 30.0
+#: The two ways an unload can treat an active raise (``last_unload_path``).
+UNLOAD_KEPT = "kept_on_unload"
+UNLOAD_RELEASED = "released_on_disable"
+UNLOAD_PATHS = (UNLOAD_KEPT, UNLOAD_RELEASED)
 
 
 def effective_reserve(
@@ -376,6 +380,9 @@ class BackupReserveWriter:
         #: ISO UTC time of a failed or timed-out release on unload (persisted,
         #: cleared by the first successful step after the next start).
         self.release_failed_at: str | None = None
+        #: How the last unload treated an active raise: ``kept_on_unload`` or
+        #: ``released_on_disable`` (persisted; None when nothing was claimed).
+        self.last_unload_path: str | None = None
         #: A release the coordinator withheld for a low-benefit charge:
         #: ``{reason, benefit_eur, at}``; None when nothing is withheld.
         self.release_withheld: dict[str, Any] | None = None
@@ -411,8 +418,14 @@ class BackupReserveWriter:
             if self.release_failed_at is not None
             else {}
         )
+        unload = (
+            {"last_unload_path": self.last_unload_path}
+            if self.last_unload_path is not None
+            else {}
+        )
         return {
             **failed,
+            **unload,
             "day": r.day,
             "today": r.today,
             "financial_today": r.financial_today,
@@ -635,6 +648,8 @@ class BackupReserveWriter:
             and device.BACKUP_RESERVE_MIN < last_emergency <= device.BACKUP_RESERVE_MAX
         ):
             self._last_emergency = last_emergency
+        unload_path = raw.get("last_unload_path")
+        self.last_unload_path = unload_path if unload_path in UNLOAD_PATHS else None
         self._restore_financial(raw, now_utc)
         self._restore_released(raw, now_utc)
 
@@ -1197,6 +1212,7 @@ class BackupReserveWriter:
             "last_return_to_emergency_at": self.last_return_to_emergency_at,
             "release_failed": self.release_failed_at is not None,
             "release_failed_at": self.release_failed_at,
+            "last_unload_path": self.last_unload_path,
             "release_withheld": (
                 None if self.release_withheld is None else dict(self.release_withheld)
             ),

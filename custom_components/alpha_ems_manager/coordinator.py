@@ -115,6 +115,8 @@ from .backup_reserve import (
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
     READBACK_REFRESH_S,
+    UNLOAD_KEPT,
+    UNLOAD_RELEASED,
     BackupReserveWriter,
     async_write_backup_reserve,
     reserve_target_source,
@@ -3586,10 +3588,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or writer.mismatch != before_mismatch
             or anchor_iso != stored_anchor
         ):
-            self.runtime_store.set_section(
-                "backup_reserve",
-                {**writer.to_dict(), "financial_anchor": anchor_iso},
-            )
+            self._persist_backup_reserve_section(writer)
+
+    def _persist_backup_reserve_section(self, writer: Any) -> None:
+        """Store the writer state together with the financial anchor."""
+        anchor = getattr(self, "_financial_anchor", None)
+        self.runtime_store.set_section(
+            "backup_reserve",
+            {
+                **writer.to_dict(),
+                "financial_anchor": anchor.isoformat() if anchor is not None else None,
+            },
+        )
 
     @staticmethod
     def _season_reserve_percent(now: datetime) -> float:
@@ -3746,16 +3756,40 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 at=now.isoformat(),
             )
 
-    async def async_release_financial_reserve(self) -> None:
-        """Return a financially raised reserve to the emergency level (unload).
+    async def async_keep_financial_reserve(self) -> None:
+        """Keep a financially raised reserve on a normal unload (stop, reload).
 
-        Best effort and bounded: it never raises and waits at most
-        ``_RELEASE_FINANCIAL_TIMEOUT_S``. With no raise active it writes nothing.
-        The end time of the raise and the startup check cover a failed write.
+        Writes nothing to the inverter: the raise stays in the register and in
+        the stored section, so the plan re-asserts it after the restart without
+        a new write. The section is stored here, before ``async_shutdown``; the
+        flush to disk follows in ``async_shutdown_store``. With no raise active
+        nothing is claimed and no path is recorded.
         """
         writer = self._bind_backup_reserve_writer()
         if writer is None or not writer.financial_active:
             return
+        writer.last_unload_path = UNLOAD_KEPT
+        _LOGGER.info(
+            "Financial reserve kept on unload (last_unload_path=%s)", UNLOAD_KEPT
+        )
+        self._persist_backup_reserve_section(writer)
+
+    async def async_release_financial_reserve(
+        self, path: str = UNLOAD_RELEASED
+    ) -> None:
+        """Return a financially raised reserve to the emergency level.
+
+        Called on unload only when the config entry is being disabled (a normal
+        unload uses ``async_keep_financial_reserve``). Best effort and bounded:
+        it never raises and waits at most ``_RELEASE_FINANCIAL_TIMEOUT_S``. With
+        no raise active it writes nothing. The end time of the raise covers a
+        failed write.
+        """
+        writer = self._bind_backup_reserve_writer()
+        if writer is None or not writer.financial_active:
+            return
+        writer.last_unload_path = path
+        _LOGGER.info("Financial reserve released on unload (last_unload_path=%s)", path)
         try:
             writer.drop_financial()
             async with asyncio.timeout(_RELEASE_FINANCIAL_TIMEOUT_S):

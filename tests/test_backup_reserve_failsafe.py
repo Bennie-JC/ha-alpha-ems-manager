@@ -213,6 +213,8 @@ def _coordinator(writer):
         "_bind_backup_reserve_writer",
         "_async_run_backup_reserve_step",
         "async_release_financial_reserve",
+        "async_keep_financial_reserve",
+        "_persist_backup_reserve_section",
     ):
         setattr(coord, name, getattr(AlphaEmsCoordinator, name).__get__(coord))
     return coord
@@ -236,6 +238,7 @@ async def test_unload_with_a_raise_writes_emergency_and_without_writes_nothing(
     writer._real.today = MAX_WRITES_PER_DAY
     await coord.async_release_financial_reserve()
     assert hub.writes[-1][1] == 20
+    assert coord.saved[-1][1]["last_unload_path"] == "released_on_disable"
     assert coord.saved[-1][0] == "backup_reserve"
     assert coord.saved[-1][1]["financial_target"] is None
     n = len(hub.writes)
@@ -246,13 +249,70 @@ async def test_unload_with_a_raise_writes_emergency_and_without_writes_nothing(
 # -- wiring: async_unload_entry --------------------------------------------------
 
 
-async def test_unload_entry_releases_the_raise_before_the_shutdown(
+async def test_a_kept_raise_writes_nothing_and_is_stored(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "read_discharge_cutoff_percent", lambda hass: 10.0)
+    hub = FakeHub()
+    writer = _writer(hub)
+    coord = _coordinator(writer)
+
+    await coord.async_keep_financial_reserve()  # nothing raised: no claim
+    assert (hub.writes, coord.saved, writer.last_unload_path) == ([], [], None)
+
+    await _step(writer, T0, 20.0, target=80.0, until_s=3600.0)
+    n = len(hub.writes)
+    coord.saved.clear()
+    await coord.async_keep_financial_reserve()
+    assert len(hub.writes) == n
+    section = coord.saved[-1][1]
+    assert section["last_unload_path"] == "kept_on_unload"
+    assert section["financial_target"] == 80.0
+    assert section["financial_until"] is not None
+
+
+async def test_unload_entry_keeps_the_raise_before_the_shutdown(
     hass, setup_integration
 ) -> None:
-    """The real unload path awaits the release first, then the shutdown."""
+    """Normal unload: keep (stores) before the shutdown, flush after it."""
     from unittest.mock import patch
 
     from custom_components.alpha_ems_manager import async_unload_entry
+
+    coordinator = setup_integration.runtime_data
+    order: list[str] = []
+
+    async def shutdown() -> None:
+        order.append("shutdown")
+
+    async def flush() -> None:
+        order.append("flush")
+
+    def set_section(key, value) -> None:
+        order.append(f"set_section:{key}")
+
+    release = AsyncMock()
+    writer = coordinator._bind_backup_reserve_writer()
+    with (
+        patch.object(coordinator, "async_release_financial_reserve", release),
+        patch.object(coordinator, "async_shutdown", shutdown),
+        patch.object(type(writer), "financial_active", True),
+        patch.object(coordinator.runtime_store, "set_section", set_section),
+        patch.object(coordinator.runtime_store, "async_flush", flush),
+    ):
+        assert await async_unload_entry(hass, setup_integration)
+    assert order.index("set_section:backup_reserve") < order.index("shutdown")
+    assert order.index("shutdown") < order.index("flush")
+    release.assert_not_awaited()
+
+
+async def test_unload_entry_releases_a_disabled_entry_before_the_shutdown(
+    hass, setup_integration
+) -> None:
+    """A disabled entry releases the raise first, then the shutdown."""
+    from unittest.mock import patch
+
+    from homeassistant.config_entries import ConfigEntryDisabler
 
     coordinator = setup_integration.runtime_data
     order: list[str] = []
@@ -263,12 +323,18 @@ async def test_unload_entry_releases_the_raise_before_the_shutdown(
     async def shutdown() -> None:
         order.append("shutdown")
 
+    keep = AsyncMock()
     with (
         patch.object(coordinator, "async_release_financial_reserve", release),
+        patch.object(coordinator, "async_keep_financial_reserve", keep),
         patch.object(coordinator, "async_shutdown", shutdown),
     ):
-        assert await async_unload_entry(hass, setup_integration)
+        # The real core call sets ``disabled_by`` before it unloads the entry.
+        await hass.config_entries.async_set_disabled_by(
+            setup_integration.entry_id, ConfigEntryDisabler.USER
+        )
     assert order == ["release", "shutdown"]
+    keep.assert_not_awaited()
 
 
 async def test_a_failed_platform_unload_releases_nothing(
