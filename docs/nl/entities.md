@@ -552,7 +552,7 @@ nooit `0`.
 | Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De round-trip-efficiëntie van de batterij die het plan toepast (geleerd, ingesteld of standaard; attribuut `applied_source` noemt de bron); attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Alleen onbekend als er niets wordt toegepast, met `unavailable_reason` als uitleg |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
-| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
+| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht; attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies; alleen aangemaakt als een apparaat de rol uitstelbaar heeft |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |
@@ -642,7 +642,7 @@ Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
 Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten dagen, dus
-de waarde kan dalen wanneer de oudste dag eruit schuift.
+de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance.
 
 `sensor.alpha_ems_payback_total` — **dagen**
 
