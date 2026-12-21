@@ -63,7 +63,7 @@ def _registry(v2: bool = False, confirmed: bool = True, with_markup: bool = True
     first["components"] = [
         c
         for c in first["components"]
-        if c["kind"] not in ("purchase_markup", "fixed_monthly")
+        if c["kind"] not in ("purchase_markup", "fixed_monthly", "feed_in_fee_per_kwh")
     ]
     if with_markup:
         first["components"].append(_markup_component())
@@ -1563,3 +1563,35 @@ def test_runner_passes_its_own_now_tz_and_horizon():
     args = spy.call_args.args
     assert args[0] is coord and args[1] == NOW and args[2] == view.tz
     assert args[3] == MAX_STEPS
+
+
+def test_health_user_confirmed_component_reports_user_confirmed(at):
+    registry = _registry(confirmed=False)
+    at(date(2027, 1, 5), registry)
+    cfg = _cfg(
+        user_terms={
+            "confirmations": [
+                {
+                    "version": 1,
+                    "valid_from": "2027-01-01",
+                    "components": ["purchase_markup"],
+                    "conditions": [],
+                }
+            ]
+        }
+    )
+    with (
+        _with_state("bundled", None),
+        patch.object(registry_notice, "_BUNDLED", registry),
+    ):
+        rows = registry_notice.registry_health(cfg, date(2027, 1, 5))["profile_fields"][
+            "current"
+        ]["fields"]
+    by = {r["kind"]: r for r in rows}
+    assert by["purchase_markup"] == {
+        "kind": "purchase_markup",
+        "status": "confirmed",
+        "source": "user",
+        "reason": "user_confirmed",
+    }
+    assert any(r["reason"] == "value_not_confirmed" for r in rows)

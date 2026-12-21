@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     UserTerms,
     field_status,
     resolve,
+    unconfirmed_kinds,
 )
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
@@ -68,6 +69,54 @@ def test_confirming_2026_does_not_confirm_2027(registry):
         for r, c in zip(status["fields"], p27.components, strict=True)
         if not c.confirmed or c.condition
     )
+
+
+def test_2027_field_status_stays_unconfirmed_after_confirming_2026(registry):
+    import dataclasses
+
+    p26, _ = _profiles(registry)
+    # synthetic 2027 profile with the same (unconfirmed) markups as 2026
+    p27 = dataclasses.replace(p26, valid_from=date(2027, 1, 1))
+    kinds = {c.kind for c in p26.components if not c.confirmed}
+    terms = UserTerms(confirmations=(_confirm(p26, kinds),))
+    rows26 = {r["kind"]: r for r in field_status(p26, terms)["fields"]}
+    rows27 = {r["kind"]: r for r in field_status(p27, terms)["fields"]}
+    markups = [
+        c.kind
+        for c in p27.components
+        if c.kind.endswith("_markup") and not c.confirmed and c.value is not None
+    ]
+    assert markups
+    for kind in markups:
+        assert rows26[kind]["reason"] == "user_confirmed"
+        assert rows27[kind]["status"] == "unconfirmed"
+        assert rows27[kind]["reason"] == "value_not_confirmed"
+
+
+def test_auto_confirmed_later_profile_reports_user_confirmed(registry):
+    import dataclasses
+
+    from custom_components.alpha_ems_manager.ems_runtime import tariff_auto_confirm
+
+    p26, _ = _profiles(registry)
+    later = dataclasses.replace(p26, valid_from=date(2027, 1, 1))
+    kinds = {
+        c.kind
+        for c in p26.components
+        if not c.confirmed and c.value is not None and c.condition is None
+    }
+    assert kinds
+    terms = UserTerms(confirmations=(_confirm(p26, kinds),))
+    decided = tariff_auto_confirm.decide(later, p26, terms)
+    assert decided is not None and kinds <= decided.components
+    terms = terms.with_confirmation(later, decided)
+    rows = {r["kind"]: r for r in field_status(later, terms)["fields"]}
+    for kind in kinds:
+        assert rows[kind]["status"] == "confirmed"
+        assert (rows[kind]["source"], rows[kind]["reason"]) == (
+            "user",
+            "user_confirmed",
+        )
 
 
 def test_components_confirmed_for_2026_do_not_settle_the_same_kind_in_2027(registry):
@@ -310,3 +359,59 @@ def test_duplicate_profile_overrides_are_rejected():
     raw = {"version": 1, "valid_from": "2026-01-01", "values": {}}
     with pytest.raises(ValueError, match="duplicate"):
         UserTerms.from_dict({"profile_overrides": [raw, raw]})
+
+
+@pytest.mark.parametrize(
+    ("supplier", "valid_from", "kind"),
+    [
+        ("zonneplan", date(2026, 1, 1), "feed_in_fee_per_kwh"),
+        ("zonneplan", date(2027, 1, 1), "feed_in_fee_per_kwh"),
+        ("nextenergy", date(2026, 1, 1), "fixed_monthly"),
+    ],
+)
+def test_unconfirmed_catalogue_values_surface_as_unconfirmed(
+    registry, supplier, valid_from, kind
+):
+    """#3367: the assumed Zonneplan fee and NextEnergy fixed cost stay unconfirmed."""
+    profile = next(
+        p
+        for p in registry.profiles
+        if p.supplier_id == supplier
+        and p.contract_id == CONTRACT
+        and p.valid_from == valid_from
+    )
+    comp = next(c for c in profile.components if c.kind == kind)
+    assert comp.confirmed is False
+    assert kind in unconfirmed_kinds(profile)
+    # a user confirmation of every other component does not settle this one
+    others = {c.kind for c in profile.components if c.kind != kind}
+    terms = UserTerms(confirmations=(_confirm(profile, components=others),))
+    res = resolve(registry, terms, supplier, CONTRACT, valid_from)
+    assert kind in unconfirmed_kinds(res.profile) or res.pending is not None
+
+
+def test_unconfirmed_zonneplan_fee_reaches_the_blocking_gate(registry):
+    """#3367: the unconfirmed 0.0 fee is decision-relevant and named in the reason.
+
+    The NextEnergy fixed cost is non-blocking and must not be named as a blocker.
+    """
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs_by_step,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    step = [datetime(2026, 6, 1, 12, tzinfo=tz)]
+    zon = profile_at(registry, "zonneplan", CONTRACT, date(2026, 6, 1))
+    nxt = profile_at(registry, "nextenergy", CONTRACT, date(2026, 6, 1))
+    assert zon is not None and nxt is not None
+    out = assess_tariffs_by_step(
+        None, [Resolution(None, True, ("x",), zon)], step, tz, supplier_configured=True
+    )
+    assert out.blocked == (True,)
+    assert "unconfirmed_supplier_profile:feed_in_fee_per_kwh" in out.step_reasons[0]
+    assert "feed_in_fee_per_kwh" in unconfirmed_kinds(zon, decision_relevant=True)
+    assert "fixed_monthly" not in unconfirmed_kinds(nxt, decision_relevant=True)
+    assert "fixed_monthly" in unconfirmed_kinds(nxt)

@@ -69,6 +69,9 @@ FEED_IN_VAT_FLAG: dict[Key, bool] = {
     ("zonneplan", "2026-01-01", "feed_in_bonus"): False,
     ("zonneplan", "2027-01-01", "feed_in_markup"): True,
     ("zonneplan", "2027-01-01", "feed_in_bonus"): False,
+    # #3367: unconfirmed explicit 0.0 fee, incl_vat true.
+    ("zonneplan", "2026-01-01", "feed_in_fee_per_kwh"): True,
+    ("zonneplan", "2027-01-01", "feed_in_fee_per_kwh"): True,
     ("tibber", "2026-09-01", "feed_in_fee_per_kwh"): True,
     ("tibber", "2027-01-01", "feed_in_fee_per_kwh"): True,
     ("anwb-energie", "2027-01-01", "feed_in_fee_per_kwh"): True,
