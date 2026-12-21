@@ -209,7 +209,25 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         block.update(extra)
     block["last_stop"] = getattr(coordinator, "last_stop", None)
     block["recent_stops"] = list(getattr(coordinator, "recent_stops", None) or [])
+    block["published_age_s"] = _published_age_s(block.get("published_at"))
     return block
+
+
+def _published_age_s(published_at: Any) -> float | None:
+    """Seconds since ``published_at`` at read time (0 floor), else ``None``."""
+    try:
+        published = (
+            dt_util.parse_datetime(published_at)
+            if isinstance(published_at, str)
+            else None
+        )
+        if published is None:
+            return None
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+        return round(max(0.0, (dt_util.now() - published).total_seconds()), 1)
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 QUARTER_HISTORY_LIMIT = 96

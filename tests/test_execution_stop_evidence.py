@@ -333,6 +333,39 @@ async def test_diagnostics_block_exposes_stops_without_republish(
     assert coordinator.data is data
 
 
+def _age_block(published_at, now_iso="2026-12-21T03:43:00+00:00"):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from homeassistant.util import dt as dt_util
+
+    execution = {"published_at": published_at} if published_at else None
+    coordinator = SimpleNamespace(control_report={"execution": execution})
+    now = dt_util.parse_datetime(now_iso)
+    with patch.object(dt_util, "now", return_value=now):
+        return _execution_block(coordinator)
+
+
+def test_published_age_s_is_seconds_since_published_at() -> None:
+    assert _age_block("2026-12-21T03:30:00+00:00")["published_age_s"] == 780.0
+    block = _age_block("2026-12-21T03:42:59.94+00:00")
+    assert block["published_age_s"] == 0.1
+
+
+def test_published_age_s_none_without_control_report() -> None:
+    block = _age_block(None)
+    assert block["published_age_s"] is None
+    assert block["reason"] == "no_control_report"
+
+
+def test_published_age_s_none_when_unparsable() -> None:
+    assert _age_block("not-a-date")["published_age_s"] is None
+
+
+def test_published_age_s_never_negative_for_future_published_at() -> None:
+    assert _age_block("2026-12-21T03:43:05+00:00")["published_age_s"] == 0.0
+
+
 def test_stops_round_trip_through_the_counters_block() -> None:
     """Stops are written by the real ``_note_stop`` and survive a restart (#2731)."""
     from .test_diagnostics import _counters_coordinator, _FakeStore
