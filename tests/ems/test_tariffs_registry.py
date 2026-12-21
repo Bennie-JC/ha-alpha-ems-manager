@@ -260,7 +260,9 @@ def test_bundled_zonneplan_values_are_feed_in_only():
     profile = profile_at(reg, "zonneplan", "dynamic", date(2026, 12, 12))
     kinds = {c.kind: c for c in profile.components}
     assert kinds["feed_in_markup"].value == 0.02
-    assert "feed_in_fee_per_kwh" not in kinds
+    # Only an unconfirmed explicit 0.0 fee (#3367), never a positive cost.
+    assert kinds["feed_in_fee_per_kwh"].value == 0.0
+    assert not kinds["feed_in_fee_per_kwh"].confirmed
     assert "purchase_markup" not in kinds
     assert kinds["feed_in_bonus"].condition == "daytime_positive_price"
 
@@ -595,6 +597,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "feed_in_bonus": 0.1,
         "purchase_markup": 0.02,
         "fixed_monthly": 6.25,
+        "feed_in_fee_per_kwh": 0.0,  # unconfirmed (#3367)
     }
     assert got["tibber"] == {
         "purchase_markup": 0.018,
@@ -653,8 +656,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_sixteen():
-    assert load_bundled().data_version == 16
+def test_bundled_data_version_is_seventeen():
+    assert load_bundled().data_version == 17
 
 
 @pytest.mark.parametrize("with_status", [False, True])

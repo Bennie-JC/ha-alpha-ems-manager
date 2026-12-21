@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     UserTerms,
     field_status,
     resolve,
+    unconfirmed_kinds,
 )
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
@@ -310,3 +311,32 @@ def test_duplicate_profile_overrides_are_rejected():
     raw = {"version": 1, "valid_from": "2026-01-01", "values": {}}
     with pytest.raises(ValueError, match="duplicate"):
         UserTerms.from_dict({"profile_overrides": [raw, raw]})
+
+
+@pytest.mark.parametrize(
+    ("supplier", "valid_from", "kind"),
+    [
+        ("zonneplan", date(2026, 1, 1), "feed_in_fee_per_kwh"),
+        ("zonneplan", date(2027, 1, 1), "feed_in_fee_per_kwh"),
+        ("nextenergy", date(2026, 1, 1), "fixed_monthly"),
+    ],
+)
+def test_unconfirmed_catalogue_values_surface_as_unconfirmed(
+    registry, supplier, valid_from, kind
+):
+    """#3367: the assumed Zonneplan fee and NextEnergy fixed cost stay unconfirmed."""
+    profile = next(
+        p
+        for p in registry.profiles
+        if p.supplier_id == supplier
+        and p.contract_id == CONTRACT
+        and p.valid_from == valid_from
+    )
+    comp = next(c for c in profile.components if c.kind == kind)
+    assert comp.confirmed is False
+    assert kind in unconfirmed_kinds(profile)
+    # a user confirmation of every other component does not settle this one
+    others = {c.kind for c in profile.components if c.kind != kind}
+    terms = UserTerms(confirmations=(_confirm(profile, components=others),))
+    res = resolve(registry, terms, supplier, CONTRACT, valid_from)
+    assert kind in unconfirmed_kinds(res.profile) or res.pending is not None

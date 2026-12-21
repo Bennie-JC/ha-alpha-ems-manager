@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "data_version": 16,
-  "generated_at": "2026-12-20T00:00:00+00:00",
+  "data_version": 17,
+  "generated_at": "2026-12-21T00:00:00+00:00",
   "statutory_rules": [
     {
       "year": 2026,
@@ -170,6 +170,18 @@
           "source_date": "2026-12-11",
           "note": "Zonnebonus: 10% on feed-in between sunrise and sunset at a positive price; no maximum stated.",
           "status": "confirmed"
+        },
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.0,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "source_url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
+          "source_date": "2026-12-21",
+          "note": "Unconfirmed. Source quotes: 'betaal je geen terugleverkosten' and 'je betaalt ook na 2027 geen vaste terugleverkosten'. Only FIXED feed-in costs are excluded explicitly, so variable feed-in costs are not ruled out. Retrieved 2026-12-21.",
+          "status": "assumed"
         }
       ]
     },
@@ -234,6 +246,18 @@
           "source_url": "https://www.zonneplan.nl/energie/jouw-energierekening-met-een-dynamische-energiecontract",
           "source_date": "2026-12-20",
           "note": "Unconfirmed: the source (page last edited 2026-07-01) states a fixed monthly fee of 6.25 but neither a VAT basis nor a year. incl_vat true is only the nearest schema value, as for the Tibber entries. calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until confirmed. Retrieved 2026-12-20."
+        },
+        {
+          "kind": "feed_in_fee_per_kwh",
+          "value": 0.0,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": false,
+          "source_url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
+          "source_date": "2026-12-21",
+          "note": "Unconfirmed. Source quotes: 'betaal je geen terugleverkosten' and 'je betaalt ook na 2027 geen vaste terugleverkosten'. Only FIXED feed-in costs are excluded explicitly, so variable feed-in costs are not ruled out. Retrieved 2026-12-21.",
+          "status": "assumed"
         }
       ]
     },
@@ -430,7 +454,7 @@
       "contract_id": "dynamic",
       "valid_from": "2026-01-01",
       "valid_to": "2027-01-01",
-      "version": 1,
+      "version": 2,
       "source": {
         "url": "https://www.nextenergy.nl/dynamische-energie",
         "retrieved_at": "2026-12-13",
@@ -451,12 +475,12 @@
         },
         {
           "kind": "fixed_monthly",
-          "value": 5.99,
+          "value": 7.99,
           "unit": "eur",
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis and the 2026 sentence gives no period (per month is inferred). Candidate evidence, retrieved 2026-12-13: Source quote: '€ 5,99 vaste kosten per aansluiting' (2026). The period is not in that sentence; https://www.nextenergy.nl/2027 defines fixed delivery costs as 'het vaste bedrag per maand', so per month. VAT not stated for this figure; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "note": "Unconfirmed. Source https://www.nextenergy.nl/dynamische-energie, quote: 'Bij ons: € 7,99 per aansluiting'. The page gives no VAT basis, no period and no effective date (per month is inferred from https://www.nextenergy.nl/2027, which defines fixed delivery costs as 'het vaste bedrag per maand'); existing customers may pay another tariff. incl_vat=true is the nearest schema value. Replaces the earlier 5.99. Retrieved 2026-12-21.",
           "status": "assumed"
         }
       ]

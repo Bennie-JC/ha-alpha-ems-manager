@@ -56,6 +56,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
             False,
             True,
         ),
+        # Only fixed feed-in costs are excluded explicitly: unconfirmed 0.0 (#3367).
+        ("feed_in_fee_per_kwh", None): (0.0, "cost", True, False),
     },
     ("zonneplan", D("2027-01-01")): {
         ("feed_in_markup", None): (0.02, "compensation", True, True),
@@ -69,6 +71,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
         ("purchase_markup", None): (0.02, "supplier_cost", True, True),
         # Source states neither VAT basis nor year; unconfirmed (#3188).
         ("fixed_monthly", None): (6.25, "fixed_cost", True, False),
+        # Only fixed feed-in costs are excluded explicitly: unconfirmed 0.0 (#3367).
+        ("feed_in_fee_per_kwh", None): (0.0, "cost", True, False),
     },
     ("tibber", D("2026-09-01")): {
         ("purchase_markup", None): (0.018, "supplier_cost", True, False),
@@ -93,7 +97,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     },
     ("nextenergy", D("2026-01-01")): {
         ("purchase_markup", None): (0.021, "supplier_cost", True, False),
-        ("fixed_monthly", None): (5.99, "fixed_cost", True, False),
+        # Unconfirmed 7.99 per the NextEnergy page, replaces 5.99 (#3367).
+        ("fixed_monthly", None): (7.99, "fixed_cost", True, False),
     },
     ("nextenergy", D("2027-01-01")): {
         ("feed_in_fee_per_kwh", None): (0.0, "cost", True, True),
@@ -240,7 +245,8 @@ def test_compensation_rows_are_positive_for_the_customer(registry, row):
     (c,) = [c for c in p.components if c.kind == "feed_in_markup"]
     assert direction_of(c.kind) == "compensation"
     assert c.value is not None and c.value > 0
-    assert not any(c.kind == "feed_in_fee_per_kwh" for c in p.components)
+    # An explicit 0.0 fee (Zonneplan, #3367) is no cost; a positive one would be.
+    assert not any(c.kind == "feed_in_fee_per_kwh" and c.value for c in p.components)
 
 
 def test_tibber_2026_fee_is_a_cost(registry):
