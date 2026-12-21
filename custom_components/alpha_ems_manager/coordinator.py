@@ -111,6 +111,8 @@ from .alphaess_recognition import (
 from .api import load_forecast_from
 from .backup_reserve import (
     CHARGE_START_MIN_HEADROOM_KWH,
+    FINANCIAL_HOLD_MIN_BENEFIT_EUR,
+    FINANCIAL_HOLD_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
@@ -631,6 +633,7 @@ from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import (
     charge_row_now,
     financial_reserve_target,
+    hold_window_seconds,
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -3691,6 +3694,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._financial_anchor = None
             self._financial_last = None
             return {}
+        # A raise that would need a new write must be worth a flash write: a
+        # known benefit below the hurdle or a window of a single quarter is
+        # skipped. A raise already in place is never touched here.
+        needs_write = getattr(writer, "financial_target_needs_write", None)
+        if needs_write is not None and needs_write(target, soc):
+            benefit = getattr(
+                getattr(self, "decision_explanation", None), "benefit_eur", None
+            )
+            skip: str | None = None
+            if isinstance(benefit, float) and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
+                skip = "hold_below_min_benefit"
+            elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
+                skip = "hold_too_short"
+            if skip is not None:
+                note_skip = getattr(self, "_note_reserve_decision", None)
+                if note_skip is not None:
+                    note_skip(
+                        "hold_skipped",
+                        value=float(target),
+                        source="financial_plan",
+                        reason=skip,
+                        benefit_eur=benefit if isinstance(benefit, float) else None,
+                        at=now.isoformat(),
+                    )
+                self._financial_anchor = None
+                self._financial_last = None
+                return {}
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
         anchor = getattr(self, "_financial_anchor", None)

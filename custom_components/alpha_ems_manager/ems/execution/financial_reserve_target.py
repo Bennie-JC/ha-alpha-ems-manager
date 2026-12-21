@@ -122,6 +122,43 @@ def financial_reserve_target(
     return target, until
 
 
+def hold_window_seconds(rows: Sequence[dict[str, Any]], now: datetime) -> float:
+    """Length (s) of the consecutive hold rows from the row covering ``now``.
+
+    0.0 when no row covers ``now`` or that row is not a hold. The window ends at
+    the first non-hold row, or at the end of the plan (last row length is the
+    default row length).
+    """
+    if now.tzinfo is None:
+        return 0.0
+    starts = [_instant(row.get("start")) for row in rows]
+    current: int | None = None
+    for k, start in enumerate(starts):
+        if start is None:
+            continue
+        nxt = next((s for s in starts[k + 1 :] if s is not None), None)
+        end = nxt if nxt is not None else start + timedelta(seconds=_DEFAULT_ROW_S)
+        if start <= now < end:
+            current = k
+            break
+    if current is None or not _is_hold(rows[current]):
+        return 0.0
+    begin = starts[current]
+    window_end: datetime | None = None
+    last_start = begin
+    for k in range(current + 1, len(rows)):
+        start = starts[k]
+        if start is None:
+            continue
+        if not _is_hold(rows[k]):
+            window_end = start
+            break
+        last_start = start
+    if window_end is None:
+        window_end = last_start + timedelta(seconds=_DEFAULT_ROW_S)  # type: ignore[operator]
+    return (window_end - begin).total_seconds()  # type: ignore[operator]
+
+
 def charge_row_now(
     rows: Sequence[dict[str, Any]], now: datetime
 ) -> tuple[float, datetime, float] | None:
