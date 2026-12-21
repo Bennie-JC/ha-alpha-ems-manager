@@ -257,7 +257,7 @@ def test_incomplete_2027_profile_with_short_prefix_blocks_arbitrage(monkeypatch)
     start = datetime(2026, 12, 31, 12, 0, tzinfo=AMS)  # 48 confirmed quarters
     snap, days = _boundary_snap(monkeypatch, start)
     assert sum(d.year == 2026 for d in days) == 48
-    assert snap.tariff_global_block is True
+    assert snap.tariff_confirmed_steps is None
     assert snap.tariffs_confirmed is False
     assert snap.tariff_confirmed_steps is None
     assert "profile_needs_confirmation" in snap.tariff_reasons
@@ -282,6 +282,111 @@ def test_confirmed_2027_profile_carries_no_profile_reasons(monkeypatch):
     start = datetime(2026, 12, 30, 10, 7, tzinfo=AMS)
     snap, _days, _view = _boundary_window(monkeypatch, tl, start, resolve_now=True)
     assert not [r for r in snap.tariff_reasons if r.startswith(_PROFILE_REASONS)]
+
+
+_CONFIRMED_BOTH_YEARS = ((1, "2026-01-01"), (2, "2027-01-01"))
+_LONG_PREFIX = datetime(2026, 12, 30, 10, 7, tzinfo=AMS)  # 152 steps in 2026
+_SHORT_PREFIX = datetime(2026, 12, 31, 12, 0, tzinfo=AMS)  # 48 steps in 2026
+
+
+def _confirmed_2027_window(monkeypatch, start, options=TARIFF, next_year=None):
+    """A 192-step window over the 2027 switch, both profile versions confirmed.
+
+    ``next_year`` replaces the 2027 profile. The default carries a confirmed
+    ``purchase_markup`` only: ``fixed_monthly`` and ``feed_in_bonus`` are absent
+    on purpose, as they never block.
+    """
+    tl = _timeline(
+        _profile(1, "2026-01-01", "2027-01-01"),
+        next_year or _profile(2, "2027-01-01", None),
+        confirmed=_CONFIRMED_BOTH_YEARS,
+    )
+    return _boundary_window(monkeypatch, tl, start, options=options, resolve_now=True)
+
+
+def _blocked_days(snap, days):
+    return {d for d, b in zip(days, snap.tariff_blocked_steps, strict=True) if b}
+
+
+def test_confirmed_2027_window_with_confirmed_energy_tax_is_fully_planned(
+    monkeypatch,
+):
+    # 2026-12-30 23:00 UTC is 2026-12-31 00:00 local: the window starts on the
+    # last day of 2026 and runs into 2027.
+    start = datetime(2026, 12, 30, 23, 0, tzinfo=UTC).astimezone(AMS)
+    snap, days, _view = _confirmed_2027_window(monkeypatch, start)
+    assert {d.year for d in days} == {2026, 2027}
+    assert snap.tariffs_confirmed is True
+    assert not any(snap.tariff_blocked_steps)
+    assert snap.tariff_global_block is False
+    assert _gate_block(snap)["planning_basis"] == "confirmed"
+
+
+def test_missing_purchase_markup_blocks_exactly_the_2027_steps(monkeypatch):
+    # The catalogue lists the markup without a value: missing, never 0.
+    missing = _profile(2, "2027-01-01", None)
+    missing["components"][0].update(value=None, confirmed=False, status="missing")
+    snap, days, _view = _confirmed_2027_window(
+        monkeypatch, _LONG_PREFIX, next_year=missing
+    )
+    assert _blocked_days(snap, days) == {d for d in days if d.year == 2027}
+    assert snap.tariffs_confirmed is True
+    assert snap.tariff_global_block is False
+    assert "unconfirmed_supplier_profile:purchase_markup" in snap.tariff_reasons
+    assert _gate_block(snap)["planning_basis"] == "confirmed_quarters_only"
+
+    snap, days, _view = _confirmed_2027_window(
+        monkeypatch, _SHORT_PREFIX, next_year=missing
+    )
+    assert sum(d.year == 2026 for d in days) == 48
+    assert snap.tariff_confirmed_steps is None
+    assert snap.tariffs_confirmed is False
+    assert "unconfirmed_supplier_profile:purchase_markup" in snap.tariff_reasons
+    assert {d.year for d in _blocked_days(snap, days)} >= {2027}
+    assert _gate_block(snap)["planning_basis"] == "none_arbitrage_blocked"
+
+
+def test_unconfirmed_purchase_markup_blocks_the_2027_steps(monkeypatch):
+    unconfirmed = _profile(2, "2027-01-01", None)
+    unconfirmed["components"][0]["confirmed"] = False
+    snap, days, _view = _confirmed_2027_window(
+        monkeypatch, _LONG_PREFIX, next_year=unconfirmed
+    )
+    assert "unconfirmed_supplier_profile:purchase_markup" in snap.tariff_reasons
+    assert _blocked_days(snap, days) == {d for d in days if d.year == 2027}
+
+
+def test_absent_fixed_monthly_does_not_block(monkeypatch):
+    """A profile without a ``fixed_monthly`` component plans every quarter.
+
+    Only the absent component is pinned here. A listed but unconfirmed
+    ``fixed_monthly`` is a notice in ``assess_tariffs``, yet ``resolve`` still
+    flags the profile as needing confirmation, which blocks (see the report of
+    issue 3387); ``test_tariff_assessment`` pins the notice-only rule.
+    """
+    profile = _profile(2, "2027-01-01", None)
+    assert [c["kind"] for c in profile["components"]] == ["purchase_markup"]
+    snap, _days, _view = _confirmed_2027_window(
+        monkeypatch, _LONG_PREFIX, next_year=profile
+    )
+    assert snap.tariffs_confirmed is True
+    assert not any(snap.tariff_blocked_steps)
+    assert snap.tariff_global_block is False
+    assert not [r for r in snap.tariff_reasons if "unconfirmed_supplier" in r]
+    assert _gate_block(snap)["planning_basis"] == "confirmed"
+
+
+def test_announced_energy_tax_blocks_2027_until_the_user_confirms_it(monkeypatch):
+    announced = {**TARIFF, "energy_tax_eur_kwh": None}
+    snap, days, _view = _confirmed_2027_window(
+        monkeypatch, _LONG_PREFIX, options=announced
+    )
+    assert "missing_energy_tax" in snap.tariff_reasons
+    assert 2027 in {d.year for d in _blocked_days(snap, days)}
+
+    snap, _days, _view = _confirmed_2027_window(monkeypatch, _LONG_PREFIX)
+    assert "missing_energy_tax" not in snap.tariff_reasons
+    assert not any(snap.tariff_blocked_steps)
 
 
 def test_empty_prefix_blocks_the_whole_window(monkeypatch):
