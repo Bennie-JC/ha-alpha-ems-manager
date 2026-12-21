@@ -1011,3 +1011,114 @@ async def test_no_round_after_restart_lands_on_the_fallback_or_spends_budget(
     assert s.coord.backup_reserve.to_dict()["financial_today"] == before + 1
     assert s.coord.backup_reserve.to_dict()["financial_end_today"] <= 1
     _assert_safe(s)
+
+
+# --- removal of the entry (released_on_remove) -------------------------------
+
+
+def _store_removal_probe(c: Any) -> tuple[list[int], Any]:
+    """Record how many hub writes had happened when each store removal ran."""
+    seen: list[int] = []
+
+    async def _spy(self: Any) -> None:
+        seen.append(len(c.hub.writes))
+
+    return seen, _spy
+
+
+async def test_remove_releases_a_kept_raise_once_before_the_store_removals(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    from custom_components.alpha_ems_manager.const import PENDING_RELEASE_DATA_KEY
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    assert c.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)]
+    seen, spy = _store_removal_probe(c)
+    with (
+        patch.object(LearningStore, "async_remove", spy),
+        caplog.at_level(logging.INFO, logger=coord_mod.__name__),
+    ):
+        assert await hass.config_entries.async_remove(c.entry.entry_id)
+        await hass.async_block_till_done()
+    assert c.hub.writes == [
+        (BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET),
+        (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY)),
+    ]
+    assert seen == [2]  # the release ran before the first store removal
+    assert any("released_on_remove" in r.getMessage() for r in caplog.records)
+    assert coord.backup_reserve.snapshot()["last_unload_path"] == "kept_on_unload"
+    assert hass.data.get(PENDING_RELEASE_DATA_KEY, {}) == {}
+    _assert_cycle_safe(c)
+
+
+async def test_remove_without_a_raise_writes_nothing(
+    hass: HomeAssistant, cycle
+) -> None:
+    from custom_components.alpha_ems_manager.const import PENDING_RELEASE_DATA_KEY
+
+    c = cycle
+    c.state["plan_off"] = True
+    await _real_setup(hass, c)
+    assert await hass.config_entries.async_remove(c.entry.entry_id)
+    await hass.async_block_till_done()
+    assert c.hub.writes == []
+    assert hass.data.get(PENDING_RELEASE_DATA_KEY, {}) == {}
+
+
+async def test_a_failing_release_does_not_stop_the_removal(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+
+    async def _boom(*a: Any, **k: Any) -> None:
+        raise RuntimeError("hub gone")
+
+    removed: list[bool] = []
+
+    async def _spy(self: Any) -> None:
+        removed.append(True)
+
+    with (
+        patch.object(AlphaEmsCoordinator, "_async_run_backup_reserve_step", _boom),
+        patch.object(LearningStore, "async_remove", _spy),
+        caplog.at_level(logging.WARNING, logger=coord_mod.__name__),
+    ):
+        assert await hass.config_entries.async_remove(c.entry.entry_id)
+        await hass.async_block_till_done()
+    assert removed == [True]
+    assert any(
+        r.levelno == logging.WARNING and "release failed" in r.getMessage()
+        for r in caplog.records
+    )
+    assert len(c.hub.writes) == 1
+
+
+async def test_reload_drops_the_pending_release_and_disable_then_remove_is_once(
+    hass: HomeAssistant, cycle
+) -> None:
+    from custom_components.alpha_ems_manager.const import PENDING_RELEASE_DATA_KEY
+
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    await _real_unload(hass, c)
+    pending = hass.data[PENDING_RELEASE_DATA_KEY]
+    assert pending[c.entry.entry_id] is coord
+    c.state["clock"].tick(timedelta(minutes=1))
+    coord = await _real_setup(hass, c)
+    assert hass.data[PENDING_RELEASE_DATA_KEY] == {}
+    assert len(c.hub.writes) == 1  # the reload wrote nothing
+    await _cycle_step(coord, c)
+    await _real_unload(hass, c, disable=True)  # released once, at disable
+    assert len(c.hub.writes) == 2
+    assert hass.data[PENDING_RELEASE_DATA_KEY] == {}
+    assert await hass.config_entries.async_remove(c.entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(c.hub.writes) == 2

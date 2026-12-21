@@ -267,6 +267,9 @@ RESTART_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 RELOAD_TOKEN_DATA_KEY: Final = f"{DOMAIN}_reload_token"
+#: In-memory hand-over of the coordinator of an unloaded entry that kept a
+#: financial reserve raise, so ``async_remove_entry`` can release it.
+PENDING_RELEASE_DATA_KEY: Final = f"{DOMAIN}_pending_release"
 
 #: Own file for the published day-ahead price days (one document per entry).
 PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
