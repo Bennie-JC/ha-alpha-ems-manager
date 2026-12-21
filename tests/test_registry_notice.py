@@ -63,7 +63,7 @@ def _registry(v2: bool = False, confirmed: bool = True, with_markup: bool = True
     first["components"] = [
         c
         for c in first["components"]
-        if c["kind"] not in ("purchase_markup", "fixed_monthly")
+        if c["kind"] not in ("purchase_markup", "fixed_monthly", "feed_in_fee_per_kwh")
     ]
     if with_markup:
         first["components"].append(_markup_component())
