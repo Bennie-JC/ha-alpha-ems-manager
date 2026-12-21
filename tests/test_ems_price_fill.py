@@ -562,3 +562,108 @@ def test_empty_market_quarters_leave_the_series_unchanged():
     n = 20
     view = _view_with_supplier(n)
     assert _snap(dataclasses.replace(view, market_quarters=())) == _snap(view)
+
+
+def _local_days(history) -> int:
+    """Distinct local calendar days the history touches (what the model counts)."""
+    return len({ts.astimezone(TZ).date() for ts in history})
+
+
+def _fill_args(view, k):
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    by_start = {
+        iv.start_utc: iv for f in view.price_forecasts.values() for iv in f.intervals
+    }
+    return cfg, view, NOW, FIRST, by_start, [0.3] * k, [0.1] * k
+
+
+@pytest.mark.parametrize(
+    ("days", "mode", "quality"), [(3, "flat", "low"), (8, "profile", "ok")]
+)
+def test_info_reports_flat_or_profile_and_the_history_days(days, mode, quality):
+    view = _view_with_supplier(20, history=_history(days))
+    days = _local_days(view.price_history)
+    info: dict = {}
+    result = ems_runner._extend_prices(*_fill_args(view, 20), MAX_STEPS, info)
+    assert len(result) == 2 and len(result[0]) == MAX_STEPS - 20
+    assert info == {
+        "forecast_mode": mode,
+        "forecast_history_days": days,
+        "forecast_quality": quality,
+    }
+    record = ems_runner._fill_record(_snap(view))
+    assert record["forecast_mode"] == mode
+    assert record["forecast_history_days"] == days
+    assert record["forecast_quality"] == quality
+
+
+def test_price_forecast_days_defaults_to_zero():
+    from custom_components.alpha_ems_manager.ems.forecast.price import PriceForecast
+
+    result = PriceForecaster().extend(_history(8), FIRST + STEP * 40, NOW, TZ)
+    assert result.days == _local_days(_history(8)) > 0
+    assert PriceForecast(result.series, "ok", result.last_published).days == 0
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no_history",
+        "horizon_covered",
+        "no_imports",
+        "interior_hole",
+        "no_tariff",
+        "raises",
+    ],
+)
+def test_info_is_none_when_no_extension_happens(case, monkeypatch):
+    view = _view_with_supplier(20)
+    k = 20
+    if case == "no_history":
+        view = dataclasses.replace(view, price_history={})
+    elif case == "horizon_covered":
+        k = MAX_STEPS
+    elif case == "no_imports":
+        k = 0
+    elif case == "interior_hole":
+        view, k = _view_with_supplier(40, hole_at=10), 10
+    elif case == "no_tariff":
+        monkeypatch.setattr(ems_runner, "_tariff_options", lambda *a, **kw: None)
+    elif case == "raises":
+
+        def boom(self, **kwargs):
+            raise ValueError("nope")
+
+        monkeypatch.setattr(PriceForecaster, "extend", boom)
+    info = {"forecast_mode": "stale"}
+    ems_runner._extend_prices(*_fill_args(view, k), MAX_STEPS, info)
+    assert info == {
+        "forecast_mode": "none",
+        "forecast_history_days": None,
+        "forecast_quality": None,
+    }
+
+
+@pytest.mark.usefixtures("no_registry_cache")
+def test_runner_price_fill_reports_the_forecast_mode(monkeypatch):
+    import asyncio
+
+    from .test_ems_shadow_runner import _coordinator
+
+    coord = _coordinator()
+    coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
+    coord.config = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    coord.ems_learned = LearnedState()
+    monkeypatch.setattr(ems_runner, "async_call_later", lambda *a, **k: lambda: None)
+    runner = coord.ems_shadow
+    asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20, _history(3))))
+    assert runner.price_fill["forecast_mode"] == "flat"
+    assert runner.price_fill["forecast_quality"] == "low"
+    assert runner.price_fill["forecast_history_days"] == _local_days(_history(3))
+    asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20, _history(8))))
+    assert runner.price_fill["forecast_mode"] == "profile"
+    assert runner.price_fill["forecast_history_days"] == _local_days(_history(8))
+    asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20, history={})))
+    assert runner.price_fill["forecast_mode"] == "none"
+    assert runner.price_fill["forecast_history_days"] is None
+    assert runner.price_fill["forecast_quality"] is None

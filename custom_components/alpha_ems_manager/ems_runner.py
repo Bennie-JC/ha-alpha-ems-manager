@@ -978,6 +978,9 @@ def _fill_record(snapshot: Any) -> dict[str, Any]:
         "filled_with_published_market": get("filled_with_published_market") or 0,
         "supplier_today_state": get("supplier_today_state"),
         "supplier_tomorrow_state": get("supplier_tomorrow_state"),
+        "forecast_mode": get("forecast_mode"),
+        "forecast_history_days": get("forecast_history_days"),
+        "forecast_quality": get("forecast_quality"),
     }
 
 
@@ -988,10 +991,18 @@ def _supplier_state(view: RefreshView, day: date, attr: str) -> str:
 
 
 def _fill_detail(
-    view: RefreshView, first: datetime, supplier_steps: int, total: int
+    view: RefreshView,
+    first: datetime,
+    supplier_steps: int,
+    total: int,
+    info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Which horizon quarters are forecast-filled and whether the store had them."""
+    info = info or {}
     detail: dict[str, Any] = {
+        "forecast_mode": info.get("forecast_mode", "none"),
+        "forecast_history_days": info.get("forecast_history_days"),
+        "forecast_quality": info.get("forecast_quality"),
         "supplier_series_end": first + supplier_steps * _STEP,
         "supplier_today_state": _supplier_state(view, view.today, "today_available"),
         "supplier_tomorrow_state": _supplier_state(
@@ -1080,6 +1091,7 @@ def _extend_prices(
     imports: list[float],
     exports: list[float],
     horizon_steps: int = MAX_STEPS,
+    info: dict[str, Any] | None = None,
 ) -> tuple[list[float], list[float]]:
     """Append the local price forecast (P50) after the last supplier price.
 
@@ -1087,7 +1099,14 @@ def _extend_prices(
     tariff options, without history, when the supplier series already covers the
     horizon or when a supplier price exists after the first gap (an interior
     hole is never filled). Any failure adds nothing.
+
+    ``info`` (optional out-parameter) receives ``forecast_mode`` (``profile``,
+    ``flat`` or ``none``), ``forecast_history_days`` and ``forecast_quality``.
     """
+    if info is not None:
+        info.update(
+            forecast_mode="none", forecast_history_days=None, forecast_quality=None
+        )
     n = len(imports)
     if not imports or n >= horizon_steps or not view.price_history:
         return [], []
@@ -1116,9 +1135,16 @@ def _extend_prices(
         market = [series.p50[offset + i] for i in range(n, horizon_steps)]
         from .ems_runtime.registry_notice import effective_rules
 
-        return AllInPriceService.prices(
+        result = AllInPriceService.prices(
             market, starts, opts, view.tz, effective_rules()
         )
+        if info is not None:
+            info.update(
+                forecast_mode="profile" if forecast.quality == "ok" else "flat",
+                forecast_history_days=forecast.days,
+                forecast_quality=forecast.quality,
+            )
+        return result
     except Exception as err:
         _LOGGER.warning(
             "EMS price extension failed, keeping supplier prices (%s: %s)",
@@ -1967,8 +1993,9 @@ def snapshot_from_refresh(
         imports, exports = imports + pub_imp, exports + pub_exp
     # Published market quarters count as priced, not forecast-filled.
     supplier_steps = len(imports)
+    fill_info: dict[str, Any] = {}
     add_imp, add_exp = _extend_prices(
-        cfg, view, now, first, by_start, imports, exports, horizon_steps
+        cfg, view, now, first, by_start, imports, exports, horizon_steps, fill_info
     )
     imports, exports = imports + add_imp, exports + add_exp
 
@@ -2142,7 +2169,7 @@ def snapshot_from_refresh(
         day2_pv_used=outlook is not None or day2_appended,
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
-        **_fill_detail(view, first, supplier_steps, len(imports)),
+        **_fill_detail(view, first, supplier_steps, len(imports), fill_info),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
         pv_updated_at=_source_updated_at(
             f
