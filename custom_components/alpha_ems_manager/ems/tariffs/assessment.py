@@ -174,7 +174,9 @@ def assess_tariffs_by_step(
     profile valid on its local date; a date covered by an unconfirmed profile
     is not missing and gets the ``unconfirmed_supplier_profile*`` reasons
     instead), ``profile_needs_confirmation`` (its
-    resolution needs confirmation, the old-profile fallback included),
+    resolution blocks the gate: an unconfirmed profile version, the
+    old-profile fallback included, or an unconfirmed decision-relevant
+    component; gaps in non-blocking kinds only keep the notice),
     ``unconfirmed_supplier_profile:<kind>`` or ``missing_energy_tax``. A step
     whose local date is in ``options.unresolved_profile_dates`` (no profile, or
     a profile lacking a mandatory component) is blocked by
@@ -218,7 +220,7 @@ def assess_tariffs_by_step(
                 reasons.update(f"unconfirmed_supplier_profile:{k}" for k in kinds)
             else:
                 reasons.add("unconfirmed_supplier_profile")
-        if resolution is not None and resolution.needs_confirmation:
+        if resolution is not None and resolution.gate_blocking:
             reasons.add("profile_needs_confirmation")
         reasons.update(
             _statutory_status(resolution, rule_set, [day], options) - {"missing_vat"}
