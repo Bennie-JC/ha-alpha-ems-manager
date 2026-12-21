@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 from types import SimpleNamespace
 
@@ -941,6 +942,112 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
     report = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert report["ems_runtime_store"]["evidence"]["evaluation_days"] == 1
     assert all(isinstance(v, int) for v in evidence.values())
+
+
+_PLAN_INPUTS_KEYS = {
+    "retained_records",
+    "days",
+    "oldest",
+    "newest",
+    "approx_bytes",
+    "steps_per_record",
+    "last_trigger",
+    "written",
+    "refused",
+}
+
+
+def _plan_record(t: str, *, steps: int = 96) -> dict:
+    return {
+        "v": 1,
+        "t": t,
+        "trigger": "price_set",
+        "steps": steps,
+        "step_h": 0.25,
+        "soc0_kwh": 5.0,
+        "wear_eur_per_dc_kwh": 0.02,
+        "hurdle_eur_kwh": 0.01,
+        "hold_threshold_eur_kwh": 0.03,
+        "min_charge_net_benefit_eur": 0.0,
+        "export_margin_eur_kwh": [0.1] * steps,
+        "rows": [[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]] * steps,
+    }
+
+
+async def test_plan_inputs_block_empty_store(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["ems_runtime_store"]["plan_inputs"]
+    assert set(block) == _PLAN_INPUTS_KEYS
+    assert block["retained_records"] == 0 and block["days"] == 0
+    assert block["oldest"] is None and block["newest"] is None
+    assert "latest" not in block
+
+
+async def test_plan_inputs_block_two_records_scalars_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    store = setup_integration.runtime_data.evidence_store
+    day = store._now().date().isoformat()
+    assert store.append_plan_input(day, _plan_record(f"{day}T01:00:00+00:00"))
+    assert store.append_plan_input(day, _plan_record(f"{day}T02:00:00+00:00"))
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["ems_runtime_store"]["plan_inputs"]
+    assert set(block) == _PLAN_INPUTS_KEYS | {"latest"}
+    assert block["retained_records"] == 2 and block["days"] == 1
+    assert block["oldest"] == f"{day}T01:00:00+00:00"
+    assert block["newest"] == f"{day}T02:00:00+00:00"
+    assert block["steps_per_record"] == 96 and block["last_trigger"] == "price_set"
+    assert block["latest"]["soc0_kwh"] == 5.0
+    assert block["latest"]["export_margin_eur_kwh"] is None
+    assert not any(isinstance(v, (list, dict)) for v in block["latest"].values())
+
+
+async def test_plan_inputs_block_48_records_is_at_most_2kb(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    store = setup_integration.runtime_data.evidence_store
+    day = store._now().date().isoformat()
+    for i in range(48):
+        store.append_plan_input(day, _plan_record(f"{day}T00:{i:02d}:00+00:00"))
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["ems_runtime_store"]["plan_inputs"]
+    assert block["retained_records"] == 48
+    assert len(json.dumps(block)) <= 2048
+
+
+async def test_plan_inputs_block_survives_a_failing_store(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    store = setup_integration.runtime_data.evidence_store
+
+    def boom() -> list[str]:
+        raise RuntimeError("store down")
+
+    store.days = boom
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["ems_runtime_store"]["plan_inputs"]
+    assert isinstance(block["reason"], str) and "not available" in block["reason"]
+
+
+async def test_decision_records_rule_points_to_plan_inputs(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    def find(value):
+        if isinstance(value, dict):
+            if "decision_records" in value:
+                return value["decision_records"]
+            for v in value.values():
+                if (hit := find(v)) is not None:
+                    return hit
+        return None
+
+    rule = find(report)["rule"]
+    assert "ems_runtime_store.plan_inputs" in rule
+    assert "per Stage-A refresh" not in rule and "replay harness" not in rule
 
 
 async def test_battery_efficiency_resolved_reports_source_confidence_and_age(

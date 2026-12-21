@@ -14,6 +14,7 @@ the summary a support conversation actually needs is included.
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import time
 from dataclasses import asdict
@@ -899,11 +900,10 @@ async def _forecast_history_report(
             "published": min(len(decision_records), MAX_DECISION_RECORDS_PUBLISHED),
             "records": decision_records[-MAX_DECISION_RECORDS_PUBLISHED:],
             "rule": (
-                "one record per Stage-A refresh, oldest first. relaxed_cost_eur is "
-                "the same solve with the reserve relaxed to the hard floor, so its "
-                "difference from cost_eur is what the reserve cost that refresh. "
-                "read by diagnostics and the offline replay harness, and by no "
-                "decision path"
+                "nothing retains these records in this release: the list is empty "
+                "unless the storage layout compat flag is on. the plan-time inputs "
+                "are summarised under ems_runtime_store.plan_inputs. read by "
+                "diagnostics only, and by no decision path"
             ),
         },
         # **What the optimiser believes this plan is worth, and why. beta.37.**
@@ -1728,6 +1728,57 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         )
 
 
+_PLAN_INPUT_LATEST_KEYS = (
+    "t",
+    "soc0_kwh",
+    "wear_eur_per_dc_kwh",
+    "hold_threshold_eur_kwh",
+    "hurdle_eur_kwh",
+    "min_charge_net_benefit_eur",
+    "export_margin_eur_kwh",
+)
+
+
+def plan_inputs_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Bounded summary of the stored plan-input records: counts and scalars.
+
+    Never the series: ``latest`` holds scalars only. Never raises; a reason
+    string when the store is not available.
+    """
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        records: list[dict[str, Any]] = []
+        days_with_records = 0
+        for day in store.days():
+            section = (store.get_day(day) or {}).get("plan_inputs") or {}
+            rows = [r for r in section.get("records") or [] if isinstance(r, dict)]
+            if rows:
+                days_with_records += 1
+                records.extend(rows)
+        runner = getattr(coordinator, "ems_shadow", None)
+        block: dict[str, Any] = {
+            "retained_records": len(records),
+            "days": days_with_records,
+            "oldest": records[0].get("t") if records else None,
+            "newest": records[-1].get("t") if records else None,
+            "approx_bytes": len(json.dumps(records, separators=(",", ":"))),
+            "steps_per_record": records[-1].get("steps") if records else None,
+            "last_trigger": records[-1].get("trigger") if records else None,
+            "written": int(getattr(runner, "plan_inputs_written", 0)),
+            "refused": int(getattr(runner, "plan_inputs_refused", 0)),
+        }
+        if records:
+            block["latest"] = {
+                k: (
+                    v if not isinstance(v := records[-1].get(k), (list, dict)) else None
+                )
+                for k in _PLAN_INPUT_LATEST_KEYS
+            }
+        return block
+    except Exception:
+        return {"reason": "not computed: plan inputs not available"}
+
+
 def _load_scored_quarters(coordinator: Any) -> tuple[int, str | None]:
     """Scored quarters today and their day: the larger of the two accumulators.
 
@@ -1774,6 +1825,7 @@ def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         "load_scored_day": scored_day,
         "load_min_scored_quarters": MIN_SCORED_STEPS,
         "evidence": evidence_store_diagnostics(coordinator),
+        "plan_inputs": plan_inputs_diagnostics(coordinator),
     }
 
 
