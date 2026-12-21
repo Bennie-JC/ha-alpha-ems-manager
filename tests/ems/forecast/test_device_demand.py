@@ -144,7 +144,7 @@ def test_unassigned_only_counts_in_role_window():
     out = learn_device_demand([flow], ROLES)
     # the unassigned load only exists in the last 8 days, which the EV window
     # shares with it; the first 20 days stay fully attributed
-    assert out["ev"].confidence > 0.85
+    assert out["ev"].confidence == pytest.approx(1.0 - 76.8 / 883.2, abs=1e-4)
     assert out["boiler"].confidence == pytest.approx(8 / 28 * 0.75, abs=1e-4)
 
 
