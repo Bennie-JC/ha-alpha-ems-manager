@@ -257,7 +257,7 @@ def test_incomplete_2027_profile_with_short_prefix_blocks_arbitrage(monkeypatch)
     start = datetime(2026, 12, 31, 12, 0, tzinfo=AMS)  # 48 confirmed quarters
     snap, days = _boundary_snap(monkeypatch, start)
     assert sum(d.year == 2026 for d in days) == 48
-    assert snap.tariff_confirmed_steps is None
+    assert snap.tariff_global_block is True
     assert snap.tariffs_confirmed is False
     assert snap.tariff_confirmed_steps is None
     assert "profile_needs_confirmation" in snap.tariff_reasons
@@ -362,7 +362,8 @@ def test_absent_fixed_monthly_does_not_block(monkeypatch):
     Only the absent component is pinned here. A listed but unconfirmed
     ``fixed_monthly`` is a notice in ``assess_tariffs``, yet ``resolve`` still
     flags the profile as needing confirmation, which blocks (see the report of
-    issue 3387); ``test_tariff_assessment`` pins the notice-only rule.
+    issue 3387); ``test_tariff_assessment`` pins the notice-only rule. The
+    listed case is the strict xfail below.
     """
     profile = _profile(2, "2027-01-01", None)
     assert [c["kind"] for c in profile["components"]] == ["purchase_markup"]
@@ -373,6 +374,37 @@ def test_absent_fixed_monthly_does_not_block(monkeypatch):
     assert not any(snap.tariff_blocked_steps)
     assert snap.tariff_global_block is False
     assert not [r for r in snap.tariff_reasons if "unconfirmed_supplier" in r]
+    assert _gate_block(snap)["planning_basis"] == "confirmed"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known gap: resolve() flags a confirmed profile with an unconfirmed "
+        "fixed_monthly as needs_confirmation, so profile_needs_confirmation "
+        "blocks the 2027 steps although fixed_monthly is a non-blocking kind. "
+        "Follow-up issue needed (production change in terms.py)."
+    ),
+)
+def test_listed_unconfirmed_fixed_monthly_does_not_block(monkeypatch):
+    profile = _profile(2, "2027-01-01", None)
+    profile["components"].append(
+        {
+            "kind": "fixed_monthly",
+            "value": None,
+            "unit": "eur_per_month",
+            "incl_vat": True,
+            "condition": None,
+            "confirmed": False,
+            "status": "missing",
+            "note": None,
+        }
+    )
+    snap, _days, _view = _confirmed_2027_window(
+        monkeypatch, _LONG_PREFIX, next_year=profile
+    )
+    assert snap.tariffs_confirmed is True
+    assert not any(snap.tariff_blocked_steps)
     assert _gate_block(snap)["planning_basis"] == "confirmed"
 
 
