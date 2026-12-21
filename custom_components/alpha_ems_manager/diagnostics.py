@@ -2130,8 +2130,15 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     mismatch only when both rates exist and differ by more than 1e-6.
     ``sealed_cpy_unknown_days`` lists sealed days whose stored ``wear_inputs``
     say ``cpy_known`` is false (days without stored inputs are not listed).
-    ``applied_now_mismatch_days`` lists sealed days whose rate differs from
-    ``applied_now`` by more than that; ``applied_now_mismatch`` is the flag.
+    ``applied_now_mismatch`` is the flag: true when a sealed day's stored rate
+    differs by more than that from ``average * marginal_factor`` of its own
+    stored ``wear_inputs`` (the live rate moves continuously, so a day is not
+    compared with it). ``applied_now_mismatch_days`` is informational only:
+    sealed days whose rate differs from ``applied_now`` (it does not drive the
+    flag); days in ``reference_unknown_days`` are left out of it.
+    ``reference_unknown_days`` lists sealed days without usable stored inputs
+    (no ``wear_inputs``, or no numeric average or factor); they are never a
+    mismatch.
     """
     audit: dict[str, Any] = {
         "applied_now": applied_now,
@@ -2140,18 +2147,37 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         "mismatch_days": [],
         "applied_now_mismatch_days": [],
         "applied_now_mismatch": False,
+        "reference_unknown_days": [],
         "sealed_cpy_unknown_days": [],
     }
     reasons: list[str] = []
     sealed: list[dict[str, Any]] = []
     unknown_cpy: list[str] = []
+    own_mismatch: list[str] = []
+    ref_unknown: list[str] = []
     try:
         days = coordinator.ems_shadow.net_return.sealed_days()
-        for d in days:
+        for d in days[-_WEAR_AUDIT_MAX_DAYS:]:
             inputs = getattr(d, "wear_inputs", None)
             if isinstance(inputs, dict) and inputs.get("cpy_known") is False:
                 unknown_cpy.append(d.date)
-        unknown_cpy = unknown_cpy[-_WEAR_AUDIT_MAX_DAYS:]
+            average = (
+                _audit_rate(inputs.get("average")) if isinstance(inputs, dict) else None
+            )
+            factor = (
+                _audit_rate(inputs.get("marginal_factor"))
+                if isinstance(inputs, dict)
+                else None
+            )
+            if average is None or factor is None:
+                ref_unknown.append(d.date)
+                continue
+            rate = _audit_rate(getattr(d, "wear_rate_eur_per_dc_kwh", None))
+            if (
+                rate is not None
+                and abs(rate - average * factor) > _WEAR_AUDIT_TOLERANCE
+            ):
+                own_mismatch.append(d.date)
         sealed = [
             {
                 "date": d.date,
@@ -2179,6 +2205,8 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         evaluation = []
         reasons.append(f"evaluation days unreadable ({type(err).__name__})")
     audit["sealed_cpy_unknown_days"] = unknown_cpy
+    audit["reference_unknown_days"] = ref_unknown
+    audit["applied_now_mismatch"] = bool(own_mismatch)
     sealed_by_date = {e["date"]: e["rate"] for e in sealed}
     eval_by_date = {e["date"]: e["rate"] for e in evaluation}
     audit["sealed_days"] = sealed
@@ -2197,10 +2225,11 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         else sorted(
             d
             for d, rate in sealed_by_date.items()
-            if rate is not None and abs(rate - applied) > _WEAR_AUDIT_TOLERANCE
+            if rate is not None
+            and d not in ref_unknown
+            and abs(rate - applied) > _WEAR_AUDIT_TOLERANCE
         )
     )
-    audit["applied_now_mismatch"] = bool(audit["applied_now_mismatch_days"])
     if reasons:
         audit["reason"] = "; ".join(reasons)
     return audit
@@ -2254,7 +2283,7 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
             "residual_value_percent": inputs.get("residual_value_percent"),
         },
         "trade_hurdle": hurdle_report(coordinator, dt_util.now()),
-        "base_value": inputs.get("average_eur_per_dc_kwh"),
+        "base_value": inputs.get("wear_basis_eur_per_dc_kwh"),
         "marginal_factor": inputs.get("marginal_factor"),
         "cpy_est": inputs.get("cpy_est"),
         # None when the estimate is available; else why the factor is 1.0.
