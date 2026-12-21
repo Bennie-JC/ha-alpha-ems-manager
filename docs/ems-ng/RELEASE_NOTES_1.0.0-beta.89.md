@@ -8,7 +8,7 @@ These lines are checked by the release workflow
 (see [`RELEASE_READINESS.md`](RELEASE_READINESS.md)). The proof is synthetic,
 not live proof. Nothing in this release is proven on the installation yet. The
 gates are listed as evidence, not as pass. This release changes workflow files
-(a single `ci:heavy` gate and the light tier, and emulated aarch64 smokes), so
+(a single `ci:heavy` gate and the light tier), so
 Nightly and Restart cycle cannot be dispatched on the programme line. The route
 is: the full CI run of the release PR to main, then Nightly and Restart cycle
 dispatched on main right after the merge, one after the other. `release.yml` is
@@ -56,7 +56,7 @@ dispatched with `prerelease=false` only when both are green.
 ### CI
 
 - The PR heavy jobs run behind a single `ci:heavy` label gate; light jobs run on the light runner tier; an unrelated label event skips the jobs. (#3339)
-- The aarch64 smoke jobs run under QEMU emulation on the project's own x64 pool, with a fail-fast emulation pre-check, instead of a GitHub ARM runner. Emulated aarch64 smokes added; duration to be measured in the release CI. (#3340, Refs #3338)
+- CI: the aarch64 smoke jobs stay on the arm runner; moving them to the own x64 pool under QEMU emulation (#3338) is deferred, because the emulation failed on the current CI pool (exec format error).
 
 ## Upgrade / after install
 

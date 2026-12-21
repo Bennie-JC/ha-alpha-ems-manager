@@ -22,7 +22,8 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.89.md`](docs/ems-ng/R
 - Diagnostics: `dashboard.backup_config` (redacted, capped at 200 KiB) and `dashboard.backup_hash`. (#3358)
 - Diagnostics: `price.entry_cleared_in_options`, `price.entry_in_data` and `price.cross_check_note`. (#3364)
 - Net return sensors carry the attributes `baseline` (`house_without_battery`) and `basis_note`. (#3360)
-- CI: single `ci:heavy` gate on the PR heavy jobs with the light jobs on the light tier; emulated aarch64 smokes added, duration to be measured in the release CI. (#3339, #3340, Refs #3338)
+- CI: single `ci:heavy` gate on the PR heavy jobs with the light jobs on the light tier (#3339).
+- CI: the aarch64 smoke jobs stay on the arm runner; moving them to the own x64 pool under QEMU emulation (#3338) is deferred, because the emulation failed on the current CI pool (exec format error).
 
 ### Changed
 

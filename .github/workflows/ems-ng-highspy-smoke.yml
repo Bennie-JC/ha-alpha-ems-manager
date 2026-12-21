@@ -5,18 +5,18 @@ name: EMS NG HiGHS smoke (aarch64 musl)
 #   approved exception); they are not merged into ci.yml and have no paths filter.
 # W6: the one heavy label `ci:heavy` exists only in ci.yml and the dashboard e2e workflow;
 #   this workflow has no `labeled` trigger and its heavy jobs never run on a PR push.
-# W14: the arm jobs run their aarch64 containers under QEMU emulation on the
-#   project's own x64 pool (no GitHub ARM runner, no ARM exception); the light jobs lint, impact and gate use the guarded light-tier
+# W14: the arm jobs run on ubuntu-24.04-arm (approved exception, no aarch64
+#   pool); the light jobs lint, impact and gate use the guarded light-tier
 #   expression (orchestrator-light), every other job keeps the guarded pool
 #   expression in runs-on.
 
-# Runs the HiGHS smoke script in aarch64 containers under QEMU emulation on the own x64 pool
-# (the same platform as Home Assistant OS on aarch64), in three explicit solver legs: Alpine
+# Runs the HiGHS smoke script on a native arm64 runner (no emulation), the same
+# platform as Home Assistant OS on aarch64, in three explicit solver legs: Alpine
 # (musl) Python 3.13, Alpine Python 3.14 and the real Home Assistant core image.
 # Two more legs run scripts/ha_integration_smoke.py inside the pinned Home
 # Assistant 2026.11 image: it starts the real integration in-process from a
 # beta.58-shaped entry and proves it loads with zero write calls. One leg runs on
-# amd64 (the guarded pool runner), one emulated aarch64 (QEMU).
+# amd64 (the guarded pool runner), one on the native arm runner (aarch64).
 # pip may only use wheels: a source build fails. highspy is a hard requirement
 # in manifest.json; if it cannot be installed Home Assistant refuses to load the
 # whole integration, so this smoke is the only proof that it installs.
@@ -77,34 +77,23 @@ jobs:
     name: HiGHS smoke (aarch64 musl, 3.13)
     needs: impact
     if: needs.impact.outputs.relevant == 'true'
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
-    env:
-      BINFMT_IMAGE: tonistiigi/binfmt@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6
     steps:
       - uses: actions/checkout@v5
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
-      - name: Register arm64 emulation
-        run: |
-          # Fail fast with the exact error when the pool cannot emulate aarch64
-          # (no Docker, no privileged containers): there is no GitHub ARM fallback.
-          fail() { echo "emulation precheck failed: $1"; exit 1; }
-          out=$(docker info 2>&1 >/dev/null) || fail "docker info: $out"
-          out=$(docker run --privileged --rm "$BINFMT_IMAGE" --install arm64 2>&1) || fail "binfmt install: $out"
-          arch=$(docker run --rm --platform linux/arm64 public.ecr.aws/docker/library/python:3.13-alpine uname -m 2>&1) || fail "arm64 container: $arch"
-          [ "$arch" = "aarch64" ] || fail "uname -m gave '$arch', expected aarch64"
       - name: Pull the smoke image with retry
         run: |
           for i in 1 2 3; do
-            docker pull --platform linux/arm64 public.ecr.aws/docker/library/python:3.13-alpine && break
+            docker pull public.ecr.aws/docker/library/python:3.13-alpine && break
             [ "$i" = 3 ] && exit 1
             sleep $((i * 15))
           done
       - name: Run the smoke script
         run: |
-          docker run --platform linux/arm64 --rm -e HIGHSPY_PIN -v "$PWD":/w -w /w public.ecr.aws/docker/library/python:3.13-alpine sh -c '
+          docker run --rm -e HIGHSPY_PIN -v "$PWD":/w -w /w public.ecr.aws/docker/library/python:3.13-alpine sh -c '
             python -c "import sys,platform;print(sys.version,platform.machine())" &&
             apk info musl | head -1 &&
             pip install --only-binary=:all: "$HIGHSPY_PIN" &&
@@ -120,34 +109,23 @@ jobs:
     name: HiGHS smoke (aarch64 musl, 3.14)
     needs: impact
     if: needs.impact.outputs.relevant == 'true'
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
-    env:
-      BINFMT_IMAGE: tonistiigi/binfmt@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6
     steps:
       - uses: actions/checkout@v5
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
-      - name: Register arm64 emulation
-        run: |
-          # Fail fast with the exact error when the pool cannot emulate aarch64
-          # (no Docker, no privileged containers): there is no GitHub ARM fallback.
-          fail() { echo "emulation precheck failed: $1"; exit 1; }
-          out=$(docker info 2>&1 >/dev/null) || fail "docker info: $out"
-          out=$(docker run --privileged --rm "$BINFMT_IMAGE" --install arm64 2>&1) || fail "binfmt install: $out"
-          arch=$(docker run --rm --platform linux/arm64 public.ecr.aws/docker/library/python:3.14-alpine uname -m 2>&1) || fail "arm64 container: $arch"
-          [ "$arch" = "aarch64" ] || fail "uname -m gave '$arch', expected aarch64"
       - name: Pull the smoke image with retry
         run: |
           for i in 1 2 3; do
-            docker pull --platform linux/arm64 public.ecr.aws/docker/library/python:3.14-alpine && break
+            docker pull public.ecr.aws/docker/library/python:3.14-alpine && break
             [ "$i" = 3 ] && exit 1
             sleep $((i * 15))
           done
       - name: Run the smoke script
         run: |
-          docker run --platform linux/arm64 --rm -e HIGHSPY_PIN -v "$PWD":/w -w /w public.ecr.aws/docker/library/python:3.14-alpine sh -c '
+          docker run --rm -e HIGHSPY_PIN -v "$PWD":/w -w /w public.ecr.aws/docker/library/python:3.14-alpine sh -c '
             python -c "import sys,platform;print(sys.version,platform.machine())" &&
             apk info musl | head -1 &&
             pip install --only-binary=:all: "$HIGHSPY_PIN" &&
@@ -163,30 +141,20 @@ jobs:
     name: HiGHS smoke (HA core 2026.11, aarch64 musl)
     needs: impact
     if: needs.impact.outputs.relevant == 'true'
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
-      BINFMT_IMAGE: tonistiigi/binfmt@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6
       HA_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.0
     steps:
       - uses: actions/checkout@v5
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
-      - name: Register arm64 emulation
-        run: |
-          # Fail fast with the exact error when the pool cannot emulate aarch64
-          # (no Docker, no privileged containers): there is no GitHub ARM fallback.
-          fail() { echo "emulation precheck failed: $1"; exit 1; }
-          out=$(docker info 2>&1 >/dev/null) || fail "docker info: $out"
-          out=$(docker run --privileged --rm "$BINFMT_IMAGE" --install arm64 2>&1) || fail "binfmt install: $out"
-          arch=$(docker run --rm --platform linux/arm64 "$HA_IMAGE" uname -m 2>&1) || fail "arm64 container: $arch"
-          [ "$arch" = "aarch64" ] || fail "uname -m gave '$arch', expected aarch64"
       - name: Run the smoke script
         run: |
           # Pinned to an exact tag; bumped together with the Home Assistant version the
           # project targets (owner: the project manager, at every HA target-version change).
-          docker run --platform linux/arm64 --rm --entrypoint sh -e HIGHSPY_PIN -v "$PWD":/w -w /w "$HA_IMAGE" -c '
+          docker run --rm --entrypoint sh -e HIGHSPY_PIN -v "$PWD":/w -w /w "$HA_IMAGE" -c '
             python3 -c "import sys,platform;print(sys.version,platform.machine())" &&
             (ldd --version 2>&1 | head -1 || true) &&
             apk info musl | head -1 &&
@@ -195,7 +163,7 @@ jobs:
       - name: Runtime install check
         run: |
           # Isolated mode is off on purpose: the script must see the image's site-packages.
-          docker run --platform linux/arm64 --rm --entrypoint sh -e HIGHSPY_PIN -v "$PWD":/w -w /w "$HA_IMAGE" -c 'python3 scripts/ha_runtime_install_check.py > ha-runtime-install.json'
+          docker run --rm --entrypoint sh -e HIGHSPY_PIN -v "$PWD":/w -w /w "$HA_IMAGE" -c 'python3 scripts/ha_runtime_install_check.py > ha-runtime-install.json'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -246,31 +214,21 @@ jobs:
     name: HA 2026.11 integration smoke (aarch64)
     needs: impact
     if: needs.impact.outputs.relevant == 'true'
-    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
-      BINFMT_IMAGE: tonistiigi/binfmt@sha256:1b804311fe87047a4c96d38b4b3ef6f62fca8cd125265917a9e3dc3c996c39e6
       HA_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.0
     steps:
       - uses: actions/checkout@v5
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
-      - name: Register arm64 emulation
-        run: |
-          # Fail fast with the exact error when the pool cannot emulate aarch64
-          # (no Docker, no privileged containers): there is no GitHub ARM fallback.
-          fail() { echo "emulation precheck failed: $1"; exit 1; }
-          out=$(docker info 2>&1 >/dev/null) || fail "docker info: $out"
-          out=$(docker run --privileged --rm "$BINFMT_IMAGE" --install arm64 2>&1) || fail "binfmt install: $out"
-          arch=$(docker run --rm --platform linux/arm64 "$HA_IMAGE" uname -m 2>&1) || fail "arm64 container: $arch"
-          [ "$arch" = "aarch64" ] || fail "uname -m gave '$arch', expected aarch64"
       - name: Run the integration smoke
         run: |
           # Same image tag as smoke-ha-core. highspy is not in the image: install it
           # first, as smoke-ha-core does. The runner starts Home Assistant in-process
           # with skip_pip=True, so nothing is installed at runtime.
-          docker run --platform linux/arm64 --rm --entrypoint sh -e HIGHSPY_PIN -e PYTHONPATH=/w -v "$PWD":/w -w /w "$HA_IMAGE" -c '
+          docker run --rm --entrypoint sh -e HIGHSPY_PIN -e PYTHONPATH=/w -v "$PWD":/w -w /w "$HA_IMAGE" -c '
             python3 -c "import sys,platform;print(sys.version,platform.machine())" &&
             (python3 -m pip install --only-binary=:all: "$HIGHSPY_PIN" || uv pip install --system --only-binary=:all: "$HIGHSPY_PIN") &&
             python3 scripts/ha_integration_smoke.py > ha-integration-smoke.jsonl' || rc=$?
