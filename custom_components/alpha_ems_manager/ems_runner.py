@@ -201,6 +201,7 @@ from .ems.insight.evidence_sections import (
 )
 from .ems.insight.explain import Action, holding_benefit_explanation
 from .ems.insight.plan_execution import PlanExecutionTrace, UnplannedQuarter
+from .ems.insight.plan_inputs import build_plan_input_record
 from .ems.insight.recovery_label import (
     RecoveryContext,
     RecoveryStep,
@@ -256,7 +257,7 @@ from .ems.planner.fallback import (
     FallbackReason,
     choose,
 )
-from .ems.planner.loop import SEASON, PlannerLoop, PlannerOutcome
+from .ems.planner.loop import PRICE_SET, SEASON, PlannerLoop, PlannerOutcome
 from .ems.planner.restart_marker import (
     PLAN_SLOT,
     FirstActionGate,
@@ -2284,6 +2285,29 @@ def _configured_wear_dc(coordinator: Any) -> float:
     return resolved_wear_dc(coordinator).eur_per_dc_kwh
 
 
+def wear_inputs_record(resolution: Any) -> dict[str, Any]:
+    """The inputs behind a wear rate, as stored with a sealed day (total).
+
+    ``cpy_known`` is ``False`` when the cycles-per-year estimate is missing.
+    """
+    inputs = getattr(resolution, "inputs", None)
+    if not isinstance(inputs, Mapping):
+        inputs = {}
+    cpy = inputs.get("cpy_est")
+    return {
+        "cpy_est": cpy,
+        "evidence_days": inputs.get("evidence_days"),
+        "marginal_factor": inputs.get("marginal_factor"),
+        "average": inputs.get("average_eur_per_dc_kwh"),
+        "basis": inputs.get("wear_basis"),
+        "cpy_known": (
+            isinstance(cpy, (int, float))
+            and not isinstance(cpy, bool)
+            and math.isfinite(cpy)
+        ),
+    }
+
+
 def _apply_totals(
     coordinator: Any,
     today: float | None,
@@ -2503,6 +2527,11 @@ class ShadowRunner:
     _last_round_at: datetime | None = None
     #: Netting budget of the last bridge run (diagnostics only), or ``None``.
     netting: dict[str, Any] | None = None
+    #: Hour (tz-aware, floored) of the last stored plan-input record.
+    _plan_input_hour: datetime | None = None
+    #: Plan-input records stored / refused by the evidence store (diagnostics).
+    plan_inputs_written: int = 0
+    plan_inputs_refused: int = 0
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
     #: When the last price event was seen and not yet answered by a replan.
@@ -2844,6 +2873,10 @@ class ShadowRunner:
                 self._record_committed(inputs, outcome.plan, now, view, snapshot)
             except Exception:
                 _LOGGER.debug("Committed-step samples failed", exc_info=True)
+            try:
+                self._record_plan_inputs(coordinator, inputs, outcome, now)
+            except Exception:
+                _LOGGER.debug("Plan-input record failed", exc_info=True)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
                 step = outcome.plan.steps[0]
@@ -3214,13 +3247,14 @@ class ShadowRunner:
             quarter_prices = self._quarter_prices(coordinator)
             price = quarter_prices.get(_quarter_floor(now))
             meter = getattr(coordinator, "battery_flow_meter", None)
+            wear_res = resolved_wear_dc(coordinator)
             self.net_totals = self.net_return.add(
                 now,
                 flows,
                 _measured_soc_kwh(coordinator),
                 price,
                 view.tz,
-                _configured_wear_dc(coordinator),
+                wear_res.eur_per_dc_kwh,
                 quarter_prices,
                 lambda: baseline_battery_spec(coordinator, now),
                 resolve_coordinator_efficiency(coordinator).value_pct,
@@ -3230,6 +3264,7 @@ class ShadowRunner:
                     None,
                 ),
                 meter.closed_quarter if isinstance(meter, BatteryFlowMeter) else None,
+                wear_inputs_record(wear_res),
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
                 self.soc_source_warned = True
@@ -3264,6 +3299,28 @@ class ShadowRunner:
             for start, _market, imp, exp in rows
             if imp is not None and exp is not None and _finite(imp) and _finite(exp)
         }
+
+    def _record_plan_inputs(
+        self, coordinator: Any, inputs: Any, outcome: Any, now: datetime
+    ) -> None:
+        """Store one plan-input record per hour and on every price_set/season.
+
+        Read-only on the plan; the caller wraps this in try/except.
+        """
+        store = getattr(coordinator, "evidence_store", None)
+        if store is None:
+            return
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        if outcome.trigger not in (PRICE_SET, SEASON) and self._plan_input_hour == hour:
+            return
+        record = build_plan_input_record(
+            inputs.problem, outcome.plan, outcome.trigger, now
+        )
+        if store.append_plan_input(now.date().isoformat(), record):
+            self._plan_input_hour = hour
+            self.plan_inputs_written += 1
+        else:
+            self.plan_inputs_refused += 1
 
     def _record_committed(
         self,

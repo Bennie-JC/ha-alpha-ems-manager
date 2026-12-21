@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from homeassistant.const import (
@@ -46,6 +47,7 @@ from ..dashboard import (
 )
 from ..dashboard.profile_stub import DeviceView
 from ..dashboard.titles import DEFAULT_LANGUAGE, normalize_language
+from ..ems.forecast.device_roles import has_deferrable_device
 from .device_functions import (
     async_apply_device_functions,
     device_function_results,
@@ -60,6 +62,7 @@ DASHBOARD_TITLE = "Alpha EMS"
 DASHBOARD_ICON = "mdi:lightning-bolt"
 DASHBOARD_STORAGE_VERSION = 1
 DASHBOARD_STORAGE_KEY = f"{DOMAIN}.dashboard.{{entry_id}}"
+DASHBOARD_BACKUP_STORAGE_KEY = f"{DOMAIN}.dashboard_backup.{{entry_id}}"
 ISSUE_TRANSLATION_KEY = "dashboard_modified"
 
 
@@ -166,14 +169,29 @@ def dashboard_store(hass: Any, entry_id: str) -> Store[dict[str, Any]]:
     )
 
 
+def dashboard_backup_store(hass: Any, entry_id: str) -> Store[dict[str, Any]]:
+    """The Store holding the last live config saved before a rebuild."""
+    return Store(
+        hass,
+        DASHBOARD_STORAGE_VERSION,
+        DASHBOARD_BACKUP_STORAGE_KEY.format(entry_id=entry_id),
+    )
+
+
 def dashboard_issue_id(entry_id: str) -> str:
     """Issue id of the "dashboard was edited" repair issue of one entry."""
     return f"dashboard_modified_{entry_id}"
 
 
+def dashboard_outdated_issue_id(entry_id: str) -> str:
+    """Issue id of the fixable "dashboard is outdated" repair of one entry."""
+    return f"dashboard_outdated_{entry_id}"
+
+
 def clear_dashboard_issue(hass: Any, entry_id: str) -> None:
-    """Delete the repair issue (entry unload)."""
+    """Delete the legacy and the outdated repair issue (entry unload)."""
     ir.async_delete_issue(hass, DOMAIN, dashboard_issue_id(entry_id))
+    ir.async_delete_issue(hass, DOMAIN, dashboard_outdated_issue_id(entry_id))
 
 
 def clear_stale_dashboard_issues(hass: Any) -> None:
@@ -207,8 +225,12 @@ async def async_sync_dashboard(
     backend: DashboardBackend | None = None,
     resolve: Resolver | None = None,
     language: str | None = DEFAULT_LANGUAGE,
+    info: dict[str, Any] | None = None,
 ) -> DashboardAction | None:
     """Install or update the dashboard; ``None`` when nothing was decided.
+
+    ``info``, when given, is filled with ``stored_hash``, ``live_hash``,
+    ``stored_version``, ``generated_version`` and ``language``.
 
     ``language`` is Home Assistant's configured language; the titles follow it
     (``nl`` or ``en``, anything else English). A record without a language was
@@ -225,6 +247,14 @@ async def async_sync_dashboard(
         live = await backend.async_load()
         live_hash = config_hash(live) if live else None
         generated = build_dashboard(profile, resolve, language)
+        if info is not None:
+            info.update(
+                stored_hash=stored.get("hash"),
+                live_hash=live_hash,
+                stored_version=stored.get("version"),
+                generated_version=version,
+                language=language,
+            )
         action = decide_dashboard_action(
             stored_hash=stored.get("hash"),
             stored_version=stored.get("version"),
@@ -255,6 +285,12 @@ async def async_sync_dashboard(
             await asyncio.shield(
                 _save_config_and_hash(backend, store, generated, version, language)
             )
+            if info is not None:
+                info.update(
+                    stored_hash=config_hash(generated),
+                    live_hash=config_hash(generated),
+                    stored_version=version,
+                )
     except DashboardUnavailable as err:
         _LOGGER.info("Alpha EMS dashboard not managed: %s", err)
         return None
@@ -265,6 +301,7 @@ def profile_from_config(
     config: Any,
     devices: tuple[DeviceView, ...] = (),
     ev_planning: bool = True,
+    has_start_advice: bool = True,
 ) -> InstallationProfile:
     """The equipment the dashboard shows, from the effective source config."""
     return InstallationProfile(
@@ -277,8 +314,21 @@ def profile_from_config(
         has_boiler_plan=bool(config.has_boiler_plan),
         boiler_temperature_entity=str(config.boiler_temperature_entity or ""),
         has_outage_management=bool(config.has_outage_management),
+        has_start_advice=has_start_advice,
         devices=tuple(devices),
     )
+
+
+def _merged_entry_options(entry: Any) -> dict[str, Any]:
+    return {
+        **(getattr(entry, "data", None) or {}),
+        **(getattr(entry, "options", None) or {}),
+    }
+
+
+def _has_start_advice(entry: Any) -> bool:
+    """True when a deferrable device is mapped, so the start advice exists."""
+    return has_deferrable_device(_merged_entry_options(entry))
 
 
 def _ev_planning_enabled(entry: Any) -> bool:
@@ -345,7 +395,10 @@ def dashboard_state(coordinator: Any) -> dict[str, Any]:
 
 
 def _record_state(
-    coordinator: Any, enabled: bool, action: DashboardAction | None
+    coordinator: Any,
+    enabled: bool,
+    action: DashboardAction | None,
+    info: dict[str, Any] | None = None,
 ) -> None:
     if not enabled:
         state = "disabled"
@@ -364,6 +417,7 @@ def _record_state(
         coordinator._dashboard_state = {
             "state": state,
             "action": action.value if action is not None else None,
+            **(info or {}),
         }
 
 
@@ -384,27 +438,131 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
         _LOGGER.warning("Alpha EMS dashboard sync failed: %s", err)
 
 
-async def _run_locked(hass: Any, entry: Any, async_get_integration: Any) -> None:
-    integration = await async_get_integration(hass, DOMAIN)
+def _sync_inputs(
+    hass: Any, entry: Any, integration: Any
+) -> tuple[InstallationProfile, Resolver, str, str]:
+    """Profile, resolver, version and language shared by a sync and a rebuild."""
     config = entry.runtime_data.config
     resolver = registry_resolver(
         er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id),
         entry.entry_id,
     )
+    profile = profile_from_config(
+        config,
+        _device_views(entry.runtime_data, hass),
+        ev_planning=_ev_planning_enabled(entry),
+        has_start_advice=_has_start_advice(entry),
+    )
+    language = getattr(hass.config, "language", None) or DEFAULT_LANGUAGE
+    return profile, resolver, str(integration.version), language
+
+
+async def _run_locked(hass: Any, entry: Any, async_get_integration: Any) -> None:
+    integration = await async_get_integration(hass, DOMAIN)
+    config = entry.runtime_data.config
+    profile, resolver, version, language = _sync_inputs(hass, entry, integration)
+    info: dict[str, Any] = {}
     action = await async_sync_dashboard(
         hass,
         entry.entry_id,
         enabled=bool(config.auto_dashboard),
-        profile=profile_from_config(
-            config,
-            _device_views(entry.runtime_data, hass),
-            ev_planning=_ev_planning_enabled(entry),
-        ),
-        version=str(integration.version),
+        profile=profile,
+        version=version,
         resolve=resolver,
-        language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,
+        language=language,
+        info=info,
     )
-    _record_state(entry.runtime_data, bool(config.auto_dashboard), action)
+    _record_state(entry.runtime_data, bool(config.auto_dashboard), action, info)
+    state = dashboard_state(entry.runtime_data)
+    issue_id = dashboard_outdated_issue_id(entry.entry_id)
+    if (
+        config.auto_dashboard
+        and action is DashboardAction.OWNER_MODIFIED
+        and state.get("stored_version") != state.get("generated_version")
+    ):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="dashboard_outdated",
+            data={"entry_id": entry.entry_id},
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+async def async_rebuild_dashboard(
+    hass: Any, entry: Any, backend: DashboardBackend | None = None
+) -> bool:
+    """Back up the live dashboard, then overwrite it with the generated one.
+
+    Returns True when the generated config was written and recorded. Refuses
+    (False, nothing written) when ``auto_dashboard`` is off. A failed write
+    keeps the backup and leaves the stored hash and state untouched. Never
+    raises.
+    """
+    from homeassistant.loader import async_get_integration
+
+    config = entry.runtime_data.config
+    if not config.auto_dashboard:
+        _LOGGER.info("Alpha EMS dashboard rebuild skipped: auto_dashboard is off")
+        return False
+    try:
+        integration = await async_get_integration(hass, DOMAIN)
+        async with _sync_lock(entry):
+            backend = backend or LovelaceBackend(hass)
+            store = dashboard_store(hass, entry.entry_id)
+            stored = await store.async_load() or {}
+            live = await backend.async_load()
+            backup_info: dict[str, Any] = {}
+            if live:
+                saved_at = datetime.now(UTC).isoformat()
+                await dashboard_backup_store(hass, entry.entry_id).async_save(
+                    {
+                        "config": live,
+                        "version": stored.get("version"),
+                        "saved_at": saved_at,
+                        "stored_hash": stored.get("hash"),
+                    }
+                )
+                backup_info = {
+                    "backup_present": True,
+                    "backup_version": stored.get("version"),
+                    "backup_saved_at": saved_at,
+                }
+            profile, resolver, version, language = _sync_inputs(
+                hass, entry, integration
+            )
+            generated = build_dashboard(profile, resolver, language)
+            await asyncio.shield(
+                _save_config_and_hash(backend, store, generated, version, language)
+            )
+            generated_hash = config_hash(generated)
+            _record_state(
+                entry.runtime_data,
+                True,
+                DashboardAction.UPDATE,
+                {
+                    "stored_hash": generated_hash,
+                    "live_hash": generated_hash,
+                    "stored_version": version,
+                    "generated_version": version,
+                    "language": language,
+                    **backup_info,
+                },
+            )
+            ir.async_delete_issue(
+                hass, DOMAIN, dashboard_outdated_issue_id(entry.entry_id)
+            )
+    except DashboardUnavailable as err:
+        _LOGGER.info("Alpha EMS dashboard rebuild skipped: %s", err)
+        return False
+    except Exception as err:
+        _LOGGER.warning("Alpha EMS dashboard rebuild failed: %s", err)
+        return False
+    return True
 
 
 #: Seconds a burst of registry events is collected into one sync.

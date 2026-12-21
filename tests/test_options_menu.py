@@ -122,6 +122,7 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "advanced",
         "supplier_advanced",
         "control_targets",
+        "dashboard_rebuild",
     }
 
 

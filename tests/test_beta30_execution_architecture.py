@@ -61,7 +61,9 @@ from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface, drive_live_charge, owned_live_charge
 
-pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures(
+    "no_real_clock_quarter_tick", "control_surface", "confirmed_tariffs"
+)
 
 NOW = datetime(2026, 8, 19, 10, 46, tzinfo=local(NORMAL, 10, 46).tzinfo)
 
@@ -739,6 +741,43 @@ async def test_the_tick_writes_a_correction_once_ownership_holds(
     written = [call.data["entity_id"] for call in live_surface.calls]
     # The correction, then the per-minute dead-man renewal of the running run.
     assert written == [DISPATCH_POWER, DISPATCH_DURATION], written
+
+
+async def test_the_fixture_drops_only_the_quarter_registration(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
+) -> None:
+    """Through a real setup: the quarter tick is dropped, the midnight check is not.
+
+    *Mutations: make ``no_real_clock_quarter_tick`` drop nothing and the quarter
+    assert fails; make it drop every registration and the midnight assert fails;
+    rename the coordinator's quarter handler and the lookup fails.*
+    """
+    from custom_components.alpha_ems_manager import coordinator as coordinator_module
+
+    fixture_register = coordinator_module.async_track_time_change
+    seen: dict[str, object] = {}
+
+    def spy(hass, action, **kwargs):
+        unsub = fixture_register(hass, action, **kwargs)
+        seen[getattr(action, "__name__", repr(action))] = unsub
+        return unsub
+
+    monkeypatch.setattr(coordinator_module, "async_track_time_change", spy)
+
+    await owned_live_charge(hass, config_data, frank, live_surface)
+
+    assert "_handle_quarter_boundary" in seen, sorted(seen)
+    quarter = seen["_handle_quarter_boundary"]
+    assert getattr(quarter, "dropped_quarter_tick", False) is True, quarter
+    assert "_run_tariff_status_check" in seen, sorted(seen)
+    midnight = seen["_run_tariff_status_check"]
+    assert callable(midnight)
+    assert not getattr(midnight, "dropped_quarter_tick", False), midnight
 
 
 def test_the_register_helper_survives_every_shape_of_reading() -> None:

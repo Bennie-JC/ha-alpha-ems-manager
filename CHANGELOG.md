@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.88]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.88.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.88.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Added
+
+- Dashboard rebuild with a backup first, as an options step, plus a fixable `dashboard_outdated` repair. (#3298, #3299)
+- Wear: the cycles-per-year estimate logs why it is missing, each day is sealed with its wear inputs, and a parity test pins planner wear to settlement wear. (#3301, #3302, #3304)
+- Diagnostics: `unsplit_ev_intervals`, the named load-forecast fallback and a bounded plan_inputs summary. (#3296, #3308, #3321)
+- Plan-input records after each successful solve, with 28-day per-section retention. (#3318, #3319, #3320)
+- CI: the restart cycle runs as a matrix; Lint and the HiGHS smoke gate run on the light runner tier. (#3294, #3258)
+
+### Fixed
+
+- The plan series no longer pins the SoC at the floor while the battery discharges. (#3300)
+- The applied-now mismatch audit compares a sealed day with its own reference. (#3303)
+- House load keeps the measured total when the EV sample is missing. (#3307)
+- Device-demand confidence is computed per role; the dashboard gates the EV view and the start-advice reference. (#3295, #3297)
+- A flaky Solcast capability recovery test. (#3326)
+
 ## [1.0.0-beta.87]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.87.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.87.md). All proof is synthetic; nothing is proven on the installation yet.

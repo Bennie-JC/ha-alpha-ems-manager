@@ -395,6 +395,7 @@ from .ems.tariffs.registry import Profile, Registry, next_profile_after, profile
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
+from .ems_runtime.dashboard_sync import async_rebuild_dashboard
 from .ems_runtime.device_functions import with_confirmed
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
@@ -2696,6 +2697,7 @@ ADVANCED_MENU_STEPS: tuple[str, ...] = (
     "advanced",
     "supplier_advanced",
     "control_targets",
+    "dashboard_rebuild",
 )
 #: Boiler fields that the EV schema carries; the heating page owns them.
 _BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (CONF_BOILER_DEVICE,)
@@ -3690,6 +3692,30 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Offer the technical pages: the one home of every advanced field."""
         return self.async_show_menu(
             step_id="advanced_menu", menu_options=list(ADVANCED_MENU_STEPS)
+        )
+
+    async def async_step_dashboard_rebuild(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Regenerate the Alpha EMS dashboard after a confirmation.
+
+        The live dashboard is backed up first. Options are never changed.
+        """
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not user_input.get("confirm", False):
+                return await self.async_step_advanced_menu()
+            runtime = getattr(self.config_entry, "runtime_data", None)
+            if runtime is None or not runtime.config.auto_dashboard:
+                errors["base"] = "auto_dashboard_off"
+            elif await async_rebuild_dashboard(self.hass, self.config_entry):
+                return self.async_create_entry(data=dict(self.config_entry.options))
+            else:
+                errors["base"] = "rebuild_failed"
+        return self.async_show_form(
+            step_id="dashboard_rebuild",
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
+            errors=errors,
         )
 
     async def async_step_control_mode(

@@ -415,7 +415,8 @@ def _shift_view(socs: tuple[float, ...], soc0: float) -> LpPlanView:
 
 def test_shifted_series_ends_at_the_floor_not_below_it():
     # Row 0 discharges 3 kW (0.75 kWh): the later LP rows (4.2 kWh) shift to
-    # 3.45 kWh, below the 4.0 kWh (40 %) floor, and must end at the floor.
+    # 3.45 kWh, below the 4.0 kWh (40 %) floor: they are not clamped but carry
+    # 0 kW, so the SoC stays at the row-0 end (#3300).
     view = _shift_view((5.0, 4.2, 4.2), 5.0)
     rows = lp_series_rows(
         view,
@@ -426,7 +427,7 @@ def test_shifted_series_ends_at_the_floor_not_below_it():
     )
     assert rows[0]["battery_kw"] == -3.0
     assert min(r["soc_kwh"] for r in rows) >= 4.0 - 1e-9
-    assert rows[-1]["soc_kwh"] == pytest.approx(4.0)
+    assert [r["soc_kwh"] for r in rows[1:]] == pytest.approx([4.25, 4.25])
     # AC-3: the first row is the start SoC plus its own battery energy.
     assert rows[0]["soc_kwh"] == pytest.approx(5.0 + rows[0]["battery_kw"] * 0.25)
 

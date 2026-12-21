@@ -869,3 +869,84 @@ def test_upcoming_shows_a_sub_minimum_export_as_self_consume_from_real_rows():
     assert len(lines) == 1
     assert "Battery covers house load" in lines[0]
     assert "Export" not in lines[0]
+
+
+def test_upcoming_shows_a_floor_limited_row_from_real_lp_series_rows():
+    """#3300: a limited discharge row stays one self_consume line, held rows drop."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    class _Limits:
+        max_soc_percent = 100.0
+
+        def soc_for_energy(self, energy_kwh):
+            return 10.0 * energy_kwh
+
+        def energy_for_soc(self, soc_percent):
+            return soc_percent / 10.0
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    pattern = [0.0, 0.4, 0.4, 0.4]
+    socs = (5.0, 4.6, 4.2, 3.8)  # the LP keeps discharging; the floor is 4.1 kWh
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=0.0,
+            charge_ac_kwh=0.0,
+            discharge_ac_kwh=d,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=socs[i],
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i, d in enumerate(pattern)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 4,
+        pv_kwh=[0.0] * 4,
+        import_price=[0.25] * 4,
+        export_price=[0.05] * 4,
+        soc0_kwh=4.2,
+    )
+    rows = lp_series_rows(
+        view,
+        _Limits(),
+        hold_execution=HoldExecutionRecord(
+            quarter_start=anchor.isoformat(),
+            decision="model_self_consume",
+            reason="r",
+        ),
+        max_discharge_kw=3.0,
+        executed_floor_percent=41.0,
+    )
+    assert [(r["action"], r["battery_kw"]) for r in rows] == [
+        ("hold", 0.0),
+        ("self_consume", -0.4),
+        ("hold", 0.0),
+        ("hold", 0.0),
+    ]
+    env = Environment()
+    states = {PLAN: {"state": "4", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    start = int(anchor.timestamp()) + 900
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    assert len(lines) == 1
+    assert lines[0].startswith(
+        f"- t{start}\u2013t{start + 900} Battery covers house load, \u2248 0.10 kWh"
+    )

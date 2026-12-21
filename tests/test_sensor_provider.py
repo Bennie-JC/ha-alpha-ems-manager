@@ -70,11 +70,38 @@ def test_no_ev_configured_is_not_corrected():
     assert_invariant(load)
 
 
-def test_missing_ev_reading_quarter_is_excluded_everywhere():
+def test_missing_ev_reading_quarter_counts_total_and_residual():
     record = make_day([0.5, 0.5, 0.5], [0.1, None, 0.1])
     load = household_load_from_record(record)
+    assert load.total_kwh == pytest.approx(1.5)
+    assert load.base_kwh == pytest.approx(0.8)
+    assert load.ev_kwh == pytest.approx(0.2)
+    assert load.residual_kwh == pytest.approx(0.5)
+    assert_invariant(load)
+
+
+def test_unsplit_quarters_among_split_ones_go_to_the_residual():
+    load = household_load_from_record(make_day([0.5] * 5, [None, None, None, 0.0, 0.0]))
+    assert load.total_kwh == pytest.approx(2.5)
+    assert load.base_kwh == pytest.approx(1.0)
+    assert load.ev_kwh == pytest.approx(0.0)
+    assert load.residual_kwh == pytest.approx(1.5)
+    assert_invariant(load)
+
+
+def test_day_with_only_unsplit_quarters_keeps_the_total():
+    load = household_load_from_record(make_day([0.5, 0.5], [None, None]))
     assert load.total_kwh == pytest.approx(1.0)
-    assert load.base_kwh + load.ev_kwh == pytest.approx(load.total_kwh)
+    assert load.base_kwh == pytest.approx(0.0)
+    assert load.ev_kwh == pytest.approx(0.0)
+    assert_invariant(load)
+
+
+def test_total_load_is_loose_and_baseline_stays_strict():
+    record = make_day([0.5, 0.5], [0.1, None])
+    assert record.total_load_at(1) == pytest.approx(0.5)
+    assert record.baseline_at(1) is None
+    assert record.total_load_at(2) is None  # no measurement
 
 
 def test_noise_clamp_keeps_sum():

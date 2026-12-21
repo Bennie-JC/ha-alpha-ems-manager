@@ -46,6 +46,7 @@ BOILER_SLOTS = 96
 BOILER_OK = "ok"
 BOILER_NO_BOILER = "no_boiler"
 BOILER_NO_ROLE = BOILER_NO_BOILER
+BOILER_NO_FORECAST = "no_forecast"
 BOILER_MODELLED = "modelled"
 
 # Same bounds as the clamp of ``BiasCorrectedLoadForecaster``.

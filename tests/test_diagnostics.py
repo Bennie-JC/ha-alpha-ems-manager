@@ -747,6 +747,55 @@ async def test_load_components_block_reports_every_state(
     assert "entity" not in json.dumps(block)
 
 
+@pytest.mark.parametrize(
+    ("roles", "reason", "boiler", "expected"),
+    [
+        (
+            {"sensor.synthetic_boiler": "boiler"},
+            "no_history",
+            0.0,
+            "fallback_no_history",
+        ),
+        ({}, "no_history", 0.0, "no_boiler"),
+        ({"sensor.synthetic_boiler": "boiler"}, "none", 0.0, "no_forecast"),
+        ({}, "none", 0.0, "no_boiler"),
+        ({"sensor.synthetic_boiler": "boiler"}, "no_history", 0.05, "ok"),
+        ({}, "no_history", 0.05, "ok"),
+        ({"sensor.synthetic_boiler": "boiler"}, "none", 0.05, "ok"),
+    ],
+)
+async def test_load_components_boiler_status_names_the_cause(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    roles: dict[str, str],
+    reason: str,
+    boiler: float,
+    expected: str,
+) -> None:
+    """A mapped boiler with an empty forecast never reads ``no_boiler``."""
+    from datetime import UTC, datetime
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    coordinator._ems_issued_components = {
+        t0 + timedelta(minutes=15 * i): (0.1, 0.05, boiler) for i in range(100)
+    }
+    coordinator._ems_load_fallback = reason
+
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: roles},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert set(block) == LOAD_COMPONENT_KEYS
+    assert block["boiler_status"] == expected
+    assert "sensor." not in json.dumps(block)
+
+
 async def test_insight_block_has_all_keys_and_none_without_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -1937,6 +1986,7 @@ async def test_wear_cost_block_shape_and_value(
         "evidence_days",
         "marginal_factor",
         "cpy_est",
+        "cpy_unavailable_reason",
         "days_of_data",
         "evidence_breakdown",
         "calendar_life_years",
@@ -2030,7 +2080,17 @@ def _audit_coordinator(sealed, evaluations, store_days=None):
     store = SimpleNamespace(days=lambda: sorted(days), get_day=days.get)
     net = SimpleNamespace(
         sealed_days=lambda: tuple(
-            SimpleNamespace(date=d, wear_rate_eur_per_dc_kwh=r) for d, r in sealed
+            SimpleNamespace(
+                date=d,
+                wear_rate_eur_per_dc_kwh=r,
+                wear_inputs=(
+                    known
+                    if isinstance(known, dict) or known is None
+                    else {"cpy_known": known}
+                ),
+            )
+            for d, r, *rest in sealed
+            for known in [rest[0] if rest else None]
         )
     )
     return SimpleNamespace(
@@ -2071,11 +2131,62 @@ def test_wear_rate_audit_flags_sealed_days_against_applied_now():
     )
     audit = diagnostics._wear_rate_audit(coord, 0.04774)
     assert audit["mismatch_days"] == []
-    assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
-    assert audit["applied_now_mismatch"] is True
-    audit = diagnostics._wear_rate_audit(coord, None)
+    # No stored inputs: reference unknown, listed apart, never a mismatch.
+    assert audit["reference_unknown_days"] == ["2026-03-01", "2026-03-02"]
     assert audit["applied_now_mismatch_days"] == []
     assert audit["applied_now_mismatch"] is False
+
+
+def _own(avg, factor):
+    return {"average": avg, "marginal_factor": factor, "cpy_known": True}
+
+
+def test_wear_rate_audit_compares_a_day_with_its_own_inputs():
+    coord = _audit_coordinator(
+        [
+            ("2026-03-01", 0.02, _own(0.04, 0.5)),
+            ("2026-03-02", 0.0477, _own(0.0477, 1.0)),
+            ("2026-03-03", 0.03, None),
+        ],
+        {},
+    )
+    # Live rate differs from every day, yet consistent days are no mismatch.
+    audit = diagnostics._wear_rate_audit(coord, 0.021052)
+    assert audit["applied_now_mismatch"] is False
+    assert audit["reference_unknown_days"] == ["2026-03-03"]
+    assert audit["applied_now_mismatch_days"] == []
+    bad = _audit_coordinator([("2026-03-01", 0.03, _own(0.04, 0.5))], {})
+    audit = diagnostics._wear_rate_audit(bad, 0.021)
+    assert audit["applied_now_mismatch"] is True
+    assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
+    # Inconsistent day whose rate equals the live rate, and no live rate.
+    for live in (0.03, None):
+        audit = diagnostics._wear_rate_audit(bad, live)
+        assert audit["applied_now_mismatch"] is True
+        assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
+    assert audit["reference_unknown_days"] == []
+    partial = _audit_coordinator(
+        [("2026-03-01", 0.03, {"cpy_known": False, "average": None})], {}
+    )
+    audit = diagnostics._wear_rate_audit(partial, 0.03)
+    assert audit["reference_unknown_days"] == ["2026-03-01"]
+    assert audit["applied_now_mismatch"] is False
+
+
+def test_wear_rate_audit_lists_days_sealed_with_unknown_cpy():
+    coord = _audit_coordinator(
+        [
+            ("2026-03-01", 0.0477, False),
+            ("2026-03-02", 0.03, True),
+            ("2026-03-03", 0.03),
+            ("2026-03-04", 0.0477, False),
+        ],
+        {},
+    )
+    audit = diagnostics._wear_rate_audit(coord, 0.03)
+    assert audit["sealed_cpy_unknown_days"] == ["2026-03-01", "2026-03-04"]
+    old = _audit_coordinator([("2026-03-03", 0.03)], {})
+    assert diagnostics._wear_rate_audit(old, 0.03)["sealed_cpy_unknown_days"] == []
 
 
 def test_wear_rate_audit_matching_rates_have_no_mismatch():
@@ -2640,13 +2751,15 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     assert block["cpy_est"] == pytest.approx(365.0)
     assert block["days_of_data"] == 0
     assert block["evidence_days"] == 0
+    assert block["cpy_unavailable_reason"] is None
     # Below the prior length the blended estimate still applies (no gate).
     assert block["marginal_factor"] == pytest.approx(365.0 / (10000 / 15))
     assert block["calendar_life_years"] == 15
     assert block["calendar_life_years_source"].startswith("assumption")
     assert block["value"] == pytest.approx(
-        block["base_value"] * block["marginal_factor"]
+        block["average_eur_per_dc_kwh"] * block["marginal_factor"]
     )
+    assert block["base_value"] == block["wear_basis_eur_per_dc_kwh"]
     assert block["value_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
     assert block["cost_per_full_cycle"] == pytest.approx(
         block["value"] * block["inputs"]["used_capacity_kwh"]
@@ -3864,3 +3977,41 @@ def test_diagnostics_finance_days_publishes_seal_gap_days() -> None:
         finance_day_store=_FakeFinanceStore(_FINANCE_ROWS), _seal_pass_report=boom
     )
     assert _finance_days_block(coord)["seal_gap_days"] == []
+
+
+async def test_wear_cost_names_why_the_cpy_estimate_is_missing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A missing wear_exposure shows as a reason string in the wear block."""
+    await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    # The option update reloads the entry: clear the exposure afterwards.
+    setup_integration.runtime_data.wear_exposure = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert block["cpy_unavailable_reason"] == "wear_exposure_missing"
+    assert block["marginal_factor"] == 1.0
+
+
+def test_current_day_report_counts_unsplit_ev_quarters() -> None:
+    """Three measured quarters lack an EV sample; an unmeasured one is not counted."""
+    import json
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _current_day_report
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    day = date(2026, 6, 1)
+    record = DayRecord(day=day, tz_key="Europe/Amsterdam", interval_count=96)
+    record.measured = [0.2, 0.2, 0.2, 0.2, None] + [None] * 91
+    record.ev = [0.1] + [None] * 95
+    record.ev_expected = [True] * 5 + [False] * 91
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=tz)
+
+    assert record.unsplit_ev_count == 3
+    report = _current_day_report(record, day, tz, now)
+    assert report["unsplit_ev_intervals"] == 3
+    assert _current_day_report(None, day, tz, now)["unsplit_ev_intervals"] == 0
+    json.dumps(report)

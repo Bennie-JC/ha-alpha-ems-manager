@@ -57,10 +57,18 @@ EXPECTED_OPTIONS_MENU = (
     "energy",
     "advanced",
     "control_targets",
+    "dashboard_rebuild",
 )
 #: Pages behind the advanced menu entry rather than the top menu.
 TOP_MENU_HIDDEN = frozenset(
-    {"supplier_advanced", "control", "energy", "advanced", "control_targets"}
+    {
+        "supplier_advanced",
+        "control",
+        "energy",
+        "advanced",
+        "control_targets",
+        "dashboard_rebuild",
+    }
 )
 
 EMERGENCY_CLEAR_OPTIONS = (
@@ -85,6 +93,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_devices",
     ],
     "energy": ["energy_prefill_sources"],
+    "dashboard_rebuild": ["confirm"],
     # Write targets, auto-filled from discovery; the keys are the old ones.
     "control_targets": [
         "ev_charger_entity",

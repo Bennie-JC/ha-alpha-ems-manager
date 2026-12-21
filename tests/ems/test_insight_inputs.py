@@ -85,6 +85,15 @@ def test_day_inputs_follow_the_closed_day() -> None:
     assert all(f.throughput_dc_kwh == 0.0 for f in inputs.run.flows)
 
 
+def test_a_missing_ev_sample_keeps_the_quarter_with_its_measured_total() -> None:
+    record = _record({2: {"ev_kwh": None, "ev_expected": True}})
+    assert record.baseline_at(2) is None  # the strict reading still refuses it
+    inputs = build_day_inputs(record, _prices(), 2.0, None, TZ)
+    assert inputs is not None
+    assert len(inputs.actuals) == 6
+    assert [a.load_kwh for a in inputs.actuals] == LOAD
+
+
 def test_previous_day_soc_gives_the_start_and_first_throughput() -> None:
     inputs = build_day_inputs(_record(), _prices(), 2.0, 25.0, TZ)
     assert inputs.run.soc_start_kwh == pytest.approx(0.5)

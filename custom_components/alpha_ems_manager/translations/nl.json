@@ -109,6 +109,8 @@
   },
   "options": {
     "error": {
+      "auto_dashboard_off": "Het Alpha EMS-dashboard staat uit (Geavanceerd: besturing), dus het wordt niet opnieuw opgebouwd.",
+      "rebuild_failed": "Het dashboard kon niet opnieuw worden opgebouwd. Je dashboard is ongewijzigd gebleven; zie het log voor details.",
       "netting_period_invalid_date": "Maand en dag vormen geen echte datum. Gebruik een geldige datum zoals 1 juli (29 februari wordt niet geaccepteerd).",
       "netting_baseline_invalid_date": "De nulmetingsdatum is geen geldige datum.",
       "netting_baseline_future_date": "De nulmetingsdatum mag niet in de toekomst liggen.",
@@ -835,7 +837,18 @@
           "energy": "Geavanceerd: energiedashboard",
           "advanced": "Geavanceerd: geleerd en overrides",
           "supplier_advanced": "Leverancier: wettelijke waarden",
-          "control_targets": "Geavanceerd: besturingsdoelen"
+          "control_targets": "Geavanceerd: besturingsdoelen",
+          "dashboard_rebuild": "Geavanceerd: dashboard opnieuw"
+        }
+      },
+      "dashboard_rebuild": {
+        "title": "Dashboard opnieuw opbouwen",
+        "description": "Vervang het Alpha EMS-dashboard door een nieuw gegenereerd dashboard. Je huidige dashboard wordt eerst als back-up bewaard; alleen de laatste back-up blijft bestaan.\n\n{origins}",
+        "data": {
+          "confirm": "Ja, bouw het dashboard opnieuw op"
+        },
+        "data_description": {
+          "confirm": "Vink aan om te bevestigen. Laat uit om terug te gaan zonder wijzigingen."
         }
       },
       "control_targets": {
@@ -2194,6 +2207,21 @@
         "abort": {
           "entry_not_found": "De integratie van deze melding bestaat niet meer.",
           "invalid_role": "Die functie is niet beschikbaar. Er is niets gewijzigd."
+        }
+      }
+    },
+    "dashboard_outdated": {
+      "title": "Je Alpha EMS-dashboard is verouderd",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Dashboard opnieuw opbouwen",
+            "description": "Er is een nieuwer Alpha EMS-dashboard beschikbaar, maar je aangepaste versie is ongemoeid gelaten. Bevestig om het te vervangen door het nieuwe. Je huidige dashboard wordt eerst als back-up bewaard."
+          }
+        },
+        "abort": {
+          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
+          "rebuild_failed": "Het dashboard kon niet opnieuw worden opgebouwd. Je dashboard is niet gewijzigd en de back-up blijft bewaard."
         }
       }
     },

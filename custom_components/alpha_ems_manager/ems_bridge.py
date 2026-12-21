@@ -1646,12 +1646,34 @@ def capacity_raise_for(coordinator: Any, today: date | None = None) -> float | N
     return None
 
 
-def _cpy_estimate(coordinator: Any) -> tuple[float | None, int | None]:
-    """The cycles-per-year estimate and its counted days (never raises)."""
+_CPY_LOGGED: set[str] = set()
+
+
+def _cpy_log_once(reason: str, detail: str) -> None:
+    """Warn once per distinct failure (no per-refresh spam)."""
+    if reason in _CPY_LOGGED:
+        return
+    if len(_CPY_LOGGED) < 32:
+        _CPY_LOGGED.add(reason)
+    _LOGGER.warning(
+        "Cycles-per-year estimate unavailable (%s): %s; the wear factor "
+        "falls back to 1.0",
+        reason,
+        detail,
+    )
+
+
+def _cpy_diagnose(
+    coordinator: Any,
+) -> tuple[float | None, int | None, str | None]:
+    """(cpy, counted days, unavailable reason); never raises."""
     try:
-        days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
+        exposure = getattr(coordinator, "wear_exposure", None)
+        if exposure is None:
+            return None, None, "wear_exposure_missing"
+        days = getattr(exposure, "days", None)
         if not isinstance(days, dict):
-            return None, None
+            return None, None, "wear_exposure_days_not_a_dict"
         cfg = getattr(coordinator, "config", None)
         learned = getattr(
             getattr(coordinator, "learned_battery", None), "capacity_kwh", None
@@ -1659,9 +1681,25 @@ def _cpy_estimate(coordinator: Any) -> tuple[float | None, int | None]:
         cap, _source = _system_first_capacity(
             getattr(cfg, "battery_capacity_kwh", None), learned
         )
-        return cycles_per_year_estimate(days, cap if _fin(cap) else None)
-    except Exception:
-        return None, None
+        cpy, evidence = cycles_per_year_estimate(days, cap if _fin(cap) else None)
+        if cpy is None:
+            return None, evidence, "estimate_unavailable"
+        return cpy, evidence, None
+    except Exception as err:
+        reason = f"exception:{type(err).__name__}"
+        _cpy_log_once(reason, str(err))
+        return None, None, reason
+
+
+def _cpy_estimate(coordinator: Any) -> tuple[float | None, int | None]:
+    """The cycles-per-year estimate and its counted days (never raises)."""
+    cpy, evidence, _reason = _cpy_diagnose(coordinator)
+    return cpy, evidence
+
+
+def cpy_unavailable_reason_for(coordinator: Any) -> str | None:
+    """Why the cycles-per-year estimate is missing (None: available)."""
+    return _cpy_diagnose(coordinator)[2]
 
 
 def evidence_days_for(coordinator: Any) -> int | None:

@@ -14,6 +14,7 @@ the summary a support conversation actually needs is included.
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import time
 from dataclasses import asdict
@@ -74,10 +75,12 @@ from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
+from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.efficiency_resolve import rejected_estimate
 from .ems.forecast.error_trend import BiasCorrectionState
 from .ems.forecast.load_components import (
     BOILER_NO_BOILER,
+    BOILER_NO_FORECAST,
     BOILER_OK,
     COMPONENTS,
     FALLBACK_NONE,
@@ -123,6 +126,7 @@ from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import (
+    cpy_unavailable_reason_for,
     entry_options,
     hurdle_report,
     resolve_coordinator_efficiency,
@@ -136,7 +140,7 @@ from .ems_runner import (
     boiler_legionella_report,
     boiler_planning_state,
 )
-from .ems_runtime.dashboard_sync import dashboard_state
+from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
 from .ems_runtime.load_challenge import LoadScoreDay
@@ -420,6 +424,7 @@ def _current_day_report(
     elapsed = elapsed_quarters_for(day, tz, now)
     measured = 0 if record is None else record.measured_valid_count
     baseline = 0 if record is None else record.baseline_valid_count
+    unsplit = 0 if record is None else record.unsplit_ev_count
     return {
         "date": day.isoformat(),
         # 92 / 96 / 100 depending on this civil day's daylight-saving shape.
@@ -427,6 +432,9 @@ def _current_day_report(
         "elapsed_intervals": elapsed,
         "measured_valid_intervals": measured,
         "baseline_valid_intervals": baseline,
+        # Measured quarters whose EV sample is missing: counted in the house
+        # total, but their base/EV split is unknown.
+        "unsplit_ev_intervals": unsplit,
         "measured_coverage_so_far": _fraction(measured, elapsed),
         "baseline_coverage_so_far": _fraction(baseline, elapsed),
         "counts_toward_learned_days": False,
@@ -620,16 +628,22 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
             "bias": round(correction, 4),
         }
     status = heating.get("status")
+    fallback = getattr(coordinator, "_ems_load_fallback", FALLBACK_NONE)
+    if components["boiler"]["forecast_kwh_next_24h"] > 0:
+        boiler_status = BOILER_OK
+    elif "boiler" not in resolve_device_roles(entry_options(coordinator)).values():
+        boiler_status = BOILER_NO_BOILER
+    elif fallback != FALLBACK_NONE:
+        # A mapped boiler with an empty forecast: name the cause, not "no boiler".
+        boiler_status = f"fallback_{fallback}"
+    else:
+        boiler_status = BOILER_NO_FORECAST
     return {
-        "fallback_reason": getattr(coordinator, "_ems_load_fallback", FALLBACK_NONE),
+        "fallback_reason": fallback,
         "heating_status": status if isinstance(status, str) else HEATING_TOO_FEW_DAYS,
         "heating_slope_kwh_per_k": _num(heating.get("slope_kwh_per_k")),
         "balance_temp_c": _num(heating.get("t_heat")),
-        "boiler_status": (
-            BOILER_OK
-            if components["boiler"]["forecast_kwh_next_24h"] > 0
-            else BOILER_NO_BOILER
-        ),
+        "boiler_status": boiler_status,
         **components,
     }
 
@@ -886,11 +900,10 @@ async def _forecast_history_report(
             "published": min(len(decision_records), MAX_DECISION_RECORDS_PUBLISHED),
             "records": decision_records[-MAX_DECISION_RECORDS_PUBLISHED:],
             "rule": (
-                "one record per Stage-A refresh, oldest first. relaxed_cost_eur is "
-                "the same solve with the reserve relaxed to the hard floor, so its "
-                "difference from cost_eur is what the reserve cost that refresh. "
-                "read by diagnostics and the offline replay harness, and by no "
-                "decision path"
+                "nothing retains these records in this release: the list is empty "
+                "unless the storage layout compat flag is on. the plan-time inputs "
+                "are summarised under ems_runtime_store.plan_inputs. read by "
+                "diagnostics only, and by no decision path"
             ),
         },
         # **What the optimiser believes this plan is worth, and why. beta.37.**
@@ -1715,6 +1728,57 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         )
 
 
+_PLAN_INPUT_LATEST_KEYS = (
+    "t",
+    "soc0_kwh",
+    "wear_eur_per_dc_kwh",
+    "hold_threshold_eur_kwh",
+    "hurdle_eur_kwh",
+    "min_charge_net_benefit_eur",
+    "export_margin_eur_kwh",
+)
+
+
+def plan_inputs_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Bounded summary of the stored plan-input records: counts and scalars.
+
+    Never the series: ``latest`` holds scalars only. Never raises; a reason
+    string when the store is not available.
+    """
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        records: list[dict[str, Any]] = []
+        days_with_records = 0
+        for day in store.days():
+            section = (store.get_day(day) or {}).get("plan_inputs") or {}
+            rows = [r for r in section.get("records") or [] if isinstance(r, dict)]
+            if rows:
+                days_with_records += 1
+                records.extend(rows)
+        runner = getattr(coordinator, "ems_shadow", None)
+        block: dict[str, Any] = {
+            "retained_records": len(records),
+            "days": days_with_records,
+            "oldest": records[0].get("t") if records else None,
+            "newest": records[-1].get("t") if records else None,
+            "approx_bytes": len(json.dumps(records, separators=(",", ":"))),
+            "steps_per_record": records[-1].get("steps") if records else None,
+            "last_trigger": records[-1].get("trigger") if records else None,
+            "written": int(getattr(runner, "plan_inputs_written", 0)),
+            "refused": int(getattr(runner, "plan_inputs_refused", 0)),
+        }
+        if records:
+            block["latest"] = {
+                k: (
+                    v if not isinstance(v := records[-1].get(k), (list, dict)) else None
+                )
+                for k in _PLAN_INPUT_LATEST_KEYS
+            }
+        return block
+    except Exception:
+        return {"reason": "not computed: plan inputs not available"}
+
+
 def _load_scored_quarters(coordinator: Any) -> tuple[int, str | None]:
     """Scored quarters today and their day: the larger of the two accumulators.
 
@@ -1761,6 +1825,7 @@ def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         "load_scored_day": scored_day,
         "load_min_scored_quarters": MIN_SCORED_STEPS,
         "evidence": evidence_store_diagnostics(coordinator),
+        "plan_inputs": plan_inputs_diagnostics(coordinator),
     }
 
 
@@ -2115,8 +2180,17 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     Read-only and total: an unreadable source gives an empty list and a
     ``reason``. Capped at the newest ``_WEAR_AUDIT_MAX_DAYS`` days. A day is a
     mismatch only when both rates exist and differ by more than 1e-6.
-    ``applied_now_mismatch_days`` lists sealed days whose rate differs from
-    ``applied_now`` by more than that; ``applied_now_mismatch`` is the flag.
+    ``sealed_cpy_unknown_days`` lists sealed days whose stored ``wear_inputs``
+    say ``cpy_known`` is false (days without stored inputs are not listed).
+    ``applied_now_mismatch`` is the flag: true when a sealed day's stored rate
+    differs by more than that from ``average * marginal_factor`` of its own
+    stored ``wear_inputs`` (the live rate moves continuously, so a day is not
+    compared with it). ``applied_now_mismatch_days`` lists exactly those
+    inconsistent days, so the flag is true if and only if the list is not
+    empty; it does not depend on ``applied_now`` (which may be ``None``).
+    ``reference_unknown_days`` lists sealed days without usable stored inputs
+    (no ``wear_inputs``, or no numeric average or factor); they are never a
+    mismatch.
     """
     audit: dict[str, Any] = {
         "applied_now": applied_now,
@@ -2125,11 +2199,37 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         "mismatch_days": [],
         "applied_now_mismatch_days": [],
         "applied_now_mismatch": False,
+        "reference_unknown_days": [],
+        "sealed_cpy_unknown_days": [],
     }
     reasons: list[str] = []
     sealed: list[dict[str, Any]] = []
+    unknown_cpy: list[str] = []
+    own_mismatch: list[str] = []
+    ref_unknown: list[str] = []
     try:
         days = coordinator.ems_shadow.net_return.sealed_days()
+        for d in days[-_WEAR_AUDIT_MAX_DAYS:]:
+            inputs = getattr(d, "wear_inputs", None)
+            if isinstance(inputs, dict) and inputs.get("cpy_known") is False:
+                unknown_cpy.append(d.date)
+            average = (
+                _audit_rate(inputs.get("average")) if isinstance(inputs, dict) else None
+            )
+            factor = (
+                _audit_rate(inputs.get("marginal_factor"))
+                if isinstance(inputs, dict)
+                else None
+            )
+            if average is None or factor is None:
+                ref_unknown.append(d.date)
+                continue
+            rate = _audit_rate(getattr(d, "wear_rate_eur_per_dc_kwh", None))
+            if (
+                rate is not None
+                and abs(rate - average * factor) > _WEAR_AUDIT_TOLERANCE
+            ):
+                own_mismatch.append(d.date)
         sealed = [
             {
                 "date": d.date,
@@ -2156,6 +2256,10 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     except Exception as err:
         evaluation = []
         reasons.append(f"evaluation days unreadable ({type(err).__name__})")
+    audit["sealed_cpy_unknown_days"] = unknown_cpy
+    audit["reference_unknown_days"] = ref_unknown
+    audit["applied_now_mismatch_days"] = sorted(own_mismatch)
+    audit["applied_now_mismatch"] = bool(own_mismatch)
     sealed_by_date = {e["date"]: e["rate"] for e in sealed}
     eval_by_date = {e["date"]: e["rate"] for e in evaluation}
     audit["sealed_days"] = sealed
@@ -2167,17 +2271,6 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         and eval_by_date.get(d) is not None
         and abs(rate - eval_by_date[d]) > _WEAR_AUDIT_TOLERANCE
     )
-    applied = _audit_rate(applied_now)
-    audit["applied_now_mismatch_days"] = (
-        []
-        if applied is None
-        else sorted(
-            d
-            for d, rate in sealed_by_date.items()
-            if rate is not None and abs(rate - applied) > _WEAR_AUDIT_TOLERANCE
-        )
-    )
-    audit["applied_now_mismatch"] = bool(audit["applied_now_mismatch_days"])
     if reasons:
         audit["reason"] = "; ".join(reasons)
     return audit
@@ -2231,9 +2324,11 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
             "residual_value_percent": inputs.get("residual_value_percent"),
         },
         "trade_hurdle": hurdle_report(coordinator, dt_util.now()),
-        "base_value": inputs.get("average_eur_per_dc_kwh"),
+        "base_value": inputs.get("wear_basis_eur_per_dc_kwh"),
         "marginal_factor": inputs.get("marginal_factor"),
         "cpy_est": inputs.get("cpy_est"),
+        # None when the estimate is available; else why the factor is 1.0.
+        "cpy_unavailable_reason": cpy_unavailable_reason_for(coordinator),
         "days_of_data": _wear_days_of_data(coordinator),
         "evidence_breakdown": _wear_evidence_breakdown(coordinator),
         "calendar_life_years": inputs.get("calendar_life_years"),
@@ -2522,6 +2617,35 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
     return {**report, "device": device}
 
 
+async def _dashboard_block(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry, coordinator: Any
+) -> dict[str, Any]:
+    """Dashboard sync outcome plus the presence of the pre-rebuild backup.
+
+    Hashes and versions only; the backed-up config itself is never included.
+    """
+    block: dict[str, Any] = {
+        "stored_hash": None,
+        "live_hash": None,
+        "generated_version": None,
+        "stored_version": None,
+        "language": None,
+        "backup_present": False,
+        "backup_version": None,
+        "backup_saved_at": None,
+    }
+    block.update(dashboard_state(coordinator))
+    try:
+        backup = await dashboard_backup_store(hass, entry.entry_id).async_load()
+    except Exception:  # diagnostics must not fail on a broken store
+        backup = None
+    if isinstance(backup, dict) and backup.get("config"):
+        block["backup_present"] = True
+        block["backup_version"] = backup.get("version")
+        block["backup_saved_at"] = backup.get("saved_at")
+    return block
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -2611,7 +2735,7 @@ async def async_get_config_entry_diagnostics(
             "slots_per_day": SLOTS_PER_DAY,
         },
         "installation_profile": _installation_profile(coordinator),
-        "dashboard": dashboard_state(coordinator),
+        "dashboard": await _dashboard_block(hass, entry, coordinator),
         "sources": {
             "house_load": _source_report(hass, config.house_load_entity),
             "daily_house_load_validation": _source_report(

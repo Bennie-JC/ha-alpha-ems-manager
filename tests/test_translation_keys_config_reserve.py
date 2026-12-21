@@ -137,6 +137,7 @@ EXPECTED_KEYS = (
     "options.step.advanced_menu.menu_options.advanced",
     "options.step.advanced_menu.menu_options.supplier_advanced",
     "options.step.advanced_menu.menu_options.control_targets",
+    "options.step.advanced_menu.menu_options.dashboard_rebuild",
     "options.step.control_targets.title",
     "options.step.control_targets.description",
     "options.step.control_targets.data.airco_device",

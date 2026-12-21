@@ -1752,3 +1752,27 @@ def test_gate_note_is_appended_within_the_state_limit():
     out = _runner._with_gate_note("x" * 400, note)
     assert out.endswith(note) and len(out) <= 255
     assert _runner._with_gate_note("Hold.", note) == f"Hold. {note}"
+
+
+def test_cpy_reason_distinguishes_missing_exposure_and_non_dict_days():
+    assert b.cpy_unavailable_reason_for(_wear_coordinator(None)) == (
+        "wear_exposure_missing"
+    )
+    coord = _wear_coordinator(SimpleNamespace(days="x"))
+    assert b.cpy_unavailable_reason_for(coord) == "wear_exposure_days_not_a_dict"
+    assert b._cpy_estimate(coord) == (None, None)
+    ok = _wear_coordinator(SimpleNamespace(days={"a": 1, "b": None}))
+    assert b.cpy_unavailable_reason_for(ok) is None
+
+
+def test_cpy_exception_is_logged_once_with_type_and_returns_none(caplog):
+    b._CPY_LOGGED.clear()
+    coord = _wear_coordinator(SimpleNamespace(days={}))
+    with (
+        patch.object(b, "cycles_per_year_estimate", side_effect=ValueError("boom")),
+        caplog.at_level("WARNING", logger=b._LOGGER.name),
+    ):
+        for _ in range(3):
+            assert b._cpy_estimate(coord) == (None, None)
+    msgs = [r for r in caplog.records if "ValueError" in r.getMessage()]
+    assert len(msgs) == 1

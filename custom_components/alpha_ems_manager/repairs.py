@@ -20,6 +20,7 @@ from .const import (
     DEVICE_ROLES,
     DOMAIN,
 )
+from .ems_runtime.dashboard_sync import async_rebuild_dashboard
 from .ems_runtime.device_functions import (
     is_device_function_issue,
     with_confirmed,
@@ -30,9 +31,36 @@ async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
     """Return the fix flow of ``issue_id``; an unknown id is an error."""
+    if issue_id.startswith("dashboard_outdated_"):
+        return DashboardRebuildRepairFlow(data or {})
     if is_device_function_issue(issue_id):
         return DeviceFunctionRepairFlow(data or {})
     raise ValueError(f"unknown repair issue: {issue_id}")
+
+
+class DashboardRebuildRepairFlow(RepairsFlow):
+    """Confirm and run a dashboard rebuild; changes no entry option."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        entry_id = self._data.get("entry_id")
+        entry = self.hass.config_entries.async_get_entry(entry_id) if entry_id else None
+        if entry is None or entry.domain != DOMAIN:
+            return self.async_abort(reason="entry_not_found")
+        if user_input is not None:
+            if not await async_rebuild_dashboard(self.hass, entry):
+                return self.async_abort(reason="rebuild_failed")
+            return self.async_create_entry(data={})
+        return self.async_show_form(step_id="confirm", data_schema=vol.Schema({}))
 
 
 class DeviceFunctionRepairFlow(RepairsFlow):

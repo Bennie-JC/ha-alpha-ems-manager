@@ -121,19 +121,33 @@ class HouseholdLoad:
 def household_load_from_record(record: Any) -> HouseholdLoad:
     """Return the measured load of one ``DayRecord`` over its valid quarters.
 
-    Only quarters with a usable total and, where an EV is expected, a usable EV
-    reading count, so total, base and EV always cover the same quarters.
+    Every measured quarter counts in the total. A quarter where an EV is expected
+    but its sample is missing has an unknown base/EV split: its total goes into
+    ``total_kwh`` and ``residual_kwh`` and nothing into base or EV, so
+    ``total = base + ev + residual`` still holds.
     """
     if record is None:
         return HouseholdLoad()
     total: list[float | None] = []
     ev: list[float | None] = []
+    unsplit_kwh = 0.0
     for index in range(record.interval_count):
         quarter = record.total_load_at(index)
+        if quarter is not None and record.is_ev_unsplit(index):
+            unsplit_kwh += quarter
+            quarter = None
         total.append(quarter)
         ev.append(None if quarter is None else (record.ev[index] or 0.0))
     valid = [i for i, value in enumerate(total) if value is not None]
     if not valid:
+        if unsplit_kwh:
+            return HouseholdLoad(
+                total_kwh=unsplit_kwh,
+                base_kwh=0.0,
+                ev_kwh=0.0,
+                residual_kwh=unsplit_kwh,
+                sums_ok=True,
+            )
         return HouseholdLoad()
     flow = separate([total[i] for i in valid], {"ev": [ev[i] for i in valid]})
     # A quarter whose EV exceeds the house total has no trusted base split
@@ -150,6 +164,8 @@ def household_load_from_record(record: Any) -> HouseholdLoad:
         flow.total[i] - flow.components["ev"][i]  # type: ignore[operator]
         for i in odd
     )
+    total_kwh += unsplit_kwh
+    residual += unsplit_kwh
     try:
         assert_sums(flow, DEFAULT_TOLERANCE_KWH)
         sums_ok = abs(total_kwh - base_kwh - ev_kwh - residual) <= SUM_TOLERANCE_KWH

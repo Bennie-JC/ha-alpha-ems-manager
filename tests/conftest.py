@@ -810,3 +810,33 @@ def strict_service_domains(hass: HomeAssistant, monkeypatch):
     monkeypatch.setattr(type(hass.services), "async_call", guarded)
     yield violations
     assert not violations, f"calls to unregistered services: {violations}"
+
+
+@pytest.fixture
+def no_real_clock_quarter_tick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the real-clock quarter tick out of a test that pins its own clock.
+
+    Setup registers ``_handle_quarter_boundary`` on the *real* clock (minute 0, 15,
+    30 and 45, second 5). Landing inside a test that drives the coordinator at a
+    pinned instant, it queues an unpinned refresh that plans against the real day:
+    the plan round skips (no prices/forecast for that day) and the armed run or the
+    expected write list is gone. Only that one registration (matched by its action,
+    ``_handle_quarter_boundary``) is dropped and answered with a no-op unsubscribe
+    marked ``dropped_quarter_tick``; every other timer, such as the midnight tariff
+    check, reaches the real helper as before.
+    """
+    from custom_components.alpha_ems_manager import coordinator as module
+
+    registered = module.async_track_time_change
+
+    def dropped() -> None:
+        return None
+
+    dropped.dropped_quarter_tick = True
+
+    def register(hass, action, **kwargs):
+        if getattr(action, "__name__", None) == "_handle_quarter_boundary":
+            return dropped
+        return registered(hass, action, **kwargs)
+
+    monkeypatch.setattr(module, "async_track_time_change", register)

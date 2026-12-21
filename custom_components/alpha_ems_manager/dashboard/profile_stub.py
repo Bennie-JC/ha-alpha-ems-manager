@@ -37,4 +37,6 @@ class InstallationProfile:
     #: Entity id of the boiler temperature sensor; empty means none (#3238).
     boiler_temperature_entity: str = ""
     has_outage_management: bool = False
+    #: A deferrable device is mapped, so the start-advice sensor exists.
+    has_start_advice: bool = True
     devices: tuple[DeviceView, ...] = ()
