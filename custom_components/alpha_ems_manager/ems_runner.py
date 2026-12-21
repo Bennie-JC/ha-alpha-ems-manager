@@ -370,6 +370,8 @@ _LOGGER = logging.getLogger(__name__)
 
 #: Consecutive skipped or failed plan rounds from which the log line is an ERROR.
 SKIP_ERROR_ROUNDS = 3
+#: Solver statuses that count as a failed round (closed set; ok and idle never do).
+_FAILURE_STATUSES = frozenset({"timeout", "infeasible", "error", "no_solver"})
 
 #: Delay of the one retry refresh after a skipped plan round (inputs not ready).
 SKIP_RETRY_SECONDS = 30
@@ -2534,6 +2536,9 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: Latest round that produced no plan (since start; survives success and the
+    #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
+    last_failure: dict[str, Any] | None = None
     #: When the planner last ran for real (any non-idle outcome); health age source.
     last_solved_at: datetime | None = None
     #: Season level of the current step the plan in use was solved with.
@@ -2831,7 +2836,14 @@ class ShadowRunner:
         self.recovery_status = None
         self.recovery_plan = None
         if result.reason != OK or result.inputs is None:
-            self._note_skip(result.reason if result.reason != OK else "no_inputs")
+            skip_reason = result.reason if result.reason != OK else "no_inputs"
+            self._note_skip(skip_reason)
+            self.last_failure = {
+                "at": now.isoformat(),
+                "status": "skipped",
+                "reason": skip_reason,
+                "input_reason": skip_reason,
+            }
             if self._skip_streak < SKIP_ERROR_ROUNDS:
                 self._schedule_retry(coordinator, SKIP_RETRY_SECONDS)
             self.ev_reason = None
@@ -2861,6 +2873,13 @@ class ShadowRunner:
         if outcome.retry_after_s is not None:
             self._schedule_retry(coordinator, outcome.retry_after_s)
         self.last_outcome = outcome
+        if outcome.status in _FAILURE_STATUSES:
+            self.last_failure = {
+                "at": now.isoformat(),
+                "status": outcome.status,
+                "reason": outcome.trigger,
+                "input_reason": self.last_reason,
+            }
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
@@ -4161,7 +4180,13 @@ class ShadowRunner:
         """Numbers and closed-enum strings only; ``None`` before any run."""
         outcome = self.last_outcome
         if outcome is None:
-            return None
+            if self.last_failure is None:
+                return None
+            return {
+                "last_status": None,
+                "last_input_reason": self.last_reason,
+                "last_failure": self.last_failure,
+            }
         return {
             "shadow_evidence": self.shadow_evidence.as_dict(),
             "shadow_value": self.shadow_value,
@@ -4176,6 +4201,7 @@ class ShadowRunner:
                 "price_event_to_replan_seconds": None,
             },
             "last_input_reason": self.last_reason,
+            "last_failure": self.last_failure,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
             "reserve_recovery": (

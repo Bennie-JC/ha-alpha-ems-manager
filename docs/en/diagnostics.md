@@ -651,4 +651,7 @@ The `ems_shadow` block holds a `last_replan` block next to `last_trigger`: `trig
 `reason` (the planner cause, for example `price_set`, `quarter`, `initial` or `season`),
 `at` (when the replan ran) and `price_event_to_replan_seconds` (seconds from the price event
 to the replan; only set for a `price_set` replan, otherwise `null`). Diagnostics only: no
-entity and no notification.
+entity and no notification. It also holds a `last_failure` block with the latest round that
+produced no plan: `at`, `status` (`skipped`, `timeout`, `infeasible`, `error` or `no_solver`),
+`reason` and `input_reason`. It is `null` when no round failed since start and it is kept
+when later rounds succeed.
