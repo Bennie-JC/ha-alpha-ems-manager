@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
@@ -43,6 +44,8 @@ from typing import Any, Final
 
 from . import alphaess_device as device
 from .register_probe import PROBE_INTERVAL_SECONDS
+
+_LOGGER = logging.getLogger(__name__)
 
 MAX_WRITES_PER_DAY: Final = 6
 MIN_WRITE_INTERVAL_S: Final = 15 * 60.0
@@ -208,6 +211,10 @@ def target_level(reserve_pct: float | None, cutoff_pct: float | None) -> int | N
 #: Last resort for releasing a raise without any known emergency level (the
 #: lower, normal-season default); the coordinator hands over the season value.
 FALLBACK_EMERGENCY_PCT = 30.0
+#: How a stored raise was treated at start (``last_start_path``).
+START_EXPIRED: Final = "expired_at_start"
+START_KEPT: Final = "kept_at_start"
+
 #: The two ways an unload can treat an active raise (``last_unload_path``).
 UNLOAD_KEPT = "kept_on_unload"
 UNLOAD_RELEASED = "released_on_disable"
@@ -354,6 +361,12 @@ class BackupReserveWriter:
         self._fin_level: int | None = None
         self._fin_at: float | None = None
         self._fin_raised = False
+        #: A stored raise was dropped at start: the return to the base level
+        #: is pending and waits for the interval (never the daily budget).
+        self._start_return_pending = False
+        #: ``expired_at_start`` or ``kept_at_start``; runtime only, re-derived
+        #: at every start.
+        self.last_start_path: str | None = None
         #: The raise as handed over (target percent, end as UTC epoch seconds);
         #: persisted, so a restart can enforce its end.
         self._fin_target: float | None = None
@@ -517,13 +530,20 @@ class BackupReserveWriter:
         Past, unknown (no clock, no end time) or corrupt drops the raise. Because
         the inverter may still hold the raised level, the writer then marks the
         raise as written, so the return to the emergency level is a
-        ``financial_end`` write that bypasses the budget.
+        ``financial_end`` write that bypasses the daily budget but waits for
+        the 15-minute interval (``_start_return_pending``).
         """
         target = raw.get("financial_target")
         until = raw.get("financial_until")
         if target is None and until is None:
             return
         self._fin_raised = True
+        self._start_return_pending = True
+        self.last_start_path = START_EXPIRED
+        _LOGGER.info(
+            "Stored financial reserve raise dropped at start (last_start_path=%s)",
+            START_EXPIRED,
+        )
         if (
             not isinstance(target, int | float)
             or isinstance(target, bool)
@@ -541,6 +561,12 @@ class BackupReserveWriter:
         until_utc = parsed.timestamp()
         if not now_utc < until_utc <= now_utc + FINANCIAL_MAX_RAISE_S:
             return
+        self._start_return_pending = False
+        self.last_start_path = START_KEPT
+        _LOGGER.info(
+            "Stored financial reserve raise kept at start (last_start_path=%s)",
+            START_KEPT,
+        )
         self._restored_target = float(target)
         self._restored_until_utc = until_utc
         self._fin_target = float(target)
@@ -756,7 +782,13 @@ class BackupReserveWriter:
             return
         ledger = self._real if self.armed else self._sim
         ledger.roll(day)
-        if self.mismatch and self.target_pct != self._mismatch_level:
+        if self.mismatch and (
+            self.target_pct != self._mismatch_level
+            # The pending start-up return is retried on every step (one write
+            # per step, still held by the interval) until the read-back shows
+            # the base level; it never stays blocked by a past mismatch.
+            or (self._start_return_pending and self._fin_raised)
+        ):
             self.mismatch = False
             self._mismatch_level = None
         if self.armed:
@@ -774,6 +806,7 @@ class BackupReserveWriter:
                 DECISION_CAPPED_BY_SOC if self._fin_capped else DECISION_UNCHANGED
             )
             self._fin_raised = fin_wins
+            self._start_return_pending = False
             return
         if fin_wins:
             kind = KIND_FINANCIAL
@@ -788,7 +821,15 @@ class BackupReserveWriter:
             kind = KIND_FINANCIAL_END
         else:
             kind = KIND_EMERGENCY
-        held = self._held_back(ledger, now, outage_suspected, target, reference, kind)
+        held = self._held_back(
+            ledger,
+            now,
+            outage_suspected,
+            target,
+            reference,
+            kind,
+            interval_applies=self._start_return_pending,
+        )
         if held is not None:
             self.last_decision_reason = f"{DECISION_HELD_BACK}:{held}"
             self.pending_pct = target
@@ -813,9 +854,13 @@ class BackupReserveWriter:
                 self._write_source(kind),
             )
             self._fin_raised = fin_wins
+            self._start_return_pending = False
             return
         await self._write_and_verify(ledger, now, now_iso, target, kind)
+        if self._start_return_pending and self.mismatch:
+            return  # the start-up return failed: the raise stays unended
         self._fin_raised = fin_wins
+        self._start_return_pending = False
 
     def _financial_level(
         self,
@@ -908,8 +953,12 @@ class BackupReserveWriter:
         target: int,
         reference: int | None,
         kind: str = KIND_EMERGENCY,
+        interval_applies: bool = False,
     ) -> str | None:
         """Why the change waits, or ``None`` when it may be written now.
+
+        ``interval_applies`` makes the start-up return of an expired raise
+        wait for the 15-minute interval; it never applies the daily budget.
 
         An increase may use every daily slot; a decrease never takes the last
         one, so a held-back increase always has a slot left.
@@ -917,6 +966,8 @@ class BackupReserveWriter:
         if outage_suspected is not False:
             return REASON_PENDING_OUTAGE
         if kind == KIND_FINANCIAL_END:
+            if interval_applies and not ledger.allows_interval(now):
+                return REASON_PENDING_INTERVAL
             return None
         if kind in (KIND_FINANCIAL, KIND_FINANCIAL_REASSERT):
             if (
@@ -1213,6 +1264,7 @@ class BackupReserveWriter:
             "release_failed": self.release_failed_at is not None,
             "release_failed_at": self.release_failed_at,
             "last_unload_path": self.last_unload_path,
+            "last_start_path": self.last_start_path,
             "release_withheld": (
                 None if self.release_withheld is None else dict(self.release_withheld)
             ),

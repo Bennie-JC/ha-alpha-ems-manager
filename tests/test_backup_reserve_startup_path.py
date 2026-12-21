@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -86,7 +87,7 @@ class _Setup:
 
 
 @pytest.fixture
-async def setup(hass: HomeAssistant, hass_storage: dict, freezer):
+async def setup(hass: HomeAssistant, hass_storage: dict, freezer, request):
     freezer.move_to(NOW)
     hub = FakeHub()
     hub.value = RAISED  # the inverter still holds the raised level
@@ -111,7 +112,7 @@ async def setup(hass: HomeAssistant, hass_storage: dict, freezer):
     coord._reserve_percent_now = lambda: EMERGENCY  # emergency level 20 %
     hass_storage[RUNTIME_STORAGE_KEY.format(entry_id=entry.entry_id)] = {
         "version": RUNTIME_STORAGE_VERSION,
-        "data": _stored(NOW + timedelta(hours=2)),
+        "data": _stored(NOW + getattr(request, "param", timedelta(hours=2))),
     }
     with (
         patch.object(coord_mod, "HubHoldingReader", _Reader),
@@ -224,6 +225,47 @@ async def test_a_failed_hub_read_writes_nothing(setup) -> None:
 
 def test_the_cap_constant_bounds_the_restored_raise() -> None:
     assert FINANCIAL_MAX_RAISE_S == 12 * 3600
+
+
+EXPIRED = [timedelta(minutes=-1)]
+
+
+@pytest.mark.parametrize("setup", EXPIRED, indirect=True)
+@pytest.mark.parametrize(
+    ("reserve", "emergency"),
+    [(None, 40), (20.0, 20), (60.0, 60)],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+async def test_expired_stored_raise_returns_to_the_real_base_level(
+    setup, reserve, emergency
+) -> None:
+    """Policy floor (effective_min_soc) differs from the real write floor."""
+    s = setup
+    coord = s.coord
+    coord._reserve_percent_now = lambda: reserve
+    # The policy floor is not the level written: a different value must not leak.
+    policy_floor = 45.0
+    assert policy_floor not in (emergency, 20, 40, 60)
+    s.hub.value = 80  # the register still holds a level above every base
+    coord.config = replace(coord.config, battery_min_soc_percent=policy_floor)
+    w = coord.backup_reserve
+    assert w.snapshot()["last_start_path"] == "expired_at_start"
+    await coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, emergency)]
+    assert w.snapshot()["last_start_path"] == "expired_at_start"
+    assert w.to_dict()["financial_end_today"] == 1
+    await coord._async_backup_reserve_step(NOW + timedelta(minutes=1))
+    assert len(s.hub.writes) == 1  # exactly one write
+    _assert_safe(s)
+
+
+async def test_kept_stored_raise_is_reported_and_not_written(setup) -> None:
+    s = setup
+    assert s.coord.backup_reserve.snapshot()["last_start_path"] == "kept_at_start"
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    _assert_safe(s)
 
 
 async def test_unload_release_leaves_the_financial_budget_alone(setup) -> None:

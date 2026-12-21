@@ -106,6 +106,196 @@ async def test_startup_with_an_expired_raise_writes_emergency_with_spent_budget(
     assert writer.target_pct == emergency
 
 
+def _expired(**extra: object) -> dict[str, object]:
+    return {
+        "day": DAY,
+        "financial_target": 80.0,
+        "financial_until": (T0 - timedelta(minutes=1)).isoformat(),
+        **extra,
+    }
+
+
+async def _outage_step(writer: BackupReserveWriter, at: datetime, reserve, outage):
+    mono = _MONO0 + (at - T0).total_seconds()
+    await writer.async_step(
+        now=mono,
+        day=DAY,
+        now_iso=at.isoformat(),
+        option_on=True,
+        hub_set=True,
+        reserve_pct=reserve,
+        cutoff_pct=10.0,
+        outage_suspected=outage,
+    )
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_waits_for_the_readback_then_writes_once(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    hub.fail_read = True  # no fresh read-back yet
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    assert writer.snapshot()["last_start_path"] == "expired_at_start"
+    await _step(writer, T0, reserve)
+    assert hub.writes == []  # never write blind
+    hub.fail_read = False
+    await _step(writer, T0 + timedelta(seconds=30), reserve)
+    assert hub.writes == [(hub.writes[0][0], emergency)]
+    await _step(writer, T0 + timedelta(minutes=30), reserve)
+    assert len(hub.writes) == 1
+    assert writer._start_return_pending is False
+    assert writer.snapshot()["last_start_path"] == "expired_at_start"
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_with_the_register_at_base_writes_nothing(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = emergency
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    assert writer._start_return_pending is False
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_waits_for_the_interval_then_writes(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    writer._real.last_at = _MONO0 - 300  # the last write was 5 minutes ago
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    assert writer.last_decision_reason == "held_back:pending_interval"
+    await _step(writer, T0 + timedelta(minutes=11), reserve)
+    assert [lvl for _, lvl in hub.writes] == [emergency]
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_ignores_the_daily_budget(reserve, emergency) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    _restore(
+        writer,
+        _expired(
+            today=MAX_WRITES_PER_DAY,
+            financial_today=99,
+            last_at=(T0 - timedelta(hours=1)).isoformat(),
+        ),
+        T0,
+    )
+    await _step(writer, T0, reserve)
+    assert [lvl for _, lvl in hub.writes] == [emergency]
+    assert writer.to_dict()["financial_end_today"] == 1
+
+
+@pytest.mark.parametrize("outage", [True, None])
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_is_not_written_during_an_outage(
+    reserve, emergency, outage
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    await _outage_step(writer, T0, reserve, outage)
+    assert hub.writes == []
+    assert writer._start_return_pending is True
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_expired_start_failed_write_is_retried_on_later_steps(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    hub.drop_write = True  # the write is ignored: read-back mismatch
+    writer = _writer(hub)
+    _restore(writer, _expired(), T0)
+    await _step(writer, T0, reserve)
+    assert len(hub.writes) == 1  # no retry loop inside one step
+    assert writer.mismatch
+    assert writer._fin_raised and writer._start_return_pending
+    # inside the interval: held back, not written
+    await _step(writer, T0 + timedelta(minutes=5), reserve)
+    assert len(hub.writes) == 1
+    # next step after the interval: retried, once per step, still unended
+    await _step(writer, T0 + timedelta(minutes=20), reserve)
+    assert len(hub.writes) == 2
+    assert writer._fin_raised and writer._start_return_pending
+    # the inverter now honours the write: the return completes, no more writes
+    hub.drop_write = False
+    await _step(writer, T0 + timedelta(minutes=40), reserve)
+    assert len(hub.writes) == 3
+    assert [lvl for _, lvl in hub.writes] == [emergency] * 3
+    assert not writer.mismatch
+    assert not writer._fin_raised and not writer._start_return_pending
+    await _step(writer, T0 + timedelta(minutes=60), reserve)
+    assert len(hub.writes) == 3
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_in_run_end_of_a_raise_still_bypasses_the_interval(
+    reserve, emergency
+) -> None:
+    hub = FakeHub()
+    hub.value = 80
+    writer = _writer(hub)
+    until = T0 + timedelta(hours=2)
+    _restore(
+        writer,
+        {
+            "day": DAY,
+            "financial_target": 80.0,
+            "financial_until": until.isoformat(),
+            "last_at": (until - timedelta(minutes=1)).isoformat(),
+        },
+        T0,
+    )
+    assert writer.snapshot()["last_start_path"] == "kept_at_start"
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    # the stored end passes with a write 1 min old: financial_end ignores the interval
+    writer._start_return_pending = False
+    writer._real.last_at = _MONO0 + (until - T0).total_seconds() - 5
+    await _step(writer, until + timedelta(seconds=1), reserve)
+    assert [lvl for _, lvl in hub.writes] == [emergency]
+
+
+@pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
+async def test_kept_start_with_no_readback_writes_nothing(reserve, emergency) -> None:
+    hub = FakeHub()
+    hub.fail_read = True
+    writer = _writer(hub)
+    _restore(
+        writer,
+        {
+            "day": DAY,
+            "financial_target": 80.0,
+            "financial_until": (T0 + timedelta(hours=2)).isoformat(),
+        },
+        T0,
+    )
+    await _step(writer, T0, reserve)
+    assert hub.writes == []
+    assert writer.snapshot()["last_start_path"] == "kept_at_start"
+
+
+def test_no_stored_raise_sets_no_start_path() -> None:
+    writer = _writer(FakeHub())
+    _restore(writer, {"day": DAY}, T0)
+    assert writer.snapshot()["last_start_path"] is None
+
+
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
 async def test_a_valid_stored_raise_is_kept_until_its_end(reserve, emergency) -> None:
     hub = FakeHub()

@@ -2547,6 +2547,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "release_failed": False,
         "release_failed_at": None,
         "last_unload_path": None,
+        "last_start_path": None,
         "release_withheld": None,
         "mismatch": False,
         "armed": False,
