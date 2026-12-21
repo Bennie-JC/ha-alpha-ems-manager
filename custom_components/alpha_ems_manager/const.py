@@ -1800,6 +1800,11 @@ INHIBIT_REASON_CLASSES: Final = {
 
 #: The safety gate refused. Carries the gate's own reason alongside.
 REFUSE_UNSAFE: Final = "unsafe"
+#: There was no intent to judge (for example a hold quarter).
+#:
+#: The gate returns an unsafe verdict with ``INHIBIT_NOTHING_TO_COMMAND`` then, but
+#: nothing is hazardous; reporting it as ``unsafe`` misled the diagnosis.
+REFUSE_NOTHING_TO_COMMAND: Final = "nothing_to_command"
 #: The user has not selected active control.
 REFUSE_MODE_NOT_ACTIVE: Final = "mode_not_active"
 #: Active is selected, but execution has not been enabled.
@@ -1847,6 +1852,7 @@ REFUSE_OWNER_NOT_AUTOMATIC: Final = "owner_not_automatic"
 
 CONTROL_REFUSAL_REASONS: Final = (
     REFUSE_UNSAFE,
+    REFUSE_NOTHING_TO_COMMAND,
     REFUSE_MODE_NOT_ACTIVE,
     REFUSE_EXECUTION_NOT_ENABLED,
     REFUSE_EXECUTION_UNAVAILABLE,
