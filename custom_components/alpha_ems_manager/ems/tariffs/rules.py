@@ -91,13 +91,18 @@ RULES_2027 = YearRules(
     energy_tax_eur_kwh=RuleValue(
         0.08802,
         ANNOUNCED,
-        "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not "
-        "decided. Re-check after that vote.",
+        "Belastingplan 2027 passed the Tweede Kamer on 2026-11-12 and was "
+        "adopted by the Eerste Kamer on 2026-12-15. Figure from Rijksoverheid "
+        "'Belangrijkste wijzigingen belastingen 2027', table 35; not yet seen "
+        "in the Staatsblad, so this stays announced.",
     ),
     tax_reduction_eur_year=RuleValue(
         519.58,
         ANNOUNCED,
-        "Per connection, excl. VAT; from secondary sources only.",
+        "Per connection, excl. VAT; Belastingplan 2027 adopted by the Eerste "
+        "Kamer on 2026-12-15. Figure from Rijksoverheid 'Belangrijkste "
+        "wijzigingen belastingen 2027', table 35; not yet seen in the "
+        "Staatsblad, so this stays announced.",
     ),
 )
 

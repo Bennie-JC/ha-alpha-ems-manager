@@ -157,6 +157,20 @@ def test_bundled_block_matches_constants_and_keeps_2027_announced():
         assert got.valid_from == const.valid_from
 
 
+def test_2027_constant_and_registry_agree_and_notes_state_adoption():
+    reg = load_bundled()
+    reg_2027 = next(y for y in reg.statutory_rules if y.year == 2027)
+    const = next(y for y in DUTCH_RULES.years if y.year == 2027)
+    assert const.energy_tax_eur_kwh.value == reg_2027.energy_tax_eur_kwh == 0.08802
+    assert const.tax_reduction_eur_year.value == reg_2027.tax_reduction_eur_year
+    assert const.tax_reduction_eur_year.value == 519.58
+    assert reg_2027.status == "announced"
+    for rv in (const.energy_tax_eur_kwh, const.tax_reduction_eur_year):
+        assert rv.status == "announced"
+        assert "2026-12-15" in rv.source
+        assert "has not decided" not in rv.source
+
+
 def test_bundled_index_matches_file_and_version():
     data = Path(load_bundled.__globals__["BUNDLED_PATH"])
     index = json.loads((data.parent / "registry_index.json").read_text())
