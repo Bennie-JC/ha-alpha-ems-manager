@@ -747,6 +747,55 @@ async def test_load_components_block_reports_every_state(
     assert "entity" not in json.dumps(block)
 
 
+@pytest.mark.parametrize(
+    ("roles", "reason", "boiler", "expected"),
+    [
+        (
+            {"sensor.synthetic_boiler": "boiler"},
+            "no_history",
+            0.0,
+            "fallback_no_history",
+        ),
+        ({}, "no_history", 0.0, "no_boiler"),
+        ({"sensor.synthetic_boiler": "boiler"}, "none", 0.0, "no_forecast"),
+        ({}, "none", 0.0, "no_boiler"),
+        ({"sensor.synthetic_boiler": "boiler"}, "no_history", 0.05, "ok"),
+        ({}, "no_history", 0.05, "ok"),
+        ({"sensor.synthetic_boiler": "boiler"}, "none", 0.05, "ok"),
+    ],
+)
+async def test_load_components_boiler_status_names_the_cause(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    roles: dict[str, str],
+    reason: str,
+    boiler: float,
+    expected: str,
+) -> None:
+    """A mapped boiler with an empty forecast never reads ``no_boiler``."""
+    from datetime import UTC, datetime
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    coordinator._ems_issued_components = {
+        t0 + timedelta(minutes=15 * i): (0.1, 0.05, boiler) for i in range(100)
+    }
+    coordinator._ems_load_fallback = reason
+
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: roles},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert set(block) == LOAD_COMPONENT_KEYS
+    assert block["boiler_status"] == expected
+    assert "sensor." not in json.dumps(block)
+
+
 async def test_insight_block_has_all_keys_and_none_without_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
