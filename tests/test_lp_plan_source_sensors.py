@@ -1668,3 +1668,70 @@ def test_planned_power_of_a_hold_quarter_stays_zero_with_the_normal_basis(
     assert attrs["planned_power_kw"] == 0.0
     assert attrs["basis"] == "lp_plan"
     assert attrs["estimated_self_consume_kw"] is None
+
+
+# --- #3300: a row limited at the executed floor reaches the series sensor ----
+
+
+class _TenKwhLimits:
+    max_soc_percent = 100.0
+
+    def soc_for_energy(self, energy_kwh: float) -> float:
+        return 10.0 * energy_kwh
+
+    def energy_for_soc(self, soc_percent: float) -> float:
+        return soc_percent / 10.0
+
+
+@pytest.mark.parametrize(
+    ("emergency", "policy", "write"),
+    [("off", 15.0, 41.0), ("on-not-raised", 15.0, 41.0), ("on-raised", 40.0, 60.0)],
+)
+def test_plan_series_sensor_limits_discharge_rows_at_the_executed_floor(
+    monkeypatch, emergency, policy, write
+):
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
+    )
+
+    floor = write / 10.0
+    steps = [_sc_step(0)] + [_sc_step(i, discharge=0.2) for i in range(1, 5)]
+    for step, soc in zip(
+        steps,
+        (floor + 0.9, floor + 0.7, floor + 0.5, floor + 0.3, floor + 0.1),
+        strict=True,
+    ):
+        step.soc_kwh = soc
+    view = dataclasses.replace(_custom_view(steps), soc0_kwh=floor + 0.1)
+    coord = _sc_coord(view)
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=3.0
+    )
+    coord.hold_execution_record = HoldExecutionRecord(
+        quarter_start=ANCHOR.isoformat(),
+        decision="model_self_consume",
+        reason="not_live",
+    )
+    # Policy floor and write floor differ: only the write floor limits.
+    coord.battery_plan = SimpleNamespace(
+        state=SimpleNamespace(limits=_TenKwhLimits()),
+        reserve=SimpleNamespace(
+            effective_min_soc_percent=policy,
+            write_floor_percent=write,
+            rounded_write_floor_percent=write,
+        ),
+    )
+    coord.backup_reserve = None
+    rows = sensor_module._lp_series(coord)
+    assert len(rows) == 5
+    prev = view.soc0_kwh
+    for row in rows:
+        assert row["soc_kwh"] >= floor - 2e-3
+        assert row["soc_kwh"] - prev == pytest.approx(
+            row["battery_kw"] * 0.25, abs=2e-3
+        )
+        prev = row["soc_kwh"]
+    assert rows[1]["action"] == "self_consume"
+    assert rows[1]["battery_kw"] == pytest.approx(-0.4, abs=2e-3)
+    assert [(r["action"], r["battery_kw"]) for r in rows[2:]] == [("hold", 0.0)] * 3
+    assert sensor_module._lp_plan_series_value(coord) == 5
