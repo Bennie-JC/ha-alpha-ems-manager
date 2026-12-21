@@ -379,14 +379,14 @@ The `finance_days` block lists the stored daily finance rows (at most `retention
 
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
-`base_value` (the average wear before the marginal factor, `null` without a derived value),
+`base_value` (the wear basis value, equal to `wear_basis_eur_per_dc_kwh`; `null` without a derived value),
 `marginal_factor` (clamp of `cpy_est` over expected life cycles / `calendar_life_years`, between
 `marginal_wear_floor` and 1), `cpy_est` (equivalent full cycles per year over the rolling window,
 blended with a prior of 1 cycle per day while fewer than 14 days exist: 365 with no data),
 `days_of_data`, `evidence_breakdown` (counts only: `window_days`, `counted_days`, `below_min_step_quarters` for days under 72 measured step quarters, `no_step_data`, `min_step_quarters`, `dropped_on_restore`; null without a window), `calendar_life_years` and `calendar_life_years_source`, `marginal_wear_floor` and
 `marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (with `capacity_source`),
 `value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
-`average_eur_per_dc_kwh` (same as `base_value`),
+`average_eur_per_dc_kwh` (the average wear before the marginal factor),
 `floor_from_option` (`true` when a stored throughput cost above 0 exists),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` and `floor_binding` (`true` when the floor
 is the value), `soh_percent` (estimate: learned capacity, a median of learned swings, over nominal capacity; `null` without a learned value), `wear_eur_per_dc_kwh_at_nominal_capacity` (the same wear at nominal capacity, display only; `null` when nominal capacity is unknown or the wear is the fallback), `nominal_floor_binding`, and `warranty_terms`. `warranty_terms` has `warranty_years`,
@@ -440,10 +440,13 @@ The `wear_cost.wear_rate_audit` block checks the wear rate behind the finance fi
 `applied_now` (equal to `wear_cost.value`), `sealed_days` and `evaluation_days` (each a list of
 `{date, rate}` for at most the newest 31 days; `rate` is `null` when a day stores none, never 0)
 and `mismatch_days` (days where both rates exist and differ by more than 1e-6).
-`applied_now_mismatch_days` lists the sealed days whose rate differs from `applied_now` by more
-than 1e-6, and `applied_now_mismatch` is `true` when there is any. Below 14 evidence days the
-applied rate uses a marginal factor of 1 and 365 cycles per year, so it can differ from the sealed
-rates; the settlement now resolves wear with the same `apply_raise` setting as `applied_now`. An
+`applied_now_mismatch_days` lists the sealed days whose stored rate differs by more than 1e-6
+from `average` x `marginal_factor` of that day's own stored `wear_inputs`, and
+`applied_now_mismatch` is `true` when there is any. The live `applied_now` moves continuously, so a
+sealed day is never compared with it. `reference_unknown_days` lists the sealed days without usable
+stored inputs (no `wear_inputs`, or no numeric average or factor); they are never a mismatch.
+`sealed_cpy_unknown_days` lists the sealed days whose stored inputs say the cycles-per-year
+estimate was unknown. An
 unreadable source gives an empty list and a `reason`. This is display only.
 
 ## Is PV curtailment planned?
