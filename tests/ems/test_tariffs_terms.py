@@ -420,7 +420,10 @@ def test_field_status_confirmed_condition_confirms_the_bonus():
 
 def test_field_status_user_confirmed_component_is_confirmed():
     rows = _rows(_terms(components={"fixed_monthly"}))
-    assert rows["fixed_monthly"] == ("confirmed", "catalogue")
+    assert rows["fixed_monthly"] == ("confirmed", "user")
+    assert _reasons(_terms(components={"fixed_monthly"}))["fixed_monthly"] == (
+        "user_confirmed"
+    )
     # only the confirmed kind changes; the others keep their status
     assert rows["feed_in_markup"] == ("missing", "catalogue")
     assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
@@ -506,3 +509,27 @@ def test_decision_relevant_kinds_come_from_the_registry_kinds():
     assert not DECISION_RELEVANT_KINDS & NON_BLOCKING_KINDS
     assert is_decision_relevant("never_heard_of_it")
     assert not is_decision_relevant("fixed_monthly")
+
+
+@pytest.mark.parametrize(
+    ("kind", "blocks"),
+    [
+        ("purchase_markup", True),
+        ("feed_in_markup", True),
+        ("fixed_monthly", False),
+        ("feed_in_bonus", False),
+    ],
+)
+def test_unconfirmed_kind_blocks_only_when_decision_relevant(kind, blocks):
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        is_decision_relevant,
+        unconfirmed_kinds,
+    )
+
+    reg = _registry(
+        _profile(1, "2026-01-01", None, [_comp(kind, 0.02, confirmed=False)])
+    )
+    assert unconfirmed_kinds(reg.profiles[0]) == (kind,)
+    assert is_decision_relevant(kind) is blocks
+    res = resolve(reg, _terms(), "s", "c", D26)
+    assert bool(unconfirmed_kinds(res.profile, decision_relevant=True)) is blocks

@@ -70,6 +70,54 @@ def test_confirming_2026_does_not_confirm_2027(registry):
     )
 
 
+def test_2027_field_status_stays_unconfirmed_after_confirming_2026(registry):
+    import dataclasses
+
+    p26, _ = _profiles(registry)
+    # synthetic 2027 profile with the same (unconfirmed) markups as 2026
+    p27 = dataclasses.replace(p26, valid_from=date(2027, 1, 1))
+    kinds = {c.kind for c in p26.components if not c.confirmed}
+    terms = UserTerms(confirmations=(_confirm(p26, kinds),))
+    rows26 = {r["kind"]: r for r in field_status(p26, terms)["fields"]}
+    rows27 = {r["kind"]: r for r in field_status(p27, terms)["fields"]}
+    markups = [
+        c.kind
+        for c in p27.components
+        if c.kind.endswith("_markup") and not c.confirmed and c.value is not None
+    ]
+    assert markups
+    for kind in markups:
+        assert rows26[kind]["reason"] == "user_confirmed"
+        assert rows27[kind]["status"] == "unconfirmed"
+        assert rows27[kind]["reason"] == "value_not_confirmed"
+
+
+def test_auto_confirmed_later_profile_reports_user_confirmed(registry):
+    import dataclasses
+
+    from custom_components.alpha_ems_manager.ems_runtime import tariff_auto_confirm
+
+    p26, _ = _profiles(registry)
+    later = dataclasses.replace(p26, valid_from=date(2027, 1, 1))
+    kinds = {
+        c.kind
+        for c in p26.components
+        if not c.confirmed and c.value is not None and c.condition is None
+    }
+    assert kinds
+    terms = UserTerms(confirmations=(_confirm(p26, kinds),))
+    decided = tariff_auto_confirm.decide(later, p26, terms)
+    assert decided is not None and kinds <= decided.components
+    terms = terms.with_confirmation(later, decided)
+    rows = {r["kind"]: r for r in field_status(later, terms)["fields"]}
+    for kind in kinds:
+        assert rows[kind]["status"] == "confirmed"
+        assert (rows[kind]["source"], rows[kind]["reason"]) == (
+            "user",
+            "user_confirmed",
+        )
+
+
 def test_components_confirmed_for_2026_do_not_settle_the_same_kind_in_2027(registry):
     p26, p27 = _profiles(registry)
     kinds = {c.kind for c in p26.components if not c.confirmed and c.value is not None}
