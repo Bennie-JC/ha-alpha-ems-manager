@@ -201,3 +201,27 @@ def test_aggregate_counts_a_completed_day_as_complete():
     out = aggregate([decode_row(completed)], "year")["2026"]
     assert out["complete_days"] == 1
     assert out["actual_net_cost_eur"] == pytest.approx(2.0)
+
+
+def test_wear_rate_fields_round_trip_and_stay_out_of_sums():
+    plain = _row(date(2026, 3, 1))
+    assert plain.wear_rate_eur_per_dc_kwh is None and plain.wear_cpy_known is None
+    row = _row(date(2026, 3, 1), wear_rate=0.0477, wear_cpy_known=False)
+    data = encode_row(row)
+    assert data["wear_rate_eur_per_dc_kwh"] == 0.0477
+    assert data["wear_cpy_known"] is False
+    assert decode_row(data) == row
+    assert row.wear_eur == plain.wear_eur and row.complete
+    assert "wear_rate_eur_per_dc_kwh" not in NUMERIC_FIELDS
+    # Invalid values are dropped, not stored.
+    bad = _row(date(2026, 3, 1), wear_rate=float("nan"), wear_cpy_known=1)
+    assert bad.wear_rate_eur_per_dc_kwh is None and bad.wear_cpy_known is None
+
+
+def test_old_row_without_wear_rate_keys_decodes_unchanged():
+    data = encode_row(_row(date(2026, 3, 1)))
+    del data["wear_rate_eur_per_dc_kwh"], data["wear_cpy_known"]
+    back = decode_row(data)
+    assert back.wear_rate_eur_per_dc_kwh is None and back.wear_cpy_known is None
+    assert back.reasons == {} and back.complete
+    assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
