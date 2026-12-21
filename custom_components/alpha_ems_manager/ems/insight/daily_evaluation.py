@@ -48,13 +48,20 @@ def not_computed_record(
     reason: str,
     steps: int | None = None,
     assumptions: dict[str, Any] | None = None,
+    coverage_quarters: int | None = None,
+    min_coverage_quarters: int | None = None,
 ) -> dict[str, Any]:
     """A record whose figures are all ``not computed`` for one ``reason``.
 
     ``assumptions`` is the resolved set of the day, stored even though no figure
-    could be computed.
+    could be computed. ``coverage_quarters`` and ``min_coverage_quarters`` are
+    written only when given (an incomplete-inputs day: covered versus needed).
     """
-    extra = {"assumptions": dict(assumptions)} if assumptions else {}
+    extra: dict[str, Any] = {"assumptions": dict(assumptions)} if assumptions else {}
+    if coverage_quarters is not None:
+        extra["coverage_quarters"] = coverage_quarters
+    if min_coverage_quarters is not None:
+        extra["min_coverage_quarters"] = min_coverage_quarters
     return {
         **extra,
         **{name: not_computed(reason) for name in _FIELDS},

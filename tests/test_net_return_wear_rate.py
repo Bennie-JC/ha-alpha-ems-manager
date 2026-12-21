@@ -231,3 +231,72 @@ def test_a_day_without_wear_is_left_out_of_the_finance_sum_not_zeroed():
     assert total == pytest.approx(-sum(d.wear_eur for d in days if d.date != skipped))
     only_none = aggregate(rows[:1], "month")
     assert next(iter(only_none.values()))["wear_eur"] is None
+
+
+_UNKNOWN = {**_INPUTS, "cpy_est": None, "cpy_known": False}
+_FLOWS = PowerFlows(
+    house_load_w=1000.0, pv_w=0.0, battery_charge_w=0.0,
+    battery_discharge_w=0.0, grid_import_w=1000.0, grid_export_w=0.0,
+)  # fmt: skip
+
+
+def _refresh(acc, now, rate, inputs):
+    acc.add(now, _FLOWS, 5.0, (0.30, 0.10), TZ, rate, None, None, wear_inputs=inputs)
+
+
+def _feed_day(acc, start, rate, inputs):
+    """Refreshes every 15 min from ``start`` until local midnight, inclusive."""
+    now = start
+    while now.astimezone(TZ).day == start.astimezone(TZ).day:
+        _refresh(acc, now, rate, inputs)
+        now += timedelta(minutes=15)
+    return now
+
+
+def test_unknown_estimate_defers_the_seal_until_known():
+    acc = NetReturnAccumulator()
+    now = _feed_day(acc, datetime(2026, 3, 10, 8, 0, tzinfo=UTC), 0.053, _INPUTS)
+    assert not acc.sealed_days()
+    _refresh(acc, now, 0.0477, _UNKNOWN)
+    assert acc.sealed_days() == ()
+    assert acc._day != "2026-03-11"
+    seal = acc.last_seal()
+    assert seal["outcome"] == "deferred"
+    assert seal["reason"] == "wear_estimate_unknown"
+    now += timedelta(minutes=15)
+    _refresh(acc, now, 0.0211, _INPUTS)
+    days = acc.sealed_days()
+    assert days
+    assert {d.wear_rate_eur_per_dc_kwh for d in days} == {0.0211}
+    assert all(d.wear_inputs == _INPUTS for d in days)
+    assert acc.last_seal()["outcome"] == "sealed"
+
+
+def test_never_known_estimate_seals_with_fallback_at_the_cap():
+    from custom_components.alpha_ems_manager.net_return import (
+        SEAL_DEFER_MAX_REFRESHES as CAP,
+    )
+
+    acc = NetReturnAccumulator()
+    now = _feed_day(acc, datetime(2026, 3, 10, 8, 0, tzinfo=UTC), 0.0477, _UNKNOWN)
+    for _ in range(CAP):
+        _refresh(acc, now, 0.0477, _UNKNOWN)
+        assert acc.sealed_days() == ()
+        assert acc.last_seal()["outcome"] == "deferred"
+        now += timedelta(minutes=15)
+    _refresh(acc, now, 0.0477, _UNKNOWN)
+    days = acc.sealed_days()
+    assert days
+    assert all(d.wear_inputs["cpy_known"] is False for d in days)
+    assert {d.wear_rate_eur_per_dc_kwh for d in days} == {0.0477}
+
+
+def test_month_boundary_day_is_sealed_at_once_not_lost():
+    acc = NetReturnAccumulator()
+    now = _feed_day(acc, datetime(2026, 3, 31, 0, 0, tzinfo=UTC), 0.0477, _UNKNOWN)
+    assert now.astimezone(TZ).strftime("%Y-%m-%d") == "2026-04-01"
+    _refresh(acc, now, 0.0477, _UNKNOWN)
+    days = acc.sealed_days()
+    assert [d.date for d in days if d.date == "2026-03-31"] == ["2026-03-31"]
+    assert acc.last_seal()["outcome"] == "sealed"
+    assert days[-1].wear_inputs["cpy_known"] is False

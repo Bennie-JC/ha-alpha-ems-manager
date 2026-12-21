@@ -179,6 +179,38 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
         assert row["reasons"][name]
 
 
+async def test_seal_row_keeps_sealed_wear_rate(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    # The live resolver reports another rate; the row keeps the sealed one.
+    monkeypatch.setattr(
+        mod,
+        "settlement_assumptions",
+        lambda _c: {"wear_rate_eur_per_dc_kwh": 0.0477, "wear_source": "fallback"},
+    )
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    sealed = coord.ems_shadow.net_return.sealed_days()[0]
+    sealed.wear_rate_eur_per_dc_kwh = 0.0211
+    sealed.wear_inputs = {"cpy_known": True}
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row["wear_rate_eur_per_dc_kwh"] == 0.0211
+    assert row["wear_cpy_known"] is True
+    assert row["wear_eur"] == 0.4
+
+    # A sealed day without the new attributes (older object) stores None.
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store), other, None, None
+    )
+    old = store.get_row("2026-06-02")
+    assert old["wear_rate_eur_per_dc_kwh"] is None and old["wear_cpy_known"] is None
+
+
 async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
     from custom_components.alpha_ems_manager import coordinator as mod
 
