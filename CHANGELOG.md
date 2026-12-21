@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.90]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.90.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.90.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Changed
+
+- Tariff field status: a component the catalogue does not confirm but the user confirmed now reports `source` `user` with `reason` `user_confirmed` in `field_status` (it was reported as `catalogue` / `catalogue_confirmed`). (#3367, #3368, #3369, #3370)
+- Tariff catalogue (`data_version` 16 → 17): NextEnergy 2026 dynamic `fixed_monthly` 5.99 → 7.99 (profile version 1 → 2), still unconfirmed (`assumed`). (#3371)
+- Tariff catalogue: Zonneplan dynamic profiles gain `feed_in_fee_per_kwh` 0.0 (two entries), unconfirmed (`assumed`): only fixed feed-in costs are excluded by the source. (#3371)
+
 ## [1.0.0-beta.89]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.89.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.89.md). All proof is synthetic; nothing is proven on the installation yet.
