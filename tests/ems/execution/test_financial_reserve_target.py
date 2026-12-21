@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.execution import (
 )
 from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target import (
     financial_reserve_target,
+    hold_window_seconds,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems_plan_view import (
@@ -176,3 +177,43 @@ def test_the_module_imports_no_floor_hold_module() -> None:
         n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
     } | {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert not any("lp_floor_hold" in n or "hold_execution" in n for n in names)
+
+
+def _hold_rows(*kinds):
+    """Rows 15 min apart from START: ``h`` is a hold, ``c`` a charge."""
+    return [
+        {
+            "start": (START + timedelta(minutes=15 * k)).isoformat(),
+            "action": "hold" if kind == "h" else "charge",
+            "battery_kw": 0.0 if kind == "h" else 5.0,
+        }
+        for k, kind in enumerate(kinds)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "expected"),
+    [
+        ("chc", 900.0),
+        ("hhc", 1800.0),
+        ("hhhc", 2700.0),
+        ("chh", 1800.0),
+        ("hhh", 2700.0),
+    ],
+)
+def test_hold_window_seconds_counts_consecutive_hold_rows(kinds, expected) -> None:
+    rows = _hold_rows(*kinds)
+    now = START + timedelta(minutes=15 * kinds.index("h"))
+    assert hold_window_seconds(rows, now) == expected
+
+
+def test_hold_window_seconds_is_zero_without_a_covering_hold_row() -> None:
+    rows = _hold_rows(*"hhc")
+    assert hold_window_seconds(rows, START + timedelta(minutes=30)) == 0.0
+    assert hold_window_seconds(rows, START - timedelta(minutes=1)) == 0.0
+    assert hold_window_seconds(rows, datetime(2027, 1, 5, 10, 0)) == 0.0
+
+
+def test_hold_window_seconds_runs_from_the_row_covering_now() -> None:
+    rows = _hold_rows(*"hhh")
+    assert hold_window_seconds(rows, START + timedelta(minutes=20)) == 1800.0

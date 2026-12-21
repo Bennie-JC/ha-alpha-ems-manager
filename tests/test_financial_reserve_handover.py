@@ -15,6 +15,8 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     NEVER_WRITE_REGISTERS,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
+    FINANCIAL_HOLD_MIN_BENEFIT_EUR,
+    FINANCIAL_HOLD_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
@@ -506,6 +508,17 @@ class _Cfg:
         return getattr(self._inner, name)
 
 
+@pytest.fixture(autouse=True)
+def _single_quarter_holds_for_real_step_tests(request, monkeypatch) -> None:
+    """The real-step tests use a one-quarter hold plan: lift the #3384 minimum.
+
+    The skip rule has its own tests (``_hold_gate``); these tests are about the
+    raise, the keep and the release, not about whether a hold is long enough.
+    """
+    if "setup" in request.fixturenames:
+        monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+
+
 def _real_step_setup(s, view, soc, emergency) -> None:
     c = s.coord
     c._outage_gate_open = lambda: False
@@ -985,3 +998,73 @@ async def test_real_step_low_benefit_charge_with_headroom_keeps_the_raise(
         assert out == {}
         assert s.hub.writes[-1][1] < 80
         assert writer.snapshot()["release_withheld"] is None
+
+
+# -- skip a hold raise that is not worth a flash write (#3384) -----------------
+
+
+_HOLD_ONE = [(0, "hold", 0.0), (15, "charge", 5.12), (30, "charge", 5.12)]
+_HOLD_TWO = [(0, "hold", 0.0), (15, "hold", 0.0), (30, "charge", 5.12)]
+
+
+def _hold_gate(monkeypatch, specs, benefit, *, needs_write=True):
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*specs))
+    h.coord.backup_reserve = SimpleNamespace(
+        release_withheld=None,
+        financial_hold_available=True,
+        financial_target_needs_write=lambda target, soc: needs_write,
+    )
+    h.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit, action="hold")
+    h.coord.notes = []
+    h.coord._note_reserve_decision = lambda kind, **kw: h.coord.notes.append((kind, kw))
+    return h
+
+
+def test_hold_below_the_minimum_benefit_is_skipped_and_logged(monkeypatch) -> None:
+    h = _hold_gate(monkeypatch, _HOLD_TWO, FINANCIAL_HOLD_MIN_BENEFIT_EUR - 0.005)
+    assert h.run(START) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+    ((kind, kw),) = h.coord.notes
+    assert kind == "hold_skipped"
+    assert kw["reason"] == "hold_below_min_benefit"
+    assert kw["benefit_eur"] == FINANCIAL_HOLD_MIN_BENEFIT_EUR - 0.005
+
+
+def test_a_single_quarter_hold_is_skipped_and_logged(monkeypatch) -> None:
+    h = _hold_gate(monkeypatch, _HOLD_ONE, 0.5)
+    assert h.run(START) == {}
+    assert [(k, kw["reason"]) for k, kw in h.coord.notes] == [
+        ("hold_skipped", "hold_too_short")
+    ]
+
+
+def test_a_window_of_the_minimum_quarters_is_raised(monkeypatch) -> None:
+    assert FINANCIAL_HOLD_MIN_QUARTERS == 2
+    h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)
+    assert h.run(START)["financial_target"] == 80.0
+    assert "hold_skipped" not in [k for k, _ in h.coord.notes]
+
+
+@pytest.mark.parametrize("specs", [_HOLD_ONE, _HOLD_TWO])
+def test_a_raise_already_in_place_is_never_skipped(monkeypatch, specs) -> None:
+    h = _hold_gate(monkeypatch, specs, 0.0, needs_write=False)
+    assert h.run(START)["financial_target"] == 80.0
+    assert "hold_skipped" not in [k for k, _ in h.coord.notes]
+
+
+def test_an_unknown_benefit_does_not_skip(monkeypatch) -> None:
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    assert h.run(START)["financial_target"] == 80.0
+
+
+def test_a_benefit_equal_to_the_minimum_raises(monkeypatch) -> None:
+    h = _hold_gate(monkeypatch, _HOLD_TWO, FINANCIAL_HOLD_MIN_BENEFIT_EUR)
+    assert h.run(START)["financial_target"] == 80.0
+
+
+def test_the_hold_defaults_and_the_daily_cap() -> None:
+    assert FINANCIAL_HOLD_MIN_BENEFIT_EUR == 0.02
+    assert FINANCIAL_HOLD_MIN_BENEFIT_EUR == FINANCIAL_RELEASE_MIN_BENEFIT_EUR
+    assert FINANCIAL_HOLD_MIN_QUARTERS == 2
+    assert FINANCIAL_MAX_WRITES_PER_DAY == 4

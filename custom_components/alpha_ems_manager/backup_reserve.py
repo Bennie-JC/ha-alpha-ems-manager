@@ -67,6 +67,12 @@ FINANCIAL_MAX_RAISE_S: Final = 12 * 3600.0
 #: Minimum estimated decision benefit (EUR) a charge needs before it may
 #: release a financial hold. A known benefit below it keeps the raise.
 FINANCIAL_RELEASE_MIN_BENEFIT_EUR: Final = 0.02
+#: Minimum estimated decision benefit (EUR) a hold needs before it may spend a
+#: raise write: same hurdle as a release. A known benefit below it is skipped.
+FINANCIAL_HOLD_MIN_BENEFIT_EUR: Final = 0.02
+#: A hold window shorter than this many quarters (a single quarter between two
+#: non-hold rows) is not worth a raise write.
+FINANCIAL_HOLD_MIN_QUARTERS: Final = 2
 #: A planned charge cannot start with less SoC headroom than the smaller of its
 #: row energy and this figure; the raise is then kept (#3222).
 CHARGE_START_MIN_HEADROOM_KWH: Final = 1.0
