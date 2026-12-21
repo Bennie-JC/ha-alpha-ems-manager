@@ -1039,6 +1039,33 @@ def test_a_single_quarter_hold_is_skipped_and_logged(monkeypatch) -> None:
     ]
 
 
+def test_a_skipped_window_is_counted_once_per_reason_and_stored(
+    monkeypatch,
+) -> None:
+    from custom_components.alpha_ems_manager.backup_reserve import BackupReserveWriter
+
+    h = _hold_gate(monkeypatch, _HOLD_ONE, 0.5)
+    writer = BackupReserveWriter()
+    writer.financial_target_needs_write = lambda target, soc: True
+    h.coord.backup_reserve = writer
+    for _ in range(3):  # the same window, re-evaluated every cycle
+        assert h.run(START) == {}
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["hold_skips"] == {"hold_too_short": 1}
+    assert writer.skips_unsaved is True
+
+
+def test_the_raise_hands_the_benefit_to_the_writer_as_a_float_or_none(
+    monkeypatch,
+) -> None:
+    assert (
+        _hold_gate(monkeypatch, _HOLD_TWO, 0.5).run(START)["financial_benefit_eur"]
+        == 0.5
+    )
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    assert h.run(START)["financial_benefit_eur"] is None
+
+
 def test_a_window_of_the_minimum_quarters_is_raised(monkeypatch) -> None:
     assert FINANCIAL_HOLD_MIN_QUARTERS == 2
     h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)

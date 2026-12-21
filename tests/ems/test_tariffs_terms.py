@@ -614,3 +614,53 @@ def test_gate_first_blocked_date_partial_global_and_none():
     none = build_tariff_gate(starts, tz, {}, [], [False] * 12, False, None, True)
     assert none.first_blocked_date is None
     assert none.blocked_steps == 0 and none.safe_behaviour == "none"
+
+
+def _gate(comps, terms=None, version=1, valid_from="2026-01-01"):
+    v = _profile(version, valid_from, None, comps)
+    return resolve(_registry(v), terms or _terms(), "s", "c", D27)
+
+
+def test_non_blocking_gap_keeps_notice_but_does_not_block_gate():
+    res = _gate(
+        [_comp("purchase_markup", 0.02), _comp("fixed_monthly", 0.01, None, False)]
+    )
+    assert res.needs_confirmation
+    assert res.reasons == ("component fixed_monthly is unconfirmed",)
+    assert res.blocks_gate is False
+    assert not res.gate_blocking
+
+
+def test_decision_relevant_gap_blocks_gate():
+    for kind in ("purchase_markup", "feed_in_fee_per_kwh", "feed_in_markup"):
+        res = _gate([_comp(kind, 0.02, None, False)])
+        assert res.gate_blocking
+        assert res.reasons == (f"component {kind} is unconfirmed",)
+
+
+def test_mixed_gap_blocks_and_lists_all_reasons():
+    res = _gate(
+        [
+            _comp("fixed_monthly", 0.01, None, False),
+            _comp("purchase_markup", 0.02, None, False),
+        ]
+    )
+    assert res.gate_blocking
+    assert res.needs_confirmation
+    assert len(res.reasons) == 2
+
+
+def test_unconfirmed_profile_blocks_with_and_without_fallback():
+    reg = _registry(V1, V2)
+    old = resolve(reg, _terms(), "s", "c", D27)
+    assert old.profile is not None and old.pending is not None
+    assert old.gate_blocking
+    none = resolve(_registry(V2), UserTerms(), "s", "c", D27)
+    assert none.profile is None and none.gate_blocking
+
+
+def test_hand_built_resolution_without_flag_keeps_old_behaviour():
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    assert Resolution(None, True, ("x",)).gate_blocking
+    assert not Resolution(None, False, ()).gate_blocking

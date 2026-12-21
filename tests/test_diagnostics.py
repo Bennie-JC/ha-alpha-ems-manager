@@ -1336,6 +1336,11 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert not [k for k in guard if k.startswith("fallback_hold_")]
     # #3254: the daily write slots kept for restoring a released hold.
     assert guard["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
+    # #3385: the persistent daily summary of wasted financial writes.
+    assert guard["financial_write_summary"] == {
+        "low_benefit_writes": 0,
+        "hold_skips": {},
+    }
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(

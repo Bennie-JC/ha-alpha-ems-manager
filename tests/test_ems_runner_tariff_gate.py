@@ -377,15 +377,6 @@ def test_absent_fixed_monthly_does_not_block(monkeypatch):
     assert _gate_block(snap)["planning_basis"] == "confirmed"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap: resolve() flags a confirmed profile with an unconfirmed "
-        "fixed_monthly as needs_confirmation, so profile_needs_confirmation "
-        "blocks the 2027 steps although fixed_monthly is a non-blocking kind. "
-        "Follow-up issue needed (production change in terms.py)."
-    ),
-)
 def test_listed_unconfirmed_fixed_monthly_does_not_block(monkeypatch):
     profile = _profile(2, "2027-01-01", None)
     profile["components"].append(
