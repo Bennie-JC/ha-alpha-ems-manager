@@ -283,6 +283,14 @@ edited it, so Alpha EMS leaves your version alone), `unavailable` (Lovelace coul
 be reached) or `disabled` (the option is off); `not_synced` before the first sync.
 `action` is the last decision. No repair is raised for an edited dashboard.
 
+To see why it is `user_modified`, compare `stored_hash` (the config Alpha EMS last
+wrote) with `live_hash` (what the dashboard holds now): they differ when it was edited.
+`stored_version` and `generated_version` are the integration versions of the last write
+and of the current build, and `language` is the dashboard language. `backup_present`,
+`backup_version` and `backup_saved_at` describe the copy of your dashboard that is saved
+before **Advanced > Rebuild dashboard** overwrites it. Only hashes and versions are
+shown, never the dashboard content.
+
 ---
 
 ## What is the installation profile block?

@@ -284,6 +284,14 @@ bereikbaar) of `disabled` (de optie staat uit); `not_synced` vóór de eerste sy
 `action` is de laatste beslissing. Voor een aangepast dashboard wordt geen reparatie
 gemaakt.
 
+Waarom het `user_modified` is zie je door `stored_hash` (de config die Alpha EMS het
+laatst schreef) te vergelijken met `live_hash` (wat het dashboard nu bevat): ze
+verschillen als het is aangepast. `stored_version` en `generated_version` zijn de
+integratieversies van de laatste schrijfactie en van de huidige opbouw, `language` is
+de dashboardtaal. `backup_present`, `backup_version` en `backup_saved_at` beschrijven
+de kopie van je dashboard die wordt bewaard voordat **Geavanceerd > Dashboard opnieuw
+opbouwen** het overschrijft. Alleen hashes en versies worden getoond, nooit de inhoud.
+
 ---
 
 ## Wat is het installation-profile-blok?
