@@ -565,3 +565,30 @@ def test_configured_supplier_without_profile_keeps_no_profile_for_date() -> None
     )
     assert "no_profile_for_date" in out.step_reasons[0]
     assert "no_supplier_profile" not in out.step_reasons[0]
+
+
+def test_non_blocking_only_resolution_has_no_needs_confirmation_reason() -> None:
+    res = replace(
+        _resolution(_comp("purchase_markup", True), _comp("fixed_monthly", False)),
+        needs_confirmation=True,
+        reasons=("component fixed_monthly is unconfirmed",),
+        blocks_gate=False,
+    )
+    out = assess_tariffs_by_step(
+        OPTS_TAX, [res], _starts(D27), UTC, supplier_configured=True
+    )
+    assert "profile_needs_confirmation" not in out.step_reasons[0]
+    assert out.blocked == (False,)
+
+
+def test_blocking_resolution_keeps_needs_confirmation_reason() -> None:
+    res = replace(
+        _resolution(_comp("purchase_markup", True)),
+        needs_confirmation=True,
+        reasons=("component purchase_markup is unconfirmed",),
+        blocks_gate=True,
+    )
+    out = assess_tariffs_by_step(
+        OPTS_TAX, [res], _starts(D27), UTC, supplier_configured=True
+    )
+    assert "profile_needs_confirmation" in out.step_reasons[0]
