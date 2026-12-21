@@ -175,7 +175,7 @@ async def test_row_end_stop_records_an_early_expiry_at_end_row(
     )
 
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
-    now = local(NORMAL, 10, 46)
+    now = local(NORMAL, 11, 0)  # the row's own quarter has ended (#3331)
     snapshot = coordinator_module.read_snapshot(
         hass, options=coordinator._schedule_options
     )
