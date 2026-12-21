@@ -1986,6 +1986,7 @@ async def test_wear_cost_block_shape_and_value(
         "evidence_days",
         "marginal_factor",
         "cpy_est",
+        "cpy_unavailable_reason",
         "days_of_data",
         "evidence_breakdown",
         "calendar_life_years",
@@ -2689,6 +2690,7 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     assert block["cpy_est"] == pytest.approx(365.0)
     assert block["days_of_data"] == 0
     assert block["evidence_days"] == 0
+    assert block["cpy_unavailable_reason"] is None
     # Below the prior length the blended estimate still applies (no gate).
     assert block["marginal_factor"] == pytest.approx(365.0 / (10000 / 15))
     assert block["calendar_life_years"] == 15
@@ -3913,3 +3915,17 @@ def test_diagnostics_finance_days_publishes_seal_gap_days() -> None:
         finance_day_store=_FakeFinanceStore(_FINANCE_ROWS), _seal_pass_report=boom
     )
     assert _finance_days_block(coord)["seal_gap_days"] == []
+
+
+async def test_wear_cost_names_why_the_cpy_estimate_is_missing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A missing wear_exposure shows as a reason string in the wear block."""
+    await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    # The option update reloads the entry: clear the exposure afterwards.
+    setup_integration.runtime_data.wear_exposure = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert block["cpy_unavailable_reason"] == "wear_exposure_missing"
+    assert block["marginal_factor"] == 1.0
