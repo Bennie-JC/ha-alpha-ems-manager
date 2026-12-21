@@ -820,16 +820,23 @@ def no_real_clock_quarter_tick(monkeypatch: pytest.MonkeyPatch) -> None:
     30 and 45, second 5). Landing inside a test that drives the coordinator at a
     pinned instant, it queues an unpinned refresh that plans against the real day:
     the plan round skips (no prices/forecast for that day) and the armed run or the
-    expected write list is gone. Only that one registration is dropped; every other
-    timer is registered as before.
+    expected write list is gone. Only that one registration (matched by its action,
+    ``_handle_quarter_boundary``) is dropped and answered with a no-op unsubscribe
+    marked ``dropped_quarter_tick``; every other timer, such as the midnight tariff
+    check, reaches the real helper as before.
     """
     from custom_components.alpha_ems_manager import coordinator as module
 
     registered = module.async_track_time_change
 
+    def dropped() -> None:
+        return None
+
+    dropped.dropped_quarter_tick = True
+
     def register(hass, action, **kwargs):
-        if isinstance(kwargs.get("minute"), list):
-            return lambda: None
+        if getattr(action, "__name__", None) == "_handle_quarter_boundary":
+            return dropped
         return registered(hass, action, **kwargs)
 
     monkeypatch.setattr(module, "async_track_time_change", register)
