@@ -714,7 +714,8 @@ async def test_next_profile_confirmation_settles_the_2027_unconfirmed_kind(
         for p in registry.profiles
         if p.supplier_id == "frank-energie" and p.valid_from == date(2027, 1, 1)
     )
-    assert unconfirmed_kinds(profile_2027) == ("fixed_monthly",)
+    # fixed_monthly was confirmed by #3397, so nothing is left unconfirmed
+    assert unconfirmed_kinds(profile_2027) == ()
     step = await submit(
         hass,
         setup_integration.entry_id,

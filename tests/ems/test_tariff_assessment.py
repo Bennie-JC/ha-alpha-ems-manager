@@ -328,7 +328,7 @@ def test_missing_profiles_without_supplier_block_only_from_netting_end() -> None
         assert blocked is (start.astimezone(AMS).date() >= DUTCH_RULES.netting_ends)
 
 
-def test_bundled_frank_2027_only_notices_the_missing_fixed_monthly() -> None:
+def test_bundled_frank_2027_has_no_notice_since_fixed_monthly_is_confirmed() -> None:
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
         load_bundled,
         profile_at,
@@ -338,7 +338,7 @@ def test_bundled_frank_2027_only_notices_the_missing_fixed_monthly() -> None:
     out = assess_tariffs(OPTS_TAX, Resolution(profile, False, ()), D27)
     assert out.confirmed
     assert out.reasons == ()
-    assert out.notices == ("unconfirmed_supplier_profile:fixed_monthly",)
+    assert out.notices == ()
 
 
 _BLOCKING = ["purchase_markup", "feed_in_markup", "feed_in_fee_per_kwh", "mystery_kind"]

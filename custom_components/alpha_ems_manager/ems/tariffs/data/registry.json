@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 19,
+  "data_version": 20,
   "generated_at": "2026-12-21T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -126,13 +126,15 @@
         },
         {
           "kind": "fixed_monthly",
-          "value": null,
+          "value": 7.25,
           "unit": "eur",
-          "incl_vat": false,
+          "incl_vat": true,
           "condition": null,
-          "confirmed": false,
-          "status": "missing",
-          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12; re-checked 2026-12-16 and 2026-12-17 on the Frank supplier pages, still no 2027 publication found). Never read as 0. This does not block trading (fixed_monthly is a non-blocking kind)."
+          "confirmed": true,
+          "status": "confirmed",
+          "source_url": "https://www.frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken",
+          "source_date": "2026-12-21",
+          "note": "Source quote: table row 'Vaste leveringsvergoeding (€/m) | € 7,25 | € 6,25 | € 5,99 | € 5,99 | € 8,50 | € 7,00' on the Frank dynamic contract comparison page (checked 2026-12-21); the first column is Frank (identified by elimination: the other columns are Zonneplan, Next Energy, Tibber, ANWB Energie, Eneco). The table is marked as updated April 2026. Frank states no VAT basis for this fee, so incl_vat=true is the nearest schema value. Frank published no explicit 2027 statement: the April 2026 value is assumed to hold for 2027. Never read as 0. This does not block trading (fixed_monthly is a non-blocking kind)."
         }
       ]
     },

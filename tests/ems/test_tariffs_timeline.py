@@ -221,8 +221,8 @@ def test_frank_2027_blocks_trading_from_local_midnight_not_before():
         assert missing_component_reason(terms) is None
         kinds = {c.kind: c for c in profile.components}
         assert kinds["purchase_markup"].status == "confirmed"
-        assert kinds["fixed_monthly"].value is None
-        assert kinds["fixed_monthly"].status == "missing"
+        assert kinds["fixed_monthly"].value == 7.25
+        assert kinds["fixed_monthly"].status == "confirmed"
 
 
 def test_frank_2027_fraction_floor_is_never_a_per_kwh_export_price():
