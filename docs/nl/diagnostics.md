@@ -381,14 +381,14 @@ Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `rete
 
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
-`base_value` (de gemiddelde slijtage voor de marginale factor, `null` zonder afgeleide waarde),
+`base_value` (de basiswaarde van de slijtage, gelijk aan `wear_basis_eur_per_dc_kwh`; `null` zonder afgeleide waarde),
 `marginal_factor` (begrensde `cpy_est` over verwachte levensduurcycli / `calendar_life_years`, tussen
 `marginal_wear_floor` en 1), `cpy_est` (equivalente volle cycli per jaar over het voortschrijdende
 venster, gemengd met een aanname van 1 cyclus per dag zolang er minder dan 14 dagen zijn: 365 zonder
 data), `days_of_data`, `evidence_breakdown` (alleen aantallen: `window_days`, `counted_days`, `below_min_step_quarters` voor dagen onder 72 gemeten stapkwartieren, `no_step_data`, `min_step_quarters`, `dropped_on_restore`; null zonder venster), `calendar_life_years` en `calendar_life_years_source`, `marginal_wear_floor`
 en `marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (met `capacity_source`),
 `value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
-`average_eur_per_dc_kwh` (gelijk aan `base_value`), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
+`average_eur_per_dc_kwh` (de gemiddelde slijtage voor de marginale factor), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` en `floor_binding` (`true` als de
 ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een mediaan van geleerde swings, gedeeld door de nominale capaciteit; `null` zonder geleerde waarde), `wear_eur_per_dc_kwh_at_nominal_capacity` (dezelfde slijtage op nominale capaciteit, alleen weergave; `null` bij onbekende nominale capaciteit of de terugvalwaarde), `nominal_floor_binding` en `warranty_terms`. `warranty_terms` heeft
 `warranty_years`, `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`,
@@ -443,11 +443,13 @@ Het blok `wear_cost.wear_rate_audit` controleert het slijtagetarief achter de fi
 Het heeft `applied_now` (gelijk aan `wear_cost.value`), `sealed_days` en `evaluation_days` (elk
 een lijst `{date, rate}` voor maximaal de nieuwste 31 dagen; `rate` is `null` als een dag er
 geen opslaat, nooit 0) en `mismatch_days` (dagen waarop beide tarieven bestaan en meer dan 1e-6
-verschillen). `applied_now_mismatch_days` toont de verzegelde dagen waarvan het tarief meer dan
-1e-6 afwijkt van `applied_now`, en `applied_now_mismatch` is `true` als er zo'n dag is. Onder de
-14 bewijsdagen gebruikt het toegepaste tarief een marginale factor van 1 en 365 cycli per jaar, dus
-het kan afwijken van de verzegelde tarieven; de afrekening bepaalt slijtage nu met dezelfde
-`apply_raise`-instelling als `applied_now`. Een onleesbare bron geeft een lege lijst en een `reason`.
+verschillen). `applied_now_mismatch_days` toont de verzegelde dagen waarvan het opgeslagen tarief meer dan
+1e-6 afwijkt van `average` x `marginal_factor` uit de eigen opgeslagen `wear_inputs` van die dag, en
+`applied_now_mismatch` is `true` als er zo'n dag is. Het live `applied_now` beweegt continu, dus een
+verzegelde dag wordt er nooit mee vergeleken. `reference_unknown_days` toont de verzegelde dagen
+zonder bruikbare opgeslagen invoer (geen `wear_inputs`, of geen numeriek gemiddelde of factor); die
+tellen nooit als afwijking. `sealed_cpy_unknown_days` toont de verzegelde dagen waarvan de opgeslagen
+invoer zegt dat de schatting van cycli per jaar onbekend was. Een onleesbare bron geeft een lege lijst en een `reason`.
 Dit is alleen weergave.
 
 ## Wordt PV-curtailment gepland?

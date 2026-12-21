@@ -2083,7 +2083,11 @@ def _audit_coordinator(sealed, evaluations, store_days=None):
             SimpleNamespace(
                 date=d,
                 wear_rate_eur_per_dc_kwh=r,
-                wear_inputs=None if known is None else {"cpy_known": known},
+                wear_inputs=(
+                    known
+                    if isinstance(known, dict) or known is None
+                    else {"cpy_known": known}
+                ),
             )
             for d, r, *rest in sealed
             for known in [rest[0] if rest else None]
@@ -2127,10 +2131,45 @@ def test_wear_rate_audit_flags_sealed_days_against_applied_now():
     )
     audit = diagnostics._wear_rate_audit(coord, 0.04774)
     assert audit["mismatch_days"] == []
-    assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
-    assert audit["applied_now_mismatch"] is True
-    audit = diagnostics._wear_rate_audit(coord, None)
+    # No stored inputs: reference unknown, listed apart, never a mismatch.
+    assert audit["reference_unknown_days"] == ["2026-03-01", "2026-03-02"]
     assert audit["applied_now_mismatch_days"] == []
+    assert audit["applied_now_mismatch"] is False
+
+
+def _own(avg, factor):
+    return {"average": avg, "marginal_factor": factor, "cpy_known": True}
+
+
+def test_wear_rate_audit_compares_a_day_with_its_own_inputs():
+    coord = _audit_coordinator(
+        [
+            ("2026-03-01", 0.02, _own(0.04, 0.5)),
+            ("2026-03-02", 0.0477, _own(0.0477, 1.0)),
+            ("2026-03-03", 0.03, None),
+        ],
+        {},
+    )
+    # Live rate differs from every day, yet consistent days are no mismatch.
+    audit = diagnostics._wear_rate_audit(coord, 0.021052)
+    assert audit["applied_now_mismatch"] is False
+    assert audit["reference_unknown_days"] == ["2026-03-03"]
+    assert audit["applied_now_mismatch_days"] == []
+    bad = _audit_coordinator([("2026-03-01", 0.03, _own(0.04, 0.5))], {})
+    audit = diagnostics._wear_rate_audit(bad, 0.021)
+    assert audit["applied_now_mismatch"] is True
+    assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
+    # Inconsistent day whose rate equals the live rate, and no live rate.
+    for live in (0.03, None):
+        audit = diagnostics._wear_rate_audit(bad, live)
+        assert audit["applied_now_mismatch"] is True
+        assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
+    assert audit["reference_unknown_days"] == []
+    partial = _audit_coordinator(
+        [("2026-03-01", 0.03, {"cpy_known": False, "average": None})], {}
+    )
+    audit = diagnostics._wear_rate_audit(partial, 0.03)
+    assert audit["reference_unknown_days"] == ["2026-03-01"]
     assert audit["applied_now_mismatch"] is False
 
 
@@ -2718,8 +2757,9 @@ async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     assert block["calendar_life_years"] == 15
     assert block["calendar_life_years_source"].startswith("assumption")
     assert block["value"] == pytest.approx(
-        block["base_value"] * block["marginal_factor"]
+        block["average_eur_per_dc_kwh"] * block["marginal_factor"]
     )
+    assert block["base_value"] == block["wear_basis_eur_per_dc_kwh"]
     assert block["value_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
     assert block["cost_per_full_cycle"] == pytest.approx(
         block["value"] * block["inputs"]["used_capacity_kwh"]
