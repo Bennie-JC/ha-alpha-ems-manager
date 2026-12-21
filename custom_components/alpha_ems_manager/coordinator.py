@@ -8019,7 +8019,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # ended the dispatch is released through the stop/cleanup plans on
             # this very tick instead of waiting for its dead-man to lapse.
             self._hold_reason = None
-            self._note_early_quarter_stop(now, "refresh")
+            self._note_early_quarter_stop(now, "refresh_stop")
             scope = self._completion_scope(now)
             if await self._async_stop_dispatch(
                 now,
@@ -10792,7 +10792,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if row is not None:
             plan_id, start, end = row.plan_id, row.quarter_start, row.quarter_end
         elif run is not None:
-            # No open row (orphan and refresh stops): the run's own window.
+            # No open row (orphan and refresh_stop stops): the run's own window.
             plan_id = run.plan_id
             start, end = run.target.window_start, run.target.window_end
         else:
