@@ -332,3 +332,12 @@ def test_a_skipped_hold_is_logged_once_with_its_reason(monkeypatch) -> None:
     assert entry["reason"] == "hold_below_min_benefit"
     assert entry["benefit_eur"] == 0.005
     assert entry["value"] == 80.0
+
+
+def test_a_write_entry_shows_the_benefit_of_the_write() -> None:
+    c = _shell()
+    c.backup_reserve._real.roll("d0")
+    c.backup_reserve._real.record(0.0, "t0", 50, "financial", "r", None, 0.01)
+    c.backup_reserve._real.record(1.0, "t1", 40, "emergency", "r")
+    entries = [e for e in c.reserve_decision_log if e["kind"].startswith("write_")]
+    assert [e["benefit_eur"] for e in entries] == [0.01, None]

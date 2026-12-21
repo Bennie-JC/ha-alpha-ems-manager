@@ -3591,7 +3591,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             writer.to_dict() != before
             or writer.mismatch != before_mismatch
             or anchor_iso != stored_anchor
+            or getattr(writer, "skips_unsaved", False) is True
         ):
+            writer.skips_unsaved = False
             self._persist_backup_reserve_section(writer)
 
     def _persist_backup_reserve_section(self, writer: Any) -> None:
@@ -3708,6 +3710,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
                 skip = "hold_too_short"
             if skip is not None:
+                note_hold = getattr(writer, "note_hold_skip", None)
+                if note_hold is not None:
+                    note_hold(skip, until.isoformat(), now.date().isoformat())
                 note_skip = getattr(self, "_note_reserve_decision", None)
                 if note_skip is not None:
                     note_skip(
@@ -3733,10 +3738,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
         note = getattr(self, "_note_reserve_decision", None)
+        benefit = getattr(
+            getattr(self, "decision_explanation", None), "benefit_eur", None
+        )
+        handover_benefit = benefit if isinstance(benefit, float) else None
         if note is not None and (previous is None or previous[0] != target):
-            benefit = getattr(
-                getattr(self, "decision_explanation", None), "benefit_eur", None
-            )
             note(
                 "financial_decision",
                 value=float(target),
@@ -3749,6 +3755,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "financial_target": float(target),
             "financial_until": time.monotonic() + (until - now).total_seconds(),
             "soc_pct": soc,
+            # Estimate for the write log and the low-benefit counter only.
+            "financial_benefit_eur": handover_benefit,
         }
 
     async def _async_backup_reserve_step(self, now: datetime) -> None:
@@ -11002,7 +11010,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "kind": f"write_{w.get('kind')}",
                     "value": w.get("level"),
                     "source": w.get("source"),
-                    "benefit_eur": None,
+                    "benefit_eur": w.get("benefit_eur"),
                     "reason": w.get("reason"),
                     "quarter_start": None,
                 }
