@@ -423,6 +423,7 @@ def _current_day_report(
     elapsed = elapsed_quarters_for(day, tz, now)
     measured = 0 if record is None else record.measured_valid_count
     baseline = 0 if record is None else record.baseline_valid_count
+    unsplit = 0 if record is None else record.unsplit_ev_count
     return {
         "date": day.isoformat(),
         # 92 / 96 / 100 depending on this civil day's daylight-saving shape.
@@ -430,6 +431,9 @@ def _current_day_report(
         "elapsed_intervals": elapsed,
         "measured_valid_intervals": measured,
         "baseline_valid_intervals": baseline,
+        # Measured quarters whose EV sample is missing: counted in the house
+        # total, but their base/EV split is unknown.
+        "unsplit_ev_intervals": unsplit,
         "measured_coverage_so_far": _fraction(measured, elapsed),
         "baseline_coverage_so_far": _fraction(baseline, elapsed),
         "counts_toward_learned_days": False,
