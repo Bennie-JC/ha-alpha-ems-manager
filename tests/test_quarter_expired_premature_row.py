@@ -125,7 +125,9 @@ async def test_end_row_does_not_stop_or_complete_a_premature_row(
     assert [(r["site"], r["prevented"]) for r in records] == [("end_row", True)]
 
 
-@pytest.mark.parametrize("site", ["end_row", "end_quarter", "refresh", "tick_orphan"])
+@pytest.mark.parametrize(
+    "site", ["end_row", "end_quarter", "refresh_stop", "tick_orphan"]
+)
 async def test_every_stop_site_logs_and_records_plan_and_row(
     hass: HomeAssistant,
     config_data: dict,
@@ -174,7 +176,7 @@ async def test_every_stop_site_logs_and_records_plan_and_row(
     call = {
         "end_row": end_row,
         "end_quarter": end_quarter,
-        "refresh": refresh,
+        "refresh_stop": refresh,
         "tick_orphan": tick_orphan,
     }[site]
     if site == "end_row":

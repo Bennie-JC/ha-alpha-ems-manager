@@ -47,10 +47,10 @@ def build_plan_input_record(
     problem: Any, plan: Any, trigger: str | None, now: datetime
 ) -> dict[str, Any]:
     """Return the compact plan-input record (schema ``PLAN_INPUT_SCHEMA_VERSION``)."""
-    plan_steps = list(getattr(plan, "steps", None) or ())
+    step_list = list(getattr(plan, "steps", None) or ())
     battery = getattr(problem, "battery", None)
     rows = []
-    for i, step in enumerate(plan_steps):
+    for i, step in enumerate(step_list):
         rows.append(
             [
                 _at(getattr(problem, "load_kwh", None), i),
@@ -66,7 +66,7 @@ def build_plan_input_record(
         "v": PLAN_INPUT_SCHEMA_VERSION,
         "t": now.isoformat(),
         "trigger": None if trigger is None else str(trigger),
-        "steps": len(plan_steps),
+        "steps": len(step_list),
         "step_h": _num(getattr(problem, "step_h", None)),
         "soc0_kwh": _num(getattr(problem, "soc0_kwh", None)),
         "wear_eur_per_dc_kwh": _num(getattr(battery, "wear_eur_per_dc_kwh", None)),
