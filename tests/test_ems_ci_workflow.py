@@ -488,12 +488,13 @@ def test_smoke_gate_pass_rule(event, impact, relevant, legs, ok):
 
 
 def test_smoke_gate_uses_the_w14_runs_on_guard():
+    # W14: the gate is one of the three light jobs (lint, impact, gate); it uses
+    # the light-tier form of the fork guard, not the heavy pool expression.
     gate = _smoke_wf()["jobs"]["gate"]
     assert gate["runs-on"] == (
         "${{ github.event.pull_request && "
         "github.event.pull_request.head.repo.full_name != github.repository && "
-        "'ubuntu-latest' || "
-        'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
+        "'ubuntu-latest' || 'orchestrator-light' }}"
     )
 
 

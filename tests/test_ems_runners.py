@@ -23,6 +23,18 @@ GUARD = (
     "'ubuntu-latest' || "
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
+# Light tier: the three light jobs run on the light runner label; the fork
+# exception stays the same fail-closed form.
+LIGHT_GUARD = (
+    "${{ github.event.pull_request && "
+    "github.event.pull_request.head.repo.full_name != github.repository && "
+    "'ubuntu-latest' || 'orchestrator-light' }}"
+)
+LIGHT_JOBS = {
+    ("ems-ng-ci.yml", "lint"),
+    ("ems-ng-highspy-smoke.yml", "impact"),
+    ("ems-ng-highspy-smoke.yml", "gate"),
+}
 # The aarch64 musl smoke test needs a GitHub-hosted arm64 runner (the pool has
 # none); it runs only on release events (PR to main, push, dispatch) and no
 # untrusted fork code with secrets (permissions: contents read).
@@ -46,7 +58,7 @@ def _triggers(wf: dict) -> set[str]:
     return set()
 
 
-def check_workflow(wf: dict) -> list[str]:
+def check_workflow(wf: dict, filename: str = "") -> list[str]:
     """Return the violations of one parsed workflow (empty when it is fine)."""
     problems: list[str] = []
     triggers = _triggers(wf)
@@ -68,6 +80,8 @@ def check_workflow(wf: dict) -> list[str]:
         allowed = {_norm(GUARD), _norm(ARM_RUNNER)}
         if not has_pr:
             allowed.add(_norm(POOL))
+        if (filename, name) in LIGHT_JOBS:
+            allowed.add(_norm(LIGHT_GUARD))
         if runs_on not in allowed:
             problems.append(f"{name}: runs-on is not the fork guard: {runs_on}")
     return problems
@@ -75,7 +89,7 @@ def check_workflow(wf: dict) -> list[str]:
 
 def check_workflows(wfs: dict[str, dict]) -> list[str]:
     """Check all workflows and callees reached from a forbidden trigger."""
-    problems = [f"{n}: {p}" for n, wf in wfs.items() for p in check_workflow(wf)]
+    problems = [f"{n}: {p}" for n, wf in wfs.items() for p in check_workflow(wf, n)]
     for caller, wf in wfs.items():
         if not _triggers(wf) & FORBIDDEN_TRIGGERS:
             continue
@@ -107,7 +121,7 @@ def test_workflows_found():
 def test_real_workflow_is_guarded(path: Path):
     wf = _load(path)
     assert wf.get("jobs"), path.name
-    assert check_workflow(wf) == []
+    assert check_workflow(wf, path.name) == []
 
 
 def test_real_workflows_as_a_set_pass():
@@ -124,9 +138,10 @@ def test_guard_in_real_workflows_is_the_exact_expression():
         for name, job in _load(path)["jobs"].items():
             if str(job.get("uses", "")).startswith("./"):
                 continue  # local reusable-workflow call: the callee carries runs-on
-            assert _norm(job["runs-on"]) in {_norm(GUARD), _norm(ARM_RUNNER)}, (
-                f"{path.name}:{name}"
-            )
+            allowed = {_norm(GUARD), _norm(ARM_RUNNER)}
+            if (path.name, name) in LIGHT_JOBS:
+                allowed.add(_norm(LIGHT_GUARD))
+            assert _norm(job["runs-on"]) in allowed, f"{path.name}:{name}"
 
 
 def _synthetic(runs_on: object = GUARD, on: object = None) -> dict:
@@ -504,3 +519,33 @@ def test_branch_pattern_matcher():
     assert not _branch_pattern_matches("main", "agent/ems-beta68")
     assert not _branch_pattern_matches("agent/ems-*", "agent/ems-a/b")
     assert _branch_pattern_matches("release/**", "release/1/2")
+
+
+def test_light_guard_is_rejected_on_any_other_job():
+    # Synthetic workflow: no file name, so no job is a light job.
+    assert check_workflow(_synthetic(LIGHT_GUARD)) != []
+    assert check_workflow(_synthetic(LIGHT_GUARD), "ems-ng-ci.yml") != []
+    # A real file name with a job id that is not in LIGHT_JOBS.
+    wf = copy.deepcopy(_load(WORKFLOWS / "ems-ng-ci.yml"))
+    wf["jobs"]["targeted"]["runs-on"] = LIGHT_GUARD
+    assert any(p.startswith("targeted:") for p in check_workflow(wf, "ems-ng-ci.yml"))
+    # A light job id in the wrong file.
+    wf = copy.deepcopy(_load(WORKFLOWS / "ems-ng-ci.yml"))
+    assert check_workflow(wf, "ems-ng-highspy-smoke.yml") != []
+
+
+def test_light_guard_is_accepted_on_the_three_named_jobs():
+    assert {
+        ("ems-ng-ci.yml", "lint"),
+        ("ems-ng-highspy-smoke.yml", "impact"),
+        ("ems-ng-highspy-smoke.yml", "gate"),
+    } == LIGHT_JOBS
+    for filename, job in sorted(LIGHT_JOBS):
+        wf = _load(WORKFLOWS / filename)
+        assert _norm(wf["jobs"][job]["runs-on"]) == _norm(LIGHT_GUARD)
+        assert check_workflow(wf, filename) == []
+    # Heavy jobs of the same files stay on the pool guard.
+    for filename in {f for f, _ in LIGHT_JOBS}:
+        for job, body in _load(WORKFLOWS / filename)["jobs"].items():
+            if (filename, job) not in LIGHT_JOBS and "runs-on" in body:
+                assert _norm(body["runs-on"]) != _norm(LIGHT_GUARD)
