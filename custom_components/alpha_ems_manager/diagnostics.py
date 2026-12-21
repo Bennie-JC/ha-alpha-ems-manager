@@ -37,6 +37,7 @@ from .const import (
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
     CONF_ENTSOE_TOKEN,
+    CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
     FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
@@ -3144,7 +3145,27 @@ async def async_get_config_entry_diagnostics(
         # decision, and the guards that make that structural are listed under
         # ``neutrality`` so this block can be read on its own.
         "price": {
-            "entry_selected": config.frank_entry_id is not None,
+            # Same truthiness rule as ``discover_frank``: an empty string is
+            # "not selected", not a selected entry with a blank id.
+            "entry_selected": bool(config.frank_entry_id),
+            # True when the options hold an explicit ``None`` for the entry id,
+            # which shadows the id still stored in ``entry.data``.
+            "entry_cleared_in_options": (
+                CONF_FRANK_ENTRY_ID in entry.options
+                and entry.options[CONF_FRANK_ENTRY_ID] is None
+            ),
+            "entry_in_data": bool(entry.data.get(CONF_FRANK_ENTRY_ID)),
+            **(
+                {}
+                if config.frank_entry_id
+                else {
+                    "cross_check_note": (
+                        "no price entry is selected, so the price cross-check "
+                        "and the recorder backfill are inactive; prices come "
+                        "from the own archive"
+                    )
+                }
+            ),
             # Probed **now**, like the PV capability beside it and for the same
             # reason: printing a stale capability next to live readings is what
             # made an earlier defect read as a contradiction.
