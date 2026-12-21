@@ -340,3 +340,30 @@ def test_unconfirmed_catalogue_values_surface_as_unconfirmed(
     terms = UserTerms(confirmations=(_confirm(profile, components=others),))
     res = resolve(registry, terms, supplier, CONTRACT, valid_from)
     assert kind in unconfirmed_kinds(res.profile) or res.pending is not None
+
+
+def test_unconfirmed_zonneplan_fee_reaches_the_blocking_gate(registry):
+    """#3367: the unconfirmed 0.0 fee is decision-relevant and named in the reason.
+
+    The NextEnergy fixed cost is non-blocking and must not be named as a blocker.
+    """
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs_by_step,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    step = [datetime(2026, 6, 1, 12, tzinfo=tz)]
+    zon = profile_at(registry, "zonneplan", CONTRACT, date(2026, 6, 1))
+    nxt = profile_at(registry, "nextenergy", CONTRACT, date(2026, 6, 1))
+    assert zon is not None and nxt is not None
+    out = assess_tariffs_by_step(
+        None, [Resolution(None, True, ("x",), zon)], step, tz, supplier_configured=True
+    )
+    assert out.blocked == (True,)
+    assert "unconfirmed_supplier_profile:feed_in_fee_per_kwh" in out.step_reasons[0]
+    assert "feed_in_fee_per_kwh" in unconfirmed_kinds(zon, decision_relevant=True)
+    assert "fixed_monthly" not in unconfirmed_kinds(nxt, decision_relevant=True)
+    assert "fixed_monthly" in unconfirmed_kinds(nxt)
