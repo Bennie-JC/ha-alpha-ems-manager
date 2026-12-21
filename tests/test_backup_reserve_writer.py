@@ -458,6 +458,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "last_return_to_emergency_at",
         "release_failed",
         "release_failed_at",
+        "last_unload_path",
         "release_withheld",
         "mismatch",
         "armed",
@@ -890,6 +891,30 @@ def test_financial_end_today_round_trips_and_resets() -> None:
     nextday = BackupReserveWriter()
     nextday.restore(stored, day="d1", now=0.0, age_s=None)
     assert nextday.snapshot()["writes_today_financial_end"] == 0
+
+
+@pytest.mark.parametrize("path", ["kept_on_unload", "released_on_disable"])
+def test_last_unload_path_round_trips(path: str) -> None:
+    writer = BackupReserveWriter()
+    assert "last_unload_path" not in writer.to_dict()  # only written when set
+    writer.last_unload_path = path
+    same = BackupReserveWriter()
+    same.restore(writer.to_dict(), day="d0", now=0.0, age_s=None)
+    assert same.last_unload_path == path
+    assert same.snapshot()["last_unload_path"] == path
+
+
+@pytest.mark.parametrize("bad", ["garbage", 5, None, "", ["kept_on_unload"]], ids=repr)
+def test_a_corrupt_last_unload_path_restores_as_none(bad: object) -> None:
+    writer = BackupReserveWriter()
+    writer.restore(
+        {"day": "d0", "today": 0, "total": 0, "last_unload_path": bad},
+        day="d0",
+        now=0.0,
+        age_s=None,
+    )
+    assert writer.last_unload_path is None
+    assert writer.snapshot()["last_unload_path"] is None
 
 
 def test_a_ledger_without_financial_today_loads_and_round_trips() -> None:

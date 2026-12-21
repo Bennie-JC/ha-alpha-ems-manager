@@ -22,6 +22,7 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
         "last_decision_reason",
         "last_return_to_emergency_at",
         "release_failed_at",
+        "last_unload_path",
         "release_withheld",
     ):
         assert block[key] is None

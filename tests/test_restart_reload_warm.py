@@ -164,10 +164,13 @@ async def test_unload_leaves_a_token_and_a_failed_unload_does_not():
         coordinator = MagicMock()
         coordinator.async_shutdown = AsyncMock()
         coordinator.async_release_financial_reserve = AsyncMock()
+        coordinator.async_keep_financial_reserve = AsyncMock()
         coordinator.async_shutdown_store = AsyncMock()
         coordinator.net_return_store = None
         coordinator.price_store = None
-        entry = SimpleNamespace(entry_id=ENTRY, runtime_data=coordinator)
+        entry = SimpleNamespace(
+            entry_id=ENTRY, runtime_data=coordinator, disabled_by=None
+        )
         hass = MagicMock()
         hass.data = {}
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=ok)
