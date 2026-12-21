@@ -37,7 +37,9 @@ async def test_diagnostics_report_every_documented_section(
     """The payload carries all the sections a support request needs."""
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
+    # ``ems_shadow`` is present: the setup refresh skips a round (``last_failure``).
     assert set(payload) == {
+        "ems_shadow",
         "entry",
         "price_source",
         "integration",

@@ -622,4 +622,7 @@ Het `ems_shadow`-blok bevat een `last_replan`-blok naast `last_trigger`: `trigge
 `reason` (de planneroorzaak, bijvoorbeeld `price_set`, `quarter`, `initial` of `season`),
 `at` (wanneer de herplanning liep) en `price_event_to_replan_seconds` (seconden van de
 prijsgebeurtenis tot de herplanning; alleen gezet bij een `price_set`-herplanning, anders
-`null`). Alleen diagnostiek: geen entiteit en geen notificatie.
+`null`). Alleen diagnostiek: geen entiteit en geen notificatie. Het blok bevat ook een
+`last_failure`-blok met de laatste ronde zonder plan: `at`, `status` (`skipped`, `timeout`,
+`infeasible`, `error` of `no_solver`), `reason` en `input_reason`. Het is `null` als sinds de
+start geen ronde mislukte en blijft staan als latere rondes slagen.
