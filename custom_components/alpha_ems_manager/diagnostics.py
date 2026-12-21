@@ -2133,9 +2133,9 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     ``applied_now_mismatch`` is the flag: true when a sealed day's stored rate
     differs by more than that from ``average * marginal_factor`` of its own
     stored ``wear_inputs`` (the live rate moves continuously, so a day is not
-    compared with it). ``applied_now_mismatch_days`` is informational only:
-    sealed days whose rate differs from ``applied_now`` (it does not drive the
-    flag); days in ``reference_unknown_days`` are left out of it.
+    compared with it). ``applied_now_mismatch_days`` lists exactly those
+    inconsistent days, so the flag is true if and only if the list is not
+    empty; it does not depend on ``applied_now`` (which may be ``None``).
     ``reference_unknown_days`` lists sealed days without usable stored inputs
     (no ``wear_inputs``, or no numeric average or factor); they are never a
     mismatch.
@@ -2206,6 +2206,7 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         reasons.append(f"evaluation days unreadable ({type(err).__name__})")
     audit["sealed_cpy_unknown_days"] = unknown_cpy
     audit["reference_unknown_days"] = ref_unknown
+    audit["applied_now_mismatch_days"] = sorted(own_mismatch)
     audit["applied_now_mismatch"] = bool(own_mismatch)
     sealed_by_date = {e["date"]: e["rate"] for e in sealed}
     eval_by_date = {e["date"]: e["rate"] for e in evaluation}
@@ -2217,18 +2218,6 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
         if rate is not None
         and eval_by_date.get(d) is not None
         and abs(rate - eval_by_date[d]) > _WEAR_AUDIT_TOLERANCE
-    )
-    applied = _audit_rate(applied_now)
-    audit["applied_now_mismatch_days"] = (
-        []
-        if applied is None
-        else sorted(
-            d
-            for d, rate in sealed_by_date.items()
-            if rate is not None
-            and d not in ref_unknown
-            and abs(rate - applied) > _WEAR_AUDIT_TOLERANCE
-        )
     )
     if reasons:
         audit["reason"] = "; ".join(reasons)

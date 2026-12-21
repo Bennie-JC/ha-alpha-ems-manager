@@ -2154,11 +2154,16 @@ def test_wear_rate_audit_compares_a_day_with_its_own_inputs():
     audit = diagnostics._wear_rate_audit(coord, 0.021052)
     assert audit["applied_now_mismatch"] is False
     assert audit["reference_unknown_days"] == ["2026-03-03"]
-    assert audit["applied_now_mismatch_days"] == ["2026-03-01", "2026-03-02"]
+    assert audit["applied_now_mismatch_days"] == []
     bad = _audit_coordinator([("2026-03-01", 0.03, _own(0.04, 0.5))], {})
     audit = diagnostics._wear_rate_audit(bad, 0.021)
     assert audit["applied_now_mismatch"] is True
     assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
+    # Inconsistent day whose rate equals the live rate, and no live rate.
+    for live in (0.03, None):
+        audit = diagnostics._wear_rate_audit(bad, live)
+        assert audit["applied_now_mismatch"] is True
+        assert audit["applied_now_mismatch_days"] == ["2026-03-01"]
     assert audit["reference_unknown_days"] == []
     partial = _audit_coordinator(
         [("2026-03-01", 0.03, {"cpy_known": False, "average": None})], {}
