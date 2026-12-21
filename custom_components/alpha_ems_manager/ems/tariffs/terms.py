@@ -569,8 +569,10 @@ def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | 
     user entered it) over a confirmed catalogue value; anything else stays
     ``unconfirmed`` (a value that is not confirmed, or a bonus whose condition
     the user did not confirm) or ``missing`` (no value in the catalogue). It
-    never carries an amount and never turns a gap into 0. Each row also has a
-    ``reason`` (``override``, ``catalogue_confirmed``, ``missing_value``,
+    never carries an amount and never turns a gap into 0. A component the
+    catalogue does not confirm but the user did reports ``source`` ``user``.
+    Each row also has a ``reason`` (``override``, ``catalogue_confirmed``,
+    ``user_confirmed``, ``missing_value``,
     ``value_not_confirmed`` or ``condition_not_confirmed``) that says why.
     ``None`` without a profile.
     """
@@ -590,6 +592,9 @@ def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | 
         elif comp.condition is not None and comp.condition not in confirmed_conditions:
             status, source = "unconfirmed", "catalogue"
             reason = "condition_not_confirmed"
+        elif not comp.confirmed:
+            # only reachable when the user confirmed this kind (checked above)
+            status, source, reason = "confirmed", "user", "user_confirmed"
         else:
             status, source = "confirmed", "catalogue"
             reason = "catalogue_confirmed"
