@@ -873,7 +873,13 @@ def test_household_load_keeps_quarters_where_ev_exceeds_the_house_reading() -> N
 
     total = [1.0, 1.0, 2.0, 0.5]
     ev = [0.0, 1.5, 0.5, 0.0]  # quarter 1: EV 1.5 > house 1.0
-    record = SimpleNamespace(interval_count=4, total_load_at=lambda i: total[i], ev=ev)
+    # ``is_ev_unsplit`` is read per quarter since #3308; every EV sample is present.
+    record = SimpleNamespace(
+        interval_count=4,
+        total_load_at=lambda i: total[i],
+        is_ev_unsplit=lambda i: False,
+        ev=ev,
+    )
     load = household_load_from_record(record)
     assert load.total_kwh == pytest.approx(4.5)
     assert load.ev_kwh == pytest.approx(2.0)

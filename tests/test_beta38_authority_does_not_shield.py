@@ -54,6 +54,8 @@ from .beta38_trace import (
 from .test_beta24_live_charge import LiveSurface, step_once
 from .test_beta38_opened_row_authority import admitted_before_open, open_the_row
 
+pytestmark = pytest.mark.usefixtures("no_real_clock_quarter_tick")
+
 
 @pytest.fixture
 def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
