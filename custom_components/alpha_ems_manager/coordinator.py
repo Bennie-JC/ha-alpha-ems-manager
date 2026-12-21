@@ -115,6 +115,9 @@ from .backup_reserve import (
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
     READBACK_REFRESH_S,
+    UNLOAD_KEPT,
+    UNLOAD_PATHS,
+    UNLOAD_RELEASED,
     BackupReserveWriter,
     async_write_backup_reserve,
     reserve_target_source,
@@ -772,7 +775,7 @@ from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.outage_autodetect import OutageAutodetectCache
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
-from .ems_runtime.prices import update_price_history
+from .ems_runtime.prices import HISTORY_RETENTION, update_price_history
 from .ems_runtime.registry_notice import (
     catalogue_and_terms,
     effective_rules,
@@ -3586,10 +3589,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or writer.mismatch != before_mismatch
             or anchor_iso != stored_anchor
         ):
-            self.runtime_store.set_section(
-                "backup_reserve",
-                {**writer.to_dict(), "financial_anchor": anchor_iso},
-            )
+            self._persist_backup_reserve_section(writer)
+
+    def _persist_backup_reserve_section(self, writer: Any) -> None:
+        """Store the writer state together with the financial anchor."""
+        anchor = getattr(self, "_financial_anchor", None)
+        self.runtime_store.set_section(
+            "backup_reserve",
+            {
+                **writer.to_dict(),
+                "financial_anchor": anchor.isoformat() if anchor is not None else None,
+            },
+        )
 
     @staticmethod
     def _season_reserve_percent(now: datetime) -> float:
@@ -3746,16 +3757,45 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 at=now.isoformat(),
             )
 
-    async def async_release_financial_reserve(self) -> None:
-        """Return a financially raised reserve to the emergency level (unload).
+    async def async_keep_financial_reserve(self) -> bool:
+        """Keep a financially raised reserve on a normal unload (stop, reload).
 
-        Best effort and bounded: it never raises and waits at most
-        ``_RELEASE_FINANCIAL_TIMEOUT_S``. With no raise active it writes nothing.
-        The end time of the raise and the startup check cover a failed write.
+        Writes nothing to the inverter: the raise stays in the register and in
+        the stored section, so the plan re-asserts it after the restart without
+        a new write. The section is stored here, before ``async_shutdown``; the
+        flush to disk follows in ``async_shutdown_store``. With no raise active
+        nothing is claimed and no path is recorded. Returns ``True`` when an
+        active raise was kept (the caller then holds the coordinator for a later
+        release on removal), else ``False``.
+        """
+        writer = self._bind_backup_reserve_writer()
+        if writer is None or not writer.financial_active:
+            return False
+        writer.last_unload_path = UNLOAD_KEPT
+        _LOGGER.info(
+            "Financial reserve kept on unload (last_unload_path=%s)", UNLOAD_KEPT
+        )
+        self._persist_backup_reserve_section(writer)
+        return True
+
+    async def async_release_financial_reserve(
+        self, path: str = UNLOAD_RELEASED
+    ) -> None:
+        """Return a financially raised reserve to the emergency level.
+
+        Called on unload only when the config entry is being disabled (a normal
+        unload uses ``async_keep_financial_reserve``). Best effort and bounded:
+        it never raises and waits at most ``_RELEASE_FINANCIAL_TIMEOUT_S``. With
+        no raise active it writes nothing. The end time of the raise covers a
+        failed write.
         """
         writer = self._bind_backup_reserve_writer()
         if writer is None or not writer.financial_active:
             return
+        if path in UNLOAD_PATHS:
+            # Other paths (released_on_remove) are log-only.
+            writer.last_unload_path = path
+        _LOGGER.info("Financial reserve released on unload (last_unload_path=%s)", path)
         try:
             writer.drop_financial()
             async with asyncio.timeout(_RELEASE_FINANCIAL_TIMEOUT_S):
@@ -4730,6 +4770,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_pv_switch(now, snapshot)
         await self._async_outage_stop(now, snapshot)
 
+        if (
+            ended is not None
+            and self._quarter is None
+            and self._quarter_expired_is_premature_for_row(now, ended)
+        ):
+            # A young run whose own quarter is still running is not stopped because
+            # the plan stopped yielding the row (a re-plan): it keeps its quarter
+            # until it is old enough or the quarter ends (#3331).
+            self._note_early_quarter_stop(now, "ended_row", prevented=True, row=ended)
+            self._quarter = quarter = ended
+            ended = None
         if ended is not None:
             # The row that was being executed has finished. Close it whatever
             # follows: the shortfall belongs to the row it happened in.
@@ -5161,6 +5212,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # The restore lasts exactly as long as the bookkeeping does; the
         # ``_reset_quarter_progress`` at the end of this method rebases onto the
         # successor again, as it always did.
+        if stop and self._quarter_expired_is_premature_for_row(now, row):
+            # Still inside its own quarter and young: not stopped, not recorded as
+            # completed (#3331).
+            self._note_early_quarter_stop(now, "end_row", prevented=True, row=row)
+            return
         if measured is not None:
             self._restore_quarter_progress(measured)
             self._quarter_clamps = set(() if clamps is None else clamps)
@@ -5187,7 +5243,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # mechanism: a double call is already harmless.
         self._accrue_campaign_progress(row, self._row_objective_kwh(row))
         if stop:
-            self._note_early_quarter_stop(now, "end_row")
+            self._note_early_quarter_stop(now, "end_row", row=row)
             # **Which scope, and beta.36 is the first release that asks. **
             #
             # ``stop`` means "no row covers *this instant*", which is not the same
@@ -7963,6 +8019,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # ended the dispatch is released through the stop/cleanup plans on
             # this very tick instead of waiting for its dead-man to lapse.
             self._hold_reason = None
+            self._note_early_quarter_stop(now, "refresh_stop")
             scope = self._completion_scope(now)
             if await self._async_stop_dispatch(
                 now,
@@ -10706,10 +10763,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return not any(row.end <= now for row in plan.rows)
 
     @callback
+    def _quarter_expired_is_premature_for_row(
+        self, now: datetime, row: CarriedQuarter
+    ) -> bool:
+        """Return whether stopping the ended ``row`` would cut a young run short.
+
+        Premature when the run is younger than the minimum age and the row's *own*
+        quarter is still running. The row is the one handed back by
+        ``_refresh_executing_quarter``, not a row of the current plan: a replaced
+        plan no longer yields it, which is how #3331 slipped past the plan-based
+        guard above.
+        """
+        return self._quarter_expired_is_early(now) and now < row.quarter_end
+
+    @callback
     def _note_early_quarter_stop(
-        self, now: datetime, site: str, *, prevented: bool = False
+        self,
+        now: datetime,
+        site: str,
+        *,
+        prevented: bool = False,
+        row: CarriedQuarter | None = None,
     ) -> None:
-        """Record a ``quarter_expired`` stop younger than the minimum age (#3084)."""
+        """Log every ``quarter_expired`` stop and record a young one (#3084, #3331)."""
+        plan = self._plan
+        row = row if row is not None else self._quarter
+        run = self._carried
+        if row is not None:
+            plan_id, start, end = row.plan_id, row.quarter_start, row.quarter_end
+        elif run is not None:
+            # No open row (orphan and refresh_stop stops): the run's own window.
+            plan_id = run.plan_id
+            start, end = run.target.window_start, run.target.window_end
+        else:
+            plan_id = None if plan is None else getattr(plan, "plan_id", None)
+            start = end = None
+        row_start = None if start is None else start.isoformat()
+        row_end = None if end is None else end.isoformat()
+        _LOGGER.info(
+            "quarter_expired %s at %s: plan %s row %s..%s age %s s",
+            "prevented" if prevented else "stop",
+            site,
+            plan_id,
+            row_start,
+            row_end,
+            self._run_age_seconds(now),
+        )
         if not self._quarter_expired_is_early(now):
             return
         self._note_dispatch_gap(
@@ -10720,6 +10819,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "site": site,
                 "age_seconds": round(self._run_age_seconds(now) or 0.0, 1),
                 "prevented": prevented,
+                "plan_id": plan_id,
+                "row_start": row_start,
+                "row_end": row_end,
             }
         )
 
@@ -18843,6 +18945,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return discover_frank(self.hass, entry_id).current_price_entity_id
 
+    def _seed_past_price_days(self, now: datetime, today: date) -> None:
+        """Load the complete past days of the store into the price history.
+
+        The store holds market prices per UTC quarter, the same values
+        ``update_price_history`` keeps. Missing or incomplete days are skipped,
+        and nothing older than the history retention is loaded.
+        """
+        store = self.price_store if self._own_prices_active() else None
+        if store is None:
+            return
+        cutoff = now - HISTORY_RETENTION
+        for back in range(HISTORY_RETENTION.days, 0, -1):
+            try:
+                stored = store.get_day(today - timedelta(days=back))
+                if stored is None or not stored.complete:
+                    continue
+                for start, price in stored.prices:
+                    if start >= cutoff and price is not None:
+                        self.price_history[start] = float(price)
+            except Exception:
+                _LOGGER.debug("past price day seeding failed", exc_info=True)
+
     def _seed_own_prices(self) -> None:
         """Seed the price history and day capture from the store at startup."""
         try:
@@ -18850,6 +18974,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now = dt_util.now()
             seeded = self._with_own_prices({}, now, now.date(), tz)
             update_price_history(self.price_history, seeded, now)
+            self._seed_past_price_days(now, now.date())
             capture_day_prices(self._day_prices, seeded, tz)
             self._persist_price_days(seeded, now)
             if seeded:

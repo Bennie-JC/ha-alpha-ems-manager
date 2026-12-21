@@ -33,6 +33,22 @@ def _run_step() -> dict:
     return steps[0]
 
 
+HEAVY_TYPES = ["opened", "synchronize", "reopened", "labeled"]
+
+
+def _eval(cond, event, labels, action="synchronize", label="", base="main"):
+    """Evaluate the job condition (the subset of expression syntax it uses)."""
+    py = cond.replace("&&", " and ").replace("||", " or ")
+    py = re.sub(
+        r"contains\(github\.event\.pull_request\.labels\.\*\.name, '([^']+)'\)",
+        r"('\1' in L)",
+        py,
+    )
+    py = py.replace("github.event_name", "E").replace("github.base_ref", "B")
+    py = py.replace("github.event.action", "A").replace("github.event.label.name", "N")
+    return bool(eval(py, {"E": event, "B": base, "A": action, "N": label, "L": labels}))
+
+
 def test_permissions_are_read_only():
     assert _wf()["permissions"] == {"contents": "read"}
     assert "permissions" not in _job()
@@ -44,13 +60,26 @@ def test_job_has_a_timeout():
 
 def test_job_runs_for_dispatch_or_pull_requests_to_main():
     cond = " ".join(str(_job()["if"]).split())
-    assert cond == "github.event_name != 'pull_request' || github.base_ref == 'main'"
+    assert cond == (
+        "(github.event_name != 'pull_request' || (github.base_ref == 'main' && "
+        "contains(github.event.pull_request.labels.*.name, 'ci:heavy') && "
+        "(github.event.action != 'labeled' || github.event.label.name == 'ci:heavy')))"
+    )
+    assert _eval(cond, "workflow_dispatch", []) is True
+    assert _eval(cond, "pull_request", [], base="main") is False
+    assert _eval(cond, "pull_request", ["ci:heavy"], base="main") is True
+    assert _eval(cond, "pull_request", ["ci:heavy"], base="other") is False
+    # An unrelated label added to a heavy PR does not start the job.
+    assert (
+        _eval(cond, "pull_request", ["ci:heavy", "x"], "labeled", "x", "main") is False
+    )
+    assert _eval(cond, "pull_request", ["ci:heavy"], "labeled", "ci:heavy", "main")
 
 
 def test_triggers():
     on = _on()
     assert set(on) == {"workflow_dispatch", "pull_request"}
-    assert on["pull_request"]["types"] == ["opened", "synchronize", "reopened"]
+    assert on["pull_request"]["types"] == HEAVY_TYPES
     assert on["pull_request"]["branches"] == ["main"]
     assert not any(
         b.startswith("agent/ems-beta") for b in on["pull_request"]["branches"]
@@ -59,20 +88,24 @@ def test_triggers():
 
 def test_workflow_concurrency_cancels_only_pull_requests():
     conc = _wf()["concurrency"]
+    # An unrelated `labeled` event lands in its own group (never cancels a run).
+    assert (
+        "github.event.action == 'labeled' && github.event.label.name != 'ci:heavy' "
+        "&& github.run_id" in conc["group"]
+    )
     assert "github.event.pull_request.number" in conc["group"]
     assert "github.run_id" in conc["group"]
     assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
 
 
-def test_paths_filter_and_no_label_gate():
+def test_paths_filter_and_heavy_label_gate():
     pr = _on()["pull_request"]
-    assert pr["types"] == ["opened", "synchronize", "reopened"]
+    assert pr["types"] == HEAVY_TYPES
     assert pr["branches"] == ["main"]
     assert "custom_components/**" in pr["paths"]
     assert "scripts/**" in pr["paths"]
     assert "requirements*.txt" in pr["paths"]
-    assert "ci:heavy" not in WORKFLOW.read_text()
-    assert "labeled" not in WORKFLOW.read_text()
+    assert "ci:heavy" in WORKFLOW.read_text()
 
 
 def test_ha_version_input_defaults_to_empty():

@@ -233,6 +233,7 @@ def test_ci_concurrency_cancels_only_pull_requests():
     conc = _wf("ci.yml")["concurrency"]
     assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
     assert "ref_type" in conc["group"]
+    assert "github.event.label.name != 'ci:heavy'" in conc["group"]
 
 
 def test_nightly_workflow_shape():
@@ -297,7 +298,7 @@ def test_ci_workflow_call_declares_programme_ref():
 
 def test_ci_concurrency_group_separates_programme_legs():
     group = _wf("ci.yml")["concurrency"]["group"]
-    assert group.endswith("-${{ inputs.programme_ref }}")
+    assert "-${{ inputs.programme_ref }}" in group
 
 
 def test_programme_preview_job_shape():

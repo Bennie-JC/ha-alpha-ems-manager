@@ -31,7 +31,7 @@ def _triggers(wf: dict) -> set[str]:
 
 def _guard() -> str:
     wf = yaml.safe_load(EMS_NG_CI.read_text())
-    return wf["jobs"]["impact"]["runs-on"]
+    return wf["jobs"]["targeted"]["runs-on"]
 
 
 def _job(wf: dict) -> dict:

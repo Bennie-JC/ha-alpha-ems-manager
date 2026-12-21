@@ -260,6 +260,12 @@ def test_comparison_disabled_by_design_gets_its_own_reason():
     assert _code(coord, "forecast_reliability") == "no_day_scored_yet"
 
 
+def test_issued_challenger_without_samples_gives_no_day_scored_yet_for_load_trend():
+    coord = _trend_coord({"active": {}, "quantities": {}}, challenger={1: 1.0})
+    coord._ems_comparison_disabled = False
+    assert _code(coord, "forecast_error_trend_load") == "no_day_scored_yet"
+
+
 def test_comparison_disabled_also_names_the_cop_trend_sensor():
     coord = _trend_coord({"active": {}, "quantities": {}})
     coord._ems_comparison_disabled = True

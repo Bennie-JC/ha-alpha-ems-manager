@@ -333,6 +333,91 @@ def test_missing_inputs_mean_no_solve():
     assert coord.ems_shadow.last_outcome is None
 
 
+def _no_prices_view():
+    return dataclasses.replace(_view(), price_forecasts={})
+
+
+def test_skip_only_rounds_record_a_failure_and_expose_a_block():
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    assert shadow.last_failure is None
+    assert shadow.diagnostics() is None
+    asyncio.run(shadow.async_run(coord, NOW, _no_prices_view()))
+    assert shadow.last_failure == {
+        "at": NOW.isoformat(),
+        "status": "skipped",
+        "reason": "no_prices",
+        "input_reason": "no_prices",
+    }
+    block = shadow.diagnostics()
+    assert block == {
+        "last_status": None,
+        "last_input_reason": "no_prices",
+        "last_failure": shadow.last_failure,
+    }
+
+
+def test_successful_rounds_leave_last_failure_null():
+    coord = _coordinator()
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+    block = coord.ems_shadow.diagnostics()
+    assert block["last_status"] == "ok"
+    assert block["last_failure"] is None
+
+
+@pytest.mark.parametrize("status", ["timeout", "infeasible", "error", "no_solver"])
+def test_failed_solver_round_is_kept_after_a_success(status, monkeypatch):
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    real_step = shadow.loop.step
+    forced = {"on": True}
+
+    def step(now, inputs, *rest):
+        if forced["on"]:
+            return ems_runner.PlannerOutcome(None, status, 1.0, "quarter")
+        return real_step(now, inputs, *rest)
+
+    monkeypatch.setattr(shadow.loop, "step", step)
+    asyncio.run(shadow.async_run(coord, NOW, _view()))
+    expected = {
+        "at": NOW.isoformat(),
+        "status": status,
+        "reason": "quarter",
+        "input_reason": "ok",
+    }
+    assert shadow.last_failure == expected
+    forced["on"] = False
+    asyncio.run(shadow.async_run(coord, NOW + timedelta(minutes=15), _view()))
+    block = shadow.diagnostics()
+    assert block["last_status"] == "ok"
+    assert block["last_failure"] == expected
+
+
+def test_idle_round_never_records_a_failure(monkeypatch):
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    monkeypatch.setattr(
+        shadow.loop,
+        "step",
+        lambda now, inputs, *rest: ems_runner.PlannerOutcome(None, "idle", 0.0, "idle"),
+    )
+    asyncio.run(shadow.async_run(coord, NOW, _view()))
+    assert shadow.last_failure is None
+
+
+def test_suspend_edge_reset_keeps_last_failure(monkeypatch):
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    asyncio.run(shadow.async_run(coord, NOW, _no_prices_view()))
+    asyncio.run(shadow.async_run(coord, NOW, _view()))
+    failure = dict(shadow.last_failure)
+    shadow.suspended = True
+    monkeypatch.setattr(ems_runner, "lp_suspended_now", lambda c: False)
+    shadow.sync_suspension(coord)
+    assert shadow.last_outcome is None
+    assert shadow.last_failure == failure
+
+
 def test_refresh_hook_is_wired_after_dispatch():
     src = Path(ems_runner.__file__).with_name("coordinator.py").read_text()
     assert "self.ems_shadow = ShadowRunner()" in src

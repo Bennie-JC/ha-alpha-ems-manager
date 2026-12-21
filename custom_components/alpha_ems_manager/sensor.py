@@ -670,6 +670,18 @@ def last_campaign_trade_fields(coordinator: Any) -> dict[str, Any]:
     }
 
 
+NET_RETURN_BASELINE = "house_without_battery"
+_NG_NET_RETURN_BASIS_NOTE = (
+    "The figure is the saving against a house without a battery, not import "
+    "minus export and not a cash balance. soc_adjust_eur and "
+    "soc_revaluation_eur are a theoretical stored-energy value, not cash."
+)
+_NET_RETURN_AFTER_WEAR_BASIS_NOTE = (
+    "The figure is the saving against a house without a battery. Battery wear "
+    "is included; no stored-energy value is. It is not a cash balance."
+)
+
+
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -692,7 +704,11 @@ def _ng_net_return_attributes(
         if snapshot is None:
             return extra
         incomplete = getattr(snapshot, f"incomplete_minutes_{field[4:]}", 0.0)
-        attrs: dict[str, Any] = {"incomplete_minutes": float(incomplete or 0.0)}
+        attrs: dict[str, Any] = {
+            "incomplete_minutes": float(incomplete or 0.0),
+            "baseline": NET_RETURN_BASELINE,
+            "basis_note": _NG_NET_RETURN_BASIS_NOTE,
+        }
         soc = getattr(snapshot, f"soc_revaluation_{field[4:]}_eur", None)
         if soc is not None:
             attrs["soc_revaluation_eur"] = soc
@@ -1497,18 +1513,7 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     k = _lp_current_index(view)
     if k is None:
         return None
-    config = getattr(coordinator, "config", None)
-    limits, floor = _plan_limits_and_executed_floor(coordinator)
-    rows = lp_series_rows(
-        view,
-        limits,
-        bool(getattr(config, "allow_grid_charging", True)),
-        hold_execution=getattr(coordinator, "hold_execution_record", None),
-        max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
-        executed_floor_percent=floor,
-        effective_reserve_percent=_effective_reserve_percent(coordinator),
-        financial_cap=_financial_cap_active(coordinator),
-    )
+    rows = _lp_series(coordinator, view)
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
     return _round(rows[k]["battery_kw"], BATTERY_KW_PRECISION)
@@ -3129,6 +3134,8 @@ def _net_return_after_wear_attributes(
     rate_min, rate_max = sealed_wear_rate_range(days)
     attrs = {
         "basis": "import_saving + export_gain + wear",
+        "baseline": NET_RETURN_BASELINE,
+        "basis_note": _NET_RETURN_AFTER_WEAR_BASIS_NOTE,
         "wear_rate_min_eur_per_dc_kwh": rate_min,
         "wear_rate_max_eur_per_dc_kwh": rate_max,
         "import_saving_eur": parts.get("import_saving_eur"),

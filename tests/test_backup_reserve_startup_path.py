@@ -18,12 +18,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 from freezegun import freeze_time
+from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -85,7 +87,7 @@ class _Setup:
 
 
 @pytest.fixture
-async def setup(hass: HomeAssistant, hass_storage: dict, freezer):
+async def setup(hass: HomeAssistant, hass_storage: dict, freezer, request):
     freezer.move_to(NOW)
     hub = FakeHub()
     hub.value = RAISED  # the inverter still holds the raised level
@@ -110,7 +112,7 @@ async def setup(hass: HomeAssistant, hass_storage: dict, freezer):
     coord._reserve_percent_now = lambda: EMERGENCY  # emergency level 20 %
     hass_storage[RUNTIME_STORAGE_KEY.format(entry_id=entry.entry_id)] = {
         "version": RUNTIME_STORAGE_VERSION,
-        "data": _stored(NOW + timedelta(hours=2)),
+        "data": _stored(NOW + getattr(request, "param", timedelta(hours=2))),
     }
     with (
         patch.object(coord_mod, "HubHoldingReader", _Reader),
@@ -225,6 +227,47 @@ def test_the_cap_constant_bounds_the_restored_raise() -> None:
     assert FINANCIAL_MAX_RAISE_S == 12 * 3600
 
 
+EXPIRED = [timedelta(minutes=-1)]
+
+
+@pytest.mark.parametrize("setup", EXPIRED, indirect=True)
+@pytest.mark.parametrize(
+    ("reserve", "emergency"),
+    [(None, 40), (20.0, 20), (60.0, 60)],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+async def test_expired_stored_raise_returns_to_the_real_base_level(
+    setup, reserve, emergency
+) -> None:
+    """Policy floor (effective_min_soc) differs from the real write floor."""
+    s = setup
+    coord = s.coord
+    coord._reserve_percent_now = lambda: reserve
+    # The policy floor is not the level written: a different value must not leak.
+    policy_floor = 45.0
+    assert policy_floor not in (emergency, 20, 40, 60)
+    s.hub.value = 80  # the register still holds a level above every base
+    coord.config = replace(coord.config, battery_min_soc_percent=policy_floor)
+    w = coord.backup_reserve
+    assert w.snapshot()["last_start_path"] == "expired_at_start"
+    await coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, emergency)]
+    assert w.snapshot()["last_start_path"] == "expired_at_start"
+    assert w.to_dict()["financial_end_today"] == 1
+    await coord._async_backup_reserve_step(NOW + timedelta(minutes=1))
+    assert len(s.hub.writes) == 1  # exactly one write
+    _assert_safe(s)
+
+
+async def test_kept_stored_raise_is_reported_and_not_written(setup) -> None:
+    s = setup
+    assert s.coord.backup_reserve.snapshot()["last_start_path"] == "kept_at_start"
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    _assert_safe(s)
+
+
 async def test_unload_release_leaves_the_financial_budget_alone(setup) -> None:
     """The unload release is a financial_end write: financial_today stays 1."""
     s = setup
@@ -314,16 +357,29 @@ def cycle(hass: HomeAssistant, hass_storage: dict, mock_config_entry, source_ent
 
 
 async def _real_setup(hass: HomeAssistant, c: Any) -> AlphaEmsCoordinator:
-    assert await hass.config_entries.async_setup(c.entry.entry_id)
+    if c.entry.disabled_by is not None:
+        # Re-enabling an entry sets it up itself.
+        await hass.config_entries.async_set_disabled_by(c.entry.entry_id, None)
+    else:
+        assert await hass.config_entries.async_setup(c.entry.entry_id)
     await hass.async_block_till_done()
     coord = c.entry.runtime_data
     coord.backup_reserve._settle_s = 0
     return coord
 
 
-async def _real_unload(hass: HomeAssistant, c: Any) -> None:
-    """The config entry unload runs the real ``async_unload_entry`` hook."""
-    assert await hass.config_entries.async_unload(c.entry.entry_id)
+async def _real_unload(hass: HomeAssistant, c: Any, *, disable: bool = False) -> None:
+    """The config entry unload runs the real ``async_unload_entry`` hook.
+
+    ``disable`` disables the entry through the real core call, which sets
+    ``disabled_by`` and then unloads it.
+    """
+    if disable:
+        await hass.config_entries.async_set_disabled_by(
+            c.entry.entry_id, ConfigEntryDisabler.USER
+        )
+    else:
+        assert await hass.config_entries.async_unload(c.entry.entry_id)
     await hass.async_block_till_done()
 
 
@@ -332,20 +388,65 @@ async def _cycle_step(coord: AlphaEmsCoordinator, c: Any) -> None:
     await coord._async_backup_reserve_step(dt_util.now())
 
 
-async def test_restart_cycles_keep_the_financial_budget_for_a_new_raise(
-    hass: HomeAssistant, cycle
+async def test_restart_cycles_keep_the_raise_and_write_nothing(
+    hass: HomeAssistant, hass_storage: dict, cycle
 ) -> None:
     c = cycle
     coord = await _real_setup(hass, c)
     await _cycle_step(coord, c)
     assert c.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)]
-    for n in (1, 2):
+    for _ in (1, 2):
         await _real_unload(hass, c)
-        assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY))
+        assert c.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)]
         stored = coord.runtime_store.get("backup_reserve")
-        until = datetime.fromisoformat(stored["released_until"])
-        assert stored["released_level"] == CYCLE_TARGET
-        assert until > dt_util.utcnow()  # the released end is still ahead
+        assert stored["financial_target"] == float(CYCLE_TARGET)
+        assert stored["financial_until"] is not None
+        assert stored["last_unload_path"] == "kept_on_unload"
+        assert stored.get("released_level") is None
+        # The flushed document (after the real unload) holds path and raise.
+        key = RUNTIME_STORAGE_KEY.format(entry_id=c.entry.entry_id)
+        doc = hass_storage[key]["data"]["backup_reserve"]
+        assert doc["last_unload_path"] == "kept_on_unload"
+        assert doc["financial_target"] == float(CYCLE_TARGET)
+        assert doc["financial_until"] == stored["financial_until"]
+        c.state["clock"].tick(timedelta(minutes=1))
+        coord = await _real_setup(hass, c)
+        assert coord.backup_reserve.snapshot()["last_unload_path"] == "kept_on_unload"
+        await _cycle_step(coord, c)
+    assert len(c.hub.writes) == 1  # no restart cost a write
+    _assert_cycle_safe(c)
+
+
+async def test_a_disabled_entry_releases_the_raise_and_records_the_path(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    await _real_unload(hass, c, disable=True)
+    assert c.hub.writes == [
+        (BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET),
+        (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY)),
+    ]
+    stored = coord.runtime_store.get("backup_reserve")
+    assert stored["last_unload_path"] == "released_on_disable"
+    assert stored["financial_target"] is None
+    assert stored["released_level"] == CYCLE_TARGET
+    c.state["clock"].tick(timedelta(minutes=1))
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve.snapshot()["last_unload_path"] == "released_on_disable"
+    _assert_cycle_safe(c)
+
+
+async def test_the_releasing_restart_cycle_keeps_the_financial_budget(
+    hass: HomeAssistant, cycle
+) -> None:
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    for n in (1, 2):
+        await _real_unload(hass, c, disable=True)
+        assert c.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY))
         c.state["clock"].tick(timedelta(minutes=1))
         coord = await _real_setup(hass, c)
         await _cycle_step(coord, c)
@@ -353,9 +454,21 @@ async def test_restart_cycles_keep_the_financial_budget_for_a_new_raise(
         real = coord.backup_reserve.to_dict()
         assert real["financial_today"] == 1
         assert real["financial_reassert_today"] == n
-    # The third raise is still written: the budget was not starved.
     assert len(c.hub.writes) == 1 + 2 * 2
     _assert_cycle_safe(c)
+
+
+async def test_a_normal_unload_without_a_raise_records_no_path(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = cycle
+    c.state["plan_off"] = True
+    coord = await _real_setup(hass, c)
+    with caplog.at_level(logging.INFO, logger=coord_mod.__name__):
+        await _real_unload(hass, c)
+    assert not [r for r in caplog.records if "last_unload_path" in r.getMessage()]
+    coord = await _real_setup(hass, c)
+    assert coord.backup_reserve.snapshot()["last_unload_path"] is None
 
 
 async def test_a_raise_whose_end_passed_during_the_restart_is_a_normal_write(
@@ -365,7 +478,7 @@ async def test_a_raise_whose_end_passed_during_the_restart_is_a_normal_write(
     c.state["until_s"] = 20 * 60.0  # the raise ends 20 min after the first step
     coord = await _real_setup(hass, c)
     await _cycle_step(coord, c)
-    await _real_unload(hass, c)
+    await _real_unload(hass, c, disable=True)
     c.state["clock"].tick(timedelta(minutes=30))  # the released end passes while down
     c.state["until_s"] = 2 * 3600.0
     coord = await _real_setup(hass, c)
@@ -384,7 +497,7 @@ async def test_the_combined_raise_cap_holds_across_a_restart(
     await _cycle_step(coord, c)
     real = coord.backup_reserve._real
     real.financial_today, real.financial_reassert_today = 2, 4  # persisted below
-    await _real_unload(hass, c)
+    await _real_unload(hass, c, disable=True)
     n = len(c.hub.writes)
     coord = await _real_setup(hass, c)
     await _cycle_step(coord, c)
@@ -750,7 +863,7 @@ async def _failed_unload(hass: HomeAssistant, c: Any, coord: Any, how: str) -> N
         patch.object(AlphaEmsCoordinator, "_async_run_backup_reserve_step", _step),
         patch.object(coord_mod, "_RELEASE_FINANCIAL_TIMEOUT_S", 0.01),
     ):
-        await _real_unload(hass, c)
+        await _real_unload(hass, c, disable=True)
 
 
 @pytest.mark.parametrize(
@@ -794,7 +907,7 @@ async def test_a_successful_release_logs_no_warning_and_sets_no_flag(
     coord = await _real_setup(hass, c)
     await _cycle_step(coord, c)
     with caplog.at_level(logging.WARNING, logger=coord_mod.__name__):
-        await _real_unload(hass, c)
+        await _real_unload(hass, c, disable=True)
     assert not [r for r in caplog.records if "release" in r.getMessage().lower()]
     assert "release_failed_at" not in coord.runtime_store.get("backup_reserve")
     coord = await _real_setup(hass, c)
@@ -940,3 +1053,114 @@ async def test_no_round_after_restart_lands_on_the_fallback_or_spends_budget(
     assert s.coord.backup_reserve.to_dict()["financial_today"] == before + 1
     assert s.coord.backup_reserve.to_dict()["financial_end_today"] <= 1
     _assert_safe(s)
+
+
+# --- removal of the entry (released_on_remove) -------------------------------
+
+
+def _store_removal_probe(c: Any) -> tuple[list[int], Any]:
+    """Record how many hub writes had happened when each store removal ran."""
+    seen: list[int] = []
+
+    async def _spy(self: Any) -> None:
+        seen.append(len(c.hub.writes))
+
+    return seen, _spy
+
+
+async def test_remove_releases_a_kept_raise_once_before_the_store_removals(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    from custom_components.alpha_ems_manager.const import PENDING_RELEASE_DATA_KEY
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    assert c.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET)]
+    seen, spy = _store_removal_probe(c)
+    with (
+        patch.object(LearningStore, "async_remove", spy),
+        caplog.at_level(logging.INFO, logger=coord_mod.__name__),
+    ):
+        assert await hass.config_entries.async_remove(c.entry.entry_id)
+        await hass.async_block_till_done()
+    assert c.hub.writes == [
+        (BACKUP_RESERVE_WRITE_REGISTER, CYCLE_TARGET),
+        (BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY)),
+    ]
+    assert seen == [2]  # the release ran before the first store removal
+    assert any("released_on_remove" in r.getMessage() for r in caplog.records)
+    assert coord.backup_reserve.snapshot()["last_unload_path"] == "kept_on_unload"
+    assert hass.data.get(PENDING_RELEASE_DATA_KEY, {}) == {}
+    _assert_cycle_safe(c)
+
+
+async def test_remove_without_a_raise_writes_nothing(
+    hass: HomeAssistant, cycle
+) -> None:
+    from custom_components.alpha_ems_manager.const import PENDING_RELEASE_DATA_KEY
+
+    c = cycle
+    c.state["plan_off"] = True
+    await _real_setup(hass, c)
+    assert await hass.config_entries.async_remove(c.entry.entry_id)
+    await hass.async_block_till_done()
+    assert c.hub.writes == []
+    assert hass.data.get(PENDING_RELEASE_DATA_KEY, {}) == {}
+
+
+async def test_a_failing_release_does_not_stop_the_removal(
+    hass: HomeAssistant, cycle, caplog: pytest.LogCaptureFixture
+) -> None:
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+
+    async def _boom(*a: Any, **k: Any) -> None:
+        raise RuntimeError("hub gone")
+
+    removed: list[bool] = []
+
+    async def _spy(self: Any) -> None:
+        removed.append(True)
+
+    with (
+        patch.object(AlphaEmsCoordinator, "_async_run_backup_reserve_step", _boom),
+        patch.object(LearningStore, "async_remove", _spy),
+        caplog.at_level(logging.WARNING, logger=coord_mod.__name__),
+    ):
+        assert await hass.config_entries.async_remove(c.entry.entry_id)
+        await hass.async_block_till_done()
+    assert removed == [True]
+    assert any(
+        r.levelno == logging.WARNING and "release failed" in r.getMessage()
+        for r in caplog.records
+    )
+    assert len(c.hub.writes) == 1
+
+
+async def test_reload_drops_the_pending_release_and_disable_then_remove_is_once(
+    hass: HomeAssistant, cycle
+) -> None:
+    from custom_components.alpha_ems_manager.const import PENDING_RELEASE_DATA_KEY
+
+    c = cycle
+    coord = await _real_setup(hass, c)
+    await _cycle_step(coord, c)
+    await _real_unload(hass, c)
+    pending = hass.data[PENDING_RELEASE_DATA_KEY]
+    assert pending[c.entry.entry_id] is coord
+    c.state["clock"].tick(timedelta(minutes=1))
+    coord = await _real_setup(hass, c)
+    assert hass.data[PENDING_RELEASE_DATA_KEY] == {}
+    assert len(c.hub.writes) == 1  # the reload wrote nothing
+    await _cycle_step(coord, c)
+    await _real_unload(hass, c, disable=True)  # released once, at disable
+    assert len(c.hub.writes) == 2
+    assert hass.data[PENDING_RELEASE_DATA_KEY] == {}
+    assert await hass.config_entries.async_remove(c.entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(c.hub.writes) == 2

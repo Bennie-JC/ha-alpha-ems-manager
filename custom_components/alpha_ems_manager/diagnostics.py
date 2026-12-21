@@ -37,6 +37,7 @@ from .const import (
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
     CONF_ENTSOE_TOKEN,
+    CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
     FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
@@ -61,6 +62,7 @@ from .const import (
 )
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
+from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
 from .easee_write import EvWriteState
 from .ems.discovery.export import redacted_profile
@@ -209,7 +211,25 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
         block.update(extra)
     block["last_stop"] = getattr(coordinator, "last_stop", None)
     block["recent_stops"] = list(getattr(coordinator, "recent_stops", None) or [])
+    block["published_age_s"] = _published_age_s(block.get("published_at"))
     return block
+
+
+def _published_age_s(published_at: Any) -> float | None:
+    """Seconds since ``published_at`` at read time (0 floor), else ``None``."""
+    try:
+        published = (
+            dt_util.parse_datetime(published_at)
+            if isinstance(published_at, str)
+            else None
+        )
+        if published is None:
+            return None
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+        return round(max(0.0, (dt_util.now() - published).total_seconds()), 1)
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 QUARTER_HISTORY_LIMIT = 96
@@ -2504,6 +2524,8 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "intended_write_pct": None,
         "readback_pct": None,
         "readback_age_s": None,
+        "readback_target_differs": False,
+        "readback_target_differs_since_s": None,
         "last_write_at": None,
         "writes_today": 0,
         "writes_today_emergency": 0,
@@ -2527,6 +2549,8 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "last_return_to_emergency_at": None,
         "release_failed": False,
         "release_failed_at": None,
+        "last_unload_path": None,
+        "last_start_path": None,
         "release_withheld": None,
         "mismatch": False,
         "armed": False,
@@ -2617,12 +2641,19 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
     return {**report, "device": device}
 
 
+#: Largest serialised pre-rebuild dashboard config shown in diagnostics (bytes).
+_DASHBOARD_BACKUP_CAP_BYTES: Final = 200 * 1024
+
+
 async def _dashboard_block(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry, coordinator: Any
 ) -> dict[str, Any]:
     """Dashboard sync outcome plus the presence of the pre-rebuild backup.
 
-    Hashes and versions only; the backed-up config itself is never included.
+    The backed-up config is included redacted and bounded: over
+    ``_DASHBOARD_BACKUP_CAP_BYTES`` it is replaced by a truncated marker. The
+    ``backup_hash`` is of the unredacted config (same function as
+    ``stored_hash`` and ``live_hash``), so the content can be matched.
     """
     block: dict[str, Any] = {
         "stored_hash": None,
@@ -2633,6 +2664,8 @@ async def _dashboard_block(
         "backup_present": False,
         "backup_version": None,
         "backup_saved_at": None,
+        "backup_config": None,
+        "backup_hash": None,
     }
     block.update(dashboard_state(coordinator))
     try:
@@ -2643,7 +2676,29 @@ async def _dashboard_block(
         block["backup_present"] = True
         block["backup_version"] = backup.get("version")
         block["backup_saved_at"] = backup.get("saved_at")
+        _add_backup_config(block, backup["config"])
     return block
+
+
+def _add_backup_config(block: dict[str, Any], config: object) -> None:
+    """Add the redacted, size-capped backup config and its hash (read-only)."""
+    if not isinstance(config, dict):
+        return
+    try:
+        block["backup_hash"] = config_hash(config)
+        size = len(json.dumps(config, sort_keys=True).encode("utf-8"))
+        if size > _DASHBOARD_BACKUP_CAP_BYTES:
+            block["backup_config"] = {
+                "truncated": True,
+                "size_bytes": size,
+                "cap_bytes": _DASHBOARD_BACKUP_CAP_BYTES,
+            }
+        else:
+            to_redact = _ENTRY_REDACT_FLOOR | _secret_like_keys(config)
+            block["backup_config"] = async_redact_data(config, to_redact)
+    except (TypeError, ValueError):  # a malformed backup must not break diagnostics
+        block["backup_config"] = None
+        block["backup_hash"] = None
 
 
 async def async_get_config_entry_diagnostics(
@@ -3090,7 +3145,27 @@ async def async_get_config_entry_diagnostics(
         # decision, and the guards that make that structural are listed under
         # ``neutrality`` so this block can be read on its own.
         "price": {
-            "entry_selected": config.frank_entry_id is not None,
+            # Same truthiness rule as ``discover_frank``: an empty string is
+            # "not selected", not a selected entry with a blank id.
+            "entry_selected": bool(config.frank_entry_id),
+            # True when the options hold an explicit ``None`` for the entry id,
+            # which shadows the id still stored in ``entry.data``.
+            "entry_cleared_in_options": (
+                CONF_FRANK_ENTRY_ID in entry.options
+                and entry.options[CONF_FRANK_ENTRY_ID] is None
+            ),
+            "entry_in_data": bool(entry.data.get(CONF_FRANK_ENTRY_ID)),
+            **(
+                {}
+                if config.frank_entry_id
+                else {
+                    "cross_check_note": (
+                        "no price entry is selected, so the price cross-check "
+                        "and the recorder backfill are inactive; prices come "
+                        "from the own archive"
+                    )
+                }
+            ),
             # Probed **now**, like the PV capability beside it and for the same
             # reason: printing a stale capability next to live readings is what
             # made an earlier defect read as a contradiction.

@@ -383,8 +383,18 @@ def test_price_fill_detail_is_whitelisted() -> None:
         "filled_with_published_market": 3,
         "supplier_today_state": "available",
         "supplier_tomorrow_state": "sensor.secret_entity",
+        "forecast_mode": "flat",
+        "forecast_history_days": 5,
+        "forecast_quality": "sensor.secret_entity",
     }
     out = insight_report(None, None, None, price_fill=fill)["price_fill"]
+    assert out["forecast_mode"] == "flat"
+    assert out["forecast_history_days"] == 5
+    assert out["forecast_quality"] is None
+    hostile = {**fill, "forecast_mode": "free text", "forecast_history_days": "many"}
+    out2 = insight_report(None, None, None, price_fill=hostile)["price_fill"]
+    assert out2["forecast_mode"] is None
+    assert out2["forecast_history_days"] is None
     assert out["forecast_first_start"] == "2027-01-05T10:00:00+00:00"
     assert out["forecast_last_start"] is None
     assert out["supplier_series_end"] == "2027-01-05T10:00:00+00:00"

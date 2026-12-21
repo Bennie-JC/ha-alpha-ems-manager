@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
@@ -16,7 +17,9 @@ from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import CONF_AUTO_DASHBOARD
+from custom_components.alpha_ems_manager.dashboard.generator import config_hash
 from custom_components.alpha_ems_manager.diagnostics import (
+    _DASHBOARD_BACKUP_CAP_BYTES,
     async_get_config_entry_diagnostics,
 )
 from custom_components.alpha_ems_manager.ems_runtime import dashboard_sync as ds
@@ -287,3 +290,120 @@ async def test_diagnostics_show_the_dashboard_fields_and_backup(
         assert block[key]
     assert block["backup_present"] is True
     assert "config" not in block
+    # Issue #3341: the backup content and its hash are exposed read-only.
+    assert block["backup_config"] == LIVE
+    assert block["backup_hash"] == config_hash(LIVE)
+
+
+async def _diag_dashboard(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    return (await async_get_config_entry_diagnostics(hass, entry))["dashboard"]
+
+
+async def _save_backup(hass: HomeAssistant, entry: MockConfigEntry, cfg: Any) -> None:
+    await ds.dashboard_backup_store(hass, entry.entry_id).async_save(
+        {"version": "1", "saved_at": "2026-01-01T00:00:00+00:00", "config": cfg}
+    )
+
+
+async def test_diagnostics_backup_absent_gives_none(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    block = await _diag_dashboard(hass, entry)
+    assert block["backup_config"] is None
+    assert block["backup_hash"] is None
+
+
+async def test_diagnostics_backup_load_error_gives_none(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    store = type(ds.dashboard_backup_store(hass, entry.entry_id))
+    with patch.object(store, "async_load", side_effect=OSError("boom")):
+        block = await _diag_dashboard(hass, entry)
+    assert block["backup_config"] is None
+    assert block["backup_hash"] is None
+
+
+async def test_diagnostics_backup_non_dict_config_gives_none(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    await _save_backup(hass, entry, ["not", "a", "dict"])
+    block = await _diag_dashboard(hass, entry)
+    assert block["backup_present"] is True
+    assert block["backup_config"] is None
+    assert block["backup_hash"] is None
+
+
+async def test_diagnostics_backup_redacts_nested_secrets_keeps_hash(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    cfg = {
+        "views": [
+            {
+                "title": "v",
+                "cards": [
+                    {
+                        "type": "x",
+                        "token": "t0",
+                        "password": "p0",
+                        "api_key": "k0",
+                        "secret": "s0",
+                        "email": "a@b.c",
+                        "latitude": 1.5,
+                        "longitude": 2.5,
+                        "entsoe_token": "e0",
+                        "nested": {"cards": [{"my_Password": "p1", "name": "ok"}]},
+                    }
+                ],
+            }
+        ]
+    }
+    await _save_backup(hass, entry, cfg)
+    block = await _diag_dashboard(hass, entry)
+    card = block["backup_config"]["views"][0]["cards"][0]
+    for key in (
+        "token",
+        "password",
+        "api_key",
+        "secret",
+        "email",
+        "latitude",
+        "longitude",
+        "entsoe_token",
+    ):
+        assert card[key] == "**REDACTED**", key
+    assert card["nested"]["cards"][0]["my_Password"] == "**REDACTED**"
+    assert card["nested"]["cards"][0]["name"] == "ok"
+    assert card["type"] == "x"
+    assert block["backup_hash"] == config_hash(cfg)
+    assert "t0" not in json.dumps(block)
+
+
+def _sized(target: int) -> dict[str, Any]:
+    base = {"pad": ""}
+    over = target - len(json.dumps(base, sort_keys=True))
+    return {"pad": "a" * over}
+
+
+async def test_diagnostics_backup_at_cap_is_kept(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    cfg = _sized(_DASHBOARD_BACKUP_CAP_BYTES)
+    await _save_backup(hass, entry, cfg)
+    block = await _diag_dashboard(hass, entry)
+    assert block["backup_config"] == cfg
+    assert block["backup_hash"] == config_hash(cfg)
+
+
+async def test_diagnostics_backup_over_cap_gives_marker_and_hash(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    cfg = _sized(_DASHBOARD_BACKUP_CAP_BYTES + 1)
+    await _save_backup(hass, entry, cfg)
+    block = await _diag_dashboard(hass, entry)
+    assert block["backup_config"] == {
+        "truncated": True,
+        "size_bytes": _DASHBOARD_BACKUP_CAP_BYTES + 1,
+        "cap_bytes": 204800,
+    }
+    assert block["backup_hash"] == config_hash(cfg)
+    assert block["backup_present"] is True

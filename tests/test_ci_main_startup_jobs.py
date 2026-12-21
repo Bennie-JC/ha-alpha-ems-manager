@@ -42,13 +42,19 @@ def test_ci_has_the_five_startup_jobs_with_runners():
         assert jobs[name]["runs-on"] == runs_on, name
 
 
+LABEL_GUARD = (
+    "github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'"
+)
+
+
 def test_startup_jobs_are_unconditional_and_bounded():
     jobs = _jobs_by_name()
     for name in EXPECTED:
         job = jobs[name]
         if name == "Twin tests":
             continue  # gated by the tree-based skip gate, see the test below
-        assert "if" not in job, name
+        # Only the unrelated-label guard (skip on a non-heavy label event).
+        assert job.get("if", LABEL_GUARD) == LABEL_GUARD, name
         assert "needs" not in job, name
         assert isinstance(job.get("timeout-minutes"), int), name
         assert "concurrency" not in job, name
@@ -57,7 +63,11 @@ def test_startup_jobs_are_unconditional_and_bounded():
 def test_twin_joins_the_tree_skip_gate():
     job = _jobs_by_name()["Twin tests"]
     assert job["needs"] == ["verify_sha"]
-    assert job["if"] == "needs.verify_sha.outputs.already_passed != 'true'"
+    assert job["if"] == (
+        "needs.verify_sha.outputs.already_passed != 'true' && "
+        "(github.event_name != 'pull_request' || "
+        "contains(github.event.pull_request.labels.*.name, 'ci:heavy'))"
+    )
     assert isinstance(job.get("timeout-minutes"), int)
 
 
@@ -77,7 +87,13 @@ def test_clean_install_keeps_pinned_image_and_pip_cache():
 def test_ci_trigger_is_main_only():
     on = _triggers(_load("ci.yml"))
     assert on["pull_request"]["branches"] == ["main"]
-    assert "types" not in on["pull_request"]
+    # `labeled` exists only for the heavy label gate (see ci.yml).
+    assert on["pull_request"]["types"] == [
+        "opened",
+        "synchronize",
+        "reopened",
+        "labeled",
+    ]
     assert on["push"]["branches"] == ["main"]
 
 
