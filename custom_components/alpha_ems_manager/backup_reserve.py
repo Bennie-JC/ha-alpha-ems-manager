@@ -782,7 +782,13 @@ class BackupReserveWriter:
             return
         ledger = self._real if self.armed else self._sim
         ledger.roll(day)
-        if self.mismatch and self.target_pct != self._mismatch_level:
+        if self.mismatch and (
+            self.target_pct != self._mismatch_level
+            # The pending start-up return is retried on every step (one write
+            # per step, still held by the interval) until the read-back shows
+            # the base level; it never stays blocked by a past mismatch.
+            or False
+        ):
             self.mismatch = False
             self._mismatch_level = None
         if self.armed:

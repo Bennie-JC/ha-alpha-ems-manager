@@ -213,7 +213,7 @@ async def test_expired_start_is_not_written_during_an_outage(
 
 
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
-async def test_expired_start_failed_write_leaves_the_raise_unended(
+async def test_expired_start_failed_write_is_retried_on_later_steps(
     reserve, emergency
 ) -> None:
     hub = FakeHub()
@@ -225,9 +225,22 @@ async def test_expired_start_failed_write_leaves_the_raise_unended(
     assert len(hub.writes) == 1  # no retry loop inside one step
     assert writer.mismatch
     assert writer._fin_raised and writer._start_return_pending
+    # inside the interval: held back, not written
+    await _step(writer, T0 + timedelta(minutes=5), reserve)
+    assert len(hub.writes) == 1
+    # next step after the interval: retried, once per step, still unended
     await _step(writer, T0 + timedelta(minutes=20), reserve)
-    assert len(hub.writes) == 1  # the mismatch block holds; still unended
+    assert len(hub.writes) == 2
     assert writer._fin_raised and writer._start_return_pending
+    # the inverter now honours the write: the return completes, no more writes
+    hub.drop_write = False
+    await _step(writer, T0 + timedelta(minutes=40), reserve)
+    assert len(hub.writes) == 3
+    assert [lvl for _, lvl in hub.writes] == [emergency] * 3
+    assert not writer.mismatch
+    assert not writer._fin_raised and not writer._start_return_pending
+    await _step(writer, T0 + timedelta(minutes=60), reserve)
+    assert len(hub.writes) == 3
 
 
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
