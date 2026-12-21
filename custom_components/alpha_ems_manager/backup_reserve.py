@@ -787,7 +787,7 @@ class BackupReserveWriter:
             # The pending start-up return is retried on every step (one write
             # per step, still held by the interval) until the read-back shows
             # the base level; it never stays blocked by a past mismatch.
-            or False
+            or (self._start_return_pending and self._fin_raised)
         ):
             self.mismatch = False
             self._mismatch_level = None
