@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import MIN_LEARNED_DEMAND_CONFIDENCE
 from custom_components.alpha_ems_manager.ems.energy.load_flow import LoadFlow, separate
 from custom_components.alpha_ems_manager.ems.forecast.device_demand import (
     QUARTERS_PER_DAY,
@@ -48,7 +49,7 @@ def test_gaps_and_nan_ignored_not_zero():
     out = learn_device_demand([flow], ROLES)
     assert out["boiler"].kwh_per_day == pytest.approx(9.6, rel=0.02)
     assert out["ev"].kwh_per_day == pytest.approx(19.2, rel=0.02)
-    full = learn_device_demand([_flow(10)], ROLES)
+    full = learn_device_demand([_flow(12, gap_at=range(0, 200))], ROLES)
     assert out["ev"].confidence < full["ev"].confidence
 
 
@@ -69,4 +70,84 @@ def test_shares_capped_when_components_exceed_total():
         residual=(-0.1,) * n,
     )
     out = learn_device_demand([flow], ROLES)
+    assert sum(d.share_of_house_load for d in out.values()) <= 1.0 + 1e-9
+
+
+def _staggered(ev_days, boiler_days, boiler_gap=(), unassigned=0.0, boiler=True):
+    """EV sampled for ``ev_days``; boiler only for the last ``boiler_days``."""
+    n = ev_days * QUARTERS_PER_DAY
+    start = (ev_days - boiler_days) * QUARTERS_PER_DAY
+    b = [None] * start + [0.1] * (n - start)
+    for i in boiler_gap:
+        b[i] = None
+    comps = {"ev": [0.2] * n}
+    if boiler:
+        comps["boiler"] = b
+    if unassigned:
+        comps["other"] = [unassigned] * n
+    total = [0.2 + (0.1 if boiler else 0.0) + unassigned] * n
+    return LoadFlow(
+        total=tuple(total),
+        base=(0.0,) * n,
+        components={k: tuple(v) for k, v in comps.items()},
+        residual=(0.0,) * n,
+    )
+
+
+def test_new_boiler_does_not_lower_ev_confidence():
+    with_boiler = learn_device_demand([_staggered(28, 8)], ROLES)
+    without = learn_device_demand([_staggered(28, 8, boiler=False)], ROLES)
+    assert with_boiler["ev"].confidence == 1.0
+    assert with_boiler["ev"].confidence == without["ev"].confidence
+    assert with_boiler["ev"].confidence >= MIN_LEARNED_DEMAND_CONFIDENCE
+
+
+def test_new_boiler_reported_with_own_window_confidence():
+    boiler = learn_device_demand([_staggered(28, 8)], ROLES)["boiler"]
+    assert boiler.confidence == 0.2857
+    assert boiler.confidence < MIN_LEARNED_DEMAND_CONFIDENCE
+    assert boiler.kwh_per_day == pytest.approx(9.6, rel=0.01)
+
+
+def test_boiler_reaches_threshold_at_fourteen_days():
+    out = learn_device_demand([_staggered(28, 14)], ROLES)["boiler"]
+    assert out.confidence == 0.5
+    assert out.confidence >= MIN_LEARNED_DEMAND_CONFIDENCE
+    assert learn_device_demand([_staggered(28, 13)], ROLES)["boiler"].confidence < 0.5
+
+
+def test_gap_in_role_window_lowers_coverage_gap_before_does_not():
+    start = 20 * QUARTERS_PER_DAY
+    inside = learn_device_demand(
+        [_staggered(28, 8, boiler_gap=range(start, start + 96))], ROLES
+    )["boiler"]
+    assert inside.confidence < 0.2857
+    before = learn_device_demand([_staggered(28, 8)], ROLES)["boiler"]
+    assert before.confidence == 0.2857
+
+
+def test_unassigned_only_counts_in_role_window():
+    out = learn_device_demand([_staggered(28, 8, unassigned=0.1)], ROLES)
+    # other starts with the EV, so it is in the EV window and in the boiler's
+    assert out["ev"].confidence == pytest.approx(1.0 - 0.1 / 0.4, abs=1e-4)
+    assert out["boiler"].confidence == pytest.approx(8 / 28 * 0.75, abs=1e-4)
+    late = _staggered(28, 8)
+    n = 28 * QUARTERS_PER_DAY
+    start = 20 * QUARTERS_PER_DAY
+    other = tuple([None] * start + [0.1] * (n - start))
+    flow = LoadFlow(
+        total=tuple([0.3] * start + [0.4] * (n - start)),
+        base=late.base,
+        components={**late.components, "other": other},
+        residual=late.residual,
+    )
+    out = learn_device_demand([flow], ROLES)
+    # the unassigned load only exists in the last 8 days, which the EV window
+    # shares with it; the first 20 days stay fully attributed
+    assert out["ev"].confidence > 0.85
+    assert out["boiler"].confidence == pytest.approx(8 / 28 * 0.75, abs=1e-4)
+
+
+def test_shares_never_exceed_one_with_staggered_roles():
+    out = learn_device_demand([_staggered(28, 8)], ROLES)
     assert sum(d.share_of_house_load for d in out.values()) <= 1.0 + 1e-9
