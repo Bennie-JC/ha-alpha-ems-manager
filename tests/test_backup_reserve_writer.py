@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager import alphaess_device as device
 from custom_components.alpha_ems_manager import backup_reserve as br
 from custom_components.alpha_ems_manager.backup_reserve import (
     FALLBACK_EMERGENCY_PCT,
+    FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_MIN_HOLD_S,
@@ -448,6 +449,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "financial_writes_remaining",
         "financial_slots_reserved",
         "write_log_today",
+        "financial_write_summary",
         "financial_target",
         "financial_target_capped",
         "financial_until",
@@ -1095,7 +1097,7 @@ class _Clock:
 
 
 async def _iso_step(
-    writer, clk: _Clock, target, *, hours=2.0, outage=False, soc=90.0
+    writer, clk: _Clock, target, *, hours=2.0, outage=False, soc=90.0, benefit=None
 ) -> None:
     await writer.async_step(
         now=clk.t,
@@ -1109,6 +1111,7 @@ async def _iso_step(
         financial_target=target,
         financial_until=None if target is None else clk.t + hours * 3600.0,
         soc_pct=soc,
+        financial_benefit_eur=benefit,
     )
 
 
@@ -1479,6 +1482,7 @@ def test_four_financial_writes_exhaust_the_budget_and_are_logged() -> None:
             "kind": "financial",
             "reason": "written",
             "source": "financial_plan",
+            "benefit_eur": None,
         }
         for i in range(4)
     ]
@@ -1538,7 +1542,8 @@ async def test_a_real_write_is_logged_with_its_decision_reason(
     assert entry["kind"] == "financial"
     assert entry["level"] == hub.writes[-1][1]
     assert entry["reason"] == writer.last_decision_reason
-    assert set(entry) == {"at", "level", "kind", "reason", "source"}
+    assert set(entry) == {"at", "level", "kind", "reason", "source", "benefit_eur"}
+    assert entry["benefit_eur"] is None
     assert entry["source"] == "financial_plan"
     assert writer.snapshot()["financial_writes_remaining"] == PLAN_CAP - 1
 
@@ -1554,6 +1559,7 @@ def _log_entries(n: int) -> list[dict]:
             "kind": "financial",
             "reason": f"r{i}",
             "source": "financial_plan",
+            "benefit_eur": None,
         }
         for i in range(n)
     ]
@@ -1617,7 +1623,9 @@ def test_junk_write_log_restores_empty_without_raising(bad) -> None:
 def test_an_invalid_item_is_dropped_and_valid_ones_kept() -> None:
     good = {"at": "t", "level": 40, "kind": "k", "reason": None}
     raw = {"day": "d0", "write_log": [{"at": "t", "level": True, "kind": "k"}, good]}
-    assert _restored(raw).snapshot()["write_log_today"] == [{**good, "source": "k"}]
+    assert _restored(raw).snapshot()["write_log_today"] == [
+        {**good, "source": "k", "benefit_eur": None}
+    ]
 
 
 def test_an_old_record_without_write_log_restores_empty() -> None:
@@ -2070,3 +2078,99 @@ async def test_the_soc_cap_wins_over_the_small_drop_rule(
     await _fin(driver, reserve, low, soc=97.6)
     assert driver.writer.target_pct == 97
     assert len(hub.writes) == writes + 1
+
+
+# -- benefit and wasted-write summary -----------------------------------------
+
+
+def test_record_stores_a_float_or_none_benefit_and_junk_gives_none() -> None:
+    ledger = BackupReserveWriter()._real
+    ledger.roll("d0")
+    ledger.record(0.0, "t0", 50, "financial", "r", None, 0.5)
+    ledger.record(1.0, "t1", 50, "financial", "r", None, None)
+    ledger.record(2.0, "t2", 50, "financial", "r", None, "x")  # type: ignore[arg-type]
+    assert [e["benefit_eur"] for e in ledger.write_log] == [0.5, None, None]
+
+
+def test_low_benefit_counts_known_below_minimum_financial_writes_only() -> None:
+    low = FINANCIAL_HOLD_MIN_BENEFIT_EUR / 2
+    ledger = BackupReserveWriter()._real
+    ledger.roll("d0")
+    ledger.record(0.0, "t0", 50, "financial", "r", None, low)
+    ledger.record(1.0, "t1", 50, "financial_reassert", "r", None, 0.0)
+    assert ledger.low_benefit_writes_today == 2
+    ledger.record(2.0, "t2", 50, "financial", "r", None, None)  # unknown
+    ledger.record(3.0, "t3", 50, "financial", "r", None, 5.0)  # worth it
+    ledger.record(4.0, "t4", 50, "financial", "r", None, FINANCIAL_HOLD_MIN_BENEFIT_EUR)
+    ledger.record(5.0, "t5", 40, "emergency", "r", None, low)
+    ledger.record(6.0, "t6", 40, "financial_end", "r", None, low)
+    assert ledger.low_benefit_writes_today == 2
+
+
+def test_hold_skips_count_each_window_once_per_reason() -> None:
+    writer = BackupReserveWriter()
+    for _ in range(3):
+        writer.note_hold_skip("hold_too_short", "w1", "d0")
+    writer.note_hold_skip("hold_too_short", "w2", "d0")
+    writer.note_hold_skip("hold_below_min_benefit", "w1", "d0")
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["hold_skips"] == {"hold_too_short": 2, "hold_below_min_benefit": 1}
+    assert writer.skips_unsaved is True
+
+
+def test_summary_round_trips_and_resets_with_the_day() -> None:
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_too_short", "w1", "d0")
+    writer._real.record(0.0, "t0", 50, "financial", "r", None, 0.001)
+    stored = writer.to_dict()
+    again = _restored(stored)
+    assert again.snapshot()["financial_write_summary"] == {
+        "low_benefit_writes": 1,
+        "hold_skips": {"hold_too_short": 1},
+    }
+    assert again.snapshot()["write_log_today"] == writer.snapshot()["write_log_today"]
+    assert again._real.write_log[0]["benefit_eur"] == 0.001
+    other = _restored(stored, day="d1")
+    assert other.snapshot()["financial_write_summary"] == {
+        "low_benefit_writes": 0,
+        "hold_skips": {},
+    }
+    writer._real.roll("d1")
+    assert writer.snapshot()["financial_write_summary"] == {
+        "low_benefit_writes": 0,
+        "hold_skips": {},
+    }
+
+
+def test_an_old_entry_without_benefit_restores_with_none_and_junk_is_dropped() -> None:
+    old = {k: v for k, v in _log_entries(1)[0].items() if k != "benefit_eur"}
+    raw = {
+        "day": "d0",
+        "write_log": [old],
+        "low_benefit_writes_today": "x",
+        "hold_skips_today": {"a": 2, "b": -1, "c": "x", 5: 1},
+    }
+    writer = _restored(raw)
+    assert writer._real.write_log[0]["benefit_eur"] is None
+    assert writer._real.low_benefit_writes_today == 0
+    assert writer._real.hold_skips_today == {"a": 2}
+
+
+async def _write_sequence(hub, benefit) -> list:
+    hub.writes.clear()
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 60.0, benefit=benefit)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, 75.0, benefit=benefit)
+    clk.t += MIN_WRITE_INTERVAL_S
+    await _iso_step(writer, clk, None, benefit=benefit)
+    return list(hub.writes)
+
+
+@pytest.mark.parametrize("benefit", [0.0, 5.0])
+async def test_write_decisions_do_not_depend_on_the_benefit(
+    hub, armed_constants, benefit
+) -> None:
+    baseline = await _write_sequence(hub, None)
+    assert len(baseline) >= 2
+    assert await _write_sequence(hub, benefit) == baseline
