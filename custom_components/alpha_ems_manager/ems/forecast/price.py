@@ -47,6 +47,7 @@ class PriceForecast:
     series: ForecastSeries
     quality: Literal["ok", "low"]
     last_published: datetime
+    days: int = 0
 
 
 def _require_aware(name: str, value: datetime) -> None:
@@ -228,5 +229,8 @@ class PriceForecaster:
             p90=tuple(p90),
         )
         return PriceForecast(
-            series=series, quality=quality, last_published=last_published
+            series=series,
+            quality=quality,
+            last_published=last_published,
+            days=model.days,
         )

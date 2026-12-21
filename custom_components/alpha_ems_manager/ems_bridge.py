@@ -257,6 +257,11 @@ class BridgeSnapshot:
     filled_with_published_market: int = 0
     supplier_today_state: str | None = None
     supplier_tomorrow_state: str | None = None
+    # How the prices after the published horizon were extended: ``profile``
+    # (weekday profile), ``flat`` (fallback, under 7 history days) or ``none``.
+    forecast_mode: str | None = None
+    forecast_history_days: int | None = None
+    forecast_quality: str | None = None
     # Aligned with ``import_prices`` (supplier quarters only, may be shorter):
     # True when the quarter is priced under net metering, and the feed-in price
     # the same quarter would earn outside it (None when unknown). Both are empty
