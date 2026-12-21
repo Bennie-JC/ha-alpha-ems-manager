@@ -1139,3 +1139,47 @@ def test_handover_flags_the_writer_and_the_gate_follows(
         assert out["charge_ahead"] is ahead
         assert out["protects_charge"] is protects
         assert writer.financial_hold_available is True
+
+
+@requires_solver
+@pytest.mark.parametrize("reserve_state", ["off", "on-not-raised", "on-raised"])
+@pytest.mark.parametrize(
+    ("prices", "minutes", "ahead", "protects"),
+    [
+        ([0.10] * 4 + [0.60] * 4, 0, True, True),  # hold -> charge
+        ([0.10, 0.10, 0.60, 0.60, 0.60, 0.05, 0.05, 0.60], 15, True, False),
+    ],
+)
+def test_handover_flags_from_real_lp_series_rows(
+    prices, minutes, ahead, protects, reserve_state
+) -> None:
+    """Lesson dba1b7e5: real plan rows through the real handover and gate."""
+    problem = _problem(prices, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    now = START + timedelta(minutes=minutes)
+    writer = BackupReserveWriter()
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: {
+            "off": None,
+            "on-not-raised": 20.0,
+            "on-raised": 40.0,
+        }[reserve_state],
+        backup_reserve=writer,
+    )
+    handover = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    writer._real.day = now.date().isoformat()
+    writer._real.financial_today = FINANCIAL_MAX_WRITES_PER_DAY - 2
+    out = handover(now)
+    assert (writer.charge_ahead, writer.protects_charge) == (ahead, protects)
+    # one slot left under the old rule; the reserved one blocks the intraday hold
+    assert writer.financial_hold_available is protects
+    assert bool(out) is protects
+    if protects:
+        assert out["protects_charge"] is True

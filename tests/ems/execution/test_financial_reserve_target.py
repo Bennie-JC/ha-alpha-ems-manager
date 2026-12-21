@@ -253,3 +253,27 @@ def test_hold_window_protects_charge_only_when_it_ends_at_a_charge() -> None:
     assert hold_window_protects_charge(to_discharge, START) is False
     assert hold_window_protects_charge(open_end, START) is False
     assert hold_window_protects_charge(not_hold, START) is False
+
+
+@requires_solver
+def test_real_lp_series_rows_classify_protection_and_intraday_holds() -> None:
+    """Lesson dba1b7e5: the charge helpers read real ``lp_series_rows`` output."""
+    keep = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    rows = lp_series_rows(build_plan_view(solve_plan(keep), keep, START), None, True)
+    # hold, hold, charge, hold, discharge...: the window at START ends at the charge
+    assert [r["action"] for r in rows][:3] == ["hold", "hold", "charge"]
+    assert charge_ahead(rows, START, 24 * 3600.0) is True
+    assert hold_window_protects_charge(rows, START) is True
+    # the hold after the charge ends at a discharge, and no charge lies ahead
+    last_hold = START + timedelta(minutes=45)
+    assert hold_window_protects_charge(rows, last_hold) is False
+    assert charge_ahead(rows, last_hold, 24 * 3600.0) is False
+    # a plan with a later charge: the hold now is an intraday hold
+    prices = [0.10, 0.10, 0.60, 0.60, 0.60, 0.05, 0.05, 0.60]
+    later = _problem(prices, soc0=5.0, load=1.0)
+    rows = lp_series_rows(build_plan_view(solve_plan(later), later, START), None, True)
+    now = START + timedelta(minutes=15)
+    assert rows[1]["action"] == "hold"
+    assert rows[2]["action"] == "self_consume"
+    assert charge_ahead(rows, now, 24 * 3600.0) is True
+    assert hold_window_protects_charge(rows, now) is False
