@@ -17420,13 +17420,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             no_battery_cost, no_battery_reason = self._no_battery_cost(
                 record, day, limits
             )
-            wear = throughput = None
+            wear = throughput = wear_rate = cpy_known = None
             for sealed in self.ems_shadow.net_return.sealed_days():
                 if sealed.date == iso:
                     # ``SealedDay.wear_eur`` is a negative return component; the
                     # finance row carries wear as a positive cost.
                     wear = None if sealed.wear_eur is None else -sealed.wear_eur
                     throughput = sealed.throughput_dc_kwh
+                    # The rate the day was sealed at, not the live resolver's.
+                    wear_rate = getattr(sealed, "wear_rate_eur_per_dc_kwh", None)
+                    inputs = getattr(sealed, "wear_inputs", None)
+                    if isinstance(inputs, Mapping):
+                        cpy_known = inputs.get("cpy_known")
                     break
             row = build_day_row(
                 day,
@@ -17440,6 +17445,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     throughput, getattr(self.config, "battery_capacity_kwh", None)
                 ),
                 settlement_assumptions(self),
+                wear_rate=wear_rate,
+                wear_cpy_known=cpy_known,
             )
             store.put_row(iso, encode_row(row))
         except Exception as err:
