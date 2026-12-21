@@ -450,8 +450,40 @@ def test_ev_expectation_cards_need_ev_planning():
     for key in ("expected_ev_today", "expected_ev_tomorrow"):
         assert key in on
         assert key not in off
-    # The rest of the EV view is untouched.
-    assert "ev_charge_plan" in off
+    # The whole EV view goes with EV planning (see test_ev_view_needs_ev_planning).
+    assert "ev_charge_plan" in on
+    assert "ev_charge_plan" not in off
+
+
+def test_ev_view_needs_ev_planning():
+    """Without EV planning the planning sensors do not exist: no EV view."""
+    assert "ev" in _paths(_build(FULL))
+    off = dataclasses.replace(FULL, ev_planning=False)
+    assert "ev" not in _paths(_build(off))
+    assert "ev_charge_plan" not in _requested_keys(off)
+
+
+def test_start_advice_needs_a_deferrable_device():
+    """The prices card lists the start advice only when its sensor exists."""
+    on = _requested_keys(FULL)
+    off = _requested_keys(dataclasses.replace(FULL, has_start_advice=False))
+    assert "ng_start_advice_time" in on
+    assert "ng_start_advice_time" not in off
+    assert "import_price" in off
+
+
+def test_prices_card_title_follows_start_advice():
+    def titles(profile):
+        return [
+            c.get("title")
+            for c in _cards(_build(profile))
+            if c.get("type") == "entities"
+        ]
+
+    assert "Prices and start advice" in titles(FULL)
+    off = titles(dataclasses.replace(FULL, has_start_advice=False))
+    assert "Prices and start advice" not in off
+    assert "Prices" in off
 
 
 def test_learning_card_shows_the_reliability_reason_while_unknown():

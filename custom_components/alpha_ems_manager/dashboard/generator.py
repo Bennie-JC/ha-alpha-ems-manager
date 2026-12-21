@@ -719,7 +719,7 @@ def build_dashboard(
             )
         )
 
-    if profile.has_ev:
+    if profile.has_ev and profile.ev_planning:
         views.append(
             (
                 "ev",
@@ -763,9 +763,17 @@ def build_dashboard(
                     keys(
                         const.SENSOR_IMPORT_PRICE,
                         const.SENSOR_EXPORT_PRICE,
-                        const.SENSOR_NG_START_ADVICE_TIME,
+                        *(
+                            (const.SENSOR_NG_START_ADVICE_TIME,)
+                            if profile.has_start_advice
+                            else ()
+                        ),
                     ),
-                    t("card_prices_start_advice"),
+                    t(
+                        "card_prices_start_advice"
+                        if profile.has_start_advice
+                        else "card_prices"
+                    ),
                 ),
                 _price_source_card(e, t),
                 _history(
