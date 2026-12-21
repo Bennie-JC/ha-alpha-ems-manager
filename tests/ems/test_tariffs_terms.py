@@ -577,3 +577,32 @@ def test_unconfirmed_kind_blocks_only_when_decision_relevant(kind, blocks):
     out, gate = verdict(_terms(components={kind}))
     assert out.confirmed and out.reasons == () and out.notices == ()
     assert gate.tariff_status == "confirmed" and gate.blocked_steps == 0
+
+
+def test_gate_first_blocked_date_partial_global_and_none():
+    from datetime import date, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    # 23:00 UTC on 31 Dec is already 00:00 local on 1 Jan 2027
+    first = datetime(2026, 12, 31, 22, 0, tzinfo=ZoneInfo("UTC"))
+    starts = [first + timedelta(minutes=15 * i) for i in range(12)]
+
+    def gate(blocked, global_block):
+        return build_tariff_gate(starts, tz, {}, ["r"], blocked, global_block, 4, False)
+
+    partial = gate([i >= 6 for i in range(12)], False)
+    assert partial.first_blocked_date == date(2027, 1, 1)
+    assert partial.blocked_steps == 6
+    assert partial.safe_behaviour == "truncate_horizon"
+    glob = build_tariff_gate(starts, tz, {}, ["r"], [False] * 12, True, None, False)
+    assert glob.first_blocked_date == date(2026, 12, 31)
+    assert glob.blocked_steps == 12
+    assert glob.safe_behaviour == "block_arbitrage"
+    none = build_tariff_gate(starts, tz, {}, [], [False] * 12, False, None, True)
+    assert none.first_blocked_date is None
+    assert none.blocked_steps == 0 and none.safe_behaviour == "none"

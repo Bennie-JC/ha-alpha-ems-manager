@@ -282,6 +282,19 @@ _PLANNING_BASIS = {
 }
 
 
+def _awaiting_components(reasons: Any) -> list[str]:
+    """Component kinds the gate awaits, from its reasons (kinds only)."""
+    prefix = "unconfirmed_supplier_profile:"
+    kinds = {
+        r[len(prefix) :]
+        for r in reasons
+        if r.startswith(prefix) and r[len(prefix) :] != "fixed_monthly"
+    }
+    if "missing_energy_tax" in reasons:
+        kinds.add("energy_tax")
+    return sorted(kinds)
+
+
 def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
     """The tariff gate of the last plan: ids, statuses, counts and reasons only.
 
@@ -309,6 +322,14 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
             None if gate is None else _PLANNING_BASIS.get(gate.safe_behaviour)
         ),
         "confirmed_quarters": None if gate is None else gate.confirmed_steps,
+        "awaiting_components": (
+            None if gate is None else _awaiting_components(gate.reasons)
+        ),
+        "blocked_from": (
+            None
+            if gate is None or gate.first_blocked_date is None
+            else gate.first_blocked_date.isoformat()
+        ),
         "next_year_missing_kinds": (
             None if check is None else sorted(check.missing_kinds)
         ),
