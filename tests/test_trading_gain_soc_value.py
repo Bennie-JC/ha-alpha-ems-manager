@@ -143,6 +143,91 @@ def test_no_runner_means_a_zero_price():
     assert seen and set(seen) == {0.0}
 
 
+class _Rows:
+    def __init__(self, row):
+        self._row = row
+
+    def get_row(self, iso):
+        return self._row if iso == DAY.isoformat() else None
+
+
+def _missed_args(coord, *, live_wear=None):
+    seen: list[tuple] = []
+    real = missed_mod.missed_value
+
+    def missed(*args):
+        seen.append((args[3], args[4]))
+        return real(*args)
+
+    with patch.object(missed_mod, "missed_value", missed):
+        asyncio.run(missed_mod.async_close_day(coord, DAY, TZ))
+    assert seen
+    return seen
+
+
+def _live_wear(coord):
+    return _missed_args(coord)[0][0]
+
+
+def test_a_sealed_row_rates_override_the_live_ones():
+    coord = _coord(_record())
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(stored_value_now=lambda: 0.25)
+    )
+    live_wear = _live_wear(coord)
+    sealed_wear = live_wear + 0.0123
+    coord.finance_day_store = _Rows(
+        {
+            "stored_value_rate_eur_kwh": 0.11,
+            "wear_rate_eur_per_dc_kwh": sealed_wear,
+        }
+    )
+    assert set(_missed_args(coord)) == {(sealed_wear, 0.11)}
+
+
+def test_a_sealed_day_of_the_accumulator_is_used_without_a_row():
+    coord = _coord(_record())
+    sealed = SimpleNamespace(
+        date=DAY.isoformat(),
+        stored_value_rate_eur_kwh=0.07,
+        wear_rate_eur_per_dc_kwh=0.0456,
+    )
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(
+            stored_value_now=lambda: 0.25, sealed_days=lambda: (sealed,)
+        )
+    )
+    coord.finance_day_store = _Rows(None)
+    assert set(_missed_args(coord)) == {(0.0456, 0.07)}
+
+
+def test_an_open_day_keeps_the_live_rates():
+    coord = _coord(_record())
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(
+            stored_value_now=lambda: 0.25, sealed_days=lambda: ()
+        )
+    )
+    coord.finance_day_store = _Rows(None)
+    live_wear = _live_wear(_coord(_record()))
+    assert set(_missed_args(coord)) == {(live_wear, 0.25)}
+
+
+def test_a_non_finite_sealed_rate_counts_as_open():
+    coord = _coord(_record())
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(stored_value_now=lambda: 0.25)
+    )
+    coord.finance_day_store = _Rows(
+        {
+            "stored_value_rate_eur_kwh": float("nan"),
+            "wear_rate_eur_per_dc_kwh": float("inf"),
+        }
+    )
+    live_wear = _live_wear(_coord(_record()))
+    assert set(_missed_args(coord)) == {(live_wear, 0.25)}
+
+
 def test_the_old_constant_is_gone():
     import custom_components.alpha_ems_manager.ems_insight_inputs as inputs
 
