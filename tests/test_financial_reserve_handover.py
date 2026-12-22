@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from itertools import pairwise
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -21,6 +22,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     FINANCIAL_SMALL_DROP_PCT,
+    RAISE_MAX_WRITES_PER_DAY,
     BackupReserveWriter,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
@@ -1261,3 +1263,151 @@ async def test_near_blocked_row_enters_own_mode_and_never_raises(
     await s.coord._async_backup_reserve_step(_NOW)
     assert (BACKUP_RESERVE_WRITE_REGISTER, 96) not in s.hub.writes
     assert s.coord.backup_reserve.financial_raised_level != 96
+
+
+# -- a night of several non-contiguous charge quarters, then a hold (#3440) ---
+
+_NIGHT_ROWS = (
+    # Three charge quarters, each pair separated by two discharge quarters. A
+    # raise is kept at least FINANCIAL_MIN_HOLD_S (30 min) before it can be
+    # released, so every charge follows two hold quarters. The last charge is
+    # followed by a hold (index 13).
+    "hold",
+    "hold",
+    "charge",
+    "discharge",
+    "discharge",
+    "hold",
+    "hold",
+    "charge",
+    "discharge",
+    "discharge",
+    "hold",
+    "hold",
+    "charge",
+    "hold",
+    "hold",
+    "discharge",
+    "discharge",
+)
+_NIGHT_CHARGES = [i for i, k in enumerate(_NIGHT_ROWS) if k == "charge"]
+_NIGHT_FINAL_HOLD = 13
+
+
+def _night_view() -> LpPlanView:
+    steps = tuple(
+        _plan_step(
+            i,
+            charge=_CHARGE_AC_KWH if kind == "charge" else 0.0,
+            discharge=1.0 if kind == "discharge" else 0.0,
+        )
+        for i, kind in enumerate(_NIGHT_ROWS)
+    )
+    n = len(steps)
+    return LpPlanView(
+        anchor=_NOW,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.2,) * n,
+        export_price=(0.05,) * n,
+        load_kwh=(0.1,) * n,
+        pv_kwh=(0.0,) * n,
+        soc0_kwh=9.64,
+    )
+
+
+def _night_time(i: int) -> datetime:
+    """Quarter ``i`` of the night, one second in, so steps are over 15 min apart."""
+    return _NOW + timedelta(minutes=15 * i, seconds=i + 1)
+
+
+async def _drive_night(s, emergency, soc, *, up_to: int) -> None:
+    """Step the real writer once per quarter (15 min apart) up to ``up_to``.
+
+    The SoC is 80 in a charge quarter (the charge can start, so the raise is
+    released) and 96.4 elsewhere (a hold raises to 96).
+    """
+    for i in range(up_to + 1):
+        soc[0] = 80.0 if _NIGHT_ROWS[i] == "charge" else 96.4
+        now = _night_time(i)
+        with freeze_time(now):
+            await s.coord._async_backup_reserve_step(now)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_hold_after_the_last_of_several_charges_is_restored(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    soc = [96.4]
+    _real_step_setup(s, _night_view(), soc, emergency)
+    writer = s.coord.backup_reserve
+    # A clean day: the fixture's stored writer already counts one raise.
+    writer._real.financial_today = 0
+    writer._real.financial_reassert_today = 0
+    assert len(_NIGHT_CHARGES) == 3
+    assert all(b - a >= 3 for a, b in pairwise(_NIGHT_CHARGES))
+    emergency_before = writer.snapshot()["writes_today_emergency"]
+
+    # Three plan raises and three releases, up to the last release.
+    await _drive_night(s, emergency, soc, up_to=_NIGHT_CHARGES[-1])
+    snap = writer.snapshot()
+    assert snap["writes_today_financial"] == 3
+    assert snap["writes_today_financial_reassert"] == 0
+    assert [lvl for _, lvl in s.hub.writes[::2]] == [96, 96, 96]
+    assert len(s.hub.writes) == 6
+    assert s.hub.writes[-1][1] < 96  # the last charge released the raise
+    assert writer.financial_hold_available is False  # plan budget spent
+    assert writer.financial_restore_available(
+        _night_time(_NIGHT_FINAL_HOLD).timestamp()
+    )
+
+    # The hold after the last charge is written again, as a restore.
+    await _drive_night_hold(s, soc, _NIGHT_FINAL_HOLD)
+    snap = writer.snapshot()
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    assert snap["writes_today_financial"] == 3
+    assert snap["writes_today_financial_reassert"] == 1
+    assert snap["writes_today_emergency"] == emergency_before
+    assert snap["writes_today_financial"] + snap["writes_today_financial_reassert"] <= (
+        RAISE_MAX_WRITES_PER_DAY
+    )
+    assert writer.financial_raised_level == 96
+    assert {a for a, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+    assert not {a for a, _ in s.hub.writes} & set(NEVER_WRITE_REGISTERS)
+    assert all(lvl >= max(int(emergency), 10) for _, lvl in s.hub.writes)
+
+
+async def _drive_night_hold(s, soc, index: int) -> None:
+    soc[0] = 96.4
+    now = _night_time(index)
+    with freeze_time(now):
+        await s.coord._async_backup_reserve_step(now)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_no_hold_write_after_several_charges_at_the_combined_cap(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """Boundary: with the combined cap spent the hold is not written again."""
+    s = setup
+    soc = [96.4]
+    _real_step_setup(s, _night_view(), soc, emergency)
+    writer = s.coord.backup_reserve
+    writer._real.financial_today = 0
+    writer._real.financial_reassert_today = 0
+    await _drive_night(s, emergency, soc, up_to=_NIGHT_CHARGES[-1])
+    writer._real.financial_reassert_today = (
+        RAISE_MAX_WRITES_PER_DAY - writer.snapshot()["writes_today_financial"]
+    )
+    now_ts = _night_time(_NIGHT_FINAL_HOLD).timestamp()
+    assert writer.financial_restore_available(now_ts) is False
+    before = list(s.hub.writes)
+    reassert = writer.snapshot()["writes_today_financial_reassert"]
+    await _drive_night_hold(s, soc, _NIGHT_FINAL_HOLD)
+    assert s.hub.writes == before
+    snap = writer.snapshot()
+    assert snap["writes_today_financial_reassert"] == reassert
+    assert snap["writes_today_financial"] + reassert <= RAISE_MAX_WRITES_PER_DAY
