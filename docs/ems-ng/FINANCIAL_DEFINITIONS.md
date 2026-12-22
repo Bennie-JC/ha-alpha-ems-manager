@@ -63,9 +63,11 @@ unchanged: the two-route sum check uses it. `cash_saving_eur` and `net_result_eu
 not redefined. Old rows decode it as `None`.
 Load-basis offset: `load_basis_offset_eur` is the no-battery net cash of the day on the
 house load minus the same on the AC load (house load less the modelled conversion loss),
-the two zero-lines behind `cash_saving_eur` and `cost_without_battery_eur`. It equals the
-conversion loss priced at the import price (the loss is counted once). It is information
-only: in no sum, not in `NUMERIC_FIELDS`, `REQUIRED_FIELDS` or the aggregates, and no basis
+the two zero-lines behind `cash_saving_eur` and `cost_without_battery_eur`. Per quarter
+it is the modelled loss priced at the import price when the quarter imports on both loads,
+at the export price when it exports on both, and a blend when the quarter crosses from
+import to export. So it is not the loss at the import price alone (`conversion_loss_eur`),
+and the loss is counted once. It is information only: in no sum, not in `NUMERIC_FIELDS`, `REQUIRED_FIELDS` or the aggregates, and no basis
 is rewritten. `None` when either window is unavailable; old rows decode it as `None`.
 Sign and basis:
 

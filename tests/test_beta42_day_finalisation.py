@@ -918,6 +918,14 @@ def _hand_loss_kwh(coordinator, record, limits, i) -> float:
     return max(0.0, delta) * (1 / eta - 1) + max(0.0, -delta) * (1 - eta)
 
 
+def _load_basis_offset(*args):
+    from custom_components.alpha_ems_manager.coordinator import (
+        _load_basis_offset as offset,
+    )
+
+    return offset(*args)
+
+
 def _expected_no_battery_cost(coordinator, record, day, limits=None) -> float:
     # Hand calculation per quarter on the AC load (house load less the modelled
     # conversion loss): max(load - pv, 0) * buy - max(pv - load, 0) * sell
@@ -1091,14 +1099,53 @@ async def test_sealed_row_carries_the_load_basis_offset(sealable) -> None:
         ac.realized_no_battery_net_cash_eur
     )
     assert row["sum_check"] == "ok"
+    assert row["gross_cash_saving_eur"] == pytest.approx(
+        row["cash_saving_eur"] + row["conversion_loss_eur"]
+    )
+    assert (
+        row["gross_cash_saving_eur"]
+        - row["conversion_loss_eur"]
+        - row["wear_eur"]
+        + row["stored_value_eur"]
+    ) == pytest.approx(row["net_result_eur"])
     assert "load_basis_offset_eur" not in row["reasons"]
+
+
+def test_load_basis_offset_is_the_loss_priced_per_quarter_regime(sealable) -> None:
+    """Per quarter: house-load cash minus AC-load cash, by hand.
+
+    A quarter that imports on both loads prices its loss at the import price, a
+    quarter that exports on both at the export price, and a quarter that crosses
+    from import to export blends the two. The offset is therefore not the loss at
+    the import price alone.
+    """
+    coordinator, plan, yesterday, _today = sealable
+    limits = plan.state.limits
+    record = coordinator.store.days[yesterday]
+    buy, sell, _basis = coordinator._prices_for_day(yesterday, record.interval_count)
+
+    def cash(load: float, pv: float, i: int) -> float:
+        return buy[i] * max(0.0, load - pv) - sell[i] * max(0.0, pv - load)
+
+    expected = import_priced = 0.0
+    regimes = set()
+    for i in range(record.interval_count):
+        house = record.total_load_at(i)
+        pv = record.pv_at(i) or 0.0
+        loss = _hand_loss_kwh(coordinator, record, limits, i)
+        expected += cash(house, pv, i) - cash(max(0.0, house - loss), pv, i)
+        import_priced += loss * buy[i]
+        if loss > 0:
+            regimes.add("import" if house - loss > pv else "export")
+    assert regimes == {"import", "export"}
+    offset = _load_basis_offset(coordinator, record, yesterday, limits)
+    assert offset == pytest.approx(expected, abs=1e-3)
+    assert offset != pytest.approx(import_priced, abs=0.01)
 
 
 def test_load_basis_offset_is_zero_without_loss_and_none_without_window(
     sealable,
 ) -> None:
-    from custom_components.alpha_ems_manager.coordinator import _load_basis_offset
-
     coordinator, plan, yesterday, _today = sealable
     limits = plan.state.limits
     record = coordinator.store.days[yesterday]
