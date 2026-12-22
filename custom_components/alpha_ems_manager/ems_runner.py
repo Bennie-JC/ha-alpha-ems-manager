@@ -817,10 +817,28 @@ PRICE_SOURCE_LOCAL = "local_forecast"
 _SAMPLE_RETENTION = timedelta(days=3)
 
 
-_EV_CONNECTED = frozenset({"on", "connected", "plugged_in", "charging", "true"})
+_EV_CONNECTED = frozenset(
+    {
+        "on",
+        "connected",
+        "plugged_in",
+        "charging",
+        "true",
+        "awaiting_start",
+        "ready_to_charge",
+        "completed",
+    }
+)
 _EV_DISCONNECTED = frozenset(
     {"off", "disconnected", "unplugged", "not_connected", "false"}
 )
+#: Status words that mean the sensor itself is faulty: unknown, no fallback.
+_EV_STATUS_ERROR = frozenset({"error"})
+
+
+def _ev_word(hass: Any, entity_id: Any) -> str:
+    state = hass.states.get(entity_id)
+    return str(getattr(state, "state", "") or "").strip().lower()
 
 
 def ev_options(coordinator: Any) -> dict[str, Any]:
@@ -856,8 +874,10 @@ def read_ev_state(
 ) -> EvState:
     """Read the configured charger and car entities as plain values (no HA types).
 
-    A missing entity, ``unavailable``, ``unknown`` or any state that is not a
-    known connected/disconnected word is unknown (``connected`` is None). The
+    ``ev_state_entity`` is read first; ``ev_charger_entity`` is the fallback
+    when it is unset or has no known word. A missing entity, ``unavailable``,
+    ``unknown`` or any state that is not a known connected/disconnected word is
+    unknown (``connected`` is None). The
     optional SoC, power and energy sensors carry a health (``ems.ev.health``).
     """
     now = now or datetime.now(UTC)
@@ -874,15 +894,23 @@ def read_ev_state(
         "energy_kwh": energy,
         "energy_health": energy_health,
     }
+    status_id = options.get("ev_state_entity")
+    if status_id:
+        value = _ev_word(hass, status_id)
+        if value in _EV_STATUS_ERROR:
+            return EvState(None, **extra)
+        if value in _EV_CONNECTED:
+            return EvState(True, connected_source="ev_state_entity", **extra)
+        if value in _EV_DISCONNECTED:
+            return EvState(False, connected_source="ev_state_entity", **extra)
     entity_id = options.get("ev_charger_entity")
     if not entity_id:
         return EvState(None, **extra)
-    state = hass.states.get(entity_id)
-    value = str(getattr(state, "state", "") or "").strip().lower()
+    value = _ev_word(hass, entity_id)
     if value in _EV_CONNECTED:
-        return EvState(True, **extra)
+        return EvState(True, connected_source="ev_charger_entity", **extra)
     if value in _EV_DISCONNECTED:
-        return EvState(False, **extra)
+        return EvState(False, connected_source="ev_charger_entity", **extra)
     return EvState(None, **extra)
 
 
