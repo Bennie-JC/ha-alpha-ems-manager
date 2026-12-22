@@ -84,6 +84,7 @@ class _Inp:
 
 
 def _runner(monkeypatch, *, connected=True, outage=None, options=OPTS):
+    options = {**options, "ev_control_stage": "live"}  # shadow adds no LP load
     monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
     monkeypatch.setattr(
         ems_runner, "read_ev_state", lambda *a: EvState(connected, soc=None)

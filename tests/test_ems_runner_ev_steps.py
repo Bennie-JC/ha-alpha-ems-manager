@@ -63,7 +63,9 @@ def test_no_spec_clears_charger():
 
 def _patched_runner(monkeypatch, state):
     """A runner whose EV inputs build a charger; ``state`` is the outage state."""
-    monkeypatch.setattr(ems_runner, "ev_options", lambda c: {})
+    monkeypatch.setattr(
+        ems_runner, "ev_options", lambda c: {"ev_control_stage": "live"}
+    )
     monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: None)
     monkeypatch.setattr(ems_runner, "import_limit_kw", lambda o: None)
     monkeypatch.setattr(ems_runner, "_soc_fraction", lambda o, s: (None, None))
