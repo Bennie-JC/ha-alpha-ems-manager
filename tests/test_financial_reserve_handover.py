@@ -1067,6 +1067,28 @@ def test_the_raise_hands_the_benefit_to_the_writer_as_a_float_or_none(
     assert h.run(START)["financial_benefit_eur"] is None
 
 
+def test_a_hold_step_hands_over_the_holding_benefit_when_known(monkeypatch) -> None:
+    # Right after a restart the explanation can be absent or carry no figure;
+    # the plan's holding benefit is the known estimate for the write log.
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    h.coord.holding_benefit = {"benefit_eur": 0.37}
+    out = h.run(START)
+    assert out["financial_benefit_eur"] == 0.37
+    assert h.coord.notes[-1][1]["benefit_eur"] == 0.37
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    h.coord.decision_explanation = None
+    h.coord.holding_benefit = {"benefit_eur": 0.37}
+    assert h.run(START)["financial_benefit_eur"] == 0.37
+    # the explanation figure still wins; an unknown one stays None
+    h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)
+    h.coord.holding_benefit = {"benefit_eur": 0.37}
+    assert h.run(START)["financial_benefit_eur"] == 0.5
+    for held in (None, {}, {"benefit_eur": None}, {"benefit_eur": float("nan")}):
+        h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+        h.coord.holding_benefit = held
+        assert h.run(START)["financial_benefit_eur"] is None
+
+
 def test_a_window_of_the_minimum_quarters_is_raised(monkeypatch) -> None:
     assert FINANCIAL_HOLD_MIN_QUARTERS == 2
     h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)

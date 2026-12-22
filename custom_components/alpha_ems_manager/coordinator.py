@@ -3754,13 +3754,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             getattr(self, "decision_explanation", None), "benefit_eur", None
         )
         handover_benefit = benefit if isinstance(benefit, float) else None
+        if handover_benefit is None:
+            # A hold step carries its benefit in the holding figure, not in
+            # the decision explanation: use it for the write log when known.
+            held = getattr(self, "holding_benefit", None)
+            held_value = held.get("benefit_eur") if isinstance(held, dict) else None
+            if (
+                isinstance(held_value, float | int)
+                and not isinstance(held_value, bool)
+                and math.isfinite(held_value)
+            ):
+                handover_benefit = float(held_value)
         if note is not None and (previous is None or previous[0] != target):
             note(
                 "financial_decision",
                 value=float(target),
                 source="financial_plan",
                 reason="raise",
-                benefit_eur=benefit if isinstance(benefit, float) else None,
+                benefit_eur=handover_benefit,
                 at=now.isoformat(),
             )
         return {
@@ -3849,7 +3860,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             writer.last_unload_path = path
         _LOGGER.info("Financial reserve released on unload (last_unload_path=%s)", path)
         try:
-            writer.drop_financial()
+            writer.drop_financial(dt_util.now().timestamp())
             async with asyncio.timeout(_RELEASE_FINANCIAL_TIMEOUT_S):
                 await self._async_run_backup_reserve_step(writer, dt_util.now())
         except Exception as err:
