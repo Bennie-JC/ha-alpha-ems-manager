@@ -208,6 +208,35 @@ class ComponentBias:
             c: deque(maxlen=COMPONENT_BIAS_WINDOW) for c in COMPONENTS
         }
 
+    def to_dict(self) -> dict[str, list[list[float]]]:
+        """JSON-safe snapshot: per component the samples as ``[actual, forecast]``."""
+        return {c: [[a, f] for a, f in buf] for c, buf in self._samples.items()}
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> ComponentBias:
+        """Restore a snapshot; corrupt input gives a neutral bias, never raises.
+
+        Each row is validated with the same rules as ``record`` and each
+        component is cut to the newest ``COMPONENT_BIAS_WINDOW`` samples.
+        """
+        bias = cls()
+        if not isinstance(raw, dict):
+            return bias
+        for component in COMPONENTS:
+            rows = raw.get(component)
+            if not isinstance(rows, (list, tuple)):
+                continue
+            for row in rows[-COMPONENT_BIAS_WINDOW:]:
+                try:
+                    actual, forecast = row
+                    if isinstance(actual, bool) or isinstance(forecast, bool):
+                        raise TypeError
+                    actual, forecast = float(actual), float(forecast)
+                except (TypeError, ValueError):
+                    continue
+                bias.record(component, actual, forecast)
+        return bias
+
     def record(self, component: str, actual: float | None, forecast: float) -> None:
         """Add one quarter; skip unknown components and unusable values."""
         buf = self._samples.get(component)

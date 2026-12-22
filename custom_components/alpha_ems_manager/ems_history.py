@@ -35,6 +35,7 @@ LOAD_BASIS_TOTAL = "total"
 LOAD_BASIS_KEY = "load_basis"
 #: Day accumulator of the champion-only load trend (see ems_runtime.learned).
 LOAD_TREND_DAY_KEY = "load_trend_day"
+COMPONENT_BIAS_KEY = "component_bias"
 
 
 def flex_roles(roles: Mapping[str, str] | Iterable[str]) -> frozenset[str]:
@@ -144,11 +145,15 @@ def add_back_flexible(
 
 def ensure_load_basis(state: LearnedState, basis: str) -> LearnedState:
     """``state`` unchanged when its load basis matches, else a copy that drops
-    the learned load bias and the open trend-day accumulator (its quarters were
-    scored on the old basis) and records the new basis."""
+    the learned load bias, the component bias and the open trend-day accumulator
+    (its quarters were scored on the old basis) and records the new basis."""
     if state.extra.get(LOAD_BASIS_KEY, LOAD_BASIS_TOTAL) == basis:
         return state
-    extra = {k: v for k, v in state.extra.items() if k != LOAD_TREND_DAY_KEY}
+    extra = {
+        k: v
+        for k, v in state.extra.items()
+        if k not in (LOAD_TREND_DAY_KEY, COMPONENT_BIAS_KEY)
+    }
     return replace(state, load={}, extra={**extra, LOAD_BASIS_KEY: basis})
 
 

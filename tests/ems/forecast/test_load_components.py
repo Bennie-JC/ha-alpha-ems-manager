@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import date, time, timedelta
 from types import SimpleNamespace
@@ -731,3 +732,57 @@ def test_evening_house_has_lower_quarter_mae_than_flat() -> None:
     mae_flat = float(np.mean(np.abs(_heat_p50(None) - truth)))
     mae_learned = float(np.mean(np.abs(_heat_p50(learned) - truth)))
     assert mae_learned < mae_flat
+
+
+# --- ComponentBias persistence ---------------------------------------------
+
+from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
+    COMPONENT_BIAS_WINDOW,
+    COMPONENTS,
+)
+
+
+def _filled() -> ComponentBias:
+    b = ComponentBias()
+    for i in range(COMPONENT_BIAS_WINDOW + 20):
+        fc = 1.0 + 0.1 * (i % 5)
+        b.record("base", fc * 1.3, fc)
+        b.record("heating", fc * 0.8, fc)
+        if i % 2:
+            b.record("boiler", fc * 1.1, fc)
+    return b
+
+
+def test_bias_roundtrip_gives_same_correction_per_component():
+    b = _filled()
+    restored = ComponentBias.from_dict(json.loads(json.dumps(b.to_dict())))
+    for c in COMPONENTS:
+        assert restored.correction(c) == b.correction(c)
+    assert restored.correction("base") != 1.0
+
+
+def test_bias_snapshot_is_bounded_by_window():
+    raw = _filled().to_dict()
+    assert all(len(rows) <= COMPONENT_BIAS_WINDOW for rows in raw.values())
+    oversized = {"base": [[1.0, 1.0]] * (COMPONENT_BIAS_WINDOW + 50)}
+    restored = ComponentBias.from_dict(oversized).to_dict()
+    assert len(restored["base"]) == COMPONENT_BIAS_WINDOW
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [None, "x", 5, [], {"base": "x"}, {"base": 3}, {"base": [1, 2, 3]}],
+)
+def test_bias_corrupt_input_is_neutral(raw):
+    b = ComponentBias.from_dict(raw)
+    assert all(b.correction(c) == 1.0 for c in COMPONENTS)
+
+
+def test_bias_non_finite_and_bad_rows_are_dropped():
+    rows = [[float("nan"), 1.0], [1.0, float("inf")], [-1.0, 1.0], [1.0, 0.0]]
+    rows += [["a", 1.0], [None, 1.0], [True, 1.0], [1.0], "zz"]
+    rows += [[2.0, 1.0]] * MIN_ERRORS_FOR_BAND
+    b = ComponentBias.from_dict({"base": rows, "other": [[1.0, 1.0]]})
+    assert len(b.to_dict()["base"]) == MIN_ERRORS_FOR_BAND
+    assert b.correction("base") == 2.0
+    assert "other" not in b.to_dict()
