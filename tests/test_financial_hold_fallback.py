@@ -27,6 +27,7 @@ from .ems.integration.conftest import requires_solver
 from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
 from .test_backup_reserve_startup_path import setup  # noqa: F401
 from .test_backup_reserve_writer import Driver, FakeHub, _fin, _writer
+from .test_financial_reserve_handover import _HOLD_LONG, _Handover, _rows
 
 TARGET = 60.0
 
@@ -133,3 +134,35 @@ async def test_the_writer_writes_no_financial_end_during_the_fallback() -> None:
     )
     assert hub.writes == raised
     assert driver.writer.snapshot().get("last_kind") != KIND_FINANCIAL_END
+
+
+def test_a_plan_with_a_discharge_row_ends_the_keep(monkeypatch) -> None:
+    """AC-4: rows present (discharge now) release; empty rows keep (same time)."""
+    h = _Handover(monkeypatch, soc=55.5, rows=_rows(*_HOLD_LONG))
+    assert h.run(START)
+    now = START + timedelta(minutes=5)  # before the remembered end (45 min)
+    h.rows = []
+    assert h.run(now)["financial_target"] == h.coord._financial_last[0]
+    h.rows = _rows((0, "discharge", -3.0), (15, "discharge", -3.0))
+    assert h.run(now) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+
+
+async def test_a_higher_emergency_level_wins_over_the_kept_target() -> None:
+    """AC-7: the kept target (60) is only a floor; emergency 80 is written."""
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    _, handover = _coord()
+    out = handover(START)
+    assert out["financial_target"] == TARGET
+    await _fin(
+        driver,
+        80.0,
+        out["financial_target"],
+        soc=90.0,
+        until=driver.t + 3600.0,
+    )
+    assert driver.writer.target_pct == 80
+    assert all(level != int(TARGET) for _, level in hub.writes)
+    assert all(level >= 80 for _, level in hub.writes)
