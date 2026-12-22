@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.ems.execution.financial_reserve_target 
     financial_reserve_target,
     hold_window_protects_charge,
     hold_window_seconds,
+    next_hold_window,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems_plan_view import (
@@ -277,3 +278,55 @@ def test_real_lp_series_rows_classify_protection_and_intraday_holds() -> None:
     assert rows[2]["action"] == "self_consume"
     assert charge_ahead(rows, now, 24 * 3600.0) is True
     assert hold_window_protects_charge(rows, now) is False
+
+
+# -- next_hold_window (#3469) -------------------------------------------------
+
+_CAP = 12 * 3600.0
+
+
+def test_next_hold_window_finds_the_hold_ahead_and_cuts_at_value_discharge() -> None:
+    rows = [
+        _row(0, "hold"),
+        _row(1, "charge", 5.0),
+        _row(2, "hold"),
+        _row(3, "hold"),
+        _row(4, "discharge", -3.0),
+        _row(5, "hold"),
+    ]
+    now = START + timedelta(minutes=15)
+    assert next_hold_window(rows, now, _CAP) == (
+        START + timedelta(minutes=30),
+        START + timedelta(minutes=60),
+    )
+
+
+def test_next_hold_window_runs_to_the_end_of_the_plan_without_discharge() -> None:
+    rows = [_row(0, "charge", 5.0), _row(1, "hold"), _row(2, "hold")]
+    assert next_hold_window(rows, START, _CAP) == (
+        START + timedelta(minutes=15),
+        START + timedelta(minutes=45),
+    )
+
+
+def test_next_hold_window_none_when_no_hold_ahead() -> None:
+    rows = [_row(0, "hold"), _row(1, "charge", 5.0), _row(2, "charge", 5.0)]
+    assert next_hold_window(rows, START + timedelta(minutes=15), _CAP) is None
+    # the row covering now is not "ahead"
+    assert next_hold_window(rows, START, _CAP) is None
+
+
+def test_next_hold_window_none_without_usable_start_or_clock() -> None:
+    rows = [{"start": None, "action": "hold", "battery_kw": 0.0}]
+    assert next_hold_window(rows, START, _CAP) is None
+    assert next_hold_window([_row(1, "hold")], START.replace(tzinfo=None), _CAP) is None
+    assert next_hold_window([_row(1, "hold")], START, 0.0) is None
+
+
+def test_next_hold_window_is_bounded_by_the_raise_cap() -> None:
+    rows = [_row(1, "hold"), _row(2, "hold")]
+    assert next_hold_window(rows, START, 20 * 60.0) == (
+        START + timedelta(minutes=15),
+        START + timedelta(minutes=20),
+    )
+    assert next_hold_window(rows, START, 15 * 60.0) is None  # starts at the bound
