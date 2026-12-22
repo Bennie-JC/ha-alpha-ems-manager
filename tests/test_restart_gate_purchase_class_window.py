@@ -20,6 +20,7 @@ from tests.test_ems_live_steering import (
     CONFIRMED,
     NOW,
     STEERING_EMS_LP,
+    UNCONFIRMED,
     _outcome,
     _priced_problem,
     _step,
@@ -42,20 +43,24 @@ def _steps(charge_at, discharge_at=(40,)):
     return steps
 
 
-def _gate_round(charge_at, prices=None, *, streak=3):
-    """A restart round (warm marker) through ``LiveSelector.select``."""
+def _gate_round(charge_at, prices=None, *, streak=3, now=NOW, **select_kw):
+    """A restart round through ``LiveSelector.select``.
+
+    ``streak`` is the number of ok solves including this round: a cold start
+    (no marker) needs ``RECOVERY_CYCLES`` of them.
+    """
     selector = ems_runner.LiveSelector()
-    selector.arm_restart(True)
-    selector.chain.ok_streak = streak
+    selector.arm_restart(streak >= ems_runner.RECOVERY_CYCLES)
     selector.problem = _priced_problem(prices or [0.30] * HORIZON)
-    out = selector.select(
-        STEERING_EMS_LP,
-        _outcome(_steps(charge_at)),
-        NOW,
-        tariffs=CONFIRMED,
-        reserve_floor_kwh=FLOOR,
-        reserve_ready=True,
-    )
+    kw = {
+        "tariffs": CONFIRMED,
+        "reserve_floor_kwh": FLOOR,
+        "reserve_ready": True,
+    } | select_kw
+    outcome = _outcome(_steps(charge_at))
+    out = ()
+    for _ in range(max(1, min(streak, ems_runner.RECOVERY_CYCLES - 1))):
+        out = selector.select(STEERING_EMS_LP, outcome, now, **kw)
     return selector, out
 
 
@@ -110,3 +115,42 @@ def test_ac5_diagnostics_carry_the_blocking_row():
     assert _gate_diagnostics(far) is None or (
         _gate_diagnostics(far)["purchase_class_block"] is None
     )
+
+
+STALE = ems_runner.InputGuard(prices_updated_at=NOW - timedelta(days=30))
+
+
+@pytest.mark.parametrize(
+    ("kw", "streak", "failed_guard"),
+    [
+        ({}, 2, None),
+        ({"reserve_ready": False}, 3, "reserve_floor"),
+        ({"tariffs": UNCONFIRMED}, 3, "tariff_confirmed"),
+        ({"guard": STALE}, 3, "inputs_fresh"),
+    ],
+    ids=["streak_2", "reserve_floor", "tariff_unconfirmed", "inputs_stale"],
+)
+def test_ac3_other_guards_hold_the_gate_with_a_far_refused_row(
+    kw, streak, failed_guard
+):
+    selector, out = _gate_round({HORIZON - 1}, streak=streak, **kw)
+    assert out == ()
+    assert selector.gate_pending
+    if failed_guard is not None:
+        assert getattr(selector.gate, failed_guard) is False
+        assert selector.gate.passed is False
+        if failed_guard == "reserve_floor":
+            assert selector.reason == ems_runner.LP_GATE_PENDING
+
+
+def test_window_edge_row_exactly_at_now_plus_window_does_not_block():
+    # A quarter-aligned now: the row at index WINDOW starts exactly at
+    # now + WINDOW quarters (rows start at the 10:00 anchor).
+    now = NOW.replace(minute=0)
+    selector, _ = _gate_round({WINDOW}, now=now)
+    assert selector.gate.purchase_class_ok is True
+    assert selector.gate.purchase_class_block is None
+    assert selector.gate_pending is False
+    # One quarter earlier is inside the window and blocks.
+    inside, _ = _gate_round({WINDOW - 1}, now=now)
+    assert inside.gate.purchase_class_ok is False
