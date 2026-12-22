@@ -13320,6 +13320,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # restart no plan is built: its floor would be the protection floor.
         gate_closed_at_build = self.reserve_gate_state == "closed"
         plan = None if gate_closed_at_build else self._build_battery_plan(**plan_kwargs)
+        # The reserve step reads the LP plan rows through ``lp_plan_view()``, which
+        # is None until the live source is the LP. Remember whether it saw them.
+        lp_view_before_reserve_step = self.lp_plan_view() is not None
         await self._async_backup_reserve_step(now)
 
         # **Written once per past day, and only here. beta.42.**
@@ -13396,6 +13399,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_run_shadow(now, shadow_view)
         self._last_refresh_used_lp = self._lp_ran_this_refresh
         self._lp_ran_this_refresh = False
+        if not lp_view_before_reserve_step and self.lp_plan_view() is not None:
+            # The shadow/LP run just made the LP the live source (cold restart or
+            # LP recovery). Run the reserve step again so the financial hold starts
+            # in this refresh, not one planning round later. Same writer: budget,
+            # write interval and outage gate still apply; the step never raises.
+            await self._async_backup_reserve_step(now)
         if gate_closed_at_build and self.reserve_gate_state != "closed":
             # The runner has since completed its reserve attempt: build the plan
             # once, now, so it carries the resolved reserve (or the protection
