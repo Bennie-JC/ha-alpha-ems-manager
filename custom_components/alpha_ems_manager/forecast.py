@@ -430,6 +430,10 @@ def _blend_slot(
     return weighted_total / weight_total
 
 
+#: Public name of the per-slot window blend, shared with the weather load path.
+blend_slot = _blend_slot
+
+
 def _fill_unknown_intervals(forecast: DayForecast) -> None:
     """Fill the few unobserved intervals from their nearest observed neighbour.
 

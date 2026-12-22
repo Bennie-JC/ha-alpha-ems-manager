@@ -503,3 +503,26 @@ def test_day_payload_without_source_tag_loads_unchanged() -> None:
     assert loaded.to_dict() == payload
     bad = DayRecord.from_dict(date(2026, 1, 1), {**payload, "st": "x"}, "UTC")
     assert bad is not None and bad.source_tag is None
+
+
+def test_previous_release_learned_state_keeps_load_and_trend_day() -> None:
+    """The weather base profile does not change the load basis: nothing is wiped."""
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_history import (
+        ensure_load_basis,
+        load_basis,
+    )
+
+    stored = {
+        "version": 1,
+        "load": {"count": [3, 4], "bias": [1.02, 0.98]},
+        "thermal": {"heating": {"status": "ok", "slope_kwh_per_k": 0.4}},
+        "load_basis": "base:airco,boiler",
+        "load_trend_day": {"day": "2026-12-01"},
+    }
+    state = LearnedState.from_dict(copy.deepcopy(stored))
+    kept = ensure_load_basis(state, load_basis({"boiler", "airco"}))
+    assert kept is state
+    assert kept.load == stored["load"]
+    assert kept.extra["load_trend_day"] == stored["load_trend_day"]
+    assert kept.thermal == stored["thermal"]
