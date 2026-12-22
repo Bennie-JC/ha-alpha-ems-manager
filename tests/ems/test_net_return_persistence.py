@@ -9,7 +9,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.alpha_ems_manager.ems.insight.accounting import aggregate
+from custom_components.alpha_ems_manager.ems.insight.accounting import (
+    aggregate,
+    net_return,
+)
 from custom_components.alpha_ems_manager.ems_runner import (
     SEALED_DAYS_KEPT,
     NetReturnAccumulator,
@@ -396,3 +399,12 @@ def test_sealed_day_soc_fields_default_to_none_in_old_documents() -> None:
     data = {**_sealed_dict(), "soc_start_kwh": float("nan")}
     with pytest.raises(ValueError, match="soc_start_kwh"):
         SealedDay.from_dict(data)
+
+
+def test_a_day_without_flows_keeps_its_soc_and_books_no_stored_value() -> None:
+    # The accumulator buckets only days that hold flows, so an empty day is the
+    # net-return identity itself: the end SoC equals the start SoC.
+    result = net_return([], [], WEAR, 4.2, 0.11)
+    assert result.soc_adjust_eur == 0.0
+    sealed = SealedDay("2027-03-09", 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, True)
+    assert sealed.soc_start_kwh is None and sealed.soc_end_kwh is None
