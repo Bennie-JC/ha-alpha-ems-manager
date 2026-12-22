@@ -1434,6 +1434,30 @@ def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
     return False
 
 
+def _financial_keep_through_fallback(
+    coordinator: Any, soc: float | None, now: datetime
+) -> dict[str, Any]:
+    """Keep a live raise while no plan rows exist (#3558).
+
+    Without steering rows (own mode, modelled prices only, plan missing) the
+    remembered target stays until its original end, bounded by the 12 h cap
+    from the anchor. Nothing is written or reset; a spent end or cap releases.
+    """
+    last = getattr(coordinator, "_financial_last", None)
+    anchor = getattr(coordinator, "_financial_anchor", None)
+    if last is None or anchor is None:
+        return {}
+    target, last_until = last
+    until = min(last_until, anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S))
+    if until <= now:
+        return {}
+    return {
+        "financial_target": float(target),
+        "financial_until": time.monotonic() + (until - now).total_seconds(),
+        "soc_pct": soc,
+    }
+
+
 def _financial_keep_for_charge(
     coordinator: Any, rows: list[dict[str, Any]], soc: float | None, now: datetime
 ) -> dict[str, Any]:
@@ -3801,6 +3825,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not rows and _keep_restored_anchor(self, now):
             return {}  # plan not built yet: the restored anchor waits
         soc = self._read_soc_percent()
+        if not rows:
+            kept = _financial_keep_through_fallback(self, soc, now)
+            if kept:
+                return kept
         # Tell the writer whether a charge lies ahead and whether a raise now
         # would protect it, so an intraday hold keeps a slot back for it.
         ahead = charge_ahead(rows, now, FINANCIAL_CHARGE_PROTECT_HORIZON_S)
