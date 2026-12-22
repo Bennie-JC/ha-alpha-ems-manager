@@ -1,0 +1,85 @@
+"""Tests for the theoretical/achievable/realised return levels (pure)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from custom_components.alpha_ems_manager.ems.insight.day_history import FinanceDay
+from custom_components.alpha_ems_manager.ems.insight.return_levels import (
+    return_levels,
+)
+
+
+def _day(d: str, *, hind=1.0, plan=2.0, real=3.0, base=5.0) -> FinanceDay:
+    return FinanceDay(
+        date=d,
+        hindsight_cost_eur=hind,
+        planned_net_cost_eur=plan,
+        actual_net_cost_eur=real,
+        plain_self_consumption_cost_eur=base,
+    )
+
+
+def test_single_day_levels_and_gap() -> None:
+    out = return_levels([_day("2026-12-10")])
+    day = out["day"]
+    assert day["theoretical_saving_eur"] == 4.0
+    assert day["achievable_saving_eur"] == 3.0
+    assert day["realised_saving_eur"] == 2.0
+    assert day["plan_gap_eur"] == 1.0
+    assert (day["days"], day["complete_days"], day["reason"]) == (1, 1, None)
+    assert set(out) == {"day", "last_7_days", "month"}
+
+
+def test_window_is_calendar_dates_with_gap_and_old_row_excluded() -> None:
+    rows = [
+        _day("2026-12-03"),  # older than the window (10 - 6 = 04)
+        _day("2026-12-04"),
+        _day("2026-12-07"),  # 05, 06, 08, 09 have no row
+        _day("2026-12-10"),
+    ]
+    w = return_levels(rows)["last_7_days"]
+    assert w["days"] == 3
+    assert w["realised_cost_eur"] == 9.0
+    assert return_levels(rows)["month"]["days"] == 4
+
+
+def test_missing_hindsight_is_none_not_zero() -> None:
+    out = return_levels([_day("2026-12-10", hind=None)])["day"]
+    assert out["theoretical_cost_eur"] is None
+    assert out["theoretical_saving_eur"] is None
+    assert "theoretical cost missing" in out["reason"]
+    assert out["complete_days"] == 0
+    assert out["realised_saving_eur"] == 2.0
+
+
+def test_missing_baseline_gives_no_saving() -> None:
+    out = return_levels([_day("2026-12-10", base=None)])["day"]
+    assert out["realised_cost_eur"] == 3.0
+    assert out["realised_saving_eur"] is None
+    assert out["plan_gap_eur"] is None
+    assert out["reason"]
+
+
+def test_partial_days_only_sum_where_baseline_present() -> None:
+    rows = [_day("2026-12-09", base=None), _day("2026-12-10")]
+    m = return_levels(rows)["month"]
+    assert m["realised_cost_eur"] == 6.0
+    assert m["realised_saving_eur"] == 2.0
+    assert m["complete_days"] == 1
+
+
+def test_empty_input() -> None:
+    out = return_levels([])
+    for scope in out.values():
+        assert scope["realised_cost_eur"] is None
+        assert scope["days"] == 0
+        assert scope["reason"]
+
+
+def test_month_boundary_and_reference() -> None:
+    rows = [_day("2026-11-30"), _day("2026-12-01")]
+    out = return_levels(rows)
+    assert out["month"]["days"] == 1
+    assert out["last_7_days"]["days"] == 2
+    assert return_levels(rows, date(2026, 11, 30))["day"]["days"] == 1

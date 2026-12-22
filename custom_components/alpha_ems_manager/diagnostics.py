@@ -112,6 +112,7 @@ from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
+from .ems.insight.return_levels import return_levels
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
@@ -2141,6 +2142,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "aggregates": {by: {} for by in AGGREGATE_BY},
         "reason": None,
         "seal_gap_days": [],
+        "return_levels": return_levels([]),
     }
     report_fn = getattr(coordinator, "_seal_pass_report", None)
     if callable(report_fn):
@@ -2166,6 +2168,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     block["aggregates"] = {
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
     }
+    block["return_levels"] = return_levels(decoded)
     return block
 
 

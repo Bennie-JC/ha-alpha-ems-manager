@@ -3973,7 +3973,10 @@ def test_diagnostics_finance_days_rows() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "return_levels",
     }
+    assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
+    assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     json.dumps(block)
 
 
@@ -4003,6 +4006,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "return_levels",
     }
 
 
@@ -4112,6 +4116,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "return_levels",
     }
 
 
