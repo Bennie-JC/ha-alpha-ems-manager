@@ -62,7 +62,10 @@ def _split_role_sources(
         power = boiler_sources(options)[1]
         if power is not None:
             out[BOILER_ROLE] = [power]
-            unmapped = []
+            # Only the boiler's own unmapped statistics are replaced; other
+            # roles keep theirs.
+            roles = resolve_device_roles(options)
+            unmapped = [s for s in unmapped if roles.get(s) != BOILER_ROLE]
     return {role: tuple(ids) for role, ids in out.items()}, tuple(unmapped)
 
 

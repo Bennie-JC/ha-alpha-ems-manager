@@ -37,7 +37,10 @@ from custom_components.alpha_ems_manager.const import (
     CONFIG_ENTRY_MINOR_VERSION,
     DOMAIN,
 )
-from custom_components.alpha_ems_manager.ems_runtime.roles import role_entities
+from custom_components.alpha_ems_manager.ems_runtime.roles import (
+    role_entities,
+    unmapped_role_sources,
+)
 
 E_BOILER = "sensor.boiler_energy"
 P_BOILER = "sensor.boiler_power"
@@ -180,3 +183,24 @@ def test_validation_rejects_a_non_power_state() -> None:
     state = SimpleNamespace(state="12", attributes={"unit_of_measurement": "kWh"})
     _Hass = lambda: SimpleNamespace(states=SimpleNamespace(get=lambda _id: state))  # noqa: E731
     assert ERR_POWER_NOT_POWER_SENSOR in validate_boiler_sources(VALID, _Hass())
+
+
+def test_role_entities_unmapped_keeps_other_roles_when_boiler_key_is_set() -> None:
+    kwh = SimpleNamespace(state="5", attributes={"unit_of_measurement": "kWh"})
+    hass = SimpleNamespace(states=SimpleNamespace(get=lambda _id: kwh))
+    opts = {
+        CONF_DEVICE_ROLES: {
+            "sensor.boiler_kwh": "boiler",
+            "sensor.ac_kwh": "airco",
+        },
+        CONF_BOILER_POWER_ENTITY: P_BOILER,
+    }
+    assert role_entities(opts, hass)["boiler"] == (P_BOILER,)
+    # The boiler's own unmapped statistic is replaced; the airco's stays.
+    assert unmapped_role_sources(opts, hass) == ("sensor.ac_kwh",)
+    # Without the new key both are unmapped, as before.
+    legacy = {CONF_DEVICE_ROLES: opts[CONF_DEVICE_ROLES]}
+    assert set(unmapped_role_sources(legacy, hass)) == {
+        "sensor.boiler_kwh",
+        "sensor.ac_kwh",
+    }
