@@ -28,7 +28,7 @@ from .const import (
     FINANCE_DAY_STORAGE_KEY,
     FINANCE_DAY_STORAGE_VERSION,
 )
-from .ems.insight.day_history import EVALUATION_FIELDS
+from .ems.insight.day_history import EVALUATION_FIELDS, EXTRA_FIELDS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -172,6 +172,48 @@ class FinanceDayStore:
             if isinstance(row_reasons, dict):
                 row_reasons.pop(name, None)
             changed = True
+        if changed:
+            self._dirty = True
+            self.schedule_save()
+        return changed
+
+    def complete_extra_fields(
+        self,
+        day: str,
+        fields: Mapping[str, Any],
+        reasons: Mapping[str, str] | None = None,
+    ) -> bool:
+        """Fill information fields of an existing row that are absent or ``None``.
+
+        Only keys of ``EXTRA_FIELDS`` with a usable value (text, or a finite
+        number that is not a bool) are set; a key that already has a value, every
+        other field, an unknown day and a read-only store stay untouched.
+        ``reasons`` are added only where the row has none for that key. Returns
+        whether anything changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None:
+            return False
+        changed = False
+        for name in EXTRA_FIELDS:
+            value = fields.get(name)
+            if row.get(name) is not None or value is None or isinstance(value, bool):
+                continue
+            if isinstance(value, str):
+                if not value:
+                    continue
+            elif not isinstance(value, (int, float)) or not math.isfinite(value):
+                continue
+            row[name] = value
+            changed = True
+        if reasons:
+            row_reasons = row.setdefault("reasons", {})
+            for name, reason in reasons.items():
+                if name in EXTRA_FIELDS and name not in row_reasons:
+                    row_reasons[name] = str(reason)
+                    changed = True
         if changed:
             self._dirty = True
             self.schedule_save()
