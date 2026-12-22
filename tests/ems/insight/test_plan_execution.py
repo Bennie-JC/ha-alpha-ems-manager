@@ -147,6 +147,17 @@ def test_close_stores_no_instant_measurement_and_is_pending() -> None:
     assert trace.summary()["unmeasured_quarters"] == 1
 
 
+def test_executed_basis_is_dc_when_measured_and_none_otherwise() -> None:
+    trace, pending = _closed()
+    assert pending.executed_basis is None
+    assert trace.summary()["executed_basis"] is None
+    held = MeasuredQuarter(charge_kwh=1.0, discharge_kwh=0.0, coverage=1.0)
+    trace, q = _resolved(held)
+    assert q.measured_battery_kwh is not None
+    assert q.executed_basis == "dc"
+    assert trace.summary()["executed_basis"] == "dc"
+
+
 def test_values_come_from_the_meter_and_ignore_the_instant_samples() -> None:
     held = MeasuredQuarter(charge_kwh=0.0, discharge_kwh=2.4, coverage=1.0)
     trace, q = _resolved(held)
@@ -272,7 +283,8 @@ def test_signed_bias_and_summary_keys() -> None:
         "mean_abs_power_error_kw",
         "mean_grid_kw",
         "median_first_response_s",
-        "hold_divergence",
+        "median_first_response_s",
+        "executed_basis",
     }
     assert summary["mean_signed_bias_kwh"] == pytest.approx(-0.5, abs=0.02)
 
