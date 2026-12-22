@@ -24,7 +24,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from itertools import pairwise
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
 import voluptuous as vol
 from homeassistant.components.diagnostics import REDACTED
@@ -121,6 +121,7 @@ from .const import (
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
@@ -129,6 +130,7 @@ from .const import (
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
@@ -233,6 +235,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
+    DEFAULT_EV_CONTROL_STAGE,
     DEFAULT_EV_DEPARTURE_TIME,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_PLANNING_ENABLED,
@@ -267,6 +270,8 @@ from .const import (
     DOMAIN_FRANK,
     DOMAIN_SOLCAST,
     EMERGENCY_DSO_CHOICES,
+    EV_CONTROL_STAGE_LIVE,
+    EV_CONTROL_STAGE_SHADOW,
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
@@ -997,6 +1002,30 @@ def _ev_entity_field(
     )
 
 
+MAX_EV_SOC_MAX_AGE_MIN: Final = 10080.0
+_DEFAULT_EV_SOC_MAX_AGE_MIN: Final = 1440.0
+
+
+def _ev_stage_default(value: Any) -> str:
+    """The stored stage when valid, else shadow (None or stale values)."""
+    if value in (EV_CONTROL_STAGE_SHADOW, EV_CONTROL_STAGE_LIVE):
+        return value
+    return DEFAULT_EV_CONTROL_STAGE
+
+
+def _ev_soc_max_age_default(value: Any) -> float:
+    """The stored SoC age limit when a number in range, else 24 h."""
+    if isinstance(value, bool):
+        return _DEFAULT_EV_SOC_MAX_AGE_MIN
+    try:
+        minutes = float(value)
+    except (TypeError, ValueError):
+        return _DEFAULT_EV_SOC_MAX_AGE_MIN
+    if not 1.0 <= minutes <= MAX_EV_SOC_MAX_AGE_MIN:
+        return _DEFAULT_EV_SOC_MAX_AGE_MIN
+    return minutes
+
+
 _EV_SOC_KEYS = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC, CONF_EV_CHARGE_LIMIT)
 _EV_VEHICLE_KEYS = (
     CONF_EV_BATTERY_KWH,
@@ -1200,6 +1229,36 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
+                    ),
+                    (
+                        vol.Required(
+                            CONF_EV_CONTROL_STAGE,
+                            default=_ev_stage_default(current(CONF_EV_CONTROL_STAGE)),
+                        ),
+                        selector.SelectSelector(
+                            selector.SelectSelectorConfig(
+                                options=[
+                                    EV_CONTROL_STAGE_SHADOW,
+                                    EV_CONTROL_STAGE_LIVE,
+                                ],
+                                mode=selector.SelectSelectorMode.DROPDOWN,
+                                translation_key=CONF_EV_CONTROL_STAGE,
+                            )
+                        ),
+                    ),
+                    (
+                        vol.Required(
+                            CONF_EV_SOC_MAX_AGE_MIN,
+                            default=_ev_soc_max_age_default(
+                                current(CONF_EV_SOC_MAX_AGE_MIN)
+                            ),
+                        ),
+                        _number_selector(
+                            minimum=1.0,
+                            maximum=MAX_EV_SOC_MAX_AGE_MIN,
+                            step=1,
+                            unit="min",
+                        ),
                     ),
                     _ev_entity_field(
                         CONF_EV_CHARGE_SWITCH_ENTITY, current, hints, "switch"

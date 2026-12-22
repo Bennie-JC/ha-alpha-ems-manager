@@ -39,6 +39,14 @@ HOLD_BATTERY_POWER_THRESHOLD_KW = 0.1
 #: Planned action of a self-consume row (same value as ems.execution.translate;
 #: insight stays free of imports from the rest of the package).
 _ACTION_SELF_CONSUME = "self_consume"
+#: Booked as ``planned_action`` while the LP does not steer the battery (own
+#: mode, recovery or first-action gate): the plan is shadow only, the native
+#: mode decides. Such quarters are never counted as planned holds.
+ACTION_NATIVE = "native"
+#: Steering values of ``note_steering``.
+STEERING_LP = "lp"
+STEERING_OWN_MODE = "own_mode"
+STEERING_RECOVERY_GATE = "recovery_gate"
 
 
 def _floor(moment: datetime) -> datetime:
@@ -57,6 +65,8 @@ class _PlanRecord:
     action: str | None = None
     #: Import price in EUR/kWh of the quarter (not the export price).
     price: float | None = None
+    #: Hold value in EUR/kWh of the plan step of the quarter, when known.
+    hold_value_eur_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +110,14 @@ class QuarterTrace:
     #: Why a configured counter delta was not used (``counter_reset`` or
     #: ``counter_missing``); None otherwise.
     counter_reason: str | None = None
+    #: Who steered the battery in the quarter (``lp``, ``own_mode`` or
+    #: ``recovery_gate``); None when unknown.
+    steering: str | None = None
+    #: True when the managed reserve's fresh read-back was at or above the SoC;
+    #: None when unknown.
+    battery_held: bool | None = None
+    #: Hold value in EUR/kWh of the plan step of the quarter; None when unknown.
+    hold_value_eur_kwh: float | None = None
 
     @property
     def executed_basis(self) -> str | None:
@@ -121,6 +139,8 @@ class UnplannedQuarter:
     measured_battery_kw: float | None
     samples: int
     measured_reason: str | None = None
+    steering: str | None = None
+    battery_held: bool | None = None
 
 
 @dataclass
@@ -143,6 +163,26 @@ class PlanExecutionTrace:
     _hold_pending: dict[datetime, _PlanRecord] = field(default_factory=dict)
     #: The last quarter closed without a plan; see ``take_unplanned``.
     last_unplanned: UnplannedQuarter | None = None
+    #: Per quarter slot: (steering, battery_held), latest call wins. Kept after
+    #: ``close`` so a quarter without a trace still reports it.
+    _steering: dict[datetime, tuple[str | None, bool | None]] = field(
+        default_factory=dict
+    )
+
+    def note_steering(
+        self, now: datetime, steering: str | None, battery_held: bool | None
+    ) -> None:
+        """Record who steers and whether the reserve holds, for the quarter of now."""
+        self._steering[_floor(now)] = (
+            steering,
+            None if battery_held is None else bool(battery_held),
+        )
+        for old in sorted(self._steering)[:-RING_SIZE]:
+            del self._steering[old]
+
+    def steering_of(self, slot_start: datetime) -> tuple[str | None, bool | None]:
+        """The noted (steering, battery_held) of a quarter; Nones when none."""
+        return self._steering.get(_floor(slot_start), (None, None))
 
     def take_unplanned(self) -> UnplannedQuarter | None:
         """Return the last unplanned closed quarter once, then ``None``."""
@@ -173,6 +213,7 @@ class PlanExecutionTrace:
         day: date | None = None,
         action: str | None = None,
         price: float | None = None,
+        hold_value_eur_kwh: float | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
@@ -180,7 +221,8 @@ class PlanExecutionTrace:
         plan carried no battery command; ``import_kwh`` is the planned grid
         import and ``day`` the local date of the quarter start (UTC date when
         not given). ``action`` is the planned action and ``price`` the import
-        price (EUR/kWh) of the quarter; both are optional.
+        price (EUR/kWh) of the quarter; both are optional, as is
+        ``hold_value_eur_kwh`` (the plan step's hold value per kWh).
         """
         slot = _floor(slot_start)
         self._planned[slot] = _PlanRecord(
@@ -190,6 +232,7 @@ class PlanExecutionTrace:
             day if day is not None else slot.date(),
             action,
             None if price is None else float(price),
+            None if hold_value_eur_kwh is None else float(hold_value_eur_kwh),
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -254,9 +297,10 @@ class PlanExecutionTrace:
         planned = None if record is None else record.battery_kwh
         trace = None
         self.last_unplanned = None
+        steering, battery_held = self.steering_of(slot)
         if planned is None and self._samples >= 1:
             self.last_unplanned = UnplannedQuarter(
-                slot, None, self._samples, REASON_PENDING
+                slot, None, self._samples, REASON_PENDING, steering, battery_held
             )
         if planned is not None:
             command = self._commands.get(slot)
@@ -278,9 +322,18 @@ class PlanExecutionTrace:
                 ),
                 command_written=command is not None,
                 measured_reason=REASON_PENDING,
+                steering=steering,
+                battery_held=battery_held,
+                hold_value_eur_kwh=(
+                    None if record is None else record.hold_value_eur_kwh
+                ),
             )
             self.traces.append(trace)
-            if record is not None and record.no_command:
+            if (
+                record is not None
+                and record.no_command
+                and record.action != ACTION_NATIVE
+            ):
                 self._hold_pending[slot] = record
                 for old in sorted(self._hold_pending)[:-_PLAN_KEEP]:
                     del self._hold_pending[old]

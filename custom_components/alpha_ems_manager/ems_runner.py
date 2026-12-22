@@ -27,6 +27,7 @@ from .airco_write import (
     observed_setpoint,
     snapshot_airco_units,
 )
+from .backup_reserve import reserve_holds_soc
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
     AIRCO_LEARNED_A_MAX,
@@ -228,7 +229,14 @@ from .ems.insight.evidence_sections import (
     quarter_key,
 )
 from .ems.insight.explain import Action, holding_benefit_explanation
-from .ems.insight.plan_execution import PlanExecutionTrace, UnplannedQuarter
+from .ems.insight.plan_execution import (
+    ACTION_NATIVE,
+    STEERING_LP,
+    STEERING_OWN_MODE,
+    STEERING_RECOVERY_GATE,
+    PlanExecutionTrace,
+    UnplannedQuarter,
+)
 from .ems.insight.plan_inputs import build_plan_input_record
 from .ems.insight.recovery_label import (
     RecoveryContext,
@@ -2512,6 +2520,14 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 #: Runner reason while the first-action gate holds the LP back. A plain runner
 #: reason, not a chain reason; ``steering_status`` still treats it as recovering.
 LP_GATE_PENDING = "lp_gate_pending"
+#: Own-mode reasons of a reserve recovery or the first-action gate.
+_RECOVERY_GATE_REASONS = frozenset(
+    {
+        LP_GATE_PENDING,
+        str(FallbackReason.LP_RECOVERING),
+        str(FallbackReason.RECOVERY_TIMEOUT),
+    }
+)
 #: Order in which a failing first-action guard is named in ``steering_gap``.
 _GATE_GUARD_ORDER = (
     "reserve_floor",
@@ -3079,6 +3095,13 @@ class ShadowRunner:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
         self.sync_suspension(coordinator)
         suspended = self.suspended
+        steering = _live_steering(coordinator)
+        try:
+            self.plan_execution.note_steering(
+                now, steering, _reserve_held_now(coordinator)
+            )
+        except Exception:
+            _LOGGER.debug("Steering note failed", exc_info=True)
         if not self.recognition_ok:
             self.shadow_evidence.observe(VERDICT_NOT_RECOGNISED)
         sources: dict[str, str] = {}
@@ -3263,6 +3286,14 @@ class ShadowRunner:
                     price = float(inputs.problem.import_price[0])
                 except Exception:
                     _LOGGER.debug("Plan-execution price read failed", exc_info=True)
+                hold_value: float | None = None
+                try:
+                    hold_value = hold_value_eur(inputs.problem, outcome.plan, 0)
+                except Exception:
+                    _LOGGER.debug("Plan-execution hold value failed", exc_info=True)
+                if steering != STEERING_LP:
+                    # The LP only solves in shadow: the native mode decides.
+                    action = ACTION_NATIVE
                 planned_kwh = step.charge_ac_kwh - step.discharge_ac_kwh
                 modelled_kwh = self._modelled_self_consume_kwh(coordinator, action)
                 if modelled_kwh is not None:
@@ -3275,6 +3306,7 @@ class ShadowRunner:
                     day=_quarter_floor(now).astimezone(view.tz).date(),
                     action=action,
                     price=price,
+                    hold_value_eur_kwh=hold_value,
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
@@ -3987,7 +4019,9 @@ class ShadowRunner:
             targets.append((previous, None))
         for target, before in targets:
             current = (store.get_day(target) or {}).get(SECTION_QUARTER_HISTORY)
-            rows = missing_history_rows(current, target, tz, before)
+            rows = missing_history_rows(
+                current, target, tz, before, self.plan_execution.steering_of
+            )
             if not rows:
                 continue
             merged = {"quarters": dict((current or {}).get("quarters") or {})}
@@ -4433,6 +4467,9 @@ class ShadowRunner:
                 else None
             )
             if state is not None:
+                record = getattr(coordinator, "record_ev_connection", None)
+                if record is not None:
+                    record(now, state.connected)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
                 state = replace(
@@ -5188,6 +5225,28 @@ class FallbackNotices:
             else:
                 self._lp_cycles = 0
         return create, delete
+
+
+def _live_steering(coordinator: Any) -> str:
+    """Who steers the battery now, from the live selector (never raises)."""
+    live = getattr(coordinator, "ems_live", None)
+    if getattr(live, "own_mode_active", False) is not True:
+        return STEERING_LP
+    reason = str(getattr(live, "reason", None))
+    if reason in _RECOVERY_GATE_REASONS:
+        return STEERING_RECOVERY_GATE
+    return STEERING_OWN_MODE
+
+
+def _reserve_held_now(coordinator: Any) -> bool | None:
+    """Fresh read-back verdict of the managed reserve (``reserve_holds_soc``)."""
+    read_soc = getattr(coordinator, "read_soc_percent", None)
+    soc = read_soc() if callable(read_soc) else None
+    if soc is not None:
+        soc = float(soc)
+        if not math.isfinite(soc):
+            soc = None
+    return reserve_holds_soc(getattr(coordinator, "backup_reserve", None), soc)
 
 
 def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:

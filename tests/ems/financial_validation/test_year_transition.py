@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -796,3 +797,144 @@ def test_boundary_without_user_terms_blocks_only_the_2026_side(bundled_registry)
             "unconfirmed_supplier_profile:feed_in_markup",
         } <= set(reasons)
     assert gate.step_reasons[2:] == ((), ())
+
+
+# --- LP over midnight 22:00-02:00 local with the real catalogue and rules ---
+
+LP_STARTS = _quarters(datetime(2026, 12, 31, 22, 0), 16)
+# A clear spread: cheap before the boundary, expensive after it.
+LP_MARKET = [0.02] * 8 + [0.30] * 8
+
+
+def _lp_blocked_gate(resolutions):
+    opts = TariffOptions(rules_from=date(2026, 1, 1))
+    return assess_tariffs_by_step(
+        opts, resolutions, LP_STARTS, AMS, supplier_configured=True
+    )
+
+
+def _lp_quarters(registry, starts):
+    """Calculator result per quarter, each with its own profile and tax year."""
+    return [
+        _calc_quarter(registry, *FRANK, s, m)
+        for s, m in zip(starts, LP_MARKET, strict=True)
+    ]
+
+
+def _lp_prices(quarters):
+    from custom_components.alpha_ems_manager.ems.tariffs.marginal_export import (
+        marginal_export_prices,
+    )
+
+    imp = [t.import_price for t in quarters]
+    feed = [t.net_feed_in for t in quarters]
+    netted = [
+        netting_active_at(s.astimezone(AMS).date(), DUTCH_RULES) for s in LP_STARTS
+    ]
+    exp = marginal_export_prices(imp, feed, netted, [0.0] * 16, 100.0, 0.0).prices
+    return imp, list(exp)
+
+
+def _assert_lp_prices(imp, exp, expected_quarters):
+    exp_imp, exp_exp = _lp_prices(expected_quarters)
+    assert imp == pytest.approx(exp_imp)
+    assert exp == pytest.approx(exp_exp)
+
+
+def _lp_solve(imp, exp):
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+    from tests.ems.lp_scenario_helpers import battery, make_problem
+
+    bat = battery()
+    problem = make_problem(imp, exp, [0.1] * 16, [0.0] * 16, bat, soc0_kwh=4.0)
+    sol = build_and_solve(problem)
+    assert sol.status == "Optimal"
+    return bat, sol
+
+
+def test_lp_over_midnight_priced_per_quarter_without_jump(bundled_registry):
+    """AC-1/2/3: both profiles confirmed, 16 quarters, no blocked step."""
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    timeline = ProfileTimeline.build(bundled_registry, terms, *FRANK, AMS)
+    res = timeline.resolutions(LP_STARTS)
+    gate = _lp_blocked_gate(res)
+    assert gate.blocked == (False,) * 16
+    assert [_local_year(s) for s in LP_STARTS] == [2026] * 8 + [2027] * 8
+    assert [s.astimezone(AMS).hour for s in LP_STARTS[::4]] == [22, 23, 0, 1]
+
+    reg = _applied_registry(bundled_registry, res)
+    quarters = _lp_quarters(reg, LP_STARTS)
+    imp, exp = _lp_prices(quarters)
+    # The 2027 export price differs from 2026 (tax change, 50 % floor).
+    assert exp[8] != pytest.approx(exp[7])
+    _assert_lp_prices(imp, exp, quarters)
+
+    bat, sol = _lp_solve(imp, exp)
+    soc = [4.0, *map(float, sol.soc_kwh[-16:])]
+    assert len(soc) == 17
+    # The plan reacts to the price step: it is not idle.
+    assert (
+        max(map(float, sol.charge_ac_kwh)) > 1e-6
+        or max(map(float, sol.discharge_ac_kwh)) > 1e-6
+        or max(map(float, sol.export_kwh)) > 1e-6
+    )
+    # Power limits are AC; the SoC moves by the DC energy (band efficiency 0.95).
+    eff = bat.bands[0].eta_charge
+    limit = (
+        max(bat.max_charge_kw / eff, bat.max_discharge_kw / bat.bands[0].eta_discharge)
+        * 0.25
+    )
+    assert abs(soc[9] - soc[8]) <= limit + 1e-6
+    assert all(abs(b - a) <= limit + 1e-6 for a, b in pairwise(soc))
+
+
+def test_lp_over_midnight_mutated_2027_tariffs_fail_the_price_assertion(
+    bundled_registry,
+):
+    """AC-5: 2026 tariffs on the 2027 quarters are caught by the shared helper."""
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    res = ProfileTimeline.build(bundled_registry, terms, *FRANK, AMS).resolutions(
+        LP_STARTS
+    )
+    quarters = _lp_quarters(_applied_registry(bundled_registry, res), LP_STARTS)
+    # Same market prices, but the 2027 quarters priced as the day before.
+    stale = [
+        _calc_quarter(
+            _applied_registry(bundled_registry, res),
+            *FRANK,
+            s - timedelta(days=1),
+            m,
+        )
+        for s, m in zip(LP_STARTS[8:], LP_MARKET[8:], strict=True)
+    ]
+    mutated = quarters[:8] + stale
+    imp, exp = _lp_prices(mutated)
+    with pytest.raises(AssertionError):
+        _assert_lp_prices(imp, exp, quarters)
+
+
+def test_lp_over_midnight_without_user_terms_blocks_only_the_2026_steps(
+    bundled_registry,
+):
+    """AC-4: no user terms. Registry state, as pinned by the boundary test above.
+
+    Frank 2026 purchase_markup and feed_in_markup are unconfirmed, so the 2026
+    steps are blocked. The 2027 profile is catalogue-confirmed (D-0436: never
+    downgraded), so its steps are not blocked. The proposal expected the 2027
+    side blocked too; that premise no longer holds on this branch.
+    """
+    res = ProfileTimeline.build(bundled_registry, UserTerms(), *FRANK, AMS).resolutions(
+        LP_STARTS
+    )
+    gate = _lp_blocked_gate(res)
+    assert gate.blocked == (True,) * 8 + (False,) * 8
+    for reasons in gate.step_reasons[:8]:
+        assert {
+            "unconfirmed_supplier_profile:purchase_markup",
+            "unconfirmed_supplier_profile:feed_in_markup",
+        } <= set(reasons)
+    assert gate.step_reasons[8:] == ((),) * 8

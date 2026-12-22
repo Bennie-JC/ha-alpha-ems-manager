@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     history_entry,
     merge_quarter,
     missing_history_rows,
+    no_trace_history_entry,
     plan_entry,
     quarter_key,
     soc_cross_check,
@@ -225,6 +226,10 @@ HISTORY_FIELDS = {
     "soc_delta_kwh",
     "soc_mismatch",
     "command_written",
+    "steering",
+    "battery_held",
+    "value_eur",
+    "held_value_eur_per_kwh",
 }
 
 
@@ -431,3 +436,103 @@ async def test_runner_fills_gaps_to_96_rows_without_overwrite(
         coord, _trace(slot_start=midnight + timedelta(days=1, minutes=15)), UTC
     )
     assert runner.evidence_quarters_filled == again
+
+
+# --- #3559 / #3560: steering, battery_held, value_eur, held value ----------
+
+
+def test_value_eur_is_minus_measured_kwh_times_price() -> None:
+    discharge = history_entry(_trace(measured_battery_kwh=-0.5, price=0.2))
+    assert discharge["value_eur"] == pytest.approx(0.1)  # delivered: positive
+    charge = history_entry(_trace(measured_battery_kwh=0.5, price=0.2))
+    assert charge["value_eur"] == pytest.approx(-0.1)
+    zero = history_entry(_trace(measured_battery_kwh=0.0, price=0.2))
+    assert zero["value_eur"] == 0.0 and str(zero["value_eur"]) == "0.0"
+
+
+@pytest.mark.parametrize(
+    ("kwh", "price"), [(None, 0.2), (-0.5, None), (None, None), (float("nan"), 0.2)]
+)
+def test_value_eur_is_none_when_an_input_is_missing(kwh, price) -> None:
+    row = history_entry(_trace(measured_battery_kwh=kwh, price=price))
+    assert row["value_eur"] is None
+    if kwh is None:
+        assert row["measured_reason"] == "no_samples"  # unchanged
+
+
+def test_held_value_and_steering_are_copied_from_the_trace() -> None:
+    row = history_entry(
+        _trace(hold_value_eur_kwh=0.07, steering="own_mode", battery_held=True)
+    )
+    assert row["held_value_eur_per_kwh"] == 0.07
+    assert row["steering"] == "own_mode" and row["battery_held"] is True
+    bare = history_entry(_trace())
+    assert bare["held_value_eur_per_kwh"] is None
+    assert bare["steering"] is None and bare["battery_held"] is None
+
+
+def test_no_trace_entry_has_the_new_keys_and_never_hold() -> None:
+    row = no_trace_history_entry(T0)
+    assert set(row) == HISTORY_FIELDS
+    assert row["steering"] is None and row["battery_held"] is None
+    assert row["value_eur"] is None and row["held_value_eur_per_kwh"] is None
+    noted = no_trace_history_entry(T0, "recovery_gate", False)
+    assert noted["steering"] == "recovery_gate" and noted["battery_held"] is False
+    assert noted["planned_action"] is None
+
+
+def test_missing_history_rows_pass_the_noted_steering_through() -> None:
+    noted = {T0: ("own_mode", True)}
+    rows = missing_history_rows(
+        None, "2030-01-01", UTC, steering_of=lambda s: noted.get(s, (None, None))
+    )
+    assert rows["10:00"]["steering"] == "own_mode"
+    assert rows["10:00"]["battery_held"] is True
+    assert rows["10:15"]["steering"] is None
+
+
+async def test_stored_row_carries_the_new_fields(
+    hass: Any, hass_storage: dict[str, Any]
+) -> None:
+    """The runner's record path stores value, held value and steering."""
+    store = EmsEvidenceStore(hass, ENTRY, now=lambda: NOW)
+    await store.async_load()
+    runner = _runner([_sample(1)])
+    runner.plan_execution.note_steering(T0, "own_mode", True)
+    runner.plan_execution.note_steering(
+        T0 - timedelta(minutes=15), "recovery_gate", False
+    )
+    runner._record_closed_quarter(
+        SimpleNamespace(evidence_store=store),
+        _trace(
+            measured_battery_kwh=-0.4,
+            price=0.25,
+            hold_value_eur_kwh=0.05,
+            steering="own_mode",
+            battery_held=True,
+            planned_action="native",
+        ),
+        UTC,
+    )
+    row = store.get_day("2030-01-01")["quarter_history"]["quarters"]["10:00"]
+    assert row["value_eur"] == pytest.approx(0.1)
+    assert row["held_value_eur_per_kwh"] == 0.05
+    assert row["steering"] == "own_mode" and row["battery_held"] is True
+    assert row["planned_action"] == "native"
+    quarters = store.get_day("2030-01-01")["quarter_history"]["quarters"]
+    gap = quarters["09:45"]
+    assert gap["measured_reason"] == "no_trace"
+    assert gap["steering"] == "recovery_gate" and gap["battery_held"] is False
+    assert gap["planned_action"] is None
+    assert quarters["08:00"]["steering"] is None
+
+
+def test_older_rows_without_the_new_keys_still_render() -> None:
+    """A stored row from before these fields is plain data: readers use get."""
+    old = dict.fromkeys(HISTORY_FIELDS - {"steering", "battery_held"})
+    assert old.get("steering") is None and old.get("value_eur") is None
+    merged = merge_quarter(
+        {"quarters": {"10:00": old}}, "10:15", history_entry(_trace())
+    )
+    assert set(merged["quarters"]) == {"10:00", "10:15"}
+    json.dumps(merged, allow_nan=False)
