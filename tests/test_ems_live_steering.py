@@ -1773,6 +1773,7 @@ def test_restart_gate_key_set_is_exact():
     block = _gate_diagnostics(coord.ems_live)
     guards = set(coord.ems_live.gate.as_dict())
     assert set(block) == guards | RESTART_GATE_KEYS
+    assert "purchase_class_block" in guards and block["purchase_class_block"] is None
     assert block["recovery_cycles"] == ems_runner.RECOVERY_CYCLES
     assert all(
         isinstance(v, (bool, int, str, dict, type(None))) for v in block.values()

@@ -192,6 +192,9 @@ class FirstActionGate:
     tariff_confirmed: bool = False
     inputs_fresh: bool = False
     purchase_class_ok: bool = False
+    #: First refused near-term charge row (``start``, ``kwh``, ``class``) that
+    #: keeps guard 4 shut; ``None`` while it does not.
+    purchase_class_block: dict[str, Any] | None = None
 
     @property
     def passed(self) -> bool:
@@ -202,12 +205,13 @@ class FirstActionGate:
             and self.purchase_class_ok
         )
 
-    def as_dict(self) -> dict[str, bool]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "reserve_floor": self.reserve_floor,
             "tariff_confirmed": self.tariff_confirmed,
             "inputs_fresh": self.inputs_fresh,
             "purchase_class_ok": self.purchase_class_ok,
+            "purchase_class_block": self.purchase_class_block,
             "passed": self.passed,
         }
 
