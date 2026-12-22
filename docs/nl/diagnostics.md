@@ -620,6 +620,10 @@ Altijd aanwezig, ook zonder sessies of als de coordinator er geen heeft (dan zij
 
 Aanwezig zolang EV-planning aan staat. Naast de planvelden (`intent`, `planned_kw`, `would_be_limit_w`, `would_be_limit_a`, `reason_off`, `cycles`, `plan_reason`, `need_source`, `conflict`) bevat het: `mode` (het regelstadium, `shadow` of `live`), `write_attempts_blocked` (cycli waarin de schaduwpoort een schrijfactie naar de lader tegenhield), `soc_age_min` (leeftijd van de SoC-meting van de auto in minuten), `connected_source` (de optie die de verbonden-status bepaalde: `ev_state_entity` of `ev_charger_entity`), `expected_cost_eur` (verwachte kosten van het geplande laden), `registered_kwh_today` (vandaag uit het laadvermogen geïntegreerde energie) en `counter_delta_kwh_today` (verandering van de energieteller van de lader vandaag, nooit negatief). Een onbekende waarde is `null`, nooit 0. In `steering.devices.ev` legt de code `ev.shadow` uit dat de lader toestemming heeft maar de schaduwpoort dicht is.
 
+## Wat zouden EV, boiler en batterij samen doen? (`ev_shadow_joint`-blok)
+
+Alleen aanwezig als de optie `ev_shadow_joint_enabled` aan staat. `status` is `ok`, `skipped` (met een `reason`, bijvoorbeeld `not_run` vóór de eerste berekening) of `failed` (met de foutklasse als `reason` en zonder waarden). Bij `ok` bevat het `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count` en `need_source`. Het is een tweede, alleen-lezen berekening naast het uitgevoerde plan: het verandert `planned_net_cost` en alle regelwaarden nooit.
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok
