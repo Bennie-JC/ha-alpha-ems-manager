@@ -220,7 +220,9 @@ def test_bridge_defaults_add_no_hurdle_and_the_derived_default_wear() -> None:
     assert problem.hurdle_eur_kwh == 0.0
     # #3117: wear is derived on the usable capacity (10 kWh nominal, 9 kWh
     # usable), not the nominal one: 9750 EUR net / (10000 cycles x 9 kWh).
-    assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(9750 / (10000 * 9))
+    assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(
+        9750 / (10000 * 9) * (365 / (10000 / 15))  # unknown estimate: prior
+    )
     assert problem.allow_grid_charging is True
 
 

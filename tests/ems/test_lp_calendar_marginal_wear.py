@@ -60,7 +60,7 @@ def _wear(cpy_est: float | None, days: int | None = 30) -> tuple[float, float]:
 
 def test_low_observed_use_makes_the_lp_charge_and_the_plain_average_does_not() -> None:
     wear_low, factor_low = _wear(260.0)
-    wear_plain, factor_plain = _wear(None)
+    wear_plain, factor_plain = _wear(1000.0)
     assert factor_low < 0.6
     assert factor_plain == 1.0
     assert wear_plain == pytest.approx(0.04297, abs=1e-4)
@@ -71,7 +71,7 @@ def test_low_observed_use_makes_the_lp_charge_and_the_plain_average_does_not() -
 def test_too_few_evidence_days_still_use_the_blended_estimate() -> None:
     wear_short, factor_short = _wear(260.0, CALENDAR_MIN_EVIDENCE_DAYS - 11)
     wear_none, factor_none = _wear(260.0, None)
-    wear_plain, factor_plain = _wear(None)
+    wear_plain, factor_plain = _wear(1000.0)
     res = resolve_wear_dc(
         OPTIONS, CAPACITY, "system", ETA, ETA, None, 260.0, evidence_days=3
     )
@@ -95,8 +95,9 @@ def test_enough_evidence_days_use_the_estimate_against_warranty_pace() -> None:
     assert res.inputs["cpy_est_applied"] == 260.0
 
 
-def test_missing_estimate_with_enough_days_is_the_plain_average() -> None:
-    assert _wear(None, 400)[1] == 1.0
+def test_missing_estimate_with_enough_days_uses_the_prior() -> None:
+    assert _wear(None, 400) == _wear(365.0, 400)
+    assert _wear(None, 400)[1] < 1.0
 
 
 def test_min_evidence_days_equal_the_exposure_prior_days() -> None:

@@ -1399,7 +1399,10 @@ def test_garbage_exposure_resolves_to_the_plain_average_and_never_raises(exposur
     assert b.resolved_wear_dc(coord).eur_per_dc_kwh == pytest.approx(
         b.resolved_wear_dc(plain).eur_per_dc_kwh
     )
-    assert b.resolved_wear_dc(coord).inputs["marginal_factor"] == 1.0
+    # Unknown estimate: the prior of 365 cycles per year, never factor 1.0.
+    assert b.resolved_wear_dc(coord).inputs["marginal_factor"] == pytest.approx(
+        365 / (10000 / 15)
+    )
 
 
 def test_non_dict_exposure_days_count_as_no_data_and_give_the_prior():
