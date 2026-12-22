@@ -15,7 +15,7 @@ from custom_components.alpha_ems_manager.ems.insight.day_history import (
 from custom_components.alpha_ems_manager.ems.insight.value_labels import not_computed
 
 
-def _ev(realised=2.0, baseline=3.0, regret=0.5):
+def _ev(realised=2.0, baseline=3.0, regret=0.5, hindsight=1.5):
     def fig(v, reason):
         return (
             {"value": v, "label": "derived"} if v is not None else not_computed(reason)
@@ -25,6 +25,7 @@ def _ev(realised=2.0, baseline=3.0, regret=0.5):
         "realised_cost_eur": fig(realised, "no_realised"),
         "baseline_cost_eur": fig(baseline, "no_baseline"),
         "regret_eur": fig(regret, "no_hindsight"),
+        "hindsight_cost_eur": fig(hindsight, "no_hindsight"),
     }
 
 
@@ -54,6 +55,7 @@ def test_build_day_row_fields():
     assert row.wear_eur == 0.2
     assert row.cycles == 0.8
     assert row.missed_eur == 0.5
+    assert row.hindsight_cost_eur == 1.5
     assert row.efficiency_source == "measured"
     assert row.reasons == {}
     assert row.complete
@@ -170,7 +172,7 @@ def test_module_imports_without_homeassistant():
     assert not [n for n in names if n.split(".")[0] == "homeassistant"]
 
 
-def test_evaluation_fields_maps_the_three_figures_and_reasons():
+def test_evaluation_fields_maps_the_four_figures_and_reasons():
     from custom_components.alpha_ems_manager.ems.insight.day_history import (
         evaluation_fields,
     )
@@ -180,6 +182,7 @@ def test_evaluation_fields_maps_the_three_figures_and_reasons():
         "actual_net_cost_eur": 2.0,
         "plain_self_consumption_cost_eur": 3.0,
         "missed_eur": 0.5,
+        "hindsight_cost_eur": 1.5,
     }
     assert set(reasons.values()) == {""}
     values, reasons = evaluation_fields(None)
@@ -201,6 +204,7 @@ def test_aggregate_counts_a_completed_day_as_complete():
     out = aggregate([decode_row(completed)], "year")["2026"]
     assert out["complete_days"] == 1
     assert out["actual_net_cost_eur"] == pytest.approx(2.0)
+    assert out["hindsight_cost_eur"] == pytest.approx(1.5)
 
 
 def test_wear_rate_fields_round_trip_and_stay_out_of_sums():
@@ -225,3 +229,43 @@ def test_old_row_without_wear_rate_keys_decodes_unchanged():
     assert back.wear_rate_eur_per_dc_kwh is None and back.wear_cpy_known is None
     assert back.reasons == {} and back.complete
     assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
+
+
+def test_hindsight_round_trip():
+    row = _row(date(2026, 3, 1))
+    data = encode_row(row)
+    assert data["hindsight_cost_eur"] == 1.5 and data["schema"] == 2
+    assert decode_row(data) == row
+
+
+def test_missing_hindsight_is_none_with_the_evaluation_reason():
+    ev = _ev(hindsight=None)
+    row = _row(date(2026, 3, 1), evaluation=ev)
+    assert row.hindsight_cost_eur is None
+    assert row.reasons["hindsight_cost_eur"] == "no_hindsight"
+    assert row.complete
+
+
+def test_old_row_without_hindsight_stays_complete():
+    data = encode_row(_row(date(2026, 3, 1)))
+    del data["hindsight_cost_eur"]
+    data["schema"] = 1
+    back = decode_row(data)
+    assert back.hindsight_cost_eur is None
+    assert back.reasons["hindsight_cost_eur"] == "missing"
+    assert back.complete
+
+
+def test_aggregate_hindsight_skips_none_day_and_never_counts_zero():
+    rows = [
+        _row("2026-03-02"),
+        _row("2026-03-03", evaluation=_ev(hindsight=None)),
+        _row("2026-03-04", evaluation=_ev(hindsight=2.5)),
+    ]
+    week = aggregate(rows, "week")["2026-W10"]
+    assert week["hindsight_cost_eur"] == pytest.approx(4.0)
+    assert week["days"] == 3
+    month = aggregate(rows, "month")["2026-03"]
+    assert month["hindsight_cost_eur"] == pytest.approx(4.0)
+    only_none = aggregate([rows[1]], "month")["2026-03"]
+    assert only_none["hindsight_cost_eur"] is None

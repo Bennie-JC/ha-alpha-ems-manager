@@ -308,6 +308,7 @@ _EVAL = {
     "actual_net_cost_eur": 2.0,
     "plain_self_consumption_cost_eur": 3.0,
     "missed_eur": 0.5,
+    "hindsight_cost_eur": 1.25,
 }
 
 
@@ -363,3 +364,15 @@ async def test_complete_row_leaves_unknown_day_readonly_and_unusable_values(
     store._read_only = True
     assert store.complete_row("2026-06-01", _EVAL, {}) is False
     assert store.get_row("2026-06-01")["missed_eur"] is None
+
+
+async def test_complete_row_backfills_hindsight_of_an_old_row(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    old = _open_row("2026-06-01")
+    del old["hindsight_cost_eur"]
+    old["schema"] = 1
+    store.put_row("2026-06-01", old)
+    assert store.complete_row("2026-06-01", {"hindsight_cost_eur": 1.25}, {}) is True
+    assert store.get_row("2026-06-01")["hindsight_cost_eur"] == 1.25

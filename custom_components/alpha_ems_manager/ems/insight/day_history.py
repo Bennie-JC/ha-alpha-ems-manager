@@ -1,6 +1,6 @@
 """Daily financial row and its week/month/year/version aggregates (pure).
 
-One ``FinanceDay`` per local day with ten fields. No storage here: the module
+One ``FinanceDay`` per local day with eleven fields. No storage here: the module
 only builds a row from stored inputs and sums rows.
 
 Sign convention (same as ``daily_evaluation``): every ``*_eur`` figure is a
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import Any
 
-SCHEMA = 1
+SCHEMA = 2
 BY_WEEK = "week"
 BY_MONTH = "month"
 BY_YEAR = "year"
@@ -38,9 +38,19 @@ NUMERIC_FIELDS = (
     "wear_eur",
     "cycles",
     "missed_eur",
+    "hindsight_cost_eur",
 )
-#: Fields that decide whether a day is complete.
-REQUIRED_FIELDS = NUMERIC_FIELDS
+#: Fields that decide whether a day is complete. ``hindsight_cost_eur`` is left
+#: out on purpose: rows sealed before schema 2 stay complete without it.
+REQUIRED_FIELDS = (
+    "actual_net_cost_eur",
+    "cost_without_battery_eur",
+    "plain_self_consumption_cost_eur",
+    "planned_net_cost_eur",
+    "wear_eur",
+    "cycles",
+    "missed_eur",
+)
 REASON_MISSING = "missing"
 
 
@@ -57,6 +67,8 @@ class FinanceDay:
     wear_eur: float | None = None
     cycles: float | None = None
     missed_eur: float | None = None
+    #: Theoretical cost (hindsight optimum, perfect prices and forecasts).
+    hindsight_cost_eur: float | None = None
     efficiency_source: str | None = None
     #: Sealed wear rate (EUR per DC kWh) the day was booked at; not summed.
     wear_rate_eur_per_dc_kwh: float | None = None
@@ -94,6 +106,7 @@ EVALUATION_FIELDS = (
     ("actual_net_cost_eur", "realised_cost_eur"),
     ("plain_self_consumption_cost_eur", "baseline_cost_eur"),
     ("missed_eur", "regret_eur"),
+    ("hindsight_cost_eur", "hindsight_cost_eur"),
 )
 
 
