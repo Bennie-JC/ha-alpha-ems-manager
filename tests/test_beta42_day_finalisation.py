@@ -909,12 +909,25 @@ async def test_sealing_a_day_seals_its_finance_row_once(sealable) -> None:
     assert store.ignored == 0
 
 
-def _expected_no_battery_cost(coordinator, record, day) -> float:
-    # Hand calculation per quarter: max(load - pv, 0) * buy - max(pv - load, 0) * sell
+def _hand_loss_kwh(coordinator, record, limits, i) -> float:
+    """Modelled inverter loss of quarter ``i`` (quarter 0 has no SoC step)."""
+    if i == 0:
+        return 0.0
+    eta = coordinator.inverter_profile.eta_i
+    delta = (record.soc_at(i) - record.soc_at(i - 1)) / 100.0 * limits.capacity_kwh
+    return max(0.0, delta) * (1 / eta - 1) + max(0.0, -delta) * (1 - eta)
+
+
+def _expected_no_battery_cost(coordinator, record, day, limits=None) -> float:
+    # Hand calculation per quarter on the AC load (house load less the modelled
+    # conversion loss): max(load - pv, 0) * buy - max(pv - load, 0) * sell
     buy, sell, _basis = coordinator._prices_for_day(day, record.interval_count)
     total = 0.0
     for i in range(record.interval_count):
-        load = record.total_load_at(i)
+        load = max(
+            0.0,
+            record.total_load_at(i) - _hand_loss_kwh(coordinator, record, limits, i),
+        )
         pv = record.pv_at(i) or 0.0
         total += buy[i] * max(0.0, load - pv) - sell[i] * max(0.0, pv - load)
     return total
@@ -933,19 +946,24 @@ async def test_finance_row_cost_without_battery_is_the_measured_counterfactual(
     ]
     assert await coordinator.async_seal_finalizable_days(plan, today) == 1
     row = coordinator.finance_day_store.get_row(iso)
-    expected = _expected_no_battery_cost(coordinator, record, yesterday)
+    expected = _expected_no_battery_cost(
+        coordinator, record, yesterday, plan.state.limits
+    )
     assert row["cost_without_battery_eur"] == pytest.approx(expected, abs=1e-3)
     assert "cost_without_battery_eur" not in row["reasons"]
-    # same window as the sealed benefit: benefit = no-battery cost - actual cost
+    # The lifetime benefit stays on the house-load window; the row baseline is
+    # on the AC load, so it sits below the house-load baseline.
     buy, sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
     window = coordinator._realized_window_for(
         coordinator._realized_series(record, (buy, sell), plan.state.limits),
         plan.state.limits,
     )
     benefit = coordinator._day_benefit_eur(record, yesterday, plan.state.limits)
-    assert row["cost_without_battery_eur"] - window.realized_net_cash_flow_eur == (
-        pytest.approx(benefit, abs=1e-3)
+    assert (
+        window.realized_no_battery_net_cash_eur - window.realized_net_cash_flow_eur
+        == (pytest.approx(benefit, abs=1e-3))
     )
+    assert row["cost_without_battery_eur"] < window.realized_no_battery_net_cash_eur
 
 
 def test_no_battery_cost_none_without_prices(sealable) -> None:
@@ -965,3 +983,97 @@ def test_no_battery_cost_none_when_a_quarter_misses_load_or_pv(sealable) -> None
     value, reason = coordinator._no_battery_cost(record, yesterday, plan.state.limits)
     assert value is None
     assert reason
+
+
+def test_no_battery_cost_is_built_on_the_ac_load(sealable) -> None:
+    """AC-1/AC-5: the baseline subtracts the modelled loss; the loss is exposed."""
+    coordinator, plan, yesterday, _today = sealable
+    limits = plan.state.limits
+    record = coordinator.store.days[yesterday]
+    value, reason = coordinator._no_battery_cost(record, yesterday, limits)
+    assert reason == ""
+    assert value == pytest.approx(
+        _expected_no_battery_cost(coordinator, record, yesterday, limits), abs=1e-3
+    )
+    buy, _sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    house = coordinator._day_realized_window(record, yesterday, limits)
+    assert house.realized_no_battery_net_cash_eur != pytest.approx(value)
+    kwh, eur = coordinator._conversion_loss(record, yesterday, limits)
+    losses = [
+        _hand_loss_kwh(coordinator, record, limits, i)
+        for i in range(record.interval_count)
+    ]
+    assert kwh > 0
+    assert kwh == pytest.approx(sum(losses))
+    assert eur == pytest.approx(sum(x * buy[i] for i, x in enumerate(losses)))
+    # Lifetime benefit input stays on house load.
+    assert coordinator._day_benefit_eur(record, yesterday, limits) == pytest.approx(
+        house.realized_battery_benefit_eur
+    )
+
+
+def test_no_battery_cost_incomplete_without_inverter_profile(sealable) -> None:
+    """AC-2: no profile is incomplete, never a house-load value."""
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    coordinator.inverter_profile = None
+    assert coordinator._no_battery_cost(record, yesterday, plan.state.limits) == (
+        None,
+        "incomplete_quarters",
+    )
+    assert coordinator._conversion_loss(record, yesterday, plan.state.limits) == (
+        None,
+        None,
+    )
+
+
+def test_no_battery_cost_incomplete_with_a_missing_soc_step(sealable) -> None:
+    """AC-2: a SoC step missing after quarter 0 is incomplete."""
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    record.soc[20] = None
+    assert coordinator._no_battery_cost(record, yesterday, plan.state.limits) == (
+        None,
+        "incomplete_quarters",
+    )
+
+
+async def test_sealed_row_carries_conversion_loss_and_runs_the_sum_check(
+    sealable,
+) -> None:
+    """The real seal path stores the information line and the check result."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    # import 1.0 + export 0.5 - wear 0.4 + stored 0.1 = 1.2
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    _kwh, eur = coordinator._conversion_loss(record, yesterday, plan.state.limits)
+    assert eur > 0
+    assert row["conversion_loss_eur"] == pytest.approx(eur)
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["stored_value_eur"] == pytest.approx(0.1)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
+    assert "sum_check" not in row["reasons"]
+
+
+async def test_sealed_row_with_a_failing_sum_check_is_still_stored(sealable) -> None:
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.211, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    assert row is not None
+    assert row["sum_check"] == "failed"
+    assert row["sum_check_diff_eur"] == pytest.approx(-0.011)
+    assert row["reasons"]["sum_check"] == "sum_check_failed"

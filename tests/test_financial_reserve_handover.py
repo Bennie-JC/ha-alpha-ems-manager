@@ -1067,6 +1067,28 @@ def test_the_raise_hands_the_benefit_to_the_writer_as_a_float_or_none(
     assert h.run(START)["financial_benefit_eur"] is None
 
 
+def test_a_hold_step_hands_over_the_holding_benefit_when_known(monkeypatch) -> None:
+    # Right after a restart the explanation can be absent or carry no figure;
+    # the plan's holding benefit is the known estimate for the write log.
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    h.coord.holding_benefit = {"benefit_eur": 0.37}
+    out = h.run(START)
+    assert out["financial_benefit_eur"] == 0.37
+    assert h.coord.notes[-1][1]["benefit_eur"] == 0.37
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    h.coord.decision_explanation = None
+    h.coord.holding_benefit = {"benefit_eur": 0.37}
+    assert h.run(START)["financial_benefit_eur"] == 0.37
+    # the explanation figure still wins; an unknown one stays None
+    h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)
+    h.coord.holding_benefit = {"benefit_eur": 0.37}
+    assert h.run(START)["financial_benefit_eur"] == 0.5
+    for held in (None, {}, {"benefit_eur": None}, {"benefit_eur": float("nan")}):
+        h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+        h.coord.holding_benefit = held
+        assert h.run(START)["financial_benefit_eur"] is None
+
+
 def test_a_window_of_the_minimum_quarters_is_raised(monkeypatch) -> None:
     assert FINANCIAL_HOLD_MIN_QUARTERS == 2
     h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)
@@ -1261,3 +1283,34 @@ async def test_near_blocked_row_enters_own_mode_and_never_raises(
     await s.coord._async_backup_reserve_step(_NOW)
     assert (BACKUP_RESERVE_WRITE_REGISTER, 96) not in s.hub.writes
     assert s.coord.backup_reserve.financial_raised_level != 96
+
+
+@pytest.mark.parametrize(
+    ("gap_s", "kind"),
+    [(2 * 3600, "financial"), (60, "financial_reassert")],
+)
+async def test_real_step_logs_a_raise_after_a_release_by_its_gap_with_benefit(
+    setup,  # noqa: F811
+    gap_s,
+    kind,
+) -> None:
+    """A restored release memory, then a real hold row through the coordinator.
+
+    The explanation is absent: the benefit comes from the holding figure, and
+    the kind follows the time since the release, not the planned end.
+    """
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], 20)
+    s.coord.decision_explanation = None
+    s.coord.holding_benefit = {"benefit_eur": 0.37}
+    writer = s.coord.backup_reserve
+    _released_state(s, 20, until=_NOW + timedelta(hours=3), fin_today=0)
+    writer._released_at_utc = _NOW.timestamp() - gap_s
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    entry = writer._real.write_log[-1]
+    assert (entry["kind"], entry["benefit_eur"]) == (kind, 0.37)
+    snap = writer.snapshot()
+    reassert = int(kind == "financial_reassert")
+    assert snap["writes_today_financial_reassert"] == reassert
+    assert snap["writes_today_financial"] == 1 - reassert

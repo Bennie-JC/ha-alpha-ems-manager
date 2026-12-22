@@ -130,6 +130,11 @@ def calendar_marginal_factor(
 #: here would create an import cycle).
 CALENDAR_MIN_EVIDENCE_DAYS = 14
 
+#: Cycles per year used when the estimate is unknown (None, NaN or negative):
+#: one cycle per day. Mirrors ``365 * wear_exposure.CPY_PRIOR_CYCLES_PER_DAY``
+#: (equality pinned by a test; importing it here would create an import cycle).
+UNKNOWN_CPY_PRIOR_CYCLES_PER_YEAR = 365.0
+
 CAPACITY_SOURCE_SYSTEM = "system"
 CAPACITY_SOURCE_OPTION = "option"
 
@@ -376,7 +381,8 @@ def resolve_wear_dc(
 
     Total: it never raises for missing or unusable inputs. The derived average
     is scaled by the calendar marginal factor of ``cpy_est`` (equivalent full
-    cycles per year, None: 1.0, see :func:`calendar_marginal_factor`) and the
+    cycles per year, None: the prior of 365, see
+    :func:`calendar_marginal_factor`) and the
     bounded capacity-trend raise. The stored option is only a floor:
     ``value = max(derived, floor_dc)``. The nominal and learned capacity are
     published in ``inputs`` only; the range rule stays with the caller.
@@ -384,11 +390,11 @@ def resolve_wear_dc(
     ``usable_capacity_kwh`` (the LP battery spec's usable capacity) is the
     capacity the wear is derived on; without it ``capacity_kwh`` is used.
     ``cpy_est`` is already a blend with a prior of one cycle per day, so it is
-    applied as is and the rate is continuous in the counted days. Only an
-    unknown estimate (None) gives factor 1.0 and 365 cycles per year for the
-    expected cycles. ``evidence_days`` and :data:`CALENDAR_MIN_EVIDENCE_DAYS`
-    are diagnostics only. The stress value is a diagnostic only and never
-    reaches the planner.
+    applied as is and the rate is continuous in the counted days. An
+    unknown estimate (None, NaN or negative) uses the fixed prior of 365 cycles
+    per year (:data:`UNKNOWN_CPY_PRIOR_CYCLES_PER_YEAR`), never factor 1.0.
+    ``evidence_days`` and :data:`CALENDAR_MIN_EVIDENCE_DAYS` are diagnostics
+    only. The stress value is a diagnostic only and never reaches the planner.
     """
     opts = options or {}
     stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
@@ -413,14 +419,16 @@ def resolve_wear_dc(
         MAX_MARGINAL_WEAR_FLOOR,
     )
     days_seen = _number(evidence_days)
-    cpy_used = cpy_est
+    cpy_raw = _number(cpy_est)
+    cpy_used = (
+        cpy_raw
+        if cpy_raw is not None and cpy_raw >= 0
+        else UNKNOWN_CPY_PRIOR_CYCLES_PER_YEAR
+    )
     marginal = calendar_marginal_factor(cpy_used, life_cycles, life_years, factor_floor)
     basis = resolve_wear_basis(opts)
     warranty_years = terms["warranty_years"].value
-    cpy_number = _number(cpy_used)
-    expected_cycles = (
-        cpy_number if cpy_number is not None and cpy_number >= 0 else 365.0
-    ) * float(warranty_years)
+    expected_cycles = cpy_used * float(warranty_years)
     investment, subsidy = resolve_battery_investment(
         _number(opts.get(CONF_BATTERY_INVESTMENT_EUR)),
         _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)),
