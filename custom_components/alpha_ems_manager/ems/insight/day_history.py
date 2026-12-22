@@ -54,10 +54,17 @@ REQUIRED_FIELDS = (
 #: Information and check fields of the row. They are not part of
 #: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``
 #: or an aggregate. ``conversion_loss_eur`` is information only and is part of
-#: no sum. A row written before they existed decodes them as ``None``.
+#: no sum; the loss is already inside the realised grid flows, so
+#: ``cash_saving_eur`` is net of it. ``gross_cash_saving_eur`` is
+#: ``cash_saving_eur + conversion_loss_eur`` and makes the identity readable:
+#: ``net = gross - conversion_loss - wear + stored`` (``wear_eur`` and
+#: ``conversion_loss_eur`` are positive costs; the loss is not subtracted
+#: twice, ``net_result_eur`` is unchanged). A row written before they existed
+#: decodes them as ``None``.
 EXTRA_FIELDS = (
     "conversion_loss_eur",
     "cash_saving_eur",
+    "gross_cash_saving_eur",
     "stored_value_eur",
     "net_result_eur",
     # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
@@ -129,6 +136,8 @@ class FinanceDay:
     conversion_loss_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
     cash_saving_eur: float | None = None
+    #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
+    gross_cash_saving_eur: float | None = None
     #: Sealed LP day: value of the change in stored energy.
     stored_value_eur: float | None = None
     #: Sealed LP day total (a return, not a cost).
@@ -336,10 +345,18 @@ def build_day_row(
         "cash_saving_eur": _finite(cash_saving_eur),
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
+        "gross_cash_saving_eur": None,
         "soc_start_kwh": _finite(soc_start_kwh),
         "soc_end_kwh": _finite(soc_end_kwh),
         "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
     }
+    if (
+        extras["cash_saving_eur"] is not None
+        and extras["conversion_loss_eur"] is not None
+    ):
+        extras["gross_cash_saving_eur"] = (
+            extras["cash_saving_eur"] + extras["conversion_loss_eur"]
+        )
     status, diff = sum_check(
         extras["cash_saving_eur"],
         values["wear_eur"],

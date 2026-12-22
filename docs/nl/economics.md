@@ -289,6 +289,8 @@ dag afgesloten, dan is `economic_value` `unknown` met `unavailable_reason`
 `no_finalised_days` (of `no_finalised_days_in_accounting_period`). Buiten LP-sturing is de
 status `unknown`: de oude planverwachting bestaat niet meer.
 
+**Een opgeslagen dagrij lezen.** De rij bevat `cash_saving_eur` (al netto van het omzettingsverlies, omdat het verlies in de gerealiseerde netstromen zit) en `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`. `wear_eur` en `conversion_loss_eur` staan als positieve kosten opgeslagen; `cash_saving_eur`, `stored_value_eur` en `net_result_eur` zijn opbrengsten. Dus `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur + stored_value_eur`, hetzelfde als `cash_saving_eur - wear_eur + stored_value_eur`. Het verlies wordt niet dubbel afgetrokken en `net_result_eur` is ongewijzigd. Eerder geschreven rijen hebben geen brutocijfer (onbekend).
+
 ---
 
 ## Terugverdientijd: Battery Return

@@ -554,3 +554,49 @@ def test_fault_causes_round_trip_and_old_rows() -> None:
     assert empty.fault_causes == {} and empty.reasons["fault_causes"] == (
         "split_unavailable"
     )
+
+
+def test_gross_cash_saving_identity_and_none_cases():
+    day = date(2026, 3, 1)
+    row = _row(
+        day,
+        wear=0.4,
+        **_extras(
+            conversion_loss_eur=0.2,
+            cash_saving_eur=2.3,
+            stored_value_eur=0.5,
+            net_result_eur=2.4,
+        ),
+    )
+    assert row.gross_cash_saving_eur == pytest.approx(2.5)
+    identity = (
+        row.gross_cash_saving_eur
+        - row.conversion_loss_eur
+        - row.wear_eur
+        + row.stored_value_eur
+    )
+    assert identity == pytest.approx(row.net_result_eur, abs=0.01)
+    assert row.net_result_eur == 2.4 and row.cash_saving_eur == 2.3
+    assert row.sum_check == "ok"
+    assert decode_row(encode_row(row)) == row
+    # A negative-signed wear breaks the identity (guards the sign convention).
+    assert (
+        abs(
+            row.gross_cash_saving_eur
+            - row.conversion_loss_eur
+            + row.wear_eur
+            + row.stored_value_eur
+            - row.net_result_eur
+        )
+        > 0.01
+    )
+    for missing in ("conversion_loss_eur", "cash_saving_eur"):
+        assert _row(day, **_extras(**{missing: None})).gross_cash_saving_eur is None
+
+
+def test_old_row_without_gross_decodes_as_none():
+    old = encode_row(_row(date(2026, 3, 1)))
+    old.pop("gross_cash_saving_eur")
+    decoded = decode_row(old)
+    assert decoded is not None and decoded.gross_cash_saving_eur is None
+    assert decoded.net_result_eur == 1.9
