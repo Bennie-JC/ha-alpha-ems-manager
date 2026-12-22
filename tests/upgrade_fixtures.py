@@ -77,6 +77,7 @@ KNOWN_OPTIONAL_SENSOR_KEYS: frozenset[str] = frozenset(
         # No EV configured.
         "ev_charge_plan",
         "ev_expected_soc_at_departure",
+        "ev_expected_cost",
     }
 )
 

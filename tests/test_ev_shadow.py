@@ -36,11 +36,21 @@ def _coord(state="on", kw=3.0, options=None):
     return coord
 
 
+def _fixed_side_plan(monkeypatch, kw):
+    """Pin the side plan to ``kw`` in every quarter (the LP no longer plans it)."""
+    monkeypatch.setattr(
+        ems_runner,
+        "shadow_side_plan",
+        lambda charger, prices: (kw,) * len(prices),
+    )
+
+
 def _run(coord, now=NOW):
     asyncio.run(coord.ems_shadow.async_run(coord, now, _view()))
 
 
-def test_connected_charger_records_intent_and_diagnostics_block():
+def test_connected_charger_records_intent_and_diagnostics_block(monkeypatch):
+    _fixed_side_plan(monkeypatch, 3.0)
     coord = _coord()
     _run(coord)
     shadow = coord.ems_shadow.ev_plan
@@ -51,8 +61,9 @@ def test_connected_charger_records_intent_and_diagnostics_block():
     assert block["intent"] == "limit" and block["cycles"] == 1
 
 
-def test_below_min_is_off():
-    coord = _coord(kw=0.5)
+def test_below_min_is_off(monkeypatch):
+    _fixed_side_plan(monkeypatch, 0.5)
+    coord = _coord()
     _run(coord)
     shadow = coord.ems_shadow.ev_plan
     assert not shadow.intent.on
@@ -141,8 +152,11 @@ async def test_diagnostics_publish_would_write_map(
     assert payload["would_write"]["boiler"] == {"would_write": True, "mode": "trial"}
 
 
-def test_ev_off_intent_counts_as_would_write_while_a_limit_is_in_force() -> None:
-    coord = _coord(kw=0.5)  # below the minimum: the intent is off
+def test_ev_off_intent_counts_as_would_write_while_a_limit_is_in_force(
+    monkeypatch,
+) -> None:
+    _fixed_side_plan(monkeypatch, 0.5)  # below the minimum: the intent is off
+    coord = _coord()
     coord.control_mode = "trial"
     _run(coord)
     assert coord.ems_shadow.would_write["ev"]["would_write"] is False

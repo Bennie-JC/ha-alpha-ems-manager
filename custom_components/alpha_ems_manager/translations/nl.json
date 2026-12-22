@@ -1943,6 +1943,9 @@
       "ev_expected_soc_at_departure": {
         "name": "Verwachte SoC auto bij vertrek"
       },
+      "ev_expected_cost": {
+        "name": "EV verwachte kosten"
+      },
       "lp_plan_series": {
         "name": "LP-planreeks"
       },
