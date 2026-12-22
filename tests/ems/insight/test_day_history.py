@@ -475,3 +475,82 @@ def test_aggregate_hindsight_skips_none_day_and_never_counts_zero():
     assert month["hindsight_cost_eur"] == pytest.approx(4.0)
     only_none = aggregate([rows[1]], "month")["2026-03"]
     assert only_none["hindsight_cost_eur"] is None
+
+
+def _sections(gaps: dict[str, str | None], values: dict[str, float], split="computed"):
+    return {
+        "execution": {"quarters": {k: {"execution_gap": g} for k, g in gaps.items()}},
+        "regret": {
+            "split": split,
+            "quarters": {k: {"execution": v} for k, v in values.items()},
+        },
+    }
+
+
+def test_fault_causes_signed_sum_per_code() -> None:
+    sections = _sections(
+        {
+            "10:00": "not_executed",
+            "10:15": "not_executed",
+            "10:30": "not_commanded",
+            "10:45": None,
+            "11:00": "discharged_instead",
+        },
+        {"10:00": 0.5, "10:15": -0.125, "10:30": 0.25, "10:45": 9.0, "11:00": None},
+    )
+    causes, reason = day_history.fault_causes_from_sections(sections)
+    assert causes == {"not_executed": 0.375, "not_commanded": 0.25}
+    assert reason == ""
+
+
+def test_fault_causes_empty_cases() -> None:
+    assert day_history.fault_causes_from_sections(_sections({"10:00": None}, {})) == (
+        {},
+        "",
+    )
+    unavailable = _sections({"10:00": "not_executed"}, {}, split="split_unavailable")
+    assert day_history.fault_causes_from_sections(unavailable) == (
+        {},
+        "split_unavailable",
+    )
+    assert day_history.fault_causes_from_sections(None) == ({}, "split_unavailable")
+
+
+def test_fault_causes_round_trip_and_old_rows() -> None:
+    row = day_history.build_day_row(
+        "2026-06-01",
+        "1.0.0",
+        None,
+        None,
+        "",
+        1.0,
+        0.1,
+        0.5,
+        fault_causes={
+            "not_executed": 0.5,
+            "bogus": 1.0,
+            "not_commanded": float("nan"),
+            "discharged_instead": "x",
+        },
+    )
+    data = day_history.encode_row(row)
+    assert data["fault_causes"] == {"not_executed": 0.5}
+    back = day_history.decode_row(data)
+    assert back is not None and back.fault_causes == {"not_executed": 0.5}
+    del data["fault_causes"]
+    old = day_history.decode_row(data)
+    assert old is not None and old.fault_causes == {}
+    empty = day_history.build_day_row(
+        "2026-06-02",
+        "1",
+        None,
+        None,
+        "",
+        1.0,
+        0.1,
+        0.5,
+        fault_causes_reason="split_unavailable",
+    )
+    assert empty.fault_causes == {} and empty.reasons["fault_causes"] == (
+        "split_unavailable"
+    )

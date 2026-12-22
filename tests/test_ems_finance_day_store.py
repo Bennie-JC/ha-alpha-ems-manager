@@ -726,3 +726,30 @@ async def test_complete_row_backfills_hindsight_of_an_old_row(
     store.put_row("2026-06-01", old)
     assert store.complete_row("2026-06-01", {"hindsight_cost_eur": 1.25}, {}) is True
     assert store.get_row("2026-06-01")["hindsight_cost_eur"] == 1.25
+
+
+async def test_seal_row_stores_fault_causes(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    fake = _fake_coordinator(day, store)
+    sections = fake.evidence_store.get_day(day.isoformat())
+    sections["regret"].update(
+        {"split": "computed", "quarters": {"10:00": {"execution": 0.5}}}
+    )
+    sections["execution"] = {
+        "quarters": {
+            "10:00": {"execution_gap": "not_commanded"},
+            "10:15": {"execution_gap": None},
+        }
+    }
+    AlphaEmsCoordinator._seal_finance_row(fake, day, None, None)
+    row = store.get_row("2026-06-03")
+    assert row is not None and row["fault_causes"] == {"not_commanded": 0.5}
+
+    other = date(2026, 6, 4)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store, with_sources=False), other, None, None
+    )
+    row = store.get_row("2026-06-04")
+    assert row is not None and row["fault_causes"] == {}
+    assert row["reasons"]["fault_causes"] == "split_unavailable"

@@ -655,7 +655,11 @@ from .ems.insight.battery_flow_meter import BatteryFlowMeter
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
-from .ems.insight.day_history import build_day_row, encode_row
+from .ems.insight.day_history import (
+    build_day_row,
+    encode_row,
+    fault_causes_from_sections,
+)
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
     check_campaign,
@@ -17558,6 +17562,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_end = sealed_values["soc_end_kwh"]
                 value_rate = sealed_values["stored_value_rate_eur_kwh"]
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
+            fault_causes, fault_reason = fault_causes_from_sections(sections)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -17579,6 +17584,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_start_kwh=soc_start,
                 soc_end_kwh=soc_end,
                 stored_value_rate_eur_kwh=value_rate,
+                fault_causes=fault_causes,
+                fault_causes_reason=fault_reason,
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.

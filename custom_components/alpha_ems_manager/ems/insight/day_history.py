@@ -148,6 +148,8 @@ class FinanceDay:
     #: Missed value split: planned but not executed, and the hindsight gap.
     missed_execution_eur: float | None = None
     missed_planning_eur: float | None = None
+    #: Execution cost per fault cause (EUR); empty when none or unavailable.
+    fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -160,6 +162,66 @@ def _finite(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if math.isfinite(value) else None
+
+
+#: Fixed fault cause codes of ``execution_gap`` (evidence_sections).
+FAULT_CAUSES = ("not_commanded", "not_executed", "discharged_instead")
+REASON_SPLIT_UNAVAILABLE = "split_unavailable"
+
+
+def _clean_causes(raw: Any) -> dict[str, float]:
+    """Only known cause codes with finite values; anything else is dropped."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, float] = {}
+    for code in FAULT_CAUSES:
+        value = _finite(raw.get(code))
+        if value is not None:
+            out[code] = value
+    return out
+
+
+def fault_causes_from_sections(
+    sections: Mapping[str, Any] | None,
+) -> tuple[dict[str, float], str]:
+    """Execution cost per fault cause from the stored evidence of a day.
+
+    For each quarter label whose ``execution`` entry carries an
+    ``execution_gap`` code, the quarter's execution value of the regret
+    ladder split (``regret.quarters[label].execution``) is added to that code,
+    WITH its sign. The result is therefore not required to equal the day
+    execution component: quarters without a gap code count in the day
+    component but in no cause. Quarters without a computed value add nothing.
+
+    Returns ``(causes, reason)``. When the evidence is pruned or the ladder
+    split is unavailable the mapping is empty with reason
+    ``split_unavailable`` (never a fabricated 0). A day without gaps gives an
+    empty mapping and an empty reason.
+    """
+    regret = sections.get("regret") if isinstance(sections, Mapping) else None
+    if not isinstance(regret, Mapping) or regret.get("split") != "computed":
+        return {}, REASON_SPLIT_UNAVAILABLE
+    ladder_quarters = regret.get("quarters")
+    execution = sections.get("execution")  # type: ignore[union-attr]
+    exec_quarters = (
+        execution.get("quarters") if isinstance(execution, Mapping) else None
+    )
+    if not isinstance(ladder_quarters, Mapping) or not isinstance(
+        exec_quarters, Mapping
+    ):
+        return {}, ""
+    causes: dict[str, float] = {}
+    for label, entry in exec_quarters.items():
+        code = entry.get("execution_gap") if isinstance(entry, Mapping) else None
+        if code not in FAULT_CAUSES:
+            continue
+        quarter = ladder_quarters.get(label)
+        value = (
+            _finite(quarter.get("execution")) if isinstance(quarter, Mapping) else None
+        )
+        if value is not None:
+            causes[code] = causes.get(code, 0.0) + value
+    return causes, ""
 
 
 def sum_check(
@@ -237,6 +299,8 @@ def build_day_row(
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
     net_result_eur: float | None = None,
+    fault_causes: Mapping[str, Any] | None = None,
+    fault_causes_reason: str = "",
 ) -> FinanceDay:
     """The row of one day.
 
@@ -250,6 +314,8 @@ def build_day_row(
     The SoC endpoints and the stored-value rate are optional information.
     The last four are the sealed LP day's components and the information-only
     conversion loss; ``sum_check`` runs on them with the row's wear.
+    ``fault_causes`` (see ``fault_causes_from_sections``) is kept as the known
+    codes with finite values; ``fault_causes_reason`` is recorded when empty.
     """
     values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
@@ -288,6 +354,10 @@ def build_day_row(
     if status == SUM_CHECK_FAILED:
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED
 
+    causes = _clean_causes(fault_causes)
+    if not causes and fault_causes_reason:
+        reasons["fault_causes"] = fault_causes_reason
+
     source = (assumptions or {}).get("efficiency_source")
     return FinanceDay(
         date=date.isoformat() if isinstance(date, date_type) else str(date),
@@ -296,6 +366,7 @@ def build_day_row(
         wear_rate_eur_per_dc_kwh=_finite(wear_rate),
         wear_cpy_known=wear_cpy_known if isinstance(wear_cpy_known, bool) else None,
         reasons={k: v for k, v in reasons.items() if v},
+        fault_causes=causes,
         **values,
         **extras,
     )
@@ -312,6 +383,7 @@ def encode_row(row: FinanceDay) -> dict[str, Any]:
         "wear_rate_eur_per_dc_kwh": row.wear_rate_eur_per_dc_kwh,
         "wear_cpy_known": row.wear_cpy_known,
         **{name: getattr(row, name) for name in EXTRA_FIELDS},
+        "fault_causes": _clean_causes(row.fault_causes),
         "reasons": dict(row.reasons),
     }
 
@@ -356,6 +428,7 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         wear_rate_eur_per_dc_kwh=_finite(data.get("wear_rate_eur_per_dc_kwh")),
         wear_cpy_known=cpy_known if isinstance(cpy_known, bool) else None,
         reasons=row_reasons,
+        fault_causes=_clean_causes(data.get("fault_causes")),
         schema=schema
         if isinstance(schema, int) and not isinstance(schema, bool)
         else SCHEMA,
