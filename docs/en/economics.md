@@ -417,6 +417,8 @@ The order is: `raw = market + export adjustment + export tax refund`, `net = raw
 
 Whether you need a floor depends on your contract. The law sets a minimum of not less than 50% of the agreed price for supplied electricity; how it applies to your contract is for you to verify. The integration does not assume it.
 
+**Frank Energie dynamic from 2027.** The feed-in price is modelled as the higher, per quarter, of the market price plus 0.01815 EUR/kWh (advertised by Frank as 0.0182) and 50% of the bare supply price (market price plus purchase fee, without energy tax and VAT). At a zero or negative market price the 50% floor is not applied: the feed-in price is then the market price plus 0.01815. Source: the Frank Energie knowledge-base page on feed-in compensation.
+
 ---
 
 ## Price sources: terms of use and the ENTSO-E token

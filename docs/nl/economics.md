@@ -427,6 +427,8 @@ De volgorde is: `ruw = marktprijs + aanpassing teruglevering + teruggave belasti
 
 Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit.
 
+**Frank Energie dynamisch vanaf 2027.** De terugleverprijs wordt gemodelleerd als de hoogste, per kwartier, van de marktprijs plus 0,01815 EUR/kWh (door Frank vermeld als 0,0182) en 50% van de kale leveringsprijs (marktprijs plus inkoopvergoeding, zonder energiebelasting en btw). Bij een nul of negatieve marktprijs geldt de ondergrens van 50% niet: de terugleverprijs is dan de marktprijs plus 0,01815. Bron: de kennisbankpagina van Frank Energie over terugleververgoeding.
+
 ---
 
 ## Prijsbronnen: gebruiksvoorwaarden en het ENTSO-E-token

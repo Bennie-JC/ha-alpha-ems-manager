@@ -167,3 +167,11 @@ def test_warranty_source_stated_in_both_languages() -> None:
     assert "3,110 cycles" in en and "10 years" in en and "alphaess.com" in en
     assert "3.110 cycli" in nl and "10 jaar" in nl and "alphaess.com" in nl
     assert "battery_warranty_cycles" in en and "battery_warranty_cycles" in nl
+
+
+def test_economics_docs_describe_the_frank_2027_feed_in_rule():
+    for lang in ("en", "nl"):
+        text = (DOCS / lang / "economics.md").read_text()
+        decimal = "0.01815" if lang == "en" else "0,01815"
+        assert decimal in text
+        assert "50%" in text
