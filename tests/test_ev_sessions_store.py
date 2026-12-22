@@ -44,6 +44,9 @@ def test_charge_run_becomes_one_session() -> None:
     assert session.start_hour == 18
     assert session.start == T0
     assert session.season == "winter"
+    # Run end and charging minutes come from the run's own samples.
+    assert session.run_end == T0 + 4 * STEP
+    assert session.charging_min == pytest.approx(60.0)
 
 
 def test_two_runs_and_a_gap_give_two_sessions() -> None:
