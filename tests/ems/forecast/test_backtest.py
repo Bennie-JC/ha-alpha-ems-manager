@@ -137,3 +137,44 @@ def test_diagnostics_block_and_reason_enum():
         == "fewer_than_96_scored_quarters"
     )
     assert hasattr(diagnostics, "_load_backtest_report")
+
+
+def test_diagnostics_report_runs_on_stored_days_caches_and_is_private(monkeypatch):
+    import datetime as dtm
+
+    from custom_components.alpha_ems_manager import diagnostics
+
+    fixed = dtm.datetime(2026, 4, 20, 12, 0, tzinfo=dtm.UTC)
+    monkeypatch.setattr(diagnostics.dt_util, "now", lambda: fixed)
+    monkeypatch.setattr(diagnostics, "entry_options", lambda c: {})
+    calls = []
+
+    def fake_days(coord, before=None):
+        calls.append(before)
+        return [
+            SimpleNamespace(
+                day=START + timedelta(days=k),
+                interval_count=96,
+                measured=[0.25] * 96,
+                ev=[None] * 96,
+                ev_expected=[False] * 96,
+                role_kwh={},
+            )
+            for k in range(10)
+        ]
+
+    monkeypatch.setattr(diagnostics.storage_reader, "learned_days", fake_days)
+    coord = SimpleNamespace(
+        forecast_error_trend=SimpleNamespace(summary=lambda now: {"quantities": {}})
+    )
+    report = diagnostics._load_backtest_report(coord)
+    w = report["sources"]["legacy"]["7d"]
+    assert w["status"] == "ok" and w["bias_pct"] == 0.0
+    assert report["scope"] == "stored_days"
+    assert report["too_few_samples_reason"] == "no_issued_value_stored"
+    assert report["live_scored_quarters"] == 0
+    assert report["sources"]["weather"]["7d"]["status"] == "no_temperature_history"
+    json.dumps(report)
+    # Second call hits the cache: the report object is reused.
+    again = diagnostics._load_backtest_report(coord)
+    assert again["sources"] is report["sources"]
