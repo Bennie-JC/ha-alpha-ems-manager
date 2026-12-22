@@ -104,7 +104,8 @@ def test_read_ev_state_assesses_soc_health():
     hass = MagicMock()
     for raw, changed, health, soc in (
         ("55", now, "ok", 55.0),
-        ("55", now - timedelta(hours=3), "stale", None),
+        ("55", now - timedelta(hours=3), "ok", 55.0),
+        ("55", now - timedelta(hours=25), "stale", None),
         ("155", now, "implausible", None),
         ("unavailable", now, "unavailable", None),
     ):

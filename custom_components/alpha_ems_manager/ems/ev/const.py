@@ -77,6 +77,9 @@ REASON_INVALID_CONSUMPTION: Final = "invalid_kwh_per_100km"
 # Sensor health (ems/ev/health.py). Generous default: slow cloud chargers and
 # cars may report only every few minutes, so staleness must not trip too early.
 DEFAULT_MAX_READING_AGE_S: Final = 1800.0
+# A parked car often reports an unchanged SoC for hours: the SoC alone is
+# accepted up to this age (24 h); its age is exposed as ``soc_age_min``.
+DEFAULT_PARKED_SOC_MAX_AGE_S: Final = 24 * 3600.0
 DEFAULT_MAX_POWER_KW: Final = 50.0
 # An energy counter may drop by this fraction of its previous value (rounding,
 # resolution) before it counts as a reset or glitch.

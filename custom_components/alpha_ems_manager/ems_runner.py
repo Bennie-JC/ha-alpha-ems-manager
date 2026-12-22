@@ -52,6 +52,7 @@ from .const import (
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_SOC_MAX_AGE_MIN,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
@@ -107,7 +108,13 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
-from .ems.ev.const import CONTROL_NONE, HEALTH_OK, REASON_ALREADY_AT_TARGET
+from .ems.ev.const import (
+    CONTROL_NONE,
+    DEFAULT_MAX_READING_AGE_S,
+    DEFAULT_PARKED_SOC_MAX_AGE_S,
+    HEALTH_OK,
+    REASON_ALREADY_AT_TARGET,
+)
 from .ems.ev.health import assess_reading
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
 from .ems.ev.plan_view import EvPlanView, build_view, decision_reason
@@ -847,8 +854,25 @@ def ev_options(coordinator: Any) -> dict[str, Any]:
     return {**(entry.data or {}), **(entry.options or {})} if entry else {}
 
 
+def _soc_max_age_s(options: Mapping[str, Any]) -> float:
+    """The SoC age limit in seconds from the option (minutes); default 24 h."""
+    raw = options.get(CONF_EV_SOC_MAX_AGE_MIN)
+    try:
+        minutes = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return DEFAULT_PARKED_SOC_MAX_AGE_S
+    if isinstance(raw, bool) or not math.isfinite(minutes) or minutes <= 0:
+        return DEFAULT_PARKED_SOC_MAX_AGE_S
+    return minutes * 60.0
+
+
 def _read_entity(
-    hass: Any, options: Mapping[str, Any], key: str, kind: str, now: datetime
+    hass: Any,
+    options: Mapping[str, Any],
+    key: str,
+    kind: str,
+    now: datetime,
+    max_age_s: float = DEFAULT_MAX_READING_AGE_S,
 ) -> tuple[float | None, str | None]:
     """One numeric EV sensor as ``(value, health)``; ``(None, None)`` if unset."""
     entity_id = options.get(key)
@@ -858,7 +882,11 @@ def _read_entity(
     raw = getattr(state, "state", None)
     changed = getattr(state, "last_changed", None)
     health = assess_reading(
-        raw, changed if isinstance(changed, datetime) else None, now, kind=kind
+        raw,
+        changed if isinstance(changed, datetime) else None,
+        now,
+        kind=kind,
+        max_age_s=max_age_s,
     )
     if health != HEALTH_OK:
         return None, health
@@ -881,7 +909,15 @@ def read_ev_state(
     optional SoC, power and energy sensors carry a health (``ems.ev.health``).
     """
     now = now or datetime.now(UTC)
-    soc, soc_health = _read_entity(hass, options, "ev_soc_entity", "soc", now)
+    soc, soc_health = _read_entity(
+        hass, options, "ev_soc_entity", "soc", now, _soc_max_age_s(options)
+    )
+    soc_age_min = None
+    if soc is not None:
+        soc_state = hass.states.get(options.get("ev_soc_entity"))
+        changed = getattr(soc_state, "last_changed", None)
+        if isinstance(changed, datetime):
+            soc_age_min = round(max(0.0, (now - changed).total_seconds()) / 60.0, 1)
     power, power_health = _read_entity(hass, options, "ev_power_entity", "power", now)
     energy, energy_health = _read_entity(
         hass, options, "ev_energy_added_entity", "energy", now
@@ -889,6 +925,7 @@ def read_ev_state(
     extra = {
         "soc": soc,
         "soc_health": soc_health,
+        "soc_age_min": soc_age_min,
         "power_kw": power,
         "power_health": power_health,
         "energy_kwh": energy,
@@ -2686,6 +2723,7 @@ class ShadowRunner:
     _ev_spec: Any = None
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
+    _ev_soc_age_min: float | None = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
@@ -3766,20 +3804,25 @@ class ShadowRunner:
         )
         spec = self._ev_spec
         if spec is None or self._ev_plan is None:
-            return EvPlanView(None, None, 0.0, None, reason, detail)
+            return EvPlanView(
+                None, None, 0.0, None, reason, detail, self._ev_soc_age_min
+            )
         at, kw = self._ev_plan
         index = max(0, int((now - at) / _STEP))
         battery = ev_options(coordinator).get("ev_battery_kwh")
-        return build_view(
-            kw[index:],
-            at + _STEP * index,
-            spec.step_hours,
-            spec.departure_step,
-            spec.efficiency,
-            battery,
-            self._ev_soc,
-            reason,
-            detail,
+        return replace(
+            build_view(
+                kw[index:],
+                at + _STEP * index,
+                spec.step_hours,
+                spec.departure_step,
+                spec.efficiency,
+                battery,
+                self._ev_soc,
+                reason,
+                detail,
+            ),
+            soc_age_min=self._ev_soc_age_min,
         )
 
     async def _write_ev(self, coordinator: Any) -> None:
@@ -4166,6 +4209,11 @@ class ShadowRunner:
         self.ev_source = ev.source
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
+        self._ev_soc_age_min = (
+            state.soc_age_min
+            if state is not None and self._ev_soc is not None
+            else None
+        )
         if ev.spec is None:
             return inputs
         limit = import_limit_kw(options)

@@ -56,6 +56,8 @@ class EvPlanView:
     reason: str | None
     #: The raw reason code behind ``reason`` (an attribute of the sensor).
     detail: str | None = None
+    #: Age of the SoC the plan rests on, in minutes; ``None`` when unknown.
+    soc_age_min: float | None = None
 
 
 def _positive(value: object) -> float | None:
