@@ -112,11 +112,6 @@ def test_guard_ok_when_a_near_blocked_row_engages_own_mode():
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="needs the #3406 window rule (own mode only for a blocked row in "
-    "the current or next quarter); not on this line yet",
-)
 def test_far_only_blocked_row_does_not_engage_own_mode():
     selector, _ = _select(_guard(modelled_steps=(4,)), outcome=_far_only_outcome())
     assert not selector.own_mode_active
@@ -342,6 +337,55 @@ def test_only_blocked_discharge_never_enters_own_mode(floor_kwh, discharge_rows)
     )
     assert out == () and selector.source == "lp"
     assert selector.reason != "modelled_prices_only"
+
+
+def _far_plan(blocked_step):
+    """Hold now, a charge row at ``blocked_step`` (modelled), nothing else."""
+    steps = [_step(i) for i in range(blocked_step)] + [_step(blocked_step, 0.4)]
+    return _outcome(steps)
+
+
+@pytest.mark.parametrize("floor_kwh", FLOORS)
+@pytest.mark.parametrize("blocked_step", [2, 3, 4, 40])
+def test_blocked_modelled_charge_beyond_the_next_quarter_stays_on_the_lp(
+    floor_kwh, blocked_step
+):
+    selector, out = _select(
+        _guard(modelled_steps=(blocked_step,)),
+        _far_plan(blocked_step),
+        reserve_floor_kwh=floor_kwh,
+        measured_soc_kwh=5.0,
+    )
+    assert out == () and selector.source == "lp"
+    assert not selector.own_mode_active
+    assert selector.reason != "modelled_prices_only"
+    assert selector.current_row_action == ems_runner.ACTION_HOLD
+
+
+@pytest.mark.parametrize("floor_kwh", FLOORS)
+@pytest.mark.parametrize("blocked_step", [0, 1])
+def test_blocked_modelled_charge_in_this_or_the_next_quarter_enters_own_mode(
+    floor_kwh, blocked_step
+):
+    selector, out = _select(
+        _guard(modelled_steps=(blocked_step,)),
+        _far_plan(blocked_step),
+        reserve_floor_kwh=floor_kwh,
+        measured_soc_kwh=5.0,
+    )
+    assert out == () and selector.own_mode_active
+    assert selector.reason == "modelled_prices_only"
+
+
+@pytest.mark.parametrize("floor_kwh", FLOORS)
+def test_blocked_modelled_export_in_the_next_quarter_enters_own_mode(floor_kwh):
+    selector, out = _select(
+        _guard(modelled_steps=(1,)),
+        _outcome([_step(0), _export_step(1, 0.5, 0.4)]),
+        reserve_floor_kwh=floor_kwh,
+        measured_soc_kwh=5.0,
+    )
+    assert out == () and selector.reason == "modelled_prices_only"
 
 
 @pytest.mark.parametrize("floor_kwh", FLOORS)

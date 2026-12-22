@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.93]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.93.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.93.md). All proof is synthetic; nothing is proven on the installation yet.
+
+### Fixed
+
+- LP selector: a blocked modelled-price row far ahead in the plan horizon no longer puts the selector into own (native) mode when no charge or discharge target is active. Only a blocked modelled row in the current or the next quarter does. Otherwise the LP keeps steering and the hold reserve is still written or reasserted. (#3406)
+
 ## [1.0.0-beta.92]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.92.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.92.md). All proof is synthetic; nothing is proven on the installation yet.
