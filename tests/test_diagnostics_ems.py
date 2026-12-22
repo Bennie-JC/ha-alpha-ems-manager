@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+from pathlib import Path
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -347,6 +348,18 @@ async def test_diagnostics_ev_sessions_section(
     assert capped["total"] == 9
     assert len(capped["newest"]) == 5
     assert capped["newest"][0]["start"].startswith("2030-02-09")
+
+
+def test_ev_sessions_fields_are_documented() -> None:
+    root = Path(__file__).resolve().parent.parent / "docs"
+    fields = ("ev_sessions", "window_known", "window_unknown", "available_min")
+    for page in ("en/diagnostics.md", "nl/diagnostics.md"):
+        text = (root / page).read_text(encoding="utf-8")
+        for name in (*fields, "charging_min", "plug_in", "unplug", "`null`"):
+            assert name in text, (page, name)
+    inventory = (root / "LEARNED_DATA_INVENTORY.md").read_text(encoding="utf-8")
+    for name in (*fields, "charging_min", "never 0"):
+        assert name in inventory, name
 
 
 async def test_diagnostics_load_gate_section(
