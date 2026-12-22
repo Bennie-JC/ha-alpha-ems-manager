@@ -1224,6 +1224,12 @@
     "steering_status_step_ev_owner_not_automatic": {
       "message": "Release the manual override, or wait until the external control ends."
     },
+    "steering_status_blocker_ev_shadow": {
+      "message": "The EV charger is permitted, but the EV shadow gate is closed, so no command is sent; the plan is only recorded."
+    },
+    "steering_status_step_ev_shadow": {
+      "message": "Set Control stage to Live in the EV options when you want the EV charger to be steered."
+    },
     "steering_status_blocker_boiler_not_planned": {
       "message": "There is no optimizer plan yet, so there is nothing to send to the boiler."
     },
@@ -1876,6 +1882,7 @@
           "ev_mode_not_active": "EV: Control Mode not Live",
           "ev_control_disabled": "EV: control off",
           "ev_owner_not_automatic": "EV: not under automatic control",
+          "ev_shadow": "EV: shadow only",
           "boiler_not_planned": "Boiler: no plan",
           "boiler_recovering": "Boiler: plan recovering",
           "boiler_control_disabled": "Boiler: control off",

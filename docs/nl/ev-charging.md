@@ -145,6 +145,11 @@ Het commando loopt via één generieke adapter die de ingestelde schakelaar-, nu
 select-entiteit aanroept met een vaste servicetabel; het servicedomein moet gelijk zijn aan
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
 
+Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`,
+`connected_source`, `expected_cost_eur`, `registered_kwh_today` en `counter_delta_kwh_today`.
+De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
+
 ---
 
 ## Verder lezen

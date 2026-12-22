@@ -56,6 +56,8 @@ BLOCKER_OWNER_NOT_AUTOMATIC = REFUSE_OWNER_NOT_AUTOMATIC
 BLOCKER_ACTION_NOT_EXECUTABLE = "action_not_executable"
 BLOCKER_CONTROL_DISABLED = "control_disabled"
 BLOCKER_SHADOW_FORCED = "shadow_forced"
+#: EV only: permitted and Live, but ``ev_control_stage`` is not ``live``.
+BLOCKER_SHADOW = "shadow"
 BLOCKER_NO_SHADOW_EXPORT = "no_shadow_export"
 BLOCKER_NOT_APPROVED = "simulation_not_approved"
 BLOCKER_SHADOW_PERIOD = "shadow_period"
@@ -98,6 +100,8 @@ class SteeringFacts:
     battery_action_executable: bool = False
     ev_control_enabled: bool = False
     ev_owner_automatic: bool = False
+    #: The EV shadow gate is closed (``ev_control_stage`` is not ``live``).
+    ev_shadow_gate: bool = False
     boiler_control_enabled: bool = False
     airco_control_enabled: bool = False
     outage_shadow_export_present: bool = False
@@ -190,6 +194,8 @@ def _ev(f: SteeringFacts) -> list[Blocker]:
         out.append(_b(COMPONENT_EV, BLOCKER_CONTROL_DISABLED))
     if not f.ev_owner_automatic:
         out.append(_b(COMPONENT_EV, BLOCKER_OWNER_NOT_AUTOMATIC))
+    if f.ev_shadow_gate and f.ev_control_enabled:
+        out.append(_b(COMPONENT_EV, BLOCKER_SHADOW))
     return out
 
 
