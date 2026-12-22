@@ -94,6 +94,71 @@ def test_only_modelled_charge_rows_means_no_lp_target():
     assert selector.skipped_modelled_quarters == 3
 
 
+def _far_only_outcome():
+    return _outcome([_step(0), _step(1), _step(2), _step(3), _step(4, 0.4)])
+
+
+_MOD = {"not_executable": "modelled_price"}
+
+
+def test_guard_ok_when_a_near_blocked_row_engages_own_mode():
+    selector, _ = _select(_guard(modelled_steps=(0, 1, 4)))
+    assert selector.reason == "modelled_prices_only"
+    assert selector.last_own_mode_guard == {
+        "engaged": True,
+        "reason": "modelled_prices_only",
+        "nearest_blocked_offset_quarters": 0,
+        "status": "ok",
+    }
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="needs the #3406 window rule (own mode only for a blocked row in "
+    "the current or next quarter); not on this line yet",
+)
+def test_far_only_blocked_row_does_not_engage_own_mode():
+    selector, _ = _select(_guard(modelled_steps=(4,)), outcome=_far_only_outcome())
+    assert not selector.own_mode_active
+    assert selector.last_own_mode_guard["engaged"] is False
+    assert selector.last_own_mode_guard["nearest_blocked_offset_quarters"] == 4
+    assert selector.last_own_mode_guard["status"] == "ok"
+
+
+def test_guard_reports_the_far_row_through_the_runner_when_not_engaged():
+    # A plan with a near charge target stays on the LP; the far row is only seen.
+    selector, _ = _select(_guard(modelled_steps=(4,)))
+    assert selector.source == "lp"
+    assert selector.last_own_mode_guard == {
+        "engaged": False,
+        "reason": None,
+        "nearest_blocked_offset_quarters": 4,
+        "status": "ok",
+    }
+
+
+def test_guard_is_idle_without_a_blocked_row():
+    selector, _ = _select(_guard(modelled_steps=()))
+    assert selector.last_own_mode_guard["status"] == "idle"
+    assert selector.last_own_mode_guard["nearest_blocked_offset_quarters"] is None
+
+
+def test_guard_helper_violated_when_engaged_with_every_blocked_row_far():
+    rows = [
+        _row(ems_runner.ACTION_CHARGE, FIRST + timedelta(minutes=15 * i), **_MOD)
+        for i in (2, 4)
+    ]
+    guard = ems_runner.own_mode_far_row_guard
+    got = guard(rows, NOW, True, "modelled_prices_only")
+    assert got["status"] == "violated"
+    assert got["nearest_blocked_offset_quarters"] == 2
+    assert guard(rows, NOW, False, None)["status"] == "ok"
+    assert guard(rows, NOW, True, "stale_prices")["status"] == "ok"
+    near = [_row(ems_runner.ACTION_EXPORT, FIRST + timedelta(minutes=15), **_MOD)]
+    assert guard(near, NOW, True, "modelled_prices_only")["status"] == "ok"
+    assert guard([], NOW, False, None)["status"] == "idle"
+
+
 def test_stale_prices_skip_lp_steering():
     limit = EMS_MAX_PRICE_AGE_MINUTES
     selector, out = _select(_guard(prices_age=limit + 1))

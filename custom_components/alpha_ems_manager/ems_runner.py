@@ -4205,6 +4205,7 @@ class ShadowRunner:
             "last_failure": self.last_failure,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
+            "own_mode_far_row_guard": self._own_mode_far_row_guard_block(),
             "reserve_recovery": (
                 self.recovery_status
                 if self.recovery_plan is None or self.recovery_status is None
@@ -4357,6 +4358,10 @@ class ShadowRunner:
     def _non_steerable_block(self) -> dict[str, Any] | None:
         stats = getattr(self.non_steerable_source, "non_steerable", None)
         return stats.as_dict() if stats is not None else None
+
+    def _own_mode_far_row_guard_block(self) -> dict[str, Any]:
+        guard = getattr(self.non_steerable_source, "last_own_mode_guard", None)
+        return dict(guard) if guard else dict(_GUARD_IDLE)
 
 
 SOURCE_LP = "lp"
@@ -4848,6 +4853,47 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
         return None
 
 
+_GUARD_IDLE: dict[str, Any] = {
+    "engaged": False,
+    "reason": None,
+    "nearest_blocked_offset_quarters": None,
+    "status": "idle",
+}
+
+
+def own_mode_far_row_guard(
+    rows: Iterable[RowSpec], now: datetime, engaged: bool, reason: str | None
+) -> dict[str, Any]:
+    """Diagnostic only: was own mode engaged for a blocked row far ahead?
+
+    ``nearest_blocked_offset_quarters`` is the offset (0 = current quarter) of
+    the nearest blocked modelled-price charge or export row. ``status``:
+    ``idle`` (no such row), ``violated`` (engaged for ``modelled_prices_only``
+    while every blocked row is two or more quarters ahead), else ``ok``.
+    """
+    current = _quarter_floor(now)
+    offsets = [
+        max(0, int((r.start - current) / timedelta(minutes=15)))
+        for r in rows
+        if r.not_executable == "modelled_price"
+        and r.action in (ACTION_CHARGE, ACTION_EXPORT)
+        and r.end > now
+    ]
+    nearest = min(offsets) if offsets else None
+    if nearest is None:
+        status = "idle"
+    elif engaged and reason == "modelled_prices_only" and nearest >= 2:
+        status = "violated"
+    else:
+        status = "ok"
+    return {
+        "engaged": engaged,
+        "reason": reason if engaged else None,
+        "nearest_blocked_offset_quarters": nearest,
+        "status": status,
+    }
+
+
 def _row_at(rows: Iterable[RowSpec], now: datetime) -> tuple[str | None, Any]:
     """Return ``(action, start)`` of the row covering ``now``, else ``(None, None)``."""
     for row in rows:
@@ -4983,6 +5029,8 @@ class LiveSelector:
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
         #: Shadow count of the non-steerable quarters of the last LP plan.
         self.non_steerable: NonSteerableStats | None = None
+        #: Diagnostic record of ``own_mode_far_row_guard`` (no steering effect).
+        self.last_own_mode_guard: dict[str, Any] | None = None
         #: Limits for ``check_plan`` in the shadow count; ``None`` skips it.
         self.plan_limits: PlanLimits | None = None
         #: Control-path limits and the problem of the last solve; both ``None``
@@ -5690,6 +5738,7 @@ class LiveSelector:
         self.blocked_reason = None
         self.blocked_missing = ()
         self.own_mode_active = False
+        self.last_own_mode_guard = None
         self.skipped_modelled_quarters = 0
         self.quarter_decisions = ()
         self.precautionary_blocked_count = 0
@@ -5867,7 +5916,11 @@ class LiveSelector:
                 and r.action in (ACTION_CHARGE, ACTION_EXPORT)
                 for r in rows
             )
-            if not targets and blocked_targetable:
+            engaged_modelled = not targets and blocked_targetable
+            self.last_own_mode_guard = own_mode_far_row_guard(
+                rows, now, engaged_modelled, "modelled_prices_only"
+            )
+            if engaged_modelled:
                 # Blocked modelled-price charge or export rows (a plan with only
                 # blocked discharge rows stays on the LP without a target): no
                 # LP target, the native AlphaESS mode takes over.
