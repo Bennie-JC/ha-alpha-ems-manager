@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+    ACTION_NATIVE,
     REASON_PENDING,
     PlanExecutionTrace,
 )
@@ -860,3 +861,56 @@ def test_runner_counter_delta_only_when_both_counters_configured() -> None:
     )
     assert ShadowRunner._counter_delta(coord("sensor.c", None), start) is None
     assert ShadowRunner._counter_delta(coord(None, None), start) is None
+
+
+# --- #3559 / #3560 ---------------------------------------------------------
+
+
+def test_close_copies_steering_and_hold_value_into_the_trace() -> None:
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.5, action="hold", hold_value_eur_kwh=0.04)
+    trace.note_steering(T0 + timedelta(minutes=1), "lp", False)
+    trace.note_steering(T0 + timedelta(minutes=9), "own_mode", True)  # latest wins
+    trace.sample(T0, 1000.0, 0.0)
+    closed = trace.sample(T0 + timedelta(minutes=15), 1000.0, 0.0)
+    assert closed.steering == "own_mode" and closed.battery_held is True
+    assert closed.hold_value_eur_kwh == 0.04
+
+
+def test_trace_without_notes_or_hold_value_has_none() -> None:
+    _, closed = _closed()
+    assert closed.steering is None and closed.battery_held is None
+    assert closed.hold_value_eur_kwh is None
+
+
+def test_unplanned_quarter_and_slot_map_carry_the_steering() -> None:
+    trace = PlanExecutionTrace()
+    trace.note_steering(T0, "recovery_gate", None)
+    trace.sample(T0, 1000.0, 0.0)
+    trace.sample(T0 + timedelta(minutes=15), 1000.0, 0.0)
+    unplanned = trace.take_unplanned()
+    assert unplanned.steering == "recovery_gate" and unplanned.battery_held is None
+    assert trace.steering_of(T0) == ("recovery_gate", None)  # kept after close
+    assert trace.steering_of(T0 + timedelta(hours=3)) == (None, None)
+
+
+def test_note_steering_is_bounded() -> None:
+    trace = PlanExecutionTrace()
+    for i in range(200):
+        trace.note_steering(T0 + timedelta(minutes=15 * i), "lp", False)
+    assert len(trace._steering) == 96
+    assert trace.steering_of(T0) == (None, None)
+
+
+def test_native_quarters_are_not_counted_as_planned_holds() -> None:
+    def run(action):
+        trace = PlanExecutionTrace()
+        trace.plan(T0, 0.0, no_command=True, action=action)
+        trace.sample(T0, 0.0, 4000.0)
+        trace.sample(T0 + timedelta(minutes=15), 0.0, 4000.0)
+        trace.resolve(T0, -4.0, -1.0, "integrated", None, 1.0, 4.0)
+        return trace.hold_divergence()["days"]
+
+    assert run(ACTION_NATIVE) == {}
+    counted = run("hold")
+    assert counted[T0.date().isoformat()]["quarters"] == 1

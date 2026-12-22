@@ -316,3 +316,73 @@ def test_runner_self_consume_row_ignores_sustained_power_but_not_energy_gap(
     day = days[record.day.isoformat()]
     assert day["quarters"] == 1
     assert day["battery_divergent_quarters"] == divergent
+
+
+# --- #3559 / #3560: steering at the real plan call site --------------------
+
+
+def _steered_coord(own_mode, reason=None, solver=None, held_readback=None):
+    coord = _coordinator(solver or _real_step_solver(0.0, 0.0, 1.0))
+    coord.ems_live = SimpleNamespace(own_mode_active=own_mode, reason=reason)
+    coord.read_soc_percent = lambda: 50.0
+    coord.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: held_readback)
+    return coord
+
+
+@pytest.mark.parametrize(
+    ("own_mode", "reason", "steering", "native"),
+    [
+        (False, None, "lp", False),
+        (True, "plan_missing", "own_mode", True),
+        (True, "modelled_prices_only", "own_mode", True),
+        (True, "lp_gate_pending", "recovery_gate", True),
+        (True, "lp_recovering", "recovery_gate", True),
+    ],
+)
+def test_ok_cycle_books_native_unless_the_lp_steers(own_mode, reason, steering, native):
+    coord = _steered_coord(own_mode, reason, held_readback=60.0)
+    _run(coord, _view())
+    execution = coord.ems_shadow.plan_execution
+    slot = ems_runner._quarter_floor(NOW)
+    record = execution._planned[slot]
+    assert (record.action == "native") is native
+    assert record.action != "hold"
+    assert execution.steering_of(slot) == (steering, True)
+
+
+@pytest.mark.parametrize(
+    ("readback", "expected"), [(60.0, True), (50.0, True), (40.0, False), (None, None)]
+)
+def test_battery_held_follows_the_fresh_readback(readback, expected):
+    coord = _steered_coord(True, "plan_missing", held_readback=readback)
+    _run(coord, _view())
+    slot = ems_runner._quarter_floor(NOW)
+    assert coord.ems_shadow.plan_execution.steering_of(slot)[1] is expected
+
+
+@pytest.mark.parametrize("status", ["timeout", "idle", "error"])
+def test_cycle_without_a_solve_outcome_still_notes_steering(status):
+    coord = _outcome_coord(status, None)
+    coord.ems_live = SimpleNamespace(own_mode_active=True, reason="plan_missing")
+    coord.read_soc_percent = lambda: 50.0
+    coord.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: 70.0)
+    _run(coord, _view())
+    execution = coord.ems_shadow.plan_execution
+    slot = ems_runner._quarter_floor(NOW)
+    assert slot not in execution._planned
+    assert execution.steering_of(slot) == ("own_mode", True)
+    key = slot.astimezone(_view().tz).strftime("%H:%M")
+    day = slot.astimezone(_view().tz).date().isoformat()
+    rows = ems_runner.missing_history_rows(
+        None, day, _view().tz, steering_of=execution.steering_of
+    )
+    assert rows[key]["steering"] == "own_mode" and rows[key]["battery_held"] is True
+    assert rows[key]["planned_action"] is None
+
+
+def test_plan_call_passes_the_hold_value_of_step_zero(monkeypatch):
+    monkeypatch.setattr(ems_runner, "hold_value_eur", lambda problem, plan, k: 0.09 + k)
+    coord = _steered_coord(False)
+    _run(coord, _view())
+    slot = ems_runner._quarter_floor(NOW)
+    assert coord.ems_shadow.plan_execution._planned[slot].hold_value_eur_kwh == 0.09
