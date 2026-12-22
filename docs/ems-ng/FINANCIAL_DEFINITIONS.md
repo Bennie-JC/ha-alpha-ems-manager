@@ -69,7 +69,6 @@ at the export price when it exports on both, and a blend when the quarter crosse
 import to export. So it is not the loss at the import price alone (`conversion_loss_eur`),
 and the loss is counted once. It is information only: in no sum, not in `NUMERIC_FIELDS`, `REQUIRED_FIELDS` or the aggregates, and no basis
 is rewritten. `None` when either window is unavailable; old rows decode it as `None`.
-Sign and basis:
 Boiler energy and cost: `boiler_kwh` is the measured boiler sub-meter energy of the day
 (sum of the boiler role quarters). `boiler_cost_eur` is REALISED: the sum of each
 quarter's kWh times that quarter's all-in import price. `boiler_flat_cost_eur` is a
@@ -80,6 +79,7 @@ boiler reading and a price (`BOILER_MIN_COVERAGE`); quarters without either are 
 of the sums. They are information only: in no sum, not in `NUMERIC_FIELDS`,
 `REQUIRED_FIELDS` or the aggregates, `net_return` and every total are unchanged, and a row
 sealed before the fields existed keeps them absent and is not rewritten.
+Sign and basis:
 
 | Field | Basis | Sign |
 |---|---|---|
