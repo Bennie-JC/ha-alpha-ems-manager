@@ -228,6 +228,37 @@ def test_a_non_finite_sealed_rate_counts_as_open():
     assert set(_missed_args(coord)) == {(live_wear, 0.25)}
 
 
+def _evaluation(coord):
+    from tests.test_insight_missed_wiring import _Evidence
+
+    coord.evidence_store = _Evidence()
+    asyncio.run(missed_mod.async_close_day(coord, DAY, TZ))
+    return coord.evidence_store.days[DAY.isoformat()]["evaluation"]
+
+
+def test_the_realised_figure_of_a_sealed_day_is_computed_at_the_sealed_rate():
+    # Day A: sealed at r1 while the live price is r2. Day B: open, live price r1.
+    sealed = _coord(_record())
+    sealed.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(stored_value_now=lambda: 0.40)
+    )
+    wear = _live_wear(_coord(_record()))
+    sealed.finance_day_store = _Rows(
+        {"stored_value_rate_eur_kwh": 0.05, "wear_rate_eur_per_dc_kwh": wear}
+    )
+    reference = _coord(_record())
+    reference.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(stored_value_now=lambda: 0.05)
+    )
+    live_r2 = _coord(_record())
+    live_r2.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(stored_value_now=lambda: 0.40)
+    )
+    got = _evaluation(sealed)
+    assert got == _evaluation(reference)
+    assert got != _evaluation(live_r2)
+
+
 def test_the_old_constant_is_gone():
     import custom_components.alpha_ems_manager.ems_insight_inputs as inputs
 
