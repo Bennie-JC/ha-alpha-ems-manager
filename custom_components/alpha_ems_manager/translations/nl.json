@@ -448,6 +448,7 @@
         "data": {
           "ev_power_entity": "Laadvermogen auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
+          "ev_shadow_joint_enabled": "EV-schaduw gezamenlijk (geavanceerd)",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
           "ev_max_current_a": "Maximale laadstroom",
@@ -491,6 +492,7 @@
         "data_description": {
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
           "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
+          "ev_shadow_joint_enabled": "Standaard uit. Aparte schaduwberekening; verandert nooit lader-writes.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
           "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",

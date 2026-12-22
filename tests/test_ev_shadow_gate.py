@@ -79,6 +79,15 @@ def test_ev_write_allowed_only_for_the_exact_live_value(options, expected):
     assert ev_write_allowed(options) is expected
 
 
+@pytest.mark.parametrize("stage", [None, "shadow", "Live", "live"])
+@pytest.mark.parametrize("joint", [True, False])
+def test_shadow_joint_option_never_changes_the_gate(stage, joint):
+    base = {} if stage is None else {CONF_EV_CONTROL_STAGE: stage}
+    with_option = {**base, "ev_shadow_joint_enabled": joint}
+    assert ev_write_allowed(with_option) is ev_write_allowed(base)
+    assert ev_write_allowed({"ev_shadow_joint_enabled": joint}) is False
+
+
 def test_default_stage_is_shadow_and_options_none_is_closed():
     assert DEFAULT_EV_CONTROL_STAGE == "shadow"
     assert ev_write_allowed({CONF_EV_CONTROL_STAGE: DEFAULT_EV_CONTROL_STAGE}) is False

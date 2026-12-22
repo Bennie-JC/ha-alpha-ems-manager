@@ -130,6 +130,7 @@ from .const import (
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -242,6 +243,7 @@ from .const import (
     DEFAULT_EV_POWER_MAX_W,
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
+    DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
@@ -1179,6 +1181,12 @@ def _ev_schema(
             vol.Required(
                 CONF_EV_PLANNING_ENABLED,
                 default=current(CONF_EV_PLANNING_ENABLED, DEFAULT_EV_PLANNING_ENABLED),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_EV_SHADOW_JOINT_ENABLED,
+                default=current(
+                    CONF_EV_SHADOW_JOINT_ENABLED, DEFAULT_EV_SHADOW_JOINT_ENABLED
+                ),
             ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_EV_CHARGER_ENTITY,
