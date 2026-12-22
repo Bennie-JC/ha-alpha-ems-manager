@@ -785,6 +785,11 @@ CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
+#: Advanced option: switches on the separate EV shadow joint solve (battery,
+#: boiler, EV, export). Off by default, stored only when the EV options page is
+#: saved, and never read by the EV write gate (``ev_write_allowed``).
+CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
+DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the

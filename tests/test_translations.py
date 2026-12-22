@@ -273,6 +273,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "ev": [
         "ev_power_entity",
         "ev_planning_enabled",
+        "ev_shadow_joint_enabled",
         "ev_departure_time",
         "ev_required_energy_kwh",
         "ev_power_min_w",

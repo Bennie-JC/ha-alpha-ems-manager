@@ -20,11 +20,13 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
+    CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     CONTROL_MODE_OFF,
     DEFAULT_EV_PLANNING_ENABLED,
+    DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_STEERING,
     DOMAIN,
 )
@@ -169,6 +171,9 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
 
     assert DEFAULT_EV_PLANNING_ENABLED is False
     assert CONF_EV_PLANNING_ENABLED not in stored.options
+    assert DEFAULT_EV_SHADOW_JOINT_ENABLED is False
+    assert CONF_EV_SHADOW_JOINT_ENABLED not in stored.options
+    assert stored.options.get(CONF_EV_SHADOW_JOINT_ENABLED, False) is False
     # With planning off only the EV decision reason sensor exists (#1007); it
     # reports ``disabled`` (#1343). The plan and expected-SoC sensors are not created.
     # The charge-now switch (#1009) exists and is off. Nothing else
