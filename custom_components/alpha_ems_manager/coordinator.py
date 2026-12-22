@@ -795,6 +795,7 @@ from .ems_runtime.roles import (
     sample_roles,
     unmapped_role_sources,
 )
+from .ems_runtime.wear_backfill import async_backfill_wear_exposure
 from .ems_runtime.weather_notice import WeatherNotice
 from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
 from .ems_runtime_store import EmsRuntimeStore
@@ -3915,6 +3916,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass,
             async_backfill_legionella(self),
             "alpha_ems_legionella_backfill",
+        )
+        self.entry.async_create_background_task(
+            self.hass,
+            async_backfill_wear_exposure(self),
+            "alpha_ems_wear_backfill",
         )
         # The store always exists: realized and external-sensor price days are
         # persisted whatever the option says. Only the option decides whether
