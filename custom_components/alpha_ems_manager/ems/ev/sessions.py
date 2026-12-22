@@ -334,8 +334,46 @@ def _attach_one(
     )
 
 
-def sessions_to_payload(sessions: Iterable[ChargeSession]) -> dict[str, Any]:
-    return {"sessions": [s.to_dict() for s in prune_sessions(sessions)]}
+def merge_sessions(
+    stored: Iterable[ChargeSession], new: Iterable[ChargeSession]
+) -> list[ChargeSession]:
+    """Merge ``new`` into ``stored`` by start, then prune to the bound.
+
+    A session with a known window (``available_min``) replaces one with an
+    unknown window; an unknown window never overwrites a known one. Otherwise
+    the newer (``new``) session wins.
+    """
+    by_start: dict[str, ChargeSession] = {}
+    for item in stored:
+        by_start[item.start.isoformat()] = item
+    for item in new:
+        key = item.start.isoformat()
+        old = by_start.get(key)
+        if (
+            old is not None
+            and old.available_min is not None
+            and item.available_min is None
+        ):
+            continue
+        by_start[key] = item
+    return prune_sessions(by_start.values())
+
+
+def sessions_to_payload(
+    sessions: Iterable[ChargeSession], tracker: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"sessions": [s.to_dict() for s in prune_sessions(sessions)]}
+    if tracker is not None:
+        out["tracker"] = tracker
+    return out
+
+
+def sessions_tracker_from_payload(raw: Any) -> dict[str, Any] | None:
+    """The stored connection tracker snapshot, or ``None`` when absent."""
+    if not isinstance(raw, Mapping):
+        return None
+    snapshot = raw.get("tracker")
+    return dict(snapshot) if isinstance(snapshot, Mapping) else None
 
 
 def sessions_from_payload(raw: Any) -> list[ChargeSession]:

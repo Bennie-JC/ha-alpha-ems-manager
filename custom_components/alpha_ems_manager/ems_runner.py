@@ -4467,6 +4467,9 @@ class ShadowRunner:
                 else None
             )
             if state is not None:
+                record = getattr(coordinator, "record_ev_connection", None)
+                if record is not None:
+                    record(now, state.connected)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
                 state = replace(
