@@ -27,7 +27,11 @@ from ..ems.insight.daily_evaluation import (
     not_computed_record,
 )
 from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
-from ..ems.insight.day_history import EVALUATION_FIELDS, evaluation_fields
+from ..ems.insight.day_history import (
+    EVALUATION_FIELDS,
+    evaluation_fields,
+    rolling_missed,
+)
 from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.insight.regret_ladder import (
@@ -41,6 +45,8 @@ from ..ems.insight.regret_ladder import (
     replay_issued,
     unavailable_record,
 )
+from ..ems.tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
+from ..ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from ..ems_bridge import (
     _battery,
     entry_options,
@@ -193,6 +199,38 @@ def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
         _LOGGER.debug("Evaluation record for %s not stored", day, exc_info=True)
 
 
+def apply_shadow_missed(coord: Any, day: date | str) -> bool:
+    """Store the rolling missed value of ``day`` in its row, once (never raises).
+
+    Shadow signal: nothing reads it. Waits until the row has its own
+    ``missed_eur``; called after the evaluation completes the row and after a
+    row is sealed, so both orders of close and seal are covered.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        if finance is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        row = finance.get_row(iso)
+        if row is None or row.get("missed_eur") is None:
+            return False
+        if row.get("shadow_missed") is not None:
+            return False
+        shadow = rolling_missed(finance.rows(), iso, _regime_of)
+        return bool(finance.complete_extra_fields(iso, {"shadow_missed": shadow}))
+    except Exception:
+        _LOGGER.debug("Shadow missed of %s not stored", day, exc_info=True)
+        return False
+
+
+def _regime_of(local_date: date) -> str:
+    return (
+        REGIME_NETTING
+        if netting_active_at(local_date, DUTCH_RULES)
+        else REGIME_POST_NETTING
+    )
+
+
 def complete_finance_row(coord: Any, day: date | str) -> bool:
     """Fill the open evaluation figures of the sealed finance row of ``day``.
 
@@ -207,10 +245,11 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
         iso = day.isoformat() if isinstance(day, date) else str(day)
         apply_price_coverage(coord, iso)
         evaluation = read_evaluation_record(evidence.get_day(iso))
-        if evaluation is None:
-            return False
-        values, reasons = evaluation_fields(evaluation)
-        return bool(finance.complete_row(iso, values, reasons))
+        changed = False
+        if evaluation is not None:
+            values, reasons = evaluation_fields(evaluation)
+            changed = bool(finance.complete_row(iso, values, reasons))
+        return apply_shadow_missed(coord, iso) or changed
     except Exception:
         _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
         return False

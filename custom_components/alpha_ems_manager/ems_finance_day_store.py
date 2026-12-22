@@ -13,6 +13,7 @@ untouched. Rows stay in Home Assistant storage and diagnostics only.
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from collections.abc import Mapping
@@ -28,7 +29,11 @@ from .const import (
     FINANCE_DAY_STORAGE_KEY,
     FINANCE_DAY_STORAGE_VERSION,
 )
-from .ems.insight.day_history import EVALUATION_FIELDS, EXTRA_FIELDS
+from .ems.insight.day_history import (
+    DICT_EXTRA_FIELDS,
+    EVALUATION_FIELDS,
+    EXTRA_FIELDS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,7 +131,11 @@ class FinanceDayStore:
             return False
         existing = self._days.get(day)
         if existing is not None:
-            if existing == row:
+            # The shadow field is completed after the seal (set once).
+            if existing == row or (
+                row.get("shadow_missed") is None
+                and {**existing, "shadow_missed": None} == row
+            ):
                 return True
             self._ignored += 1
             return False
@@ -201,7 +210,11 @@ class FinanceDayStore:
             value = fields.get(name)
             if row.get(name) is not None or value is None or isinstance(value, bool):
                 continue
-            if isinstance(value, str):
+            if name in DICT_EXTRA_FIELDS:
+                if not isinstance(value, Mapping) or not value:
+                    continue
+                value = copy.deepcopy(dict(value))
+            elif isinstance(value, str):
                 if not value:
                     continue
             elif not isinstance(value, (int, float)) or not math.isfinite(value):
