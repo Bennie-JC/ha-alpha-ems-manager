@@ -65,3 +65,11 @@ def test_module_imports_nothing_from_homeassistant() -> None:
         else:
             continue
         assert not any(n.split(".")[0] == "homeassistant" for n in names)
+
+
+def test_ev_role_is_kept_by_the_resolver_but_is_not_flexible() -> None:
+    from custom_components.alpha_ems_manager.ems_history import flex_roles
+
+    roles = resolve_device_roles({CONF_DEVICE_ROLES: {"stat_a": "ev"}})
+    assert roles == {"stat_a": "ev"}
+    assert flex_roles(roles) == frozenset()
