@@ -14,10 +14,11 @@ from typing import Any
 
 from .ems.energy.load_flow import quarter_base_kwh
 from .ems.forecast.load import BiasCorrectedLoadForecaster
+from .ems.forecast.load_components import heating_energy_kwh
 from .ems.forecast.pv import BUCKETS, DEFAULT_RHO, ArrayCorrection, PvForecaster
 from .ems.forecast.state import LearnedState
 from .ems.forecast.types import ForecastSeries, History
-from .storage import SLOTS_PER_DAY, DayRecord, interval_start_utc
+from .storage import SLOTS_PER_DAY, DayRecord, day_type_of, interval_start_utc
 
 #: Today plus tomorrow at the widest (a fall-back day has 100 quarters).
 ISSUED_CAP = 192
@@ -104,16 +105,22 @@ def role_quarter_means(
     role: str,
     window_days: int = ROLE_MEAN_DAYS,
     skip_days: Collection[date] = (),
+    day_type: str | None = None,
 ) -> list[float]:
     """Mean energy of ``role`` per local slot over the last ``window_days`` days.
 
     ``None`` samples are ignored; a slot without any sample is 0.0. Days in
-    ``skip_days`` are dropped before the window is taken.
+    ``skip_days`` are dropped before the window is taken; with ``day_type``
+    only days of that type are averaged (the window is still the last
+    ``window_days`` days).
     """
     sums = [0.0] * SLOTS_PER_DAY
     counts = [0] * SLOTS_PER_DAY
     kept = [r for r in days if r.day not in skip_days]
-    for record in sorted(kept, key=lambda r: r.day)[-window_days:]:
+    window = sorted(kept, key=lambda r: r.day)[-window_days:]
+    if day_type is not None:
+        window = [r for r in window if r.day_type == day_type]
+    for record in window:
         for index in range(record.interval_count):
             sample = _role_sample(record, role, index)
             if sample is None:
@@ -122,6 +129,91 @@ def role_quarter_means(
             sums[slot] += sample
             counts[slot] += 1
     return [s / c if c else 0.0 for s, c in zip(sums, counts, strict=True)]
+
+
+#: Fewest days of one day type behind a typed boiler mean (as the legacy profile).
+MIN_TYPED_DAYS = 2
+#: Clamp of the airco temperature factor, relative to the flat mean.
+AIRCO_FACTOR_MIN = 0.5
+AIRCO_FACTOR_MAX = 2.0
+
+
+def airco_temperature_factor(
+    day_kwh: float, slope: float, forecast_c: float, learned_mean_c: float
+) -> float:
+    """Factor on the airco flat mean for a day at ``forecast_c``.
+
+    The learned mean belongs to days at ``learned_mean_c``; the heating slope
+    (kWh per K) gives the shape: the day energy moves by
+    ``slope * (deficit(forecast) - deficit(learned))``. Clamped to 0.5-2.0.
+    """
+    if day_kwh <= 0.0 or not slope > 0.0:
+        return 1.0
+    delta = heating_energy_kwh(slope, forecast_c) - heating_energy_kwh(
+        slope, learned_mean_c
+    )
+    return min(AIRCO_FACTOR_MAX, max(AIRCO_FACTOR_MIN, (day_kwh + delta) / day_kwh))
+
+
+def profiled_role_means(
+    days: Sequence[DayRecord],
+    role: str,
+    local_days: Sequence[date],
+    slots: Sequence[int],
+    *,
+    skip_days: Collection[date] = (),
+    day_temps: Mapping[date, float] | None = None,
+    forecast_temps: Mapping[date, float] | None = None,
+    slope: float = 0.0,
+) -> list[float]:
+    """Add-back of ``role`` per forecast step (``local_days``/``slots`` aligned).
+
+    Fewer than ``ROLE_MEAN_DAYS`` finalised days: the flat legacy mean.
+    Boiler: the mean of the same day type (at least ``MIN_TYPED_DAYS`` such
+    days in the window, else flat), legionella days in ``skip_days`` left out.
+    Airco: the flat mean scaled per forecast day by the temperature factor
+    (needs the heating ``slope``, the forecast and the learned day
+    temperatures, else flat). Other roles stay flat.
+    """
+    flat = role_quarter_means(days, role)
+    if len({r.day for r in days}) < ROLE_MEAN_DAYS:
+        return [flat[s] for s in slots]
+    if role == "boiler":
+        kept = [r for r in days if r.day not in skip_days]
+        window = sorted(kept, key=lambda r: r.day)[-ROLE_MEAN_DAYS:]
+        cache: dict[str, list[float]] = {}
+        out = []
+        for day, slot in zip(local_days, slots, strict=True):
+            kind = day_type_of(day)
+            if kind not in cache:
+                n = sum(1 for r in window if r.day_type == kind)
+                cache[kind] = (
+                    role_quarter_means(days, role, skip_days=skip_days, day_type=kind)
+                    if n >= MIN_TYPED_DAYS
+                    else flat
+                )
+            out.append(cache[kind][slot])
+        return out
+    if role == "airco" and slope > 0.0 and day_temps and forecast_temps:
+        window = sorted(days, key=lambda r: r.day)[-ROLE_MEAN_DAYS:]
+        temps = [day_temps[r.day] for r in window if r.day in day_temps]
+        if not temps:
+            return [flat[s] for s in slots]
+        learned_c = sum(temps) / len(temps)
+        total = sum(flat)
+        factors: dict[date, float] = {}
+        out = []
+        for day, slot in zip(local_days, slots, strict=True):
+            if day not in factors:
+                t = forecast_temps.get(day)
+                factors[day] = (
+                    1.0
+                    if t is None or not math.isfinite(t)
+                    else airco_temperature_factor(total, slope, t, learned_c)
+                )
+            out.append(flat[slot] * factors[day])
+        return out
+    return [flat[s] for s in slots]
 
 
 def add_back_flexible(
