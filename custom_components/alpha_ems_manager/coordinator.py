@@ -701,6 +701,7 @@ from .ems_bridge import (
     settlement_assumptions,
 )
 from .ems_evidence_store import EmsEvidenceStore
+from .ems_finance_day_store import WEAR_COMPLETION_FIELDS
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -1026,6 +1027,43 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 _OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
+
+
+def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
+    """Wear and return components of the day ``net_return`` sealed, or ``None``.
+
+    The one lookup behind the finance row at seal time and its later
+    completion. The LP components are taken from the sealed day even when
+    ``wear_eur`` is ``None``; wear is the positive cost (``SealedDay.wear_eur``
+    is a negative return component).
+    """
+    for sealed in coordinator.ems_shadow.net_return.sealed_days():
+        if sealed.date != iso:
+            continue
+        wear = None if sealed.wear_eur is None else -sealed.wear_eur
+        inputs = getattr(sealed, "wear_inputs", None)
+        throughput = sealed.throughput_dc_kwh
+        return {
+            "wear_eur": wear,
+            "throughput_dc_kwh": throughput,
+            "cycles": equivalent_cycles(
+                throughput,
+                getattr(
+                    getattr(coordinator, "config", None), "battery_capacity_kwh", None
+                ),
+            ),
+            # The rate the day was sealed at, not the live resolver's.
+            "wear_rate_eur_per_dc_kwh": getattr(
+                sealed, "wear_rate_eur_per_dc_kwh", None
+            ),
+            "wear_cpy_known": (
+                inputs.get("cpy_known") if isinstance(inputs, Mapping) else None
+            ),
+            "cash_saving_eur": sealed.import_saving_eur + sealed.export_gain_eur,
+            "stored_value_eur": sealed.soc_adjust_eur,
+            "net_result_eur": sealed.total_eur,
+        }
+    return None
 
 
 def _ownership_is_ours(ownership: str) -> bool:
@@ -13373,6 +13411,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         # Measured, never planned: one feed per refresh, whatever the LP does.
         self.ems_shadow.feed_net_return(self, now, shadow_view)
+        # The finance row was sealed before net_return sealed its day: complete it.
+        self._complete_finance_wear_fields()
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
         self.execution_targets = await self._async_live_targets(
@@ -17497,24 +17537,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             no_battery_cost, no_battery_reason = self._no_battery_cost(
                 record, day, limits
             )
+            sealed_values = _sealed_day_values(self, iso)
             wear = throughput = wear_rate = cpy_known = None
             cash_saving = stored_value = net_result = None
-            for sealed in self.ems_shadow.net_return.sealed_days():
-                if sealed.date == iso:
-                    # ``SealedDay.wear_eur`` is a negative return component; the
-                    # finance row carries wear as a positive cost.
-                    wear = None if sealed.wear_eur is None else -sealed.wear_eur
-                    # Components of the sealed LP day, for the row's sum check.
-                    cash_saving = sealed.import_saving_eur + sealed.export_gain_eur
-                    stored_value = sealed.soc_adjust_eur
-                    net_result = sealed.total_eur
-                    throughput = sealed.throughput_dc_kwh
-                    # The rate the day was sealed at, not the live resolver's.
-                    wear_rate = getattr(sealed, "wear_rate_eur_per_dc_kwh", None)
-                    inputs = getattr(sealed, "wear_inputs", None)
-                    if isinstance(inputs, Mapping):
-                        cpy_known = inputs.get("cpy_known")
-                    break
+            if sealed_values is not None:
+                wear = sealed_values["wear_eur"]
+                throughput = sealed_values["throughput_dc_kwh"]
+                wear_rate = sealed_values["wear_rate_eur_per_dc_kwh"]
+                cpy_known = sealed_values["wear_cpy_known"]
+                cash_saving = sealed_values["cash_saving_eur"]
+                stored_value = sealed_values["stored_value_eur"]
+                net_result = sealed_values["net_result_eur"]
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             row = build_day_row(
                 day,
@@ -17542,6 +17575,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_missed_split(self, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
+
+    def _complete_finance_wear_fields(self) -> int:
+        """Fill the open wear fields of retained finance rows. Never raises.
+
+        The finance row is sealed before ``net_return`` seals the same day, so
+        it can start with null wear fields. This runs after ``feed_net_return``
+        in the refresh and completes every row that still has one from the
+        sealed day (once: the store never overwrites). It also back-fills
+        existing rows. A day without a sealed source stays null with its reason.
+        """
+        store = getattr(self, "finance_day_store", None)
+        if store is None:
+            return 0
+        done = 0
+        try:
+            for iso in store.days():
+                row = store.get_row(iso)
+                if row is None or all(
+                    row.get(name) is not None for name in WEAR_COMPLETION_FIELDS
+                ):
+                    continue
+                values = _sealed_day_values(self, iso)
+                if values is None:
+                    continue
+                if store.complete_wear_fields(iso, values):
+                    done += 1
+        except Exception as err:
+            _LOGGER.warning("Finance wear completion failed: %s", err)
+        return done
 
     def _no_battery_cost(
         self, record: Any, day: date, limits: Any
