@@ -187,7 +187,7 @@ def test_the_dp_versus_lp_comparison_is_no_longer_published() -> None:
     assert "last_comparison_skip" not in report
 
 
-def test_plan_execution_block_has_seven_numeric_keys_and_hold_divergence() -> None:
+def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
     block = _ran_runner(1).diagnostics()["plan_execution"]
     assert set(block) == {
         "quarters",
@@ -197,8 +197,10 @@ def test_plan_execution_block_has_seven_numeric_keys_and_hold_divergence() -> No
         "mean_abs_power_error_kw",
         "mean_grid_kw",
         "median_first_response_s",
+        "executed_basis",
         "hold_divergence",
     }
+    assert block.pop("executed_basis") in ("dc", None)
     hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
     assert set(hold) == {
@@ -210,6 +212,32 @@ def test_plan_execution_block_has_seven_numeric_keys_and_hold_divergence() -> No
     assert hold["days"] == {}
     assert isinstance(hold["battery_threshold_kwh"], float)
     assert isinstance(hold["import_threshold_kwh"], float)
+
+
+def test_own_mode_far_row_guard_block_keys_and_values() -> None:
+    runner = _ran_runner(1)
+    assert runner.diagnostics()["own_mode_far_row_guard"] == {
+        "engaged": False,
+        "reason": None,
+        "nearest_blocked_offset_quarters": None,
+        "status": "idle",
+    }
+    runner.non_steerable_source = SimpleNamespace(
+        last_own_mode_guard={
+            "engaged": True,
+            "reason": "modelled_prices_only",
+            "nearest_blocked_offset_quarters": 3,
+            "status": "violated",
+        }
+    )
+    block = runner.diagnostics()["own_mode_far_row_guard"]
+    assert set(block) == {
+        "engaged",
+        "reason",
+        "nearest_blocked_offset_quarters",
+        "status",
+    }
+    assert block["status"] == "violated"
 
 
 def test_strings_are_closed_enums_never_entity_ids() -> None:

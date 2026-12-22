@@ -2746,6 +2746,7 @@ def test_wear_evidence_breakdown_block_is_none_safe_and_counts_only() -> None:
         "below_min_step_quarters": 1,
         "no_step_data": 0,
         "min_step_quarters": 72,
+        "backfilled_days": 0,
         "dropped_on_restore": 2,
     }
 
@@ -4099,7 +4100,8 @@ async def test_wear_cost_names_why_the_cpy_estimate_is_missing(
         "wear_cost"
     ]
     assert block["cpy_unavailable_reason"] == "wear_exposure_missing"
-    assert block["marginal_factor"] == 1.0
+    # Unknown estimate: the prior of 365 cycles per year, never factor 1.0.
+    assert block["marginal_factor"] == pytest.approx(365 / (10000 / 15))
 
 
 def test_current_day_report_counts_unsplit_ev_quarters() -> None:
