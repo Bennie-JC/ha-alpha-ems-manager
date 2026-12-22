@@ -85,7 +85,9 @@ from .const import (
     MIN_QUARTER_COVERAGE,
     NG_FALLBACK_REASON_OPTIONS,
     PLAN_CYCLE_MINUTES,
+    QUARTER_MINUTES,
     RESERVE_REASONS,
+    RESTART_GATE_PURCHASE_WINDOW_QUARTERS,
     PurchaseClass,
     canonical_reserve_reason,
 )
@@ -5440,6 +5442,44 @@ class LiveSelector:
                 out.append(pair)
         return out
 
+    @staticmethod
+    def _gate_purchase_block(
+        rows: tuple[RowSpec, ...],
+        now: datetime,
+        charge_classes: list[PurchaseClass | None],
+    ) -> dict[str, Any] | None:
+        """First refused charge row of a blocked side that starts near ``now``.
+
+        Only the restart gate uses this: a refused row beyond the window
+        (``RESTART_GATE_PURCHASE_WINDOW_QUARTERS``) does not hold it. The rows
+        themselves stay refused and counted.
+        """
+        horizon = now + RESTART_GATE_PURCHASE_WINDOW_QUARTERS * timedelta(
+            minutes=QUARTER_MINUTES
+        )
+        charging = [
+            r for r in rows if r.action == ACTION_CHARGE and not r.not_executable
+        ]
+        if any(r.recovery for r in rows):
+            sides = [
+                [r for r in charging if r.recovery == recovery]
+                for recovery in (True, False)
+            ]
+            sides = [side for side in sides if side]
+        else:
+            sides = [charging] if charging else []
+        for side, charge_class in zip(sides, charge_classes, strict=False):
+            if charge_class is not PurchaseClass.PRECAUTIONARY_BLOCKED:
+                continue
+            near = next((r for r in side if r.start < horizon), None)
+            if near is not None:
+                return {
+                    "start": near.start.isoformat(),
+                    "kwh": round(near.battery_kwh, 3),
+                    "class": str(charge_class),
+                }
+        return None
+
     def _hold_value_at(
         self, plan: Any, anchor: datetime, now: datetime
     ) -> float | None:
@@ -5951,10 +5991,11 @@ class LiveSelector:
                 if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                     self.precautionary_blocked_count += 1
             if self.gate_pending and self.gate is not None:
+                block = self._gate_purchase_block(rows, now, charge_classes)
                 self.gate = replace(
                     self.gate,
-                    purchase_class_ok=PurchaseClass.PRECAUTIONARY_BLOCKED
-                    not in charge_classes,
+                    purchase_class_ok=block is None,
+                    purchase_class_block=block,
                 )
                 if not self.gate.purchase_class_ok:
                     self._own_mode(LP_GATE_PENDING)
