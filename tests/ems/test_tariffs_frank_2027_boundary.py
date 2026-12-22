@@ -236,6 +236,8 @@ def test_frank_2027_lp_export_price_is_max_of_market_plus_markup_and_floor(m):
     assert mk > 0.0 and frac == 0.5
     t = _calc_at(datetime(2027, 6, 1, 10, 0, tzinfo=UTC), m)
     # The floor never applies at a zero or negative market price.
+    # For m > 0 the markup term always wins (m + mk > 0.5 * m); the max() only
+    # guards the rule itself.
     expected = m + mk if m <= 0.0 else max(m + mk, frac * m)
     assert t.net_feed_in == pytest.approx(expected)
     lp = marginal_export_prices(

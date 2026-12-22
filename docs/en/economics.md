@@ -415,7 +415,7 @@ The order is: `raw = market + export adjustment + export tax refund`, `net = raw
 
 **Both options follow the rules date.** The rules date is automatic: the statutory netting end applies, so both options are read. A date stored by an older version (`tariff_rules_from`) is kept as an override; the supplier page shows it read-only. Before the rules date (netting) the export price equals the import price and neither the floor nor the fee applies.
 
-Whether you need a floor depends on your contract. The law sets a minimum of not less than 50% of the agreed price for supplied electricity; how it applies to your contract is for you to verify. The integration does not assume it.
+Whether you need a floor depends on your contract. The law sets a minimum of not less than 50% of the agreed price for supplied electricity; how it applies to your contract is for you to verify. The integration does not assume it, except for Frank Energie dynamic from 2027 (see below).
 
 **Frank Energie dynamic from 2027.** The feed-in price is modelled as the higher, per quarter, of the market price plus 0.01815 EUR/kWh (advertised by Frank as 0.0182) and 50% of the bare supply price (market price plus purchase fee, without energy tax and VAT). At a zero or negative market price the 50% floor is not applied: the feed-in price is then the market price plus 0.01815. Source: the Frank Energie knowledge-base page on feed-in compensation.
 

@@ -425,7 +425,7 @@ De volgorde is: `ruw = marktprijs + aanpassing teruglevering + teruggave belasti
 
 **Beide opties volgen de regeldatum.** De regeldatum is automatisch: het wettelijke einde van salderen geldt, dus beide opties worden gelezen. Een datum die een oudere versie heeft opgeslagen (`tariff_rules_from`) blijft gelden als override; de leverancierspagina toont hem alleen-lezen. Vóór de regeldatum (salderen) is de terugleverprijs gelijk aan de inkoopprijs en gelden ondergrens en kosten niet.
 
-Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit.
+Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minimum van niet minder dan 50% van de afgesproken prijs voor geleverde elektriciteit; hoe dat voor jouw contract uitpakt, moet je zelf nagaan. De integratie gaat daar niet van uit, behalve voor Frank Energie dynamisch vanaf 2027 (zie hieronder).
 
 **Frank Energie dynamisch vanaf 2027.** De terugleverprijs wordt gemodelleerd als de hoogste, per kwartier, van de marktprijs plus 0,01815 EUR/kWh (door Frank vermeld als 0,0182) en 50% van de kale leveringsprijs (marktprijs plus inkoopvergoeding, zonder energiebelasting en btw). Bij een nul of negatieve marktprijs geldt de ondergrens van 50% niet: de terugleverprijs is dan de marktprijs plus 0,01815. Bron: de kennisbankpagina van Frank Energie over terugleververgoeding.
 

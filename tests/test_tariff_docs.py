@@ -170,8 +170,27 @@ def test_warranty_source_stated_in_both_languages() -> None:
 
 
 def test_economics_docs_describe_the_frank_2027_feed_in_rule():
-    for lang in ("en", "nl"):
-        text = (DOCS / lang / "economics.md").read_text()
-        decimal = "0.01815" if lang == "en" else "0,01815"
-        assert decimal in text
-        assert "50%" in text
+    for lang, heading, end, number, zero, exception in (
+        (
+            "en",
+            "## Export price floor and feed-in fee",
+            "## Further reading",
+            "0.01815",
+            "zero or negative market price",
+            "except for Frank Energie dynamic from 2027",
+        ),
+        (
+            "nl",
+            "## Ondergrens voor de terugleverprijs en terugleverkosten",
+            "## Verder lezen",
+            "0,01815",
+            "nul of negatieve marktprijs",
+            "behalve voor Frank Energie dynamisch vanaf 2027",
+        ),
+    ):
+        section = _section(DOCS / lang / "economics.md", heading, end)
+        assert number in section
+        assert "50%" in section
+        assert zero in section
+        # The general "not assumed" sentence is qualified, not contradicted.
+        assert exception in section
