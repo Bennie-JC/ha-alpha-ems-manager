@@ -251,10 +251,23 @@ besparing van de rij `cost_without_battery_eur - actual_net_cost_eur`.
 Tekens: `wear_eur` en `conversion_loss_eur` zijn positieve kosten; elke andere term is een
 opbrengst (positief is winst).
 
+Teken en basis van de velden met 'cost' in de naam: `actual_net_cost_eur` en
+`plain_self_consumption_cost_eur` zijn het **negatief van een nettoopbrengst** (besparing +
+exportwinst - slijtage + verandering opgeslagen waarde), geen contante uitgave;
+`cost_without_battery_eur` is puur contant op de AC-load. Vergelijk een contant bedrag niet
+met een negatieve opbrengst.
+
+| Veld | Basis | Teken |
+|---|---|---|
+| `cost_without_battery_eur` | puur contant op de AC-load | contante kosten |
+| `actual_net_cost_eur` | inclusief slijtage en verandering opgeslagen waarde | negatief van een nettoopbrengst |
+| `plain_self_consumption_cost_eur` | gesimuleerde gewone eigenverbruik | negatief van een nettoopbrengst |
+| `net_result_eur` | verzegelde dag: besparing + exportwinst - slijtage + opgeslagen waarde | opbrengst |
+
 | Stap | Veld | Teken | Synthetisch voorbeeld (EUR) |
 |---|---|---|---|
 | Start: gemeten kosten zonder batterij min gerealiseerde kosten | `cost_without_battery_eur - actual_net_cost_eur` | opbrengst | 1,20 |
-| plus het verschil tussen de twee nulmetingen | `baseline_gap_eur` | opbrengst | +0,35 |
+| plus het baselineverschil (contante besparing op de huisload min het rijverschil; bevat de slijtage-, opgeslagen-waarde- en loadbasistermen) | `baseline_gap_eur` | opbrengst | +0,35 |
 | = gerealiseerde contante besparing, netto van het omzettingsverlies | `cash_saving_eur` | opbrengst | 1,55 |
 | plus het omzettingsverlies (zit al in de netstromen) | `conversion_loss_eur` | positief bedrag | +0,10 |
 | = bruto contante besparing | `gross_cash_saving_eur` | opbrengst | 1,65 |

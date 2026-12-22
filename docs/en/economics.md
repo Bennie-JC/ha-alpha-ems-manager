@@ -243,10 +243,22 @@ measured saving `cost_without_battery_eur - actual_net_cost_eur`.
 Signs: `wear_eur` and `conversion_loss_eur` are positive costs; every other term is a
 return (positive is a gain).
 
+Sign and basis of the cost-named fields: `actual_net_cost_eur` and
+`plain_self_consumption_cost_eur` are the **negative of a net return** (savings + export
+gain - wear + stored-value change), not a cash expense; `cost_without_battery_eur` is
+pure cash on the AC load. Do not compare a cash figure with a negative return.
+
+| Field | Basis | Sign |
+|---|---|---|
+| `cost_without_battery_eur` | pure cash on the AC load | cash cost |
+| `actual_net_cost_eur` | wear and stored-value change included | negative of a net return |
+| `plain_self_consumption_cost_eur` | simulated plain self-consumption | negative of a net return |
+| `net_result_eur` | sealed day: savings + export gain - wear + stored value | return |
+
 | Step | Field | Sign | Synthetic example (EUR) |
 |---|---|---|---|
 | Start: measured cost without battery minus realised cost | `cost_without_battery_eur - actual_net_cost_eur` | return | 1.20 |
-| plus the gap between the two zero-measurements | `baseline_gap_eur` | return | +0.35 |
+| plus the baseline gap (cash saving on the house load minus the row difference; it holds the wear, stored-value and load-basis terms) | `baseline_gap_eur` | return | +0.35 |
 | = realised cash saving, net of the conversion loss | `cash_saving_eur` | return | 1.55 |
 | plus the conversion loss (already inside the grid flows) | `conversion_loss_eur` | positive amount | +0.10 |
 | = gross cash saving | `gross_cash_saving_eur` | return | 1.65 |

@@ -65,7 +65,8 @@ EXTRA_FIELDS = (
     "conversion_loss_eur",
     "cash_saving_eur",
     "gross_cash_saving_eur",
-    # Gap between the two zero-measurements of the row (see ``baseline_gap``).
+    # ``cash_saving - (cost_without_battery - actual_net_cost)``: a mixed
+    # difference, not a gap between two zero-measurements (see ``baseline_gap``).
     "baseline_gap_eur",
     "stored_value_eur",
     "net_result_eur",
@@ -119,8 +120,14 @@ class FinanceDay:
 
     date: str
     version: str | None = None
+    #: The NEGATIVE of a net return (savings + export gain - wear + stored-value
+    #: change), not a cash expense; compare with ``net_result_eur``, not with
+    #: ``cost_without_battery_eur``.
     actual_net_cost_eur: float | None = None
+    #: Pure cash on the AC load without a battery (no wear, no stored value).
     cost_without_battery_eur: float | None = None
+    #: Simulated plain self-consumption baseline, also the negative of a net
+    #: return (not a cash expense).
     plain_self_consumption_cost_eur: float | None = None
     planned_net_cost_eur: float | None = None
     wear_eur: float | None = None
@@ -149,8 +156,11 @@ class FinanceDay:
     cash_saving_eur: float | None = None
     #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
     gross_cash_saving_eur: float | None = None
-    #: ``cash_saving_eur - (cost_without_battery_eur - actual_net_cost_eur)``:
-    #: the difference between the two baselines of the row (None when unknown).
+    #: ``cash_saving_eur - (cost_without_battery_eur - actual_net_cost_eur)``
+    #: (None when unknown). It mixes a cash saving on the house load with a row
+    #: difference whose ``actual_net_cost_eur`` is the negative of a net return,
+    #: so it contains the wear term, the stored-value term and the AC-versus-house-
+    #: load difference. It is not the difference of two zero-measurements.
     baseline_gap_eur: float | None = None
     #: Sealed LP day: value of the change in stored energy.
     stored_value_eur: float | None = None
@@ -334,9 +344,15 @@ def baseline_gap(
 ) -> float | None:
     """``cash_saving - (cost_without_battery - actual_net_cost)``, else ``None``.
 
-    ``cash_saving_eur`` comes from the net-return baseline (house load minus PV);
-    ``cost_without_battery_eur`` is measured on the AC load. The gap names the
-    difference between those two zero-measurements; it changes no other field.
+    ``cash_saving_eur`` is a cash saving from the net-return baseline (house load
+    minus PV); ``cost_without_battery_eur`` is pure cash on the AC load;
+    ``actual_net_cost_eur`` is the negative of a net return (savings + export
+    gain - wear + stored-value change). So the gap equals
+    ``(cash_saving - cost_without_battery) + actual_net_cost`` and, with
+    ``actual_net_cost = -(cash_saving' - wear + stored)`` of the evaluation path,
+    it collects the wear term, the stored-value term and the AC-versus-house-load
+    difference. It is not the difference of two zero-measurements. It changes no
+    other field; the two-route sum check uses it.
     """
     if cash_saving is None or cost_without_battery is None or actual_net_cost is None:
         return None

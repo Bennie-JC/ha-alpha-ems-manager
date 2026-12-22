@@ -52,12 +52,27 @@ stored_value_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive
 costs; the other terms are returns. The loss is not subtracted twice (it is
 already inside `cash_saving_eur`) and `net_result_eur` is unchanged.
 Baseline gap: `baseline_gap_eur = cash_saving_eur - (cost_without_battery_eur -
-actual_net_cost_eur)`, `None` when any of the three is `None`. The row carries two
-zero-measurements: `cost_without_battery_eur` is measured on the real AC load,
-while `cash_saving_eur` comes from the net-return baseline built on house load minus
-PV. The gap (EUR, a return-minus-return difference) names the difference between them;
-0 means both baselines agree. It is information only, in no sum, and
-`cash_saving_eur` and `net_result_eur` are not redefined. Old rows decode it as `None`.
+actual_net_cost_eur)`, `None` when any of the three is `None`. It mixes a cash saving
+on the house load (`cash_saving_eur`, net-return baseline of house load minus PV) with
+a row difference whose `actual_net_cost_eur` is the negative of a net return. So
+`baseline_gap_eur = (cash_saving_eur - cost_without_battery_eur) + actual_net_cost_eur`,
+and with `actual_net_cost_eur = -(cash_saving' - wear + stored)` of the evaluation
+path the gap collects the wear term, the stored-value term and the AC-versus-house-load
+difference. It is not the difference of two zero-measurements. The formula is
+unchanged: the two-route sum check uses it. `cash_saving_eur` and `net_result_eur` are
+not redefined. Old rows decode it as `None`.
+Sign and basis:
+
+| Field | Basis | Sign |
+|---|---|---|
+| `cost_without_battery_eur` | pure cash on the AC load, no wear, no stored value | cash cost |
+| `actual_net_cost_eur` | evaluation path: wear and stored-value change included | negative of a net return |
+| `plain_self_consumption_cost_eur` | simulated plain self-consumption baseline | negative of a net return |
+| `net_result_eur` | sealed LP day: savings + export gain - wear + stored value | return |
+
+`actual_net_cost_eur` and `net_result_eur` are each other's negative when both use the
+same stored-value rate and the same flows. Comparing a cash figure with a negative
+return compares two kinds of number.
 Bridge to `net_result_eur`: `net_result_eur = (cost_without_battery_eur -
 actual_net_cost_eur) + baseline_gap_eur - wear_eur + stored_value_eur` (the conversion
 loss cancels). The report's `saving_vs_baseline_eur` is built on
