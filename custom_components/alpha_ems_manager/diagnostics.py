@@ -401,6 +401,42 @@ def _sigma_source(coordinator: Any) -> str:
     return "learned" if learned_sigma_table(coordinator) is not None else "default"
 
 
+EV_SESSIONS_LISTED = 5
+
+
+def _ev_sessions_block(coordinator: Any) -> dict[str, Any]:
+    """Counts and the newest few EV sessions; unknown stays null, never 0."""
+    raw = getattr(coordinator, "ev_sessions", None)
+    sessions = [s for s in (raw if isinstance(raw, (list, tuple)) else []) if s]
+    sessions.sort(key=lambda s: s.start)
+    known = [s for s in sessions if s.available_min is not None]
+
+    def _iso(moment: Any) -> str | None:
+        return None if moment is None else moment.isoformat()
+
+    def _num(value: Any, digits: int) -> float | None:
+        return None if value is None else round(value, digits)
+
+    newest = [
+        {
+            "start": _iso(s.start),
+            "plug_in": _iso(s.plug_in),
+            "unplug": _iso(s.unplug),
+            "available_min": _num(s.available_min, 1),
+            "charging_min": _num(s.charging_min, 1),
+            "kwh": _num(s.kwh, 3),
+            "window_known": s.available_min is not None,
+        }
+        for s in reversed(sessions[-EV_SESSIONS_LISTED:])
+    ]
+    return {
+        "total": len(sessions),
+        "window_known": len(known),
+        "window_unknown": len(sessions) - len(known),
+        "newest": newest,
+    }
+
+
 def _cop_status(coordinator: Any) -> str:
     """Overall learned-COP status (``default``, ``partial`` or ``learned``)."""
     thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
@@ -3436,6 +3472,7 @@ async def async_get_config_entry_diagnostics(
             "sigma": _sigma_source(coordinator),
             "cop_status": _cop_status(coordinator),
         }
+    report["ev_sessions"] = _ev_sessions_block(coordinator)
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
     if gate is not None and gate["last_day"] is not None:

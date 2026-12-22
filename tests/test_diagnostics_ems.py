@@ -285,6 +285,70 @@ async def test_diagnostics_weather_section(
     assert set(after) == set(before) | {"ems_weather"}
 
 
+async def test_diagnostics_ev_sessions_section(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.ev.sessions import ChargeSession
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ev_sessions = []
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    empty = {"total": 0, "window_known": 0, "window_unknown": 0, "newest": []}
+    assert before["ev_sessions"] == empty
+    del coordinator.ev_sessions  # a coordinator without the attribute
+    missing = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert missing["ev_sessions"] == empty
+
+    t0 = datetime(2030, 1, 1, 18, 0)
+    known = ChargeSession(
+        start=t0,
+        weekday=1,
+        start_hour=18,
+        kwh=7.5,
+        peak_kw=3.7,
+        season="winter",
+        plug_in=datetime(2030, 1, 1, 17, 30),
+        unplug=datetime(2030, 1, 2, 7, 30),
+        available_min=840.0,
+        charging_min=120.0,
+    )
+    unknown = ChargeSession(
+        start=datetime(2030, 1, 3, 18, 0),
+        weekday=3,
+        start_hour=18,
+        kwh=4.0,
+        peak_kw=3.7,
+        season="winter",
+    )
+    coordinator.ev_sessions = [known, unknown]
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = after["ev_sessions"]
+    assert set(after) == set(before)
+    assert block["total"] == 2
+    assert block["window_known"] == 1
+    assert block["window_unknown"] == 1
+    newest_first = block["newest"]
+    assert [row["window_known"] for row in newest_first] == [False, True]
+    assert newest_first[0]["plug_in"] is None
+    assert newest_first[0]["unplug"] is None
+    assert newest_first[0]["available_min"] is None
+    assert newest_first[0]["charging_min"] is None
+    assert newest_first[0]["kwh"] == 4.0
+    assert newest_first[1]["available_min"] == 840.0
+    assert newest_first[1]["charging_min"] == 120.0
+
+    coordinator.ev_sessions = [
+        dataclasses.replace(known, start=datetime(2030, 2, day, 18, 0))
+        for day in range(1, 10)
+    ]
+    capped = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_sessions"
+    ]
+    assert capped["total"] == 9
+    assert len(capped["newest"]) == 5
+    assert capped["newest"][0]["start"].startswith("2030-02-09")
+
+
 async def test_diagnostics_load_gate_section(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
