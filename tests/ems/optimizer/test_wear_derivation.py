@@ -33,9 +33,23 @@ from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     derive_wear_eur_per_dc_kwh,
     derive_wear_eur_per_kwh_throughput,
     resolve_expected_life_cycles,
-    resolve_wear_dc,
     warranty_terms,
 )
+from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+    resolve_wear_dc as _resolve_wear_dc,
+)
+
+#: A cycles-per-year estimate far above the calendar pace: marginal factor 1.0
+#: (the plain average). Tests of other behaviour use it when they pass no
+#: estimate, because an unknown estimate now means the prior of 365 per year.
+PLAIN_CPY = 1000.0
+
+
+def resolve_wear_dc(*args, **kwargs):
+    if len(args) < 7 and "cpy_est" not in kwargs:
+        kwargs["cpy_est"] = PLAIN_CPY
+    return _resolve_wear_dc(*args, **kwargs)
+
 
 OPTS = {CONF_BATTERY_INVESTMENT_EUR: 10000.0, CONF_BATTERY_SUBSIDY_EUR: 0.0}
 
@@ -185,12 +199,36 @@ def test_calendar_options_apply_and_bad_values_use_the_defaults() -> None:
     assert got.inputs["marginal_wear_floor"] == 0.25
 
 
-def test_no_ratio_is_the_plain_average() -> None:
+@pytest.mark.parametrize("bad", [None, float("nan"), -1.0])
+def test_unknown_ratio_uses_the_fixed_prior_never_factor_one(bad) -> None:
+    got = _resolve(OPTS, bad)
+    prior = _resolve(OPTS, 365.0)
+    expected = calendar_marginal_factor(
+        365.0, got.inputs["expected_life_cycles"], 15, got.inputs["marginal_wear_floor"]
+    )
+    assert got.inputs["marginal_factor"] == expected
+    assert got.inputs["marginal_factor"] < 1.0
+    assert got.eur_per_dc_kwh == prior.eur_per_dc_kwh
+    assert got.inputs["cpy_est_applied"] == 365.0
+    assert got.inputs["cpy_est"] is None or got.inputs["cpy_est"] == bad
+
+
+def test_unknown_prior_equals_the_exposure_prior_per_year() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        CPY_PRIOR_CYCLES_PER_DAY,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        UNKNOWN_CPY_PRIOR_CYCLES_PER_YEAR,
+    )
+
+    assert UNKNOWN_CPY_PRIOR_CYCLES_PER_YEAR == 365 * CPY_PRIOR_CYCLES_PER_DAY
+
+
+def test_no_ratio_uses_the_prior_and_keeps_the_raw_estimate_none() -> None:
     got = _resolve(OPTS, None)
-    assert got.eur_per_dc_kwh == pytest.approx(AVERAGE)
-    assert got.inputs["marginal_factor"] == 1.0
+    assert got.eur_per_dc_kwh == pytest.approx(AVERAGE * got.inputs["marginal_factor"])
     assert got.inputs["cpy_est"] is None
-    assert resolve_wear_dc(OPTS, 20.0, "option", 1, 1).eur_per_dc_kwh == (
+    assert _resolve_wear_dc(OPTS, 20.0, "option", 1, 1).eur_per_dc_kwh == (
         got.eur_per_dc_kwh
     )
 
@@ -359,13 +397,16 @@ def test_every_reader_gets_the_derived_value_and_capacity_source() -> None:
     got = resolved_wear_dc(system)
     assert got.source == "derived" and got.inputs["capacity_source"] == "system"
     # Wear is derived on the usable window (10 % floor, 100 % ceiling).
-    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.9))
+    # No cycles estimate in the fixture: the unknown-estimate prior applies.
+    factor = got.inputs["marginal_factor"]
+    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.9) * factor)
     assert _configured_wear_dc(system) == got.eur_per_dc_kwh
 
     option = _coordinator(OPTS, None)  # no learned capacity
     got = resolved_wear_dc(option)
     assert got.inputs["capacity_source"] == "option"
-    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 20.0 * 0.9))
+    factor = got.inputs["marginal_factor"]
+    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 20.0 * 0.9) * factor)
     # An out-of-range learned capacity is not used.
     odd = resolved_wear_dc(_coordinator(OPTS, 2.0))
     assert odd.inputs["capacity_source"] == "option"
@@ -563,7 +604,8 @@ def test_wear_at_nominal_capacity_independent_of_fade() -> None:
     assert faded.inputs[nominal] == pytest.approx(faded.eur_per_dc_kwh * 0.9)
     assert faded.inputs["nominal_floor_binding"] is False
     # value is unchanged by the new inputs
-    assert faded.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.9))
+    factor = faded.inputs["marginal_factor"]
+    assert faded.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.9) * factor)
 
 
 def test_nominal_wear_respects_floor() -> None:
@@ -740,10 +782,12 @@ def test_blended_estimate_applies_below_the_old_evidence_gate() -> None:
     assert got.inputs["cpy_est_applied"] == 260.0
 
 
-def test_unknown_estimate_is_the_plain_average() -> None:
+def test_unknown_estimate_uses_the_prior() -> None:
     got = resolve_wear_dc(OPTS, 20.0, "system", 1.0, 1.0, None, None, evidence_days=3)
-    assert got.inputs["marginal_factor"] == 1.0
-    assert got.eur_per_dc_kwh == pytest.approx(got.inputs["average_eur_per_dc_kwh"])
+    assert got.inputs["marginal_factor"] < 1.0
+    assert got.eur_per_dc_kwh == pytest.approx(
+        got.inputs["average_eur_per_dc_kwh"] * got.inputs["marginal_factor"]
+    )
     assert got.inputs["expected_cycles_over_warranty"] == pytest.approx(
         365.0 * got.inputs["warranty_years"]
     )

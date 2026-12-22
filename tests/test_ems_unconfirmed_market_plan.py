@@ -282,6 +282,12 @@ def test_unconfirmed_markup_keeps_recovery_but_blocks_arbitrage(
         registry, terms, profile["supplier_id"], profile["contract_id"], TZ
     )
     monkeypatch.setattr(registry_notice, "resolve_timeline", lambda cfg, tz: timeline)
+    # #3434: the window-wide assessment (resolve_supplier) must read the same
+    # synthetic catalogue as the timeline. Otherwise it reads the bundled
+    # registry, which an earlier test may have primed and which now confirms
+    # the 2027 profile, so the assessment loses its unconfirmed reason and the
+    # announced tax outranks the unconfirmed markup in the gate status.
+    monkeypatch.setattr(registry_notice, "_registry", lambda: registry)
 
     cfg = {
         **CONFIG_FIELDS,

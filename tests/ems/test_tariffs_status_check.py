@@ -218,6 +218,7 @@ def test_result_is_frozen_and_dict_has_the_documented_keys():
         "condition_pending_kinds",
         "statutory_status",
         "next_year_ready",
+        "next_year_block_reason",
     ]
     assert result.as_dict()["checked_local_date"] == "2026-06-01"
 
@@ -371,6 +372,7 @@ def test_all_suppliers_diagnostics_block():
         "unconfirmed_kinds",
         "condition_pending_kinds",
         "next_year_ready",
+        "next_year_block_reason",
     ]
 
 
@@ -491,3 +493,96 @@ def test_frank_2027_values_never_copy_2026_unless_confirmed_from_source():
         new, old = profiles[2027][kind], profiles[2026][kind]
         if new.value is not None and new.value == old.value:
             assert new.confirmed and new.source_url and new.source_date
+
+
+# --- next_year_ready includes the profile confirmation (#3435) ---------------
+
+
+def _unconfirmed_profile_registry():
+    # Every blocking kind carries a confirmed value but the unconfirmed
+    # decision-relevant kind keeps the catalogue from confirming the profile.
+    return _registry(2027, [_comp("purchase_markup", 0.01, confirmed=False)])
+
+
+def _checks(registry, terms=None, supplier="s"):
+    terms = terms or UserTerms()
+    timeline = ProfileTimeline.build(registry, terms, supplier, "c", AMS)
+    today = date(2026, 12, 31)
+    single = check_next_year(timeline, _confirmed_rules(), today)
+    (entry,) = [
+        e
+        for e in check_all_suppliers(registry, _confirmed_rules(), today, terms)
+        if e.supplier_id == supplier
+    ]
+    return single, entry
+
+
+def test_unconfirmed_profile_is_not_ready_with_profile_reason():
+    # No decision-relevant kind: the catalogue cannot confirm the profile.
+    single, entry = _checks(_registry(2027, [_comp("feed_in_fee_fixed_month", 0.5)]))
+    assert single.next_year_ready is entry.next_year_ready is False
+    assert single.next_year_block_reason == "profile_unconfirmed"
+    assert entry.next_year_block_reason == "profile_unconfirmed"
+    assert single.missing_kinds == () and single.unconfirmed_kinds == ()
+
+
+def test_user_confirmed_profile_is_ready_with_reason_none():
+    registry = _unconfirmed_profile_registry()
+    terms = UserTerms(
+        confirmations=(
+            ProfileConfirmation(
+                1, date(2027, 1, 1), frozenset({"purchase_markup"}), frozenset()
+            ),
+        )
+    )
+    single, entry = _checks(registry, terms)
+    assert single.next_year_ready is entry.next_year_ready is True
+    assert single.next_year_block_reason == entry.next_year_block_reason == "none"
+
+
+def test_catalogue_confirmed_profile_is_ready_with_reason_none():
+    registry = _registry(2027, [_comp("purchase_markup", 0.01)])
+    single, entry = _checks(registry)
+    assert single.next_year_ready is entry.next_year_ready is True
+    assert single.next_year_block_reason == entry.next_year_block_reason == "none"
+
+
+def test_missing_kind_gives_kind_missing():
+    registry = _registry(2027, [_comp("purchase_markup", None)])
+    single, entry = _checks(registry)
+    assert single.next_year_ready is entry.next_year_ready is False
+    assert single.next_year_block_reason == entry.next_year_block_reason
+    assert single.next_year_block_reason == "kind_missing"
+
+
+def test_unconfirmed_kind_gives_kind_unconfirmed():
+    single, entry = _checks(_unconfirmed_profile_registry())
+    assert single.next_year_ready is entry.next_year_ready is False
+    assert single.unconfirmed_kinds == ("purchase_markup",)
+    assert single.next_year_block_reason == entry.next_year_block_reason
+    assert single.next_year_block_reason == "kind_unconfirmed"
+
+
+def test_precedence_missing_over_unconfirmed_over_profile():
+    both = _registry(
+        2027,
+        [
+            _comp("purchase_markup", 0.01, confirmed=False),
+            _comp("feed_in_markup", None),
+        ],
+    )
+    single, entry = _checks(both)
+    assert single.profile_status == "ready"
+    assert single.next_year_block_reason == entry.next_year_block_reason
+    assert single.next_year_block_reason == "kind_missing"
+    assert status_check.block_reason((), ("x",), True) == "kind_unconfirmed"
+    assert status_check.block_reason((), (), True) == "profile_unconfirmed"
+    assert status_check.block_reason((), (), False) == "none"
+
+
+def test_positional_construction_keeps_working_with_default_reason():
+    check = status_check.TariffStatusCheck(
+        date(2026, 12, 30), 2027, "s", "c", "ready", (), (), (), (), True
+    )
+    assert check.next_year_block_reason == "none"
+    assert check.as_dict()["next_year_block_reason"] == "none"

@@ -29,6 +29,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     UserTerms,
+    catalogue_confirms_profile,
     unconfirmed_kinds,
 )
 
@@ -182,7 +183,11 @@ async def test_confirmation_survives_and_explicit_untick_removes_it(
     terms, profile = await _submit(
         hass, setup_integration, step_id, {"confirm_profile": False}
     )
-    assert not terms.is_confirmed(profile)
+    # The untick removes the user's confirmation. Since #3434 a profile whose
+    # blocking kinds the catalogue confirms (the bundled next-year profile)
+    # stays confirmed through the catalogue alone, so assert both sources.
+    assert terms.confirmation_for(profile) is None
+    assert terms.is_confirmed(profile) == catalogue_confirms_profile(profile)
     assert terms.overrides_for(profile) == (
         ("fixed_monthly", 4.0),
         ("purchase_markup", 0.03),

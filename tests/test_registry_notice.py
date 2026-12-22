@@ -76,6 +76,9 @@ def _registry(v2: bool = False, confirmed: bool = True, with_markup: bool = True
         second["version"] = 2
         second["valid_from"] = "2027-06-01"
         second["valid_to"] = None
+        # The next version is not confirmed by the catalogue: it needs the user.
+        for comp in second["components"]:
+            comp["confirmed"] = False
         profiles.append(second)
     doc["profiles"] = profiles
     return load_registry(doc)
@@ -824,7 +827,7 @@ def test_unconfirmed_profile_reason_and_no_supplier_profile_repair(at, spies):
     )
 
     create, _ = spies
-    at(date(2027, 7, 1), _registry(v2=True))
+    at(date(2027, 7, 1), _registry(v2=True, confirmed=False))
     coord = _price_coord(_cfg(user_terms={}))
     assert resolve_supplier(coord.config).profile is None
     assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNCONFIRMED

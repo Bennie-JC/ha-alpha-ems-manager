@@ -262,7 +262,11 @@ async def test_comparison_counts_only_conditions_confirmed_for_the_own_profile(
     other = {**confirmation, "valid_from": "2027-01-01"}
     _configure(coordinator, user_terms={"confirmations": [other]})
     unrelated = await _report(hass, setup_integration, _bonus_registry())
-    assert unrelated["own_unconfirmed"]["kinds"] == []
+    # #3434: every blocking kind is catalogue-confirmed, so the profile resolves
+    # as confirmed without a user confirmation and the report is not flagged
+    # indicative (the key is absent, as in ``plain``). The conditional bonus
+    # still counts only for a confirmed condition: the costs equal ``plain``.
+    assert "own_unconfirmed" not in unrelated
     assert (
         unrelated["contracts"][1]["annual_cost_eur"]
         == plain["contracts"][1]["annual_cost_eur"]
@@ -305,8 +309,13 @@ async def test_unconfirmed_version_gives_an_indicative_flagged_report(
 ) -> None:
     coordinator = setup_integration.runtime_data
     _unconfirmed_setup(coordinator)
+    # #3434: a profile whose blocking kinds are all unconditionally confirmed in
+    # the catalogue now resolves as confirmed and is never flagged. The indicative
+    # report therefore needs a blocking kind that the catalogue does not settle
+    # (a confirmed value behind a condition) next to the unconfirmed fixed fee.
     registry = _unconfirmed_registry(
         Component("purchase_markup", 0.02, "eur_per_kwh", True, None, True, None),
+        Component("feed_in_fee_per_kwh", 0.0, "eur_per_kwh", True, "slim", True, None),
         Component("fixed_monthly", 5.0, "eur_per_month", True, None, False, None),
     )
     out = await _report(hass, setup_integration, registry)

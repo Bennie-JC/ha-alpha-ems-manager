@@ -15,7 +15,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..const import CONF_PV_CURTAIL_SUPPORTED
+from ..const import CONF_CONTRACT_ID, CONF_PV_CURTAIL_SUPPORTED, CONF_SUPPLIER_ID
 from ..ems.assets.pv import InverterSpec
 from ..ems.insight.baseline import (
     self_consumption_net_return,
@@ -27,7 +27,12 @@ from ..ems.insight.daily_evaluation import (
     not_computed_record,
 )
 from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
-from ..ems.insight.day_history import EVALUATION_FIELDS, evaluation_fields
+from ..ems.insight.day_history import (
+    EVALUATION_FIELDS,
+    evaluation_fields,
+    missed_split_fields,
+    rolling_missed,
+)
 from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.insight.regret_ladder import (
@@ -41,6 +46,8 @@ from ..ems.insight.regret_ladder import (
     replay_issued,
     unavailable_record,
 )
+from ..ems.tariffs.gate import REGIME_NETTING, REGIME_POST_NETTING
+from ..ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from ..ems_bridge import (
     _battery,
     entry_options,
@@ -54,8 +61,13 @@ from ..ems_insight_inputs import (
     build_missed_problem,
     count_covered_quarters,
 )
+from ..storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
+
+#: ``price_source`` of the two fallbacks when ``_prices_for_day`` resolves nothing.
+SOURCE_CAPTURE = "capture"
+SOURCE_STORED = "stored_quarters"
 
 
 def on_day_close(coord: Any, day: date, tz: Any) -> None:
@@ -68,24 +80,114 @@ def on_day_close(coord: Any, day: date, tz: Any) -> None:
         )
 
 
-def _day_prices(coord: Any, day: date, tz: Any) -> dict[Any, tuple[float, float]]:
-    """Quarter prices of ``day``: the in-memory capture, else the stored quarters.
+def _day_prices(
+    coord: Any, day: date, interval_count: int, tz: Any
+) -> tuple[dict[Any, tuple[float, float]], str | None]:
+    """Quarter prices of ``day`` from ONE source, with the source's name.
 
-    The stored quarters are priced from the price options (feed-in fee per kWh,
-    netting regime of the day), as the price sensors are; never the fixed fee.
+    First the same resolution the realised window uses (``_prices_for_day``);
+    its ``basis`` is the source name. Only when that resolves nothing: the
+    in-memory capture (``capture``), else the stored quarters priced from the
+    price options (``stored_quarters``). Quarters of two sources are never
+    mixed. The source is ``None`` when no quarter was found.
     """
+    try:
+        resolved = coord._prices_for_day(day, interval_count)
+    except Exception:
+        resolved = None
+    if resolved is not None:
+        buy, sell, basis = resolved
+        return {
+            interval_start_utc(day, i, tz): (buy[i], sell[i])
+            for i in range(min(interval_count, len(buy), len(sell)))
+            if buy[i] is not None and sell[i] is not None
+        }, str(basis)
     prices = dict(coord._day_prices.get(day, {}))
     if prices:
-        return prices
+        return prices, SOURCE_CAPTURE
     try:
         rows = coord.display_price_rows()
     except Exception:
-        return {}
-    return {
+        return {}, None
+    stored = {
         start: (imp, exp)
         for start, _market, imp, exp in rows
         if imp is not None and exp is not None and start.astimezone(tz).date() == day
     }
+    return stored, SOURCE_STORED if stored else None
+
+
+#: Evidence section that carries the price coverage of a closed day until the
+#: finance row exists (the row is sealed on a later refresh than the close).
+SECTION_PRICE_COVERAGE = "price_coverage"
+
+
+def _store_price_coverage(
+    coord: Any,
+    day: date,
+    priced: int,
+    expected: int,
+    source: str | None,
+) -> None:
+    """Persist price source, coverage and tariff of ``day``; never raises.
+
+    The figures go to the day's evidence record first, so a finance row sealed
+    after the close still gets them (``apply_price_coverage``); a row that
+    already exists is completed at once.
+    """
+    try:
+        options = entry_options(coord)
+        supplier = options.get(CONF_SUPPLIER_ID)
+        contract = options.get(CONF_CONTRACT_ID)
+        tariff = f"{supplier}:{contract}" if supplier and contract else None
+        record: dict[str, Any] = {
+            "priced_quarters": priced,
+            "expected_quarters": expected,
+            "price_source": source,
+            "tariff": tariff,
+            "reasons": (
+                {"priced_quarters": "partial_coverage"} if priced < expected else {}
+            ),
+        }
+        evidence = getattr(coord, "evidence_store", None)
+        if evidence is not None:
+            evidence.merge_section(day.isoformat(), SECTION_PRICE_COVERAGE, record)
+        else:
+            finance = getattr(coord, "finance_day_store", None)
+            if finance is not None:
+                finance.complete_extra_fields(
+                    day.isoformat(), record, record["reasons"]
+                )
+            return
+        apply_price_coverage(coord, day)
+    except Exception:
+        _LOGGER.debug("Price coverage of %s not stored", day, exc_info=True)
+
+
+def apply_price_coverage(coord: Any, day: date | str) -> bool:
+    """Fill the coverage fields of the finance row of ``day`` from the evidence.
+
+    Used at the close (row already sealed) and right after a row is sealed
+    (close came first). Only absent values are set. Never raises.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        record = (evidence.get_day(iso) or {}).get(SECTION_PRICE_COVERAGE)
+        if not isinstance(record, dict):
+            return False
+        reasons = record.get("reasons")
+        return bool(
+            finance.complete_extra_fields(
+                iso, record, reasons if isinstance(reasons, dict) else None
+            )
+        )
+    except Exception:
+        _LOGGER.debug("Price coverage of %s not applied", day, exc_info=True)
+        return False
 
 
 def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
@@ -96,6 +198,61 @@ def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
             store.merge_section(day.isoformat(), SECTION_EVALUATION, record)
     except Exception:
         _LOGGER.debug("Evaluation record for %s not stored", day, exc_info=True)
+
+
+def apply_shadow_missed(coord: Any, day: date | str) -> bool:
+    """Store the rolling missed value of ``day`` in its row, once (never raises).
+
+    Shadow signal: nothing reads it. Waits until the row has its own
+    ``missed_eur``; called after the evaluation completes the row and after a
+    row is sealed, so both orders of close and seal are covered.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        if finance is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        row = finance.get_row(iso)
+        if row is None or row.get("missed_eur") is None:
+            return False
+        if row.get("shadow_missed") is not None:
+            return False
+        shadow = rolling_missed(finance.rows(), iso, _regime_of)
+        return bool(finance.complete_extra_fields(iso, {"shadow_missed": shadow}))
+    except Exception:
+        _LOGGER.debug("Shadow missed of %s not stored", day, exc_info=True)
+        return False
+
+
+def apply_missed_split(coord: Any, day: date | str) -> bool:
+    """Store the execution/planning split of ``day`` in its row (never raises).
+
+    Reads the stored ``regret`` section; only absent values are set. Called
+    after the regret is stored and after a row is sealed, so both orders of
+    close and seal are covered.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        regret = (evidence.get_day(iso) or {}).get(SECTION_REGRET)
+        if not isinstance(regret, dict):
+            return False
+        values, reasons = missed_split_fields(regret)
+        return bool(finance.complete_extra_fields(iso, values, reasons))
+    except Exception:
+        _LOGGER.debug("Missed split of %s not stored", day, exc_info=True)
+        return False
+
+
+def _regime_of(local_date: date) -> str:
+    return (
+        REGIME_NETTING
+        if netting_active_at(local_date, DUTCH_RULES)
+        else REGIME_POST_NETTING
+    )
 
 
 def complete_finance_row(coord: Any, day: date | str) -> bool:
@@ -110,11 +267,14 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
         if finance is None or evidence is None:
             return False
         iso = day.isoformat() if isinstance(day, date) else str(day)
+        apply_price_coverage(coord, iso)
         evaluation = read_evaluation_record(evidence.get_day(iso))
-        if evaluation is None:
-            return False
-        values, reasons = evaluation_fields(evaluation)
-        return bool(finance.complete_row(iso, values, reasons))
+        changed = False
+        if evaluation is not None:
+            values, reasons = evaluation_fields(evaluation)
+            changed = bool(finance.complete_row(iso, values, reasons))
+        split = apply_missed_split(coord, iso)
+        return apply_shadow_missed(coord, iso) or split or changed
     except Exception:
         _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
         return False
@@ -226,7 +386,10 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         if record is None:
             return
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
-        prices = _day_prices(coord, day, tz)
+        prices, price_source = _day_prices(coord, day, record.interval_count, tz)
+        _store_price_coverage(
+            coord, day, len(prices), record.interval_count, price_source
+        )
         previous = coord.store.days.get(day - timedelta(days=1))
         prev_soc = None
         if previous is not None and previous.interval_count > 0:
@@ -361,6 +524,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             regret = unavailable_record(type(err).__name__, len(inputs.actuals))
         _store_regret(coord, day, regret)
         _store_findings(coord, day, regret)
+        complete_finance_row(coord, day)
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:
                 coord.insight_reports[

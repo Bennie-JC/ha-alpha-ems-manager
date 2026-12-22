@@ -23,6 +23,29 @@ PROFILE_NO_SUPPLIER = "no_supplier"
 
 _STATUTORY_OK = frozenset({CONFIRMED, "override"})
 
+BLOCK_NONE = "none"
+BLOCK_PROFILE_UNCONFIRMED = "profile_unconfirmed"
+BLOCK_KIND_MISSING = "kind_missing"
+BLOCK_KIND_UNCONFIRMED = "kind_unconfirmed"
+
+
+def block_reason(
+    missing: tuple[str, ...], unconfirmed: tuple[str, ...], profile_pending: bool
+) -> str:
+    """Why next year is not ready: kind_missing > kind_unconfirmed > profile.
+
+    ``profile_pending`` comes from ``Resolution.pending`` of ``resolve()``, the
+    same confirmation rule (user or catalogue) the tariff gate uses. A statutory
+    field that is not confirmed does not change the reason (``none``).
+    """
+    if missing:
+        return BLOCK_KIND_MISSING
+    if unconfirmed:
+        return BLOCK_KIND_UNCONFIRMED
+    if profile_pending:
+        return BLOCK_PROFILE_UNCONFIRMED
+    return BLOCK_NONE
+
 
 @dataclass(frozen=True, slots=True)
 class TariffStatusCheck:
@@ -38,6 +61,7 @@ class TariffStatusCheck:
     condition_pending_kinds: tuple[str, ...]
     statutory_status: tuple[tuple[str, str], ...]
     next_year_ready: bool
+    next_year_block_reason: str = BLOCK_NONE
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -51,6 +75,7 @@ class TariffStatusCheck:
             "condition_pending_kinds": list(self.condition_pending_kinds),
             "statutory_status": dict(self.statutory_status),
             "next_year_ready": self.next_year_ready,
+            "next_year_block_reason": self.next_year_block_reason,
         }
 
 
@@ -108,10 +133,12 @@ def check_next_year(
         sorted({r["kind"] for r in rows if r["status"] == "unconfirmed"})
     )
     pending = _condition_pending(rows)
+    profile_pending = resolution.pending is not None
     return TariffStatusCheck(
         local_today, target.year, timeline.supplier_id, timeline.contract_id,
         PROFILE_READY, missing, unconfirmed, pending, statutory,
-        not missing and not unconfirmed and statutory_ok,
+        not missing and not unconfirmed and not profile_pending and statutory_ok,
+        block_reason(missing, unconfirmed, profile_pending),
     )  # fmt: skip
 
 
@@ -126,6 +153,7 @@ class SupplierNextYear:
     unconfirmed_kinds: tuple[str, ...]
     condition_pending_kinds: tuple[str, ...]
     next_year_ready: bool
+    next_year_block_reason: str = BLOCK_NONE
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -136,6 +164,7 @@ class SupplierNextYear:
             "unconfirmed_kinds": list(self.unconfirmed_kinds),
             "condition_pending_kinds": list(self.condition_pending_kinds),
             "next_year_ready": self.next_year_ready,
+            "next_year_block_reason": self.next_year_block_reason,
         }
 
 
@@ -177,6 +206,7 @@ def check_all_suppliers(
         unconfirmed = tuple(
             sorted({r["kind"] for r in rows if r["status"] == "unconfirmed"})
         )
+        profile_pending = resolution.pending is not None
         out.append(
             SupplierNextYear(
                 supplier,
@@ -185,7 +215,11 @@ def check_all_suppliers(
                 missing,
                 unconfirmed,
                 _condition_pending(rows),
-                not missing and not unconfirmed and statutory_ok,
+                not missing
+                and not unconfirmed
+                and not profile_pending
+                and statutory_ok,
+                block_reason(missing, unconfirmed, profile_pending),
             )
         )
     return tuple(out)

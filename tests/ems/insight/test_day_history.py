@@ -4,13 +4,16 @@ from datetime import date, timedelta
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
+    EXTRA_FIELDS,
     NUMERIC_FIELDS,
     FinanceDay,
     aggregate,
     build_day_row,
     decode_row,
     encode_row,
+    sum_check,
 )
 from custom_components.alpha_ems_manager.ems.insight.value_labels import not_computed
 
@@ -29,6 +32,17 @@ def _ev(realised=2.0, baseline=3.0, regret=0.5, hindsight=1.5):
     }
 
 
+def _extras(**kw):
+    args = {
+        "conversion_loss_eur": 0.5,
+        "cash_saving_eur": 2.0,
+        "stored_value_eur": 0.1,
+        "net_result_eur": 1.9,
+    }
+    args.update(kw)
+    return args
+
+
 def _row(day, version="1", **kw):
     args = {
         "evaluation": _ev(),
@@ -37,6 +51,7 @@ def _row(day, version="1", **kw):
         "plan_cost": 1.5,
         "wear": 0.2,
         "cycles": 0.8,
+        **_extras(),
     }
     args.update(kw)
     return build_day_row(
@@ -231,6 +246,169 @@ def test_old_row_without_wear_rate_keys_decodes_unchanged():
     assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
 
 
+def test_sum_check_passes_and_fails():
+    assert sum_check(2.0, 0.5, 0.25, 1.75) == ("ok", pytest.approx(0.0))
+    status, diff = sum_check(2.0, 0.5, 0.25, 1.5)
+    assert status == "failed" and diff == pytest.approx(0.25)
+    assert sum_check(None, 0.5, 0.25, 1.75) == (None, None)
+    assert sum_check(2.0, 0.5, 0.25, float("nan")) == (None, None)
+
+
+def test_sum_check_boundary_is_inclusive_at_one_cent():
+    status, diff = sum_check(1.01, 0.0, 0.0, 1.0)
+    assert status == "ok" and diff == pytest.approx(0.01)
+    status, diff = sum_check(1.0, 0.0, 0.0, 1.01)
+    assert status == "ok" and diff == pytest.approx(-0.01)
+    status, diff = sum_check(1.011, 0.0, 0.0, 1.0)
+    assert status == "failed" and diff == pytest.approx(0.011)
+
+
+def test_row_carries_extras_and_the_check_marks_failure():
+    day = date(2026, 3, 1)
+    row = _row(day, wear=0.2, **_extras())
+    assert row.sum_check == "ok" and "sum_check" not in row.reasons
+    assert row.conversion_loss_eur == 0.5
+    bad = _row(day, wear=0.2, **_extras(net_result_eur=1.911))
+    assert bad.sum_check == "failed"
+    assert bad.sum_check_diff_eur == pytest.approx(-0.011)
+    assert bad.reasons["sum_check"] == "sum_check_failed"
+    assert bad.wear_eur == 0.2  # the row stays complete and stored
+    assert decode_row(encode_row(bad)) == bad
+
+
+def test_row_without_sealed_day_leaves_extras_none_with_reason():
+    row = _row(date(2026, 3, 1), **dict.fromkeys(_extras()))
+    for name in EXTRA_FIELDS:
+        assert getattr(row, name) is None
+    assert row.reasons["sum_check"] == "no_input"
+    assert row.reasons["cash_saving_eur"] == "no_input"
+
+
+def test_old_row_decodes_with_none_extras():
+    old = encode_row(_row(date(2026, 3, 1)))
+    for name in EXTRA_FIELDS:
+        old.pop(name)
+    old["reasons"] = {}
+    decoded = decode_row(old)
+    assert decoded is not None
+    assert decoded.reasons == {}
+    assert all(getattr(decoded, name) is None for name in EXTRA_FIELDS)
+    assert decoded.actual_net_cost_eur == 2.0
+
+
+def test_extras_do_not_change_completeness_or_aggregates():
+    plain = _year()
+    extra = [
+        _row(r_date, v, **_extras())
+        for r_date, v in ((date.fromisoformat(r.date), r.version) for r in plain)
+    ]
+    for by in ("week", "month", "year", "version"):
+        assert aggregate(extra, by) == aggregate(plain, by)
+    assert all(r.complete for r in extra)
+    assert not set(EXTRA_FIELDS) & set(NUMERIC_FIELDS)
+
+
+def test_coverage_fields_round_trip_and_old_rows_decode_to_none():
+    row = _row(date(2026, 3, 1))
+    data = encode_row(row)
+    data.update(
+        priced_quarters=90, expected_quarters=96, price_source="live", tariff="a:b"
+    )
+    back = decode_row(data)
+    assert (back.priced_quarters, back.expected_quarters) == (90, 96)
+    assert back.price_source == "live" and back.tariff == "a:b"
+    assert isinstance(back.priced_quarters, int)
+    for name in ("priced_quarters", "expected_quarters", "price_source", "tariff"):
+        data.pop(name)
+    old = decode_row(data)
+    assert old.priced_quarters is None and old.tariff is None
+    assert old.actual_net_cost_eur == row.actual_net_cost_eur
+
+
+def _mrow(day: str, missed: float | None) -> dict:
+    return day_history.encode_row(day_history.FinanceDay(date=day, missed_eur=missed))
+
+
+def _regime(d) -> str:
+    return "a" if d.isoformat() < "2026-12-10" else "b"
+
+
+def test_rolling_missed_window_boundary_and_regimes() -> None:
+    rows = [
+        _mrow("2026-12-15", 1.0),  # day itself
+        _mrow("2026-12-09", 2.0),  # 6 days back: both windows
+        _mrow("2026-12-08", 4.0),  # 7 days back: 30d only
+        _mrow("2026-11-16", 8.0),  # 29 days back: 30d only
+        _mrow("2026-11-15", 16.0),  # 30 days back: excluded
+        _mrow("2026-12-12", None),  # no missed_eur: excluded
+        _mrow("2026-12-14", -0.5),  # negatives count
+    ]
+    out = day_history.rolling_missed(rows, "2026-12-15", _regime)
+    assert out["7d"] == {
+        "b": {"eur": 0.5, "days": 2},
+        "a": {"eur": 2.0, "days": 1},
+    }
+    assert out["30d"]["a"] == {"eur": 14.0, "days": 3}
+    assert out["30d"]["b"] == {"eur": 0.5, "days": 2}
+
+
+def test_rolling_missed_gaps_state_fewer_days_and_empty_is_empty() -> None:
+    out = day_history.rolling_missed([_mrow("2026-12-15", 1.0)], "2026-12-15", _regime)
+    assert out["30d"]["b"]["days"] == 1
+    assert day_history.rolling_missed([], "2026-12-15", _regime) == {
+        "7d": {},
+        "30d": {},
+    }
+
+
+def test_shadow_missed_round_trips_through_encode_decode() -> None:
+    shadow = {"7d": {"b": {"eur": 1.0, "days": 1}}, "30d": {}}
+    row = day_history.FinanceDay(date="2026-12-15", shadow_missed=shadow)
+    assert day_history.decode_row(day_history.encode_row(row)).shadow_missed == shadow
+    assert (
+        day_history.decode_row({"date": "x", "shadow_missed": 3}).shadow_missed is None
+    )
+
+
+def test_missed_split_fields_parts_and_failure_reason() -> None:
+    regret = {
+        "split": "computed",
+        "components": {
+            "execution": {"value": 0.25},
+            "forecast": {"value": 0.125},
+            "model_threshold": {"value": 0.0625},
+        },
+    }
+    values, reasons = day_history.missed_split_fields(regret)
+    assert values == {"missed_execution_eur": 0.25, "missed_planning_eur": 0.1875}
+    assert reasons == {}
+    failed = {
+        "split": "unavailable",
+        "failed_step": "issued",
+        "failure_reasons": {"issued": "no_issued_plan"},
+    }
+    values, reasons = day_history.missed_split_fields(failed)
+    assert set(values.values()) == {None}
+    assert reasons == {"missed_execution_eur": "no_issued_plan"}
+    _, reasons = day_history.missed_split_fields({"split": "unavailable"})
+    assert reasons == {"missed_execution_eur": "not_computed"}
+    assert day_history.missed_split_fields(None) == (
+        {"missed_execution_eur": None, "missed_planning_eur": None},
+        {},
+    )
+
+
+def test_split_fields_round_trip_and_old_rows_decode_to_none() -> None:
+    row = day_history.FinanceDay(
+        date="2026-12-15", missed_execution_eur=0.5, missed_planning_eur=0.25
+    )
+    back = day_history.decode_row(day_history.encode_row(row))
+    assert (back.missed_execution_eur, back.missed_planning_eur) == (0.5, 0.25)
+    old = day_history.decode_row({"date": "2026-12-01", "missed_eur": 1.0})
+    assert old.missed_execution_eur is None and old.missed_planning_eur is None
+    assert old.missed_eur == 1.0
+
+
 def test_hindsight_round_trip():
     row = _row(date(2026, 3, 1))
     data = encode_row(row)
@@ -239,8 +417,7 @@ def test_hindsight_round_trip():
 
 
 def test_missing_hindsight_is_none_with_the_evaluation_reason():
-    ev = _ev(hindsight=None)
-    row = _row(date(2026, 3, 1), evaluation=ev)
+    row = _row(date(2026, 3, 1), evaluation=_ev(hindsight=None))
     assert row.hindsight_cost_eur is None
     assert row.reasons["hindsight_cost_eur"] == "no_hindsight"
     assert row.complete
