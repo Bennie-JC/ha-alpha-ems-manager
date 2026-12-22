@@ -138,6 +138,48 @@ def fit_heating(days: Sequence[BaseDay]) -> dict[str, Any]:
     return _result(HEATING_OK, slope, n)
 
 
+HEATING_PATTERN_KERNEL = (0.25, 0.5, 0.25)
+
+
+def learn_heating_pattern(
+    cold_days: Sequence[Sequence[float | None]], base_profile: np.ndarray
+) -> np.ndarray | None:
+    """Normalised 96-slot hour-of-day pattern of the heating load, or ``None``.
+
+    ``cold_days`` holds, per clean heating day (mean temperature below the
+    balance point), the measured base kWh per quarter slot (``None`` = gap).
+    Per day the residual above ``base_profile`` (floored at 0, unfilled profile
+    slots count as 0) is normalised to sum 1; days with a gap or without any
+    residual are skipped. The mean over days is smoothed with a circular
+    3-slot kernel, floored at 0 and renormalised to sum 1. Fewer than
+    ``MIN_CLEAN_DAYS`` usable days, or an all-zero result, gives ``None`` (the
+    caller then spreads flat).
+    """
+    profile = np.nan_to_num(np.asarray(base_profile, dtype=float), nan=0.0)
+    shapes: list[np.ndarray] = []
+    for day in cold_days:
+        if len(day) != SLOTS_PER_DAY or any(
+            v is None or not math.isfinite(v) for v in day
+        ):
+            continue
+        residual = np.maximum(np.asarray(day, dtype=float) - profile, 0.0)
+        total = float(residual.sum())
+        if total > 0.0:
+            shapes.append(residual / total)
+    if len(shapes) < MIN_CLEAN_DAYS:
+        return None
+    mean = np.mean(shapes, axis=0)
+    smooth = sum(
+        w * np.roll(mean, k)
+        for w, k in zip(HEATING_PATTERN_KERNEL, (1, 0, -1), strict=True)
+    )
+    smooth = np.maximum(np.nan_to_num(smooth, nan=0.0), 0.0)
+    total = float(smooth.sum())
+    if not math.isfinite(total) or total <= 0.0:
+        return None
+    return smooth / total
+
+
 class _Const:
     """Signature stand-in: base profile as is (``default``) or zero-width shape."""
 
@@ -225,6 +267,7 @@ def compose_load(
     tz: ZoneInfo,
     sigma_table: Sequence[tuple[float, float]] | None = None,
     bias: ComponentBias | None = None,
+    heating_pattern: np.ndarray | None = None,
 ) -> tuple[ForecastSeries, tuple[tuple[float, float, float], ...]]:
     """House load = base profile + heating + boiler, per quarter from ``start``.
 
@@ -232,9 +275,12 @@ def compose_load(
     non-heating, non-boiler basis: ``ems_runner._base_profile`` removes the
     heating inside the training days (when the heating fit is ``ok``) so it
     is not added a second time here. Heating is ``heating_energy_kwh`` per local
-    day, spread flat over that day's quarters (a heating load such as a heat
-    pump keeps running at night, where the base profile is low) by the
-    existing ``weather_load_series`` (not a second spreading routine). The base
+    day, spread over that day's quarters by the existing
+    ``weather_load_series`` (not a second spreading routine): with the learned
+    ``heating_pattern`` (96 slots, see ``learn_heating_pattern``) or, when it
+    is ``None`` or all zero, flat (a heating load such as a heat pump keeps
+    running at night, where the base profile is low). The day sum is the same
+    either way. The base
     part keeps the base-profile shape.
     ``boiler_profile`` is kWh per quarter (``None`` = no boiler part). The
     P10/P90 band comes from ``sigma`` (or ``sigma_table``) on the heating part
@@ -243,6 +289,17 @@ def compose_load(
     each part multiplied by its ``bias`` correction (none = 1.0).
     """
     steps = len(temps_c)
+    weights = np.ones(SLOTS_PER_DAY)
+    if heating_pattern is not None:
+        pattern = np.asarray(heating_pattern, dtype=float)
+        if pattern.shape != (SLOTS_PER_DAY,):
+            raise ValueError("heating_pattern must have one value per slot")
+        if (
+            np.all(np.isfinite(pattern))
+            and np.all(pattern >= 0.0)
+            and float(pattern.sum()) > 0.0
+        ):
+            weights = pattern
     if boiler_profile is not None and len(boiler_profile) != steps:
         raise ValueError("boiler_profile must have one value per quarter")
     base, _ = weather_load_series(
@@ -257,7 +314,7 @@ def compose_load(
         start,
         tz,
         sigma_table=sigma_table,
-        weights=np.ones(SLOTS_PER_DAY),
+        weights=weights,
     )
     boiler = [0.0] * steps if boiler_profile is None else list(boiler_profile)
     kb, kh, ko = (1.0, 1.0, 1.0)
