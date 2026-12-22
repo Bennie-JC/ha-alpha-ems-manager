@@ -748,3 +748,30 @@ def test_aggregate_splits_the_year_boundary():
     assert {k: v["days"] for k, v in month.items()} == {"2026-12": 1, "2027-01": 1}
     year = aggregate(rows, "year")
     assert {k: v["days"] for k, v in year.items()} == {"2026": 1, "2027": 1}
+
+
+def test_baseline_gap_identity_collects_wear_stored_and_load_basis():
+    """gap = (cash_saving - cost_without_battery) + actual_net_cost.
+
+    ``actual_net_cost`` is the negative of a net return, so with synthetic
+    numbers the gap holds the wear term, the stored-value term and the load-basis
+    difference (not a difference of two zero-measurements).
+    """
+    day = date(2026, 3, 1)
+    cash_saving_eval, wear, stored = 1.50, 0.30, 0.45  # evaluation path
+    actual_net_cost = -(cash_saving_eval - wear + stored)  # negative return
+    cash_saving_row = 1.40  # house-load basis of the sealed day
+    no_battery = 3.00  # pure cash on the AC load
+    row = _row(
+        day,
+        no_battery_cost=no_battery,
+        evaluation=_ev(realised=actual_net_cost),
+        **_extras(cash_saving_eur=cash_saving_row),
+    )
+    assert row.actual_net_cost_eur == pytest.approx(actual_net_cost)
+    expected = (cash_saving_row - no_battery) + actual_net_cost
+    assert row.baseline_gap_eur == pytest.approx(expected)
+    load_basis = cash_saving_row - cash_saving_eval
+    assert row.baseline_gap_eur == pytest.approx(
+        load_basis - no_battery + wear - stored
+    )
