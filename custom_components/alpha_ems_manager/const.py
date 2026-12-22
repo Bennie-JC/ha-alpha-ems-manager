@@ -252,6 +252,8 @@ EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
 BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
 AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
 OUTAGE_APPROVAL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.outage_approval"
+EV_SESSIONS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_sessions"
+EV_SESSIONS_STORAGE_VERSION: Final = 1
 EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 
 #: Own file for the weekly shadow ledger (never shares a key with the EMS store).

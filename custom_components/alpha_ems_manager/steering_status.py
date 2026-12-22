@@ -19,12 +19,10 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BATTERY_OWNER_AUTOMATIC,
     CONF_AIRCO_CONTROL_ENABLED,
-    CONF_EV_CONTROL_ENABLED,
     CONF_PERMIT_BOILER,
     CONF_PERMIT_PV_CURTAIL,
     CONTROL_MODE_OFF,
     DEFAULT_AIRCO_CONTROL_ENABLED,
-    DEFAULT_EV_CONTROL_ENABLED,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_DISCHARGE,
@@ -58,6 +56,7 @@ from .ems.status.steering_blockers import (
 )
 from .ems_bridge import entry_options
 from .ems_runner import BLOCKED_UNCONFIRMED_TARIFFS
+from .ev_adapter import ev_permit
 
 _COMMAND_ACTIONS = (
     ECONOMIC_ACTION_CHARGE,
@@ -224,9 +223,7 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             battery_owner_automatic=owner == BATTERY_OWNER_AUTOMATIC,
             battery_action_executable=plan is not None
             and _executable_action(coordinator),
-            ev_control_enabled=_flag(
-                options, CONF_EV_CONTROL_ENABLED, DEFAULT_EV_CONTROL_ENABLED
-            ),
+            ev_control_enabled=ev_permit(options),
             # The EV has no ownership state of its own; only the mode and the
             # option gate it, so this fact is not a blocker.
             ev_owner_automatic=True,

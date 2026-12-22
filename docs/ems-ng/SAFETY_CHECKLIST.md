@@ -62,6 +62,7 @@ ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save 
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
+ems_store.py::EvSessionStore.async_save_sessions::async_save storage writes our own learned EV charge session store; no actuator effect
 ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
 ems_runtime/deprecation_notices.py::remove_retired_sensor_entries::async_remove storage idempotent registry cleanup at setup; removes only the retired sensor entries (exact unique id, sensor platform) of this config entry that no automation, script, scene or generated dashboard references, recorder history untouched

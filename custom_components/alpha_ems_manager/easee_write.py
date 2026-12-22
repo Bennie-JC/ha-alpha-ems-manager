@@ -41,7 +41,6 @@ from typing import Any
 
 from .const import (
     CONF_EV_CHARGER_DEVICE,
-    CONF_EV_CONTROL_ENABLED,
     CONF_EV_MAX_CURRENT_A,
     DEFAULT_EV_MAX_CURRENT_A,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
@@ -54,6 +53,7 @@ from .ev_adapter import (
     actuation_outcome,
     async_actuate,
     ev_permission,
+    ev_permit,
     ev_write_allowed,
 )
 from .log_throttle import ThrottledLogger
@@ -192,7 +192,7 @@ async def async_write_ev_limit(
     """Send ``intent`` to the configured charger device when every gate allows."""
     if not ev_write_allowed(options):
         return _result(state, WriteResult(SKIPPED, "ev_shadow"))
-    permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
+    permit = ev_permit(options)
     permission = ev_permission(control_mode, permit, owner_state)
     if not permission.allowed:
         return _result(state, WriteResult(SKIPPED, permission.blocker_code))

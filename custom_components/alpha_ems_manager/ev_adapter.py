@@ -49,6 +49,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_MAX_W,
+    CONF_PERMIT_EV,
     CONTROL_MODE_SHADOW,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_POWER_MAX_W,
@@ -297,6 +298,16 @@ def ev_write_allowed(options: Any) -> bool:
         return False
 
 
+def ev_permit(options: Any) -> bool:
+    """The EV permit: ``permit_ev`` when present, else legacy ``ev_control_enabled``."""
+    try:
+        if CONF_PERMIT_EV in options:
+            return bool(options.get(CONF_PERMIT_EV))
+        return bool(options.get(CONF_EV_CONTROL_ENABLED, False))
+    except Exception:
+        return False
+
+
 async def _call_service(
     hass: Any,
     domain: str,
@@ -472,7 +483,7 @@ async def async_write_ev(
     """Send ``intent`` to the configured charger entities when every gate allows."""
     if not ev_write_allowed(options):
         return _result(state, EvWriteResult(SKIPPED, "ev_shadow"))
-    permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
+    permit = ev_permit(options)
     denied = ev_permission(control_mode, permit, owner_state)
     if not denied.allowed:
         return _result(state, EvWriteResult(SKIPPED, denied.blocker_code))

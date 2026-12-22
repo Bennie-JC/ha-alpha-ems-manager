@@ -406,3 +406,24 @@ async def test_sensor_attribute_carries_the_devices_map(
     assert {"battery", "ev", "boiler", "airco_1", "pv"} <= set(
         state.attributes["devices"]
     )
+
+
+def test_permit_ev_false_beats_legacy_true_in_the_status() -> None:
+    devices = ss.status_report(_device_coordinator(permit_ev=False))["devices"]
+    assert devices["ev"]["permit"] is False
+    assert devices["ev"]["blocker_code"] == "ev.not_permitted"
+
+
+def test_status_permit_matches_the_write_path_for_the_same_options() -> None:
+    from custom_components.alpha_ems_manager.ev_adapter import ev_permit
+
+    for flags in (
+        {"ev_control_enabled": True},
+        {"ev_control_enabled": False},
+        {"permit_ev": True, "ev_control_enabled": False},
+        {"permit_ev": False, "ev_control_enabled": True},
+        {"permit_ev": True},
+    ):
+        coordinator = _device_coordinator(**flags)
+        devices = ss.status_report(coordinator)["devices"]
+        assert devices["ev"]["permit"] is ev_permit(coordinator.entry.options), flags

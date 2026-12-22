@@ -503,3 +503,24 @@ def test_day_payload_without_source_tag_loads_unchanged() -> None:
     assert loaded.to_dict() == payload
     bad = DayRecord.from_dict(date(2026, 1, 1), {**payload, "st": "x"}, "UTC")
     assert bad is not None and bad.source_tag is None
+
+
+async def test_ev_session_store_keeps_sessions_across_an_upgrade(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    """A stored EV session document of an older layout survives a re-save."""
+    from custom_components.alpha_ems_manager.const import EV_SESSIONS_STORAGE_KEY
+    from custom_components.alpha_ems_manager.ems_store import EvSessionStore
+
+    key = EV_SESSIONS_STORAGE_KEY.format(entry_id="E")
+    hass_storage[key] = {
+        "version": 0,
+        "key": key,
+        "data": [{"start": "2025-03-05T07:00:00", "kwh": 6.5, "peak_kw": 7.0}],
+    }
+    store = EvSessionStore(hass, "E")
+    sessions = await store.async_load_sessions()
+    assert [s.kwh for s in sessions] == [6.5]
+    await store.async_save_sessions(sessions)
+    again = await EvSessionStore(hass, "E").async_load_sessions()
+    assert again == sessions
