@@ -22,11 +22,18 @@ from custom_components.alpha_ems_manager.ems.tariffs.update_class import (
 SRC = Source("https://example.invalid/a", date(2026, 1, 1), None)
 
 
-def _comp(kind="purchase_markup", value=0.02, condition=None, confirmed=True, **kw):
+def _comp(
+    kind="purchase_markup",
+    value=0.02,
+    condition=None,
+    confirmed=True,
+    unit="eur_per_kwh",
+    **kw,
+):
     return Component(
         kind=kind,
         value=value,
-        unit="eur_per_kwh",
+        unit=unit,
         incl_vat=True,
         condition=condition,
         confirmed=confirmed,
@@ -178,3 +185,19 @@ def test_change_of_exactly_the_threshold_is_same_terms():
     prev = _profile([_comp("fixed_monthly", 4.0)])
     assert classify_update(prev, _profile([_comp("fixed_monthly", 6.0)])).same_terms
     assert classify_update(prev, _profile([_comp("fixed_monthly", 2.0)])).same_terms
+
+
+def test_unit_switch_is_reported_as_unit_changed_only():
+    prev = _profile([_comp("feed_in_markup", 0.02)])
+    new = _profile([_comp("feed_in_markup", 0.85, unit="fraction_of_supply_tariff")])
+    assert classify_update(prev, new).reasons == ("unit_changed:feed_in_markup",)
+
+
+def test_unit_switch_next_to_a_real_removal_keeps_both_reasons():
+    prev = _profile([_comp("feed_in_markup", 0.02), _comp("fixed_monthly", 5.0)])
+    new = _profile([_comp("feed_in_markup", 0.85, unit="fraction_of_supply_tariff")])
+    assert classify_update(prev, new).reasons == (
+        "confirmation_lost:fixed_monthly",
+        "kind_removed:fixed_monthly",
+        "unit_changed:feed_in_markup",
+    )

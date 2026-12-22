@@ -1399,7 +1399,43 @@ def test_garbage_exposure_resolves_to_the_plain_average_and_never_raises(exposur
     assert b.resolved_wear_dc(coord).eur_per_dc_kwh == pytest.approx(
         b.resolved_wear_dc(plain).eur_per_dc_kwh
     )
-    assert b.resolved_wear_dc(coord).inputs["marginal_factor"] == 1.0
+    # Unknown estimate: the prior of 365 cycles per year, never factor 1.0.
+    assert b.resolved_wear_dc(coord).inputs["marginal_factor"] == pytest.approx(
+        365 / (10000 / 15)
+    )
+
+
+def test_unknown_cpy_estimate_planner_wear_is_the_prior_value():
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        resolve_wear_dc,
+    )
+
+    coord = _wear_coordinator(None)
+    assert b.usage_ratio_for(coord) is None
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert snap.wear_usage_ratio is None
+    battery = b._battery(snap)
+    got = b.wear_for_battery(snap, battery)
+    _cap, source = b._system_first_capacity(
+        snap.battery_capacity_kwh, snap.battery_capacity_learned_kwh
+    )
+    band = battery.bands[0]
+    prior = resolve_wear_dc(
+        snap.wear_options,
+        battery.capacity_kwh,
+        source,
+        band.eta_charge,
+        band.eta_discharge,
+        snap.wear_capacity_raise,
+        365.0,
+        usable_capacity_kwh=battery.usable_kwh,
+        evidence_days=snap.wear_evidence_days,
+        nominal_capacity_kwh=snap.battery_capacity_kwh,
+        learned_capacity_kwh=snap.battery_capacity_learned_kwh,
+    )
+    assert got.inputs["cpy_est"] is None
+    assert got.inputs["cpy_est_applied"] == 365.0
+    assert got.eur_per_dc_kwh == prior.eur_per_dc_kwh
 
 
 def test_non_dict_exposure_days_count_as_no_data_and_give_the_prior():

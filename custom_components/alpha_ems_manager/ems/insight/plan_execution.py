@@ -17,6 +17,9 @@ from typing import Any
 QUARTER = timedelta(minutes=15)
 #: ``measured_reason`` of a closed quarter that awaits ``resolve``.
 REASON_PENDING = "pending"
+#: Basis of the measured battery energy: the flow meter counts DC energy at
+#: the battery terminals (counter deltas or integrated battery power), not AC.
+EXECUTED_BASIS_DC = "dc"
 RING_SIZE = 96
 _PLAN_KEEP = 8
 #: A sample answers the command when the battery is within this share of it.
@@ -58,7 +61,11 @@ class _PlanRecord:
 
 @dataclass(frozen=True)
 class QuarterTrace:
-    """One closed quarter: planned versus measured battery AC energy."""
+    """One closed quarter: planned battery AC energy versus measured energy.
+
+    The measured side (``measured_battery_kwh``) is DC energy at the battery
+    terminals; ``executed_basis`` names that basis.
+    """
 
     slot_start: datetime
     planned_battery_kwh: float
@@ -93,6 +100,15 @@ class QuarterTrace:
     #: Why a configured counter delta was not used (``counter_reset`` or
     #: ``counter_missing``); None otherwise.
     counter_reason: str | None = None
+
+    @property
+    def executed_basis(self) -> str | None:
+        """``dc`` when the quarter is measured, else ``None``.
+
+        A documented property of the measurement source (the flow meter's
+        battery-terminal counters), not derived at runtime and not configured.
+        """
+        return EXECUTED_BASIS_DC if self.measured_battery_kwh is not None else None
 
 
 @dataclass(frozen=True)
@@ -390,5 +406,6 @@ class PlanExecutionTrace:
             "mean_abs_power_error_kw": sum(errors) / len(errors) if errors else None,
             "mean_grid_kw": sum(grid) / len(grid) if grid else None,
             "median_first_response_s": median(responses) if responses else None,
+            "executed_basis": EXECUTED_BASIS_DC if n else None,
             "hold_divergence": self.hold_divergence(),
         }
