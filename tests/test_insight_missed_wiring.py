@@ -810,3 +810,14 @@ def test_seal_hook_stores_the_split_when_the_close_came_first() -> None:
     row = coord.finance_day_store.get_row(iso)
     assert row["missed_execution_eur"] == 0.0
     assert row["missed_planning_eur"] is not None
+
+
+def test_split_fields_are_visible_in_the_diagnostics_finance_rows() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _run(coord)
+    rows = _finance_days_block(coord)["rows"]
+    row = next(r for r in rows if r["date"] == DAY.isoformat())
+    assert row["missed_execution_eur"] == 0.0
+    assert row["missed_planning_eur"] is not None
