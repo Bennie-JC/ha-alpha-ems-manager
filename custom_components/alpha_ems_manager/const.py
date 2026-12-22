@@ -32,6 +32,9 @@ PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch"]
 QUARTER_MINUTES: Final = 15
 #: Length of one learning bucket, in seconds.
 QUARTER_SECONDS: Final = QUARTER_MINUTES * 60
+#: Restart gate: a refused charge blocks the gate only when it starts within
+#: this many quarters of now (a refused far-horizon row never does).
+RESTART_GATE_PURCHASE_WINDOW_QUARTERS: Final = 8
 #: Number of wall-clock quarter slots in a nominal civil day.
 #:
 #: Slot index is always derived from local wall-clock time

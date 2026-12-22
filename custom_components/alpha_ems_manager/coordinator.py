@@ -1040,6 +1040,36 @@ DISPATCH_WRITE_NONE = "none"
 _OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
 
 
+def _load_basis_offset(
+    coordinator: Any, record: Any, day: date, limits: Any
+) -> float | None:
+    """No-battery net cash on the house load minus that on the AC load.
+
+    Names the difference between the zero-line of ``cash_saving_eur`` (house
+    load) and of ``cost_without_battery_eur`` (AC load). Information only;
+    no basis is rewritten. ``None`` when either window is missing or has a
+    ``decomposition_unavailable_reason``. Never raises.
+    """
+    try:
+        house = coordinator._day_realized_window(record, day, limits)
+        ac = coordinator._day_realized_window(record, day, limits, ac_load=True)
+        if house is None or ac is None:
+            return None
+        if (
+            house.decomposition_unavailable_reason is not None
+            or ac.decomposition_unavailable_reason is not None
+        ):
+            return None
+        h = house.realized_no_battery_net_cash_eur
+        a = ac.realized_no_battery_net_cash_eur
+        if h is None or a is None:
+            return None
+        return h - a
+    except Exception as err:
+        _LOGGER.debug("Load basis offset of %s failed: %s", day, err)
+        return None
+
+
 def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
     """Wear and return components of the day ``net_return`` sealed, or ``None``.
 
@@ -17636,6 +17666,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 value_rate = sealed_values["stored_value_rate_eur_kwh"]
                 revaluation = sealed_values["price_revaluation_eur"]
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
+            offset = _load_basis_offset(self, record, day, limits)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             row = build_day_row(
                 day,
@@ -17659,6 +17690,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_end_kwh=soc_end,
                 stored_value_rate_eur_kwh=value_rate,
                 price_revaluation_eur=revaluation,
+                load_basis_offset_eur=offset,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
             )
