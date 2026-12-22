@@ -97,7 +97,11 @@ class Rig:
         return await easee_write.async_write_ev_limit(
             self.hass,
             EvIntent(True, 4140.0, 6.0, NOW),
-            {"ev_control_enabled": permit, "ev_charger_device": EV_DEVICE},
+            {
+                "ev_control_enabled": permit,
+                "ev_control_stage": "live",
+                "ev_charger_device": EV_DEVICE,
+            },
             control_mode=mode,
             owner_state=None if safe else "external",
             state=easee_write.EvWriteState(),

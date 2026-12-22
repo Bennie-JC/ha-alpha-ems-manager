@@ -65,6 +65,7 @@ def _hass() -> MagicMock:
 def _options(**extra):
     base = {
         "ev_control_enabled": True,
+        "ev_control_stage": "live",
         "ev_charger_device": DEVICE,
         "ev_charger_entity": "sensor.synthetic_charger",
     }

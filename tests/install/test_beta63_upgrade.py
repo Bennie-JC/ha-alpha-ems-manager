@@ -108,6 +108,9 @@ async def test_beta63_migrated_options_write_once_in_active(
         "airco_device": rig.airco.entity_id,
         "airco_devices": [rig.airco.entity_id],
     }
+    # The migration put the EV in shadow; this test opens the gate on purpose.
+    assert options["ev_control_stage"] == "shadow"
+    options["ev_control_stage"] = "live"
 
     async def read_limit():
         return (6.0, 6.0, 6.0)

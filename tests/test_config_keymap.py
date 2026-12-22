@@ -85,3 +85,9 @@ def test_removed_backup_keys_are_not_mapped_and_load_unchanged() -> None:
         assert key not in CONF_VALUES
     new, dropped = migration.apply_mapping(dict(old))
     assert new == old and dropped == []
+
+
+def test_ev_control_stage_is_an_unchanged_key_that_migrates_to_shadow() -> None:
+    assert const.CONF_EV_CONTROL_STAGE == "ev_control_stage"
+    assert "ev_control_stage" in UNCHANGED_KEYS
+    assert migration.map_ev_control_stage({}) == {"ev_control_stage": "shadow"}
