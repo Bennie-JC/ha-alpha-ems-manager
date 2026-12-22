@@ -140,7 +140,7 @@ CONTRACT: dict[str, dict[str, object]] = {
     # No state class: the oldest sealed day can age out, so the sum can fall.
     "sensor.alpha_ems_savings_versus_no_battery": {
         "unique_id_suffix": "savings_vs_no_battery",
-        "name": "Alpha EMS Savings versus no battery",
+        "name": "Alpha EMS Savings versus no battery (gross, before wear)",
         "unit": "EUR",
         "device_class": "monetary",
         "state_class": None,

@@ -20,6 +20,19 @@ never replaced by a guess or a zero.
 | `residual_value` | investment x max(0, 1 - age / life) | EUR | realised |
 | `payback_time` | (investment - cumulative net return) / mean daily net return over the last 90 sealed complete days (at least 30; below that `insufficient_history`) | days | realised |
 
+## Savings figures: gross, net, estimate, cash comparator
+
+| Figure | Basis | Wear | Stored value |
+|---|---|---|---|
+| `savings_vs_no_battery` (entity name "Savings versus no battery (gross, before wear)") | gross: import saving + export gain against no battery | not subtracted | not included |
+| `savings_vs_self_consumption` | net: system total (cash after wear + stored-energy value) minus plain self-consumption total | included | included |
+| `net_return_after_wear` | net of wear: import saving + export gain + wear | included | not included |
+| `benefit_eur` (plan decision card, label "Benefit (estimate)") | model estimate of the plan, not a realised figure | included | terminal value included |
+| `_day_benefit_eur` (coordinator, no dashboard label) | realised cash comparator of a day | not subtracted | not included |
+
+Read `savings_vs_no_battery` as the gross figure and `net_return_after_wear`
+as the net one beside it; the two differ by the wear.
+
 Totals are the sum over devices. A total residual value or payback is
 unavailable (reason, no partial sum) when any device has no known investment.
 
