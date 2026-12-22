@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -98,9 +99,9 @@ def test_window_in_a_year_without_profile_blocks_trading(monkeypatch):
 
 
 def test_unconfirmed_new_version_blocks_trading(monkeypatch):
-    tl = _timeline(
-        _profile(1, "2026-01-01", "2027-01-01"), _profile(2, "2027-01-01", None)
-    )
+    unconfirmed = _profile(2, "2027-01-01", None)
+    unconfirmed["components"][0]["confirmed"] = False
+    tl = _timeline(_profile(1, "2026-01-01", "2027-01-01"), unconfirmed)
     snap = _snap(monkeypatch, tl)
     assert snap.tariffs_confirmed is False
     assert "profile_needs_confirmation" in snap.tariff_reasons
@@ -111,6 +112,23 @@ def test_confirmed_profile_for_the_window_keeps_trading_on(monkeypatch):
     snap = _snap(monkeypatch, tl)
     new = ("profile_needs_confirmation", "no_profile_for_date")
     assert not [r for r in snap.tariff_reasons if r.startswith(new)]
+
+
+def test_catalogue_confirmed_next_year_does_not_block_across_midnight(monkeypatch):
+    """#3434: 22:00 on 31-12 to 02:00 on 1-1, no user confirmation of 2027.
+
+    The 2027 profile is confirmed by the catalogue alone, so no step on either
+    side of midnight is blocked.
+    """
+    tl = _timeline(
+        _profile(1, "2026-01-01", "2027-01-01"), _profile(2, "2027-01-01", None)
+    )
+    start = datetime(2026, 12, 31, 22, 0, tzinfo=AMS)
+    snap, days, _view = _boundary_window(monkeypatch, tl, start, steps=16)
+    assert {d.year for d in days} == {2026, 2027}
+    assert len(snap.tariff_blocked_steps) == 16
+    assert not any(snap.tariff_blocked_steps)
+    assert "profile_needs_confirmation" not in snap.tariff_reasons
 
 
 def _unconfirmed_next_year_profile():
@@ -556,6 +574,21 @@ _AUTOMATIC = {
 
 def _bundled_timeline(supplier, contract, *, confirm_2027):
     registry = complete_registry(load_bundled())
+    if not confirm_2027:
+        # The catalogue does not confirm the 2027 values either (it would
+        # confirm the profile on its own, without the user).
+        registry = replace(
+            registry,
+            profiles=tuple(
+                replace(
+                    p,
+                    components=tuple(replace(c, confirmed=False) for c in p.components),
+                )
+                if p.valid_from.year >= 2027
+                else p
+                for p in registry.profiles
+            ),
+        )
     mine = [
         p
         for p in registry.profiles
