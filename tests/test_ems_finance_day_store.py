@@ -47,6 +47,17 @@ async def test_finance_rows_survive_restart(
     assert {d: again.get_row(d) for d in rows} == rows
 
 
+async def test_load_basis_offset_survives_flush_and_restart(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    row = {**_row("2026-06-01", 1), "load_basis_offset_eur": 0.07}
+    assert store.put_row("2026-06-01", row)
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.get_row("2026-06-01")["load_basis_offset_eur"] == 0.07
+
+
 async def test_finance_rows_survive_schema_upgrade(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:

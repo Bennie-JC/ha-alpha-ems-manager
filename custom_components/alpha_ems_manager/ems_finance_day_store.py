@@ -67,6 +67,7 @@ _LATE_FIELDS = (
     "sum_check",
     "sum_check_diff_eur",
     "baseline_gap_eur",
+    "load_basis_offset_eur",
 )
 
 _LOGGER = logging.getLogger(__name__)
