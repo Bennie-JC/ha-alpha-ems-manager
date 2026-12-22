@@ -628,7 +628,14 @@ from .ems.emergency_reserve.runtime import (
     physical_floor_percent,
 )
 from .ems.emergency_reserve.types import ReserveDecision
+from .ems.ev.connection import ConnectionTracker
 from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
+from .ems.ev.sessions import (
+    ChargeSession,
+    attach_windows,
+    fold_sessions,
+    merge_sessions,
+)
 from .ems.execution.decision import decision_at
 from .ems.execution.export_gate import (
     battery_export_block_reason,
@@ -816,6 +823,7 @@ from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
     EmsLearnedStore,
+    EvSessionStore,
     EvWriteStore,
 )
 from .energy_balance import (
@@ -1173,6 +1181,10 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+#: Bounds of the shadow EV session recording (#3546).
+EV_SAMPLE_LIMIT = 400
+EV_WINDOW_LIMIT = 20
+EV_PENDING_LIMIT = 20
 #: Seconds after a quarter tick at which the watchdog checks for a plan round.
 QUARTER_WATCHDOG_SECONDS = 30
 #: Seconds after a hold row ended during which a stale ``ems_live`` keeps the
@@ -2805,6 +2817,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_counter = EvCounterTracker()
         #: Integrated EV energy of accepted quarters, per local day.
         self._ev_registered_kwh: dict[date, float] = {}
+        #: Shadow-only EV session recording (#3546): stored sessions, the
+        #: connection tracker, accepted quarter samples not yet folded and the
+        #: runs whose window is still unknown. Nothing here sends a command.
+        self.ev_sessions: list[ChargeSession] = []
+        self._ev_session_store = EvSessionStore(hass, entry.entry_id)
+        self._ev_tracker = ConnectionTracker()
+        self._ev_samples: list[tuple[datetime, float]] = []
+        self._ev_folded_until: datetime | None = None
+        self._ev_pending: list[ChargeSession] = []
+        self._ev_saved_payload: tuple[Any, ...] | None = None
         #: Measured PV generation, integrated on the same machinery as the other
         #: two. Present only when a PV source is configured. Its output is
         #: additive evidence: it can never reject an interval or change a learned
@@ -4084,6 +4106,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        sessions, snapshot = await self._ev_session_store.async_load_state()
+        self.ev_sessions = sessions
+        self._ev_tracker = ConnectionTracker.from_snapshot(snapshot)
+        self._ev_saved_payload = self._ev_payload_key()
         self._start_register_probe()
         await self.runtime_store.async_load()
         self.achievable_power = AchievablePowerState.from_dict(
@@ -12339,6 +12365,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         for result in ev_results:
             if result.accepted:
+                if (
+                    self._ev_folded_until is None
+                    or result.start_utc >= self._ev_folded_until
+                ):
+                    self._ev_samples.append(
+                        (result.start_utc, max(0.0, result.energy_kwh))
+                    )
+                    del self._ev_samples[:-EV_SAMPLE_LIMIT]
                 self._ev_registered_kwh[result.day] = self._ev_registered_kwh.get(
                     result.day, 0.0
                 ) + max(0.0, result.energy_kwh)
@@ -12360,6 +12394,55 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stale = [d for d in self._ev_registered_kwh if d < today - timedelta(days=1)]
         for day in stale:
             del self._ev_registered_kwh[day]
+
+    def _ev_payload_key(self) -> tuple[Any, ...]:
+        return (
+            tuple(repr(s.to_dict()) for s in self.ev_sessions),
+            # ``last`` moves every cycle and is not worth a write on its own.
+            repr({k: v for k, v in self._ev_tracker.snapshot().items() if k != "last"}),
+        )
+
+    @callback
+    def record_ev_connection(self, moment: datetime, connected: bool | None) -> None:
+        """Feed the cycle's EV connected state; record sessions (shadow only).
+
+        ``connected`` comes from the ``read_ev_state`` result of the cycle; it
+        is ``None`` while unknown, which closes no window. Never raises and
+        sends no service call.
+        """
+        try:
+            self._ev_tracker.observe(moment, connected)
+            del self._ev_tracker.windows[:-EV_WINDOW_LIMIT]
+            fresh = fold_sessions(self._ev_samples, timedelta(minutes=15))
+            if fresh:
+                self._ev_folded_until = max(s.run_end for s in fresh if s.run_end)
+                self._ev_samples = [
+                    x for x in self._ev_samples if x[0] >= self._ev_folded_until
+                ]
+            known = {s.start for s in self.ev_sessions} | {
+                s.start for s in self._ev_pending
+            }
+            fresh = [s for s in fresh if s.start not in known]
+            pending = self._ev_pending + fresh
+            attached = attach_windows(
+                pending, self._ev_tracker.windows, [], self._ev_tracker.open_window()
+            )
+            # A closed window cannot improve later: only unplug-less runs wait.
+            self._ev_pending = [s for s in attached if s.unplug is None][
+                -EV_PENDING_LIMIT:
+            ]
+            merged = merge_sessions(self.ev_sessions, attached)
+            self.ev_sessions = merged
+            key = self._ev_payload_key()
+            if key != self._ev_saved_payload:
+                self._ev_saved_payload = key
+                self.hass.async_create_task(
+                    self._ev_session_store.async_save_sessions(
+                        merged, self._ev_tracker.snapshot()
+                    )
+                )
+        except Exception:
+            _LOGGER.debug("EV session recording failed", exc_info=True)
 
     def ev_counter_reconciliation(self) -> dict[str, float | None]:
         """Return today's integrated EV energy and the counter's delta.
