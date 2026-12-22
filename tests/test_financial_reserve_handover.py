@@ -41,6 +41,7 @@ from custom_components.alpha_ems_manager.ems_plan_view import (
     build_plan_view,
     lp_series_rows,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .ems.insight.test_decision_text import CONFIRMED, UNCONFIRMED
 from .ems.insight.test_decision_text import _explain as _explain_decision
@@ -1183,3 +1184,80 @@ def test_handover_flags_from_real_lp_series_rows(
     assert bool(out) is protects
     if protects:
         assert out["protects_charge"] is True
+
+
+# -- a blocked modelled row far ahead keeps the LP, so the hold is raised (#3406)
+
+
+def _far_view() -> LpPlanView:
+    """Hold for four quarters, then a charge quarter (a modelled price)."""
+    steps = (
+        *(_plan_step(i) for i in range(4)),
+        _plan_step(4, charge=_CHARGE_AC_KWH),
+        _plan_step(5, discharge=1.0),
+    )
+    return LpPlanView(
+        anchor=_NOW,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.2,) * 6,
+        export_price=(0.05,) * 6,
+        load_kwh=(0.1,) * 6,
+        pv_kwh=(0.0,) * 6,
+        soc0_kwh=9.64,
+    )
+
+
+def _select_live(s, blocked_step, view):
+    """Run the real selector on the plan; hand its state and view to the coord."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    from .test_ems_live_steering import _outcome, _step
+
+    steps = [_step(i) for i in range(blocked_step)] + [_step(blocked_step, 0.4)]
+    first = ems_runner._quarter_floor(_NOW)
+    guard = ems_runner.InputGuard(
+        None, None, frozenset({first + timedelta(minutes=15 * blocked_step)}), None, 0
+    )
+    live = ems_runner.LiveSelector()
+    out = live.select("ems_lp", _outcome(steps), _NOW, guard=guard)
+    c = s.coord
+    c.ems_live = live
+    c.ems_shadow.last_plan_view = view
+    c._outage_gate_open = lambda: False
+    c.control_mode = CONTROL_MODE_ACTIVE
+    c.config = _Cfg(c.config)
+    c._read_soc_percent = lambda: 96.4
+    return live, out
+
+
+@pytest.mark.usefixtures("confirmed_tariffs")
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_far_blocked_row_keeps_the_hold_raise_through_the_real_step(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    s.coord._reserve_percent_now = lambda: emergency
+    live, out = _select_live(s, 4, _far_view())
+    assert out == () and live.source == "lp" and not live.own_mode_active
+    assert s.coord.lp_plan_view() is not None
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    assert s.coord.backup_reserve.financial_raised_level == 96
+
+
+@pytest.mark.usefixtures("confirmed_tariffs")
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_near_blocked_row_enters_own_mode_and_never_raises(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    s.coord._reserve_percent_now = lambda: emergency
+    live, out = _select_live(s, 1, _far_view())
+    assert out == () and live.own_mode_active
+    assert s.coord.lp_plan_view() is None
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert (BACKUP_RESERVE_WRITE_REGISTER, 96) not in s.hub.writes
+    assert s.coord.backup_reserve.financial_raised_level != 96
