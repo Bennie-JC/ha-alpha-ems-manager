@@ -12604,6 +12604,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+    def _read_boiler_temp_c(self) -> float | None:
+        """Return the configured boiler water temperature in Celsius, or ``None``.
+
+        Unset entity, missing, unavailable, unknown, non-numeric or non-finite
+        state all give ``None``, never zero.
+        """
+        entity_id = getattr(self.config, "boiler_temperature_entity", None)
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
     def _read_ev_power_w(self) -> float | None:
         """Return the current flexible-load reading in watts, or ``None``."""
         entity_id = self.config.ev_power_entity
@@ -12742,6 +12760,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ago is genuinely unknown, and repeating today's reading across them
         # would be inventing history.
         soc_percent = self._read_soc_percent()
+        # Same rule for the boiler water temperature: a point sample for the
+        # quarter that has just closed only, never for a backfilled quarter.
+        boiler_temp_c = self._read_boiler_temp_c()
         latest_start = max(
             (result.start_utc for result in house_results if result.accepted),
             default=None,
@@ -12825,6 +12846,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     else grid_export_result.energy_kwh
                 ),
                 role_kwh=pair_role_quarter(role_results, result.start_utc),
+                boiler_temp_c=(
+                    boiler_temp_c if result.start_utc == latest_start else None
+                ),
             ):
                 # The index fell outside the day. Unreachable under a stable
                 # timezone, so reaching it means the stored day's shape and the

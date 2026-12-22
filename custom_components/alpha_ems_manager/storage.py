@@ -88,6 +88,7 @@ ROLE_KEYS: dict[str, str] = {"airco": "ra", "boiler": "rb", "deferrable": "rd"}
 #: percent, so one decimal is already generous; four would advertise a precision
 #: the sensor does not have.
 _SOC_PRECISION = 1
+_TEMP_PRECISION = 1
 
 _QUARTER = timedelta(minutes=QUARTER_MINUTES)
 
@@ -263,6 +264,19 @@ class DayRecord:
     #: the coverage threshold. A role is present only once it has a series; absent
     #: roles are not serialised, so a record without roles is unchanged.
     role_kwh: dict[str, list[float | None]] = field(default_factory=dict)
+    #: Configured boiler water temperature in degrees Celsius per quarter, aligned
+    #: with the quarter index like :attr:`role_kwh`; ``None`` where no usable
+    #: reading was taken. Input for a later boiler self-learning step (heat-up
+    #: rate and standing loss); nothing reads it yet.
+    #:
+    #: **Alignment:** the boiler energy is a quarter *sum*, this temperature is a
+    #: *point sample* taken when the quarter is finalised, so it can lag the
+    #: quarter end slightly. Only the quarter that has just closed is sampled; a
+    #: late backfilled quarter stores ``None``, never today's reading.
+    #:
+    #: Additive and optional: omitted from the document while it holds no value,
+    #: so a record without a temperature sensor serialises exactly as before.
+    boiler_temp_c: list[float | None] = field(default_factory=list)
     #: What the energy this civil day opened with was worth, **on the value curve
     #: that existed then**. Written once per day and never revised. beta.39.
     #:
@@ -338,6 +352,7 @@ class DayRecord:
             ("pv", None),
             ("grid_import", None),
             ("grid_export", None),
+            ("boiler_temp_c", None),
         ):
             values = list(getattr(self, name))
             if len(values) < count:
@@ -516,6 +531,7 @@ class DayRecord:
         grid_import_kwh: float | None = None,
         grid_export_kwh: float | None = None,
         role_kwh: Mapping[str, float | None] | None = None,
+        boiler_temp_c: float | None = None,
     ) -> bool:
         """Store one finalised interval by chronological index.
 
@@ -547,6 +563,8 @@ class DayRecord:
                 continue
             series = self.role_kwh.setdefault(role, [None] * self.interval_count)
             series[index] = round(kwh, _KWH_PRECISION)
+        if boiler_temp_c is not None:
+            self.boiler_temp_c[index] = round(boiler_temp_c, _TEMP_PRECISION)
         return True
 
     def note_opening_valuation(
@@ -686,6 +704,10 @@ class DayRecord:
                 # Omitted entirely without a usable reading, like the arrays
                 # above: a record without roles serialises as before.
                 payload[key] = series
+        if any(value is not None for value in self.boiler_temp_c):
+            # Omitted while no temperature exists: a record without a boiler
+            # temperature sensor serialises byte-identically to before.
+            payload["bt"] = self.boiler_temp_c
         if self.source_tag is not None:
             # Omitted while absent: an untagged record serialises as before.
             payload["st"] = dict(self.source_tag)
@@ -759,6 +781,8 @@ class DayRecord:
         record.grid_import = _numeric_list(raw.get("gi"), count)
         record.grid_export = _numeric_list(raw.get("gx"), count)
         record.source_tag = _source_tag(raw.get("st"))
+        # Absent before the boiler temperature series existed; missing, never 0.
+        record.boiler_temp_c = _numeric_list(raw.get("bt"), count)
         # Absent on every document written before the per-role series existed.
         for role, key in ROLE_KEYS.items():
             if key in raw:

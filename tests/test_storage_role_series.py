@@ -64,3 +64,43 @@ def test_damaged_role_series_degrades_to_missing_and_unknown_roles_are_ignored()
         0, measured_kwh=1.0, ev_kwh=None, ev_expected=False, role_kwh={"ev": 1.0}
     )
     assert "ev" not in loaded.role_kwh
+
+
+def test_boiler_temp_round_trips_and_rounds() -> None:
+    rec = _record()
+    rec.record_interval(
+        5, measured_kwh=1.0, ev_kwh=None, ev_expected=False, boiler_temp_c=54.26
+    )
+    rec.record_interval(6, measured_kwh=1.0, ev_kwh=None, ev_expected=False)
+    payload = rec.to_dict()
+    assert payload["bt"][5] == 54.3 and payload["bt"][6] is None
+    loaded = DayRecord.from_dict(DAY, payload, "Europe/Amsterdam")
+    assert loaded is not None
+    assert loaded.boiler_temp_c == rec.boiler_temp_c
+    assert loaded.to_dict() == payload
+
+
+def test_boiler_temp_omitted_without_value_and_old_records_unchanged() -> None:
+    rec = _record()
+    before = rec.to_dict()
+    rec.record_interval(0, measured_kwh=1.0, ev_kwh=None, ev_expected=False)
+    rec.record_interval(
+        1, measured_kwh=1.0, ev_kwh=None, ev_expected=False, boiler_temp_c=None
+    )
+    assert "bt" not in rec.to_dict()
+    assert set(rec.to_dict()) - set(before) == set()
+    old = {"tz": "Europe/Amsterdam", "n": 96, "m": [0.1] * 96}
+    loaded = DayRecord.from_dict(DAY, old, "Europe/Amsterdam")
+    assert loaded is not None and loaded.to_dict() == old
+
+
+def test_boiler_temp_zero_is_stored_but_damaged_entries_degrade_to_none() -> None:
+    rec = _record()
+    rec.record_interval(
+        2, measured_kwh=1.0, ev_kwh=None, ev_expected=False, boiler_temp_c=0.0
+    )
+    assert rec.to_dict()["bt"][2] == 0.0
+    raw = {"tz": "Europe/Amsterdam", "n": 96, "m": [0.1] * 96, "bt": [50, "x", None]}
+    loaded = DayRecord.from_dict(DAY, raw, "Europe/Amsterdam")
+    assert loaded is not None
+    assert loaded.boiler_temp_c[:3] == [50.0, None, None]
