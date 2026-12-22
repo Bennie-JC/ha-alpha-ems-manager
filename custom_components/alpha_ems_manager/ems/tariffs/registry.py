@@ -360,9 +360,11 @@ def _profile(raw: Any, field: str) -> Profile:
     components = tuple(
         _component(c, f"{field}.components[{i}]") for i, c in enumerate(comps_raw)
     )
-    seen: dict[tuple[str, str | None], int] = {}
+    # The unit is part of the key: a feed_in_markup in eur_per_kwh and one as a
+    # fraction_of_supply_tariff floor are two different components.
+    seen: dict[tuple[str, str | None, str], int] = {}
     for i, comp in enumerate(components):
-        key = (comp.kind, comp.condition)
+        key = (comp.kind, comp.condition, comp.unit)
         if key in seen:
             raise ValueError(
                 f"{field}.components[{i}] repeats kind {comp.kind!r} with condition"

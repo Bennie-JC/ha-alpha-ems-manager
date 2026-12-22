@@ -109,7 +109,19 @@
           "confirmed": true,
           "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
           "source_date": "2026-12-12",
-          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. Frank also advertises the market price plus an inkoopvergoeding of 0.0182 EUR/kWh for feed-in (about a 15% bonus only if Frank may steer the panels), per https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding (last edited 14-12-2026, read 22-12-2026). That amount has no VAT basis and no 2027 statement, so it is NOT modelled: no second feed_in_markup component, because an unconfirmed decision-relevant component would block this profile. Frank publishes no feed-in costs; the profile has no feed_in_fee_per_kwh component and an absent component counts as 0 in the calculator. The 50% floor stays a conservative lower bound: the modelled export price can only be at or below the real one.",
+          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. Frank also advertises the market price plus an inkoopvergoeding of 0.0182 EUR/kWh for feed-in (about a 15% bonus only if Frank may steer the panels), per https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding (last edited 14-12-2026, read 22-12-2026). The markup is modelled as the separate feed_in_markup component of 0.01815 EUR/kWh (0.015 x 1.21, shown rounded as 0.0182), so the calculator yields max(market + 0.01815, 0.5 x market) per quarter. Frank publishes no feed-in costs; the profile has no feed_in_fee_per_kwh component and an absent component counts as 0 in the calculator. The 50% floor is the statutory lower bound and does not apply at a zero or negative market price.",
+          "status": "confirmed"
+        },
+        {
+          "kind": "feed_in_markup",
+          "value": 0.01815,
+          "unit": "eur_per_kwh",
+          "incl_vat": true,
+          "condition": null,
+          "confirmed": true,
+          "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+          "source_date": "2026-12-22",
+          "note": "Market price plus an inkoopvergoeding of 0.0182 EUR/kWh from the start of 2027, per the Frank knowledge-base page (read 22-12-2026). 0.01815 is 0.015 x 1.21 incl. VAT, the convention of the 2026 profile, shown rounded as 0.0182. Combined with the 0.5 floor component the feed-in is max(market + 0.01815, 0.5 x market) per quarter (decision D-0436).",
           "status": "confirmed"
         },
         {
