@@ -197,6 +197,7 @@ from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_obs import ObsBuffer
 from .ems.forecast.weather_sigma import sigma_k
+from .ems.insight import shadow_joint as sj
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
 from .ems.insight.battery_flow_meter import (
@@ -356,6 +357,7 @@ from .ems_bridge import (
     holding_benefit_report,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
+    shadow_joint_problem,
     shadow_pv_only_problem,
     solve_joint,
     solve_joint_gated,
@@ -2959,6 +2961,9 @@ class ShadowRunner:
     #: Estimated euro value of the shadow plan against the live plan at equal end
     #: SoC (diagnostics only); ``None`` until a comparable pair was solved.
     shadow_value: dict[str, Any] | None = None
+    #: Outcome of the EV shadow joint solve (``ShadowJointResult``); ``None``
+    #: while the option is off or it never ran. Memory only, never executed.
+    shadow_joint: Any = None
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
@@ -3191,6 +3196,7 @@ class ShadowRunner:
             return None
         self._skip_streak = 0
         self._last_round_at = now
+        shadow_base = result.inputs.problem
         inputs = self._with_ev(coordinator, now, result.inputs)
         inputs = await self._emergency.async_prepare(
             coordinator, entry_options(coordinator), now, inputs
@@ -3225,6 +3231,10 @@ class ShadowRunner:
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             await self._async_shadow_pv_only(coordinator, inputs.problem, outcome.plan)
+        if ev_options(coordinator).get("ev_shadow_joint_enabled"):
+            await self._async_shadow_joint(coordinator, now, shadow_base)
+        else:
+            self.shadow_joint = None
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
                 outcome.plan,
@@ -4735,6 +4745,49 @@ class ShadowRunner:
             return
         self.shadow_evidence.observe(verdict)
         self.shadow_value = self._shadow_value(problem, plan, live_plan)
+
+    def _shadow_joint_spec(
+        self, coordinator: Any, now: datetime, problem: Any
+    ) -> tuple[Any, tuple[int, ...], float | None]:
+        """Shadow EV spec for the joint solve; sets no executed EV state.
+
+        Does not touch ``ev_reason``, ``_ev_spec`` or ``ev_charge_now``.
+        """
+        options = ev_options(coordinator)
+        state = read_ev_state(coordinator.hass, options, now)
+        ev = ev_spec_from_state(
+            options, state, now, steps=problem.steps, step_hours=problem.step_h
+        )
+        rows = ev_phase_indices(ev_phase_count(options))
+        return ev.spec, rows, import_limit_kw(options)
+
+    async def _async_shadow_joint(
+        self, coordinator: Any, now: datetime, base: Any
+    ) -> None:
+        """Separate joint solve (EV-free base plus shadow EV); memory only.
+
+        Same guards as the PV-only shadow. The executed run never sees it: a
+        failure is kept as ``status=failed`` on ``shadow_joint`` and nothing else.
+        """
+        if not self.recognition_ok:
+            self.shadow_joint = sj.skipped(sj.REASON_RECOGNITION_NOT_OK)
+            return
+        if self.extended_dispatch_open:
+            self.shadow_joint = sj.skipped(sj.REASON_EXTENDED_DISPATCH_OPEN)
+            return
+        try:
+            spec, rows, limit = self._shadow_joint_spec(coordinator, now, base)
+            if spec is None:
+                self.shadow_joint = sj.skipped(sj.REASON_NO_EV_SPEC)
+                return
+            problem = shadow_joint_problem(base, spec, rows, limit)
+            plan = await coordinator.hass.async_add_executor_job(
+                lambda: solve_joint(problem, time_limit_s=10.0)
+            )
+            self.shadow_joint = sj.from_plan(plan, problem.step_h)
+        except Exception as exc:  # evidence must never stop the planning run
+            _LOGGER.debug("shadow joint solve failed", exc_info=True)
+            self.shadow_joint = sj.failed(exc)
 
     @staticmethod
     def _shadow_value(problem: Any, shadow_plan: Any, live_plan: Any) -> Any:

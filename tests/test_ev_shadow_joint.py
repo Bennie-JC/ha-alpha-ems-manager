@@ -1,0 +1,215 @@
+"""EV shadow joint solve: separate problem, memory-only, executed run unchanged."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from custom_components.alpha_ems_manager import ems_bridge, ems_runner
+from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
+
+from .test_ems_ev_bridge import OPTS, _ev_coordinator, _run
+
+ON = {**OPTS, "ev_shadow_joint_enabled": True}
+
+
+def _spy(monkeypatch):
+    calls = []
+    real = ems_runner.solve_joint
+
+    def spy(problem, *, time_limit_s=None):
+        calls.append(problem)
+        return real(problem, time_limit_s=time_limit_s)
+
+    monkeypatch.setattr(ems_runner, "solve_joint", spy)
+    return calls
+
+
+def _has_ev(problem):
+    return any(x.spec.name == "ev" for x in problem.loads)
+
+
+def _coord(options, state="on"):
+    coord, solved = _ev_coordinator(state, options)
+    coord.ems_shadow.recognition_ok = True
+    return coord, solved
+
+
+def test_never_ran_and_option_off_leave_none():
+    assert ems_runner.ShadowRunner().shadow_joint is None
+    coord, _ = _coord(OPTS)
+    coord.ems_shadow.shadow_joint = sj.skipped("x")  # stale value is reset
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint is None
+
+
+def test_ok_state_is_a_separate_solve_with_ev_energy(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, solved = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.status == "ok" and res.reason is None
+    assert res.ev_kwh > 0
+    for f in (
+        "net_cost_eur",
+        "boiler_kwh",
+        "battery_charge_kwh",
+        "battery_discharge_kwh",
+        "export_kwh",
+    ):
+        assert getattr(res, f) is not None
+    assert res.dead_band_steps is None and res.need_source is None
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1  # one separate solve; the PV-only shadow has no EV
+    # the executed problem never carried the EV
+    assert not any(_has_ev(p) for p in solved)
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_executed_run_is_identical_with_option_on_and_off():
+    off, solved_off = _coord(OPTS)
+    on, solved_on = _coord(ON)
+    _run(off)
+    _run(on)
+    assert solved_on == solved_off
+    for attr in ("ev_reason", "_ev_spec", "ev_plan", "ev_source"):
+        assert getattr(on.ems_shadow, attr) == getattr(off.ems_shadow, attr)
+    assert on.ems_shadow.shadow_evidence == off.ems_shadow.shadow_evidence
+    assert getattr(on, "ev_charge_now", None) == getattr(off, "ev_charge_now", None)
+    assert on.ems_shadow.shadow_joint is not None
+
+
+def test_guards_skip_with_reason(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    coord.ems_shadow.recognition_ok = False
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.status, res.reason) == ("skipped", "recognition_not_ok")
+    assert res.ev_kwh is None and res.net_cost_eur is None
+    coord, _ = _coord(ON)
+    coord.ems_shadow.extended_dispatch_open = True
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.status, res.reason) == ("skipped", "extended_dispatch_open")
+    assert not [p for p in calls if _has_ev(p)]
+
+
+def test_solver_exception_fails_the_shadow_only(monkeypatch):
+    ref, solved_ref = _coord(OPTS)
+    _run(ref)
+
+    def boom(problem, *, time_limit_s=None):
+        raise RuntimeError("nope")
+
+    coord, solved = _coord(ON)
+    monkeypatch.setattr(ems_runner, "solve_joint", boom)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.status, res.reason) == ("failed", "RuntimeError")
+    assert res.ev_kwh is None and res.boiler_kwh is None
+    assert solved == solved_ref
+
+
+def test_no_ev_spec_skips(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON, state="off")
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.reason == "no_ev_spec"
+    assert not [p for p in calls if _has_ev(p)]
+
+
+def test_ev_plan_and_pv_only_counter_are_separate_attributes():
+    coord, _ = _coord(ON)
+    _run(coord)
+    runner = coord.ems_shadow
+    assert runner.shadow_joint is not runner.ev_plan
+    assert not isinstance(runner.ev_plan, sj.ShadowJointResult)
+    assert not isinstance(runner.shadow_evidence, sj.ShadowJointResult)
+    ref, _ = _coord(OPTS)
+    _run(ref)
+    assert runner.ev_plan == ref.ems_shadow.ev_plan
+    assert runner.shadow_evidence == ref.ems_shadow.shadow_evidence
+
+
+def test_shadow_joint_problem_adds_the_ev_and_keeps_the_base():
+    from .test_shadow_evidence import _snap
+
+    base = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+    ev = EvCharger(
+        steps=base.steps,
+        plugged_in=True,
+        departure_step=base.steps,
+        required_kwh=2.0,
+        power_min_kw=1.4,
+        power_max_kw=4.0,
+    )
+    out = ems_bridge.shadow_joint_problem(base, ev, (0,), 5.0)
+    assert out.max_import_kw == 5.0
+    assert out.loads == (*base.loads, out.loads[-1])
+    assert out.loads[-1].spec.name == "ev"
+    assert (
+        replace(
+            out,
+            loads=base.loads,
+            load_phases=base.load_phases,
+            max_import_kw=base.max_import_kw,
+        )
+        == base
+    )
+    assert ems_bridge.shadow_joint_problem(base, None) == base
+
+
+def _boiler_coord(options):
+    from .test_boiler_shadow_pin import TANK, _opts
+    from .test_boiler_shadow_pin import _coord as boiler_coord
+
+    coord = boiler_coord({**_opts(True, False), **options})
+    inner = coord.hass.states.get
+    coord.hass.states = SimpleNamespace(
+        get=lambda eid: (
+            SimpleNamespace(state="on", attributes={})
+            if eid == OPTS["ev_charger_entity"]
+            else inner(eid)
+        )
+    )
+    coord.hass.services = MagicMock()
+    coord.hass.async_add_executor_job = _exec
+    coord.ems_shadow.recognition_ok = True
+    coord.legionella_tracker = SimpleNamespace(last_cycle=None)
+    assert TANK
+    return coord
+
+
+async def _exec(fn, *args):
+    return fn(*args)
+
+
+def test_boiler_load_with_its_legionella_rows_reaches_the_shadow_problem(
+    monkeypatch,
+):
+    calls = _spy(monkeypatch)
+    coord = _boiler_coord(ON)
+    seen = []
+    orig = coord.ems_shadow.loop.step
+
+    def step(now, inputs, *a):
+        seen.append(inputs.problem)
+        return orig(now, inputs, *a)
+
+    coord.ems_shadow.loop.step = step
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.status == "ok"
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1
+    boilers = [x for x in joint[0].loads if x.spec.name != "ev"]
+    assert len(boilers) == 1
+    assert res.boiler_kwh > 0
+    # byte-identical to the boiler the executed problem carries
+    assert boilers[0] == seen[0].loads[0]
+    due = seen[0].loads[0].legionella_by_step
+    assert due is not None  # the legionella step is armed in the executed one
+    assert boilers[0].legionella_by_step == due
