@@ -1995,7 +1995,7 @@
         "name": "Terugverdientijd warmtepomp"
       },
       "savings_vs_no_battery": {
-        "name": "Besparing ten opzichte van geen batterij"
+        "name": "Besparing ten opzichte van geen batterij (bruto, vóór slijtage)"
       },
       "savings_vs_self_consumption": {
         "name": "Besparing ten opzichte van eigen verbruik"
