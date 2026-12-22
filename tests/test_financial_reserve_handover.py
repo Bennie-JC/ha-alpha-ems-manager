@@ -676,11 +676,12 @@ async def test_hold_charge_hold_pattern_writes_no_end_with_the_real_writer(
         assert out, minute
         levels.append(out["financial_target"])
         await feed(out)
-    # The kept raise follows the rising SoC only through the hold rows.
-    assert levels == [60.0, 60.0, 66.0, 66.0, 72.0]
+    # The raise keeps its level while another charge follows before the
+    # discharge (no slot per charge quarter) and rises once after the last one.
+    assert levels == [60.0, 60.0, 60.0, 60.0, 72.0]
     assert h.coord._financial_anchor == START
     assert ledger.financial_end_today == 0  # no financial_end write
-    assert 1 <= ledger.financial_today <= 3  # at most one raise per hold row
+    assert ledger.financial_today == 2  # the first raise and one after the charges
     assert driver.writer.financial_raised_level is not None
 
 

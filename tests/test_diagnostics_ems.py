@@ -731,6 +731,58 @@ async def test_device_demand_block_defaults_and_override(
     assert block["planning_state"]["airco"] == "no_indoor_signal"
 
 
+DEVICE_DEMAND_KEYS = {
+    "devices",
+    "resolved",
+    "share_sum",
+    "planning_state",
+    "boiler_legionella",
+    "role_sources_unmapped",
+    "boiler_role",
+}
+BOILER_ROLE_KEYS = {
+    "sources",
+    "mapped",
+    "first_day",
+    "complete_days",
+    "kwh_last_7_days",
+    "valid_quarters_last_7_days",
+    "min_days_required",
+    "learned",
+}
+
+
+async def test_device_demand_boiler_role_block_shape_and_no_ids(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Pin the device_demand key set and the nested boiler_role block."""
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    coordinator = setup_integration.runtime_data
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]
+    assert set(block) == DEVICE_DEMAND_KEYS
+    assert block["boiler_role"] is None  # no boiler role on a synthetic install
+
+    coordinator._role_entities = {"boiler": ("sensor.secret_boiler_power",)}
+    record = DayRecord(day=date(2026, 12, 1), tz_key="UTC", interval_count=96)
+    record.role_kwh["boiler"] = [0.25] * 96
+    coordinator.store.days[record.day] = record
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    boiler = payload["learning"]["device_demand"]["boiler_role"]
+    assert set(boiler) == BOILER_ROLE_KEYS
+    assert boiler["sources"] == 1 and boiler["mapped"] is True
+    assert boiler["complete_days"] == 1 and boiler["first_day"] == "2026-12-01"
+    assert boiler["kwh_last_7_days"] == 24.0
+    assert boiler["min_days_required"] == 7 and boiler["learned"] is False
+    assert "sensor.secret_boiler_power" not in repr(
+        payload["learning"]["device_demand"]
+    )
+
+
 async def test_emergency_reserve_normal_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
