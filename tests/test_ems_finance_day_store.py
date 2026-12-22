@@ -197,6 +197,63 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
         assert row["reasons"][name]
 
 
+async def test_sealed_net_result_and_actual_net_cost_are_each_others_negative(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """``actual_net_cost_eur`` is the negative of a net return: -net_result_eur."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.ems.insight import daily_evaluation as de
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        StepFlow,
+        net_return,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.missed import MissedReport
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    rate, wear_rate = 0.12, 0.05
+    start = datetime(2026, 6, 1, tzinfo=UTC)
+    flows = [
+        StepFlow(start, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0, 5.0, discharge_dc_kwh=0.0),
+        StepFlow(start, 1.0, 3.0, 0.0, 1.0, 0.0, 1.0, 3.5, discharge_dc_kwh=1.5),
+    ]
+    prices = [(0.10, 0.04), (0.30, 0.05)]
+    net = net_return(flows, prices, wear_rate, 3.0, rate)
+    assert net.wear_eur < 0 and net.soc_adjust_eur != 0
+    report = MissedReport(
+        perfect_eur=net.total_eur + 1.0,
+        realised_eur=net.total_eur,
+        lost_eur=1.0,
+        lp_objective_eur=0.0,
+        end_soc_actual_kwh=3.5,
+        end_soc_perfect_kwh=3.5,
+        bound_label="near-upper-bound",
+    )
+    record = de.build_record(report, None, None, 2)
+    assert record["realised_cost_eur"]["value"] == -report.realised_eur
+
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    sealed = coord.ems_shadow.net_return.sealed_days()[0]
+    sealed.total_eur = net.total_eur
+    sealed.stored_value_rate_eur_kwh = rate
+    sealed.import_saving_eur = net.import_saving_eur
+    sealed.export_gain_eur = net.export_gain_eur
+    sealed.wear_eur = net.wear_eur
+    sealed.soc_adjust_eur = net.soc_adjust_eur
+    coord.evidence_store = SimpleNamespace(
+        get_day=lambda d: {"evaluation": record, "regret": {}}
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    assert row["stored_value_rate_eur_kwh"] == rate
+    assert row["net_result_eur"] == pytest.approx(net.total_eur)
+    assert row["actual_net_cost_eur"] == pytest.approx(-row["net_result_eur"], abs=0.01)
+
+
 async def test_seal_row_keeps_sealed_wear_rate(
     hass: HomeAssistant, monkeypatch: Any
 ) -> None:
