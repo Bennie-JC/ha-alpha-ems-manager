@@ -14,6 +14,7 @@ from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -339,8 +340,8 @@ from .ems_history import (
     flex_roles,
     history_from_days,
     learned_load_series,
+    profiled_role_means,
     remember_issued,
-    role_quarter_means,
 )
 from .ems_ledger_store import NettingYtd
 from .ems_plan_view import (
@@ -1342,10 +1343,64 @@ def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[s
     return frozenset(roles)
 
 
+def _add_back_temperatures(
+    coordinator: Any,
+    series: ForecastSeries,
+    local: Sequence[datetime],
+    days: Sequence[Any],
+    tz: Any,
+    wanted: bool,
+) -> tuple[float, dict[date, float], dict[date, float]]:
+    """Heating slope, learned day temperatures and forecast day temperatures.
+
+    Only the airco add-back uses them. Any gap or error gives ``(0.0, {}, {})``,
+    which keeps the flat mean.
+    """
+    if not wanted:
+        return 0.0, {}, {}
+    try:
+        options = entry_options(coordinator)
+        heating = coordinator.ems_learned.thermal.get("heating")
+        weather = getattr(coordinator, "weather", None)
+        if (
+            weather is None
+            or not isinstance(heating, Mapping)
+            or heating.get("status") != HEATING_OK
+        ):
+            return 0.0, {}, {}
+        slope = float(heating["slope_kwh_per_k"])
+        steps = len(series.p50)
+        selection = select_weather(
+            series.start,
+            steps,
+            current_c=observed_outdoor_c(coordinator, options),
+            **select_inputs(coordinator, weather, series.start),
+        )
+        if selection is None or len(selection.temperature_c) != steps:
+            return 0.0, {}, {}
+        by_day: dict[date, list[float]] = {}
+        for t, temp in zip(local, selection.temperature_c, strict=True):
+            if temp is not None and math.isfinite(temp):
+                by_day.setdefault(t.date(), []).append(float(temp))
+        forecast = {d: sum(v) / len(v) for d, v in by_day.items()}
+        today = local[0].date() if local else None
+        records = [r for r in days if today is None or r.day < today]
+        view = SimpleNamespace(today=today, tz=tz)
+        return slope, _day_mean_temps(coordinator, records, view), forecast
+    except Exception as err:
+        _LOGGER.debug("EMS airco add-back without temperature (%s)", err)
+        return 0.0, {}, {}
+
+
 def _add_back(
     coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
 ) -> ForecastSeries:
-    """Add the 14-day mean of every classified flexible role that is not modelled."""
+    """Add back every classified flexible role that is not modelled.
+
+    Boiler: mean of the same day type; airco: mean scaled by the forecast day
+    temperature; both flat 14-day mean when data is missing (see
+    ``profiled_role_means``).
+    """
     days = learned_days(coordinator)
     modelled = _modelled_roles(coordinator, entry_options(coordinator))
     steps = len(series.p50)
@@ -1354,10 +1409,23 @@ def _add_back(
         for i in range(steps)
     ]
     slots = [t.hour * 4 + t.minute // 15 for t in local]
+    local_days = [t.date() for t in local]
+    slope, day_temps, forecast_temps = _add_back_temperatures(
+        coordinator, series, local, days, tz, "airco" in flex
+    )
+    skip = window_dates(getattr(_tracker(coordinator), "windows", None), tz)
     role_means = {
-        role: [means[slot] for slot in slots]
-        for role in sorted(flex)
-        for means in (role_quarter_means(days, role),)
+        role: profiled_role_means(
+            days,
+            role,
+            local_days,
+            slots,
+            skip_days=skip if role == "boiler" else (),
+            day_temps=day_temps,
+            forecast_temps=forecast_temps,
+            slope=slope,
+        )
+        for role in sorted(flex - modelled)
     }
     extra = add_back_flexible([0.0] * steps, role_means, modelled)
     return replace(
