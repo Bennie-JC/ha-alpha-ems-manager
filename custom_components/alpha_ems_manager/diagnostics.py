@@ -80,6 +80,7 @@ from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
+from .ems.forecast.device_demand import MIN_DAYS
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.efficiency_resolve import rejected_estimate
@@ -150,6 +151,7 @@ from .ems_runner import (
     boiler_legionella_report,
     boiler_planning_state,
 )
+from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
@@ -1625,7 +1627,20 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             coordinator, entry_options(coordinator)
         ),
         "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
+        "boiler_role": boiler_role_evidence(
+            _store_records(coordinator),
+            getattr(coordinator, "_role_entities", None),
+            int(MIN_DAYS),
+            isinstance(learned.get("boiler"), dict)
+            and learned["boiler"].get("kwh_per_day") is not None,
+        ),
     }
+
+
+def _store_records(coordinator: AlphaEmsCoordinator) -> list[Any]:
+    """Return the stored day records, empty when the store is unavailable."""
+    days = getattr(getattr(coordinator, "store", None), "days", None)
+    return list(days.values()) if isinstance(days, dict) else []
 
 
 def _pv_site_report(
