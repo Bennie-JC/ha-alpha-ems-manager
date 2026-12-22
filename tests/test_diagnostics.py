@@ -3997,8 +3997,20 @@ class _FakeFinanceStore:
 
 
 _FINANCE_ROWS = [
-    _finance_row("2026-12-01", "v1", 1.0),
-    _finance_row("2026-12-02", "v1", 2.0),
+    {
+        **_finance_row("2026-12-01", "v1", 1.0),
+        "cash_saving_eur": 1.0,
+        "stored_value_eur": 0.25,
+        "net_result_eur": 1.0,
+        "conversion_loss_eur": 0.5,
+    },
+    {
+        **_finance_row("2026-12-02", "v1", 2.0),
+        "cash_saving_eur": 2.0,
+        "stored_value_eur": 0.5,
+        "net_result_eur": 2.0,
+        "conversion_loss_eur": 0.25,
+    },
     _finance_row("2027-01-05", "v2", 4.0),
 ]
 
@@ -4107,6 +4119,16 @@ def test_diagnostics_finance_days_aggregates() -> None:
     assert agg["version"]["v2"]["actual_net_cost_eur"] == 4.0
     assert set(agg["year"]) == {"2026", "2027"}
     assert len(agg["month"]) == 2
+    keys = ("cash_saving_eur", "stored_value_eur", "net_result_eur")
+    for by in agg:
+        for group in agg[by].values():
+            assert set(group) >= {*keys, "conversion_loss_eur"}
+    v1 = agg["version"]["v1"]
+    assert (v1["cash_saving_eur"], v1["stored_value_eur"]) == (3.0, 0.75)
+    assert (v1["net_result_eur"], v1["conversion_loss_eur"]) == (3.0, 0.75)
+    # The 2027 row carries no extras: None, not 0.
+    assert agg["version"]["v2"]["net_result_eur"] is None
+    assert agg["year"]["2027"]["conversion_loss_eur"] is None
     json.dumps(agg)
 
 

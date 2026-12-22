@@ -334,7 +334,39 @@ def test_extras_do_not_change_completeness_or_aggregates():
     for by in ("week", "month", "year", "version"):
         assert aggregate(extra, by) == aggregate(plain, by)
     assert all(r.complete for r in extra)
+    bare = [
+        _row(
+            date.fromisoformat(r.date),
+            r.version,
+            **_extras(**dict.fromkeys(day_history.AGGREGATE_EXTRA_FIELDS)),
+        )
+        for r in plain
+    ]
+    assert all(r.complete for r in bare)
+    assert [r.complete for r in bare] == [r.complete for r in plain]
+    assert [encode_row(r) for r in bare] != [encode_row(r) for r in plain]
     assert not set(EXTRA_FIELDS) & set(NUMERIC_FIELDS)
+
+
+def test_week_net_result_is_sum_of_three_days_and_empty_is_none():
+    values = (1.5, -0.25, 2.0)
+    rows = [_row(date(2026, 3, 2 + i), net_result_eur=v) for i, v in enumerate(values)]
+    week = aggregate(rows, "week")["2026-W10"]
+    assert week["net_result_eur"] == pytest.approx(sum(values))
+    assert week["days"] == 3
+    assert week["cash_saving_eur"] == pytest.approx(6.0)
+    assert week["stored_value_eur"] == pytest.approx(0.3)
+    assert week["conversion_loss_eur"] == pytest.approx(1.5)
+    none_rows = [
+        _row(
+            date(2026, 3, 2),
+            **_extras(**dict.fromkeys(day_history.AGGREGATE_EXTRA_FIELDS)),
+        )
+    ]
+    group = aggregate(none_rows, "week")["2026-W10"]
+    for name in day_history.AGGREGATE_EXTRA_FIELDS:
+        assert group[name] is None
+    assert group["complete_days"] == 1
 
 
 def test_coverage_fields_round_trip_and_old_rows_decode_to_none():
