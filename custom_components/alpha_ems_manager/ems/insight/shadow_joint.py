@@ -23,8 +23,10 @@ REASON_NO_EV_SPEC = "no_ev_spec"
 class ShadowJointResult:
     """One shadow joint outcome. Values are ``None`` unless ``status == "ok"``.
 
-    ``dead_band_steps`` and ``need_source`` stay ``None`` here; later steps fill
-    them.
+    ``dead_band_steps`` counts the EV steps with ``0 < p < minimum`` (the LP only
+    relaxes the minimum, so the shadow cost is a lower bound) and
+    ``dead_band_kwh`` is the energy a charger clamping them to off would lose.
+    Both are ``None`` without a minimum. ``need_source`` stays ``None`` here.
     """
 
     status: str
@@ -35,7 +37,8 @@ class ShadowJointResult:
     battery_charge_kwh: float | None = None
     battery_discharge_kwh: float | None = None
     export_kwh: float | None = None
-    dead_band_steps: Any = None
+    dead_band_steps: int | None = None
+    dead_band_kwh: float | None = None
     need_source: str | None = None
 
 
@@ -57,9 +60,26 @@ def _load_kwh(plan: Any, kind: str, step_h: float) -> float:
     )
 
 
-def from_plan(plan: Any, step_h: float) -> ShadowJointResult:
+def dead_band(plan: Any, step_h: float, min_kw: float) -> tuple[int, float]:
+    """Steps and kWh of the EV plan below ``min_kw`` (same rule as ``ev_intent``)."""
+    steps = 0
+    kwh = 0.0
+    for i in plan.intents.values():
+        if getattr(i, "kind", None) != "ev":
+            continue
+        for p in i.kw:
+            if 1e-6 < p < min_kw - 1e-6:
+                steps += 1
+                kwh += p * step_h
+    return steps, kwh
+
+
+def from_plan(
+    plan: Any, step_h: float, min_kw: float | None = None
+) -> ShadowJointResult:
     """Summarise a solved joint ``PlanResult``."""
     b = plan.breakdown
+    steps, kwh = (None, None) if not min_kw else dead_band(plan, step_h, min_kw)
     return ShadowJointResult(
         STATUS_OK,
         None,
@@ -69,4 +89,6 @@ def from_plan(plan: Any, step_h: float) -> ShadowJointResult:
         battery_charge_kwh=float(sum(s.charge_ac_kwh for s in plan.steps)),
         battery_discharge_kwh=float(sum(s.discharge_ac_kwh for s in plan.steps)),
         export_kwh=float(sum(s.export_kwh for s in plan.steps)),
+        dead_band_steps=steps,
+        dead_band_kwh=kwh,
     )
