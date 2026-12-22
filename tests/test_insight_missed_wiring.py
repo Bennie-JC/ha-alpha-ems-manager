@@ -350,7 +350,8 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     raised = _coord(_record(), options=options)
     raised.capacity_trend = trend
     # Derived on the usable window (10 % floor, 100 % ceiling).
-    derived = 10000.0 / (10000 * 2.0 * 0.9)
+    # No cycles estimate: the prior of 365 cycles per year (factor 0.5475).
+    derived = 10000.0 / (10000 * 2.0 * 0.9) * (365 / (10000 / 15))
     assert _captured_wear(plain) == pytest.approx(derived)
     assert _captured_wear(raised) == pytest.approx(derived * 1.5)
     assert _captured_wear(raised) == pytest.approx(
