@@ -17,7 +17,8 @@ from collections.abc import Mapping
 from datetime import datetime, tzinfo
 from typing import Any
 
-from ..const import CONF_DEVICE_POWER_ENTITIES
+from ..boiler_sources import BOILER_ROLE, boiler_sources
+from ..const import CONF_BOILER_POWER_ENTITY, CONF_DEVICE_POWER_ENTITIES
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..normalization import normalize_power_w
 from ..quarter import QuarterAccumulator, QuarterResult, sanitize_load_w
@@ -54,6 +55,14 @@ def _split_role_sources(
         else:
             _LOGGER.debug("Role sub-meter %s has no power entity mapped", stat_id)
             out.setdefault(role, []).append(stat_id)
+    # The boiler options win: one power entity replaces the role-map entries.
+    if isinstance(options.get(CONF_BOILER_POWER_ENTITY), str) and options.get(
+        CONF_BOILER_POWER_ENTITY
+    ):
+        power = boiler_sources(options)[1]
+        if power is not None:
+            out[BOILER_ROLE] = [power]
+            unmapped = []
     return {role: tuple(ids) for role, ids in out.items()}, tuple(unmapped)
 
 

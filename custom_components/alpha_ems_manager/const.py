@@ -321,7 +321,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
 #: Minor 8 fills source sensors that were never stored from discovery.
-CONFIG_ENTRY_MINOR_VERSION: Final = 10
+CONFIG_ENTRY_MINOR_VERSION: Final = 11
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -770,6 +770,11 @@ DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
 #: entity id}``, written from the dashboard's rate sensor when the energy page
 #: is saved. Not a form field. Roles stay keyed by the consumption statistic.
 CONF_DEVICE_POWER_ENTITIES: Final = "device_power_entities"
+#: Boiler sub-meter, single source of truth: energy (kWh) statistic entity and
+#: power entity. Seeded from the boiler role by the 2.10 -> 2.11 migration; when
+#: set they win over the role map (see ``boiler_sources``).
+CONF_BOILER_ENERGY_ENTITY: Final = "boiler_energy_entity"
+CONF_BOILER_POWER_ENTITY: Final = "boiler_power_entity"
 #: Static boolean on the energy options page. Off by default; when on, the grid,
 #: PV and battery sensors of the energy dashboard fill the *empty* source keys.
 CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
