@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.94]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.md). All proof is synthetic; nothing is proven on the installation yet. Install with a full Home Assistant restart.
+
+### Fixed
+
+- 2027 year boundary: a next-year supplier profile counts as confirmed when every blocking kind is catalogue-confirmed, so the tariff gate no longer blocks trading at the year boundary. `classify_update` reports a unit switch as `unit_changed:<kind>`. A regression test covers the 31 December to 1 January midnight span. (#3434, #3436)
+- `next_year_ready` includes the next-year profile confirmation, so diagnostics never report ready while the gate would block. (#3435, #3437)
+- Reserve after a restart: the backup reserve step runs again in the round where the LP becomes the live source; the first financial raise after a restart is logged as kind `financial` with its benefit and the reassert budget stays correct. (#3426, #3427, #3428, #3429)
+- Wear: an unknown cycles-per-year estimate resolves to a fixed prior, never factor 1.0. (#3409, #3421)
+- Settlement baseline uses the real AC load instead of house load with conversion losses. (#3411, #3413, #3414, #3419)
+
+### Added
+
+- Diagnostics: `next_year_block_reason` (`none`, `kind_missing`, `kind_unconfirmed`, `profile_unconfirmed`), `executed_basis` and `own_mode_far_row_guard` (diagnostic only). (#3417, #3420, #3435)
+- Wear exposure history back-fill from measured battery counters, idempotent. (#3410, #3418)
+- Finance day row: rolling 7- and 30-day missed value per regime; execution faults reported apart from the hindsight gap; wear fields completed after the seal, with back-fill of existing rows. (#3415, #3416, #3423, #3424, #3430, #3431, #3432, #3433)
+- Tests for the seal deferral cap boundary and the planner wear value with unknown cycles per year. (#3412, #3422)
+
 ## [1.0.0-beta.93]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.93.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.93.md). All proof is synthetic; nothing is proven on the installation yet.
