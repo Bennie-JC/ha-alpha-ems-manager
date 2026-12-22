@@ -13,7 +13,8 @@ import math
 from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -82,6 +83,7 @@ from .const import (
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
+    MIN_DAYS_FOR_DAY_TYPE,
     MIN_QUARTER_COVERAGE,
     NG_FALLBACK_REASON_OPTIONS,
     PLAN_CYCLE_MINUTES,
@@ -159,6 +161,7 @@ from .ems.execution.translate import (
     simultaneous_battery_reason,
     step_has_no_battery_command,
 )
+from .ems.forecast.backtest import base_error_spread, build_days
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
@@ -168,18 +171,23 @@ from .ems.forecast.load_components import (
     FALLBACK_NO_HISTORY,
     FALLBACK_NO_TEMPERATURE,
     FALLBACK_NONE,
+    HEATING_BALANCE_C,
     HEATING_OK,
     boiler_profile,
     compose_load,
+    heating_energy_kwh,
+    learn_heating_pattern,
 )
 from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
+from .ems.forecast.signature_features import daily_rows
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
 from .ems.forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
+from .ems.forecast.weather_obs import ObsBuffer
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
@@ -339,8 +347,8 @@ from .ems_history import (
     flex_roles,
     history_from_days,
     learned_load_series,
+    profiled_role_means,
     remember_issued,
-    role_quarter_means,
 )
 from .ems_ledger_store import NettingYtd
 from .ems_plan_view import (
@@ -356,6 +364,7 @@ from .ev_adapter import (
     ev_phase_count,
     ev_write_allowed,
 )
+from .forecast import blend_slot
 from .net_return import (
     _STEP,
     LEDGER_DAYS,  # noqa: F401  (re-exported for callers and tests)
@@ -372,7 +381,7 @@ from .shadow_evidence import (
     judge_shadow_plan,
 )
 from .shadow_value import shadow_value_estimate
-from .storage import interval_start_utc
+from .storage import day_type_of, interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
 from .year_stats import async_read_year_points
@@ -1400,10 +1409,64 @@ def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[s
     return frozenset(roles)
 
 
+def _add_back_temperatures(
+    coordinator: Any,
+    series: ForecastSeries,
+    local: Sequence[datetime],
+    days: Sequence[Any],
+    tz: Any,
+    wanted: bool,
+) -> tuple[float, dict[date, float], dict[date, float]]:
+    """Heating slope, learned day temperatures and forecast day temperatures.
+
+    Only the airco add-back uses them. Any gap or error gives ``(0.0, {}, {})``,
+    which keeps the flat mean.
+    """
+    if not wanted:
+        return 0.0, {}, {}
+    try:
+        options = entry_options(coordinator)
+        heating = coordinator.ems_learned.thermal.get("heating")
+        weather = getattr(coordinator, "weather", None)
+        if (
+            weather is None
+            or not isinstance(heating, Mapping)
+            or heating.get("status") != HEATING_OK
+        ):
+            return 0.0, {}, {}
+        slope = float(heating["slope_kwh_per_k"])
+        steps = len(series.p50)
+        selection = select_weather(
+            series.start,
+            steps,
+            current_c=observed_outdoor_c(coordinator, options),
+            **select_inputs(coordinator, weather, series.start),
+        )
+        if selection is None or len(selection.temperature_c) != steps:
+            return 0.0, {}, {}
+        by_day: dict[date, list[float]] = {}
+        for t, temp in zip(local, selection.temperature_c, strict=True):
+            if temp is not None and math.isfinite(temp):
+                by_day.setdefault(t.date(), []).append(float(temp))
+        forecast = {d: sum(v) / len(v) for d, v in by_day.items()}
+        today = local[0].date() if local else None
+        records = [r for r in days if today is None or r.day < today]
+        view = SimpleNamespace(today=today, tz=tz)
+        return slope, _day_mean_temps(coordinator, records, view), forecast
+    except Exception as err:
+        _LOGGER.debug("EMS airco add-back without temperature (%s)", err)
+        return 0.0, {}, {}
+
+
 def _add_back(
     coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
 ) -> ForecastSeries:
-    """Add the 14-day mean of every classified flexible role that is not modelled."""
+    """Add back every classified flexible role that is not modelled.
+
+    Boiler: mean of the same day type; airco: mean scaled by the forecast day
+    temperature; both flat 14-day mean when data is missing (see
+    ``profiled_role_means``).
+    """
     days = learned_days(coordinator)
     modelled = _modelled_roles(coordinator, entry_options(coordinator))
     steps = len(series.p50)
@@ -1412,10 +1475,23 @@ def _add_back(
         for i in range(steps)
     ]
     slots = [t.hour * 4 + t.minute // 15 for t in local]
+    local_days = [t.date() for t in local]
+    slope, day_temps, forecast_temps = _add_back_temperatures(
+        coordinator, series, local, days, tz, "airco" in flex
+    )
+    skip = window_dates(getattr(_tracker(coordinator), "windows", None), tz)
     role_means = {
-        role: [means[slot] for slot in slots]
-        for role in sorted(flex)
-        for means in (role_quarter_means(days, role),)
+        role: profiled_role_means(
+            days,
+            role,
+            local_days,
+            slots,
+            skip_days=skip if role == "boiler" else (),
+            day_temps=day_temps,
+            forecast_temps=forecast_temps,
+            slope=slope,
+        )
+        for role in sorted(flex - modelled)
     }
     extra = add_back_flexible([0.0] * steps, role_means, modelled)
     return replace(
@@ -1426,13 +1502,89 @@ def _add_back(
     )
 
 
-def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> Any:
-    """Mean base kWh per wall-clock quarter slot of the learned days (NaN = none)."""
-    sums = [0.0] * SLOTS_PER_DAY
-    counts = [0] * SLOTS_PER_DAY
-    for record in learned_days(coordinator, before=view.today):
-        if record.interval_count != SLOTS_PER_DAY:
-            continue
+def _day_mean_temps(
+    coordinator: Any, records: Sequence[Any], view: RefreshView
+) -> dict[date, float]:
+    """Mean outdoor temperature per learned day; empty when it is not known."""
+    try:
+        weather = coordinator.ems_learned.weather
+        obs = ObsBuffer.from_state(weather.get("obs")).hourly()
+        quarters = [
+            (interval_start_utc(r.day, i, view.tz), r.measured[i])
+            for r in records
+            for i in range(r.interval_count)
+        ]
+        now = datetime.combine(view.today, time(0), tzinfo=view.tz)
+        return {
+            row.day: row.mean_temp_c
+            for row in daily_rows(quarters, obs, now, view.tz)
+            if math.isfinite(row.mean_temp_c)
+        }
+    except Exception as err:
+        _LOGGER.debug("EMS base profile without day temperatures (%s)", err)
+        return {}
+
+
+def _base_spread(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> Any:
+    """Per 6 hour block relative base-load error band, or ``None`` (< 14 days).
+
+    From the causal backtest of the stored closed days; only feeds P10/P90.
+    Never raises: a failure keeps today's band.
+    """
+    try:
+        records = [
+            r
+            for r in learned_days(coordinator, before=view.today)
+            if r.interval_count == SLOTS_PER_DAY
+        ]
+
+        def _base(rec: Any, i: int) -> float | None:
+            roles = {
+                r: (rec.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i] for r in flex
+            }
+            return base_quarter_kwh(
+                rec.measured[i], rec.ev[i], rec.ev_expected[i], roles, flex
+            )
+
+        days, _ = build_days(records, _base)
+        return base_error_spread(days)
+    except Exception as err:
+        _LOGGER.debug("EMS base load band not available (%s)", err)
+        return None
+
+
+def _base_profile(
+    coordinator: Any,
+    view: RefreshView,
+    flex: frozenset[str],
+    target: date | None = None,
+    slope: float = 0.0,
+) -> Any:
+    """Blended base kWh per wall-clock quarter slot of the learned days (NaN = none).
+
+    Same recency windows, weights and weekday/weekend split as the legacy
+    profile (``blend_slot``), for the day type of ``target`` (default: today).
+    With ``slope > 0`` (an ``ok`` heating fit) the heating already inside each
+    training day's measured load, ``slope * max(0, 16 - T_day)`` spread flat
+    over the day and clamped at 0, is removed, because the composer adds it
+    back from the forecast temperature. Days without a temperature are kept
+    as they are.
+    """
+    day_type = day_type_of(target or view.today)
+    records = [
+        r
+        for r in learned_days(coordinator, before=view.today)
+        if r.interval_count == SLOTS_PER_DAY
+    ]
+    temps = _day_mean_temps(coordinator, records, view) if slope > 0 else {}
+    per_slot: list[list[tuple[int, str, float]]] = [[] for _ in range(SLOTS_PER_DAY)]
+    for record in records:
+        age = (view.today - record.day).days
+        heat = (
+            heating_energy_kwh(slope, temps[record.day]) / SLOTS_PER_DAY
+            if record.day in temps
+            else 0.0
+        )
         for i in range(SLOTS_PER_DAY):
             roles = {
                 r: (record.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i] for r in flex
@@ -1441,11 +1593,54 @@ def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> 
                 record.measured[i], record.ev[i], record.ev_expected[i], roles, flex
             )
             if value is not None:
-                sums[i] += value
-                counts[i] += 1
-    return np.array(
-        [s / c if c else math.nan for s, c in zip(sums, counts, strict=True)]
-    )
+                per_slot[i].append((age, record.day_type, max(0.0, value - heat)))
+    typed = sum(1 for r in records if r.day_type == day_type)
+    pooled = typed < MIN_DAYS_FOR_DAY_TYPE
+    out = []
+    for observations in per_slot:
+        blended = blend_slot(observations, day_type, pooled, set())
+        out.append(math.nan if blended is None else blended)
+    return np.array(out)
+
+
+def _heating_pattern(
+    coordinator: Any,
+    view: RefreshView,
+    flex: frozenset[str],
+    profile: Any,
+) -> Any:
+    """Learned hour-of-day heating pattern from the cold learned days, or None.
+
+    Recomputed every refresh from the learned days (no stored state). Cold
+    days are those with a known mean temperature below the heating balance.
+    """
+    records = [
+        r
+        for r in learned_days(coordinator, before=view.today)
+        if r.interval_count == SLOTS_PER_DAY
+    ]
+    temps = _day_mean_temps(coordinator, records, view)
+    cold: list[list[float | None]] = []
+    for record in records:
+        temp = temps.get(record.day)
+        if temp is None or temp >= HEATING_BALANCE_C:
+            continue
+        cold.append(
+            [
+                base_quarter_kwh(
+                    record.measured[i],
+                    record.ev[i],
+                    record.ev_expected[i],
+                    {
+                        r: (record.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i]
+                        for r in flex
+                    },
+                    flex,
+                )
+                for i in range(SLOTS_PER_DAY)
+            ]
+        )
+    return learn_heating_pattern(cold, profile)
 
 
 def _boiler_quarters(
@@ -1528,16 +1723,18 @@ def _weather_load(
             _set_fallback(coordinator, FALLBACK_NO_TEMPERATURE)
             return None
         flex = flex_roles(resolve_device_roles(options))
-        profile = _base_profile(coordinator, view, flex)
-        if bool(np.all(np.isnan(profile))):
-            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
-            return None
         heating = coordinator.ems_learned.thermal.get("heating")
         slope = 0.0
         reason = FALLBACK_NO_HEATING
         if isinstance(heating, Mapping) and heating.get("status") == HEATING_OK:
             slope = float(heating["slope_kwh_per_k"])
             reason = FALLBACK_NONE
+        profile = _base_profile(
+            coordinator, view, flex, start.astimezone(view.tz).date(), slope
+        )
+        if bool(np.all(np.isnan(profile))):
+            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
+            return None
         series, components = compose_load(
             profile,
             slope,
@@ -1549,6 +1746,12 @@ def _weather_load(
             view.tz,
             sigma_table=learned_sigma_table(coordinator),
             bias=getattr(coordinator, "_ems_component_bias", None),
+            base_spread=_base_spread(coordinator, view, flex),
+            heating_pattern=(
+                _heating_pattern(coordinator, view, flex, profile)
+                if slope > 0
+                else None
+            ),
         )
     except Exception as err:
         _LOGGER.warning(
@@ -2572,6 +2775,28 @@ def _with_gate_note(text: str, note: str) -> str:
     return f"{text[:room]} {note}"
 
 
+def _with_reserve_attributes(
+    coordinator: Any, reserve_source: str | None, explanation: Any
+) -> Any:
+    """Add ``reserve_level``, ``level_source`` and ``recovery_mode``.
+
+    Runs for every action, including the hold at the reserve; the explanation
+    is unchanged when the reserve data is unknown.
+    """
+    reserve = getattr(coordinator, "emergency_reserve", None)
+    mode = resolve_recovery_mode(
+        None if reserve is None else reserve.risk.level, reserve_source
+    )
+    if mode is None:
+        return explanation
+    return replace(
+        explanation,
+        recovery_mode=str(mode.mode),
+        reserve_level=mode.level.name.lower(),
+        level_source=mode.source,
+    )
+
+
 def _next_executable_moment(coordinator: Any, now: datetime | None) -> str | None:
     """Local label of the next LP charge/discharge command target, or None."""
     moment = dt_util.utcnow() if now is None else now
@@ -3269,9 +3494,13 @@ class ShadowRunner:
         assessment = self.tariff_assessment or TariffAssessment(False)
         held = getattr(coordinator, "battery_held_at_floor", None)
         if action in HELD_OVERRIDE_ACTIONS and callable(held) and held() is True:
-            coordinator.decision_explanation = explain_held_at_reserve(
-                _next_executable_moment(coordinator, now),
-                tariffs_confirmed=assessment.confirmed,
+            coordinator.decision_explanation = _with_reserve_attributes(
+                coordinator,
+                self._emergency.reserve_source,
+                explain_held_at_reserve(
+                    _next_executable_moment(coordinator, now),
+                    tariffs_confirmed=assessment.confirmed,
+                ),
             )
             return
         segments = problem.battery.discharge_segments(problem.step_h)
@@ -3293,18 +3522,9 @@ class ShadowRunner:
                 text_en=_with_gate_note(explanation.text_en, gate.reason),
                 text_nl=_with_gate_note(explanation.text_nl, gate.reason),
             )
-        reserve = getattr(coordinator, "emergency_reserve", None)
-        mode = resolve_recovery_mode(
-            None if reserve is None else reserve.risk.level,
-            self._emergency.reserve_source,
+        explanation = _with_reserve_attributes(
+            coordinator, self._emergency.reserve_source, explanation
         )
-        if mode is not None:
-            explanation = replace(
-                explanation,
-                recovery_mode=str(mode.mode),
-                reserve_level=mode.level.name.lower(),
-                level_source=mode.source,
-            )
         held_benefit = getattr(coordinator, "holding_benefit", None)
         if action is Action.HOLD and isinstance(held_benefit, dict):
             value = held_benefit.get("benefit_eur")

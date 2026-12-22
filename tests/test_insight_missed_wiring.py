@@ -821,3 +821,50 @@ def test_split_fields_are_visible_in_the_diagnostics_finance_rows() -> None:
     row = next(r for r in rows if r["date"] == DAY.isoformat())
     assert row["missed_execution_eur"] == 0.0
     assert row["missed_planning_eur"] is not None
+
+
+def _boundary_coord(values: dict[date, float]) -> Any:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    coord = _finance_coord()
+    coord.finance_day_store._days.clear()
+    for day, value in values.items():
+        coord.finance_day_store.put_row(
+            day.isoformat(),
+            day_history.encode_row(
+                day_history.FinanceDay(date=day.isoformat(), missed_eur=value)
+            ),
+        )
+    return coord
+
+
+def test_year_boundary_rows_keep_their_own_regime_when_sealed_late() -> None:
+    last, first = date(2026, 12, 31), date(2027, 1, 1)
+    coord = _boundary_coord(
+        {
+            date(2026, 12, 25): 1.0,
+            date(2026, 12, 29): 2.0,
+            last: 4.0,
+            first: 8.0,
+        }
+    )
+    # The 1-1 row is processed first, the 31-12 row only afterwards (late seal).
+    assert missed_mod.apply_shadow_missed(coord, first)
+    assert missed_mod.apply_shadow_missed(coord, last)
+    new = coord.finance_day_store.get_row(first.isoformat())["shadow_missed"]
+    old = coord.finance_day_store.get_row(last.isoformat())["shadow_missed"]
+    assert missed_mod._regime_of(last) == "netting_2026"
+    assert missed_mod._regime_of(first) == "post_netting_2027"
+    # 25-12 is 7 days before 1-1 (outside 7d) but 6 days before 31-12.
+    assert new["7d"] == {
+        "netting_2026": {"eur": 6.0, "days": 2},
+        "post_netting_2027": {"eur": 8.0, "days": 1},
+    }
+    assert new["30d"] == {
+        "netting_2026": {"eur": 7.0, "days": 3},
+        "post_netting_2027": {"eur": 8.0, "days": 1},
+    }
+    # 31-12 window never sees the later 1-1 row.
+    assert set(old["7d"]) == {"netting_2026"} == set(old["30d"])
+    assert old["7d"]["netting_2026"] == {"eur": 7.0, "days": 3}
+    assert old["30d"]["netting_2026"] == {"eur": 7.0, "days": 3}

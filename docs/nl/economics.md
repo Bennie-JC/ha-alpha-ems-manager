@@ -238,6 +238,59 @@ De dagcijfers van de laatst afgesloten dag kunnen bewust in teken en grootte ver
 basiskosten min gerealiseerde kosten. Ze verschillen in SoC-herwaardering, definitie van
 de baseline en dagrand, dus vergelijk ze niet één op één.
 
+### Van `saving_vs_baseline_eur` naar `net_result_eur`
+
+Lees `saving_vs_baseline_eur` en `net_result_eur` niet als één keten. De
+`saving_vs_baseline_eur` van het rapport is `baseline_cost_eur - realised_cost_eur`. In de
+opgeslagen dagrij is `baseline_cost_eur` gelijk aan `plain_self_consumption_cost_eur`, een
+gesimuleerde baseline zonder batterij, en `realised_cost_eur` is `actual_net_cost_eur`.
+Geen enkel veld splitst het verschil tussen die gesimuleerde baseline en de gemeten
+`cost_without_battery_eur`, dus de brug hieronder begint een stap later, bij de gemeten
+besparing van de rij `cost_without_battery_eur - actual_net_cost_eur`.
+
+Tekens: `wear_eur` en `conversion_loss_eur` zijn positieve kosten; elke andere term is een
+opbrengst (positief is winst).
+
+Teken en basis van de velden met 'cost' in de naam: `actual_net_cost_eur` en
+`plain_self_consumption_cost_eur` zijn het **negatief van een nettoopbrengst** (besparing +
+exportwinst - slijtage + verandering opgeslagen waarde), geen contante uitgave;
+`cost_without_battery_eur` is puur contant op de AC-load. Vergelijk een contant bedrag niet
+met een negatieve opbrengst.
+
+| Veld | Basis | Teken |
+|---|---|---|
+| `cost_without_battery_eur` | puur contant op de AC-load | contante kosten |
+| `actual_net_cost_eur` | inclusief slijtage en verandering opgeslagen waarde | negatief van een nettoopbrengst |
+| `plain_self_consumption_cost_eur` | gesimuleerde gewone eigenverbruik | negatief van een nettoopbrengst |
+| `net_result_eur` | verzegelde dag: besparing + exportwinst - slijtage + opgeslagen waarde | opbrengst |
+
+| Stap | Veld | Teken | Synthetisch voorbeeld (EUR) |
+|---|---|---|---|
+| Start: gemeten kosten zonder batterij min gerealiseerde kosten | `cost_without_battery_eur - actual_net_cost_eur` | opbrengst | 1,20 |
+| plus het baselineverschil (contante besparing op de huisload min het rijverschil; bevat de slijtage-, opgeslagen-waarde- en loadbasistermen) | `baseline_gap_eur` | opbrengst | +0,35 |
+| = gerealiseerde contante besparing, netto van het omzettingsverlies | `cash_saving_eur` | opbrengst | 1,55 |
+| plus het omzettingsverlies (zit al in de netstromen) | `conversion_loss_eur` | positief bedrag | +0,10 |
+| = bruto contante besparing | `gross_cash_saving_eur` | opbrengst | 1,65 |
+| min het omzettingsverlies opnieuw | `conversion_loss_eur` | positief bedrag | -0,10 |
+| min batterijslijtage | `wear_eur` | positieve kosten | -0,30 |
+| plus de waarde van de opgeslagen energie | `stored_value_eur` | opbrengst | +0,45 |
+| = netto resultaat | `net_result_eur` | opbrengst | **1,70** |
+
+Korte vorm: `net_result_eur = (cost_without_battery_eur - actual_net_cost_eur) +
+baseline_gap_eur - wear_eur + stored_value_eur` (1,20 + 0,35 - 0,30 + 0,45 = 1,70). Het
+omzettingsverlies valt weg, het wordt dus niet dubbel afgetrokken.
+
+Twee verschillen worden door **geen** veld vastgelegd: het verschil tussen de
+`saving_vs_baseline_eur` van het rapport (gesimuleerde baseline
+`plain_self_consumption_cost_eur`) en de gemeten `cost_without_battery_eur -
+actual_net_cost_eur` van de rij, en de daggrens. Het daggrensverschil komt uit de
+documentatie en is niet in code geverifieerd.
+
+`stored_value_eur` waardeert de verandering in opgeslagen energie, `soc_end_kwh -
+soc_start_kwh`, tegen `stored_value_rate_eur_kwh`. `price_revaluation_eur` (de herwaardering
+van de beginvoorraad) is alleen informatie en **geen** term van deze brug. De getallen
+hierboven zijn synthetisch, geen cijfers van een installatie.
+
 ### Welke bedragen mag je wél optellen?
 
 Daar is een attribuut voor: **`figure_basis`**. Dat noemt van elk bedrag op de sensor de
@@ -288,6 +341,10 @@ SoC-herwaardering):
 dag afgesloten, dan is `economic_value` `unknown` met `unavailable_reason`
 `no_finalised_days` (of `no_finalised_days_in_accounting_period`). Buiten LP-sturing is de
 status `unknown`: de oude planverwachting bestaat niet meer.
+
+**Een opgeslagen dagrij lezen.** De rij bevat `cash_saving_eur` (al netto van het omzettingsverlies, omdat het verlies in de gerealiseerde netstromen zit) en `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`. `wear_eur` en `conversion_loss_eur` staan als positieve kosten opgeslagen; `cash_saving_eur`, `stored_value_eur` en `net_result_eur` zijn opbrengsten. Dus `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur + stored_value_eur`, hetzelfde als `cash_saving_eur - wear_eur + stored_value_eur`. Het verlies wordt niet dubbel afgetrokken en `net_result_eur` is ongewijzigd. Eerder geschreven rijen hebben geen brutocijfer (onbekend).
+
+**Prijsherwaardering van de beginvoorraad.** Elke dag waardeert zijn verandering in opgeslagen energie tegen het eigen `stored_value_rate_eur_kwh`; de beginvoorraad wordt niet herwaardeerd. Dagsommen vormen dus alleen bij een constant tarief samen één slotwaardering. De rij bevat de informatieterm `price_revaluation_eur = soc_start_kwh * (stored_value_rate_eur_kwh - tarief van de vorige dag)`, met het verzegelde tarief van de vorige kalenderdag. Net als `stored_value_eur` is het een opbrengst: positief betekent dat de beginvoorraad meer waard werd. Over opeenvolgende dagen is dan `sum(stored_value_eur) + sum(price_revaluation_eur)` gelijk aan de slotwaardering min de beginwaardering. Het is een ontwerpkeuze, alleen informatie: het zit in geen enkele som en `net_result_eur` is ongewijzigd. Het is onbekend (niet 0) als de vorige dag, zijn tarief of `soc_start_kwh` ontbreekt, bijvoorbeeld bij dagen verzegeld voor die velden bestonden.
 
 ---
 

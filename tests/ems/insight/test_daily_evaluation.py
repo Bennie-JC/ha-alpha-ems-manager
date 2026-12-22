@@ -308,3 +308,19 @@ def test_build_record_flags_partial_coverage_only_below_day_quarters() -> None:
     full = de.build_record(report, 1.0, 1.0, 96, coverage_quarters=96, day_quarters=96)
     assert full["coverage_quarters"] == 96 and "partial_coverage" not in full["flags"]
     assert "coverage_quarters" not in de.build_record(report, 1.0, 1.0, 96)
+
+
+def test_build_record_costs_are_negative_returns() -> None:
+    report = MissedReport(
+        perfect_eur=2.5,
+        realised_eur=1.75,
+        lost_eur=0.75,
+        lp_objective_eur=0.0,
+        end_soc_actual_kwh=1.0,
+        end_soc_perfect_kwh=1.0,
+        bound_label="near-upper-bound",
+    )
+    rec = de.build_record(report, 1.0, 1.0, 96)
+    assert rec["realised_cost_eur"]["value"] == -report.realised_eur
+    assert rec["hindsight_cost_eur"]["value"] == -report.perfect_eur
+    assert rec["baseline_cost_eur"]["value"] == -1.0
