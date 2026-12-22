@@ -338,6 +338,8 @@ value except `regime_today` is `null`.
 | `blocked_from` | Local date (ISO) of the first blocked plan step, or `null` when nothing is blocked or before a plan. |
 | `next_year_missing_kinds` | Sorted next-year profile fields that are missing for the selected contract, from the daily check; `null` before its first run. |
 | `next_year_unconfirmed_kinds` | Sorted next-year profile fields that are announced but not confirmed; `null` before the first run. |
+| `next_year_ready` | `true` only when the next-year profile is confirmed (by the user or by the catalogue), no field is missing or unconfirmed and the statutory fields are confirmed; `null` before the first run. |
+| `next_year_block_reason` | Why next year is not ready: `none`, `kind_missing`, `kind_unconfirmed` or `profile_unconfirmed` (in that order of precedence); `null` before the first run. |
 
 ---
 
@@ -628,7 +630,9 @@ moves on to the following year). It needs no network, works with the remote regi
 update option off, and creates no repair issue or notification. The block holds
 `checked_local_date`, `year`, `supplier_id`, `contract_id`, `profile_status` (`ready`,
 `no_profile` or `no_supplier`), `missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds`, `statutory_status`
-(state per statutory field) and `next_year_ready`. `condition_pending_kinds` is the part of
+(state per statutory field), `next_year_ready` and `next_year_block_reason` (`none`, `kind_missing`, `kind_unconfirmed`
+or `profile_unconfirmed`; the first that applies wins; unconfirmed statutory fields alone leave it `none`).
+`next_year_ready` is false while the next-year profile itself is unconfirmed. `condition_pending_kinds` is the part of
 `unconfirmed_kinds` whose catalogue value is confirmed but whose user condition (for example
 a feed-in bonus) is not; confirming the condition removes the kind from both lists. It shows names only, never amounts.
 Before the first run the whole block is `null`.
@@ -637,7 +641,7 @@ The `price` block also holds `tariff_status_check_all`: the same check for every
 supplier contract in the catalogue, not only the active one, computed together with
 `tariff_status_check`. It is a list with one entry per contract holding `supplier_id`,
 `contract_id`, `profile_status` (`ready` or `no_profile`), `missing_kinds`,
-`unconfirmed_kinds`, `condition_pending_kinds` and `next_year_ready`. A contract without a profile for next year
+`unconfirmed_kinds`, `condition_pending_kinds`, `next_year_ready` and `next_year_block_reason` (same values). A contract without a profile for next year
 is `no_profile` and never ready. Names only, never amounts; it is `null` before the
 first run.
 

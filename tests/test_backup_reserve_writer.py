@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
     MAX_WRITES_PER_DAY,
     MIN_WRITE_INTERVAL_S,
     RAISE_MAX_WRITES_PER_DAY,
+    REASSERT_MAX_GAP_S,
     WRITE_LOG_MAX,
     BackupReserveWriteDisabled,
     BackupReserveWriter,
@@ -2249,3 +2250,63 @@ async def test_a_charge_ahead_hold_raise_is_refused_at_the_reserved_slot(
 
 def snap_reserved(writer: BackupReserveWriter) -> int:
     return writer.snapshot()["financial_charge_slots_reserved"]
+
+
+# -- a raise long after a release is a new financial raise (#3427) -------------
+
+
+async def _raise_release(hub, *, hours=6.0):
+    """Raise to 60, then release it at the clock with its time recorded."""
+    writer, clk = _writer(hub), _Clock()
+    await _iso_step(writer, clk, 60.0, hours=hours)
+    clk.t += MIN_WRITE_INTERVAL_S
+    writer.drop_financial(clk.t)
+    await _iso_step(writer, clk, None)  # financial_end back to the emergency level
+    assert writer._real.financial_end_today == 1
+    return writer, clk
+
+
+async def test_a_raise_long_after_the_release_is_financial_with_its_benefit(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_release(hub)
+    real = writer._real
+    clk.t += REASSERT_MAX_GAP_S + 60.0  # the planned end is still ahead
+    assert clk.t < writer._released_until_utc
+    await _iso_step(writer, clk, 62.0, benefit=0.42)
+    assert hub.writes[-1] == (FAKE_REGISTER, 62)
+    entry = real.write_log[-1]
+    assert (entry["kind"], entry["benefit_eur"]) == ("financial", 0.42)
+    assert (real.financial_today, real.financial_reassert_today) == (2, 0)
+    assert real.financial_end_today == 1
+    assert writer._released_level is None  # the new raise ends the memory
+
+
+async def test_a_raise_within_the_gap_is_still_a_reassert(hub, armed_constants) -> None:
+    writer, clk = await _raise_release(hub)
+    real = writer._real
+    clk.t += REASSERT_MAX_GAP_S - 60.0
+    await _iso_step(writer, clk, 60.0, benefit=0.42)
+    entry = real.write_log[-1]
+    assert (entry["kind"], entry["benefit_eur"]) == ("financial_reassert", 0.42)
+    assert (real.financial_today, real.financial_reassert_today) == (1, 1)
+    assert real.financial_end_today == 1
+
+
+async def test_the_gap_survives_a_restart_and_old_state_still_loads(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_release(hub)
+    stored = writer.to_dict()
+    assert stored["released_at"] is not None
+    late = clk.t + REASSERT_MAX_GAP_S + 60.0
+    fresh = BackupReserveWriter()
+    fresh.restore(stored, day=DAY, now=0.0, age_s=None, now_utc=late)
+    assert fresh._released_valid(late) is False
+    assert fresh.financial_restore_available(late) is False
+    assert fresh._released_valid(clk.t + 60.0) is True
+    legacy = {k: v for k, v in stored.items() if k != "released_at"}
+    old = BackupReserveWriter()
+    old.restore(legacy, day=DAY, now=0.0, age_s=None, now_utc=late)
+    assert old._released_level == 60  # no stored release time: no gap check
+    assert old._released_valid(late) is True

@@ -339,6 +339,10 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
         "next_year_unconfirmed_kinds": (
             None if check is None else sorted(check.unconfirmed_kinds)
         ),
+        "next_year_ready": None if check is None else check.next_year_ready,
+        "next_year_block_reason": (
+            None if check is None else check.next_year_block_reason
+        ),
     }
 
 

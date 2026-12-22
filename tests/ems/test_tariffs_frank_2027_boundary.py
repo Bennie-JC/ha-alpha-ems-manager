@@ -17,8 +17,10 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
     ProfileOverrides,
     UserTerms,
+    field_status,
     resolve,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
 
 AMS = ZoneInfo("Europe/Amsterdam")
 
@@ -88,3 +90,48 @@ def test_frank_2027_fixed_monthly_is_confirmed_and_has_no_feed_in_bonus():
     )
     assert by_kind["purchase_markup"].confirmed is True
     assert "feed_in_bonus" not in by_kind
+
+
+def _no_user_terms_resolution(on: date):
+    return resolve(load_bundled(), UserTerms(), "frank-energie", "dynamic", on)
+
+
+def test_frank_2027_is_confirmed_by_the_catalogue_without_user_terms():
+    # #3434: purchase_markup and feed_in_markup are catalogue-confirmed.
+    res = _no_user_terms_resolution(date(2027, 1, 1))
+    assert res.profile.valid_from.year == 2027
+    assert res.blocks_gate is False
+    assert UserTerms().is_confirmed(res.profile) is True
+    assert field_status(res.profile, UserTerms())["profile_confirmed"] is True
+
+
+def test_midnight_spanning_horizon_has_no_blocked_step_without_user_terms():
+    # 22:00 local on 31-12 to 02:00 local on 1-1: 16 quarters, no user terms.
+    first = datetime(2026, 12, 31, 22, 0, tzinfo=AMS).astimezone(UTC)
+    starts = [first + timedelta(minutes=15 * i) for i in range(16)]
+    # The user confirmed the 2026 profile only; 2027 stands on the catalogue.
+    p26 = _frank(2026)
+    only_2026 = UserTerms(
+        confirmations=(
+            ProfileConfirmation(
+                p26.version,
+                p26.valid_from,
+                frozenset(c.kind for c in p26.components if not c.confirmed),
+                frozenset(c.condition for c in p26.components if c.condition),
+            ),
+        )
+    )
+    timeline = ProfileTimeline.build(
+        load_bundled(), only_2026, "frank-energie", "dynamic", AMS
+    )
+    resolutions = timeline.resolutions(starts)
+    years = [r.profile.valid_from.year for r in resolutions]
+    assert years == [2026] * 8 + [2027] * 8
+    opts = TariffOptions(
+        rules_from=date(2026, 1, 1),
+        energy_tax_table=((date(2026, 1, 1), 0.1), (date(2027, 1, 1), 0.1)),
+    )
+    out = assess_tariffs_by_step(
+        opts, resolutions, starts, AMS, supplier_configured=True
+    )
+    assert out.blocked == (False,) * 16

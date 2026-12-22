@@ -130,11 +130,20 @@ def _fake_coordinator(
         if with_sources
         else None
     )
-    sealed = SimpleNamespace(date=iso, wear_eur=-0.4, throughput_dc_kwh=10.0)
+    sealed = SimpleNamespace(
+        date=iso,
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=-0.4,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+    )
     return SimpleNamespace(
         finance_day_store=store,
         evidence_store=SimpleNamespace(get_day=lambda d: sections),
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _conversion_loss=lambda r, d, lim: (0.5, 0.15),
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(
                 sealed_days=lambda: (sealed,) if with_sources else ()
@@ -166,6 +175,12 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     assert row["actual_net_cost_eur"] == 2.0 and row["missed_eur"] == 0.5
     assert row["efficiency_source"] == "learned"
     assert row["version"] == "9.9.9"
+    # Information line and sum check of the sealed LP day (1.5 - 0.4 + 0.1 = 1.2).
+    assert row["conversion_loss_eur"] == 0.15
+    assert row["cash_saving_eur"] == 1.5 and row["stored_value_eur"] == 0.1
+    assert row["net_result_eur"] == 1.2
+    assert row["sum_check"] == "ok"
+    assert abs(row["sum_check_diff_eur"]) < 1e-9
 
     # Missing sources give None plus a reason, never 0.
     other = date(2026, 6, 2)
@@ -385,3 +400,314 @@ async def test_complete_row_leaves_unknown_day_readonly_and_unusable_values(
     store._read_only = True
     assert store.complete_row("2026-06-01", _EVAL, {}) is False
     assert store.get_row("2026-06-01")["missed_eur"] is None
+
+
+async def test_complete_extra_fields_fills_only_absent_values(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    store.put_row("2026-06-01", _open_row("2026-06-01"))
+    fields = {
+        "priced_quarters": 90,
+        "expected_quarters": 96,
+        "price_source": "capture",
+        "tariff": "sup:con",
+        "actual_net_cost_eur": 99.0,  # not an extra field: never written
+    }
+    assert store.complete_extra_fields(
+        "2026-06-01", fields, {"priced_quarters": "partial_coverage"}
+    )
+    row = store.get_row("2026-06-01")
+    assert row["priced_quarters"] == 90 and row["tariff"] == "sup:con"
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
+    assert row["actual_net_cost_eur"] is None
+    # Never overwrites an existing value; nothing changed -> False.
+    again = {**fields, "priced_quarters": 96, "price_source": "other"}
+    assert store.complete_extra_fields("2026-06-01", again) is False
+    assert store.get_row("2026-06-01") == row
+
+
+async def test_complete_extra_fields_unknown_day_unusable_and_read_only(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    store.put_row("2026-06-01", _open_row("2026-06-01"))
+    assert store.complete_extra_fields("2026-06-02", {"tariff": "a:b"}) is False
+    bad = {"priced_quarters": float("nan"), "tariff": "", "price_source": True}
+    assert store.complete_extra_fields("2026-06-01", bad) is False
+    store._read_only = True
+    assert store.complete_extra_fields("2026-06-01", {"tariff": "a:b"}) is False
+    assert store.get_row("2026-06-01")["tariff"] is None
+
+
+async def test_seal_stores_the_rolling_missed_shadow(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The close came first: sealing the row through the coordinator fills it."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+        encode_row,
+    )
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    for back, value in ((1, 1.0), (6, 2.0), (7, 4.0)):
+        iso = (date(2026, 6, 1) - timedelta(days=back)).isoformat()
+        store.put_row(iso, encode_row(FinanceDay(date=iso, missed_eur=value)))
+    day = date(2026, 6, 1)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
+    row = store.get_row(day.isoformat())
+    assert row["missed_eur"] == 0.5
+    shadow = row["shadow_missed"]["7d"]
+    assert shadow["netting_2026"] == {"eur": 3.5, "days": 3}
+    assert row["shadow_missed"]["30d"]["netting_2026"] == {"eur": 7.5, "days": 4}
+
+
+WEAR_DAY = "2026-06-10"
+WEAR_VALUES = {
+    "wear_eur": 0.5,
+    "cycles": 0.8,
+    "wear_rate_eur_per_dc_kwh": 0.05,
+    "wear_cpy_known": True,
+    "cash_saving_eur": 2.0,
+    "stored_value_eur": 0.5,
+    "net_result_eur": 2.0,
+}
+
+
+def _sealed_row() -> dict[str, Any]:
+    """A sealed row whose wear fields and LP components are still open."""
+    return day_history.encode_row(
+        day_history.build_day_row(WEAR_DAY, "1.0.0", None, None, "", 1.0, None, None)
+    )
+
+
+async def _wear_store(hass: HomeAssistant) -> tuple[FinanceDayStore, dict[str, Any]]:
+    store = await _restart(hass)
+    original = _sealed_row()
+    assert store.put_row(WEAR_DAY, original)
+    return store, original
+
+
+async def test_complete_wear_fields_fills_open_fields(hass: HomeAssistant) -> None:
+    store, _ = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES) is True
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    for name, value in WEAR_VALUES.items():
+        assert row[name] == value
+
+
+async def test_complete_wear_fields_never_overwrites_and_is_idempotent(
+    hass: HomeAssistant,
+) -> None:
+    store, _ = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, {"wear_eur": 0.5})
+    assert not store.complete_wear_fields(WEAR_DAY, {"wear_eur": 9.0})
+    row = store.get_row(WEAR_DAY)
+    assert row is not None and row["wear_eur"] == 0.5
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    after = store.get_row(WEAR_DAY)
+    assert after is not None and after["wear_eur"] == 0.5
+    assert not store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    assert store.get_row(WEAR_DAY) == after
+
+
+async def test_complete_wear_fields_rejects_unusable_input(
+    hass: HomeAssistant,
+) -> None:
+    store, original = await _wear_store(hass)
+    bad = {
+        "wear_eur": float("nan"),
+        "cycles": float("inf"),
+        "wear_rate_eur_per_dc_kwh": True,
+        "cash_saving_eur": "1.0",
+        "wear_cpy_known": 1,
+    }
+    assert not store.complete_wear_fields(WEAR_DAY, bad)
+    assert store.get_row(WEAR_DAY) == original
+    assert not store.complete_wear_fields("2026-06-11", WEAR_VALUES)
+    store._read_only = True
+    assert not store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    assert store.get_row(WEAR_DAY) == original
+
+
+async def test_complete_wear_fields_recomputes_sum_check(
+    hass: HomeAssistant,
+) -> None:
+    store, _ = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["sum_check"] == "ok"
+    assert row["sum_check_diff_eur"] == 0.0
+    for name in (*WEAR_VALUES, "sum_check"):
+        assert name not in row["reasons"]
+
+    failed, _ = await _wear_store(hass)
+    assert failed.complete_wear_fields(WEAR_DAY, {**WEAR_VALUES, "net_result_eur": 5.0})
+    row = failed.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["sum_check"] == "failed"
+    assert row["sum_check_diff_eur"] == -3.0
+    assert row["reasons"]["sum_check"] == "sum_check_failed"
+
+
+async def test_put_row_of_the_sealed_row_is_a_noop_after_completion(
+    hass: HomeAssistant,
+) -> None:
+    for net in (2.0, 5.0):  # sum_check "ok" and "failed"
+        store, original = await _wear_store(hass)
+        assert store.complete_wear_fields(
+            WEAR_DAY, {**WEAR_VALUES, "net_result_eur": net}
+        )
+        assert store.put_row(WEAR_DAY, original) is True
+        assert store.ignored == 0
+        row = store.get_row(WEAR_DAY)
+        assert row is not None and row["wear_eur"] == 0.5
+
+
+async def test_put_row_with_other_difference_after_completion_is_refused(
+    hass: HomeAssistant,
+) -> None:
+    store, original = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    assert store.put_row(WEAR_DAY, {**original, "planned_net_cost_eur": 99.0}) is False
+    assert store.ignored == 1
+
+
+_WEAR_NAMES = ("wear_eur", "cycles", "wear_rate_eur_per_dc_kwh", "wear_cpy_known")
+
+
+def _late_sealed(day: date, wear_eur: float | None = -0.4) -> Any:
+    return SimpleNamespace(
+        date=day.isoformat(),
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=wear_eur,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+        wear_rate_eur_per_dc_kwh=0.0211,
+        wear_inputs={"cpy_known": True},
+    )
+
+
+async def test_wear_completed_after_net_return_seals(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """Row sealed first (no sealed day yet), then net_return seals: completed."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    days: list[Any] = []
+    coord.ems_shadow.net_return.sealed_days = lambda: tuple(days)
+    coord._complete_finance_wear_fields = lambda: (
+        AlphaEmsCoordinator._complete_finance_wear_fields(coord)
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert all(row[n] is None for n in _WEAR_NAMES)
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 0  # no source
+    assert all(store.get_row("2026-06-01")[n] is None for n in _WEAR_NAMES)
+
+    days.append(_late_sealed(day))
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 1
+    row = store.get_row("2026-06-01")
+    sealed = days[0]
+    assert row["wear_eur"] == -sealed.wear_eur == 0.4
+    assert row["cycles"] == 0.5
+    assert row["wear_rate_eur_per_dc_kwh"] == sealed.wear_rate_eur_per_dc_kwh
+    assert row["wear_cpy_known"] is True
+    assert row["sum_check"] == "ok"
+
+    # Idempotent: nothing changes, nothing counted as ignored.
+    before = store.get_row("2026-06-01")
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 0
+    assert store.get_row("2026-06-01") == before
+    assert store.ignored == 0
+
+
+async def test_soc_fields_completed_after_net_return_seals(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """Row sealed before the LP day: the SoC endpoints and rate arrive later."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    days: list[Any] = []
+    coord.ems_shadow.net_return.sealed_days = lambda: tuple(days)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    names = ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh")
+    assert all(store.get_row("2026-06-01")[n] is None for n in names)
+
+    sealed = _late_sealed(day)
+    sealed.soc_start_kwh, sealed.soc_end_kwh = 3.0, 4.0
+    sealed.stored_value_rate_eur_kwh = 0.1  # 0.1 == soc_adjust_eur of the fake
+    days.append(sealed)
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 1
+    row = store.get_row("2026-06-01")
+    assert (row["soc_start_kwh"], row["soc_end_kwh"]) == (3.0, 4.0)
+    assert row["stored_value_rate_eur_kwh"] == 0.1
+    assert row["stored_value_eur"] == 0.1
+
+
+async def test_wear_backfill_existing_rows_and_no_source(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    has, lacks = date(2026, 6, 1), date(2026, 6, 2)
+    for d in (has, lacks):
+        assert store.put_row(d.isoformat(), _row(d.isoformat()))
+        store._days[d.isoformat()].update(dict.fromkeys(_WEAR_NAMES))
+        store._days[d.isoformat()]["reasons"] = {"wear_eur": "no_input"}
+    coord = _fake_coordinator(has, store)
+    coord.ems_shadow.net_return.sealed_days = lambda: (_late_sealed(has),)
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 1
+    assert store.get_row("2026-06-01")["wear_eur"] == 0.4
+    other = store.get_row("2026-06-02")
+    assert other["wear_eur"] is None and other["reasons"]["wear_eur"] == "no_input"
+
+
+async def test_wear_completion_lp_components_when_wear_none(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    coord.ems_shadow.net_return.sealed_days = lambda: (_late_sealed(day, None),)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row["wear_eur"] is None
+    assert row["cash_saving_eur"] == 1.5 and row["net_result_eur"] == 1.2
+    assert row["stored_value_eur"] == 0.1
+
+
+async def test_wear_completion_failure_never_raises(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    store.put_row("2026-06-01", _row("2026-06-01"))
+    coord = _fake_coordinator(day, store)
+    coord.ems_shadow.net_return.sealed_days = MagicMock(side_effect=OSError)
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 0
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(SimpleNamespace()) == 0
+
+
+def test_refresh_completes_wear_after_feed_net_return() -> None:
+    import inspect
+
+    src = inspect.getsource(AlphaEmsCoordinator._async_update_data)
+    seal = src.index("self.async_seal_finalizable_days(")
+    feed = src.index("self.ems_shadow.feed_net_return(")
+    done = src.index("self._complete_finance_wear_fields()")
+    assert seal < feed < done

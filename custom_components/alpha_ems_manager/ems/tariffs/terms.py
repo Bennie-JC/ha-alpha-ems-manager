@@ -302,7 +302,10 @@ class UserTerms:
         return None
 
     def is_confirmed(self, profile: Profile | None) -> bool:
-        return self.confirmation_for(profile) is not None
+        """Confirmed by the user, or by the catalogue for every blocking kind."""
+        return self.confirmation_for(profile) is not None or (
+            catalogue_confirms_profile(profile)
+        )
 
     def components_for(self, profile: Profile | None) -> frozenset[str]:
         conf = self.confirmation_for(profile)
@@ -579,6 +582,27 @@ def unconfirmed_kinds(
                 )
             }
         )
+    )
+
+
+def catalogue_confirms_profile(profile: Profile | None) -> bool:
+    """True when the catalogue alone confirms every decision-relevant kind.
+
+    Needs at least one decision-relevant component, none of them unconfirmed,
+    missing or conditional. Non-blocking kinds (fixed monthly amounts, the
+    conditional bonus) do not matter here.
+    """
+    if profile is None:
+        return False
+    relevant = [c for c in profile.components if is_decision_relevant(c.kind)]
+    if not relevant or unconfirmed_kinds(profile, decision_relevant=True):
+        return False
+    return all(
+        c.confirmed
+        and c.value is not None
+        and c.status != "missing"
+        and c.condition is None
+        for c in relevant
     )
 
 

@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
     ProfileOverrides,
     UserTerms,
+    catalogue_confirms_profile,
     field_status,
     resolve,
     uncertain_terms,
@@ -69,7 +70,14 @@ COMPS = [
     _comp("feed_in_bonus", 0.01, condition="slim"),
 ]
 V1 = _profile(1, "2026-01-01", "2027-01-01", COMPS)
-V2 = _profile(2, "2027-01-01", None, COMPS)
+# The next year's catalogue value is not confirmed (the catalogue alone would
+# confirm the profile otherwise).
+COMPS_UNCONFIRMED = [
+    _comp("purchase_markup", 0.02, confirmed=False),
+    _comp("feed_in_bonus", 0.01, condition="slim"),
+]
+V2 = _profile(2, "2027-01-01", None, COMPS_UNCONFIRMED)
+V1_UNCONFIRMED = _profile(1, "2026-01-01", "2027-01-01", COMPS_UNCONFIRMED)
 D26 = date(2026, 6, 1)
 START26 = date(2026, 1, 1)
 START27 = date(2027, 1, 1)
@@ -138,7 +146,7 @@ def test_new_version_old_gone_gives_none():
 
 
 def test_never_confirmed_gives_none_and_confirmation():
-    res = resolve(_registry(V1), UserTerms(), "s", "c", D26)
+    res = resolve(_registry(V1_UNCONFIRMED), UserTerms(), "s", "c", D26)
     assert res.needs_confirmation
     assert res.profile is None
 
@@ -664,3 +672,74 @@ def test_hand_built_resolution_without_flag_keeps_old_behaviour():
 
     assert Resolution(None, True, ("x",)).gate_blocking
     assert not Resolution(None, False, ()).gate_blocking
+
+
+# --- catalogue confirmation of a profile (#3434) ---
+
+
+def _bare(comps, version=2, start="2027-01-01"):
+    reg = _registry(_profile(version, start, None, comps))
+    return reg, reg.profiles[0]
+
+
+def test_catalogue_confirms_profile_when_every_blocking_kind_is_confirmed():
+    reg, prof = _bare([_comp("purchase_markup", 0.02), _comp("feed_in_markup", 0.01)])
+    assert catalogue_confirms_profile(prof)
+    assert UserTerms().is_confirmed(prof)
+    assert field_status(prof, UserTerms())["profile_confirmed"] is True
+    res = resolve(reg, UserTerms(), "s", "c", D27)
+    assert res.blocks_gate is False and res.profile.version == 2
+
+
+def test_non_blocking_kinds_do_not_affect_catalogue_confirmation():
+    comps = [
+        _comp("purchase_markup", 0.02),
+        _comp("fixed_monthly", 4.0, confirmed=False),
+        _comp("feed_in_bonus", 0.01, condition="slim"),
+    ]
+    reg, prof = _bare(comps)
+    assert catalogue_confirms_profile(prof)
+    res = resolve(reg, UserTerms(), "s", "c", D27)
+    assert res.blocks_gate is False
+
+
+def test_blocking_kind_with_unconfirmed_value_still_blocks():
+    comps = [
+        _comp("purchase_markup", 0.02),
+        _comp("feed_in_markup", 0.01, confirmed=False),
+    ]
+    reg, prof = _bare(comps)
+    assert not catalogue_confirms_profile(prof)
+    assert resolve(reg, UserTerms(), "s", "c", D27).blocks_gate is True
+
+
+def test_blocking_kind_without_value_still_blocks():
+    missing = _comp("purchase_markup", None, confirmed=False)
+    missing["status"] = "missing"
+    reg, prof = _bare([missing])
+    assert not catalogue_confirms_profile(prof)
+    assert resolve(reg, UserTerms(), "s", "c", D27).blocks_gate is True
+
+
+def test_profile_without_decision_relevant_kind_is_not_catalogue_confirmed():
+    _reg, prof = _bare([_comp("fixed_monthly", 4.0)])
+    assert not catalogue_confirms_profile(prof)
+    assert not catalogue_confirms_profile(None)
+
+
+def test_unconfirmed_purchase_markup_blocks_even_next_to_confirmed_feed_in():
+    comps = [
+        _comp("purchase_markup", 0.02, confirmed=False),
+        _comp("feed_in_markup", 0.01),
+    ]
+    reg, prof = _bare(comps)
+    assert not catalogue_confirms_profile(prof)
+    res = resolve(reg, UserTerms(), "s", "c", D27)
+    assert res.blocks_gate is True and res.needs_confirmation
+
+
+def test_user_confirmation_still_confirms_an_unconfirmed_profile():
+    reg, prof = _bare([_comp("purchase_markup", 0.02, confirmed=False)])
+    terms = _terms(2, START27, components={"purchase_markup"})
+    assert terms.is_confirmed(prof)
+    assert resolve(reg, terms, "s", "c", D27).blocks_gate is False

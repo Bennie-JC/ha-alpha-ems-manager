@@ -701,6 +701,7 @@ from .ems_bridge import (
     settlement_assumptions,
 )
 from .ems_evidence_store import EmsEvidenceStore
+from .ems_finance_day_store import WEAR_COMPLETION_FIELDS
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -795,6 +796,7 @@ from .ems_runtime.roles import (
     sample_roles,
     unmapped_role_sources,
 )
+from .ems_runtime.wear_backfill import async_backfill_wear_exposure
 from .ems_runtime.weather_notice import WeatherNotice
 from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
 from .ems_runtime_store import EmsRuntimeStore
@@ -1025,6 +1027,48 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 _OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
+
+
+def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
+    """Wear and return components of the day ``net_return`` sealed, or ``None``.
+
+    The one lookup behind the finance row at seal time and its later
+    completion. The LP components are taken from the sealed day even when
+    ``wear_eur`` is ``None``; wear is the positive cost (``SealedDay.wear_eur``
+    is a negative return component).
+    """
+    for sealed in coordinator.ems_shadow.net_return.sealed_days():
+        if sealed.date != iso:
+            continue
+        wear = None if sealed.wear_eur is None else -sealed.wear_eur
+        inputs = getattr(sealed, "wear_inputs", None)
+        throughput = sealed.throughput_dc_kwh
+        return {
+            "wear_eur": wear,
+            "throughput_dc_kwh": throughput,
+            "cycles": equivalent_cycles(
+                throughput,
+                getattr(
+                    getattr(coordinator, "config", None), "battery_capacity_kwh", None
+                ),
+            ),
+            # The rate the day was sealed at, not the live resolver's.
+            "wear_rate_eur_per_dc_kwh": getattr(
+                sealed, "wear_rate_eur_per_dc_kwh", None
+            ),
+            "wear_cpy_known": (
+                inputs.get("cpy_known") if isinstance(inputs, Mapping) else None
+            ),
+            "cash_saving_eur": sealed.import_saving_eur + sealed.export_gain_eur,
+            "stored_value_eur": sealed.soc_adjust_eur,
+            "net_result_eur": sealed.total_eur,
+            "soc_start_kwh": getattr(sealed, "soc_start_kwh", None),
+            "soc_end_kwh": getattr(sealed, "soc_end_kwh", None),
+            "stored_value_rate_eur_kwh": getattr(
+                sealed, "stored_value_rate_eur_kwh", None
+            ),
+        }
+    return None
 
 
 def _ownership_is_ours(ownership: str) -> bool:
@@ -3753,13 +3797,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             getattr(self, "decision_explanation", None), "benefit_eur", None
         )
         handover_benefit = benefit if isinstance(benefit, float) else None
+        if handover_benefit is None:
+            # A hold step carries its benefit in the holding figure, not in
+            # the decision explanation: use it for the write log when known.
+            held = getattr(self, "holding_benefit", None)
+            held_value = held.get("benefit_eur") if isinstance(held, dict) else None
+            if (
+                isinstance(held_value, float | int)
+                and not isinstance(held_value, bool)
+                and math.isfinite(held_value)
+            ):
+                handover_benefit = float(held_value)
         if note is not None and (previous is None or previous[0] != target):
             note(
                 "financial_decision",
                 value=float(target),
                 source="financial_plan",
                 reason="raise",
-                benefit_eur=benefit if isinstance(benefit, float) else None,
+                benefit_eur=handover_benefit,
                 at=now.isoformat(),
             )
         return {
@@ -3848,7 +3903,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             writer.last_unload_path = path
         _LOGGER.info("Financial reserve released on unload (last_unload_path=%s)", path)
         try:
-            writer.drop_financial()
+            writer.drop_financial(dt_util.now().timestamp())
             async with asyncio.timeout(_RELEASE_FINANCIAL_TIMEOUT_S):
                 await self._async_run_backup_reserve_step(writer, dt_util.now())
         except Exception as err:
@@ -3915,6 +3970,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass,
             async_backfill_legionella(self),
             "alpha_ems_legionella_backfill",
+        )
+        self.entry.async_create_background_task(
+            self.hass,
+            async_backfill_wear_exposure(self),
+            "alpha_ems_wear_backfill",
         )
         # The store always exists: realized and external-sensor price days are
         # persisted whatever the option says. Only the option decides whether
@@ -13314,6 +13374,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # restart no plan is built: its floor would be the protection floor.
         gate_closed_at_build = self.reserve_gate_state == "closed"
         plan = None if gate_closed_at_build else self._build_battery_plan(**plan_kwargs)
+        # The reserve step reads the LP plan rows through ``lp_plan_view()``, which
+        # is None until the live source is the LP. Remember whether it saw them.
+        lp_view_before_reserve_step = self.lp_plan_view() is not None
         await self._async_backup_reserve_step(now)
 
         # **Written once per past day, and only here. beta.42.**
@@ -13353,6 +13416,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         # Measured, never planned: one feed per refresh, whatever the LP does.
         self.ems_shadow.feed_net_return(self, now, shadow_view)
+        # The finance row was sealed before net_return sealed its day: complete it.
+        self._complete_finance_wear_fields()
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
         self.execution_targets = await self._async_live_targets(
@@ -13390,6 +13455,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_run_shadow(now, shadow_view)
         self._last_refresh_used_lp = self._lp_ran_this_refresh
         self._lp_ran_this_refresh = False
+        if not lp_view_before_reserve_step and self.lp_plan_view() is not None:
+            # The shadow/LP run just made the LP the live source (cold restart or
+            # LP recovery). Run the reserve step again so the financial hold starts
+            # in this refresh, not one planning round later. Same writer: budget,
+            # write interval and outage gate still apply; the step never raises.
+            await self._async_backup_reserve_step(now)
         if gate_closed_at_build and self.reserve_gate_state != "closed":
             # The runner has since completed its reserve attempt: build the plan
             # once, now, so it carries the resolved reserve (or the protection
@@ -17471,23 +17542,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             no_battery_cost, no_battery_reason = self._no_battery_cost(
                 record, day, limits
             )
+            sealed_values = _sealed_day_values(self, iso)
             wear = throughput = wear_rate = cpy_known = None
+            cash_saving = stored_value = net_result = None
             soc_start = soc_end = value_rate = None
-            for sealed in self.ems_shadow.net_return.sealed_days():
-                if sealed.date == iso:
-                    # ``SealedDay.wear_eur`` is a negative return component; the
-                    # finance row carries wear as a positive cost.
-                    wear = None if sealed.wear_eur is None else -sealed.wear_eur
-                    throughput = sealed.throughput_dc_kwh
-                    # The rate the day was sealed at, not the live resolver's.
-                    wear_rate = getattr(sealed, "wear_rate_eur_per_dc_kwh", None)
-                    inputs = getattr(sealed, "wear_inputs", None)
-                    if isinstance(inputs, Mapping):
-                        cpy_known = inputs.get("cpy_known")
-                    soc_start = getattr(sealed, "soc_start_kwh", None)
-                    soc_end = getattr(sealed, "soc_end_kwh", None)
-                    value_rate = getattr(sealed, "stored_value_rate_eur_kwh", None)
-                    break
+            if sealed_values is not None:
+                wear = sealed_values["wear_eur"]
+                throughput = sealed_values["throughput_dc_kwh"]
+                wear_rate = sealed_values["wear_rate_eur_per_dc_kwh"]
+                cpy_known = sealed_values["wear_cpy_known"]
+                cash_saving = sealed_values["cash_saving_eur"]
+                stored_value = sealed_values["stored_value_eur"]
+                net_result = sealed_values["net_result_eur"]
+                soc_start = sealed_values["soc_start_kwh"]
+                soc_end = sealed_values["soc_end_kwh"]
+                value_rate = sealed_values["stored_value_rate_eur_kwh"]
+            _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -17502,25 +17572,68 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 settlement_assumptions(self),
                 wear_rate=wear_rate,
                 wear_cpy_known=cpy_known,
+                conversion_loss_eur=loss_eur,
+                cash_saving_eur=cash_saving,
+                stored_value_eur=stored_value,
+                net_result_eur=net_result,
                 soc_start_kwh=soc_start,
                 soc_end_kwh=soc_end,
                 stored_value_rate_eur_kwh=value_rate,
             )
             store.put_row(iso, encode_row(row))
+            # The day may have closed first: its coverage waits in the evidence.
+            insight_missed.apply_price_coverage(self, iso)
+            insight_missed.apply_shadow_missed(self, iso)
+            insight_missed.apply_missed_split(self, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
+
+    def _complete_finance_wear_fields(self) -> int:
+        """Fill the open wear fields of retained finance rows. Never raises.
+
+        The finance row is sealed before ``net_return`` seals the same day, so
+        it can start with null wear fields. This runs after ``feed_net_return``
+        in the refresh and completes every row that still has one from the
+        sealed day (once: the store never overwrites). It also back-fills
+        existing rows. A day without a sealed source stays null with its reason.
+        """
+        store = getattr(self, "finance_day_store", None)
+        if store is None:
+            return 0
+        done = 0
+        try:
+            for iso in store.days():
+                row = store.get_row(iso)
+                if row is None or all(
+                    row.get(name) is not None for name in WEAR_COMPLETION_FIELDS
+                ):
+                    continue
+                values = _sealed_day_values(self, iso)
+                if values is None:
+                    continue
+                if store.complete_wear_fields(iso, values):
+                    done += 1
+        except Exception as err:
+            _LOGGER.warning("Finance wear completion failed: %s", err)
+        return done
 
     def _no_battery_cost(
         self, record: Any, day: date, limits: Any
     ) -> tuple[float | None, str]:
         """Measured no-battery counterfactual net cost of one day, with a reason.
 
-        Taken from the same window and prices as ``_day_benefit_eur``. ``None``
-        (never 0) when prices, coverage or the counterfactual are missing.
+        Taken from the same prices as ``_day_benefit_eur``, but on the estimated
+        real AC load (house load less the modelled inverter conversion loss, see
+        ``_realized_series``). ``None`` (never 0, never a house-load fallback)
+        when prices, coverage, the loss or the counterfactual are missing.
         """
-        window = self._day_realized_window(record, day, limits)
+        window = self._day_realized_window(record, day, limits, ac_load=True)
         if window is None:
             return None, "no_prices"
+        if self._conversion_loss(record, day, limits)[0] is None:
+            # A quarter whose loss cannot be derived is an incomplete quarter,
+            # never a silent house-load baseline.
+            return None, "incomplete_quarters"
         reason = window.decomposition_unavailable_reason
         if reason is not None:
             return None, str(reason)
@@ -17533,6 +17646,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if value is None:
             return None, "no_counterfactual"
         return value, ""
+
+    def _conversion_loss(
+        self, record: Any, day: date, limits: Any
+    ) -> tuple[float | None, float | None]:
+        """The day's modelled inverter conversion loss as ``(kWh, EUR)``.
+
+        The same per-quarter loss ``_no_battery_cost`` subtracts from the house
+        load; EUR is the loss times that quarter's import price, summed.
+        Information only. ``(None, None)`` when a quarter's loss or price is
+        missing. Gap quarters (excluded from the window) are not counted.
+        """
+        resolved = self._prices_for_day(day, record.interval_count)
+        if resolved is None:
+            return None, None
+        buy, sell, _basis = resolved
+        exclude = frozenset(self._day_gap_indexes(record))
+        series = self._realized_series(record, (buy, sell), limits, ac_load=True)
+        total_kwh = total_eur = 0.0
+        for i, lost in enumerate(series["conversion_loss_kwh"]):
+            if i in exclude:
+                continue
+            if lost is None or buy[i] is None:
+                return None, None
+            total_kwh += lost
+            total_eur += lost * buy[i]
+        return total_kwh, total_eur
 
     async def _dual_write_sealed(self, day: date, record: Any) -> None:
         """Mirror one just-sealed day into the new layout while that is on.
@@ -17576,8 +17715,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return None if window is None else window.realized_battery_benefit_eur
 
     @callback
-    def _day_realized_window(self, record: Any, day: date, limits: Any) -> Any:
-        """Return one day's realised window, or ``None`` without resolvable prices."""
+    def _day_realized_window(
+        self, record: Any, day: date, limits: Any, *, ac_load: bool = False
+    ) -> Any:
+        """Return one day's realised window, or ``None`` without resolvable prices.
+
+        ``ac_load`` builds it on the estimated AC load (see ``_realized_series``).
+        """
         resolved = self._prices_for_day(day, record.interval_count)
         if resolved is None:
             return None
@@ -17588,6 +17732,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 (buy, sell),
                 limits,
                 exclude=frozenset(self._day_gap_indexes(record)),
+                ac_load=ac_load,
             ),
             limits,
         )
@@ -18091,8 +18236,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         prices: tuple[list[float | None], list[float | None]],
         limits: Any,
         exclude: frozenset[int] = frozenset(),
+        *,
+        ac_load: bool = False,
     ) -> dict[str, list[Any]]:
         """Return one day's measured series, aligned and priced by interval index.
+
+        ``ac_load=True`` swaps ``load_kwh`` for the estimated real AC load: the
+        measured house load (grid + PV + battery power, so it contains the
+        charge and discharge losses of the inverter) less the modelled
+        conversion loss ``charge_dc * (1/eta_i - 1) + discharge_dc * (1 - eta_i)``
+        of that quarter. This is an estimate from the SoC steps and the planner's
+        ``eta_i``, not a measurement. A quarter whose loss cannot be derived
+        (no inverter profile, or no SoC step after quarter 0) gets ``None`` load,
+        never the house load; quarter 0 has no previous SoC and counts as 0.0
+        loss. The derived loss is also returned as ``conversion_loss_kwh``.
 
         ``exclude`` masks quarters (every measured series becomes ``None`` there)
         so an excluded gap quarter counts in neither the actual nor the
@@ -18150,6 +18307,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_charge_kwh": charge_series,
             "battery_discharge_kwh": discharge_series,
         }
+        if ac_load:
+            eta = self._inverter_eta()
+            loss: list[float | None] = []
+            for i in range(count):
+                step_charge, step_discharge = charge_series[i], discharge_series[i]
+                if i == 0:
+                    loss.append(0.0)
+                elif eta is None or step_charge is None or step_discharge is None:
+                    loss.append(None)
+                else:
+                    loss.append(
+                        step_charge * (1.0 / eta - 1.0) + step_discharge * (1.0 - eta)
+                    )
+            series["conversion_loss_kwh"] = loss
+            series["load_kwh"] = [
+                None if house is None or lost is None else max(0.0, house - lost)
+                for house, lost in zip(series["load_kwh"], loss, strict=True)
+            ]
         if exclude:
             for key in (
                 "grid_import_kwh",
@@ -18163,6 +18338,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     None if i in exclude else v for i, v in enumerate(series[key])
                 ]
         return series
+
+    def _inverter_eta(self) -> float | None:
+        """The planner's inverter efficiency, or ``None`` when unusable."""
+        profile = getattr(self, "inverter_profile", None)
+        eta = getattr(profile, "eta_i", None)
+        if isinstance(eta, bool) or not isinstance(eta, (int, float)):
+            return None
+        return float(eta) if 0.0 < float(eta) <= 1.0 else None
 
     @callback
     def _realized_window_for(self, series: dict[str, list[Any]], limits: Any) -> Any:

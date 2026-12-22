@@ -58,6 +58,13 @@ def _new_day() -> dict[str, Any]:
     }
 
 
+#: ``source`` value of a day seeded from measured battery counters.
+SOURCE_BACKFILL = "backfill"
+#: A backfilled day above this many equivalent cycles is a counter artefact.
+BACKFILL_MAX_DAY_CYCLES = 4.0
+#: Step quarters credited per hour with measured data.
+_QUARTERS_PER_HOUR = 4
+
 #: Bucket fields an older stored day may lack; they restore as zero.
 _OPTIONAL_DAY_FIELDS = ("energy_kwh", "soc_step_pct")
 
@@ -93,6 +100,9 @@ class WearExposureState:
     lifetime_last_folded_date: str | None = None
     #: Days dropped by the last restore (malformed); a plain counter, never persisted.
     dropped_on_restore: int = 0
+    #: ISO date of the newest day the one-time measured backfill covered (None:
+    #: the backfill has not run yet). Persisted, so it runs once.
+    backfill_marker: str | None = None
 
     def record_quarter(
         self,
@@ -192,7 +202,9 @@ class WearExposureState:
         out.update(
             status="computed",
             equivalent_cycles=None if cycles is None else round(cycles, 4),
-            c_rate_mean=round(sum(c_rates) / len(c_rates), _C_RATE_DIGITS),
+            c_rate_mean=(
+                round(sum(c_rates) / len(c_rates), _C_RATE_DIGITS) if c_rates else None
+            ),
             c_rate_p95=percentile(c_rates, 0.95),
             c_rate_label=LABEL_DERIVED,
             high_soc_hours=round(sum(d["high_soc_h"] for d in days), 4),
@@ -213,6 +225,7 @@ class WearExposureState:
             "lifetime_throughput_kwh": self.lifetime_throughput_kwh,
             "lifetime_days_observed": self.lifetime_days_observed,
             "lifetime_last_folded_date": self.lifetime_last_folded_date,
+            "backfill_marker": self.backfill_marker,
         }
 
     @classmethod
@@ -229,6 +242,8 @@ class WearExposureState:
             else:
                 state.dropped_on_restore += 1
         state.last_soc_percent = _number(raw.get("last_soc_percent"))
+        marker = raw.get("backfill_marker")
+        state.backfill_marker = marker if isinstance(marker, str) else None
         throughput = _number(raw.get("lifetime_throughput_kwh"))
         observed = raw.get("lifetime_days_observed")
         if (
@@ -293,6 +308,11 @@ def evidence_breakdown(days: dict[str, dict[str, Any]]) -> dict[str, int]:
         "below_min_step_quarters": len(values) - counted - none,
         "no_step_data": none,
         "min_step_quarters": TIME_BOUND_MIN_STEP_QUARTERS,
+        "backfilled_days": sum(
+            1
+            for d in values
+            if isinstance(d, dict) and d.get("source") == SOURCE_BACKFILL
+        ),
     }
 
 
@@ -502,6 +522,52 @@ def calendar_ageing_report(
     }
 
 
+def backfill_days(
+    state: WearExposureState,
+    daily: dict[str, tuple[float, int]],
+    capacity_kwh: float | None,
+) -> int:
+    """Seed measured days into ``state``; returns the number of days written.
+
+    ``daily`` maps ``YYYY-MM-DD`` to ``(throughput_kwh, hours_with_data)``.
+    Days already present or not later than ``lifetime_last_folded_date`` are
+    never touched, so learned days survive and folded days are not folded twice.
+    Backfilled days carry no SoC step evidence (``energy_kwh`` and
+    ``soc_step_pct`` stay 0.0). A day above ``BACKFILL_MAX_DAY_CYCLES`` is
+    skipped. ``backfill_marker`` becomes the newest day of ``daily`` that
+    passed the clamps, or stays as it was when there is none.
+    """
+    capacity = _number(capacity_kwh)
+    written = 0
+    newest: str | None = None
+    for day, (throughput, hours) in sorted(daily.items()):
+        kwh = _number(throughput)
+        if kwh is None or kwh < 0 or not isinstance(hours, int) or hours <= 0:
+            continue
+        if (
+            capacity is not None
+            and capacity > 0
+            and kwh / (2 * capacity) > (BACKFILL_MAX_DAY_CYCLES)
+        ):
+            continue
+        newest = day
+        folded = state.lifetime_last_folded_date
+        if day in state.days or (folded is not None and day <= folded):
+            continue
+        bucket = _new_day()
+        bucket["quarters"] = bucket["step_quarters"] = (
+            min(hours, 24) * _QUARTERS_PER_HOUR
+        )
+        bucket["throughput_kwh"] = float(kwh)
+        bucket["source"] = SOURCE_BACKFILL
+        state.days[day] = bucket
+        written += 1
+    if newest is not None:
+        state.backfill_marker = newest
+    state._prune()
+    return written
+
+
 def _restore_day(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
@@ -518,6 +584,8 @@ def _restore_day(value: Any) -> dict[str, Any] | None:
                 continue
             return None
         bucket[name] = type(default)(got)
+    if value.get("source") == SOURCE_BACKFILL:
+        bucket["source"] = SOURCE_BACKFILL
     return bucket
 
 

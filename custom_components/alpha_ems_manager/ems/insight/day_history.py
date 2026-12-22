@@ -17,7 +17,7 @@ field present.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import Any
@@ -41,6 +41,52 @@ NUMERIC_FIELDS = (
 )
 #: Fields that decide whether a day is complete.
 REQUIRED_FIELDS = NUMERIC_FIELDS
+#: Information and check fields of the row. They are not part of
+#: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``
+#: or an aggregate. ``conversion_loss_eur`` is information only and is part of
+#: no sum. A row written before they existed decodes them as ``None``.
+EXTRA_FIELDS = (
+    "conversion_loss_eur",
+    "cash_saving_eur",
+    "stored_value_eur",
+    "net_result_eur",
+    # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
+    # valued ``stored_value_eur``.
+    "soc_start_kwh",
+    "soc_end_kwh",
+    "stored_value_rate_eur_kwh",
+    "sum_check",
+    "sum_check_diff_eur",
+    # Price coverage of the evaluation, written when the day is closed.
+    "priced_quarters",
+    "expected_quarters",
+    "price_source",
+    "tariff",
+    # Shadow signal: rolling missed value per regime (nothing reads it).
+    "shadow_missed",
+    # Missed value split (regret ladder): planned but not executed, and the
+    # structural hindsight gap (forecast + model threshold).
+    "missed_execution_eur",
+    "missed_planning_eur",
+)
+#: Extra fields that hold a small dict (decoded as stored, never summed).
+DICT_EXTRA_FIELDS = ("shadow_missed",)
+#: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
+TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff")
+COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters")
+#: Tolerance of the sum check, in EUR.
+SUM_CHECK_TOLERANCE_EUR = 0.01
+SUM_CHECK_OK = "ok"
+SUM_CHECK_FAILED = "failed"
+REASON_SUM_CHECK_FAILED = "sum_check_failed"
+REASON_NO_INPUT = "no_input"
+#: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
+_NO_REASON_EXTRAS = (
+    "sum_check_diff_eur",
+    "soc_start_kwh",
+    "soc_end_kwh",
+    "stored_value_rate_eur_kwh",
+)
 REASON_MISSING = "missing"
 
 
@@ -67,6 +113,29 @@ class FinanceDay:
     soc_start_kwh: float | None = None
     soc_end_kwh: float | None = None
     stored_value_rate_eur_kwh: float | None = None
+    #: Modelled inverter conversion loss at the import price; information only.
+    conversion_loss_eur: float | None = None
+    #: Sealed LP day: import saving plus export gain (a saving, not a cost).
+    cash_saving_eur: float | None = None
+    #: Sealed LP day: value of the change in stored energy.
+    stored_value_eur: float | None = None
+    #: Sealed LP day total (a return, not a cost).
+    net_result_eur: float | None = None
+    #: ``ok`` or ``failed`` (cash saving - wear + stored value against net).
+    sum_check: str | None = None
+    #: Signed difference of that check (computed minus net), EUR.
+    sum_check_diff_eur: float | None = None
+    #: Quarters of the day with both prices, the quarters the day has, where the
+    #: prices came from and the tariff identifier (``supplier:contract``).
+    priced_quarters: int | None = None
+    expected_quarters: int | None = None
+    price_source: str | None = None
+    tariff: str | None = None
+    #: ``rolling_missed`` result: 7d and 30d sums per regime; information only.
+    shadow_missed: dict[str, Any] | None = None
+    #: Missed value split: planned but not executed, and the hindsight gap.
+    missed_execution_eur: float | None = None
+    missed_planning_eur: float | None = None
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -79,6 +148,29 @@ def _finite(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if math.isfinite(value) else None
+
+
+def sum_check(
+    cash_saving: float | None,
+    wear: float | None,
+    stored_value: float | None,
+    net: float | None,
+) -> tuple[str | None, float | None]:
+    """Check ``cash_saving - wear + stored_value == net`` within 0.01 EUR.
+
+    ``wear`` is the positive cost. Works on the unrounded values. Returns
+    ``("ok", diff)`` or ``("failed", diff)`` where ``diff`` is the computed sum
+    minus ``net``; ``(None, None)`` when an input is unavailable.
+    """
+    parts = [_finite(v) for v in (cash_saving, wear, stored_value, net)]
+    if any(v is None for v in parts):
+        return None, None
+    cash, cost, stored, total = parts
+    diff = cash - cost + stored - total
+    # The tiny margin keeps a difference of exactly 0.01 passing despite float
+    # representation; 0.011 still fails.
+    ok = abs(diff) <= SUM_CHECK_TOLERANCE_EUR + 1e-9
+    return (SUM_CHECK_OK if ok else SUM_CHECK_FAILED), diff
 
 
 def _eval_value(
@@ -128,6 +220,10 @@ def build_day_row(
     soc_start_kwh: float | None = None,
     soc_end_kwh: float | None = None,
     stored_value_rate_eur_kwh: float | None = None,
+    conversion_loss_eur: float | None = None,
+    cash_saving_eur: float | None = None,
+    stored_value_eur: float | None = None,
+    net_result_eur: float | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -139,6 +235,8 @@ def build_day_row(
     start. ``assumptions`` may carry ``efficiency_source``. ``wear_rate`` and
     ``wear_cpy_known`` record the sealed wear rate and its basis (optional).
     The SoC endpoints and the stored-value rate are optional information.
+    The last four are the sealed LP day's components and the information-only
+    conversion loss; ``sum_check`` runs on them with the row's wear.
     """
     values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
@@ -154,6 +252,29 @@ def build_day_row(
         values[name] = _finite(raw)
         reasons[name] = "" if values[name] is not None else "no_input"
 
+    extras: dict[str, Any] = {
+        "conversion_loss_eur": _finite(conversion_loss_eur),
+        "cash_saving_eur": _finite(cash_saving_eur),
+        "stored_value_eur": _finite(stored_value_eur),
+        "net_result_eur": _finite(net_result_eur),
+        "soc_start_kwh": _finite(soc_start_kwh),
+        "soc_end_kwh": _finite(soc_end_kwh),
+        "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
+    }
+    status, diff = sum_check(
+        extras["cash_saving_eur"],
+        values["wear_eur"],
+        extras["stored_value_eur"],
+        extras["net_result_eur"],
+    )
+    extras["sum_check"] = status
+    extras["sum_check_diff_eur"] = diff
+    for name in (*extras,):
+        if name not in _NO_REASON_EXTRAS and extras[name] is None:
+            reasons[name] = REASON_NO_INPUT
+    if status == SUM_CHECK_FAILED:
+        reasons["sum_check"] = REASON_SUM_CHECK_FAILED
+
     source = (assumptions or {}).get("efficiency_source")
     return FinanceDay(
         date=date.isoformat() if isinstance(date, date_type) else str(date),
@@ -161,11 +282,9 @@ def build_day_row(
         efficiency_source=str(source) if source else None,
         wear_rate_eur_per_dc_kwh=_finite(wear_rate),
         wear_cpy_known=wear_cpy_known if isinstance(wear_cpy_known, bool) else None,
-        soc_start_kwh=_finite(soc_start_kwh),
-        soc_end_kwh=_finite(soc_end_kwh),
-        stored_value_rate_eur_kwh=_finite(stored_value_rate_eur_kwh),
         reasons={k: v for k, v in reasons.items() if v},
         **values,
+        **extras,
     )
 
 
@@ -179,9 +298,7 @@ def encode_row(row: FinanceDay) -> dict[str, Any]:
         "efficiency_source": row.efficiency_source,
         "wear_rate_eur_per_dc_kwh": row.wear_rate_eur_per_dc_kwh,
         "wear_cpy_known": row.wear_cpy_known,
-        "soc_start_kwh": row.soc_start_kwh,
-        "soc_end_kwh": row.soc_end_kwh,
-        "stored_value_rate_eur_kwh": row.stored_value_rate_eur_kwh,
+        **{name: getattr(row, name) for name in EXTRA_FIELDS},
         "reasons": dict(row.reasons),
     }
 
@@ -200,6 +317,18 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
     source = data.get("efficiency_source")
     cpy_known = data.get("wear_cpy_known")
     values = {name: _finite(data.get(name)) for name in NUMERIC_FIELDS}
+    extras: dict[str, Any] = {}
+    for name in EXTRA_FIELDS:
+        raw = data.get(name)
+        if name in TEXT_EXTRA_FIELDS:
+            extras[name] = raw if isinstance(raw, str) else None
+        elif name in DICT_EXTRA_FIELDS:
+            extras[name] = dict(raw) if isinstance(raw, Mapping) else None
+        elif name in COUNT_EXTRA_FIELDS:
+            count = _finite(raw)
+            extras[name] = None if count is None else int(count)
+        else:
+            extras[name] = _finite(raw)
     row_reasons = {
         str(k): str(v)
         for k, v in (reasons if isinstance(reasons, Mapping) else {}).items()
@@ -213,15 +342,97 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         efficiency_source=str(source) if source is not None else None,
         wear_rate_eur_per_dc_kwh=_finite(data.get("wear_rate_eur_per_dc_kwh")),
         wear_cpy_known=cpy_known if isinstance(cpy_known, bool) else None,
-        soc_start_kwh=_finite(data.get("soc_start_kwh")),
-        soc_end_kwh=_finite(data.get("soc_end_kwh")),
-        stored_value_rate_eur_kwh=_finite(data.get("stored_value_rate_eur_kwh")),
         reasons=row_reasons,
         schema=schema
         if isinstance(schema, int) and not isinstance(schema, bool)
         else SCHEMA,
         **values,
+        **extras,
     )
+
+
+REASON_NOT_COMPUTED = "not_computed"
+
+
+def missed_split_fields(
+    regret: Mapping[str, Any] | None,
+) -> tuple[dict[str, float | None], dict[str, str]]:
+    """The execution/planning split of the stored ``regret`` section of a day.
+
+    Parts are taken as the ladder rounded them (never rounded again). When the
+    split is not computed both are ``None`` and ``reasons`` carries the stored
+    failure reason of the failed step (never a guess).
+    """
+    empty: dict[str, float | None] = {
+        "missed_execution_eur": None,
+        "missed_planning_eur": None,
+    }
+    if not isinstance(regret, Mapping):
+        return empty, {}
+    try:
+        if regret.get("split") == "computed":
+            comps = regret["components"]
+            values = {
+                "missed_execution_eur": _finite(comps["execution"]["value"]),
+                "missed_planning_eur": None,
+            }
+            fc = _finite(comps["forecast"]["value"])
+            mt = _finite(comps["model_threshold"]["value"])
+            if fc is not None and mt is not None:
+                values["missed_planning_eur"] = fc + mt
+            if None not in values.values():
+                return values, {}
+    except (KeyError, TypeError):
+        pass
+    reasons = regret.get("failure_reasons")
+    step = regret.get("failed_step")
+    reason = (
+        reasons.get(step) if isinstance(reasons, Mapping) and step is not None else None
+    )
+    return empty, {"missed_execution_eur": str(reason or REASON_NOT_COMPUTED)}
+
+
+#: Rolling windows of the shadow signal, in local days up to and including the day.
+ROLLING_WINDOWS = (("7d", 7), ("30d", 30))
+
+
+def rolling_missed(
+    rows: Iterable[Mapping[str, Any]],
+    day: date_type | str,
+    regime_of: Callable[[date_type], str],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Missed value summed over the last 7 and 30 local days, per regime.
+
+    Reads stored rows with a finite ``missed_eur`` dated within the window
+    (``day`` included, ``day - N`` excluded). Negatives count, order is
+    irrelevant, a gap shortens ``days`` and is never extrapolated.
+    Returns ``{'7d': {regime: {'eur': x, 'days': n}}, '30d': {...}}``.
+    """
+    end = day if isinstance(day, date_type) else date_type.fromisoformat(day)
+    result: dict[str, dict[str, dict[str, Any]]] = {k: {} for k, _n in ROLLING_WINDOWS}
+    seen: set[date_type] = set()
+    for data in rows:
+        decoded = decode_row(data)
+        if decoded is None or decoded.missed_eur is None:
+            continue
+        try:
+            d = date_type.fromisoformat(decoded.date)
+        except ValueError:
+            continue
+        age = (end - d).days
+        if age < 0 or age >= 30 or d in seen:
+            continue
+        seen.add(d)
+        regime = regime_of(d)
+        for key, length in ROLLING_WINDOWS:
+            if age < length:
+                bucket = result[key].setdefault(regime, {"eur": 0.0, "days": 0})
+                bucket["eur"] += decoded.missed_eur
+                bucket["days"] += 1
+    for windows in result.values():
+        for bucket in windows.values():
+            bucket["eur"] = round(bucket["eur"], 4)
+    return result
 
 
 def _key(row: FinanceDay, by: str) -> str:
