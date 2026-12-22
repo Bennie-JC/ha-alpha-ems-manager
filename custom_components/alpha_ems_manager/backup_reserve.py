@@ -81,6 +81,10 @@ FINANCIAL_HOLD_MIN_BENEFIT_EUR: Final = 0.02
 #: A hold window shorter than this many quarters (a single quarter between two
 #: non-hold rows) is not worth a raise write.
 FINANCIAL_HOLD_MIN_QUARTERS: Final = 2
+# The last daily plan slot is kept for a hold that is worth it and long enough
+# (or one that protects a planned charge); an unknown benefit does not qualify.
+FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR: Final = 0.10
+FINANCIAL_LAST_SLOT_MIN_QUARTERS: Final = 4
 #: A planned charge cannot start with less SoC headroom than the smaller of its
 #: row energy and this figure; the raise is then kept (#3222).
 CHARGE_START_MIN_HEADROOM_KWH: Final = 1.0
@@ -457,6 +461,7 @@ class BackupReserveWriter:
         self.release_withheld: dict[str, Any] | None = None
         self.charge_ahead = False
         self.protects_charge = False
+        self.last_slot_worthy = True
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -949,6 +954,7 @@ class BackupReserveWriter:
             kind,
             interval_applies=self._start_return_pending,
             plan_slots=_financial_plan_slots(self.charge_ahead, self.protects_charge),
+            reserve_last_slot=not self.last_slot_worthy,
         )
         if held is not None:
             self.last_decision_reason = f"{DECISION_HELD_BACK}:{held}"
@@ -1075,6 +1081,7 @@ class BackupReserveWriter:
         kind: str = KIND_EMERGENCY,
         interval_applies: bool = False,
         plan_slots: int | None = None,
+        reserve_last_slot: bool = False,
     ) -> str | None:
         """Why the change waits, or ``None`` when it may be written now.
 
@@ -1083,6 +1090,9 @@ class BackupReserveWriter:
 
         An increase may use every daily slot; a decrease never takes the last
         one, so a held-back increase always has a slot left.
+
+        ``reserve_last_slot`` (KIND_FINANCIAL only) withholds the last plan
+        slot from a hold that is not worth it or too short.
         """
         if outage_suspected is not False:
             return REASON_PENDING_OUTAGE
@@ -1098,7 +1108,9 @@ class BackupReserveWriter:
                 >= RAISE_MAX_WRITES_PER_DAY
             ):
                 return REASON_PENDING_DAILY_CAP
-            if kind == KIND_FINANCIAL and ledger.financial_today >= plan_slots:
+            if kind == KIND_FINANCIAL and ledger.financial_today >= (
+                plan_slots - 1 if reserve_last_slot else plan_slots
+            ):
                 return REASON_PENDING_DAILY_CAP
             return None if ledger.allows_interval(now) else REASON_PENDING_INTERVAL
         if ledger.today >= MAX_WRITES_PER_DAY:
@@ -1287,6 +1299,20 @@ class BackupReserveWriter:
             and ledger.financial_today
             < _financial_plan_slots(self.charge_ahead, self.protects_charge)
         )
+
+    def financial_raise_allowed(self, worthy: bool, now_ts: float) -> bool:
+        """Whether a financial raise passes the caps, last slot included.
+
+        Like ``financial_hold_available``, but a hold that is not ``worthy``
+        may not take the last plan slot. ``now_ts`` is unused for the budget
+        (the interval is not part of it) and kept for call symmetry.
+        """
+        if not self.financial_hold_available:
+            return False
+        if worthy:
+            return True
+        slots = _financial_plan_slots(self.charge_ahead, self.protects_charge)
+        return self._real.financial_today < slots - 1
 
     def financial_restore_available(self, now_utc: float) -> bool:
         """Whether a released hold could be restored now (read only).

@@ -311,6 +311,7 @@ def test_a_skipped_hold_is_logged_once_with_its_reason(monkeypatch) -> None:
     coord.backup_reserve = SimpleNamespace(
         release_withheld=None,
         financial_hold_available=True,
+        financial_raise_allowed=lambda worthy, now_ts: True,
         financial_target_needs_write=lambda target, soc: True,
     )
     monkeypatch.setattr(

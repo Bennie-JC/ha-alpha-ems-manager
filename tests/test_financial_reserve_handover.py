@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_HOLD_MIN_QUARTERS,
+    FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
@@ -229,6 +230,90 @@ async def test_spent_budget_ends_a_raise_whose_target_needs_a_new_write() -> Non
     )
     assert hub.writes[-1][1] == 20
     assert writer.financial_raised_level is None
+
+
+@requires_solver
+@pytest.mark.parametrize(
+    ("benefit", "refused"),
+    [
+        (None, True),
+        (0.0999, True),
+        (FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR, False),
+    ],
+)
+def test_last_slot_is_reserved_for_a_worthy_hold(benefit, refused, monkeypatch) -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 2  # 3 plan slots: the third is the last
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=benefit),
+        _financial_anchor=START,
+        _financial_last=(55.0, START),
+    )
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    out = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)(START)
+    if refused:
+        assert out == {}
+        assert coord._financial_anchor is None
+        assert coord._financial_last is None
+        assert writer._real.hold_skips_today == {"hold_last_slot_reserved": 1}
+    else:
+        assert out["financial_target"] == 55.0
+        assert "hold_last_slot_reserved" not in writer._real.hold_skips_today
+
+
+@requires_solver
+def test_a_hold_window_of_3599_seconds_is_refused_on_the_last_slot(monkeypatch) -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 2
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=1.0),
+    )
+    run = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3599)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    assert run(START) == {}
+    assert writer._real.hold_skips_today == {"hold_last_slot_reserved": 1}
+    run(START)  # same window: counted once
+    assert writer._real.hold_skips_today == {"hold_last_slot_reserved": 1}
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    assert run(START)["financial_target"] == 55.0
+
+
+@requires_solver
+def test_a_raise_already_in_place_is_never_refused_by_the_last_slot() -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 2
+    writer._fin_raised = True
+    writer._fin_level = 55
+    handover = _coord(writer=writer)
+    if writer.financial_target_needs_write(55.0, 55.5):
+        pytest.skip("raise state not representable without a write")
+    assert handover(START)["financial_target"] == 55.0
 
 
 @requires_solver
@@ -1063,7 +1148,9 @@ def _low_benefit_handover(monkeypatch, explanation, soc=80.4):
     """Raise during the hold quarter, then the charge quarter with headroom."""
     h = _Handover(monkeypatch, soc=soc, rows=_rows(*_HOLD_LONG))
     h.coord.backup_reserve = SimpleNamespace(
-        release_withheld=None, financial_hold_available=True
+        release_withheld=None,
+        financial_hold_available=True,
+        financial_raise_allowed=lambda worthy, now_ts: True,
     )
     assert h.run(START)["financial_target"] == 80.0
     h.coord.decision_explanation = explanation
@@ -1188,6 +1275,7 @@ def _hold_gate(monkeypatch, specs, benefit, *, needs_write=True):
     h.coord.backup_reserve = SimpleNamespace(
         release_withheld=None,
         financial_hold_available=True,
+        financial_raise_allowed=lambda worthy, now_ts: True,
         financial_target_needs_write=lambda target, soc: needs_write,
     )
     h.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit, action="hold")
@@ -1319,6 +1407,9 @@ def test_handover_flags_the_writer_and_the_gate_follows(
     h = _Handover(monkeypatch, soc=55.5, rows=rows)
     writer = BackupReserveWriter()
     h.coord.backup_reserve = writer
+    # a worthy hold: this test is about the plan slots, not the last-slot rule
+    h.coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
     h.coord._reserve_percent_now = lambda: {
         "off": None,
         "on-not-raised": 20.0,

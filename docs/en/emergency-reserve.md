@@ -190,6 +190,10 @@ bill. A higher risk level usually costs more, which is the price of the extra pr
 load when you did not enter one), limited by the backup maximum power. It is an estimate:
 real consumption during an outage can differ.
 
+The last daily financial raise slot is kept for a hold worth at least 0.10 euro and lasting at
+least 60 minutes (or one that protects a planned charge). A hold refused for that reason is
+counted under the `hold_last_slot_reserved` key of `hold_skips`, once per window.
+
 ## Privacy
 
 - Location, postcode and API key stay on this installation and are not written to

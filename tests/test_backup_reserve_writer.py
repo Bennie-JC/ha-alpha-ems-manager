@@ -2310,3 +2310,73 @@ async def test_the_gap_survives_a_restart_and_old_state_still_loads(
     old.restore(legacy, day=DAY, now=0.0, age_s=None, now_utc=late)
     assert old._released_level == 60  # no stored release time: no gap check
     assert old._released_valid(late) is True
+
+
+# -- the last financial plan slot is kept for a worthy hold (#3470) -----------
+
+
+def _slot_writer(done: int, *, ahead: bool = False, protects: bool = False):
+    writer = BackupReserveWriter()
+    writer._real.financial_today = done
+    writer.charge_ahead = ahead
+    writer.protects_charge = protects
+    return writer
+
+
+def _held(writer, reserve_last_slot: bool):
+    return br.BackupReserveWriter._held_back(
+        writer._real,
+        0.0,
+        False,
+        60,
+        20,
+        br.KIND_FINANCIAL,
+        plan_slots=_financial_plan_slots(writer.charge_ahead, writer.protects_charge),
+        reserve_last_slot=reserve_last_slot,
+    )
+
+
+def test_last_slot_constants_are_the_proposed_boundaries() -> None:
+    assert br.FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR == 0.10
+    assert br.FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900 == 3600
+
+
+def test_weak_hold_is_refused_on_the_third_slot_worthy_is_written() -> None:
+    writer = _slot_writer(2)
+    assert _held(writer, True) == "pending_daily_cap"
+    assert _held(writer, False) is None
+    assert writer.financial_raise_allowed(False, 0.0) is False
+    assert writer.financial_raise_allowed(True, 0.0) is True
+    # the generic property keeps its meaning
+    assert writer.financial_hold_available is True
+
+
+def test_weak_hold_may_use_the_first_and_second_slot() -> None:
+    for done in (0, 1):
+        writer = _slot_writer(done)
+        assert _held(writer, True) is None
+        assert writer.financial_raise_allowed(False, 0.0) is True
+
+
+def test_with_two_plan_slots_the_second_is_reserved() -> None:
+    writer = _slot_writer(1, ahead=True)
+    assert _financial_plan_slots(True, False) == 2
+    assert _held(writer, True) == "pending_daily_cap"
+    assert writer.financial_raise_allowed(False, 0.0) is False
+    assert writer.financial_raise_allowed(True, 0.0) is True
+    assert _held(writer, False) is None
+    first = _slot_writer(0, ahead=True)
+    assert first.financial_raise_allowed(False, 0.0) is True
+
+
+def test_a_protecting_raise_keeps_the_last_slot_open() -> None:
+    writer = _slot_writer(2, ahead=True, protects=True)
+    assert writer.last_slot_worthy is True  # default: not reserved
+    assert _held(writer, not writer.last_slot_worthy) is None
+    assert writer.financial_raise_allowed(True, 0.0) is True
+
+
+def test_a_spent_generic_cap_refuses_even_a_worthy_hold() -> None:
+    writer = _slot_writer(3)
+    assert writer.financial_raise_allowed(True, 0.0) is False
+    assert _held(writer, False) == "pending_daily_cap"

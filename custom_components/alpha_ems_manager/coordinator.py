@@ -114,6 +114,8 @@ from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_HORIZON_S,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_HOLD_MIN_QUARTERS,
+    FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+    FINANCIAL_LAST_SLOT_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
@@ -3786,12 +3788,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         writer = getattr(self, "backup_reserve", None)
         if writer is not None:
             writer.release_withheld = None
+        plan_benefit = getattr(
+            getattr(self, "decision_explanation", None), "benefit_eur", None
+        )
+        worthy = bool(protects) or (
+            isinstance(plan_benefit, float)
+            and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+            and hold_window_seconds(rows, now) >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+        )
+        if writer is not None:
+            writer.last_slot_worthy = worthy
         if (
             writer is not None
-            and not writer.financial_hold_available
+            and not writer.financial_raise_allowed(worthy, now.timestamp())
             and not writer.financial_restore_available(now.timestamp())
             and writer.financial_target_needs_write(target, soc)
         ):
+            if writer.financial_hold_available:
+                # Only the last slot is withheld (the generic cap is not spent).
+                writer.note_hold_skip(
+                    "hold_last_slot_reserved",
+                    until.isoformat(),
+                    now.date().isoformat(),
+                )
             self._financial_anchor = None
             self._financial_last = None
             return {}
