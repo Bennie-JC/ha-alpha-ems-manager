@@ -503,3 +503,87 @@ def test_day_payload_without_source_tag_loads_unchanged() -> None:
     assert loaded.to_dict() == payload
     bad = DayRecord.from_dict(date(2026, 1, 1), {**payload, "st": "x"}, "UTC")
     assert bad is not None and bad.source_tag is None
+
+
+def test_previous_release_learned_state_keeps_load_and_trend_day() -> None:
+    """The weather base profile does not change the load basis: nothing is wiped."""
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_history import (
+        ensure_load_basis,
+        load_basis,
+    )
+
+    stored = {
+        "version": 1,
+        "load": {"count": [3, 4], "bias": [1.02, 0.98]},
+        "thermal": {"heating": {"status": "ok", "slope_kwh_per_k": 0.4}},
+        "load_basis": "base:airco,boiler",
+        "load_trend_day": {"day": "2026-12-01"},
+    }
+    state = LearnedState.from_dict(copy.deepcopy(stored))
+    kept = ensure_load_basis(state, load_basis({"boiler", "airco"}))
+    assert kept is state
+    assert kept.load == stored["load"]
+    assert kept.extra["load_trend_day"] == stored["load_trend_day"]
+    assert kept.thermal == stored["thermal"]
+
+
+def _bias_coord(extra: dict[str, Any]) -> Any:
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+
+    return SimpleNamespace(ems_learned=LearnedState(extra=extra))
+
+
+def test_component_bias_survives_a_restart_through_learned_state() -> None:
+    """Taught through the real call site, saved in extra, restored after restart."""
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        ComponentBias,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime.learned import (
+        _teach_component_bias,
+        restore_component_bias,
+    )
+
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    coord = _bias_coord({})
+    coord._ems_component_bias = ComponentBias()
+    for i in range(100):
+        s = start + timedelta(minutes=15 * i)
+        coord._ems_issued_components = {s: (1.0, 0.0, 0.0)}
+        _teach_component_bias(coord, SimpleNamespace(start_utc=s), 1.5, None)
+    before = coord._ems_component_bias.correction("base")
+    assert before == 1.5
+
+    stored = LearnedState.from_dict(copy.deepcopy(coord.ems_learned.to_dict()))
+    fresh = SimpleNamespace(ems_learned=stored)
+    restore_component_bias(fresh)
+    assert fresh._ems_component_bias.correction("base") == before
+
+
+def test_learned_state_without_component_bias_key_is_neutral() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.learned import (
+        restore_component_bias,
+    )
+
+    coord = _bias_coord({"load_trend_day": {"day": "2026-12-01"}})
+    restore_component_bias(coord)
+    assert coord._ems_component_bias.correction("base") == 1.0
+
+
+@pytest.mark.parametrize("bad", ["junk", 7, {"base": [[float("nan"), 1.0]] * 50}])
+def test_corrupt_component_bias_key_is_neutral(bad: Any) -> None:
+    from custom_components.alpha_ems_manager.ems_runtime.learned import (
+        restore_component_bias,
+    )
+
+    coord = _bias_coord({"component_bias": bad})
+    restore_component_bias(coord)
+    assert coord._ems_component_bias.correction("base") == 1.0
+
+
+def test_load_basis_change_drops_component_bias() -> None:
+    from custom_components.alpha_ems_manager.ems_history import ensure_load_basis
+
+    state = _bias_coord({"component_bias": {"base": [[1.0, 1.0]]}}).ems_learned
+    assert "component_bias" not in ensure_load_basis(state, "base:boiler").extra

@@ -742,6 +742,11 @@ FORECAST_SLOT_BANDS: Final = (
 CONF_NAME: Final = "name"
 
 CONF_BATTERY_SOC_ENTITY: Final = "battery_soc_entity"
+#: Measured battery power at or below this magnitude (W) is register noise: the
+#: inverter reading has a quantum of about 59 W and toggles 0 / -59 / -118 W at a
+#: flat SoC. Two quanta. Applies to the accounting feeds only (flow meter and
+#: charge accumulator), never to steering, reserve guards or the power sensor.
+BATTERY_POWER_NOISE_FLOOR_W: Final = 120
 CONF_BATTERY_POWER_ENTITY: Final = "battery_power_entity"
 CONF_BATTERY_POWER_SIGN: Final = "battery_power_sign"
 

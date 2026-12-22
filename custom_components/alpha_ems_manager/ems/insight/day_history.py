@@ -1,6 +1,6 @@
 """Daily financial row and its week/month/year/version aggregates (pure).
 
-One ``FinanceDay`` per local day with ten fields. No storage here: the module
+One ``FinanceDay`` per local day with eleven fields. No storage here: the module
 only builds a row from stored inputs and sums rows.
 
 Sign convention (same as ``daily_evaluation``): every ``*_eur`` figure is a
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import Any
 
-SCHEMA = 1
+SCHEMA = 2
 BY_WEEK = "week"
 BY_MONTH = "month"
 BY_YEAR = "year"
@@ -38,18 +38,58 @@ NUMERIC_FIELDS = (
     "wear_eur",
     "cycles",
     "missed_eur",
+    "hindsight_cost_eur",
 )
-#: Fields that decide whether a day is complete.
-REQUIRED_FIELDS = NUMERIC_FIELDS
-#: Information and check fields of the row. They are not part of
-#: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``
-#: or an aggregate. ``conversion_loss_eur`` is information only and is part of
-#: no sum. A row written before they existed decodes them as ``None``.
-EXTRA_FIELDS = (
-    "conversion_loss_eur",
+#: Fields that decide whether a day is complete. ``hindsight_cost_eur`` is left
+#: out on purpose: rows sealed before schema 2 stay complete without it.
+REQUIRED_FIELDS = (
+    "actual_net_cost_eur",
+    "cost_without_battery_eur",
+    "plain_self_consumption_cost_eur",
+    "planned_net_cost_eur",
+    "wear_eur",
+    "cycles",
+    "missed_eur",
+)
+#: Extra fields that ``aggregate()`` also sums (None when no day has a value).
+AGGREGATE_EXTRA_FIELDS = (
     "cash_saving_eur",
     "stored_value_eur",
     "net_result_eur",
+    "conversion_loss_eur",
+)
+#: Information and check fields of the row. They are not part of
+#: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
+#: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
+#: week total reconciles with the sensor sums; that still never changes
+#: ``complete``. ``conversion_loss_eur`` is not added to anything else; the loss
+#: is already inside the realised grid flows, so ``cash_saving_eur`` is net of it.
+#: ``gross_cash_saving_eur`` is
+#: ``cash_saving_eur + conversion_loss_eur`` and makes the identity readable:
+#: ``net = gross - conversion_loss - wear + stored`` (``wear_eur`` and
+#: ``conversion_loss_eur`` are positive costs; the loss is not subtracted
+#: twice, ``net_result_eur`` is unchanged). A row written before they existed
+#: decodes them as ``None``.
+EXTRA_FIELDS = (
+    "conversion_loss_eur",
+    "cash_saving_eur",
+    "gross_cash_saving_eur",
+    # ``cash_saving - (cost_without_battery - actual_net_cost)``: a mixed
+    # difference, not a gap between two zero-measurements (see ``baseline_gap``).
+    "baseline_gap_eur",
+    "stored_value_eur",
+    "net_result_eur",
+    # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
+    # valued ``stored_value_eur``.
+    "soc_start_kwh",
+    "soc_end_kwh",
+    "stored_value_rate_eur_kwh",
+    # Revaluation of the opening stock at today's rate vs the previous day's:
+    # soc_start_kwh * (rate - previous day's rate). Information only.
+    "price_revaluation_eur",
+    # No-battery net cash on the house load minus the same on the AC load.
+    # Information only, in no sum.
+    "load_basis_offset_eur",
     "sum_check",
     "sum_check_diff_eur",
     # Price coverage of the evaluation, written when the day is closed.
@@ -75,6 +115,15 @@ SUM_CHECK_OK = "ok"
 SUM_CHECK_FAILED = "failed"
 REASON_SUM_CHECK_FAILED = "sum_check_failed"
 REASON_NO_INPUT = "no_input"
+#: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
+_NO_REASON_EXTRAS = (
+    "sum_check_diff_eur",
+    "soc_start_kwh",
+    "soc_end_kwh",
+    "stored_value_rate_eur_kwh",
+    "price_revaluation_eur",
+    "load_basis_offset_eur",
+)
 REASON_MISSING = "missing"
 
 
@@ -84,22 +133,53 @@ class FinanceDay:
 
     date: str
     version: str | None = None
+    #: The NEGATIVE of a net return (savings + export gain - wear + stored-value
+    #: change), not a cash expense; compare with ``net_result_eur``, not with
+    #: ``cost_without_battery_eur``.
     actual_net_cost_eur: float | None = None
+    #: Pure cash on the AC load without a battery (no wear, no stored value).
     cost_without_battery_eur: float | None = None
+    #: Simulated plain self-consumption baseline, also the negative of a net
+    #: return (not a cash expense).
     plain_self_consumption_cost_eur: float | None = None
     planned_net_cost_eur: float | None = None
     wear_eur: float | None = None
     cycles: float | None = None
     missed_eur: float | None = None
+    #: Theoretical cost (hindsight optimum, perfect prices and forecasts).
+    hindsight_cost_eur: float | None = None
     efficiency_source: str | None = None
     #: Sealed wear rate (EUR per DC kWh) the day was booked at; not summed.
     wear_rate_eur_per_dc_kwh: float | None = None
     #: Whether that rate came from a known cycles-per-year basis.
     wear_cpy_known: bool | None = None
+    #: Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
+    #: valued the day's SoC change; information only, never summed.
+    soc_start_kwh: float | None = None
+    soc_end_kwh: float | None = None
+    stored_value_rate_eur_kwh: float | None = None
+    #: ``soc_start_kwh * (stored_value_rate_eur_kwh - previous day's rate)``: the
+    #: price revaluation of the opening stock, a return like ``stored_value_eur``
+    #: (positive: the opening stock became worth more). Information only, in no
+    #: sum and not in ``net_result_eur``; ``None`` without the previous day's rate.
+    price_revaluation_eur: float | None = None
+    #: No-battery net cash on the house load minus the same on the AC load (the
+    #: two zero-lines of ``cash_saving_eur`` and ``cost_without_battery_eur``).
+    #: Information only, in no sum and not in ``net_result_eur``; ``None`` when
+    #: either window is unavailable or the row is older than the field.
+    load_basis_offset_eur: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
     cash_saving_eur: float | None = None
+    #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
+    gross_cash_saving_eur: float | None = None
+    #: ``cash_saving_eur - (cost_without_battery_eur - actual_net_cost_eur)``
+    #: (None when unknown). It mixes a cash saving on the house load with a row
+    #: difference whose ``actual_net_cost_eur`` is the negative of a net return,
+    #: so it contains the wear term, the stored-value term and the AC-versus-house-
+    #: load difference. It is not the difference of two zero-measurements.
+    baseline_gap_eur: float | None = None
     #: Sealed LP day: value of the change in stored energy.
     stored_value_eur: float | None = None
     #: Sealed LP day total (a return, not a cost).
@@ -119,6 +199,8 @@ class FinanceDay:
     #: Missed value split: planned but not executed, and the hindsight gap.
     missed_execution_eur: float | None = None
     missed_planning_eur: float | None = None
+    #: Execution cost per fault cause (EUR); empty when none or unavailable.
+    fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -133,23 +215,107 @@ def _finite(value: Any) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
+#: Fixed fault cause codes of ``execution_gap`` (evidence_sections).
+FAULT_CAUSES = ("not_commanded", "not_executed", "discharged_instead")
+REASON_SPLIT_UNAVAILABLE = "split_unavailable"
+
+
+def _clean_causes(raw: Any) -> dict[str, float]:
+    """Only known cause codes with finite values; anything else is dropped."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, float] = {}
+    for code in FAULT_CAUSES:
+        value = _finite(raw.get(code))
+        if value is not None:
+            out[code] = value
+    return out
+
+
+def fault_causes_from_sections(
+    sections: Mapping[str, Any] | None,
+) -> tuple[dict[str, float], str]:
+    """Execution cost per fault cause from the stored evidence of a day.
+
+    For each quarter label whose ``execution`` entry carries an
+    ``execution_gap`` code, the quarter's execution value of the regret
+    ladder split (``regret.quarters[label].execution``) is added to that code,
+    WITH its sign. The result is therefore not required to equal the day
+    execution component: quarters without a gap code count in the day
+    component but in no cause. Quarters without a computed value add nothing.
+
+    Returns ``(causes, reason)``. When the evidence is pruned or the ladder
+    split is unavailable the mapping is empty with reason
+    ``split_unavailable`` (never a fabricated 0). A day without gaps gives an
+    empty mapping and an empty reason.
+    """
+    regret = sections.get("regret") if isinstance(sections, Mapping) else None
+    if not isinstance(regret, Mapping) or regret.get("split") != "computed":
+        return {}, REASON_SPLIT_UNAVAILABLE
+    ladder_quarters = regret.get("quarters")
+    execution = sections.get("execution")  # type: ignore[union-attr]
+    exec_quarters = (
+        execution.get("quarters") if isinstance(execution, Mapping) else None
+    )
+    if not isinstance(ladder_quarters, Mapping) or not isinstance(
+        exec_quarters, Mapping
+    ):
+        return {}, ""
+    causes: dict[str, float] = {}
+    for label, entry in exec_quarters.items():
+        code = entry.get("execution_gap") if isinstance(entry, Mapping) else None
+        if code not in FAULT_CAUSES:
+            continue
+        quarter = ladder_quarters.get(label)
+        value = (
+            _finite(quarter.get("execution")) if isinstance(quarter, Mapping) else None
+        )
+        if value is not None:
+            causes[code] = causes.get(code, 0.0) + value
+    return causes, ""
+
+
 def sum_check(
     cash_saving: float | None,
     wear: float | None,
     stored_value: float | None,
     net: float | None,
+    cost_without_battery: float | None = None,
+    actual_net_cost: float | None = None,
+    baseline_gap_eur: float | None = None,
+    gross_cash_saving: float | None = None,
+    conversion_loss: float | None = None,
 ) -> tuple[str | None, float | None]:
-    """Check ``cash_saving - wear + stored_value == net`` within 0.01 EUR.
+    """Compare two routes of the day result and the loss leg within 0.01 EUR.
 
-    ``wear`` is the positive cost. Works on the unrounded values. Returns
-    ``("ok", diff)`` or ``("failed", diff)`` where ``diff`` is the computed sum
-    minus ``net``; ``(None, None)`` when an input is unavailable.
+    ``wear`` is the positive cost. Works on the unrounded values.
+
+    * Route 1: ``cash_saving - wear + stored_value`` against ``net``.
+    * Route 2: ``(cost_without_battery - actual_net_cost) + baseline_gap - wear
+      + stored_value`` against ``net``.
+    * Loss leg: ``gross_cash_saving - conversion_loss`` against ``cash_saving``.
+
+    The first four inputs are required: when one is unavailable the result is
+    ``(None, None)``. Route 2 and the loss leg run only when all of their own
+    inputs are present (legacy rows lack them and keep the route-1 result).
+    Returns ``("ok", diff)`` or ``("failed", diff)`` where ``diff`` is the
+    largest absolute difference of the legs run, with its sign.
     """
     parts = [_finite(v) for v in (cash_saving, wear, stored_value, net)]
     if any(v is None for v in parts):
         return None, None
     cash, cost, stored, total = parts
-    diff = cash - cost + stored - total
+    diffs = [cash - cost + stored - total]
+    route2 = [
+        _finite(v) for v in (cost_without_battery, actual_net_cost, baseline_gap_eur)
+    ]
+    if all(v is not None for v in route2):
+        without, actual, gap = route2
+        diffs.append((without - actual) + gap - cost + stored - total)
+    loss = [_finite(v) for v in (gross_cash_saving, conversion_loss)]
+    if all(v is not None for v in loss):
+        diffs.append(loss[0] - loss[1] - cash)
+    diff = max(diffs, key=abs)
     # The tiny margin keeps a difference of exactly 0.01 passing despite float
     # representation; 0.011 still fails.
     ok = abs(diff) <= SUM_CHECK_TOLERANCE_EUR + 1e-9
@@ -174,6 +340,7 @@ EVALUATION_FIELDS = (
     ("actual_net_cost_eur", "realised_cost_eur"),
     ("plain_self_consumption_cost_eur", "baseline_cost_eur"),
     ("missed_eur", "regret_eur"),
+    ("hindsight_cost_eur", "hindsight_cost_eur"),
 )
 
 
@@ -188,6 +355,28 @@ def evaluation_fields(
     return values, reasons
 
 
+def baseline_gap(
+    cash_saving: float | None,
+    cost_without_battery: float | None,
+    actual_net_cost: float | None,
+) -> float | None:
+    """``cash_saving - (cost_without_battery - actual_net_cost)``, else ``None``.
+
+    ``cash_saving_eur`` is a cash saving from the net-return baseline (house load
+    minus PV); ``cost_without_battery_eur`` is pure cash on the AC load;
+    ``actual_net_cost_eur`` is the negative of a net return (savings + export
+    gain - wear + stored-value change). So the gap equals
+    ``(cash_saving - cost_without_battery) + actual_net_cost`` and, with
+    ``actual_net_cost = -(cash_saving' - wear + stored)`` of the evaluation path,
+    it collects the wear term, the stored-value term and the AC-versus-house-load
+    difference. It is not the difference of two zero-measurements. It changes no
+    other field; the two-route sum check uses it.
+    """
+    if cash_saving is None or cost_without_battery is None or actual_net_cost is None:
+        return None
+    return cash_saving - (cost_without_battery - actual_net_cost)
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -200,10 +389,17 @@ def build_day_row(
     assumptions: Mapping[str, Any] | None = None,
     wear_rate: float | None = None,
     wear_cpy_known: bool | None = None,
+    soc_start_kwh: float | None = None,
+    soc_end_kwh: float | None = None,
+    stored_value_rate_eur_kwh: float | None = None,
+    price_revaluation_eur: float | None = None,
+    load_basis_offset_eur: float | None = None,
     conversion_loss_eur: float | None = None,
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
     net_result_eur: float | None = None,
+    fault_causes: Mapping[str, Any] | None = None,
+    fault_causes_reason: str = "",
 ) -> FinanceDay:
     """The row of one day.
 
@@ -214,8 +410,11 @@ def build_day_row(
     ``no_battery_reason``. ``plan_cost`` is the planned net cost at window
     start. ``assumptions`` may carry ``efficiency_source``. ``wear_rate`` and
     ``wear_cpy_known`` record the sealed wear rate and its basis (optional).
+    The SoC endpoints and the stored-value rate are optional information.
     The last four are the sealed LP day's components and the information-only
     conversion loss; ``sum_check`` runs on them with the row's wear.
+    ``fault_causes`` (see ``fault_causes_from_sections``) is kept as the known
+    codes with finite values; ``fault_causes_reason`` is recorded when empty.
     """
     values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
@@ -236,20 +435,45 @@ def build_day_row(
         "cash_saving_eur": _finite(cash_saving_eur),
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
+        "gross_cash_saving_eur": None,
+        "baseline_gap_eur": baseline_gap(
+            _finite(cash_saving_eur), nb, values["actual_net_cost_eur"]
+        ),
+        "soc_start_kwh": _finite(soc_start_kwh),
+        "soc_end_kwh": _finite(soc_end_kwh),
+        "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
+        "price_revaluation_eur": _finite(price_revaluation_eur),
+        "load_basis_offset_eur": _finite(load_basis_offset_eur),
     }
+    if (
+        extras["cash_saving_eur"] is not None
+        and extras["conversion_loss_eur"] is not None
+    ):
+        extras["gross_cash_saving_eur"] = (
+            extras["cash_saving_eur"] + extras["conversion_loss_eur"]
+        )
     status, diff = sum_check(
         extras["cash_saving_eur"],
         values["wear_eur"],
         extras["stored_value_eur"],
         extras["net_result_eur"],
+        nb,
+        values["actual_net_cost_eur"],
+        extras["baseline_gap_eur"],
+        extras["gross_cash_saving_eur"],
+        extras["conversion_loss_eur"],
     )
     extras["sum_check"] = status
     extras["sum_check_diff_eur"] = diff
     for name in (*extras,):
-        if name != "sum_check_diff_eur" and extras[name] is None:
+        if name not in _NO_REASON_EXTRAS and extras[name] is None:
             reasons[name] = REASON_NO_INPUT
     if status == SUM_CHECK_FAILED:
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED
+
+    causes = _clean_causes(fault_causes)
+    if not causes and fault_causes_reason:
+        reasons["fault_causes"] = fault_causes_reason
 
     source = (assumptions or {}).get("efficiency_source")
     return FinanceDay(
@@ -259,6 +483,7 @@ def build_day_row(
         wear_rate_eur_per_dc_kwh=_finite(wear_rate),
         wear_cpy_known=wear_cpy_known if isinstance(wear_cpy_known, bool) else None,
         reasons={k: v for k, v in reasons.items() if v},
+        fault_causes=causes,
         **values,
         **extras,
     )
@@ -275,6 +500,7 @@ def encode_row(row: FinanceDay) -> dict[str, Any]:
         "wear_rate_eur_per_dc_kwh": row.wear_rate_eur_per_dc_kwh,
         "wear_cpy_known": row.wear_cpy_known,
         **{name: getattr(row, name) for name in EXTRA_FIELDS},
+        "fault_causes": _clean_causes(row.fault_causes),
         "reasons": dict(row.reasons),
     }
 
@@ -319,6 +545,7 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         wear_rate_eur_per_dc_kwh=_finite(data.get("wear_rate_eur_per_dc_kwh")),
         wear_cpy_known=cpy_known if isinstance(cpy_known, bool) else None,
         reasons=row_reasons,
+        fault_causes=_clean_causes(data.get("fault_causes")),
         schema=schema
         if isinstance(schema, int) and not isinstance(schema, bool)
         else SCHEMA,
@@ -426,7 +653,8 @@ def _key(row: FinanceDay, by: str) -> str:
 def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
     """Sums per ``week`` (ISO), ``month``, ``year`` or ``version``, keyed by period.
 
-    Each group has the summed numeric fields (None when no day has it),
+    Each group has the summed numeric and aggregate extra fields (None when
+    no day has it),
     ``days`` and ``complete_days``.
     """
     if by not in AGGREGATE_BY:
@@ -435,11 +663,16 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
     for row in rows:
         group = groups.setdefault(
             _key(row, by),
-            {**dict.fromkeys(NUMERIC_FIELDS), "days": 0, "complete_days": 0},
+            {
+                **dict.fromkeys(NUMERIC_FIELDS),
+                **dict.fromkeys(AGGREGATE_EXTRA_FIELDS),
+                "days": 0,
+                "complete_days": 0,
+            },
         )
         group["days"] += 1
         group["complete_days"] += int(row.complete)
-        for name in NUMERIC_FIELDS:
+        for name in (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS):
             value = getattr(row, name)
             if value is not None:
                 group[name] = (group[name] or 0.0) + value

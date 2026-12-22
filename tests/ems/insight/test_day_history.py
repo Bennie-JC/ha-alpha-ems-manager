@@ -6,8 +6,10 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
+    AGGREGATE_EXTRA_FIELDS,
     EXTRA_FIELDS,
     NUMERIC_FIELDS,
+    REQUIRED_FIELDS,
     FinanceDay,
     aggregate,
     build_day_row,
@@ -18,7 +20,7 @@ from custom_components.alpha_ems_manager.ems.insight.day_history import (
 from custom_components.alpha_ems_manager.ems.insight.value_labels import not_computed
 
 
-def _ev(realised=2.0, baseline=3.0, regret=0.5):
+def _ev(realised=2.0, baseline=3.0, regret=0.5, hindsight=1.5):
     def fig(v, reason):
         return (
             {"value": v, "label": "derived"} if v is not None else not_computed(reason)
@@ -28,6 +30,7 @@ def _ev(realised=2.0, baseline=3.0, regret=0.5):
         "realised_cost_eur": fig(realised, "no_realised"),
         "baseline_cost_eur": fig(baseline, "no_baseline"),
         "regret_eur": fig(regret, "no_hindsight"),
+        "hindsight_cost_eur": fig(hindsight, "no_hindsight"),
     }
 
 
@@ -69,6 +72,7 @@ def test_build_day_row_fields():
     assert row.wear_eur == 0.2
     assert row.cycles == 0.8
     assert row.missed_eur == 0.5
+    assert row.hindsight_cost_eur == 1.5
     assert row.efficiency_source == "measured"
     assert row.reasons == {}
     assert row.complete
@@ -185,7 +189,7 @@ def test_module_imports_without_homeassistant():
     assert not [n for n in names if n.split(".")[0] == "homeassistant"]
 
 
-def test_evaluation_fields_maps_the_three_figures_and_reasons():
+def test_evaluation_fields_maps_the_four_figures_and_reasons():
     from custom_components.alpha_ems_manager.ems.insight.day_history import (
         evaluation_fields,
     )
@@ -195,6 +199,7 @@ def test_evaluation_fields_maps_the_three_figures_and_reasons():
         "actual_net_cost_eur": 2.0,
         "plain_self_consumption_cost_eur": 3.0,
         "missed_eur": 0.5,
+        "hindsight_cost_eur": 1.5,
     }
     assert set(reasons.values()) == {""}
     values, reasons = evaluation_fields(None)
@@ -216,6 +221,7 @@ def test_aggregate_counts_a_completed_day_as_complete():
     out = aggregate([decode_row(completed)], "year")["2026"]
     assert out["complete_days"] == 1
     assert out["actual_net_cost_eur"] == pytest.approx(2.0)
+    assert out["hindsight_cost_eur"] == pytest.approx(1.5)
 
 
 def test_wear_rate_fields_round_trip_and_stay_out_of_sums():
@@ -240,6 +246,35 @@ def test_old_row_without_wear_rate_keys_decodes_unchanged():
     assert back.wear_rate_eur_per_dc_kwh is None and back.wear_cpy_known is None
     assert back.reasons == {} and back.complete
     assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
+
+
+def test_soc_and_stored_value_rate_round_trip_and_stay_out_of_sums():
+    plain = _row(date(2026, 3, 1))
+    assert plain.soc_start_kwh is None and plain.stored_value_rate_eur_kwh is None
+    row = _row(
+        date(2026, 3, 1),
+        soc_start_kwh=2.0,
+        soc_end_kwh=6.5,
+        stored_value_rate_eur_kwh=0.12,
+    )
+    data = encode_row(row)
+    assert data["soc_start_kwh"] == 2.0 and data["soc_end_kwh"] == 6.5
+    assert data["stored_value_rate_eur_kwh"] == 0.12
+    assert decode_row(data) == row
+    assert row.complete == plain.complete and row.reasons == plain.reasons
+    for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
+        assert name not in NUMERIC_FIELDS
+    assert aggregate([row], "year") == aggregate([plain], "year")
+
+
+def test_old_row_without_soc_keys_decodes_as_none():
+    data = encode_row(_row(date(2026, 3, 1)))
+    for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
+        del data[name]
+    back = decode_row(data)
+    assert back.soc_start_kwh is None and back.soc_end_kwh is None
+    assert back.stored_value_rate_eur_kwh is None
+    assert back.complete and back.reasons == {}
 
 
 def test_sum_check_passes_and_fails():
@@ -301,7 +336,39 @@ def test_extras_do_not_change_completeness_or_aggregates():
     for by in ("week", "month", "year", "version"):
         assert aggregate(extra, by) == aggregate(plain, by)
     assert all(r.complete for r in extra)
+    bare = [
+        _row(
+            date.fromisoformat(r.date),
+            r.version,
+            **_extras(**dict.fromkeys(day_history.AGGREGATE_EXTRA_FIELDS)),
+        )
+        for r in plain
+    ]
+    assert all(r.complete for r in bare)
+    assert [r.complete for r in bare] == [r.complete for r in plain]
+    assert [encode_row(r) for r in bare] != [encode_row(r) for r in plain]
     assert not set(EXTRA_FIELDS) & set(NUMERIC_FIELDS)
+
+
+def test_week_net_result_is_sum_of_three_days_and_empty_is_none():
+    values = (1.5, -0.25, 2.0)
+    rows = [_row(date(2026, 3, 2 + i), net_result_eur=v) for i, v in enumerate(values)]
+    week = aggregate(rows, "week")["2026-W10"]
+    assert week["net_result_eur"] == pytest.approx(sum(values))
+    assert week["days"] == 3
+    assert week["cash_saving_eur"] == pytest.approx(6.0)
+    assert week["stored_value_eur"] == pytest.approx(0.3)
+    assert week["conversion_loss_eur"] == pytest.approx(1.5)
+    none_rows = [
+        _row(
+            date(2026, 3, 2),
+            **_extras(**dict.fromkeys(day_history.AGGREGATE_EXTRA_FIELDS)),
+        )
+    ]
+    group = aggregate(none_rows, "week")["2026-W10"]
+    for name in day_history.AGGREGATE_EXTRA_FIELDS:
+        assert group[name] is None
+    assert group["complete_days"] == 1
 
 
 def test_coverage_fields_round_trip_and_old_rows_decode_to_none():
@@ -403,3 +470,365 @@ def test_split_fields_round_trip_and_old_rows_decode_to_none() -> None:
     old = day_history.decode_row({"date": "2026-12-01", "missed_eur": 1.0})
     assert old.missed_execution_eur is None and old.missed_planning_eur is None
     assert old.missed_eur == 1.0
+
+
+def test_hindsight_round_trip():
+    row = _row(date(2026, 3, 1))
+    data = encode_row(row)
+    assert data["hindsight_cost_eur"] == 1.5 and data["schema"] == 2
+    assert decode_row(data) == row
+
+
+def test_missing_hindsight_is_none_with_the_evaluation_reason():
+    row = _row(date(2026, 3, 1), evaluation=_ev(hindsight=None))
+    assert row.hindsight_cost_eur is None
+    assert row.reasons["hindsight_cost_eur"] == "no_hindsight"
+    assert row.complete
+
+
+def test_old_row_without_hindsight_stays_complete():
+    data = encode_row(_row(date(2026, 3, 1)))
+    del data["hindsight_cost_eur"]
+    data["schema"] = 1
+    back = decode_row(data)
+    assert back.hindsight_cost_eur is None
+    assert back.reasons["hindsight_cost_eur"] == "missing"
+    assert back.complete
+
+
+def test_aggregate_hindsight_skips_none_day_and_never_counts_zero():
+    rows = [
+        _row("2026-03-02"),
+        _row("2026-03-03", evaluation=_ev(hindsight=None)),
+        _row("2026-03-04", evaluation=_ev(hindsight=2.5)),
+    ]
+    week = aggregate(rows, "week")["2026-W10"]
+    assert week["hindsight_cost_eur"] == pytest.approx(4.0)
+    assert week["days"] == 3
+    month = aggregate(rows, "month")["2026-03"]
+    assert month["hindsight_cost_eur"] == pytest.approx(4.0)
+    only_none = aggregate([rows[1]], "month")["2026-03"]
+    assert only_none["hindsight_cost_eur"] is None
+
+
+def _sections(gaps: dict[str, str | None], values: dict[str, float], split="computed"):
+    return {
+        "execution": {"quarters": {k: {"execution_gap": g} for k, g in gaps.items()}},
+        "regret": {
+            "split": split,
+            "quarters": {k: {"execution": v} for k, v in values.items()},
+        },
+    }
+
+
+def test_fault_causes_signed_sum_per_code() -> None:
+    sections = _sections(
+        {
+            "10:00": "not_executed",
+            "10:15": "not_executed",
+            "10:30": "not_commanded",
+            "10:45": None,
+            "11:00": "discharged_instead",
+        },
+        {"10:00": 0.5, "10:15": -0.125, "10:30": 0.25, "10:45": 9.0, "11:00": None},
+    )
+    causes, reason = day_history.fault_causes_from_sections(sections)
+    assert causes == {"not_executed": 0.375, "not_commanded": 0.25}
+    assert reason == ""
+
+
+def test_fault_causes_empty_cases() -> None:
+    assert day_history.fault_causes_from_sections(_sections({"10:00": None}, {})) == (
+        {},
+        "",
+    )
+    unavailable = _sections({"10:00": "not_executed"}, {}, split="split_unavailable")
+    assert day_history.fault_causes_from_sections(unavailable) == (
+        {},
+        "split_unavailable",
+    )
+    assert day_history.fault_causes_from_sections(None) == ({}, "split_unavailable")
+
+
+def test_fault_causes_round_trip_and_old_rows() -> None:
+    row = day_history.build_day_row(
+        "2026-06-01",
+        "1.0.0",
+        None,
+        None,
+        "",
+        1.0,
+        0.1,
+        0.5,
+        fault_causes={
+            "not_executed": 0.5,
+            "bogus": 1.0,
+            "not_commanded": float("nan"),
+            "discharged_instead": "x",
+        },
+    )
+    data = day_history.encode_row(row)
+    assert data["fault_causes"] == {"not_executed": 0.5}
+    back = day_history.decode_row(data)
+    assert back is not None and back.fault_causes == {"not_executed": 0.5}
+    del data["fault_causes"]
+    old = day_history.decode_row(data)
+    assert old is not None and old.fault_causes == {}
+    empty = day_history.build_day_row(
+        "2026-06-02",
+        "1",
+        None,
+        None,
+        "",
+        1.0,
+        0.1,
+        0.5,
+        fault_causes_reason="split_unavailable",
+    )
+    assert empty.fault_causes == {} and empty.reasons["fault_causes"] == (
+        "split_unavailable"
+    )
+
+
+def test_gross_cash_saving_identity_and_none_cases():
+    day = date(2026, 3, 1)
+    row = _row(
+        day,
+        wear=0.4,
+        **_extras(
+            conversion_loss_eur=0.2,
+            cash_saving_eur=2.3,
+            stored_value_eur=0.5,
+            net_result_eur=2.4,
+        ),
+    )
+    assert row.gross_cash_saving_eur == pytest.approx(2.5)
+    identity = (
+        row.gross_cash_saving_eur
+        - row.conversion_loss_eur
+        - row.wear_eur
+        + row.stored_value_eur
+    )
+    assert identity == pytest.approx(row.net_result_eur, abs=0.01)
+    assert row.net_result_eur == 2.4 and row.cash_saving_eur == 2.3
+    assert row.sum_check == "ok"
+    assert decode_row(encode_row(row)) == row
+    # A negative-signed wear breaks the identity (guards the sign convention).
+    assert (
+        abs(
+            row.gross_cash_saving_eur
+            - row.conversion_loss_eur
+            + row.wear_eur
+            + row.stored_value_eur
+            - row.net_result_eur
+        )
+        > 0.01
+    )
+    for missing in ("conversion_loss_eur", "cash_saving_eur"):
+        assert _row(day, **_extras(**{missing: None})).gross_cash_saving_eur is None
+
+
+def test_old_row_without_gross_decodes_as_none():
+    old = encode_row(_row(date(2026, 3, 1)))
+    old.pop("gross_cash_saving_eur")
+    decoded = decode_row(old)
+    assert decoded is not None and decoded.gross_cash_saving_eur is None
+    assert decoded.net_result_eur == 1.9
+
+
+def test_price_revaluation_round_trips_and_stays_out_of_sums():
+    row = build_day_row(date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    assert row.price_revaluation_eur is None
+    row = build_day_row(
+        date(2026, 6, 1),
+        "1",
+        _ev(),
+        4.0,
+        "",
+        1.0,
+        0.4,
+        0.5,
+        price_revaluation_eur=0.2,
+        net_result_eur=1.2,
+        cash_saving_eur=1.5,
+        stored_value_eur=0.1,
+    )
+    assert row.price_revaluation_eur == 0.2
+    assert row.sum_check == "ok"  # net_result_eur is not touched by it
+    assert decode_row(encode_row(row)).price_revaluation_eur == 0.2
+    assert "price_revaluation_eur" in EXTRA_FIELDS
+    assert "price_revaluation_eur" not in NUMERIC_FIELDS
+    old = encode_row(row)
+    del old["price_revaluation_eur"]
+    assert decode_row(old).price_revaluation_eur is None
+    bad = build_day_row(
+        date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5,
+        price_revaluation_eur=float("nan"),
+    )  # fmt: skip
+    assert bad.price_revaluation_eur is None
+
+
+def test_load_basis_offset_round_trips_and_changes_nothing_else():
+    args = (date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    base = build_day_row(*args, net_result_eur=1.2, cash_saving_eur=1.5)
+    row = build_day_row(
+        *args, net_result_eur=1.2, cash_saving_eur=1.5, load_basis_offset_eur=0.07
+    )
+    assert base.load_basis_offset_eur is None
+    assert "load_basis_offset_eur" not in base.reasons
+    assert row.load_basis_offset_eur == 0.07
+    assert decode_row(encode_row(row)).load_basis_offset_eur == 0.07
+    assert "load_basis_offset_eur" in EXTRA_FIELDS
+    assert "load_basis_offset_eur" not in NUMERIC_FIELDS
+    assert "load_basis_offset_eur" not in REQUIRED_FIELDS
+    assert "load_basis_offset_eur" not in AGGREGATE_EXTRA_FIELDS
+    for name in ("complete", "sum_check", "baseline_gap_eur", "net_result_eur"):
+        assert getattr(row, name) == getattr(base, name)
+    old = encode_row(row)
+    del old["load_basis_offset_eur"]
+    assert decode_row(old).load_basis_offset_eur is None
+    nan = build_day_row(*args, load_basis_offset_eur=float("nan"))
+    assert nan.load_basis_offset_eur is None
+
+
+def test_baseline_gap_equal_and_unequal_baselines():
+    day = date(2026, 3, 1)
+    # actual 2.0, no-battery 2.0 + 0.7 saving -> equal baselines when cash = 0.7.
+    equal = _row(day, no_battery_cost=2.7, **_extras(cash_saving_eur=0.7))
+    assert equal.baseline_gap_eur == pytest.approx(0.0, abs=1e-9)
+    unequal = _row(day, no_battery_cost=2.7, **_extras(cash_saving_eur=1.0))
+    assert unequal.baseline_gap_eur == pytest.approx(0.3)
+    # A different no-battery cost (e.g. a house-load basis) would change the gap.
+    assert unequal.baseline_gap_eur != pytest.approx(1.0 - (3.0 - 2.0))
+    assert unequal.cash_saving_eur == 1.0 and unequal.net_result_eur == 1.9
+    assert decode_row(encode_row(unequal)) == unequal
+
+
+def test_baseline_gap_none_when_any_input_missing():
+    day = date(2026, 3, 1)
+    assert _row(day, **_extras(cash_saving_eur=None)).baseline_gap_eur is None
+    assert _row(day, no_battery_cost=None).baseline_gap_eur is None
+    assert _row(day, evaluation=_ev(realised=None)).baseline_gap_eur is None
+
+
+def test_old_row_without_baseline_gap_decodes_as_none():
+    old = encode_row(_row(date(2026, 3, 1)))
+    old.pop("baseline_gap_eur")
+    decoded = decode_row(old)
+    assert decoded is not None and decoded.baseline_gap_eur is None
+
+
+_CONSISTENT = {
+    "cash_saving": 2.30,
+    "wear": 0.40,
+    "stored_value": 0.50,
+    "net": 2.40,
+    "cost_without_battery": 10.00,
+    "actual_net_cost": 8.00,
+    "baseline_gap_eur": 0.30,
+    "gross_cash_saving": 2.50,
+    "conversion_loss": 0.20,
+}
+
+
+def test_two_route_check_consistent_row_is_ok():
+    status, diff = sum_check(**_CONSISTENT)
+    assert status == "ok" and diff == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_diff"),
+    [
+        ({"cost_without_battery": 10.20}, 0.20),  # route 2 only
+        ({"conversion_loss": 0.35}, -0.15),  # loss leg only
+        ({"wear": -0.40}, 0.80),  # both routes, route 1 and 2 equal
+        ({"actual_net_cost": 7.80}, 0.20),  # route 2 only
+        ({"gross_cash_saving": 2.70}, 0.20),  # loss leg only
+        ({"baseline_gap_eur": 0.10}, -0.20),  # route 2 only
+        ({"cash_saving": 2.50}, 0.20),  # route 1 only, loss leg -0.20
+    ],
+)
+def test_two_route_check_fails_for_each_mutated_term(change, expected_diff):
+    status, diff = sum_check(**{**_CONSISTENT, **change})
+    assert status == "failed"
+    assert abs(diff) == pytest.approx(abs(expected_diff))
+
+
+@pytest.mark.parametrize(
+    ("leg", "delta", "status"),
+    [
+        ("cost_without_battery", 0.0099, "ok"),
+        ("cost_without_battery", 0.011, "failed"),
+        ("conversion_loss", -0.0099, "ok"),
+        ("conversion_loss", -0.011, "failed"),
+    ],
+)
+def test_two_route_check_tolerance_edges_per_leg(leg, delta, status):
+    row = {**_CONSISTENT, leg: _CONSISTENT[leg] + delta}
+    assert sum_check(**row)[0] == status
+
+
+def test_two_route_check_legacy_row_keeps_route_one_semantics():
+    legacy = {k: _CONSISTENT[k] for k in ("cash_saving", "wear", "stored_value", "net")}
+    assert sum_check(**legacy)[0] == "ok"
+    assert sum_check(**{**legacy, "net": 1.0})[0] == "failed"
+    partial = {**legacy, "cost_without_battery": 99.0, "actual_net_cost": 1.0}
+    assert sum_check(**partial)[0] == "ok"  # gap missing: route 2 not run
+    assert sum_check(**{**_CONSISTENT, "net": None}) == (None, None)
+
+
+def test_build_day_row_runs_the_loss_leg_and_route_two():
+    row = day_history.build_day_row(
+        "2026-01-01",
+        "v",
+        {"realised_cost_eur": {"value": 8.0, "label": "x"}},
+        10.0,
+        "",
+        None,
+        0.4,
+        1.0,
+        conversion_loss_eur=0.2,
+        cash_saving_eur=2.3,
+        stored_value_eur=0.5,
+        net_result_eur=2.4,
+    )
+    assert row.sum_check == "ok"
+    assert row.baseline_gap_eur == pytest.approx(0.3)
+
+
+def test_aggregate_splits_the_year_boundary():
+    rows = [_row(date(2026, 12, 31)), _row(date(2027, 1, 1))]
+    week = aggregate(rows, "week")
+    assert set(week) == {"2026-W53"}
+    assert week["2026-W53"]["days"] == 2
+    month = aggregate(rows, "month")
+    assert {k: v["days"] for k, v in month.items()} == {"2026-12": 1, "2027-01": 1}
+    year = aggregate(rows, "year")
+    assert {k: v["days"] for k, v in year.items()} == {"2026": 1, "2027": 1}
+
+
+def test_baseline_gap_identity_collects_wear_stored_and_load_basis():
+    """gap = (cash_saving - cost_without_battery) + actual_net_cost.
+
+    ``actual_net_cost`` is the negative of a net return, so with synthetic
+    numbers the gap holds the wear term, the stored-value term and the load-basis
+    difference (not a difference of two zero-measurements).
+    """
+    day = date(2026, 3, 1)
+    cash_saving_eval, wear, stored = 1.50, 0.30, 0.45  # evaluation path
+    actual_net_cost = -(cash_saving_eval - wear + stored)  # negative return
+    cash_saving_row = 1.40  # house-load basis of the sealed day
+    no_battery = 3.00  # pure cash on the AC load
+    row = _row(
+        day,
+        no_battery_cost=no_battery,
+        evaluation=_ev(realised=actual_net_cost),
+        **_extras(cash_saving_eur=cash_saving_row),
+    )
+    assert row.actual_net_cost_eur == pytest.approx(actual_net_cost)
+    expected = (cash_saving_row - no_battery) + actual_net_cost
+    assert row.baseline_gap_eur == pytest.approx(expected)
+    load_basis = cash_saving_row - cash_saving_eval
+    assert row.baseline_gap_eur == pytest.approx(
+        load_basis - no_battery + wear - stored
+    )

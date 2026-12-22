@@ -249,3 +249,161 @@ def test_hand_checked_single_step_netting_on_and_off() -> None:
     assert net_return([absorb], [(0.30, 0.05)], 0.0, 2.0, 0.0).export_gain_eur == (
         pytest.approx(-0.4 * 0.05)
     )
+
+
+# --- Seal path versus evaluation path on one replayed day (#3478) -------------
+#
+# One synthetic day is fed to the net-return accumulator one refresh per quarter
+# (the seal path) and stored as a ``DayRecord`` (the evaluation path, through
+# ``build_day_inputs``). Both are then valued with the sealed rates of the day.
+
+from custom_components.alpha_ems_manager.ems.insight.accounting import (  # noqa: E402
+    net_return as _net_return,
+)
+from custom_components.alpha_ems_manager.ems_insight_inputs import (  # noqa: E402
+    build_day_inputs,
+)
+from custom_components.alpha_ems_manager.net_return import (  # noqa: E402
+    NetReturnAccumulator,
+)
+from custom_components.alpha_ems_manager.normalization import PowerFlows  # noqa: E402
+from custom_components.alpha_ems_manager.storage import (  # noqa: E402
+    DayRecord,
+    interval_start_utc,
+)
+
+_UTC = ZoneInfo("UTC")
+_DAY = date(2026, 6, 1)
+_CAP_KWH = 10.0
+_WEAR = 0.05
+_GAP_QUARTER = 30
+_COMPONENTS = ("import_saving_eur", "export_gain_eur", "wear_eur", "soc_adjust_eur")
+
+
+def _quarter_flows(i: int) -> dict[str, float]:
+    """Watts of quarter ``i``: discharge 20-39, charge 60-69, else idle."""
+    load = 2000.0
+    discharge = 1200.0 if 20 <= i < 40 else 0.0
+    charge = 1200.0 if 60 <= i < 70 else 0.0
+    return {
+        "house_load_w": load,
+        "pv_w": 0.0,
+        "battery_charge_w": charge,
+        "battery_discharge_w": discharge,
+        "grid_import_w": load - discharge + charge,
+        "grid_export_w": 0.0,
+    }
+
+
+def _quarter_price(i: int) -> tuple[float, float]:
+    return (0.20, 0.05) if i < 48 else (0.35, 0.08)
+
+
+def _replay_day(gap_quarters: tuple[int, ...]):
+    """Return ``(sealed_day, record, prices)`` of the replayed day."""
+    start = datetime(_DAY.year, _DAY.month, _DAY.day, tzinfo=UTC)
+    acc = NetReturnAccumulator()
+    record = DayRecord(day=_DAY, tz_key="UTC", interval_count=96)
+    soc = 8.0
+    prices = {}
+
+    def refresh(now, flows, soc_kwh, price, quarter):
+        acc.add(now, flows, soc_kwh, price, _UTC, _WEAR, {quarter: price})
+
+    refresh(start, PowerFlows(**_quarter_flows(0)), soc, _quarter_price(0), start)
+    for i in range(96):
+        quarter = start + timedelta(minutes=15 * i)
+        flows = _quarter_flows(i)
+        soc += (flows["battery_charge_w"] - flows["battery_discharge_w"]) / 4000.0
+        prices[interval_start_utc(_DAY, i, _UTC)] = _quarter_price(i)
+        if i in gap_quarters:
+            lost = {**flows, "grid_import_w": float("nan")}
+            record.record_interval(
+                i, None, None, False, soc / _CAP_KWH * 100.0, None, None, None
+            )
+            refresh(
+                quarter + timedelta(minutes=15),
+                PowerFlows(**lost),
+                soc,
+                _quarter_price(i),
+                quarter,
+            )
+            continue
+        record.record_interval(
+            i,
+            flows["house_load_w"] / 4000.0,
+            None,
+            False,
+            soc / _CAP_KWH * 100.0,
+            flows["pv_w"] / 4000.0,
+            flows["grid_import_w"] / 4000.0,
+            flows["grid_export_w"] / 4000.0,
+        )
+        refresh(
+            quarter + timedelta(minutes=15),
+            PowerFlows(**flows),
+            soc,
+            _quarter_price(i),
+            quarter,
+        )
+    # The first refresh of the next day seals the replayed day.
+    nxt = start + timedelta(days=1, minutes=15)
+    refresh(nxt, PowerFlows(**_quarter_flows(0)), soc, _quarter_price(0), nxt)
+    (sealed,) = [d for d in acc.sealed_days() if d.date == _DAY.isoformat()]
+    return sealed, record, prices
+
+
+def _evaluation_components(sealed, record, prices, *, record_override=None):
+    inputs = build_day_inputs(
+        record_override or record,
+        prices,
+        _CAP_KWH,
+        sealed.soc_start_kwh / _CAP_KWH * 100.0,
+        _UTC,
+        min_coverage_quarters=90,
+    )
+    assert inputs is not None
+    net = _net_return(
+        inputs.run.flows,
+        [(a.import_price, a.export_price) for a in inputs.actuals],
+        sealed.wear_rate_eur_per_dc_kwh,
+        inputs.run.soc_start_kwh,
+        sealed.stored_value_rate_eur_kwh,
+    )
+    return net
+
+
+def _assert_paths_agree(sealed, net) -> None:
+    for name in _COMPONENTS:
+        assert getattr(net, name) == pytest.approx(getattr(sealed, name), abs=0.01), (
+            name
+        )
+    assert -net.total_eur == pytest.approx(-sealed.total_eur, abs=0.01)
+
+
+def test_replayed_day_without_a_gap_agrees_between_the_paths() -> None:
+    sealed, record, prices = _replay_day(())
+    net = _evaluation_components(sealed, record, prices)
+    _assert_paths_agree(sealed, net)
+
+
+def test_replayed_day_with_a_gap_quarter_agrees_between_the_paths() -> None:
+    sealed, record, prices = _replay_day((_GAP_QUARTER,))
+    assert sealed.estimated_quarters == 1
+    net = _evaluation_components(sealed, record, prices)
+    _assert_paths_agree(sealed, net)
+
+
+def test_a_gap_quarter_passed_as_measured_breaks_the_agreement() -> None:
+    """Counter-proof: flipped gap handling makes the comparison fail above 0.01."""
+    sealed, _gap_record, prices = _replay_day((_GAP_QUARTER,))
+    _, measured_record, _ = _replay_day(())  # same day, the gap quarter measured
+    net = _evaluation_components(
+        sealed, measured_record, prices, record_override=measured_record
+    )
+    differences = [
+        abs(getattr(net, name) - getattr(sealed, name)) for name in _COMPONENTS
+    ]
+    assert max(differences) > 0.01
+    with pytest.raises(AssertionError):
+        _assert_paths_agree(sealed, net)

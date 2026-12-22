@@ -217,3 +217,12 @@ def test_insight_is_pure(tmp_path):
     bad = tmp_path / "bad.py"
     bad.write_text("from homeassistant.core import HomeAssistant\n")
     assert _violations(tmp_path) == ["bad.py: homeassistant.core"]
+
+
+def test_week_key_is_the_same_across_the_local_year_boundary():
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    before = datetime(2026, 12, 31, 23, 45, tzinfo=tz)
+    after = datetime(2027, 1, 1, 0, 15, tzinfo=tz)
+    assert week_key(before) == week_key(after) == (2026, 53)
