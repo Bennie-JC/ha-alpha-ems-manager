@@ -38,7 +38,7 @@ OPTIONS = {"control_horizon_minutes": 35, "custom": [1, 2]}
 
 
 def _opts(entry):
-    """Options without the backup marker and the add-only 2.9 keys (incl. ev_control_stage)."""
+    """Options without the backup marker and the add-only 2.9 keys."""
     return {
         k: v
         for k, v in entry.options.items()
