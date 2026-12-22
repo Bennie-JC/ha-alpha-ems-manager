@@ -632,3 +632,30 @@ def test_price_revaluation_round_trips_and_stays_out_of_sums():
         price_revaluation_eur=float("nan"),
     )  # fmt: skip
     assert bad.price_revaluation_eur is None
+
+
+def test_baseline_gap_equal_and_unequal_baselines():
+    day = date(2026, 3, 1)
+    # actual 2.0, no-battery 2.0 + 0.7 saving -> equal baselines when cash = 0.7.
+    equal = _row(day, no_battery_cost=2.7, **_extras(cash_saving_eur=0.7))
+    assert equal.baseline_gap_eur == pytest.approx(0.0, abs=1e-9)
+    unequal = _row(day, no_battery_cost=2.7, **_extras(cash_saving_eur=1.0))
+    assert unequal.baseline_gap_eur == pytest.approx(0.3)
+    # A different no-battery cost (e.g. a house-load basis) would change the gap.
+    assert unequal.baseline_gap_eur != pytest.approx(1.0 - (3.0 - 2.0))
+    assert unequal.cash_saving_eur == 1.0 and unequal.net_result_eur == 1.9
+    assert decode_row(encode_row(unequal)) == unequal
+
+
+def test_baseline_gap_none_when_any_input_missing():
+    day = date(2026, 3, 1)
+    assert _row(day, **_extras(cash_saving_eur=None)).baseline_gap_eur is None
+    assert _row(day, no_battery_cost=None).baseline_gap_eur is None
+    assert _row(day, evaluation=_ev(realised=None)).baseline_gap_eur is None
+
+
+def test_old_row_without_baseline_gap_decodes_as_none():
+    old = encode_row(_row(date(2026, 3, 1)))
+    old.pop("baseline_gap_eur")
+    decoded = decode_row(old)
+    assert decoded is not None and decoded.baseline_gap_eur is None

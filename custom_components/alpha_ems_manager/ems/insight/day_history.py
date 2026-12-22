@@ -65,6 +65,8 @@ EXTRA_FIELDS = (
     "conversion_loss_eur",
     "cash_saving_eur",
     "gross_cash_saving_eur",
+    # Gap between the two zero-measurements of the row (see ``baseline_gap``).
+    "baseline_gap_eur",
     "stored_value_eur",
     "net_result_eur",
     # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
@@ -147,6 +149,9 @@ class FinanceDay:
     cash_saving_eur: float | None = None
     #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
     gross_cash_saving_eur: float | None = None
+    #: ``cash_saving_eur - (cost_without_battery_eur - actual_net_cost_eur)``:
+    #: the difference between the two baselines of the row (None when unknown).
+    baseline_gap_eur: float | None = None
     #: Sealed LP day: value of the change in stored energy.
     stored_value_eur: float | None = None
     #: Sealed LP day total (a return, not a cost).
@@ -298,6 +303,22 @@ def evaluation_fields(
     return values, reasons
 
 
+def baseline_gap(
+    cash_saving: float | None,
+    cost_without_battery: float | None,
+    actual_net_cost: float | None,
+) -> float | None:
+    """``cash_saving - (cost_without_battery - actual_net_cost)``, else ``None``.
+
+    ``cash_saving_eur`` comes from the net-return baseline (house load minus PV);
+    ``cost_without_battery_eur`` is measured on the AC load. The gap names the
+    difference between those two zero-measurements; it changes no other field.
+    """
+    if cash_saving is None or cost_without_battery is None or actual_net_cost is None:
+        return None
+    return cash_saving - (cost_without_battery - actual_net_cost)
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -356,6 +377,9 @@ def build_day_row(
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
         "gross_cash_saving_eur": None,
+        "baseline_gap_eur": baseline_gap(
+            _finite(cash_saving_eur), nb, values["actual_net_cost_eur"]
+        ),
         "soc_start_kwh": _finite(soc_start_kwh),
         "soc_end_kwh": _finite(soc_end_kwh),
         "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
