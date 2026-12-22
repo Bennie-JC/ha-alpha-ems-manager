@@ -45,6 +45,12 @@ while `cash_saving_eur` comes from the net-return baseline built on house load m
 PV. The gap (EUR, a return-minus-return difference) names the difference between them;
 0 means both baselines agree. It is information only, in no sum, and
 `cash_saving_eur` and `net_result_eur` are not redefined. Old rows decode it as `None`.
+Bridge from `saving_vs_baseline_eur`: `net_result_eur = saving_vs_baseline_eur +
+baseline_gap_eur - wear_eur + stored_value_eur` (the conversion loss cancels).
+`price_revaluation_eur` is information only and not a term. A worked example is in
+`docs/en/economics.md`. The day-boundary difference is derived from docs, not verified
+in code.
+
 The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
 Netting: under net metering the import and export prices of a step are the

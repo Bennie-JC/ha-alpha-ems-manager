@@ -238,6 +238,37 @@ De dagcijfers van de laatst afgesloten dag kunnen bewust in teken en grootte ver
 basiskosten min gerealiseerde kosten. Ze verschillen in SoC-herwaardering, definitie van
 de baseline en dagrand, dus vergelijk ze niet één op één.
 
+### Van `saving_vs_baseline_eur` naar `net_result_eur`
+
+De opgeslagen dagrij noemt elke term tussen de twee cijfers, dus je hoeft het verschil
+niet te raden. Tekens: `wear_eur` en `conversion_loss_eur` zijn positieve kosten; elke
+andere term is een opbrengst (positief is winst).
+
+| Stap | Veld | Teken | Synthetisch voorbeeld (EUR) |
+|---|---|---|---|
+| Start: baselinekosten min gerealiseerde kosten | `saving_vs_baseline_eur` (= `cost_without_battery_eur - actual_net_cost_eur`) | opbrengst | 1,20 |
+| plus het verschil tussen de twee nulmetingen | `baseline_gap_eur` | opbrengst | +0,35 |
+| = gerealiseerde contante besparing, netto van het omzettingsverlies | `cash_saving_eur` | opbrengst | 1,55 |
+| plus het omzettingsverlies (zit al in de netstromen) | `conversion_loss_eur` | positief bedrag | +0,10 |
+| = bruto contante besparing | `gross_cash_saving_eur` | opbrengst | 1,65 |
+| min het omzettingsverlies opnieuw | `conversion_loss_eur` | positief bedrag | -0,10 |
+| min batterijslijtage | `wear_eur` | positieve kosten | -0,30 |
+| plus de waarde van de opgeslagen energie | `stored_value_eur` | opbrengst | +0,45 |
+| = netto resultaat | `net_result_eur` | opbrengst | **1,70** |
+
+Korte vorm: `net_result_eur = saving_vs_baseline_eur + baseline_gap_eur - wear_eur +
+stored_value_eur` (1,20 + 0,35 - 0,30 + 0,45 = 1,70). Het omzettingsverlies valt weg, het
+wordt dus niet dubbel afgetrokken.
+
+`stored_value_eur` waardeert de verandering in opgeslagen energie, `soc_end_kwh -
+soc_start_kwh`, tegen `stored_value_rate_eur_kwh`. `price_revaluation_eur` (de herwaardering
+van de beginvoorraad) is alleen informatie en **geen** term van deze brug. De getallen
+hierboven zijn synthetisch, geen cijfers van een installatie.
+
+De brug start bij het eigen baselineverschil van de rij. De daggrens is nog een verschil
+tussen de cijfers. Dat komt uit de documentatie en is niet in code geverifieerd, en geen
+enkel veld splitst het uit.
+
 ### Welke bedragen mag je wél optellen?
 
 Daar is een attribuut voor: **`figure_basis`**. Dat noemt van elk bedrag op de sensor de
