@@ -110,6 +110,11 @@ def _day_prices(
     return stored, SOURCE_STORED if stored else None
 
 
+#: Evidence section that carries the price coverage of a closed day until the
+#: finance row exists (the row is sealed on a later refresh than the close).
+SECTION_PRICE_COVERAGE = "price_coverage"
+
+
 def _store_price_coverage(
     coord: Any,
     day: date,
@@ -117,30 +122,65 @@ def _store_price_coverage(
     expected: int,
     source: str | None,
 ) -> None:
-    """Record price source, coverage and tariff in the finance row; never raises."""
+    """Persist price source, coverage and tariff of ``day``; never raises.
+
+    The figures go to the day's evidence record first, so a finance row sealed
+    after the close still gets them (``apply_price_coverage``); a row that
+    already exists is completed at once.
+    """
     try:
-        finance = getattr(coord, "finance_day_store", None)
-        if finance is None:
-            return
         options = entry_options(coord)
-        supplier, contract = (
-            options.get(CONF_SUPPLIER_ID),
-            options.get(CONF_CONTRACT_ID),
-        )
+        supplier = options.get(CONF_SUPPLIER_ID)
+        contract = options.get(CONF_CONTRACT_ID)
         tariff = f"{supplier}:{contract}" if supplier and contract else None
-        reasons = {"priced_quarters": "partial_coverage"} if priced < expected else None
-        finance.complete_extra_fields(
-            day.isoformat(),
-            {
-                "priced_quarters": priced,
-                "expected_quarters": expected,
-                "price_source": source,
-                "tariff": tariff,
-            },
-            reasons,
-        )
+        record: dict[str, Any] = {
+            "priced_quarters": priced,
+            "expected_quarters": expected,
+            "price_source": source,
+            "tariff": tariff,
+            "reasons": (
+                {"priced_quarters": "partial_coverage"} if priced < expected else {}
+            ),
+        }
+        evidence = getattr(coord, "evidence_store", None)
+        if evidence is not None:
+            evidence.merge_section(day.isoformat(), SECTION_PRICE_COVERAGE, record)
+        else:
+            finance = getattr(coord, "finance_day_store", None)
+            if finance is not None:
+                finance.complete_extra_fields(
+                    day.isoformat(), record, record["reasons"]
+                )
+            return
+        apply_price_coverage(coord, day)
     except Exception:
         _LOGGER.debug("Price coverage of %s not stored", day, exc_info=True)
+
+
+def apply_price_coverage(coord: Any, day: date | str) -> bool:
+    """Fill the coverage fields of the finance row of ``day`` from the evidence.
+
+    Used at the close (row already sealed) and right after a row is sealed
+    (close came first). Only absent values are set. Never raises.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        record = (evidence.get_day(iso) or {}).get(SECTION_PRICE_COVERAGE)
+        if not isinstance(record, dict):
+            return False
+        reasons = record.get("reasons")
+        return bool(
+            finance.complete_extra_fields(
+                iso, record, reasons if isinstance(reasons, dict) else None
+            )
+        )
+    except Exception:
+        _LOGGER.debug("Price coverage of %s not applied", day, exc_info=True)
+        return False
 
 
 def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
@@ -165,6 +205,7 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
         if finance is None or evidence is None:
             return False
         iso = day.isoformat() if isinstance(day, date) else str(day)
+        apply_price_coverage(coord, iso)
         evaluation = read_evaluation_record(evidence.get_day(iso))
         if evaluation is None:
             return False

@@ -615,3 +615,37 @@ def test_a_not_computed_day_still_records_its_coverage() -> None:
     _run(coord)
     row = coord.finance_day_store.get_row(DAY.isoformat())
     assert row["priced_quarters"] == 6 and row["price_source"] == "capture"
+
+
+def test_coverage_survives_a_close_that_comes_before_the_seal() -> None:
+    """The normal order: the day closes first, the finance row is sealed later."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_CONTRACT_ID,
+        CONF_SUPPLIER_ID,
+    )
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    coord = _finance_coord()
+    coord.entry.options = {CONF_SUPPLIER_ID: "sup", CONF_CONTRACT_ID: "con"}
+    iso = DAY.isoformat()
+    del coord.finance_day_store._days[iso]  # no row yet at close
+    coord._prices_for_day = lambda day, count: (
+        [0.1, None, 0.1, 0.1, 0.1, 0.1],
+        [0.0] * 6,
+        "live_forecast",
+    )
+    _run(coord)
+    assert coord.finance_day_store.get_row(iso) is None
+
+    coord._no_battery_cost = lambda r, d, lim: (1.0, "")
+    coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: ())
+    )
+    coord.integration_version = "9.9.9"
+    AlphaEmsCoordinator._seal_finance_row(coord, DAY, coord.store.days[DAY], None)
+    row = coord.finance_day_store.get_row(iso)
+    assert row is not None
+    assert (row["priced_quarters"], row["expected_quarters"]) == (5, 6)
+    assert row["price_source"] == "live_forecast" and row["tariff"] == "sup:con"
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
