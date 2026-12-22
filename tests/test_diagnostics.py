@@ -2746,6 +2746,7 @@ def test_wear_evidence_breakdown_block_is_none_safe_and_counts_only() -> None:
         "below_min_step_quarters": 1,
         "no_step_data": 0,
         "min_step_quarters": 72,
+        "backfilled_days": 0,
         "dropped_on_restore": 2,
     }
 
