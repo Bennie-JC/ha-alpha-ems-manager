@@ -35,6 +35,9 @@ from .ems.insight.day_history import (
     EXTRA_FIELDS,
 )
 
+#: Split fields completed after the seal, from the regret of the day close.
+SPLIT_FIELDS = ("missed_execution_eur", "missed_planning_eur")
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -131,11 +134,18 @@ class FinanceDayStore:
             return False
         existing = self._days.get(day)
         if existing is not None:
-            # The shadow field is completed after the seal (set once).
-            if existing == row or (
-                row.get("shadow_missed") is None
-                and {**existing, "shadow_missed": None} == row
-            ):
+            # These fields are completed after the seal (set once).
+            late = [
+                name
+                for name in ("shadow_missed", *SPLIT_FIELDS)
+                if row.get(name) is None
+            ]
+            masked = {**existing, **dict.fromkeys(late)}
+            if isinstance(existing.get("reasons"), dict):
+                masked["reasons"] = {
+                    k: v for k, v in existing["reasons"].items() if k not in late
+                }
+            if existing == row or masked == row:
                 return True
             self._ignored += 1
             return False

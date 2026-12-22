@@ -17519,6 +17519,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # The day may have closed first: its coverage waits in the evidence.
             insight_missed.apply_price_coverage(self, iso)
             insight_missed.apply_shadow_missed(self, iso)
+            insight_missed.apply_missed_split(self, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
 
