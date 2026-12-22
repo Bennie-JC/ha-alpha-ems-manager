@@ -17,6 +17,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.const import (
     CONF_CONTROL_MODE,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
@@ -134,7 +135,8 @@ async def test_an_older_minor_adds_only_the_steering_key(
         "contract_id": "dynamic",
         "value_origin": {},
     }
-    assert not EV_KEYS & set(stored.options)
+    # The stage key is the one EV key the migration stores (asserted above).
+    assert not (EV_KEYS - {CONF_EV_CONTROL_STAGE}) & set(stored.options)
 
 
 async def test_entity_and_unique_ids_are_stable_across_a_reload(
