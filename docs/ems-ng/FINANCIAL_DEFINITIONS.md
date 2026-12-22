@@ -38,6 +38,13 @@ and `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur +
 stored_value_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive
 costs; the other terms are returns. The loss is not subtracted twice (it is
 already inside `cash_saving_eur`) and `net_result_eur` is unchanged.
+Baseline gap: `baseline_gap_eur = cash_saving_eur - (cost_without_battery_eur -
+actual_net_cost_eur)`, `None` when any of the three is `None`. The row carries two
+zero-measurements: `cost_without_battery_eur` is measured on the real AC load,
+while `cash_saving_eur` comes from the net-return baseline built on house load minus
+PV. The gap (EUR, a return-minus-return difference) names the difference between them;
+0 means both baselines agree. It is information only, in no sum, and
+`cash_saving_eur` and `net_result_eur` are not redefined. Old rows decode it as `None`.
 The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
 Netting: under net metering the import and export prices of a step are the

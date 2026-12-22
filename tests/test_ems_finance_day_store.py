@@ -823,3 +823,25 @@ async def test_seal_row_price_revaluation_none_without_previous_rate(
             coord, date.fromisoformat(iso), None, None
         )
         assert store.get_row(iso)["price_revaluation_eur"] is None, iso
+
+
+async def test_complete_wear_fields_fills_baseline_gap(hass: HomeAssistant) -> None:
+    """The gap is derived once cash_saving_eur arrives; a legacy row stays None."""
+    store = await _restart(hass)
+    sealed = _sealed_row()
+    sealed["actual_net_cost_eur"] = 2.0
+    sealed["cost_without_battery_eur"] = 4.5
+    assert sealed["baseline_gap_eur"] is None
+    assert store.put_row(WEAR_DAY, sealed)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES) is True
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    # cash 2.0 - (4.5 - 2.0) = -0.5
+    assert row["baseline_gap_eur"] == pytest.approx(-0.5)
+    legacy = _sealed_row()
+    legacy.pop("baseline_gap_eur")
+    other = "2026-06-02"
+    assert store.put_row(other, legacy)
+    assert store.complete_wear_fields(other, WEAR_VALUES) is True
+    # No baselines on that row: the gap stays unknown.
+    assert store.get_row(other).get("baseline_gap_eur") is None
