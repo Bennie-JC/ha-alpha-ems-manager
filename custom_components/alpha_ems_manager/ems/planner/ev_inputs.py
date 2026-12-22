@@ -63,6 +63,8 @@ class EvState:
     energy_health: str | None = None
     #: Manual "charge now": reach the target as soon as possible (see below).
     charge_now: bool = False
+    #: Option key that decided ``connected`` (diagnostics), else None.
+    connected_source: str | None = None
 
 
 @dataclass(frozen=True)
