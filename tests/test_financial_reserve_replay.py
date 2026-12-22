@@ -47,32 +47,38 @@ _PLAN_BENEFIT_EUR = 0.5  # known benefit of the hold and of the charge
 _SOC_GAIN_PCT = 8.0  # per charge quarter on the 10 kWh stand-in
 
 
-def _replay_view() -> LpPlanView:
+def _replay_view(
+    anchor: datetime = _ANCHOR,
+    charge_quarters: tuple[int, ...] = _CHARGE_QUARTERS,
+    first_discharge: int = _FIRST_DISCHARGE,
+    last_discharge: int = _LAST_DISCHARGE,
+    steps_n: int = _STEPS,
+    soc_gain_kwh: float = 0.8,
+) -> LpPlanView:
     steps = []
     soc_kwh = 3.0
-    for i in range(_STEPS):
-        if i in _CHARGE_QUARTERS:
+    for i in range(steps_n):
+        if i in charge_quarters:
             steps.append(_plan_step(i, charge=_CHARGE_AC_KWH))
-        elif _FIRST_DISCHARGE <= i <= _LAST_DISCHARGE:
+        elif first_discharge <= i <= last_discharge:
             steps.append(_plan_step(i, discharge=1.0))
         else:
             steps.append(_plan_step(i))
-        if i in _CHARGE_QUARTERS:
-            soc_kwh += 0.8
+        if i in charge_quarters:
+            soc_kwh += soc_gain_kwh
         steps[-1].soc_kwh = soc_kwh
-    import_price = tuple(0.30 if i in _CHARGE_QUARTERS else 0.28 for i in range(_STEPS))
+    import_price = tuple(0.30 if i in charge_quarters else 0.28 for i in range(steps_n))
     export_price = tuple(
-        0.38 if _FIRST_DISCHARGE <= i <= _LAST_DISCHARGE else 0.05
-        for i in range(_STEPS)
+        0.38 if first_discharge <= i <= last_discharge else 0.05 for i in range(steps_n)
     )
     return LpPlanView(
-        anchor=_ANCHOR,
+        anchor=anchor,
         step_h=0.25,
         plan=SimpleNamespace(steps=tuple(steps), simultaneous_steps=()),
         import_price=import_price,
         export_price=export_price,
-        load_kwh=(0.1,) * _STEPS,
-        pv_kwh=(0.0,) * _STEPS,
+        load_kwh=(0.1,) * steps_n,
+        pv_kwh=(0.0,) * steps_n,
         soc0_kwh=3.0,
     )
 
@@ -94,19 +100,33 @@ def _clean_writer(s, emergency) -> None:
     w._real.last_level = floor
 
 
-async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
+async def _replay(
+    s,
+    emergency,
+    *,
+    until_discharge: bool = False,
+    anchor: datetime = _ANCHOR,
+    charge_quarters: tuple[int, ...] = _CHARGE_QUARTERS,
+    first_discharge: int = _FIRST_DISCHARGE,
+    last_discharge: int = _LAST_DISCHARGE,
+    steps_n: int = _STEPS,
+    soc_gain_pct: float = _SOC_GAIN_PCT,
+    soc_gain_kwh: float = 0.8,
+) -> dict:
     """Run every quarter; return the per-quarter evidence.
 
     ``until_discharge`` asserts no end and a raised reserve in every hold quarter
     up to the valuable discharge; otherwise only up to the 12 h raise limit.
     """
     soc = [60.4]
-    view = _replay_view()
+    view = _replay_view(
+        anchor, charge_quarters, first_discharge, last_discharge, steps_n, soc_gain_kwh
+    )
     _real_step_setup(s, view, soc, emergency)
     _clean_writer(s, emergency)
     rows = lp_series_rows(view, None, True)
     actions = [r["action"] for r in rows]
-    assert [i for i, a in enumerate(actions) if a == "charge"] == list(_CHARGE_QUARTERS)
+    assert [i for i, a in enumerate(actions) if a == "charge"] == list(charge_quarters)
     writer = s.coord.backup_reserve
     ends = 0
     last_end_counter = writer.snapshot()["writes_today_financial_end"]
@@ -115,16 +135,17 @@ async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
     cap_end = (
         datetime.max.replace(tzinfo=UTC)
         if until_discharge
-        else _ANCHOR + timedelta(minutes=1, seconds=FINANCIAL_MAX_RAISE_S)
+        else anchor + timedelta(minutes=1, seconds=FINANCIAL_MAX_RAISE_S)
     )
     max_fin = max_total = 0
     writes_prev = len(s.hub.writes)
     anchor_prev = None
-    first_cap = _ANCHOR + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    first_cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
     charge_fin_writes = 0
     refresh_at: list[int] = []
-    for i in range(_FIRST_DISCHARGE):
-        now = _ANCHOR + timedelta(minutes=15 * i + 1)
+    until_seen: list[int] = []
+    for i in range(first_discharge):
+        now = anchor + timedelta(minutes=15 * i + 1)
         s.coord.decision_explanation = SimpleNamespace(
             action=actions[i], benefit_eur=_PLAN_BENEFIT_EUR
         )
@@ -146,7 +167,7 @@ async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
         # The daily counters reset at midnight: count the register writes.
         new_writes = len(s.hub.writes) - writes_prev
         writes_prev = len(s.hub.writes)
-        if new_writes and i in _CHARGE_QUARTERS:
+        if new_writes and i in charge_quarters:
             charge_fin_writes += new_writes
         # The refresh is the new anchor of the raise after the 12 h limit: the
         # level is unchanged, so no register write is needed, but the end moves
@@ -163,14 +184,21 @@ async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
             assert until <= now + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
             assert new_writes == 0, "the refresh needs no extra write"
         anchor_prev = anchor_now
+        until_raw = counters.get("financial_until")
+        if until_raw and anchor_now is not None:
+            # Each raise ends at most the 12 h limit after it was written.
+            assert datetime.fromisoformat(until_raw) <= anchor_now + timedelta(
+                seconds=FINANCIAL_MAX_RAISE_S
+            ), i
+            until_seen.append(i)
         if now < cap_end:
             ends_in_window = ends
             assert ends == 0, f"financial_end written in quarter {i}"
         if actions[i] == "hold" and now < cap_end:
             held[i] = writer.financial_raised_level
             assert held[i] is not None, f"reserve not raised in quarter {i}"
-        if i in _CHARGE_QUARTERS:
-            soc[0] += _SOC_GAIN_PCT
+        if i in charge_quarters:
+            soc[0] += soc_gain_pct
     addresses = {a for a, _ in s.hub.writes}
     assert addresses <= {BACKUP_RESERVE_WRITE_REGISTER}
     return {
@@ -180,6 +208,7 @@ async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
         "held": held,
         "charge_fin_writes": charge_fin_writes,
         "refresh_at": refresh_at,
+        "until_seen": until_seen,
     }
 
 
@@ -281,3 +310,73 @@ async def test_no_refresh_when_the_slot_is_spent(
     with pytest.raises(AssertionError):
         await _replay(setup, 20.0, until_discharge=True)
     assert writer.snapshot()["writes_today_financial"] <= 2
+
+
+# Winter cycle: a 12-quarter night charge (01:00-04:00 UTC), planned holds, then
+# a valuable evening discharge 15 to 17 h after the charge start.
+_WINTER_ANCHOR = datetime(2026, 12, 19, 0, 45, tzinfo=UTC)
+_WINTER_CHARGE = tuple(range(1, 13))  # 01:00 .. 03:45
+_WINTER_SOC_PCT = 2.5  # per charge quarter on the 10 kWh stand-in
+_WINTER_SOC_KWH = 0.25
+
+
+@pytest.mark.parametrize("peak_h", [15, 16, 17])
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_winter_cycle_hold_lasts_until_the_evening_peak(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    peak_h,
+) -> None:
+    """12 charge quarters, holds, and one refresh at the 12 h limit, no early end."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    first = _WINTER_CHARGE[0] + 4 * peak_h  # quarters after the anchor
+    # The whole cycle stays inside one UTC day: no daily-budget rollover occurs,
+    # so the per-day counters are never reset by midnight during the replay.
+    peak_start = _WINTER_ANCHOR + timedelta(minutes=15 * first)
+    assert peak_start.date() == _WINTER_ANCHOR.date()
+    out = await _replay(
+        setup,
+        emergency,
+        until_discharge=True,
+        anchor=_WINTER_ANCHOR,
+        charge_quarters=_WINTER_CHARGE,
+        first_discharge=first,
+        last_discharge=first + 3,
+        steps_n=first + 6,
+        soc_gain_pct=_WINTER_SOC_PCT,
+        soc_gain_kwh=_WINTER_SOC_KWH,
+    )
+    assert out["ends"] == 0  # no financial_end before the peak
+    assert out["max_fin"] <= FINANCIAL_MAX_WRITES_PER_DAY
+    assert out["max_total"] <= MAX_WRITES_PER_DAY
+    assert out["charge_fin_writes"] <= 1  # at most one write during the charge
+    assert len(out["refresh_at"]) == 1  # exactly one refresh after 12 h
+    assert out["held"]  # planned holds exist
+    assert all(level is not None for level in out["held"].values())
+    assert out["until_seen"]  # the 12 h bound was checked on live raises
+    # Every quarter between the charge end and the peak is a raised hold.
+    assert set(out["held"]) >= set(range(_WINTER_CHARGE[-1] + 1, first))
+
+
+async def test_winter_cycle_fails_without_refresh_at_the_cap(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Mutation (b): without the refresh at the cap the winter replay is red."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(mod, "next_value_discharge", lambda *a, **k: None)
+    first = _WINTER_CHARGE[0] + 4 * 16
+    with pytest.raises(AssertionError):
+        await _replay(
+            setup,
+            20.0,
+            until_discharge=True,
+            anchor=_WINTER_ANCHOR,
+            charge_quarters=_WINTER_CHARGE,
+            first_discharge=first,
+            last_discharge=first + 3,
+            steps_n=first + 6,
+            soc_gain_pct=_WINTER_SOC_PCT,
+            soc_gain_kwh=_WINTER_SOC_KWH,
+        )
