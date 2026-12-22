@@ -242,6 +242,35 @@ def test_old_row_without_wear_rate_keys_decodes_unchanged():
     assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
 
 
+def test_soc_and_stored_value_rate_round_trip_and_stay_out_of_sums():
+    plain = _row(date(2026, 3, 1))
+    assert plain.soc_start_kwh is None and plain.stored_value_rate_eur_kwh is None
+    row = _row(
+        date(2026, 3, 1),
+        soc_start_kwh=2.0,
+        soc_end_kwh=6.5,
+        stored_value_rate_eur_kwh=0.12,
+    )
+    data = encode_row(row)
+    assert data["soc_start_kwh"] == 2.0 and data["soc_end_kwh"] == 6.5
+    assert data["stored_value_rate_eur_kwh"] == 0.12
+    assert decode_row(data) == row
+    assert row.complete == plain.complete and row.reasons == plain.reasons
+    for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
+        assert name not in NUMERIC_FIELDS
+    assert aggregate([row], "year") == aggregate([plain], "year")
+
+
+def test_old_row_without_soc_keys_decodes_as_none():
+    data = encode_row(_row(date(2026, 3, 1)))
+    for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
+        del data[name]
+    back = decode_row(data)
+    assert back.soc_start_kwh is None and back.soc_end_kwh is None
+    assert back.stored_value_rate_eur_kwh is None
+    assert back.complete and back.reasons == {}
+
+
 def test_sum_check_passes_and_fails():
     assert sum_check(2.0, 0.5, 0.25, 1.75) == ("ok", pytest.approx(0.0))
     status, diff = sum_check(2.0, 0.5, 0.25, 1.5)

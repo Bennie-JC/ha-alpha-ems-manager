@@ -1062,6 +1062,11 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
             "cash_saving_eur": sealed.import_saving_eur + sealed.export_gain_eur,
             "stored_value_eur": sealed.soc_adjust_eur,
             "net_result_eur": sealed.total_eur,
+            "soc_start_kwh": getattr(sealed, "soc_start_kwh", None),
+            "soc_end_kwh": getattr(sealed, "soc_end_kwh", None),
+            "stored_value_rate_eur_kwh": getattr(
+                sealed, "stored_value_rate_eur_kwh", None
+            ),
         }
     return None
 
@@ -17540,6 +17545,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sealed_values = _sealed_day_values(self, iso)
             wear = throughput = wear_rate = cpy_known = None
             cash_saving = stored_value = net_result = None
+            soc_start = soc_end = value_rate = None
             if sealed_values is not None:
                 wear = sealed_values["wear_eur"]
                 throughput = sealed_values["throughput_dc_kwh"]
@@ -17548,6 +17554,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cash_saving = sealed_values["cash_saving_eur"]
                 stored_value = sealed_values["stored_value_eur"]
                 net_result = sealed_values["net_result_eur"]
+                soc_start = sealed_values["soc_start_kwh"]
+                soc_end = sealed_values["soc_end_kwh"]
+                value_rate = sealed_values["stored_value_rate_eur_kwh"]
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             row = build_day_row(
                 day,
@@ -17567,6 +17576,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cash_saving_eur=cash_saving,
                 stored_value_eur=stored_value,
                 net_result_eur=net_result,
+                soc_start_kwh=soc_start,
+                soc_end_kwh=soc_end,
+                stored_value_rate_eur_kwh=value_rate,
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.
