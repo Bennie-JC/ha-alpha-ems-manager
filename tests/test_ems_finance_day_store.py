@@ -378,3 +378,41 @@ async def test_complete_row_leaves_unknown_day_readonly_and_unusable_values(
     store._read_only = True
     assert store.complete_row("2026-06-01", _EVAL, {}) is False
     assert store.get_row("2026-06-01")["missed_eur"] is None
+
+
+async def test_complete_extra_fields_fills_only_absent_values(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    store.put_row("2026-06-01", _open_row("2026-06-01"))
+    fields = {
+        "priced_quarters": 90,
+        "expected_quarters": 96,
+        "price_source": "capture",
+        "tariff": "sup:con",
+        "actual_net_cost_eur": 99.0,  # not an extra field: never written
+    }
+    assert store.complete_extra_fields(
+        "2026-06-01", fields, {"priced_quarters": "partial_coverage"}
+    )
+    row = store.get_row("2026-06-01")
+    assert row["priced_quarters"] == 90 and row["tariff"] == "sup:con"
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
+    assert row["actual_net_cost_eur"] is None
+    # Never overwrites an existing value; nothing changed -> False.
+    again = {**fields, "priced_quarters": 96, "price_source": "other"}
+    assert store.complete_extra_fields("2026-06-01", again) is False
+    assert store.get_row("2026-06-01") == row
+
+
+async def test_complete_extra_fields_unknown_day_unusable_and_read_only(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    store.put_row("2026-06-01", _open_row("2026-06-01"))
+    assert store.complete_extra_fields("2026-06-02", {"tariff": "a:b"}) is False
+    bad = {"priced_quarters": float("nan"), "tariff": "", "price_source": True}
+    assert store.complete_extra_fields("2026-06-01", bad) is False
+    store._read_only = True
+    assert store.complete_extra_fields("2026-06-01", {"tariff": "a:b"}) is False
+    assert store.get_row("2026-06-01")["tariff"] is None

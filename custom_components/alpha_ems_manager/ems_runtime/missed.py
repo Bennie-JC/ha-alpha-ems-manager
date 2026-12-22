@@ -15,7 +15,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..const import CONF_PV_CURTAIL_SUPPORTED
+from ..const import CONF_CONTRACT_ID, CONF_PV_CURTAIL_SUPPORTED, CONF_SUPPLIER_ID
 from ..ems.assets.pv import InverterSpec
 from ..ems.insight.baseline import (
     self_consumption_net_return,
@@ -54,8 +54,13 @@ from ..ems_insight_inputs import (
     build_missed_problem,
     count_covered_quarters,
 )
+from ..storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
+
+#: ``price_source`` of the two fallbacks when ``_prices_for_day`` resolves nothing.
+SOURCE_CAPTURE = "capture"
+SOURCE_STORED = "stored_quarters"
 
 
 def on_day_close(coord: Any, day: date, tz: Any) -> None:
@@ -68,24 +73,74 @@ def on_day_close(coord: Any, day: date, tz: Any) -> None:
         )
 
 
-def _day_prices(coord: Any, day: date, tz: Any) -> dict[Any, tuple[float, float]]:
-    """Quarter prices of ``day``: the in-memory capture, else the stored quarters.
+def _day_prices(
+    coord: Any, day: date, interval_count: int, tz: Any
+) -> tuple[dict[Any, tuple[float, float]], str | None]:
+    """Quarter prices of ``day`` from ONE source, with the source's name.
 
-    The stored quarters are priced from the price options (feed-in fee per kWh,
-    netting regime of the day), as the price sensors are; never the fixed fee.
+    First the same resolution the realised window uses (``_prices_for_day``);
+    its ``basis`` is the source name. Only when that resolves nothing: the
+    in-memory capture (``capture``), else the stored quarters priced from the
+    price options (``stored_quarters``). Quarters of two sources are never
+    mixed. The source is ``None`` when no quarter was found.
     """
+    try:
+        resolved = coord._prices_for_day(day, interval_count)
+    except Exception:
+        resolved = None
+    if resolved is not None:
+        buy, sell, basis = resolved
+        return {
+            interval_start_utc(day, i, tz): (buy[i], sell[i])
+            for i in range(min(interval_count, len(buy), len(sell)))
+            if buy[i] is not None and sell[i] is not None
+        }, str(basis)
     prices = dict(coord._day_prices.get(day, {}))
     if prices:
-        return prices
+        return prices, SOURCE_CAPTURE
     try:
         rows = coord.display_price_rows()
     except Exception:
-        return {}
-    return {
+        return {}, None
+    stored = {
         start: (imp, exp)
         for start, _market, imp, exp in rows
         if imp is not None and exp is not None and start.astimezone(tz).date() == day
     }
+    return stored, SOURCE_STORED if stored else None
+
+
+def _store_price_coverage(
+    coord: Any,
+    day: date,
+    priced: int,
+    expected: int,
+    source: str | None,
+) -> None:
+    """Record price source, coverage and tariff in the finance row; never raises."""
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        if finance is None:
+            return
+        options = entry_options(coord)
+        supplier, contract = (
+            options.get(CONF_SUPPLIER_ID),
+            options.get(CONF_CONTRACT_ID),
+        )
+        tariff = f"{supplier}:{contract}" if supplier and contract else None
+        reasons = {"priced_quarters": "partial_coverage"} if priced < expected else None
+        finance.complete_extra_fields(
+            day.isoformat(),
+            {
+                "priced_quarters": priced,
+                "expected_quarters": expected,
+                "price_source": source,
+                "tariff": tariff,
+            },
+            reasons,
+        )
+    except Exception:
+        _LOGGER.debug("Price coverage of %s not stored", day, exc_info=True)
 
 
 def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
@@ -226,7 +281,10 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         if record is None:
             return
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
-        prices = _day_prices(coord, day, tz)
+        prices, price_source = _day_prices(coord, day, record.interval_count, tz)
+        _store_price_coverage(
+            coord, day, len(prices), record.interval_count, price_source
+        )
         previous = coord.store.days.get(day - timedelta(days=1))
         prev_soc = None
         if previous is not None and previous.interval_count > 0:

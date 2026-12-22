@@ -515,3 +515,103 @@ def test_no_battery_capacity_carries_no_count_keys() -> None:
     assert stored["realised_cost_eur"]["reason"] == "no_battery_capacity"
     assert "coverage_quarters" not in stored
     assert "min_coverage_quarters" not in stored
+
+
+def _spy_inputs(coord: Any) -> dict[str, Any]:
+    """Run the close and return the prices ``build_day_inputs`` received."""
+    seen: dict[str, Any] = {}
+    real = missed_mod.build_day_inputs
+
+    def spy(record: Any, prices: Any, *args: Any) -> Any:
+        seen["prices"] = dict(prices)
+        return real(record, prices, *args)
+
+    with patch.object(missed_mod, "build_day_inputs", spy):
+        _run(coord)
+    return seen
+
+
+def _with_resolved(coord: Any, buy: list[Any], sell: list[Any]) -> None:
+    coord._prices_for_day = lambda day, count: (buy, sell, "live_forecast")
+
+
+def test_the_evaluation_uses_the_prices_of_the_realised_window() -> None:
+    """AC-2: a half-day capture with other values changes nothing."""
+    coord = _finance_coord()
+    buy = [0.11, 0.12, 0.13, 0.14, 0.15, 0.16]
+    sell = [0.01] * 6
+    _with_resolved(coord, buy, sell)
+    coord._day_prices[DAY] = {
+        interval_start_utc(DAY, i, TZ): (9.0, 9.0) for i in range(3)
+    }
+    seen = _spy_inputs(coord)
+    assert seen["prices"] == {
+        interval_start_utc(DAY, i, TZ): (buy[i], sell[i]) for i in range(6)
+    }
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["price_source"] == "live_forecast"
+    assert (row["priced_quarters"], row["expected_quarters"]) == (6, 6)
+    assert "priced_quarters" not in row["reasons"]
+
+
+def test_a_quarter_without_both_prices_is_not_priced_and_marks_partial() -> None:
+    coord = _finance_coord()
+    _with_resolved(coord, [0.1, None, 0.1, 0.1, 0.1, 0.1], [0.0] * 6)
+    _run(coord)
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert (row["priced_quarters"], row["expected_quarters"]) == (5, 6)
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
+
+
+def test_fallback_prices_the_day_from_the_capture_alone() -> None:
+    """AC-3: no resolved prices -> the capture, never a union with stored rows."""
+    coord = _finance_coord()
+    coord._prices_for_day = lambda day, count: None
+    stored = [(interval_start_utc(DAY, i, TZ), 0.1, 7.0, 7.0) for i in range(6)]
+    coord.display_price_rows = lambda: stored
+    capture = {interval_start_utc(DAY, i, TZ): (IMP[i], 0.0) for i in range(3)}
+    coord._day_prices[DAY] = capture
+    seen = _spy_inputs(coord)
+    assert seen["prices"] == capture
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["price_source"] == "capture"
+    assert row["priced_quarters"] == 3
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
+
+
+def test_fallback_without_a_capture_uses_the_stored_quarters_alone() -> None:
+    coord = _finance_coord()
+    coord._prices_for_day = lambda day, count: None
+    coord._day_prices[DAY] = {}
+    stored = [
+        (interval_start_utc(DAY, i, TZ), 0.1, 0.2 + i / 100, 0.0) for i in range(6)
+    ]
+    coord.display_price_rows = lambda: stored
+    seen = _spy_inputs(coord)
+    assert seen["prices"] == {s: (imp, exp) for s, _m, imp, exp in stored}
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["price_source"] == "stored_quarters"
+    assert row["priced_quarters"] == 6
+
+
+def test_the_row_stores_the_tariff_identifier_only() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        CONF_CONTRACT_ID,
+        CONF_SUPPLIER_ID,
+    )
+
+    coord = _finance_coord()
+    coord.entry.options = {CONF_SUPPLIER_ID: "sup", CONF_CONTRACT_ID: "con"}
+    _run(coord)
+    assert coord.finance_day_store.get_row(DAY.isoformat())["tariff"] == "sup:con"
+    other = _finance_coord()
+    _run(other)
+    assert other.finance_day_store.get_row(DAY.isoformat())["tariff"] is None
+
+
+def test_a_not_computed_day_still_records_its_coverage() -> None:
+    coord = _finance_coord()
+    coord.config.battery_capacity_kwh = None
+    _run(coord)
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["priced_quarters"] == 6 and row["price_source"] == "capture"

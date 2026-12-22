@@ -301,3 +301,20 @@ def test_extras_do_not_change_completeness_or_aggregates():
         assert aggregate(extra, by) == aggregate(plain, by)
     assert all(r.complete for r in extra)
     assert not set(EXTRA_FIELDS) & set(NUMERIC_FIELDS)
+
+
+def test_coverage_fields_round_trip_and_old_rows_decode_to_none():
+    row = _row(date(2026, 3, 1))
+    data = encode_row(row)
+    data.update(
+        priced_quarters=90, expected_quarters=96, price_source="live", tariff="a:b"
+    )
+    back = decode_row(data)
+    assert (back.priced_quarters, back.expected_quarters) == (90, 96)
+    assert back.price_source == "live" and back.tariff == "a:b"
+    assert isinstance(back.priced_quarters, int)
+    for name in ("priced_quarters", "expected_quarters", "price_source", "tariff"):
+        data.pop(name)
+    old = decode_row(data)
+    assert old.priced_quarters is None and old.tariff is None
+    assert old.actual_net_cost_eur == row.actual_net_cost_eur

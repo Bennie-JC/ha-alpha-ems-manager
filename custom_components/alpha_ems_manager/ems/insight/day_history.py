@@ -52,7 +52,15 @@ EXTRA_FIELDS = (
     "net_result_eur",
     "sum_check",
     "sum_check_diff_eur",
+    # Price coverage of the evaluation, written when the day is closed.
+    "priced_quarters",
+    "expected_quarters",
+    "price_source",
+    "tariff",
 )
+#: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
+TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff")
+COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters")
 #: Tolerance of the sum check, in EUR.
 SUM_CHECK_TOLERANCE_EUR = 0.01
 SUM_CHECK_OK = "ok"
@@ -92,6 +100,12 @@ class FinanceDay:
     sum_check: str | None = None
     #: Signed difference of that check (computed minus net), EUR.
     sum_check_diff_eur: float | None = None
+    #: Quarters of the day with both prices, the quarters the day has, where the
+    #: prices came from and the tariff identifier (``supplier:contract``).
+    priced_quarters: int | None = None
+    expected_quarters: int | None = None
+    price_source: str | None = None
+    tariff: str | None = None
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -266,11 +280,16 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
     source = data.get("efficiency_source")
     cpy_known = data.get("wear_cpy_known")
     values = {name: _finite(data.get(name)) for name in NUMERIC_FIELDS}
-    extras: dict[str, Any] = {
-        name: _finite(data.get(name)) for name in EXTRA_FIELDS if name != "sum_check"
-    }
-    check = data.get("sum_check")
-    extras["sum_check"] = check if isinstance(check, str) else None
+    extras: dict[str, Any] = {}
+    for name in EXTRA_FIELDS:
+        raw = data.get(name)
+        if name in TEXT_EXTRA_FIELDS:
+            extras[name] = raw if isinstance(raw, str) else None
+        elif name in COUNT_EXTRA_FIELDS:
+            count = _finite(raw)
+            extras[name] = None if count is None else int(count)
+        else:
+            extras[name] = _finite(raw)
     row_reasons = {
         str(k): str(v)
         for k, v in (reasons if isinstance(reasons, Mapping) else {}).items()
