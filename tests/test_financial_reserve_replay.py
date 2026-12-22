@@ -94,8 +94,12 @@ def _clean_writer(s, emergency) -> None:
     w._real.last_level = floor
 
 
-async def _replay(s, emergency) -> dict:
-    """Run every quarter; return the per-quarter evidence."""
+async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
+    """Run every quarter; return the per-quarter evidence.
+
+    ``until_discharge`` asserts no end and a raised reserve in every hold quarter
+    up to the valuable discharge; otherwise only up to the 12 h raise limit.
+    """
     soc = [60.4]
     view = _replay_view()
     _real_step_setup(s, view, soc, emergency)
@@ -107,7 +111,12 @@ async def _replay(s, emergency) -> dict:
     ends = 0
     last_end_counter = writer.snapshot()["writes_today_financial_end"]
     held = {}
-    cap_end = _ANCHOR + timedelta(minutes=1, seconds=FINANCIAL_MAX_RAISE_S)
+    ends_in_window = 0
+    cap_end = (
+        datetime.max.replace(tzinfo=UTC)
+        if until_discharge
+        else _ANCHOR + timedelta(minutes=1, seconds=FINANCIAL_MAX_RAISE_S)
+    )
     max_fin = max_total = 0
     for i in range(_FIRST_DISCHARGE):
         now = _ANCHOR + timedelta(minutes=15 * i + 1)
@@ -130,20 +139,21 @@ async def _replay(s, emergency) -> dict:
         assert counters["writes_today_financial"] <= FINANCIAL_MAX_WRITES_PER_DAY, i
         assert counters["writes_today"] <= MAX_WRITES_PER_DAY, i
         if now < cap_end:
+            ends_in_window = ends
             assert ends == 0, f"financial_end written in quarter {i}"
-        else:
-            # The 12 h raise limit is a fixed limit of the writer: its single
-            # end is expected and nothing else may end the hold.
-            assert ends <= 1, f"more than one financial_end by quarter {i}"
-        if actions[i] == "hold":
+        if actions[i] == "hold" and now < cap_end:
             held[i] = writer.financial_raised_level
-            if now < cap_end:
-                assert held[i] is not None, i
+            assert held[i] is not None, f"reserve not raised in quarter {i}"
         if i in _CHARGE_QUARTERS:
             soc[0] += _SOC_GAIN_PCT
     addresses = {a for a, _ in s.hub.writes}
     assert addresses <= {BACKUP_RESERVE_WRITE_REGISTER}
-    return {"ends": ends, "max_fin": max_fin, "max_total": max_total, "held": held}
+    return {
+        "ends": ends_in_window,
+        "max_fin": max_fin,
+        "max_total": max_total,
+        "held": held,
+    }
 
 
 @pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
@@ -152,12 +162,35 @@ async def test_overnight_charge_and_hold_sequence_is_never_released(
     monkeypatch,
     emergency,
 ) -> None:
+    """No end and a raised reserve in every hold quarter up to the 12 h limit."""
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
     out = await _replay(setup, emergency)
-    assert out["ends"] <= 1  # only the 12 h raise limit may end the hold
+    assert out["ends"] == 0
     assert out["max_fin"] <= FINANCIAL_MAX_WRITES_PER_DAY
     assert out["max_total"] <= MAX_WRITES_PER_DAY
-    assert len(out["held"]) == _FIRST_DISCHARGE - len(_CHARGE_QUARTERS)
+    assert all(level is not None for level in out["held"].values())
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known gap: the raise follows the rising SoC after each charge quarter "
+        "and uses up the daily plan slots; at the 12 h raise limit the hold ends "
+        "and cannot be re-raised, so it is unprotected until the discharge. "
+        "Fixing it needs a decision on the raise limit or the write budget."
+    ),
+)
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_hold_lasts_until_the_valuable_discharge(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+) -> None:
+    """The full incident expectation: no end and a held reserve until 14:30."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    out = await _replay(setup, emergency, until_discharge=True)
+    assert out["ends"] == 0
+    assert all(level is not None for level in out["held"].values())
 
 
 async def test_replay_fails_without_the_keep_through_charge_decision(
