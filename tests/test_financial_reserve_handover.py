@@ -209,13 +209,14 @@ async def test_spent_budget_ends_a_raise_whose_target_needs_a_new_write() -> Non
     writer = driver.writer
     await _fin(driver, 20.0, 55.0, soc=55.5)
     _spend_budget(writer)
+    writer._real.day = START.date().isoformat()  # the handover's calendar day
     before = writer.snapshot()
     # SoC moved up: the hold row now asks for level 60, a changed raise write.
     handover = _coord(writer=writer, soc=60.5)
     assert handover(START) == {}
     await driver.writer.async_step(
         now=driver.t,
-        day="d0",
+        day=START.date().isoformat(),
         now_iso=f"t{int(driver.t)}",
         option_on=True,
         hub_set=True,
@@ -272,6 +273,37 @@ def test_last_slot_is_reserved_for_a_worthy_hold(benefit, refused, monkeypatch) 
     else:
         assert out["financial_target"] == 55.0
         assert "hold_last_slot_reserved" not in writer._real.hold_skips_today
+
+
+@requires_solver
+def test_a_spent_budget_lists_the_lost_hold_with_its_benefit(monkeypatch) -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 3  # every plan slot is spent
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=1.5),
+    )
+    run = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    assert run(START) == {}
+    run(START)
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["hold_skips"] == {"hold_budget_spent": 1}
+    assert [
+        (e["reason"], e["estimated_loss_eur"]) for e in summary["unprotected_holds"]
+    ] == [("hold_budget_spent", 1.5)]
 
 
 @requires_solver

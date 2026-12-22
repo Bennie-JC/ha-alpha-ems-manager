@@ -3804,13 +3804,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and not writer.financial_restore_available(now.timestamp())
             and writer.financial_target_needs_write(target, soc)
         ):
-            if writer.financial_hold_available:
-                # Only the last slot is withheld (the generic cap is not spent).
-                writer.note_hold_skip(
-                    "hold_last_slot_reserved",
-                    until.isoformat(),
-                    now.date().isoformat(),
-                )
+            # Only the last slot is withheld when the generic cap is not spent;
+            # otherwise the budget is spent and the hold is lost.
+            writer.note_hold_skip(
+                (
+                    "hold_last_slot_reserved"
+                    if writer.financial_hold_available
+                    else "hold_budget_spent"
+                ),
+                until.isoformat(),
+                now.date().isoformat(),
+                benefit_eur=plan_benefit if isinstance(plan_benefit, float) else None,
+            )
             self._financial_anchor = None
             self._financial_last = None
             return {}
@@ -3830,7 +3835,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if skip is not None:
                 note_hold = getattr(writer, "note_hold_skip", None)
                 if note_hold is not None:
-                    note_hold(skip, until.isoformat(), now.date().isoformat())
+                    note_hold(
+                        skip,
+                        until.isoformat(),
+                        now.date().isoformat(),
+                        benefit_eur=benefit if isinstance(benefit, float) else None,
+                    )
                 note_skip = getattr(self, "_note_reserve_decision", None)
                 if note_skip is not None:
                     note_skip(

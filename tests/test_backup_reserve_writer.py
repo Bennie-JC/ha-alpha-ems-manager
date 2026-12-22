@@ -1378,6 +1378,45 @@ async def test_the_reassert_waits_for_the_interval(hub, armed_constants) -> None
     assert writer._real.financial_reassert_today == 1
 
 
+async def test_a_held_back_raise_is_listed_as_an_unprotected_hold(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S - 60.0
+    for _ in range(3):  # every cycle while held back: counted once
+        await _iso_step(writer, clk, 60.0, benefit=0.42)
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["hold_skips"] == {"pending_interval": 1}
+    assert [
+        (e["reason"], e["estimated_loss_eur"]) for e in summary["unprotected_holds"]
+    ] == [("pending_interval", 0.42)]
+    assert (
+        summary["unprotected_holds"][0]["window_until"] == writer._financial_until_iso()
+    )
+
+
+def test_unprotected_holds_are_capped_deduped_and_reset_with_the_day() -> None:
+    writer = BackupReserveWriter()
+    for i in range(12):
+        writer.note_hold_skip("hold_budget_spent", f"w{i}", "d0", 0.5)
+    writer.note_hold_skip("hold_budget_spent", "w11", "d0", 0.5)  # duplicate
+    writer.note_hold_skip("hold_too_short", "w11", "d0")  # unknown loss
+    entries = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert len(entries) == 10
+    assert entries[0]["window_until"] == "w3"
+    assert entries[-1] == {
+        "reason": "hold_too_short",
+        "window_until": "w11",
+        "estimated_loss_eur": None,
+    }
+    assert writer._real.hold_skips_today["hold_budget_spent"] == 12
+    writer._real.roll("d1")
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["unprotected_holds"] == []
+    writer.note_hold_skip("hold_budget_spent", "w0", "d1", 0.1)
+    assert len(writer.snapshot()["financial_write_summary"]["unprotected_holds"]) == 1
+
+
 async def test_an_open_outage_gate_refuses_the_reassert(hub, armed_constants) -> None:
     writer, clk = await _raise_and_unload(hub)
     clk.t += MIN_WRITE_INTERVAL_S
@@ -2140,6 +2179,7 @@ def test_summary_round_trips_and_resets_with_the_day() -> None:
     assert again.snapshot()["financial_write_summary"] == {
         "low_benefit_writes": 1,
         "hold_skips": {"hold_too_short": 1},
+        "unprotected_holds": [],
     }
     assert again.snapshot()["write_log_today"] == writer.snapshot()["write_log_today"]
     assert again._real.write_log[0]["benefit_eur"] == 0.001
@@ -2147,11 +2187,13 @@ def test_summary_round_trips_and_resets_with_the_day() -> None:
     assert other.snapshot()["financial_write_summary"] == {
         "low_benefit_writes": 0,
         "hold_skips": {},
+        "unprotected_holds": [],
     }
     writer._real.roll("d1")
     assert writer.snapshot()["financial_write_summary"] == {
         "low_benefit_writes": 0,
         "hold_skips": {},
+        "unprotected_holds": [],
     }
 
 
