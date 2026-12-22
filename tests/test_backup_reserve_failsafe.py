@@ -18,7 +18,8 @@ from tests.test_backup_reserve_writer import FakeHub
 
 T0 = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 DAY = "2026-12-19"
-_MONO0 = time.monotonic()
+# Whole seconds: a fractional base makes (m + 43200.0) - m round off the cap boundary.
+_MONO0 = float(int(time.monotonic()))
 
 # The three emergency-reserve states [7f243f0f]: off, on-not-raised, on-raised.
 EMERGENCY_STATES = [
