@@ -18,7 +18,11 @@ from tests.test_backup_reserve_writer import FakeHub
 
 T0 = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 DAY = "2026-12-19"
-_MONO0 = time.monotonic()
+# Same scale as ``time.monotonic()`` (the coordinator's unload path reads the real
+# one), but whole seconds. The raw value carries fractional bits, so
+# ``(base + 12 h) - base`` rounded above ``FINANCIAL_MAX_RAISE_S`` for about 1 % of
+# host uptimes and refused a raise exactly at the cap (flaky CI, shard 2/8).
+_MONO0 = float(int(time.monotonic()))
 
 # The three emergency-reserve states [7f243f0f]: off, on-not-raised, on-raised.
 EMERGENCY_STATES = [
