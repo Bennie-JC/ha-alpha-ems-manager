@@ -115,6 +115,7 @@ from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.return_levels import return_levels
+from .ems.insight.shadow_joint_report import shadow_joint_block
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
@@ -149,6 +150,7 @@ from .ems_runner import (
     airco_planning_state,
     boiler_legionella_report,
     boiler_planning_state,
+    ev_options,
 )
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
@@ -3487,6 +3489,10 @@ async def async_get_config_entry_diagnostics(
     ev_shadow = ev_block(coordinator) if callable(ev_block) else None
     if ev_shadow is not None:
         report["ev_shadow"] = ev_shadow
+    if ev_options(coordinator).get("ev_shadow_joint_enabled"):
+        report["ev_shadow_joint"] = shadow_joint_block(
+            getattr(ems_shadow, "shadow_joint", None)
+        )
     would_write = getattr(ems_shadow, "would_write", None)
     if isinstance(would_write, dict) and would_write:
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
