@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.94.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.1.md). Hotfix on 1.0.0-beta.94. The proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart.
+
+### Fixed
+
+- Restart gate: after a restart the gate could stay shut for many hours when the plan's only charge rows were refused by the purchase rule far ahead in the horizon (for example a night charge at the end of the horizon before the next day's prices are published). The gate now blocks on a refused charge row only when it starts within the next two hours (`RESTART_GATE_PURCHASE_WINDOW_QUARTERS = 8`); refused far rows stay refused and are never executed. (#3456)
+
+### Added
+
+- Restart gate diagnostics: `purchase_class_block` (null, or `{start, kwh, class}` of the blocking row). (#3456)
+
 ## [1.0.0-beta.94]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.md). All proof is synthetic; nothing is proven on the installation yet. Install with a full Home Assistant restart.
