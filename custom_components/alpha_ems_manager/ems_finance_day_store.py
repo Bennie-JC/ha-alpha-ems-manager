@@ -340,6 +340,11 @@ class FinanceDayStore:
                 row.get("wear_eur"),
                 row.get("stored_value_eur"),
                 row.get("net_result_eur"),
+                row.get("cost_without_battery_eur"),
+                row.get("actual_net_cost_eur"),
+                row.get("baseline_gap_eur"),
+                row.get("gross_cash_saving_eur"),
+                row.get("conversion_loss_eur"),
             )
             if status is not None:
                 row["sum_check"] = status

@@ -659,3 +659,81 @@ def test_old_row_without_baseline_gap_decodes_as_none():
     old.pop("baseline_gap_eur")
     decoded = decode_row(old)
     assert decoded is not None and decoded.baseline_gap_eur is None
+
+
+_CONSISTENT = {
+    "cash_saving": 2.30,
+    "wear": 0.40,
+    "stored_value": 0.50,
+    "net": 2.40,
+    "cost_without_battery": 10.00,
+    "actual_net_cost": 8.00,
+    "baseline_gap_eur": 0.30,
+    "gross_cash_saving": 2.50,
+    "conversion_loss": 0.20,
+}
+
+
+def test_two_route_check_consistent_row_is_ok():
+    status, diff = sum_check(**_CONSISTENT)
+    assert status == "ok" and diff == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_diff"),
+    [
+        ({"cost_without_battery": 10.20}, 0.20),  # route 2 only
+        ({"conversion_loss": 0.35}, -0.15),  # loss leg only
+        ({"wear": -0.40}, 0.80),  # both routes, route 1 and 2 equal
+        ({"actual_net_cost": 7.80}, 0.20),  # route 2 only
+        ({"gross_cash_saving": 2.70}, 0.20),  # loss leg only
+        ({"baseline_gap_eur": 0.10}, -0.20),  # route 2 only
+        ({"cash_saving": 2.50}, 0.20),  # route 1 only, loss leg -0.20
+    ],
+)
+def test_two_route_check_fails_for_each_mutated_term(change, expected_diff):
+    status, diff = sum_check(**{**_CONSISTENT, **change})
+    assert status == "failed"
+    assert abs(diff) == pytest.approx(abs(expected_diff))
+
+
+@pytest.mark.parametrize(
+    ("leg", "delta", "status"),
+    [
+        ("cost_without_battery", 0.0099, "ok"),
+        ("cost_without_battery", 0.011, "failed"),
+        ("conversion_loss", -0.0099, "ok"),
+        ("conversion_loss", -0.011, "failed"),
+    ],
+)
+def test_two_route_check_tolerance_edges_per_leg(leg, delta, status):
+    row = {**_CONSISTENT, leg: _CONSISTENT[leg] + delta}
+    assert sum_check(**row)[0] == status
+
+
+def test_two_route_check_legacy_row_keeps_route_one_semantics():
+    legacy = {k: _CONSISTENT[k] for k in ("cash_saving", "wear", "stored_value", "net")}
+    assert sum_check(**legacy)[0] == "ok"
+    assert sum_check(**{**legacy, "net": 1.0})[0] == "failed"
+    partial = {**legacy, "cost_without_battery": 99.0, "actual_net_cost": 1.0}
+    assert sum_check(**partial)[0] == "ok"  # gap missing: route 2 not run
+    assert sum_check(**{**_CONSISTENT, "net": None}) == (None, None)
+
+
+def test_build_day_row_runs_the_loss_leg_and_route_two():
+    row = day_history.build_day_row(
+        "2026-01-01",
+        "v",
+        {"realised_cost_eur": {"value": 8.0, "label": "x"}},
+        10.0,
+        "",
+        None,
+        0.4,
+        1.0,
+        conversion_loss_eur=0.2,
+        cash_saving_eur=2.3,
+        stored_value_eur=0.5,
+        net_result_eur=2.4,
+    )
+    assert row.sum_check == "ok"
+    assert row.baseline_gap_eur == pytest.approx(0.3)

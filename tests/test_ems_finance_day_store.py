@@ -560,6 +560,25 @@ async def test_complete_wear_fields_recomputes_sum_check(
     assert row["reasons"]["sum_check"] == "sum_check_failed"
 
 
+async def test_complete_wear_fields_recompute_uses_both_routes(
+    hass: HomeAssistant,
+) -> None:
+    store, _ = await _wear_store(hass)
+    row = store._days[WEAR_DAY]
+    # Route 1 is consistent (the plain WEAR_VALUES row); only the stored
+    # no-battery cost, gap and loss fields drift apart.
+    row.update(
+        cost_without_battery_eur=10.0,
+        actual_net_cost_eur=8.0,
+        baseline_gap_eur=0.3 + 5.0,
+    )
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["sum_check"] == "failed"
+    assert row["reasons"]["sum_check"] == "sum_check_failed"
+
+
 async def test_put_row_of_the_sealed_row_is_a_noop_after_completion(
     hass: HomeAssistant,
 ) -> None:
