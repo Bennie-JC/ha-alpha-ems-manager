@@ -737,3 +737,14 @@ def test_build_day_row_runs_the_loss_leg_and_route_two():
     )
     assert row.sum_check == "ok"
     assert row.baseline_gap_eur == pytest.approx(0.3)
+
+
+def test_aggregate_splits_the_year_boundary():
+    rows = [_row(date(2026, 12, 31)), _row(date(2027, 1, 1))]
+    week = aggregate(rows, "week")
+    assert set(week) == {"2026-W53"}
+    assert week["2026-W53"]["days"] == 2
+    month = aggregate(rows, "month")
+    assert {k: v["days"] for k, v in month.items()} == {"2026-12": 1, "2027-01": 1}
+    year = aggregate(rows, "year")
+    assert {k: v["days"] for k, v in year.items()} == {"2026": 1, "2027": 1}
