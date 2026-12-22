@@ -211,6 +211,28 @@ async def test_seal_row_keeps_sealed_wear_rate(
     assert old["wear_rate_eur_per_dc_kwh"] is None and old["wear_cpy_known"] is None
 
 
+async def test_seal_row_carries_soc_endpoints_and_rate(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    sealed = coord.ems_shadow.net_return.sealed_days()[0]
+    sealed.soc_start_kwh, sealed.soc_end_kwh = 2.0, 6.5
+    sealed.stored_value_rate_eur_kwh = 0.12
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row["soc_start_kwh"] == 2.0 and row["soc_end_kwh"] == 6.5
+    assert row["stored_value_rate_eur_kwh"] == 0.12
+
+    # An older sealed day (no attributes) stores None, never 0.
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store), other, None, None
+    )
+    old = store.get_row("2026-06-02")
+    assert old["soc_start_kwh"] is None and old["soc_end_kwh"] is None
+    assert old["stored_value_rate_eur_kwh"] is None
+
+
 async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
     from custom_components.alpha_ems_manager import coordinator as mod
 

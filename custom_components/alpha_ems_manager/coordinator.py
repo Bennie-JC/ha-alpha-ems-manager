@@ -17472,6 +17472,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 record, day, limits
             )
             wear = throughput = wear_rate = cpy_known = None
+            soc_start = soc_end = value_rate = None
             for sealed in self.ems_shadow.net_return.sealed_days():
                 if sealed.date == iso:
                     # ``SealedDay.wear_eur`` is a negative return component; the
@@ -17483,6 +17484,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     inputs = getattr(sealed, "wear_inputs", None)
                     if isinstance(inputs, Mapping):
                         cpy_known = inputs.get("cpy_known")
+                    soc_start = getattr(sealed, "soc_start_kwh", None)
+                    soc_end = getattr(sealed, "soc_end_kwh", None)
+                    value_rate = getattr(sealed, "stored_value_rate_eur_kwh", None)
                     break
             row = build_day_row(
                 day,
@@ -17498,6 +17502,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 settlement_assumptions(self),
                 wear_rate=wear_rate,
                 wear_cpy_known=cpy_known,
+                soc_start_kwh=soc_start,
+                soc_end_kwh=soc_end,
+                stored_value_rate_eur_kwh=value_rate,
             )
             store.put_row(iso, encode_row(row))
         except Exception as err:

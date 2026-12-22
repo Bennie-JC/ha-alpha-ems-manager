@@ -62,6 +62,11 @@ class FinanceDay:
     wear_rate_eur_per_dc_kwh: float | None = None
     #: Whether that rate came from a known cycles-per-year basis.
     wear_cpy_known: bool | None = None
+    #: Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
+    #: valued the day's SoC change; information only, never summed.
+    soc_start_kwh: float | None = None
+    soc_end_kwh: float | None = None
+    stored_value_rate_eur_kwh: float | None = None
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -120,6 +125,9 @@ def build_day_row(
     assumptions: Mapping[str, Any] | None = None,
     wear_rate: float | None = None,
     wear_cpy_known: bool | None = None,
+    soc_start_kwh: float | None = None,
+    soc_end_kwh: float | None = None,
+    stored_value_rate_eur_kwh: float | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -130,6 +138,7 @@ def build_day_row(
     ``no_battery_reason``. ``plan_cost`` is the planned net cost at window
     start. ``assumptions`` may carry ``efficiency_source``. ``wear_rate`` and
     ``wear_cpy_known`` record the sealed wear rate and its basis (optional).
+    The SoC endpoints and the stored-value rate are optional information.
     """
     values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
@@ -152,6 +161,9 @@ def build_day_row(
         efficiency_source=str(source) if source else None,
         wear_rate_eur_per_dc_kwh=_finite(wear_rate),
         wear_cpy_known=wear_cpy_known if isinstance(wear_cpy_known, bool) else None,
+        soc_start_kwh=_finite(soc_start_kwh),
+        soc_end_kwh=_finite(soc_end_kwh),
+        stored_value_rate_eur_kwh=_finite(stored_value_rate_eur_kwh),
         reasons={k: v for k, v in reasons.items() if v},
         **values,
     )
@@ -167,6 +179,9 @@ def encode_row(row: FinanceDay) -> dict[str, Any]:
         "efficiency_source": row.efficiency_source,
         "wear_rate_eur_per_dc_kwh": row.wear_rate_eur_per_dc_kwh,
         "wear_cpy_known": row.wear_cpy_known,
+        "soc_start_kwh": row.soc_start_kwh,
+        "soc_end_kwh": row.soc_end_kwh,
+        "stored_value_rate_eur_kwh": row.stored_value_rate_eur_kwh,
         "reasons": dict(row.reasons),
     }
 
@@ -198,6 +213,9 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         efficiency_source=str(source) if source is not None else None,
         wear_rate_eur_per_dc_kwh=_finite(data.get("wear_rate_eur_per_dc_kwh")),
         wear_cpy_known=cpy_known if isinstance(cpy_known, bool) else None,
+        soc_start_kwh=_finite(data.get("soc_start_kwh")),
+        soc_end_kwh=_finite(data.get("soc_end_kwh")),
+        stored_value_rate_eur_kwh=_finite(data.get("stored_value_rate_eur_kwh")),
         reasons=row_reasons,
         schema=schema
         if isinstance(schema, int) and not isinstance(schema, bool)
