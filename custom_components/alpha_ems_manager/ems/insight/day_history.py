@@ -103,6 +103,11 @@ EXTRA_FIELDS = (
     # structural hindsight gap (forecast + model threshold).
     "missed_execution_eur",
     "missed_planning_eur",
+    # Measured boiler energy of the day and its cost (see ``boiler_cost``);
+    # information only, in no sum.
+    "boiler_kwh",
+    "boiler_cost_eur",
+    "boiler_flat_cost_eur",
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
 DICT_EXTRA_FIELDS = ("shadow_missed",)
@@ -123,6 +128,9 @@ _NO_REASON_EXTRAS = (
     "stored_value_rate_eur_kwh",
     "price_revaluation_eur",
     "load_basis_offset_eur",
+    "boiler_kwh",
+    "boiler_cost_eur",
+    "boiler_flat_cost_eur",
 )
 REASON_MISSING = "missing"
 
@@ -199,6 +207,12 @@ class FinanceDay:
     #: Missed value split: planned but not executed, and the hindsight gap.
     missed_execution_eur: float | None = None
     missed_planning_eur: float | None = None
+    #: Measured boiler energy (kWh), its REALISED cost at the quarter import
+    #: prices, and the THEORETICAL flat-price reference (same kWh at the day's
+    #: mean import price). Information only, in no sum; ``None`` below coverage.
+    boiler_kwh: float | None = None
+    boiler_cost_eur: float | None = None
+    boiler_flat_cost_eur: float | None = None
     #: Execution cost per fault cause (EUR); empty when none or unavailable.
     fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -400,6 +414,9 @@ def build_day_row(
     net_result_eur: float | None = None,
     fault_causes: Mapping[str, Any] | None = None,
     fault_causes_reason: str = "",
+    boiler_kwh: float | None = None,
+    boiler_cost_eur: float | None = None,
+    boiler_flat_cost_eur: float | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -444,6 +461,9 @@ def build_day_row(
         "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
         "price_revaluation_eur": _finite(price_revaluation_eur),
         "load_basis_offset_eur": _finite(load_basis_offset_eur),
+        "boiler_kwh": _finite(boiler_kwh),
+        "boiler_cost_eur": _finite(boiler_cost_eur),
+        "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),
     }
     if (
         extras["cash_saving_eur"] is not None

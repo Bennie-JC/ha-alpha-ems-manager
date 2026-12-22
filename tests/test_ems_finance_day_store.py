@@ -932,3 +932,19 @@ async def test_complete_wear_fields_fills_baseline_gap(hass: HomeAssistant) -> N
     assert store.complete_wear_fields(other, WEAR_VALUES) is True
     # No baselines on that row: the gap stays unknown.
     assert store.get_row(other).get("baseline_gap_eur") is None
+
+
+async def test_legacy_row_without_boiler_fields_is_untouched(
+    hass: HomeAssistant,
+) -> None:
+    """A row sealed before the boiler fields loads unchanged; a later put of the
+    same day with boiler values is refused and does not rewrite it."""
+    store = await _restart(hass)
+    legacy = {k: v for k, v in _row("2026-12-01").items() if "boiler" not in k}
+    assert store.put_row("2026-12-01", legacy)
+    before = dict(store.get_row("2026-12-01"))
+    later = {**legacy, "boiler_kwh": 2.0, "boiler_cost_eur": 0.4}
+    later["boiler_flat_cost_eur"] = 0.5
+    assert store.put_row("2026-12-01", later) is False
+    assert store.get_row("2026-12-01") == before
+    assert "boiler_kwh" not in store.get_row("2026-12-01")

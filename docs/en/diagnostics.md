@@ -650,6 +650,10 @@ Present while EV planning is on. Besides the plan fields (`intent`, `planned_kw`
 
 Present only while the option `ev_shadow_joint_enabled` is on. `status` is `ok`, `skipped` (with a `reason`, for example `not_run` before the first solve) or `failed` (with the error class as `reason` and no values). When `ok` it holds `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count` and `need_source`. It is a second, read-only solve beside the executed plan: it never changes `planned_net_cost` or any control value.
 
+## Which EV sessions were registered? (`ev_sessions` block)
+
+Always present, also when there are no sessions or the coordinator has none (then the counts are 0 and `newest` is empty). Fields: `total` (sessions held), `window_known` and `window_unknown` (sessions with and without a known plug-in window) and `newest` (at most 5 sessions, newest first). Each listed session has `start`, `plug_in`, `unplug`, `available_min` (minutes from plug-in to unplug), `charging_min` (minutes actually charging inside that window), `kwh` and `window_known`. When the window is unknown, `window_known` is `false` and the plug-in, unplug and minute fields are `null`, never 0: unknown stays unknown.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries

@@ -644,11 +644,13 @@ from .ems.execution.export_gate import (
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import (
     charge_ahead,
+    charge_before_discharge,
     charge_row_now,
     financial_reserve_target,
     hold_window_protects_charge,
     hold_window_seconds,
     next_hold_window,
+    next_value_discharge,
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -667,6 +669,7 @@ from .ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
     floor_battery_power_noise,
 )
+from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
@@ -1048,6 +1051,22 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 _OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
+
+
+def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
+    """Boiler kWh and cost of one day; ``(None, None, None)`` without data.
+
+    Never raises: a missing price source or boiler series leaves the fields empty.
+    """
+    try:
+        resolved = coordinator._prices_for_day(day, record.interval_count)
+        series = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        if resolved is None or series is None:
+            return None, None, None
+        return boiler_day_cost(series, resolved[0], record.interval_count)
+    except Exception as err:
+        _LOGGER.debug("Boiler cost of day %s unavailable: %s", day, err)
+        return None, None, None
 
 
 def _load_basis_offset(
@@ -3873,6 +3892,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._financial_last = None
             return {}
         target, until = result
+        # While a raise is in place and another charge row follows before the
+        # next value discharge, the SoC still rises: keep the remembered level
+        # instead of spending a daily write slot on every charge quarter. The
+        # new level is written once, after the last charge (never above SoC:
+        # the writer caps the level at the actual SoC).
+        remembered = getattr(self, "_financial_last", None)
+        if (
+            remembered is not None
+            and getattr(self, "_financial_anchor", None) is not None
+            and target > remembered[0]
+            and charge_before_discharge(rows, now)
+        ):
+            target = int(remembered[0])
         # A spent daily budget cannot carry a new or changed raise: hand over
         # only a raise that is already in place at its level (no write needed).
         writer = getattr(self, "backup_reserve", None)
@@ -3951,7 +3983,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             anchor = self._financial_anchor = now
         cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
         if now >= cap:
-            return {}
+            # The plan still holds and a value discharge lies ahead: one
+            # refresh raise inside the daily budget (a slot is kept back for it
+            # by the charge-following keep above). Each raise still ends at
+            # most FINANCIAL_MAX_RAISE_S after it is written.
+            if (
+                writer is None
+                or next_value_discharge(rows, now) is None
+                or not writer.financial_raise_allowed(True, now.timestamp())
+            ):
+                return {}
+            anchor = self._financial_anchor = now
+            cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
         until = min(until, cap)
         previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
@@ -12587,6 +12630,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+    def _read_boiler_temp_c(self) -> float | None:
+        """Return the configured boiler water temperature in Celsius, or ``None``.
+
+        Unset entity, missing, unavailable, unknown, non-numeric or non-finite
+        state all give ``None``, never zero.
+        """
+        entity_id = getattr(self.config, "boiler_temperature_entity", None)
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
     def _read_ev_power_w(self) -> float | None:
         """Return the current flexible-load reading in watts, or ``None``."""
         entity_id = self.config.ev_power_entity
@@ -12725,6 +12786,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ago is genuinely unknown, and repeating today's reading across them
         # would be inventing history.
         soc_percent = self._read_soc_percent()
+        # Same rule for the boiler water temperature: a point sample for the
+        # quarter that has just closed only, never for a backfilled quarter.
+        boiler_temp_c = self._read_boiler_temp_c()
         latest_start = max(
             (result.start_utc for result in house_results if result.accepted),
             default=None,
@@ -12808,6 +12872,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     else grid_export_result.energy_kwh
                 ),
                 role_kwh=pair_role_quarter(role_results, result.start_utc),
+                boiler_temp_c=(
+                    boiler_temp_c if result.start_utc == latest_start else None
+                ),
             ):
                 # The index fell outside the day. Unreachable under a stable
                 # timezone, so reaching it means the stored day's shape and the
@@ -17840,6 +17907,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             offset = _load_basis_offset(self, record, day, limits)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
+            boiler = _boiler_day_cost(self, record, day)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -17865,6 +17933,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 load_basis_offset_eur=offset,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
+                boiler_kwh=boiler[0],
+                boiler_cost_eur=boiler[1],
+                boiler_flat_cost_eur=boiler[2],
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.
