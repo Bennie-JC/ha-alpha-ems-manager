@@ -558,3 +558,14 @@ def test_no_heating_pattern_is_learned_without_a_heating_fit(monkeypatch):
     monkeypatch.setattr(ems_runner, "_heating_pattern", boom)
     _wl(_hcoord(None))
     assert seen["pattern"] is None
+
+
+def test_previous_release_state_without_a_pattern_key_loads_unchanged(monkeypatch):
+    """AC-5: the heating state has no pattern key; the flat spread is kept."""
+    seen = _spy_pattern(monkeypatch)
+    coord = _hcoord()
+    assert set(coord.ems_learned.thermal["heating"]) == set(HEATING_OK)
+    series = _wl(coord)
+    assert seen["pattern"] is None
+    assert coord._ems_load_fallback == "none"
+    assert len(series.p50) > 0
