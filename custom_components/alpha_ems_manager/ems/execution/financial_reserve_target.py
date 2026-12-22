@@ -162,6 +162,41 @@ def next_hold_window(
     return None
 
 
+def next_value_discharge(
+    rows: Sequence[dict[str, Any]], now: datetime
+) -> datetime | None:
+    """Start of the first value-discharge row after ``now``, else ``None``."""
+    if now.tzinfo is None:
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _instant(row.get("start"))
+        if start is not None and start > now and _is_value_discharge(row):
+            return start
+    return None
+
+
+def charge_before_discharge(rows: Sequence[dict[str, Any]], now: datetime) -> bool:
+    """Whether a charge row starts after ``now`` and before the next value discharge.
+
+    Without a later value discharge any later charge row counts.
+    """
+    if now.tzinfo is None:
+        return False
+    discharge = next_value_discharge(rows, now)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = _instant(row.get("start"))
+        power = _number(row.get("battery_kw"))
+        if start is None or power is None or power <= HOLD_EPSILON_KW:
+            continue
+        if start > now and (discharge is None or start < discharge):
+            return True
+    return False
+
+
 def hold_window_seconds(rows: Sequence[dict[str, Any]], now: datetime) -> float:
     """Length (s) of the consecutive hold rows from the row covering ``now``.
 
