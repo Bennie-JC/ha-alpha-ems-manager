@@ -21,9 +21,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -58,6 +60,17 @@ READ_SERVICES: tuple[tuple[str, str], ...] = (
 )
 
 CHECKS: list[dict[str, Any]] = []
+#: Monotonic start of the run; ``phase`` prints seconds since then.
+_T0 = time.monotonic()
+
+#: The one ERROR the smoke tolerates. The smoke config has no forecast source by
+#: design, so the runner's documented skip escalation (``SKIP_ERROR_ROUNDS`` in
+#: ``ems_runner._note_skip``) is expected once the drive runs past the 30 s retry.
+#: Anchored on the logger and the full message; every other ERROR still fails.
+TOLERATED_ERROR_RE = re.compile(
+    r" ERROR \(\w+\) \[custom_components\.alpha_ems_manager\.ems_runner\] "
+    r"EMS plan round skipped \d+ rounds in a row: no_forecast$"
+)
 
 
 def expected_version() -> tuple[int, int]:
@@ -80,6 +93,12 @@ def check(name: str, ok: bool, **detail: Any) -> None:
     """Record and print one check as a JSON line."""
     line = {"check": name, "ok": bool(ok), **detail}
     CHECKS.append(line)
+    print(json.dumps(line, sort_keys=True), flush=True)
+
+
+def phase(name: str) -> None:
+    """Print one JSON line with the seconds since the start of the run."""
+    line = {"phase": name, "t": round(time.monotonic() - _T0, 3)}
     print(json.dumps(line, sort_keys=True), flush=True)
 
 
@@ -159,24 +178,37 @@ def seed_config_dir(config_dir: Path) -> str:
         # The recorder must be in the config for bootstrap to start it (energy and
         # history need it); a bare async_setup_component cannot set it up.
         "recorder:\n"
+        # INFO for the integration, so the uploaded log shows what the drive waits on.
+        "logger:\n"
+        "  default: warning\n"
+        "  logs:\n"
+        "    custom_components.alpha_ems_manager: info\n"
     )
     return entry_id
 
 
-def log_problems(log_path: Path) -> list[str]:
-    """ERROR lines and tracebacks that come from the integration."""
+def log_problems(log_path: Path) -> tuple[list[str], list[str]]:
+    """``(problems, tolerated)``: integration ERROR lines and tracebacks.
+
+    ``tolerated`` holds the lines matching ``TOLERATED_ERROR_RE``; they do not
+    fail the check but stay visible in the output.
+    """
     if not log_path.exists():
-        return ["home-assistant.log is missing"]
+        return ["home-assistant.log is missing"], []
     problems: list[str] = []
+    tolerated: list[str] = []
     lines = log_path.read_text(errors="replace").splitlines()
     for index, line in enumerate(lines):
         if "custom_components.alpha_ems_manager" in line and " ERROR " in line:
-            problems.append(line[:300])
+            if TOLERATED_ERROR_RE.search(line):
+                tolerated.append(line[:300])
+            else:
+                problems.append(line[:300])
         elif line.startswith("Traceback"):
             nearby = "\n".join(lines[index : index + 40])
             if "custom_components/alpha_ems_manager" in nearby:
                 problems.append(line + " (integration frames follow)")
-    return problems
+    return problems, tolerated
 
 
 async def run(config_dir: Path) -> None:
@@ -198,6 +230,7 @@ async def run(config_dir: Path) -> None:
     )
     hass: HomeAssistant | None = await bootstrap.async_setup_hass(runtime)
     check("bootstrap", hass is not None)
+    phase("bootstrap_done")
     if hass is None:
         return
     try:
@@ -243,6 +276,7 @@ async def _drive(hass, entry_id, config_dir, ServiceCall, SupportsResponse, er) 
 
     entry = hass.config_entries.async_get_entry(entry_id)
     check("entry_seeded", entry is not None and entry.disabled_by is not None)
+    phase("entry_seeded")
     if entry is None:
         return
     check(
@@ -255,10 +289,13 @@ async def _drive(hass, entry_id, config_dir, ServiceCall, SupportsResponse, er) 
         if entry.state.value in ("loaded", "setup_error", "migration_error"):
             break
         await asyncio.sleep(0.25)
+    phase("entry_state_reached")
     await hass.async_block_till_done()
+    phase("block_till_done_after_load")
 
     state = entry.state.value
     check("entry_loaded", state == "loaded", state=state)
+    phase("entry_loaded")
     version = [entry.version, entry.minor_version]
     want = expected_version()
     check(
@@ -281,10 +318,18 @@ async def _drive(hass, entry_id, config_dir, ServiceCall, SupportsResponse, er) 
     check("read_calls_tolerated", True, count=len(reads), calls=reads)
     # Let the integration log everything it is going to before the log is read.
     await hass.async_block_till_done()
+    phase("block_till_done_before_log")
     for handler in logging.getLogger().handlers:
         handler.flush()
-    problems = log_problems(config_dir / "home-assistant.log")
-    check("log_errors", not problems, count=len(problems), lines=problems[:5])
+    phase("log_problems_start")
+    problems, tolerated = log_problems(config_dir / "home-assistant.log")
+    check(
+        "log_errors",
+        not problems,
+        count=len(problems),
+        lines=problems[:5],
+        tolerated_errors=tolerated,
+    )
 
 
 def main() -> int:

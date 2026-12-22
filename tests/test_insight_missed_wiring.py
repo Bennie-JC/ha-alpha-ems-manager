@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -350,7 +350,8 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     raised = _coord(_record(), options=options)
     raised.capacity_trend = trend
     # Derived on the usable window (10 % floor, 100 % ceiling).
-    derived = 10000.0 / (10000 * 2.0 * 0.9)
+    # No cycles estimate: the prior of 365 cycles per year (factor 0.5475).
+    derived = 10000.0 / (10000 * 2.0 * 0.9) * (365 / (10000 / 15))
     assert _captured_wear(plain) == pytest.approx(derived)
     assert _captured_wear(raised) == pytest.approx(derived * 1.5)
     assert _captured_wear(raised) == pytest.approx(
@@ -515,3 +516,308 @@ def test_no_battery_capacity_carries_no_count_keys() -> None:
     assert stored["realised_cost_eur"]["reason"] == "no_battery_capacity"
     assert "coverage_quarters" not in stored
     assert "min_coverage_quarters" not in stored
+
+
+def _spy_inputs(coord: Any) -> dict[str, Any]:
+    """Run the close and return the prices ``build_day_inputs`` received."""
+    seen: dict[str, Any] = {}
+    real = missed_mod.build_day_inputs
+
+    def spy(record: Any, prices: Any, *args: Any) -> Any:
+        seen["prices"] = dict(prices)
+        return real(record, prices, *args)
+
+    with patch.object(missed_mod, "build_day_inputs", spy):
+        _run(coord)
+    return seen
+
+
+def _with_resolved(coord: Any, buy: list[Any], sell: list[Any]) -> None:
+    coord._prices_for_day = lambda day, count: (buy, sell, "live_forecast")
+
+
+def test_the_evaluation_uses_the_prices_of_the_realised_window() -> None:
+    """AC-2: a half-day capture with other values changes nothing."""
+    coord = _finance_coord()
+    buy = [0.11, 0.12, 0.13, 0.14, 0.15, 0.16]
+    sell = [0.01] * 6
+    _with_resolved(coord, buy, sell)
+    coord._day_prices[DAY] = {
+        interval_start_utc(DAY, i, TZ): (9.0, 9.0) for i in range(3)
+    }
+    seen = _spy_inputs(coord)
+    assert seen["prices"] == {
+        interval_start_utc(DAY, i, TZ): (buy[i], sell[i]) for i in range(6)
+    }
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["price_source"] == "live_forecast"
+    assert (row["priced_quarters"], row["expected_quarters"]) == (6, 6)
+    assert "priced_quarters" not in row["reasons"]
+
+
+def test_a_quarter_without_both_prices_is_not_priced_and_marks_partial() -> None:
+    coord = _finance_coord()
+    _with_resolved(coord, [0.1, None, 0.1, 0.1, 0.1, 0.1], [0.0] * 6)
+    _run(coord)
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert (row["priced_quarters"], row["expected_quarters"]) == (5, 6)
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
+
+
+def test_fallback_prices_the_day_from_the_capture_alone() -> None:
+    """AC-3: no resolved prices -> the capture, never a union with stored rows."""
+    coord = _finance_coord()
+    coord._prices_for_day = lambda day, count: None
+    stored = [(interval_start_utc(DAY, i, TZ), 0.1, 7.0, 7.0) for i in range(6)]
+    coord.display_price_rows = lambda: stored
+    capture = {interval_start_utc(DAY, i, TZ): (IMP[i], 0.0) for i in range(3)}
+    coord._day_prices[DAY] = capture
+    seen = _spy_inputs(coord)
+    assert seen["prices"] == capture
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["price_source"] == "capture"
+    assert row["priced_quarters"] == 3
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
+
+
+def test_fallback_without_a_capture_uses_the_stored_quarters_alone() -> None:
+    coord = _finance_coord()
+    coord._prices_for_day = lambda day, count: None
+    coord._day_prices[DAY] = {}
+    stored = [
+        (interval_start_utc(DAY, i, TZ), 0.1, 0.2 + i / 100, 0.0) for i in range(6)
+    ]
+    coord.display_price_rows = lambda: stored
+    seen = _spy_inputs(coord)
+    assert seen["prices"] == {s: (imp, exp) for s, _m, imp, exp in stored}
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["price_source"] == "stored_quarters"
+    assert row["priced_quarters"] == 6
+
+
+def test_the_row_stores_the_tariff_identifier_only() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        CONF_CONTRACT_ID,
+        CONF_SUPPLIER_ID,
+    )
+
+    coord = _finance_coord()
+    coord.entry.options = {CONF_SUPPLIER_ID: "sup", CONF_CONTRACT_ID: "con"}
+    _run(coord)
+    assert coord.finance_day_store.get_row(DAY.isoformat())["tariff"] == "sup:con"
+    other = _finance_coord()
+    _run(other)
+    assert other.finance_day_store.get_row(DAY.isoformat())["tariff"] is None
+
+
+def test_a_not_computed_day_still_records_its_coverage() -> None:
+    coord = _finance_coord()
+    coord.config.battery_capacity_kwh = None
+    _run(coord)
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    assert row["priced_quarters"] == 6 and row["price_source"] == "capture"
+
+
+def test_coverage_survives_a_close_that_comes_before_the_seal() -> None:
+    """The normal order: the day closes first, the finance row is sealed later."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_CONTRACT_ID,
+        CONF_SUPPLIER_ID,
+    )
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    coord = _finance_coord()
+    coord.entry.options = {CONF_SUPPLIER_ID: "sup", CONF_CONTRACT_ID: "con"}
+    iso = DAY.isoformat()
+    del coord.finance_day_store._days[iso]  # no row yet at close
+    coord._prices_for_day = lambda day, count: (
+        [0.1, None, 0.1, 0.1, 0.1, 0.1],
+        [0.0] * 6,
+        "live_forecast",
+    )
+    _run(coord)
+    assert coord.finance_day_store.get_row(iso) is None
+
+    coord._no_battery_cost = lambda r, d, lim: (1.0, "")
+    coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: ())
+    )
+    coord.integration_version = "9.9.9"
+    AlphaEmsCoordinator._seal_finance_row(coord, DAY, coord.store.days[DAY], None)
+    row = coord.finance_day_store.get_row(iso)
+    assert row is not None
+    assert (row["priced_quarters"], row["expected_quarters"]) == (5, 6)
+    assert row["price_source"] == "live_forecast" and row["tariff"] == "sup:con"
+    assert row["reasons"]["priced_quarters"] == "partial_coverage"
+
+
+def _seed(coord: Any, days_back: int, missed: float | None) -> None:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    day = DAY - timedelta(days=days_back)
+    coord.finance_day_store.put_row(
+        day.isoformat(),
+        day_history.encode_row(
+            day_history.FinanceDay(date=day.isoformat(), missed_eur=missed)
+        ),
+    )
+
+
+def test_close_stores_the_rolling_missed_shadow_in_the_row() -> None:
+    coord = _finance_coord()
+    for back, value in ((1, 1.0), (6, 2.0), (7, 4.0), (40, 8.0)):
+        _seed(coord, back, value)
+    _seed(coord, 3, None)
+    missed_mod.on_day_close(coord, DAY, TZ)
+    asyncio.run(coord.hass.tasks[0])
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    own = row["missed_eur"]
+    shadow = row["shadow_missed"]
+    assert own is not None
+    regime = "netting_2026"
+    assert shadow["7d"][regime]["days"] == 3
+    assert shadow["7d"][regime]["eur"] == pytest.approx(3.0 + own, abs=1e-3)
+    assert shadow["30d"][regime]["days"] == 4
+    assert shadow["30d"][regime]["eur"] == pytest.approx(7.0 + own, abs=1e-3)
+    # Set once; a later completion does not rewrite it.
+    _seed(coord, 2, 100.0)
+    missed_mod.complete_finance_row(coord, DAY)
+    assert coord.finance_day_store.get_row(DAY.isoformat())["shadow_missed"] == shadow
+
+
+def test_shadow_is_stored_when_the_row_is_sealed_after_the_close() -> None:
+    coord = _finance_coord()
+    iso = DAY.isoformat()
+    sealed = coord.finance_day_store._days.pop(iso)
+    _run(coord)  # no row yet
+    assert coord.finance_day_store.get_row(iso) is None
+    coord.finance_day_store.put_row(iso, sealed)
+    missed_mod.complete_finance_row(coord, iso)
+    assert coord.finance_day_store.get_row(iso)["shadow_missed"]["7d"]
+
+
+def _split_row(coord: Any) -> dict[str, Any]:
+    return coord.finance_day_store.get_row(DAY.isoformat())
+
+
+def test_close_stores_the_execution_planning_split_in_the_row() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _run(coord)
+    row = _split_row(coord)
+    regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
+    comps = regret["components"]
+    assert row["missed_execution_eur"] == comps["execution"]["value"]
+    assert row["missed_planning_eur"] == (
+        comps["forecast"]["value"] + comps["model_threshold"]["value"]
+    )
+    total = row["missed_execution_eur"] + row["missed_planning_eur"]
+    assert total == pytest.approx(regret["regret_eur"]["value"], abs=1e-6)
+    assert total == pytest.approx(row["missed_eur"], abs=0.01)
+    assert "missed_execution_eur" not in row["reasons"]
+
+
+def test_executed_as_planned_shows_zero_execution() -> None:
+    # The fixture day executes no battery energy; a zero plan matches it.
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _run(coord)
+    row = _split_row(coord)
+    regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
+    assert row["missed_execution_eur"] == 0.0
+    assert row["missed_planning_eur"] == pytest.approx(
+        regret["regret_eur"]["value"], abs=1e-6
+    )
+
+
+def test_a_plan_that_differs_from_the_executed_energy_shows_in_execution() -> None:
+    coord = _finance_coord(
+        _Evidence({DAY.isoformat(): {"plans": _plans([5.0, -5.0, 5.0, 0.0, 0.0, 0.0])}})
+    )
+    _run(coord)
+    row = _split_row(coord)
+    regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
+    assert row["missed_execution_eur"] == pytest.approx(-0.348281, abs=1e-6)
+    assert row["missed_execution_eur"] + row["missed_planning_eur"] == pytest.approx(
+        regret["regret_eur"]["value"], abs=1e-6
+    )
+
+
+def test_a_day_without_stored_plans_leaves_the_split_open_with_the_reason() -> None:
+    coord = _finance_coord()
+    _run(coord)
+    regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
+    assert regret["failed_step"] == "issued"
+    row = _split_row(coord)
+    assert row["missed_execution_eur"] is None
+    assert row["missed_planning_eur"] is None
+    assert row["reasons"]["missed_execution_eur"] == "no_issued_plan"
+    assert row["reasons"]["missed_execution_eur"] == regret["failure_reasons"]["issued"]
+
+
+def test_split_is_stored_when_the_row_is_sealed_after_the_close() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    iso = DAY.isoformat()
+    sealed = coord.finance_day_store._days.pop(iso)
+    _run(coord)
+    assert coord.finance_day_store.get_row(iso) is None
+    coord.finance_day_store.put_row(iso, sealed)
+    assert missed_mod.apply_missed_split(coord, iso) is True
+    assert _split_row(coord)["missed_execution_eur"] is not None
+    # Set once, never rewritten.
+    assert missed_mod.apply_missed_split(coord, iso) is False
+
+
+def test_split_leaves_a_read_only_store_untouched() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    coord.finance_day_store._read_only = True
+    _run(coord)
+    row = _split_row(coord)
+    assert row.get("missed_execution_eur") is None
+    assert row.get("missed_planning_eur") is None
+
+
+def test_resealing_a_row_whose_split_was_completed_is_not_refused() -> None:
+    coord = _finance_coord()
+    iso = DAY.isoformat()
+    _run(coord)
+    store = coord.finance_day_store
+    completed = store.get_row(iso)
+    assert completed["reasons"]["missed_execution_eur"] == "no_issued_plan"
+    # The seal repeats the row as it was written, without the late fields.
+    sealed = {**completed, "missed_execution_eur": None, "missed_planning_eur": None}
+    sealed["shadow_missed"] = None
+    sealed["reasons"] = {
+        k: v for k, v in completed["reasons"].items() if k != "missed_execution_eur"
+    }
+    assert store.put_row(iso, sealed) is True
+    assert store.ignored == 0
+
+
+def test_seal_hook_stores_the_split_when_the_close_came_first() -> None:
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    iso = DAY.isoformat()
+    del coord.finance_day_store._days[iso]
+    _run(coord)
+    coord._no_battery_cost = lambda r, d, lim: (1.0, "")
+    coord._conversion_loss = lambda r, d, lim: (None, None)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: ())
+    )
+    coord.integration_version = "9.9.9"
+    AlphaEmsCoordinator._seal_finance_row(coord, DAY, coord.store.days[DAY], None)
+    row = coord.finance_day_store.get_row(iso)
+    assert row["missed_execution_eur"] == 0.0
+    assert row["missed_planning_eur"] is not None
+
+
+def test_split_fields_are_visible_in_the_diagnostics_finance_rows() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _run(coord)
+    rows = _finance_days_block(coord)["rows"]
+    row = next(r for r in rows if r["date"] == DAY.isoformat())
+    assert row["missed_execution_eur"] == 0.0
+    assert row["missed_planning_eur"] is not None

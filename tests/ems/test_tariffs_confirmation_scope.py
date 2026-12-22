@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
     ProfileOverrides,
     UserTerms,
+    catalogue_confirms_profile,
     field_status,
     resolve,
     unconfirmed_kinds,
@@ -27,8 +29,34 @@ D26, D27 = date(2026, 6, 1), date(2027, 6, 1)
 
 
 @pytest.fixture(scope="module")
-def registry():
+def bundled():
     return load_bundled()
+
+
+@pytest.fixture(scope="module")
+def registry(bundled):
+    """The bundled catalogue with one blocking 2027 kind left unconfirmed.
+
+    #3434: the bundled 2027 profile is fully catalogue-confirmed and so counts
+    as confirmed without a user confirmation. The rule these tests protect
+    (a confirmation belongs to one profile; an unconfirmed 2027 quarter is
+    blocked) still holds for a 2027 profile the catalogue does not settle, so
+    the 2027 purchase markup is made unconfirmed here.
+    """
+    profiles = []
+    for p in bundled.profiles:
+        if (p.supplier_id, p.contract_id) == (SUPPLIER, CONTRACT) and (
+            p.valid_from.year == 2027
+        ):
+            comps = tuple(
+                dataclasses.replace(c, confirmed=False, status="assumed")
+                if c.kind == "purchase_markup"
+                else c
+                for c in p.components
+            )
+            p = dataclasses.replace(p, components=comps)
+        profiles.append(p)
+    return dataclasses.replace(bundled, profiles=tuple(profiles))
 
 
 def _profiles(registry):
@@ -47,6 +75,25 @@ def _confirm(profile, components=(), conditions=()):
         frozenset(components),
         frozenset(conditions),
     )
+
+
+def test_fully_catalogue_confirmed_2027_profile_resolves_as_confirmed(bundled):
+    """#3434: the bundled 2027 profile needs no user confirmation."""
+    _, p27 = _profiles(bundled)
+    terms = UserTerms()
+    assert catalogue_confirms_profile(p27)
+    assert terms.is_confirmed(p27)
+    res = resolve(bundled, terms, SUPPLIER, CONTRACT, D27)
+    assert not res.needs_confirmation
+    assert res.profile is not None and res.profile.valid_from == p27.valid_from
+    assert field_status(p27, terms)["profile_confirmed"] is True
+
+
+def test_unsettled_2027_profile_is_not_catalogue_confirmed(registry):
+    """#3434: the synthetic 2027 profile of this module needs the user."""
+    _, p27 = _profiles(registry)
+    assert not catalogue_confirms_profile(p27)
+    assert not UserTerms().is_confirmed(p27)
 
 
 def test_confirming_2026_does_not_confirm_2027(registry):
@@ -272,7 +319,9 @@ def test_unconfirmed_2027_quarter_is_blocked_not_assessed_via_2026(registry):
     ]
     out = assess_tariffs_by_step(opts, [r26, r27], starts, tz, supplier_configured=True)
     assert out.blocked == (False, True)
-    assert "unconfirmed_supplier_profile" in out.step_reasons[1]
+    # #3434: only the unsettled blocking kind (the markup) is named now; the
+    # bundled 2027 profile is fully catalogue-confirmed and would not block.
+    assert "unconfirmed_supplier_profile:purchase_markup" in out.step_reasons[1]
     assert out.step_reasons[0] == ()
 
 

@@ -1662,7 +1662,7 @@ def _cpy_log_once(reason: str, detail: str) -> None:
         _CPY_LOGGED.add(reason)
     _LOGGER.warning(
         "Cycles-per-year estimate unavailable (%s): %s; the wear factor "
-        "falls back to 1.0",
+        "uses the prior of 365 cycles per year",
         reason,
         detail,
     )
@@ -1719,7 +1719,7 @@ def usage_ratio_for(
 
     Blended with the 14-day prior (never raises). Uses the capacity the resolver
     uses (learned when in range). ``None`` without a window, without a usable
-    capacity or on garbage: the wear then stays the plain average.
+    capacity or on garbage: the wear then uses the prior of 365 cycles per year.
     """
     return _cpy_estimate(coordinator)[0]
 

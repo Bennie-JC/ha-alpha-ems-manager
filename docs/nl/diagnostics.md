@@ -340,6 +340,8 @@ is elke waarde behalve `regime_today` `null`.
 | `blocked_from` | Lokale datum (ISO) van de eerste geblokkeerde planstap, of `null` zonder blokkade of voor een plan. |
 | `next_year_missing_kinds` | Gesorteerde profielvelden van volgend jaar die ontbreken voor het gekozen contract, uit de dagelijkse controle; `null` vóór de eerste run. |
 | `next_year_unconfirmed_kinds` | Gesorteerde profielvelden van volgend jaar die aangekondigd maar niet bevestigd zijn; `null` vóór de eerste run. |
+| `next_year_ready` | `true` alleen als het profiel van volgend jaar bevestigd is (door de gebruiker of de catalogus), geen veld ontbreekt of onbevestigd is en de wettelijke velden bevestigd zijn; `null` vóór de eerste run. |
+| `next_year_block_reason` | Waarom volgend jaar niet gereed is: `none`, `kind_missing`, `kind_unconfirmed` of `profile_unconfirmed` (in die volgorde van voorrang); `null` vóór de eerste run. |
 
 ---
 
@@ -599,7 +601,9 @@ werkt ook met de optie voor het bijwerken van de registry op afstand uit, en het
 geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `year`,
 `supplier_id`, `contract_id`, `profile_status` (`ready`, `no_profile` of `no_supplier`),
 `missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds`, `statutory_status` (status per
-wettelijk veld) en `next_year_ready`. `condition_pending_kinds` is het deel van
+wettelijk veld), `next_year_ready` en `next_year_block_reason` (`none`, `kind_missing`,
+`kind_unconfirmed` of `profile_unconfirmed`; de eerste die geldt wint; alleen onbevestigde wettelijke velden laten het `none`).
+`next_year_ready` is onwaar zolang het profiel van volgend jaar zelf onbevestigd is. `condition_pending_kinds` is het deel van
 `unconfirmed_kinds` waarvan de cataloguswaarde bevestigd is maar de gebruikersvoorwaarde (bijv. een
 terugleverbonus) niet; bevestig je de voorwaarde, dan verdwijnt de soort uit beide lijsten. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
 gedraaid heeft is het hele blok `null`.
@@ -607,8 +611,8 @@ gedraaid heeft is het hele blok `null`.
 Het `price`-blok bevat ook `tariff_status_check_all`: dezelfde controle voor elk
 leverancierscontract in de catalogus, niet alleen het actieve, berekend samen met
 `tariff_status_check`. Het is een lijst met per contract `supplier_id`, `contract_id`,
-`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds` en
-`next_year_ready`. Een contract zonder profiel voor volgend jaar is `no_profile` en nooit
+`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds`, `condition_pending_kinds`,
+`next_year_ready` en `next_year_block_reason` (zelfde waarden). Een contract zonder profiel voor volgend jaar is `no_profile` en nooit
 gereed. Alleen namen, nooit bedragen; vóór de eerste controle is het `null`.
 
 ### Prijsbewaking en laatste herplanning

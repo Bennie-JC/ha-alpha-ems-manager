@@ -2746,6 +2746,7 @@ def test_wear_evidence_breakdown_block_is_none_safe_and_counts_only() -> None:
         "below_min_step_quarters": 1,
         "no_step_data": 0,
         "min_step_quarters": 72,
+        "backfilled_days": 0,
         "dropped_on_restore": 2,
     }
 
@@ -3050,6 +3051,8 @@ TARIFF_GATE_KEYS = (
     "blocked_from",
     "next_year_missing_kinds",
     "next_year_unconfirmed_kinds",
+    "next_year_ready",
+    "next_year_block_reason",
 )
 
 
@@ -3259,11 +3262,58 @@ def test_tariff_gate_block_next_year_kinds_sorted_from_status_check() -> None:
         condition_pending_kinds=(),
         statutory_status=(),
         next_year_ready=False,
+        next_year_block_reason="kind_missing",
     )
     block = _block_for(start, 96, check)
+    assert block["next_year_block_reason"] == "kind_missing"
+    assert block["next_year_ready"] is False
     assert block["next_year_missing_kinds"] == ["fixed_monthly", "purchase_markup"]
     assert block["next_year_unconfirmed_kinds"] == ["energy_tax"]
     json.dumps(block)
+
+
+def _real_check(components, terms=None):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.rules import DUTCH_RULES
+    from custom_components.alpha_ems_manager.ems.tariffs.status_check import (
+        check_next_year,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+    from custom_components.alpha_ems_manager.ems.tariffs.timeline import (
+        ProfileTimeline,
+    )
+    from tests.ems.test_tariffs_status_check import AMS, _registry
+
+    registry = _registry(2027, components)
+    timeline = ProfileTimeline.build(registry, terms or UserTerms(), "s", "c", AMS)
+    return check_next_year(timeline, DUTCH_RULES, date(2026, 12, 30))
+
+
+def test_gate_block_unconfirmed_next_year_profile_is_not_ready() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from tests.ems.test_tariffs_status_check import _comp
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    check = _real_check([_comp("feed_in_fee_fixed_month", 0.5)])
+    block = _block_for(start, 96, check)
+    assert block["next_year_ready"] is False
+    assert block["next_year_block_reason"] == "profile_unconfirmed"
+
+
+def test_gate_block_confirmed_next_year_profile_reports_none() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from tests.ems.test_tariffs_status_check import _comp
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    check = _real_check([_comp("purchase_markup", 0.01)])
+    block = _block_for(start, 96, check)
+    assert block["next_year_block_reason"] == "none"
+    assert block["next_year_ready"] is check.next_year_ready
 
 
 def test_tariff_gate_block_carries_no_supplier_profile_without_new_key() -> None:
@@ -3369,6 +3419,7 @@ async def test_diagnostics_price_block_carries_the_tariff_status_check(
         "condition_pending_kinds",
         "statutory_status",
         "next_year_ready",
+        "next_year_block_reason",
     )
     assert block["year"] == int(block["checked_local_date"][:4]) + 1
 
@@ -3388,6 +3439,7 @@ async def test_diagnostics_price_block_carries_the_all_supplier_check(
             "unconfirmed_kinds",
             "condition_pending_kinds",
             "next_year_ready",
+            "next_year_block_reason",
         )
 
 
@@ -3925,6 +3977,35 @@ def test_diagnostics_finance_days_rows() -> None:
     json.dumps(block)
 
 
+def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
+    """The conversion-loss and sum-check fields pass through verbatim."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_finance_row("2026-12-03", "v1", 1.0),
+        "conversion_loss_eur": 0.4,
+        "cash_saving_eur": 2.0,
+        "stored_value_eur": 0.1,
+        "net_result_eur": 1.7,
+        "sum_check": "ok",
+        "sum_check_diff_eur": 0.0,
+    }
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore([row]))
+    block = _finance_days_block(coord)
+    assert block["rows"][0]["conversion_loss_eur"] == 0.4
+    assert block["rows"][0]["sum_check"] == "ok"
+    assert set(block) == {
+        "schema",
+        "retention_days",
+        "rows",
+        "aggregates",
+        "reason",
+        "seal_gap_days",
+    }
+
+
 def test_diagnostics_finance_days_aggregates() -> None:
     """Four aggregate groups; the version group separates two versions."""
     import json
@@ -4070,7 +4151,8 @@ async def test_wear_cost_names_why_the_cpy_estimate_is_missing(
         "wear_cost"
     ]
     assert block["cpy_unavailable_reason"] == "wear_exposure_missing"
-    assert block["marginal_factor"] == 1.0
+    # Unknown estimate: the prior of 365 cycles per year, never factor 1.0.
+    assert block["marginal_factor"] == pytest.approx(365 / (10000 / 15))
 
 
 def test_current_day_report_counts_unsplit_ev_quarters() -> None:

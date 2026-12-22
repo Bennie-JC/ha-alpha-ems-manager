@@ -503,6 +503,7 @@ def test_evidence_breakdown_threshold_and_empty() -> None:
         "below_min_step_quarters": 2,
         "no_step_data": 1,
         "min_step_quarters": 72,
+        "backfilled_days": 0,
     }
     assert all(isinstance(v, int) for v in out.values())
     assert evidence_breakdown({})["counted_days"] == 0
