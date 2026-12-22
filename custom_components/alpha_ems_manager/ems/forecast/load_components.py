@@ -229,7 +229,9 @@ def compose_load(
     """House load = base profile + heating + boiler, per quarter from ``start``.
 
     ``base_profile`` is the 96-slot mean base kWh (NaN = unfilled) on the
-    non-heating, non-boiler basis. Heating is ``heating_energy_kwh`` per local
+    non-heating, non-boiler basis: ``ems_runner._base_profile`` removes the
+    heating inside the training days (when the heating fit is ``ok``) so it
+    is not added a second time here. Heating is ``heating_energy_kwh`` per local
     day, spread flat over that day's quarters (a heating load such as a heat
     pump keeps running at night, where the base profile is low) by the
     existing ``weather_load_series`` (not a second spreading routine). The base

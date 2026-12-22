@@ -13,7 +13,7 @@ import math
 from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 
 import numpy as np
@@ -81,6 +81,7 @@ from .const import (
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
+    MIN_DAYS_FOR_DAY_TYPE,
     MIN_QUARTER_COVERAGE,
     NG_FALLBACK_REASON_OPTIONS,
     PLAN_CYCLE_MINUTES,
@@ -162,15 +163,18 @@ from .ems.forecast.load_components import (
     HEATING_OK,
     boiler_profile,
     compose_load,
+    heating_energy_kwh,
 )
 from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
+from .ems.forecast.signature_features import daily_rows
 from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
 from .ems.forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
+from .ems.forecast.weather_obs import ObsBuffer
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
@@ -346,6 +350,7 @@ from .ev_adapter import (
     ev_capabilities,
     ev_phase_count,
 )
+from .forecast import blend_slot
 from .net_return import (
     _STEP,
     LEDGER_DAYS,  # noqa: F401  (re-exported for callers and tests)
@@ -362,7 +367,7 @@ from .shadow_evidence import (
     judge_shadow_plan,
 )
 from .shadow_value import shadow_value_estimate
-from .storage import interval_start_utc
+from .storage import day_type_of, interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
 from .year_stats import async_read_year_points
@@ -1358,13 +1363,61 @@ def _add_back(
     )
 
 
-def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> Any:
-    """Mean base kWh per wall-clock quarter slot of the learned days (NaN = none)."""
-    sums = [0.0] * SLOTS_PER_DAY
-    counts = [0] * SLOTS_PER_DAY
-    for record in learned_days(coordinator, before=view.today):
-        if record.interval_count != SLOTS_PER_DAY:
-            continue
+def _day_mean_temps(
+    coordinator: Any, records: Sequence[Any], view: RefreshView
+) -> dict[date, float]:
+    """Mean outdoor temperature per learned day; empty when it is not known."""
+    try:
+        weather = coordinator.ems_learned.weather
+        obs = ObsBuffer.from_state(weather.get("obs")).hourly()
+        quarters = [
+            (interval_start_utc(r.day, i, view.tz), r.measured[i])
+            for r in records
+            for i in range(r.interval_count)
+        ]
+        now = datetime.combine(view.today, time(0), tzinfo=view.tz)
+        return {
+            row.day: row.mean_temp_c
+            for row in daily_rows(quarters, obs, now, view.tz)
+            if math.isfinite(row.mean_temp_c)
+        }
+    except Exception as err:
+        _LOGGER.debug("EMS base profile without day temperatures (%s)", err)
+        return {}
+
+
+def _base_profile(
+    coordinator: Any,
+    view: RefreshView,
+    flex: frozenset[str],
+    target: date | None = None,
+    slope: float = 0.0,
+) -> Any:
+    """Blended base kWh per wall-clock quarter slot of the learned days (NaN = none).
+
+    Same recency windows, weights and weekday/weekend split as the legacy
+    profile (``blend_slot``), for the day type of ``target`` (default: today).
+    With ``slope > 0`` (an ``ok`` heating fit) the heating already inside each
+    training day's measured load, ``slope * max(0, 16 - T_day)`` spread flat
+    over the day and clamped at 0, is removed, because the composer adds it
+    back from the forecast temperature. Days without a temperature are kept
+    as they are.
+    """
+    day_type = day_type_of(target or view.today)
+    records = [
+        r
+        for r in learned_days(coordinator, before=view.today)
+        if r.interval_count == SLOTS_PER_DAY
+    ]
+    temps = _day_mean_temps(coordinator, records, view) if slope > 0 else {}
+    per_slot: list[list[tuple[int, str, float]]] = [[] for _ in range(SLOTS_PER_DAY)]
+    for record in records:
+        age = (view.today - record.day).days
+        heat = (
+            heating_energy_kwh(slope, temps[record.day]) / SLOTS_PER_DAY
+            if record.day in temps
+            else 0.0
+        )
         for i in range(SLOTS_PER_DAY):
             roles = {
                 r: (record.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i] for r in flex
@@ -1373,11 +1426,14 @@ def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> 
                 record.measured[i], record.ev[i], record.ev_expected[i], roles, flex
             )
             if value is not None:
-                sums[i] += value
-                counts[i] += 1
-    return np.array(
-        [s / c if c else math.nan for s, c in zip(sums, counts, strict=True)]
-    )
+                per_slot[i].append((age, record.day_type, max(0.0, value - heat)))
+    typed = sum(1 for r in records if r.day_type == day_type)
+    pooled = typed < MIN_DAYS_FOR_DAY_TYPE
+    out = []
+    for observations in per_slot:
+        blended = blend_slot(observations, day_type, pooled, set())
+        out.append(math.nan if blended is None else blended)
+    return np.array(out)
 
 
 def _boiler_quarters(
@@ -1460,16 +1516,18 @@ def _weather_load(
             _set_fallback(coordinator, FALLBACK_NO_TEMPERATURE)
             return None
         flex = flex_roles(resolve_device_roles(options))
-        profile = _base_profile(coordinator, view, flex)
-        if bool(np.all(np.isnan(profile))):
-            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
-            return None
         heating = coordinator.ems_learned.thermal.get("heating")
         slope = 0.0
         reason = FALLBACK_NO_HEATING
         if isinstance(heating, Mapping) and heating.get("status") == HEATING_OK:
             slope = float(heating["slope_kwh_per_k"])
             reason = FALLBACK_NONE
+        profile = _base_profile(
+            coordinator, view, flex, start.astimezone(view.tz).date(), slope
+        )
+        if bool(np.all(np.isnan(profile))):
+            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
+            return None
         series, components = compose_load(
             profile,
             slope,

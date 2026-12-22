@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import date, time, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
@@ -121,7 +123,6 @@ def test_synth_outlier_week_keeps_slope_within_ten_percent() -> None:
 # --- composition -------------------------------------------------------------
 
 from datetime import UTC, datetime  # noqa: E402
-from zoneinfo import ZoneInfo  # noqa: E402
 
 from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
     compose_load,
@@ -475,3 +476,166 @@ def test_role_quarter_means_skip_days_default_keeps_behaviour() -> None:
     )
     gone = role_quarter_means(days, "boiler", skip_days={days[12].day})
     assert gone == role_quarter_means(days[:12] + days[13:], "boiler")
+
+
+# --- base profile: recency, day type, heating subtraction --------------------
+
+
+def _profile_world(n, load_fn, temp_fn, *, start=date(2027, 1, 1)):
+    """Records, an obs state and a coordinator for ``n`` synthetic days (UTC)."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems.forecast.weather_obs import (
+        ObsBuffer,
+    )
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    days, buf = [], ObsBuffer()
+    for d in range(n):
+        day = start + timedelta(days=d)
+        rec = DayRecord(day=day, tz_key="UTC")
+        for i in range(96):
+            rec.record_interval(
+                i,
+                measured_kwh=load_fn(d, day, i),
+                ev_kwh=None,
+                ev_expected=False,
+                role_kwh={},
+            )
+        days.append(rec)
+        for h in range(24):
+            for minute in (0, 15, 30, 45):
+                buf.add(
+                    datetime(day.year, day.month, day.day, h, minute, tzinfo=UTC),
+                    temp_fn(d),
+                )
+    buf.add(datetime.combine(start + timedelta(days=n), time(0, 30), tzinfo=UTC), 0.0)
+    coord = SimpleNamespace(
+        store=SimpleNamespace(learned_days=lambda before=None: days),
+        storage_marker=None,
+        ems_learned=SimpleNamespace(weather={"obs": buf.to_state()}),
+    )
+    view = SimpleNamespace(today=start + timedelta(days=n), tz=ZoneInfo("UTC"))
+    return coord, view
+
+
+def _profile(coord, view, target=None, slope=0.0):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    return ems_runner._base_profile(coord, view, frozenset(), target, slope)
+
+
+def test_base_profile_reproduces_weekday_and_weekend_profiles() -> None:
+    def load(d, day, i):
+        return 0.30 if day.weekday() >= 5 else 0.10 + 0.001 * i
+
+    coord, view = _profile_world(28, load, lambda d: 20.0)
+    for target, weekend in (
+        (view.today, False),
+        (view.today + timedelta(days=(5 - view.today.weekday()) % 7), True),
+    ):
+        got = _profile(coord, view, target)
+        want = [0.30] * 96 if weekend else [0.10 + 0.001 * i for i in range(96)]
+        assert list(got) == pytest.approx(want)
+
+
+def test_base_profile_pools_day_types_below_two_days() -> None:
+    def load(d, day, i):
+        return 0.30 if day.weekday() >= 5 else 0.10
+
+    # 9 days from a Monday hold exactly one Saturday and one Sunday... two
+    # weekend days -> split; 6 days (Mon-Sat) hold one weekend day -> pooled.
+    coord, view = _profile_world(6, load, lambda d: 20.0, start=date(2027, 1, 4))
+    sat = date(2027, 1, 9)
+    pooled = _profile(coord, view, sat)
+    assert list(pooled) == pytest.approx([(5 * 0.10 + 0.30) / 6] * 96, rel=0.2)
+    assert not any(math.isnan(v) for v in pooled)
+    assert pooled[0] < 0.30  # the single Saturday does not define the profile
+
+
+def test_base_profile_recency_follows_a_step_faster_than_the_mean() -> None:
+    coord, view = _profile_world(
+        28, lambda d, day, i: 0.10 if d < 21 else 0.20, lambda d: 20.0
+    )
+    got = _profile(coord, view, date(2027, 1, 29))
+    unweighted = (21 * 0.10 + 7 * 0.20) / 28
+    assert got[0] > unweighted + 0.01
+    assert 0.10 < got[0] < 0.20
+
+
+def test_heating_in_training_days_is_not_added_twice() -> None:
+    """Old behaviour (no subtraction) is biased high; subtracting is within 3 %."""
+    from datetime import UTC, datetime
+
+    slope, base = 1.0, 0.2  # kWh/K per day, kWh per quarter
+
+    def temp(d):
+        return 4.0 + 8.0 * (d % 5) / 4.0  # 4..12 C: always heating
+
+    def load(d, day, i):
+        return base + slope * max(0.0, 16.0 - temp(d)) / 96
+
+    coord, view = _profile_world(28, load, temp)
+    target_temp = 8.0
+    truth = 96 * base + slope * (16.0 - target_temp)
+    start = datetime.combine(view.today, time(0), tzinfo=UTC)
+
+    def day_sum(profile):
+        series, _ = compose_load(
+            profile,
+            slope,
+            None,
+            np.full(96, target_temp),
+            np.full(96, 1.0),
+            start,
+            start,
+            ZoneInfo("UTC"),
+        )
+        return sum(series.p50)
+
+    old = day_sum(_profile(coord, view, slope=0.0))  # pre-change behaviour
+    new = day_sum(_profile(coord, view, slope=slope))
+    assert old / truth - 1.0 > 0.10
+    assert abs(new / truth - 1.0) < 0.03
+
+
+def test_base_profile_without_subtraction_equals_blend_when_fit_or_temps_missing() -> (
+    None
+):
+    coord, view = _profile_world(
+        20, lambda d, day, i: 0.1 + 0.01 * (d % 3), lambda d: 5.0
+    )
+    plain = _profile(coord, view, slope=0.0)
+    # No temperatures: the slope has nothing to act on, no exception.
+    coord.ems_learned = SimpleNamespace(weather={})
+    assert list(_profile(coord, view, slope=2.0)) == pytest.approx(list(plain))
+    del coord.ems_learned
+    assert list(_profile(coord, view, slope=2.0)) == pytest.approx(list(plain))
+
+
+def test_base_profile_subtraction_clamps_at_zero() -> None:
+    coord, view = _profile_world(20, lambda d, day, i: 0.05, lambda d: -10.0)
+    got = _profile(coord, view, slope=50.0)
+    assert all(v == 0.0 for v in got)
+
+
+def test_weather_load_passes_ok_slope_and_start_day_to_base_profile(
+    monkeypatch,
+) -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+    from tests.test_ems_load_wiring import HEATING_OK, _hcoord, _wl
+
+    seen = []
+    real = ems_runner._base_profile
+
+    def spy(*args, **kwargs):
+        seen.append(args[3:])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ems_runner, "_base_profile", spy)
+    assert _wl(_hcoord()) is not None
+    assert seen[-1][1] == HEATING_OK["slope_kwh_per_k"]
+    assert isinstance(seen[-1][0], date)
+    assert _wl(_hcoord({**HEATING_OK, "status": "no_slope"})) is not None
+    assert seen[-1][1] == 0.0

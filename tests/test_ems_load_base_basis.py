@@ -291,3 +291,22 @@ def test_baseline_at_and_base_quarter_kwh_share_one_derivation() -> None:
     )
     record = _day(measured=1.0, ev=0.25, ev_expected=True)
     assert record.baseline_at(0) == base_quarter_kwh(1.0, 0.25, True, None, ())
+
+
+def test_weather_base_profile_leaves_the_load_basis_alone() -> None:
+    """Heating subtraction is a read-time change: the stored basis stays valid."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    state = LearnedState(
+        load={"count": [3]},
+        extra={"load_basis": load_basis({"airco"}), "load_trend_day": {"day": "x"}},
+    )
+    coord = SimpleNamespace(
+        store=SimpleNamespace(learned_days=lambda before=None: [_day()]),
+        storage_marker=None,
+        ems_learned=state,
+    )
+    view = SimpleNamespace(today=D0 + timedelta(days=1), tz=TZ)
+    ems_runner._base_profile(coord, view, frozenset({"airco"}), None, 0.5)
+    assert ensure_load_basis(state, load_basis({"airco"})) is state
+    assert state.load == {"count": [3]}
