@@ -442,3 +442,116 @@ async def test_seal_stores_the_rolling_missed_shadow(
     shadow = row["shadow_missed"]["7d"]
     assert shadow["netting_2026"] == {"eur": 3.5, "days": 3}
     assert row["shadow_missed"]["30d"]["netting_2026"] == {"eur": 7.5, "days": 4}
+
+
+WEAR_DAY = "2026-06-10"
+WEAR_VALUES = {
+    "wear_eur": 0.5,
+    "cycles": 0.8,
+    "wear_rate_eur_per_dc_kwh": 0.05,
+    "wear_cpy_known": True,
+    "cash_saving_eur": 2.0,
+    "stored_value_eur": 0.5,
+    "net_result_eur": 2.0,
+}
+
+
+def _sealed_row() -> dict[str, Any]:
+    """A sealed row whose wear fields and LP components are still open."""
+    return day_history.encode_row(
+        day_history.build_day_row(WEAR_DAY, "1.0.0", None, None, "", 1.0, None, None)
+    )
+
+
+async def _wear_store(hass: HomeAssistant) -> tuple[FinanceDayStore, dict[str, Any]]:
+    store = await _restart(hass)
+    original = _sealed_row()
+    assert store.put_row(WEAR_DAY, original)
+    return store, original
+
+
+async def test_complete_wear_fields_fills_open_fields(hass: HomeAssistant) -> None:
+    store, _ = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES) is True
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    for name, value in WEAR_VALUES.items():
+        assert row[name] == value
+
+
+async def test_complete_wear_fields_never_overwrites_and_is_idempotent(
+    hass: HomeAssistant,
+) -> None:
+    store, _ = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, {"wear_eur": 0.5})
+    assert not store.complete_wear_fields(WEAR_DAY, {"wear_eur": 9.0})
+    row = store.get_row(WEAR_DAY)
+    assert row is not None and row["wear_eur"] == 0.5
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    after = store.get_row(WEAR_DAY)
+    assert after is not None and after["wear_eur"] == 0.5
+    assert not store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    assert store.get_row(WEAR_DAY) == after
+
+
+async def test_complete_wear_fields_rejects_unusable_input(
+    hass: HomeAssistant,
+) -> None:
+    store, original = await _wear_store(hass)
+    bad = {
+        "wear_eur": float("nan"),
+        "cycles": float("inf"),
+        "wear_rate_eur_per_dc_kwh": True,
+        "cash_saving_eur": "1.0",
+        "wear_cpy_known": 1,
+    }
+    assert not store.complete_wear_fields(WEAR_DAY, bad)
+    assert store.get_row(WEAR_DAY) == original
+    assert not store.complete_wear_fields("2026-06-11", WEAR_VALUES)
+    store._read_only = True
+    assert not store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    assert store.get_row(WEAR_DAY) == original
+
+
+async def test_complete_wear_fields_recomputes_sum_check(
+    hass: HomeAssistant,
+) -> None:
+    store, _ = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["sum_check"] == "ok"
+    assert row["sum_check_diff_eur"] == 0.0
+    for name in (*WEAR_VALUES, "sum_check"):
+        assert name not in row["reasons"]
+
+    failed, _ = await _wear_store(hass)
+    assert failed.complete_wear_fields(WEAR_DAY, {**WEAR_VALUES, "net_result_eur": 5.0})
+    row = failed.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["sum_check"] == "failed"
+    assert row["sum_check_diff_eur"] == -3.0
+    assert row["reasons"]["sum_check"] == "sum_check_failed"
+
+
+async def test_put_row_of_the_sealed_row_is_a_noop_after_completion(
+    hass: HomeAssistant,
+) -> None:
+    for net in (2.0, 5.0):  # sum_check "ok" and "failed"
+        store, original = await _wear_store(hass)
+        assert store.complete_wear_fields(
+            WEAR_DAY, {**WEAR_VALUES, "net_result_eur": net}
+        )
+        assert store.put_row(WEAR_DAY, original) is True
+        assert store.ignored == 0
+        row = store.get_row(WEAR_DAY)
+        assert row is not None and row["wear_eur"] == 0.5
+
+
+async def test_put_row_with_other_difference_after_completion_is_refused(
+    hass: HomeAssistant,
+) -> None:
+    store, original = await _wear_store(hass)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    assert store.put_row(WEAR_DAY, {**original, "planned_net_cost_eur": 99.0}) is False
+    assert store.ignored == 1

@@ -33,10 +33,35 @@ from .ems.insight.day_history import (
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
     EXTRA_FIELDS,
+    REASON_NO_INPUT,
+    REASON_SUM_CHECK_FAILED,
+    SUM_CHECK_FAILED,
+    sum_check,
 )
 
 #: Split fields completed after the seal, from the regret of the day close.
 SPLIT_FIELDS = ("missed_execution_eur", "missed_planning_eur")
+
+#: Wear fields (and the sealed-LP components that stay null with them) completed
+#: once after the seal, when the day's wear figures become available.
+WEAR_COMPLETION_FIELDS = (
+    "wear_eur",
+    "cycles",
+    "wear_rate_eur_per_dc_kwh",
+    "wear_cpy_known",
+    "cash_saving_eur",
+    "stored_value_eur",
+    "net_result_eur",
+)
+
+#: Every field that may differ between the sealed row and a completed row.
+_LATE_FIELDS = (
+    "shadow_missed",
+    *SPLIT_FIELDS,
+    *WEAR_COMPLETION_FIELDS,
+    "sum_check",
+    "sum_check_diff_eur",
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,17 +160,23 @@ class FinanceDayStore:
         existing = self._days.get(day)
         if existing is not None:
             # These fields are completed after the seal (set once).
-            late = [
-                name
-                for name in ("shadow_missed", *SPLIT_FIELDS)
-                if row.get(name) is None
-            ]
+            late = [name for name in _LATE_FIELDS if row.get(name) is None]
             masked = {**existing, **dict.fromkeys(late)}
+            incoming = row
+            # The sealed row carries ``no_input`` reasons for these keys; the
+            # completed row dropped them, so compare without either.
             if isinstance(existing.get("reasons"), dict):
                 masked["reasons"] = {
                     k: v for k, v in existing["reasons"].items() if k not in late
                 }
-            if existing == row or masked == row:
+            if isinstance(row.get("reasons"), dict):
+                incoming = {
+                    **row,
+                    "reasons": {
+                        k: v for k, v in row["reasons"].items() if k not in late
+                    },
+                }
+            if existing == row or masked == incoming:
                 return True
             self._ignored += 1
             return False
@@ -235,6 +266,82 @@ class FinanceDayStore:
             row_reasons = row.setdefault("reasons", {})
             for name, reason in reasons.items():
                 if name in EXTRA_FIELDS and name not in row_reasons:
+                    row_reasons[name] = str(reason)
+                    changed = True
+        if changed:
+            self._dirty = True
+            self.schedule_save()
+        return changed
+
+    def complete_wear_fields(
+        self,
+        day: str,
+        fields: Mapping[str, Any],
+        reasons: Mapping[str, str] | None = None,
+    ) -> bool:
+        """Fill the open wear fields of an existing row once.
+
+        Only keys of ``WEAR_COMPLETION_FIELDS`` that are currently ``None`` and
+        have a usable value (a finite number that is not a bool; a bool for
+        ``wear_cpy_known``) are set; a value is never overwritten. Wear stays the
+        positive cost. When the row's ``sum_check`` is still ``None``, it and
+        ``sum_check_diff_eur`` are recomputed from the row. ``reasons`` are added
+        only for a still open field without a reason. Returns whether anything
+        changed.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None:
+            return False
+        changed = False
+        row_reasons = row.get("reasons")
+        for name in WEAR_COMPLETION_FIELDS:
+            value = fields.get(name)
+            if row.get(name) is not None:
+                continue
+            if name == "wear_cpy_known":
+                if not isinstance(value, bool):
+                    continue
+            elif (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                continue
+            else:
+                value = float(value)
+            row[name] = value
+            if isinstance(row_reasons, dict) and (
+                row_reasons.get(name) == REASON_NO_INPUT
+            ):
+                del row_reasons[name]
+            changed = True
+        if row.get("sum_check") is None:
+            status, diff = sum_check(
+                row.get("cash_saving_eur"),
+                row.get("wear_eur"),
+                row.get("stored_value_eur"),
+                row.get("net_result_eur"),
+            )
+            if status is not None:
+                row["sum_check"] = status
+                row["sum_check_diff_eur"] = diff
+                if not isinstance(row_reasons, dict):
+                    row_reasons = row.setdefault("reasons", {})
+                if row_reasons.get("sum_check") == REASON_NO_INPUT:
+                    del row_reasons["sum_check"]
+                if status == SUM_CHECK_FAILED:
+                    row_reasons["sum_check"] = REASON_SUM_CHECK_FAILED
+                changed = True
+        if reasons:
+            row_reasons = row.setdefault("reasons", {})
+            for name, reason in reasons.items():
+                if (
+                    name in WEAR_COMPLETION_FIELDS
+                    and row.get(name) is None
+                    and name not in row_reasons
+                ):
                     row_reasons[name] = str(reason)
                     changed = True
         if changed:
