@@ -54,6 +54,7 @@ from .const import (
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
@@ -69,6 +70,7 @@ from .const import (
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
+    DEFAULT_EV_CONTROL_STAGE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
@@ -2976,6 +2978,8 @@ class ShadowRunner:
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
+    #: Option key that decided the connected state of the last cycle, else ``None``.
+    _ev_connected_source: str | None = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
@@ -4104,6 +4108,44 @@ class ShadowRunner:
             expected_cost_eur=cost,
         )
 
+    def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
+        """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
+
+        Read-only: never a service call and never raises.
+        """
+        plan = self.ev_plan
+        if plan is None:
+            return None
+        block = plan.diagnostics()
+        try:
+            stage = ev_options(coordinator).get(
+                CONF_EV_CONTROL_STAGE, DEFAULT_EV_CONTROL_STAGE
+            )
+        except Exception:
+            stage = None
+        view = self.ev_view
+        recon: Any = None
+        reconcile = getattr(coordinator, "ev_counter_reconciliation", None)
+        if callable(reconcile):
+            try:
+                recon = reconcile()
+            except Exception:
+                _LOGGER.debug("EV reconciliation failed", exc_info=True)
+        if not isinstance(recon, Mapping):
+            recon = {}
+        block.update(
+            {
+                "mode": stage if isinstance(stage, str) else None,
+                "write_attempts_blocked": self.write_attempts_blocked,
+                "soc_age_min": self._ev_soc_age_min,
+                "connected_source": self._ev_connected_source,
+                "expected_cost_eur": getattr(view, "expected_cost_eur", None),
+                "registered_kwh_today": recon.get("registered_kwh_today"),
+                "counter_delta_kwh_today": recon.get("counter_delta_kwh_today"),
+            }
+        )
+        return block
+
     async def _write_ev(self, coordinator: Any) -> None:
         """Pass the cycle's EV intent to the gated write path; never raises."""
         shadow = self.ev_plan
@@ -4475,6 +4517,9 @@ class ShadowRunner:
                 state = replace(
                     state, charge_now=bool(getattr(coordinator, "ev_charge_now", False))
                 )
+            self._ev_connected_source = (
+                state.connected_source if state is not None else None
+            )
             problem = inputs.problem
             ev = ev_spec_from_state(
                 options, state, now, steps=problem.steps, step_hours=problem.step_h

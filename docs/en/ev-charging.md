@@ -142,6 +142,11 @@ The command goes through one generic adapter that calls the configured switch, n
 select entity with a fixed service table; the service domain must match the entity domain.
 See [Control and safety](control-and-safety.md) for the modes.
 
+While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`,
+`connected_source`, `expected_cost_eur`, `registered_kwh_today` and `counter_delta_kwh_today`.
+The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
+
 ---
 
 ## Further reading

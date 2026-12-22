@@ -1224,6 +1224,12 @@
     "steering_status_step_ev_owner_not_automatic": {
       "message": "Geef de handmatige overname vrij of wacht tot de externe aansturing stopt."
     },
+    "steering_status_blocker_ev_shadow": {
+      "message": "De EV-lader heeft toestemming, maar de EV-schaduwpoort is dicht, dus er wordt geen opdracht verstuurd; het plan wordt alleen vastgelegd."
+    },
+    "steering_status_step_ev_shadow": {
+      "message": "Zet het Regelstadium in de EV-opties op Live als je wilt dat de EV-lader wordt aangestuurd."
+    },
     "steering_status_blocker_boiler_not_planned": {
       "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de boiler te sturen."
     },
@@ -1876,6 +1882,7 @@
           "ev_mode_not_active": "EV: Control Mode niet Live",
           "ev_control_disabled": "EV: besturing uit",
           "ev_owner_not_automatic": "EV: niet automatisch",
+          "ev_shadow": "EV: alleen schaduw",
           "boiler_not_planned": "Boiler: geen plan",
           "boiler_recovering": "Boiler: plan herstelt",
           "boiler_control_disabled": "Boiler: besturing uit",

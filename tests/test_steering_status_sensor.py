@@ -300,6 +300,7 @@ def _device_coordinator(*, mode="active", written=True, ledger=None, **flags):
     )
     options = {
         "ev_control_enabled": True,
+        "ev_control_stage": "live",
         "permit_boiler": True,
         "airco_control_enabled": True,
         "airco_devices": ["synthetic-airco-a", "synthetic-airco-b"],
@@ -342,6 +343,33 @@ def test_a_written_permitted_device_has_no_blocker_and_a_write_time() -> None:
     assert devices["ev"]["last_write"] == _WHEN.isoformat()
     assert devices["ev"]["permit"] is True
     assert devices["airco_1"]["blocker_code"] == "none"
+
+
+def test_ev_shadow_gate_closed_reports_ev_shadow_in_en_and_nl() -> None:
+    import json
+    from pathlib import Path
+
+    coord = _device_coordinator(ev_control_stage="shadow")
+    ev = ss.status_report(coord)["devices"]["ev"]
+    assert ev["blocker_code"] == "ev.shadow"
+    assert "ev.shadow" in ss.ALL_CODES and "ev_shadow" in ss.STATE_OPTIONS
+    base = Path(ss.__file__).parent / "translations"
+    for lang in ("en", "nl"):
+        data = json.loads((base / f"{lang}.json").read_text(encoding="utf-8"))
+        texts = data["exceptions"]
+        assert texts["steering_status_blocker_ev_shadow"]["message"]
+        assert texts["steering_status_step_ev_shadow"]["message"]
+    en = json.loads((base / "en.json").read_text(encoding="utf-8"))["exceptions"]
+    nl = json.loads((base / "nl.json").read_text(encoding="utf-8"))["exceptions"]
+    assert (
+        en["steering_status_blocker_ev_shadow"]
+        != nl["steering_status_blocker_ev_shadow"]
+    )
+    texts = {
+        "steering_status_blocker_ev_shadow": "SHADOW TEXT",
+    }
+    shown = ss.status_report(coord, texts)["devices"]["ev"]
+    assert shown["blocker_text"] == "SHADOW TEXT"
 
 
 def test_permitted_active_and_not_written_has_exactly_one_blocker() -> None:

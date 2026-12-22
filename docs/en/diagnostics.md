@@ -642,6 +642,10 @@ carries: `import_cross_check` and `export_cross_check` (`agrees`, `disagrees` or
 (largest absolute deviation of the compared pairs, `null` when nothing was
 compared) and `cross_check_compared` (number of values compared: 0, 1 or 2).
 
+## What would the EV charger do? (`ev_shadow` block)
+
+Present while EV planning is on. Besides the plan fields (`intent`, `planned_kw`, `would_be_limit_w`, `would_be_limit_a`, `reason_off`, `cycles`, `plan_reason`, `need_source`, `conflict`) it carries: `mode` (the control stage, `shadow` or `live`), `write_attempts_blocked` (cycles in which the shadow gate stopped a charger write), `soc_age_min` (age of the car's SoC reading in minutes), `connected_source` (the option that decided the connected state: `ev_state_entity` or `ev_charger_entity`), `expected_cost_eur` (expected cost of the planned charging), `registered_kwh_today` (energy integrated from the charge power today) and `counter_delta_kwh_today` (today's change of the charger's energy counter, never negative). An unknown value is `null`, never 0. In `steering.devices.ev` the code `ev.shadow` explains that the charger is permitted but the shadow gate is closed.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries

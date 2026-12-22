@@ -3483,9 +3483,10 @@ async def async_get_config_entry_diagnostics(
         if isinstance(bias_state, BiasCorrectionState)
         else None
     )
-    ev_plan = getattr(ems_shadow, "ev_plan", None)
-    if ev_plan is not None:
-        report["ev_shadow"] = ev_plan.diagnostics()
+    ev_block = getattr(ems_shadow, "ev_shadow_diagnostics", None)
+    ev_shadow = ev_block(coordinator) if callable(ev_block) else None
+    if ev_shadow is not None:
+        report["ev_shadow"] = ev_shadow
     would_write = getattr(ems_shadow, "would_write", None)
     if isinstance(would_write, dict) and would_write:
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
