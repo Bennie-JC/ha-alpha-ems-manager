@@ -110,6 +110,7 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
+from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.return_levels import return_levels
@@ -2143,6 +2144,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "reason": None,
         "seal_gap_days": [],
         "return_levels": return_levels([]),
+        "recurring_faults": recurring_faults([]),
     }
     report_fn = getattr(coordinator, "_seal_pass_report", None)
     if callable(report_fn):
@@ -2169,6 +2171,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
     }
     block["return_levels"] = return_levels(decoded)
+    block["recurring_faults"] = recurring_faults(decoded)
     return block
 
 
