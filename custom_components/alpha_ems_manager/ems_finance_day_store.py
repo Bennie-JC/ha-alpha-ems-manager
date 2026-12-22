@@ -148,9 +148,9 @@ class FinanceDayStore:
 
         Only ``actual_net_cost_eur``, ``plain_self_consumption_cost_eur``,
         ``missed_eur`` and ``hindsight_cost_eur`` that are currently ``None`` and
-        have a finite value in ``values`` are set (and their reason removed). A figure that already has
-        a value, every other field, an unknown day and a read-only store stay
-        untouched. Returns whether anything changed.
+        have a finite value in ``values`` are set (and their reason removed). A
+        figure that already has a value, every other field, an unknown day and a
+        read-only store stay untouched. Returns whether anything changed.
         """
         if self._read_only:
             return False
