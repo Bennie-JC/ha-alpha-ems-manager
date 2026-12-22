@@ -132,6 +132,8 @@ Planning and the validation of your entities are **read-only**: they read states
 nothing. Automatic control stays off until you enable it yourself. A charger command is sent
 only when all of these hold:
 
+0. the hard EV shadow gate is open: the option `ev_control_stage` is exactly `live`
+   (default and migrated value `shadow`: nothing is ever sent to the charger or the car);
 1. the option **Allow EV charger control** (`ev_control_enabled`) is on (default off);
 2. the control mode is `active`;
 3. the battery owner is `automatic`.

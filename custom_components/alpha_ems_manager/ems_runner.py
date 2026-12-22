@@ -91,7 +91,7 @@ from .const import (
     canonical_reserve_reason,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
-from .easee_write import EvWriteState, async_write_ev_limit
+from .easee_write import SKIPPED, EvWriteState, WriteResult, async_write_ev_limit
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
     earliest_reachable_step,
@@ -347,6 +347,7 @@ from .ev_adapter import (
     async_write_ev,
     ev_capabilities,
     ev_phase_count,
+    ev_write_allowed,
 )
 from .net_return import (
     _STEP,
@@ -2591,6 +2592,8 @@ class ShadowRunner:
     #: a command and the control mode it was judged under. Written once per
     #: cycle by each device's plan step; never a service call.
     would_write: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: EV writes stopped by the shadow gate (``ev_control_stage`` not ``live``).
+    write_attempts_blocked: int = 0
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
     #: Counts only, for diagnostics: evidence sections kept and quarters seen.
@@ -3756,6 +3759,11 @@ class ShadowRunner:
         shadow = self.ev_plan
         if shadow is None:
             return
+        if not ev_write_allowed(ev_options(coordinator)):
+            self._note_would_write(coordinator, "ev", shadow.would_write)
+            self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
+            self.write_attempts_blocked += 1
+            return
         before = (self.ev_write.last_written, self.ev_write.written_at)
         owner_state = getattr(
             getattr(coordinator, "battery_owner", None), "state", None
@@ -3793,6 +3801,8 @@ class ShadowRunner:
         owner_state: Any,
     ) -> None:
         """Pass the intent to the generic entity-based adapter; never raises."""
+        if not ev_write_allowed(options):
+            return
         now = datetime.now(UTC)
         state = self.ev_adapter
         try:

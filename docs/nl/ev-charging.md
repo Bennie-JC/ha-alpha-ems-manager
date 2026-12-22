@@ -135,6 +135,8 @@ Plannen en de controle van je entiteiten zijn **alleen-lezen**: ze lezen standen
 niets. Automatische sturing blijft uit tot je die zelf inschakelt. Een laadcommando wordt
 alleen verstuurd als aan al het volgende voldaan is:
 
+0. de harde EV-schaduwpoort is open: de optie `ev_control_stage` is precies `live`
+   (standaard en gemigreerde waarde `shadow`: er wordt nooit iets naar de lader of auto gestuurd);
 1. de optie **EV-lader sturen toestaan** (`ev_control_enabled`) staat aan (standaard uit);
 2. de stuurmodus is `active`;
 3. de batterij-eigenaar is `automatic`.

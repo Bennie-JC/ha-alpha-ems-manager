@@ -788,6 +788,12 @@ CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
 CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
 CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
 DEFAULT_EV_CONTROL_ENABLED: Final = False
+#: Hard EV shadow gate. Only the exact value ``live`` lets any EV service call
+#: out; ``shadow`` (the default, also for migrated installs) sends nothing.
+CONF_EV_CONTROL_STAGE: Final = "ev_control_stage"
+EV_CONTROL_STAGE_SHADOW: Final = "shadow"
+EV_CONTROL_STAGE_LIVE: Final = "live"
+DEFAULT_EV_CONTROL_STAGE: Final = EV_CONTROL_STAGE_SHADOW
 #: Ceiling of each per-phase current written to the charger, in A.
 DEFAULT_EV_MAX_CURRENT_A: Final = 16.0
 MAX_EV_CURRENT_A: Final = 32.0

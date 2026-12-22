@@ -20,6 +20,7 @@ from .const import (
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_MODE,
     CONF_EV_CONTROL_ENABLED,
+    CONF_EV_CONTROL_STAGE,
     CONF_PERMIT_AIRCO,
     CONF_PERMIT_BATTERY,
     CONF_PERMIT_BOILER,
@@ -30,6 +31,7 @@ from .const import (
     CONTROL_MODE_OPTIONS,
     CONTROL_MODE_SHADOW,
     CONTROL_MODE_TRIAL,
+    DEFAULT_EV_CONTROL_STAGE,
 )
 
 #: Option key written by the 2.5 -> 2.6 step before it changes anything.
@@ -85,6 +87,17 @@ def map_permit_options(options: Mapping[str, Any]) -> dict[str, Any]:
     for flag, permit in PERMIT_FROM_FLAG.items():
         new_options.setdefault(permit, options.get(flag) is True)
     new_options.setdefault(CONF_PERMIT_PV_CURTAIL, False)
+    return new_options
+
+
+def map_ev_control_stage(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``options`` with ``ev_control_stage`` defaulted to ``shadow``.
+
+    An existing value (for example ``live``) is kept, so the call is
+    idempotent. No other key changes.
+    """
+    new_options = dict(options)
+    new_options.setdefault(CONF_EV_CONTROL_STAGE, DEFAULT_EV_CONTROL_STAGE)
     return new_options
 
 
