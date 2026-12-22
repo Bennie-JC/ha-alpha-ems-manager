@@ -17,7 +17,7 @@ from custom_components.alpha_ems_manager.const import DOMAIN
 DATA = {"name": "Home", "house_load_entity": "sensor.load"}
 
 
-PERMITS_OFF = dict.fromkeys(
+PERMITS_OFF = {"ev_control_stage": "shadow"} | dict.fromkeys(
     (
         "permit_battery",
         "permit_ev",

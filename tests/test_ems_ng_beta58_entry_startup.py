@@ -249,6 +249,7 @@ async def _assert_intact(
     assert set(entry.options) - set(expected) == set(MINOR2_NEW_OPTIONS) | {
         "migration_backup",
         "value_origin",
+        "ev_control_stage",
         # The single control mode, written once at startup as ``off``.
         CONF_CONTROL_MODE,
         *map_permit_options({}),
