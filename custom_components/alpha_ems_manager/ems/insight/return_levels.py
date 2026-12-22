@@ -1,0 +1,134 @@
+"""Theoretical, achievable and realised return side by side (pure).
+
+Three levels of the same day, all stored per sealed day (``FinanceDay``):
+
+* THEORETICAL: ``hindsight_cost_eur`` (hindsight optimum, perfect prices and
+  forecasts).
+* ACHIEVABLE: ``planned_net_cost_eur``. It is the regret ``issued`` step: the
+  issued plan costed on the actual load and PV, not a plan-time forecast.
+* REALISED: ``actual_net_cost_eur``.
+
+Each saving is ``plain_self_consumption_cost_eur`` minus that cost. Nothing is
+recomputed here: the module only sums stored figures. A scope sums only the
+days where that figure and the baseline are both present; a figure no day can
+give is ``None`` (never 0) and the ``reason`` names what is missing.
+
+Scopes: ``day`` is the newest sealed day, ``last_7_days`` the 7 CALENDAR dates
+ending at it (a date without a row is a gap and is not counted), ``month`` the
+calendar month of that day up to it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import date, timedelta
+from typing import Any
+
+from .day_history import FinanceDay
+
+SCOPES = ("day", "last_7_days", "month")
+WINDOW_DAYS = 7
+_LEVELS = (
+    ("theoretical", "hindsight_cost_eur"),
+    ("achievable", "planned_net_cost_eur"),
+    ("realised", "actual_net_cost_eur"),
+)
+_BASELINE = "plain_self_consumption_cost_eur"
+
+
+def _date(day: FinanceDay) -> date | None:
+    try:
+        return date.fromisoformat(day.date)
+    except (TypeError, ValueError):
+        return None
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _empty(reason: str) -> dict[str, Any]:
+    block: dict[str, Any] = {}
+    for name, _ in _LEVELS:
+        block[f"{name}_cost_eur"] = None
+        block[f"{name}_saving_eur"] = None
+    block.update(plan_gap_eur=None, days=0, complete_days=0, reason=reason)
+    return block
+
+
+def _scope(days: list[FinanceDay]) -> dict[str, Any]:
+    if not days:
+        return _empty("no sealed finance day in this scope")
+    block = _empty("")
+    block["days"] = len(days)
+    missing: list[str] = []
+    for name, attr in _LEVELS:
+        costs = savings = 0.0
+        have_cost = have_saving = False
+        for d in days:
+            cost = _num(getattr(d, attr))
+            base = _num(getattr(d, _BASELINE))
+            if cost is not None:
+                costs += cost
+                have_cost = True
+            if cost is not None and base is not None:
+                savings += base - cost
+                have_saving = True
+        block[f"{name}_cost_eur"] = round(costs, 6) if have_cost else None
+        block[f"{name}_saving_eur"] = round(savings, 6) if have_saving else None
+        if not have_cost:
+            missing.append(f"{name} cost missing")
+        elif not have_saving:
+            missing.append(f"{name} saving needs the baseline")
+    gap = 0.0
+    have_gap = False
+    complete = 0
+    for d in days:
+        vals = [_num(getattr(d, a)) for _, a in _LEVELS] + [_num(getattr(d, _BASELINE))]
+        if all(v is not None for v in vals):
+            complete += 1
+        plan, real, base = (
+            _num(d.planned_net_cost_eur),
+            _num(d.actual_net_cost_eur),
+            _num(getattr(d, _BASELINE)),
+        )
+        if plan is not None and real is not None and base is not None:
+            gap += real - plan
+            have_gap = True
+    block["plan_gap_eur"] = round(gap, 6) if have_gap else None
+    block["complete_days"] = complete
+    if not have_gap:
+        missing.append("plan gap needs achievable, realised and baseline on one day")
+    block["reason"] = "; ".join(missing) if missing else None
+    return block
+
+
+def return_levels(
+    days: Iterable[FinanceDay], reference: date | None = None
+) -> dict[str, dict[str, Any]]:
+    """The three levels for ``day``, ``last_7_days`` and ``month``.
+
+    ``reference`` defaults to the newest sealed day; rows after it are ignored.
+    """
+    dated: dict[date, FinanceDay] = {}
+    for d in days:
+        parsed = _date(d)
+        if parsed is not None and (reference is None or parsed <= reference):
+            dated[parsed] = d
+    if not dated:
+        return {s: _empty("no sealed finance days stored yet") for s in SCOPES}
+    newest = max(dated)
+    start = newest - timedelta(days=WINDOW_DAYS - 1)
+    return {
+        "day": _scope([dated[newest]]),
+        "last_7_days": _scope([v for k, v in sorted(dated.items()) if k >= start]),
+        "month": _scope(
+            [
+                v
+                for k, v in sorted(dated.items())
+                if (k.year, k.month) == (newest.year, newest.month)
+            ]
+        ),
+    }

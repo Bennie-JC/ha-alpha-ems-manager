@@ -1,0 +1,90 @@
+"""Recurring execution faults with their annualised value (pure).
+
+Per fault cause code (``FAULT_CAUSES``) the stored per-day cause values of the
+last 7 CALENDAR dates ending at the reference day are counted. A cause seen on
+at least ``RECURRING_MIN_DAYS`` days is ``flagged``. There is deliberately no
+EUR minimum: a small recurring cause is still a recurring cause.
+
+``annualised_eur`` is an EXTRAPOLATION of the window mean (mean EUR per day
+with the cause times 365), not a measured yearly figure. A day whose
+``fault_causes`` is empty with a recorded reason is UNKNOWN (``days_unknown``),
+never a zero. A day with no causes and no reason simply has no fault.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import date, timedelta
+from typing import Any
+
+from .day_history import FAULT_CAUSES, FinanceDay
+
+RECURRING_MIN_DAYS = 2
+RECURRING_WINDOW_DAYS = 7
+DAYS_PER_YEAR = 365
+
+
+def _date(day: FinanceDay) -> date | None:
+    try:
+        return date.fromisoformat(day.date)
+    except (TypeError, ValueError):
+        return None
+
+
+def _block(reason: str | None, **extra: Any) -> dict[str, Any]:
+    block: dict[str, Any] = {
+        "window_days": RECURRING_WINDOW_DAYS,
+        "min_days": RECURRING_MIN_DAYS,
+        "days_in_window": 0,
+        "days_unknown": 0,
+        "causes": [],
+        "reason": reason,
+    }
+    block.update(extra)
+    return block
+
+
+def recurring_faults(
+    days: Iterable[FinanceDay], reference: date | None = None
+) -> dict[str, Any]:
+    """Per cause: days with it, mean EUR per day, annualised EUR and the flag.
+
+    ``reference`` defaults to the newest sealed day; later rows are ignored.
+    """
+    dated: dict[date, FinanceDay] = {}
+    for d in days:
+        parsed = _date(d)
+        if parsed is not None and (reference is None or parsed <= reference):
+            dated[parsed] = d
+    if not dated:
+        return _block("no sealed finance days stored yet")
+    newest = max(dated)
+    start = newest - timedelta(days=RECURRING_WINDOW_DAYS - 1)
+    window = [v for k, v in sorted(dated.items()) if k >= start]
+    unknown = sum(
+        1 for d in window if not d.fault_causes and d.reasons.get("fault_causes")
+    )
+    causes: list[dict[str, Any]] = []
+    for code in FAULT_CAUSES:
+        values = [
+            v for d in window if (v := d.fault_causes.get(code)) is not None and v > 0
+        ]
+        if not values:
+            continue
+        mean = sum(values) / len(values)
+        causes.append(
+            {
+                "cause": code,
+                "days_with_cause": len(values),
+                "total_eur": round(sum(values), 2),
+                "mean_eur_per_day": round(mean, 2),
+                "annualised_eur": round(mean * DAYS_PER_YEAR, 2),
+                "flagged": len(values) >= RECURRING_MIN_DAYS,
+            }
+        )
+    return _block(
+        None if causes else "no fault cause in the window",
+        days_in_window=len(window),
+        days_unknown=unknown,
+        causes=causes,
+    )

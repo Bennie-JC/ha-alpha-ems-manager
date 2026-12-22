@@ -57,6 +57,7 @@ from ..ems.forecast.inverter_profiles import (
     select_inverter_profile,
 )
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
+from ..ems.forecast.load_components import ComponentBias
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
@@ -69,6 +70,7 @@ from ..ems.insight.counter_side import (
 )
 from ..ems_bridge import entry_options
 from ..ems_history import (
+    COMPONENT_BIAS_KEY,
     LOAD_TREND_DAY_KEY,
     FixedSeriesForecaster,
     base_quarter_kwh,
@@ -734,6 +736,18 @@ def _teach_component_bias(
     ):
         boiler = None  # a legionella run is not normal boiler demand
     bias.record_quarter(actual, components, boiler)
+    # In memory only; it is written with the next learned-state save.
+    coord.ems_learned = dataclasses.replace(
+        coord.ems_learned,
+        extra={**coord.ems_learned.extra, COMPONENT_BIAS_KEY: bias.to_dict()},
+    )
+
+
+def restore_component_bias(coord: Any) -> None:
+    """Restore the stored component bias; absent or corrupt data stays neutral."""
+    coord._ems_component_bias = ComponentBias.from_dict(
+        coord.ems_learned.extra.get(COMPONENT_BIAS_KEY)
+    )
 
 
 def _remember_intraday(

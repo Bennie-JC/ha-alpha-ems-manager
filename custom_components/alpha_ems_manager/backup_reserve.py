@@ -81,6 +81,10 @@ FINANCIAL_HOLD_MIN_BENEFIT_EUR: Final = 0.02
 #: A hold window shorter than this many quarters (a single quarter between two
 #: non-hold rows) is not worth a raise write.
 FINANCIAL_HOLD_MIN_QUARTERS: Final = 2
+# The last daily plan slot is kept for a hold that is worth it and long enough
+# (or one that protects a planned charge); an unknown benefit does not qualify.
+FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR: Final = 0.10
+FINANCIAL_LAST_SLOT_MIN_QUARTERS: Final = 4
 #: A planned charge cannot start with less SoC headroom than the smaller of its
 #: row energy and this figure; the raise is then kept (#3222).
 CHARGE_START_MIN_HEADROOM_KWH: Final = 1.0
@@ -102,6 +106,8 @@ WRITE_SOURCE_BY_KIND: Final = {
 }
 #: Raise writes (financial + re-assert) per day: the D-0380 figure.
 RAISE_MAX_WRITES_PER_DAY: Final = 6
+#: Detail entries of lost holds kept per day in the diagnostics summary.
+UNPROTECTED_HOLDS_MAX: Final = 10
 #: Longest per-day write log published in diagnostics (oldest dropped first).
 WRITE_LOG_MAX: Final = 12
 #: A read-back older than two probe rounds is stale.
@@ -404,6 +410,8 @@ class BackupReserveWriter:
         #: Windows whose skip was already counted: ``(reason, window)``.
         self._counted_skips: set[tuple[str, str]] = set()
         self._counted_day: str = ""
+        #: Today's lost holds (memory only): reason, window end, estimated loss.
+        self._unprotected_holds: list[dict[str, Any]] = []
         #: A skip was counted and not stored yet (the runner persists and clears).
         self.skips_unsaved: bool = False
         self._sim = _Ledger()
@@ -457,6 +465,7 @@ class BackupReserveWriter:
         self.release_withheld: dict[str, Any] | None = None
         self.charge_ahead = False
         self.protects_charge = False
+        self.last_slot_worthy = True
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -949,8 +958,16 @@ class BackupReserveWriter:
             kind,
             interval_applies=self._start_return_pending,
             plan_slots=_financial_plan_slots(self.charge_ahead, self.protects_charge),
+            reserve_last_slot=not self.last_slot_worthy,
         )
         if held is not None:
+            if held in (REASON_PENDING_DAILY_CAP, REASON_PENDING_INTERVAL) and kind in (
+                KIND_FINANCIAL,
+                KIND_FINANCIAL_REASSERT,
+            ):
+                self.note_hold_skip(
+                    held, self._financial_until_iso(), day, self._write_benefit_eur
+                )
             self.last_decision_reason = f"{DECISION_HELD_BACK}:{held}"
             self.pending_pct = target
             if self.armed:
@@ -1075,6 +1092,7 @@ class BackupReserveWriter:
         kind: str = KIND_EMERGENCY,
         interval_applies: bool = False,
         plan_slots: int | None = None,
+        reserve_last_slot: bool = False,
     ) -> str | None:
         """Why the change waits, or ``None`` when it may be written now.
 
@@ -1083,6 +1101,9 @@ class BackupReserveWriter:
 
         An increase may use every daily slot; a decrease never takes the last
         one, so a held-back increase always has a slot left.
+
+        ``reserve_last_slot`` (KIND_FINANCIAL only) withholds the last plan
+        slot from a hold that is not worth it or too short.
         """
         if outage_suspected is not False:
             return REASON_PENDING_OUTAGE
@@ -1098,7 +1119,9 @@ class BackupReserveWriter:
                 >= RAISE_MAX_WRITES_PER_DAY
             ):
                 return REASON_PENDING_DAILY_CAP
-            if kind == KIND_FINANCIAL and ledger.financial_today >= plan_slots:
+            if kind == KIND_FINANCIAL and ledger.financial_today >= (
+                plan_slots - 1 if reserve_last_slot else plan_slots
+            ):
                 return REASON_PENDING_DAILY_CAP
             return None if ledger.allows_interval(now) else REASON_PENDING_INTERVAL
         if ledger.today >= MAX_WRITES_PER_DAY:
@@ -1265,16 +1288,40 @@ class BackupReserveWriter:
         self._mismatch_level = level
         self.reason = self._mismatch_reason()
 
-    def note_hold_skip(self, reason: str, window: str, day: str) -> None:
-        """Count a skipped hold raise once per ``(reason, window)`` today."""
+    def note_hold_skip(
+        self,
+        reason: str,
+        window: str | None,
+        day: str,
+        benefit_eur: float | None = None,
+    ) -> None:
+        """Count a skipped hold raise once per ``(reason, window)`` today.
+
+        The same first sighting adds a detail entry (the last
+        ``UNPROTECTED_HOLDS_MAX`` of the day) with the estimated loss.
+        """
         self._real.roll(day)
         if self._counted_day != day:
             self._counted_day = day
             self._counted_skips.clear()
+            self._unprotected_holds = []
         key = (reason, window)
         if key in self._counted_skips:
             return
         self._counted_skips.add(key)
+        self._unprotected_holds.append(
+            {
+                "reason": reason,
+                "window_until": window,
+                "estimated_loss_eur": (
+                    round(float(benefit_eur), 2)
+                    if isinstance(benefit_eur, (int, float))
+                    and not isinstance(benefit_eur, bool)
+                    else None
+                ),
+            }
+        )
+        del self._unprotected_holds[:-UNPROTECTED_HOLDS_MAX]
         self.skips_unsaved = True
         skips = self._real.hold_skips_today
         skips[reason] = skips.get(reason, 0) + 1
@@ -1293,6 +1340,20 @@ class BackupReserveWriter:
             and ledger.financial_today
             < _financial_plan_slots(self.charge_ahead, self.protects_charge)
         )
+
+    def financial_raise_allowed(self, worthy: bool, now_ts: float) -> bool:
+        """Whether a financial raise passes the caps, last slot included.
+
+        Like ``financial_hold_available``, but a hold that is not ``worthy``
+        may not take the last plan slot. ``now_ts`` is unused for the budget
+        (the interval is not part of it) and kept for call symmetry.
+        """
+        if not self.financial_hold_available:
+            return False
+        if worthy:
+            return True
+        slots = _financial_plan_slots(self.charge_ahead, self.protects_charge)
+        return self._real.financial_today < slots - 1
 
     def financial_restore_available(self, now_utc: float) -> bool:
         """Whether a released hold could be restored now (read only).
@@ -1414,6 +1475,11 @@ class BackupReserveWriter:
             "financial_write_summary": {
                 "low_benefit_writes": self._real.low_benefit_writes_today,
                 "hold_skips": dict(self._real.hold_skips_today),
+                "unprotected_holds": (
+                    [dict(e) for e in self._unprotected_holds]
+                    if self._counted_day == self._real.day
+                    else []
+                ),
             },
             # Raw last handover target: can be stale (restored) or above the SoC.
             "financial_target": self._fin_target,

@@ -1999,7 +1999,7 @@
         "name": "Payback heat pump"
       },
       "savings_vs_no_battery": {
-        "name": "Savings versus no battery"
+        "name": "Savings versus no battery (gross, before wear)"
       },
       "savings_vs_self_consumption": {
         "name": "Savings versus self-consumption"

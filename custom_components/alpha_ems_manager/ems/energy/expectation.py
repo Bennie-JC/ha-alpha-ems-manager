@@ -32,6 +32,8 @@ _CATEGORY = {
     "cooling": "airco",
     "boiler": "boiler",
     "dhw": "boiler",
+    # ``BoilerBufferLoad.name``: the planned boiler load key (#3508).
+    "boiler_buffer": "boiler",
 }
 
 

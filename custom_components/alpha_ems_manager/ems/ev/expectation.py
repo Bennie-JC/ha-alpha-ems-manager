@@ -165,10 +165,41 @@ class SessionExpectation:
     weekday_probability: float = 0.0
     season_factor: float = 1.0
     start_hour_weights: tuple[float, ...] = ()
+    #: Measured-window facts (informational; never change ``kwh``).
+    window_samples: int = 0
+    mean_available_h: float | None = None
+    mean_used_fraction: float | None = None
+    window_unknown: int = 0
 
 
 def _noon(day: date) -> datetime:
     return datetime.combine(day, time(12))
+
+
+def _window_facts(
+    used: Sequence[ChargeSession],
+) -> tuple[int, float | None, float | None, int]:
+    """Measured availability window of ``used``; never assumes a length.
+
+    Only sessions with a known ``available_min`` count. The used fraction also
+    needs a known ``charging_min`` and a positive window. Fewer than
+    ``MIN_SESSIONS`` known windows leave both means ``None``.
+    """
+    known = [
+        a for s in used if (a := _finite(s.available_min)) is not None and a >= 0.0
+    ]
+    unknown = len(used) - len(known)
+    if len(known) < MIN_SESSIONS:
+        return len(known), None, None, unknown
+    mean_h = statistics.fmean(known) / 60.0
+    fractions = []
+    for s in used:
+        a = _finite(s.available_min)
+        c = _finite(s.charging_min)
+        if a is not None and a > 0.0 and c is not None and c >= 0.0:
+            fractions.append(min(c / a, 1.0))
+    frac = statistics.fmean(fractions) if fractions else None
+    return len(known), mean_h, frac, unknown
 
 
 def session_expectation(
@@ -210,6 +241,7 @@ def session_expectation(
             hours[s.start_hour % 24] += 1.0
         weights = tuple(h / len(used) for h in hours)
         confidence = round(100 * min(1.0, len(used) / (4 * MIN_SESSIONS)))
+        w_n, w_h, w_frac, w_unknown = _window_facts(used)
         return SessionExpectation(
             per_week * p_day * mean * factor,
             REASON_SESSIONS,
@@ -219,6 +251,10 @@ def session_expectation(
             p_day,
             factor,
             weights,
+            w_n,
+            w_h,
+            w_frac,
+            w_unknown,
         )
     except Exception:
         return SessionExpectation(0.0, REASON_FEW_SESSIONS, 0)

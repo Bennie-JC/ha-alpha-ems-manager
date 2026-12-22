@@ -20,6 +20,19 @@ never replaced by a guess or a zero.
 | `residual_value` | investment x max(0, 1 - age / life) | EUR | realised |
 | `payback_time` | (investment - cumulative net return) / mean daily net return over the last 90 sealed complete days (at least 30; below that `insufficient_history`) | days | realised |
 
+## Savings figures: gross, net, estimate, cash comparator
+
+| Figure | Basis | Wear | Stored value |
+|---|---|---|---|
+| `savings_vs_no_battery` (entity name "Savings versus no battery (gross, before wear)") | gross: import saving + export gain against no battery | not subtracted | not included |
+| `savings_vs_self_consumption` | net: system total (cash after wear + stored-energy value) minus plain self-consumption total | included | included |
+| `net_return_after_wear` | net of wear: import saving + export gain + wear | included | not included |
+| `benefit_eur` (plan decision card, label "Benefit (estimate)") | model estimate of the plan, not a realised figure | included | terminal value included |
+| `_day_benefit_eur` (coordinator, no dashboard label) | realised cash comparator of a day | not subtracted | not included |
+
+Read `savings_vs_no_battery` as the gross figure and `net_return_after_wear`
+as the net one beside it; the two differ by the wear.
+
 Totals are the sum over devices. A total residual value or payback is
 unavailable (reason, no partial sum) when any device has no known investment.
 
@@ -33,6 +46,48 @@ subtracted again. `roundtrip_loss_kwh` reports the loss in kWh from the
 efficiency band of the battery at the given power (`EfficiencyBand`,
 `BatterySpec.roundtrip_efficiency_at`) and is carried in the reading basis.
 The SoC revaluation (`soc_adjust_eur`) is not part of the realised return.
+Day row identity: `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`
+and `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur +
+stored_value_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive
+costs; the other terms are returns. The loss is not subtracted twice (it is
+already inside `cash_saving_eur`) and `net_result_eur` is unchanged.
+Baseline gap: `baseline_gap_eur = cash_saving_eur - (cost_without_battery_eur -
+actual_net_cost_eur)`, `None` when any of the three is `None`. It mixes a cash saving
+on the house load (`cash_saving_eur`, net-return baseline of house load minus PV) with
+a row difference whose `actual_net_cost_eur` is the negative of a net return. So
+`baseline_gap_eur = (cash_saving_eur - cost_without_battery_eur) + actual_net_cost_eur`,
+and with `actual_net_cost_eur = -(cash_saving' - wear + stored)` of the evaluation
+path the gap collects the wear term, the stored-value term and the AC-versus-house-load
+difference. It is not the difference of two zero-measurements. The formula is
+unchanged: the two-route sum check uses it. `cash_saving_eur` and `net_result_eur` are
+not redefined. Old rows decode it as `None`.
+Load-basis offset: `load_basis_offset_eur` is the no-battery net cash of the day on the
+house load minus the same on the AC load (house load less the modelled conversion loss),
+the two zero-lines behind `cash_saving_eur` and `cost_without_battery_eur`. Per quarter
+it is the modelled loss priced at the import price when the quarter imports on both loads,
+at the export price when it exports on both, and a blend when the quarter crosses from
+import to export. So it is not the loss at the import price alone (`conversion_loss_eur`),
+and the loss is counted once. It is information only: in no sum, not in `NUMERIC_FIELDS`, `REQUIRED_FIELDS` or the aggregates, and no basis
+is rewritten. `None` when either window is unavailable; old rows decode it as `None`.
+Sign and basis:
+
+| Field | Basis | Sign |
+|---|---|---|
+| `cost_without_battery_eur` | pure cash on the AC load, no wear, no stored value | cash cost |
+| `actual_net_cost_eur` | evaluation path: wear and stored-value change included | negative of a net return |
+| `plain_self_consumption_cost_eur` | simulated plain self-consumption baseline | negative of a net return |
+| `net_result_eur` | sealed LP day: savings + export gain - wear + stored value | return |
+
+`actual_net_cost_eur` and `net_result_eur` are each other's negative when both use the
+same stored-value rate and the same flows. Comparing a cash figure with a negative
+return compares two kinds of number.
+Bridge to `net_result_eur`: `net_result_eur = (cost_without_battery_eur -
+actual_net_cost_eur) + baseline_gap_eur - wear_eur + stored_value_eur` (the conversion
+loss cancels). The report's `saving_vs_baseline_eur` is built on
+`plain_self_consumption_cost_eur` instead, and no field captures that difference.
+`price_revaluation_eur` is information only and not a term. A worked example is in
+`docs/en/economics.md`. The day-boundary difference is derived from docs, not verified
+in code.
 The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
 Netting: under net metering the import and export prices of a step are the
