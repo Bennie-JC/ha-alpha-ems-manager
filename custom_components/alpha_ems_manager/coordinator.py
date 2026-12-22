@@ -637,6 +637,7 @@ from .ems.execution.financial_reserve_target import (
     financial_reserve_target,
     hold_window_protects_charge,
     hold_window_seconds,
+    next_hold_window,
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -1400,23 +1401,37 @@ def _financial_keep_for_charge(
     if row is None:
         return {}
     target, last_until = last
-    until = min(last_until, anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S))
+    cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    until = min(last_until, cap)
     if until <= now:
         return {}
     capacity = getattr(coordinator.config, "battery_capacity_kwh", None)
-    if not capacity or capacity <= 0:
+    if capacity and capacity > 0:
+        power_kw, start, duration_s = row
+        row_energy_kwh = power_kw * duration_s / 3600.0
+        headroom_kwh = (100.0 - soc) / 100.0 * capacity
+        if headroom_kwh < min(row_energy_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+            note = getattr(coordinator, "_note_charge_not_started", None)
+            if note is not None:
+                note(CHARGE_NOT_STARTED_NO_SOC_HEADROOM, start, soc)
+            return {
+                "financial_target": float(target),
+                "financial_until": time.monotonic() + (until - now).total_seconds(),
+                "soc_pct": soc,
+            }
+    # The charge can start, but another hold follows inside the 12 h cap: keep
+    # the raise at its level so the next hold finds the protection in place and
+    # no end/raise pair is spent on the transition (#3469).
+    if math.floor(soc) < target:
         return {}
-    power_kw, start, duration_s = row
-    row_energy_kwh = power_kw * duration_s / 3600.0
-    headroom_kwh = (100.0 - soc) / 100.0 * capacity
-    if headroom_kwh >= min(row_energy_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+    window = next_hold_window(rows, now, FINANCIAL_MAX_RAISE_S)
+    if window is None or window[0] >= cap:
         return {}
-    note = getattr(coordinator, "_note_charge_not_started", None)
-    if note is not None:
-        note(CHARGE_NOT_STARTED_NO_SOC_HEADROOM, start, soc)
+    kept_until = min(window[1], cap)
+    coordinator._financial_last = (target, kept_until)
     return {
         "financial_target": float(target),
-        "financial_until": time.monotonic() + (until - now).total_seconds(),
+        "financial_until": time.monotonic() + (kept_until - now).total_seconds(),
         "soc_pct": soc,
     }
 
