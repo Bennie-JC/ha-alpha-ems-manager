@@ -17,7 +17,7 @@ field present.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import Any
@@ -57,7 +57,11 @@ EXTRA_FIELDS = (
     "expected_quarters",
     "price_source",
     "tariff",
+    # Shadow signal: rolling missed value per regime (nothing reads it).
+    "shadow_missed",
 )
+#: Extra fields that hold a small dict (decoded as stored, never summed).
+DICT_EXTRA_FIELDS = ("shadow_missed",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
 TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff")
 COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters")
@@ -106,6 +110,8 @@ class FinanceDay:
     expected_quarters: int | None = None
     price_source: str | None = None
     tariff: str | None = None
+    #: ``rolling_missed`` result: 7d and 30d sums per regime; information only.
+    shadow_missed: dict[str, Any] | None = None
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -285,6 +291,8 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         raw = data.get(name)
         if name in TEXT_EXTRA_FIELDS:
             extras[name] = raw if isinstance(raw, str) else None
+        elif name in DICT_EXTRA_FIELDS:
+            extras[name] = dict(raw) if isinstance(raw, Mapping) else None
         elif name in COUNT_EXTRA_FIELDS:
             count = _finite(raw)
             extras[name] = None if count is None else int(count)
@@ -310,6 +318,49 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         **values,
         **extras,
     )
+
+
+#: Rolling windows of the shadow signal, in local days up to and including the day.
+ROLLING_WINDOWS = (("7d", 7), ("30d", 30))
+
+
+def rolling_missed(
+    rows: Iterable[Mapping[str, Any]],
+    day: date_type | str,
+    regime_of: Callable[[date_type], str],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Missed value summed over the last 7 and 30 local days, per regime.
+
+    Reads stored rows with a finite ``missed_eur`` dated within the window
+    (``day`` included, ``day - N`` excluded). Negatives count, order is
+    irrelevant, a gap shortens ``days`` and is never extrapolated.
+    Returns ``{'7d': {regime: {'eur': x, 'days': n}}, '30d': {...}}``.
+    """
+    end = day if isinstance(day, date_type) else date_type.fromisoformat(day)
+    result: dict[str, dict[str, dict[str, Any]]] = {k: {} for k, _n in ROLLING_WINDOWS}
+    seen: set[date_type] = set()
+    for data in rows:
+        decoded = decode_row(data)
+        if decoded is None or decoded.missed_eur is None:
+            continue
+        try:
+            d = date_type.fromisoformat(decoded.date)
+        except ValueError:
+            continue
+        age = (end - d).days
+        if age < 0 or age >= 30 or d in seen:
+            continue
+        seen.add(d)
+        regime = regime_of(d)
+        for key, length in ROLLING_WINDOWS:
+            if age < length:
+                bucket = result[key].setdefault(regime, {"eur": 0.0, "days": 0})
+                bucket["eur"] += decoded.missed_eur
+                bucket["days"] += 1
+    for windows in result.values():
+        for bucket in windows.values():
+            bucket["eur"] = round(bucket["eur"], 4)
+    return result
 
 
 def _key(row: FinanceDay, by: str) -> str:

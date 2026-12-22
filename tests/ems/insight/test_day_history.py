@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
     EXTRA_FIELDS,
     NUMERIC_FIELDS,
@@ -318,3 +319,48 @@ def test_coverage_fields_round_trip_and_old_rows_decode_to_none():
     old = decode_row(data)
     assert old.priced_quarters is None and old.tariff is None
     assert old.actual_net_cost_eur == row.actual_net_cost_eur
+
+
+def _mrow(day: str, missed: float | None) -> dict:
+    return day_history.encode_row(day_history.FinanceDay(date=day, missed_eur=missed))
+
+
+def _regime(d) -> str:
+    return "a" if d.isoformat() < "2026-12-10" else "b"
+
+
+def test_rolling_missed_window_boundary_and_regimes() -> None:
+    rows = [
+        _mrow("2026-12-15", 1.0),  # day itself
+        _mrow("2026-12-09", 2.0),  # 6 days back: both windows
+        _mrow("2026-12-08", 4.0),  # 7 days back: 30d only
+        _mrow("2026-11-16", 8.0),  # 29 days back: 30d only
+        _mrow("2026-11-15", 16.0),  # 30 days back: excluded
+        _mrow("2026-12-12", None),  # no missed_eur: excluded
+        _mrow("2026-12-14", -0.5),  # negatives count
+    ]
+    out = day_history.rolling_missed(rows, "2026-12-15", _regime)
+    assert out["7d"] == {
+        "b": {"eur": 0.5, "days": 2},
+        "a": {"eur": 2.0, "days": 1},
+    }
+    assert out["30d"]["a"] == {"eur": 14.0, "days": 3}
+    assert out["30d"]["b"] == {"eur": 0.5, "days": 2}
+
+
+def test_rolling_missed_gaps_state_fewer_days_and_empty_is_empty() -> None:
+    out = day_history.rolling_missed([_mrow("2026-12-15", 1.0)], "2026-12-15", _regime)
+    assert out["30d"]["b"]["days"] == 1
+    assert day_history.rolling_missed([], "2026-12-15", _regime) == {
+        "7d": {},
+        "30d": {},
+    }
+
+
+def test_shadow_missed_round_trips_through_encode_decode() -> None:
+    shadow = {"7d": {"b": {"eur": 1.0, "days": 1}}, "30d": {}}
+    row = day_history.FinanceDay(date="2026-12-15", shadow_missed=shadow)
+    assert day_history.decode_row(day_history.encode_row(row)).shadow_missed == shadow
+    assert (
+        day_history.decode_row({"date": "x", "shadow_missed": 3}).shadow_missed is None
+    )

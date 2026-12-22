@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -650,3 +650,48 @@ def test_coverage_survives_a_close_that_comes_before_the_seal() -> None:
     assert (row["priced_quarters"], row["expected_quarters"]) == (5, 6)
     assert row["price_source"] == "live_forecast" and row["tariff"] == "sup:con"
     assert row["reasons"]["priced_quarters"] == "partial_coverage"
+
+
+def _seed(coord: Any, days_back: int, missed: float | None) -> None:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    day = DAY - timedelta(days=days_back)
+    coord.finance_day_store.put_row(
+        day.isoformat(),
+        day_history.encode_row(
+            day_history.FinanceDay(date=day.isoformat(), missed_eur=missed)
+        ),
+    )
+
+
+def test_close_stores_the_rolling_missed_shadow_in_the_row() -> None:
+    coord = _finance_coord()
+    for back, value in ((1, 1.0), (6, 2.0), (7, 4.0), (40, 8.0)):
+        _seed(coord, back, value)
+    _seed(coord, 3, None)
+    missed_mod.on_day_close(coord, DAY, TZ)
+    asyncio.run(coord.hass.tasks[0])
+    row = coord.finance_day_store.get_row(DAY.isoformat())
+    own = row["missed_eur"]
+    shadow = row["shadow_missed"]
+    assert own is not None
+    regime = "netting_2026"
+    assert shadow["7d"][regime]["days"] == 3
+    assert shadow["7d"][regime]["eur"] == pytest.approx(3.0 + own, abs=1e-3)
+    assert shadow["30d"][regime]["days"] == 4
+    assert shadow["30d"][regime]["eur"] == pytest.approx(7.0 + own, abs=1e-3)
+    # Set once; a later completion does not rewrite it.
+    _seed(coord, 2, 100.0)
+    missed_mod.complete_finance_row(coord, DAY)
+    assert coord.finance_day_store.get_row(DAY.isoformat())["shadow_missed"] == shadow
+
+
+def test_shadow_is_stored_when_the_row_is_sealed_after_the_close() -> None:
+    coord = _finance_coord()
+    iso = DAY.isoformat()
+    sealed = coord.finance_day_store._days.pop(iso)
+    _run(coord)  # no row yet
+    assert coord.finance_day_store.get_row(iso) is None
+    coord.finance_day_store.put_row(iso, sealed)
+    missed_mod.complete_finance_row(coord, iso)
+    assert coord.finance_day_store.get_row(iso)["shadow_missed"]["7d"]
