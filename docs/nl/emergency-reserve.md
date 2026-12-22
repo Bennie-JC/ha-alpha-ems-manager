@@ -195,6 +195,11 @@ meer, en dat is de prijs van de extra bescherming.
 huisverbruik als je geen waarde invulde), begrensd door het maximale back-upvermogen. Het is
 een schatting: het echte verbruik tijdens een storing kan afwijken.
 
+De laatste dagelijkse slot voor een financiële verhoging blijft gereserveerd voor een hold van
+minstens 0,10 euro en minstens 60 minuten (of een hold die een geplande lading beschermt). Een
+hold die daarom wordt geweigerd, telt één keer per venster mee onder de sleutel
+`hold_last_slot_reserved` van `hold_skips`.
+
 ## Privacy
 
 - Locatie, postcode en API-sleutel blijven op deze installatie en komen niet in
