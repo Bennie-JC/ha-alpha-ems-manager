@@ -83,3 +83,13 @@ def test_month_boundary_and_reference() -> None:
     assert out["month"]["days"] == 1
     assert out["last_7_days"]["days"] == 2
     assert return_levels(rows, date(2026, 11, 30))["day"]["days"] == 1
+
+
+def test_stored_figures_are_used_as_is_and_rows_untouched() -> None:
+    """AC-5: nothing is recomputed (an odd stored plan cost passes through)."""
+    row = _day("2026-12-10", plan=-7.5)
+    before = dict(vars(row))
+    out = return_levels([row])["day"]
+    assert out["achievable_cost_eur"] == -7.5
+    assert out["achievable_saving_eur"] == 12.5
+    assert vars(row) == before
