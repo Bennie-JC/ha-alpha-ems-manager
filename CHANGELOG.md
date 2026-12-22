@@ -7,6 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.95]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.95.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.95.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. Includes the 1.0.0-beta.94.1 restart gate fix (#3456, #3502).
+
+### Financial hold and reserve write budget
+
+- The financial reserve raise is kept through a charge quarter when another hold follows. (#3480)
+- The last financial raise slot of the day is reserved for a valuable hold. (#3495)
+- New diagnostics field for planned financial holds that were not written. (#3499)
+- Test: a financial hold is re-raised after the last of several non-contiguous charge quarters. (#3441)
+- Restart gate: a refused charge row far ahead in the horizon no longer keeps the gate shut (same fix as 1.0.0-beta.94.1). (#3502)
+
+### Battery noise floor
+
+- Battery power at or below the noise floor is ignored in measured-flow accounting, so the phantom charge of about 50 W at a flat SoC is gone. Steering, reserve guards and the power sensor are unchanged. (#3483, #3492)
+
+### Consumption forecast
+
+- Causal load-forecast backtest in diagnostics (bias, MAE per hour block, scored-quarter count). (#3494)
+- Weather-path base profile with recency and day-type weights, without double-counting heating. (#3497)
+- The heating load is spread over the day with a learned hourly pattern; the day sum is unchanged. (#3503)
+- The component bias is persisted across restarts. (#3506)
+- The base load has a P10/P90 band from the backtest spread (export margin and terminal value only). (#3507)
+- Boiler and air-conditioning add-back are temperature- and day-type-aware. (#3510)
+
+### Aligned financial calculations
+
+- The evaluation path uses the same flows as the seal path, with a replay consistency test. (#3500)
+- The evaluation path uses the day's sealed stored-value and wear rate. (#3498)
+- The circular day `sum_check` is replaced by a two-route check. (#3465)
+- Finance day rows: sealed opening/closing SoC and stored-energy rate, `hindsight_cost_eur`, per-day execution fault causes, `gross_cash_saving_eur`, the load-basis offset, and the opening-stock price revaluation as a separate information term. (#3454, #3453, #3458, #3459, #3501, #3462)
+- `finance_days.return_levels` and `finance_days.recurring_faults`. (#3457, #3460)
+- Week, month, year and version aggregates gain `cash_saving`, `stored_value`, `net_result` and `conversion_loss`. (#3496)
+- Meaning of `baseline_gap_eur` and the bridge between `saving_vs_baseline` and `net_return` documented; `savings_vs_no_battery` is labelled gross of wear and stored value. (#3464, #3493, #3472, #3481, #3463)
+
+### 2027 year transition
+
+- Year-boundary replay with consecutive real runner rounds from 31 December 22:00 to 1 January 02:00 on a fixed clock. (#3466, #3482)
+- Finance day rows and aggregates across the 31-12 / 1-1 boundary. (#3490)
+- Feed-in value of negative-price quarters across the year boundary, confirmed versus unconfirmed 2027 profile. (#3491)
+
+### Practice validation
+
+- Diagnostics added for checking the installation after the update: the load-forecast backtest (#3494), the unwritten-hold field (#3499), `return_levels` (#3457) and `recurring_faults` (#3460). Practice proof follows after installation.
+
+### Fixed
+
+- The decision explanation lost `reserve_level`, `level_source` and `recovery_mode` when the battery is held at the reserve; it now keeps them. (#3504, #3505)
+- The expected-boiler sensor showed unknown or not planned while `plan_rows` held a full boiler plan, because `boiler_buffer` was not mapped to the boiler category. (#3508, #3509)
+
 ## [1.0.0-beta.94.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.94.1.md). Hotfix on 1.0.0-beta.94. The proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart.

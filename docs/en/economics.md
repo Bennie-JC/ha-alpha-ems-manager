@@ -230,6 +230,58 @@ The daily figures of the last closed day can differ in sign and size on purpose:
 baseline cost minus realised cost. They differ in the SoC revaluation, the baseline
 definition and the day boundary, so do not compare them one to one.
 
+### From `saving_vs_baseline_eur` to `net_result_eur`
+
+Do not read `saving_vs_baseline_eur` and `net_result_eur` as one chain. The report's
+`saving_vs_baseline_eur` is `baseline_cost_eur - realised_cost_eur`. On the stored day
+row `baseline_cost_eur` is `plain_self_consumption_cost_eur`, a simulated plain
+self-consumption baseline, and `realised_cost_eur` is `actual_net_cost_eur`. No field
+splits the difference between that simulated baseline and the measured
+`cost_without_battery_eur`, so the bridge below starts one step later, from the row's
+measured saving `cost_without_battery_eur - actual_net_cost_eur`.
+
+Signs: `wear_eur` and `conversion_loss_eur` are positive costs; every other term is a
+return (positive is a gain).
+
+Sign and basis of the cost-named fields: `actual_net_cost_eur` and
+`plain_self_consumption_cost_eur` are the **negative of a net return** (savings + export
+gain - wear + stored-value change), not a cash expense; `cost_without_battery_eur` is
+pure cash on the AC load. Do not compare a cash figure with a negative return.
+
+| Field | Basis | Sign |
+|---|---|---|
+| `cost_without_battery_eur` | pure cash on the AC load | cash cost |
+| `actual_net_cost_eur` | wear and stored-value change included | negative of a net return |
+| `plain_self_consumption_cost_eur` | simulated plain self-consumption | negative of a net return |
+| `net_result_eur` | sealed day: savings + export gain - wear + stored value | return |
+
+| Step | Field | Sign | Synthetic example (EUR) |
+|---|---|---|---|
+| Start: measured cost without battery minus realised cost | `cost_without_battery_eur - actual_net_cost_eur` | return | 1.20 |
+| plus the baseline gap (cash saving on the house load minus the row difference; it holds the wear, stored-value and load-basis terms) | `baseline_gap_eur` | return | +0.35 |
+| = realised cash saving, net of the conversion loss | `cash_saving_eur` | return | 1.55 |
+| plus the conversion loss (already inside the grid flows) | `conversion_loss_eur` | positive amount | +0.10 |
+| = gross cash saving | `gross_cash_saving_eur` | return | 1.65 |
+| minus the conversion loss again | `conversion_loss_eur` | positive amount | -0.10 |
+| minus battery wear | `wear_eur` | positive cost | -0.30 |
+| plus the value of the stored energy | `stored_value_eur` | return | +0.45 |
+| = net result | `net_result_eur` | return | **1.70** |
+
+Short form: `net_result_eur = (cost_without_battery_eur - actual_net_cost_eur) +
+baseline_gap_eur - wear_eur + stored_value_eur` (1.20 + 0.35 - 0.30 + 0.45 = 1.70). The
+conversion loss cancels, so it is not subtracted twice.
+
+Two differences are **not** captured by any field: the difference between the report's
+`saving_vs_baseline_eur` (simulated `plain_self_consumption_cost_eur` baseline) and the
+row's measured `cost_without_battery_eur - actual_net_cost_eur`, and the day boundary.
+The day-boundary difference is derived from the documentation and is not verified in
+code.
+
+`stored_value_eur` values the change in stored energy, `soc_end_kwh - soc_start_kwh`,
+at `stored_value_rate_eur_kwh`. `price_revaluation_eur` (the repricing of the opening
+stock) is information only and is **not** a term of this bridge. The numbers above are
+synthetic, not an installation's figures.
+
 ### So which amounts may you add?
 
 There is an attribute for that: **`figure_basis`**. It names the basis of every amount on
@@ -326,6 +378,10 @@ inside `ng_net_return_month` are part of the same sum. When no day is closed yet
 `economic_value` is `unknown` with `unavailable_reason` `no_finalised_days` (or
 `no_finalised_days_in_accounting_period`). Outside LP steering the state is `unknown`: the
 old plan-based forecast no longer exists.
+
+**Reading a stored day row.** The row stores `cash_saving_eur` (already net of the conversion loss, because the loss is inside the realised grid flows) and `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive costs; `cash_saving_eur`, `stored_value_eur` and `net_result_eur` are returns. So `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur + stored_value_eur`, which is the same as `cash_saving_eur - wear_eur + stored_value_eur`. The loss is not subtracted twice and `net_result_eur` is unchanged. Rows written earlier have no gross figure (it reads as unknown).
+
+**Price revaluation of the opening stock.** Each day values its change in stored energy at its own `stored_value_rate_eur_kwh`; the opening stock is not revalued. Day sums therefore telescope into one closing valuation only while the rate is constant. The row carries the information term `price_revaluation_eur = soc_start_kwh * (stored_value_rate_eur_kwh - previous day's rate)`, using the sealed rate of the previous calendar day. Like `stored_value_eur` it is a return: positive means the opening stock became worth more. Then `sum(stored_value_eur) + sum(price_revaluation_eur)` equals the closing valuation minus the opening valuation over consecutive days. It is a design choice, information only: it is in no sum and `net_result_eur` is unchanged. It is unknown (not 0) when the previous day, its rate or `soc_start_kwh` is missing, for example for days sealed before those fields existed.
 
 ---
 

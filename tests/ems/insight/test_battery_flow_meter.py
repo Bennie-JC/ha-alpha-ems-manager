@@ -11,6 +11,7 @@ from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
     RETENTION,
     BatteryFlowMeter,
     MeasuredQuarter,
+    floor_battery_power_noise,
     no_meter_measurement,
     resolve_quarter_measurement,
 )
@@ -163,3 +164,20 @@ def test_one_held_sample_and_a_long_gap_are_not_measured() -> None:
         assert m.kw is None
         assert m.kwh is None
         assert m.reason in {"low_coverage", "no_samples"}
+
+
+@pytest.mark.parametrize(
+    ("power", "expected"),
+    [
+        (0.0, 0.0),
+        (120.0, 0.0),
+        (-120.0, 0.0),
+        (-59.0, 0.0),
+        (121.0, 121.0),
+        (-121.0, -121.0),
+        (500.0, 500.0),
+        (None, None),
+    ],
+)
+def test_floor_battery_power_noise_edges(power, expected) -> None:
+    assert floor_battery_power_noise(power, 120) == expected

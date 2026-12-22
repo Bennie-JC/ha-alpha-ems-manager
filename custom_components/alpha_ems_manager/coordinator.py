@@ -114,6 +114,8 @@ from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_HORIZON_S,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_HOLD_MIN_QUARTERS,
+    FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+    FINANCIAL_LAST_SLOT_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     GUARD_INVERTER,
@@ -149,6 +151,7 @@ from .const import (
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_RETURNING,
+    BATTERY_POWER_NOISE_FLOOR_W,
     BOOKING_SKIP_NO_OPEN_QUARTER,
     BOOKING_SKIP_NO_OWNERSHIP,
     BOOKING_SKIP_NOT_MEASURABLE,
@@ -638,6 +641,7 @@ from .ems.execution.financial_reserve_target import (
     financial_reserve_target,
     hold_window_protects_charge,
     hold_window_seconds,
+    next_hold_window,
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -652,11 +656,18 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
-from .ems.insight.battery_flow_meter import BatteryFlowMeter
+from .ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+    floor_battery_power_noise,
+)
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
-from .ems.insight.day_history import build_day_row, encode_row
+from .ems.insight.day_history import (
+    build_day_row,
+    encode_row,
+    fault_causes_from_sections,
+)
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
     check_campaign,
@@ -1031,17 +1042,67 @@ DISPATCH_WRITE_NONE = "none"
 _OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
 
 
+def _load_basis_offset(
+    coordinator: Any, record: Any, day: date, limits: Any
+) -> float | None:
+    """No-battery net cash on the house load minus that on the AC load.
+
+    Names the difference between the zero-line of ``cash_saving_eur`` (house
+    load) and of ``cost_without_battery_eur`` (AC load). Information only;
+    no basis is rewritten. ``None`` when either window is missing or has a
+    ``decomposition_unavailable_reason``. Never raises.
+    """
+    try:
+        house = coordinator._day_realized_window(record, day, limits)
+        ac = coordinator._day_realized_window(record, day, limits, ac_load=True)
+        if house is None or ac is None:
+            return None
+        if (
+            house.decomposition_unavailable_reason is not None
+            or ac.decomposition_unavailable_reason is not None
+        ):
+            return None
+        h = house.realized_no_battery_net_cash_eur
+        a = ac.realized_no_battery_net_cash_eur
+        if h is None or a is None:
+            return None
+        return h - a
+    except Exception as err:
+        _LOGGER.debug("Load basis offset of %s failed: %s", day, err)
+        return None
+
+
 def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
     """Wear and return components of the day ``net_return`` sealed, or ``None``.
 
     The one lookup behind the finance row at seal time and its later
     completion. The LP components are taken from the sealed day even when
     ``wear_eur`` is ``None``; wear is the positive cost (``SealedDay.wear_eur``
-    is a negative return component).
+    is a negative return component). ``price_revaluation_eur`` is information
+    only: the opening stock times this day's stored-value rate minus the rate of
+    the preceding calendar day; ``None`` when that day, its rate or this day's
+    opening SoC is missing (never 0).
     """
-    for sealed in coordinator.ems_shadow.net_return.sealed_days():
+    sealed_days = tuple(coordinator.ems_shadow.net_return.sealed_days())
+    try:
+        previous_iso = (date.fromisoformat(iso) - timedelta(days=1)).isoformat()
+    except ValueError:
+        previous_iso = None
+    for sealed in sealed_days:
         if sealed.date != iso:
             continue
+        previous_rate = None
+        for before in sealed_days:
+            if before.date == previous_iso:
+                previous_rate = getattr(before, "stored_value_rate_eur_kwh", None)
+                break
+        start = getattr(sealed, "soc_start_kwh", None)
+        rate = getattr(sealed, "stored_value_rate_eur_kwh", None)
+        revaluation = (
+            start * (rate - previous_rate)
+            if all(isinstance(v, (int, float)) for v in (start, rate, previous_rate))
+            else None
+        )
         wear = None if sealed.wear_eur is None else -sealed.wear_eur
         inputs = getattr(sealed, "wear_inputs", None)
         throughput = sealed.throughput_dc_kwh
@@ -1064,6 +1125,12 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
             "cash_saving_eur": sealed.import_saving_eur + sealed.export_gain_eur,
             "stored_value_eur": sealed.soc_adjust_eur,
             "net_result_eur": sealed.total_eur,
+            "soc_start_kwh": getattr(sealed, "soc_start_kwh", None),
+            "soc_end_kwh": getattr(sealed, "soc_end_kwh", None),
+            "stored_value_rate_eur_kwh": getattr(
+                sealed, "stored_value_rate_eur_kwh", None
+            ),
+            "price_revaluation_eur": revaluation,
         }
     return None
 
@@ -1372,23 +1439,37 @@ def _financial_keep_for_charge(
     if row is None:
         return {}
     target, last_until = last
-    until = min(last_until, anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S))
+    cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    until = min(last_until, cap)
     if until <= now:
         return {}
     capacity = getattr(coordinator.config, "battery_capacity_kwh", None)
-    if not capacity or capacity <= 0:
+    if capacity and capacity > 0:
+        power_kw, start, duration_s = row
+        row_energy_kwh = power_kw * duration_s / 3600.0
+        headroom_kwh = (100.0 - soc) / 100.0 * capacity
+        if headroom_kwh < min(row_energy_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+            note = getattr(coordinator, "_note_charge_not_started", None)
+            if note is not None:
+                note(CHARGE_NOT_STARTED_NO_SOC_HEADROOM, start, soc)
+            return {
+                "financial_target": float(target),
+                "financial_until": time.monotonic() + (until - now).total_seconds(),
+                "soc_pct": soc,
+            }
+    # The charge can start, but another hold follows inside the 12 h cap: keep
+    # the raise at its level so the next hold finds the protection in place and
+    # no end/raise pair is spent on the transition (#3469).
+    if math.floor(soc) < target:
         return {}
-    power_kw, start, duration_s = row
-    row_energy_kwh = power_kw * duration_s / 3600.0
-    headroom_kwh = (100.0 - soc) / 100.0 * capacity
-    if headroom_kwh >= min(row_energy_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+    window = next_hold_window(rows, now, FINANCIAL_MAX_RAISE_S)
+    if window is None or window[0] >= cap:
         return {}
-    note = getattr(coordinator, "_note_charge_not_started", None)
-    if note is not None:
-        note(CHARGE_NOT_STARTED_NO_SOC_HEADROOM, start, soc)
+    kept_until = min(window[1], cap)
+    coordinator._financial_last = (target, kept_until)
     return {
         "financial_target": float(target),
-        "financial_until": time.monotonic() + (until - now).total_seconds(),
+        "financial_until": time.monotonic() + (kept_until - now).total_seconds(),
         "soc_pct": soc,
     }
 
@@ -3747,12 +3828,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         writer = getattr(self, "backup_reserve", None)
         if writer is not None:
             writer.release_withheld = None
+        plan_benefit = getattr(
+            getattr(self, "decision_explanation", None), "benefit_eur", None
+        )
+        worthy = bool(protects) or (
+            isinstance(plan_benefit, float)
+            and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+            and hold_window_seconds(rows, now) >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+        )
+        if writer is not None:
+            writer.last_slot_worthy = worthy
         if (
             writer is not None
-            and not writer.financial_hold_available
+            and not writer.financial_raise_allowed(worthy, now.timestamp())
             and not writer.financial_restore_available(now.timestamp())
             and writer.financial_target_needs_write(target, soc)
         ):
+            # Only the last slot is withheld when the generic cap is not spent;
+            # otherwise the budget is spent and the hold is lost.
+            writer.note_hold_skip(
+                (
+                    "hold_last_slot_reserved"
+                    if writer.financial_hold_available
+                    else "hold_budget_spent"
+                ),
+                until.isoformat(),
+                now.date().isoformat(),
+                benefit_eur=plan_benefit if isinstance(plan_benefit, float) else None,
+            )
             self._financial_anchor = None
             self._financial_last = None
             return {}
@@ -3772,7 +3875,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if skip is not None:
                 note_hold = getattr(writer, "note_hold_skip", None)
                 if note_hold is not None:
-                    note_hold(skip, until.isoformat(), now.date().isoformat())
+                    note_hold(
+                        skip,
+                        until.isoformat(),
+                        now.date().isoformat(),
+                        benefit_eur=benefit if isinstance(benefit, float) else None,
+                    )
                 note_skip = getattr(self, "_note_reserve_decision", None)
                 if note_skip is not None:
                     note_skip(
@@ -12161,7 +12269,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.battery_flow_meter is not None
             or self._battery_charge_accumulator is not None
         ):
-            power = self._canonical_battery_power_w()
+            # One noise floor for both accounting feeds; steering, the reserve
+            # guards and the power sensor keep reading the raw value.
+            power = floor_battery_power_noise(
+                self._canonical_battery_power_w(), BATTERY_POWER_NOISE_FLOOR_W
+            )
         if self.battery_flow_meter is not None:
             self.battery_flow_meter.add_sample(moment, power)
 
@@ -17601,6 +17713,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sealed_values = _sealed_day_values(self, iso)
             wear = throughput = wear_rate = cpy_known = None
             cash_saving = stored_value = net_result = None
+            soc_start = soc_end = value_rate = revaluation = None
             if sealed_values is not None:
                 wear = sealed_values["wear_eur"]
                 throughput = sealed_values["throughput_dc_kwh"]
@@ -17609,7 +17722,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cash_saving = sealed_values["cash_saving_eur"]
                 stored_value = sealed_values["stored_value_eur"]
                 net_result = sealed_values["net_result_eur"]
+                soc_start = sealed_values["soc_start_kwh"]
+                soc_end = sealed_values["soc_end_kwh"]
+                value_rate = sealed_values["stored_value_rate_eur_kwh"]
+                revaluation = sealed_values["price_revaluation_eur"]
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
+            offset = _load_basis_offset(self, record, day, limits)
+            fault_causes, fault_reason = fault_causes_from_sections(sections)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -17628,6 +17747,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 cash_saving_eur=cash_saving,
                 stored_value_eur=stored_value,
                 net_result_eur=net_result,
+                soc_start_kwh=soc_start,
+                soc_end_kwh=soc_end,
+                stored_value_rate_eur_kwh=value_rate,
+                price_revaluation_eur=revaluation,
+                load_basis_offset_eur=offset,
+                fault_causes=fault_causes,
+                fault_causes_reason=fault_reason,
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.

@@ -381,6 +381,40 @@ The `plan_meta` block says when the current LP plan was computed: `generated_at`
 
 The `finance_days` block lists the stored daily finance rows (at most `retention_days`, 400) and their sums. `rows` holds one entry per sealed day: `date`, `version`, the money fields, `cycles`, `efficiency_source` and `reasons` (why a field is `null`). `aggregates` has four groups, `week` (ISO), `month`, `year` and `version`, each keyed by period or version with summed fields plus `days` and `complete_days`. Rows contain no entity ids or addresses. Without a store or without sealed days, `rows` is empty and `reason` says why.
 
+Rows are schema 2. Two stored row fields feed the blocks below: `hindsight_cost_eur` (the theoretical cost of the day) and `fault_causes` (execution cost in EUR per fault cause: `not_commanded`, `not_executed`, `discharged_instead`). Rows sealed before schema 2 carry `null` (or an empty `fault_causes`) with a reason in `reasons`; they are never read as 0.
+
+`finance_days.return_levels` puts three levels of the same day side by side, for the scopes `day`, `last_7_days` and `month`:
+
+- THEORETICAL: the hindsight optimum with perfect prices and forecasts (`hindsight_cost_eur`).
+- ACHIEVABLE: `planned_net_cost_eur`, the issued plan costed on the actual load and PV (the regret `issued` step), not on the plan-time forecast.
+- REALISED: the measured settled day (`actual_net_cost_eur`).
+
+Savings are always measured against `plain_self_consumption_cost_eur`. Each scope holds these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `theoretical_cost_eur`, `achievable_cost_eur`, `realised_cost_eur` | Summed cost of that level over the scope's days. |
+| `theoretical_saving_eur`, `achievable_saving_eur`, `realised_saving_eur` | Baseline minus that cost, summed over the days that have both. |
+| `plan_gap_eur` | Realised minus achievable cost: what execution lost against the issued plan. |
+| `days` | Sealed days in the scope. |
+| `complete_days` | Days with all three costs and the baseline. |
+| `reason` | What is missing, or `null` when nothing is. |
+
+`last_7_days` is a 7 CALENDAR date window ending at the newest sealed day: a date without a row is a gap and is not counted. A figure that no day can give is `null`, never 0.
+
+`finance_days.recurring_faults` flags execution fault causes that come back:
+
+| Field | Meaning |
+| --- | --- |
+| `window_days` | Length of the calendar window (7). |
+| `min_days` | Days a cause must be seen to be flagged (2). |
+| `days_in_window` | Sealed days in the window. |
+| `days_unknown` | Days whose causes are unknown (no causes stored, with a reason); they count as unknown, never as 0. |
+| `causes` | One entry per cause seen, with `cause`, `days_with_cause`, `total_eur`, `mean_eur_per_day`, `annualised_eur` and `flagged`. |
+| `reason` | Why there are no causes, or `null`. |
+
+`annualised_eur` is the mean EUR per day with the cause times 365: an extrapolation of the window, not a measured yearly figure. A cause is `flagged` when seen on at least 2 days; no EUR threshold applies to the flag.
+
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
 `base_value` (the wear basis value, equal to `wear_basis_eur_per_dc_kwh`; `null` without a derived value),
@@ -593,7 +627,7 @@ A failing block never stops the others. The probe state is in memory only and re
 
 Keys: `resolved_level` (the reserve percent the reserve system resolved), `target_pct` (that level as an integer in 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` or `agenda`), `last_written_pct`, `pending_pct` (a change held back by the write rules), `intended_write_pct` (the level this cycle would write, else `null`), `readback_pct`, `readback_age_s` (seconds since the last read-back; while the writer is armed it is refreshed at least every 5 minutes and right after each write, read only), `readback_target_differs` (true while a fresh read-back differs from `target_pct`; unlike `mismatch`, which only reports the check of the last write) and `readback_target_differs_since_s` (seconds that difference has lasted, `null` when it is false), `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` and `time_period_flag` (raw value, read only). Financial layer: `financial_target`, `financial_until` (end time), `raised_reserve_active` (a raised reserve was actually written to the inverter and has not returned; a restored but not yet confirmed raise does not count), `raised_reserve_until` (its end time, otherwise empty), `raised_reserve_stays_if_ha_down` (same value: the raised level stays in the inverter if Home Assistant stops), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reason>`, `capped_by_soc`, `unchanged` or `none`), `writes_today_emergency`, `writes_today_financial` and `last_return_to_emergency_at`. `eps_safe` is a constant, not a measurement: it is always `false` and `eps_safe_state` is `unproven`, because nothing proves that the raised reserve keeps off-grid supply safe.
 
-`reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart.
+`reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart. `financial_write_summary` also carries `unprotected_holds`: the planned financial holds of today that were not written (the last 10, each counted once per reason and window), each with `reason` (for example `pending_daily_cap`, `pending_interval`, `hold_budget_spent`), `window_until` and `estimated_loss_eur` (the benefit estimate, `null` when unknown). It is empty after the day roll and not stored over a restart.
 
 ## Did the price cross-check run? (`price.provenance`)
 

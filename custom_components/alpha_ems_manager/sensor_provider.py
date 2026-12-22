@@ -692,6 +692,22 @@ def _reliability_trend_reason(coordinator: Any) -> str | None:
     return None
 
 
+#: Fixed values of ``too_few_samples_reason`` (diagnostics only, no translation).
+SAMPLES_NO_ISSUED_VALUE = "no_issued_value_stored"
+SAMPLES_FEWER_THAN_MIN = "fewer_than_96_scored_quarters"
+SAMPLES_ENOUGH = "enough_scored_quarters"
+
+
+def too_few_samples_reason(coordinator: Any) -> tuple[int, str]:
+    """``(scored quarters, reason)`` behind a ``too_few_samples`` load reliability."""
+    samples = _trend_samples(coordinator, "load")
+    if samples >= _RELIABILITY_MIN_SAMPLES:
+        return samples, SAMPLES_ENOUGH
+    if not getattr(coordinator, "_ems_issued_challenger", None) and samples == 0:
+        return samples, SAMPLES_NO_ISSUED_VALUE
+    return samples, SAMPLES_FEWER_THAN_MIN
+
+
 def _trend_reason(coordinator: Any, key: str) -> str:
     """Why a trend or reliability sensor has no value, from the stored state."""
     quantity = TREND_KEYS[key]

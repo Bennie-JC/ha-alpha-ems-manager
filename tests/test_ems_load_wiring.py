@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
@@ -521,3 +522,80 @@ def test_boiler_quarters_follow_local_slots_over_midnight_and_dst(
 )
 def test_boiler_wiring_is_identical_across_reserve_states(reserve):
     assert _wl(_bcoord(extra=reserve)) == _wl(_bcoord())
+
+
+def _spy_pattern(monkeypatch):
+    seen = {}
+    real = ems_runner.compose_load
+
+    def spy(*args, **kwargs):
+        seen["pattern"] = kwargs.get("heating_pattern")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ems_runner, "compose_load", spy)
+    return seen
+
+
+def test_learned_heating_pattern_reaches_compose_and_keeps_the_day_sum(monkeypatch):
+    seen = _spy_pattern(monkeypatch)
+    flat = _wl(_hcoord())
+    assert seen["pattern"] is None  # too few learned days: flat
+    pattern = np.zeros(96)
+    pattern[72:88] = 1 / 16
+    monkeypatch.setattr(ems_runner, "_heating_pattern", lambda *a: pattern)
+    shaped = _wl(_hcoord())
+    assert seen["pattern"] is pattern
+    assert shaped.p50 != flat.p50
+    assert sum(shaped.p50) == pytest.approx(sum(flat.p50))
+
+
+def test_no_heating_pattern_is_learned_without_a_heating_fit(monkeypatch):
+    seen = _spy_pattern(monkeypatch)
+
+    def boom(*a):
+        raise AssertionError("pattern learned without heating slope")
+
+    monkeypatch.setattr(ems_runner, "_heating_pattern", boom)
+    _wl(_hcoord(None))
+    assert seen["pattern"] is None
+
+
+def test_previous_release_state_without_a_pattern_key_loads_unchanged(monkeypatch):
+    """AC-5: the heating state has no pattern key; the flat spread is kept."""
+    seen = _spy_pattern(monkeypatch)
+    coord = _hcoord()
+    assert set(coord.ems_learned.thermal["heating"]) == set(HEATING_OK)
+    series = _wl(coord)
+    assert seen["pattern"] is None
+    assert coord._ems_load_fallback == "none"
+    assert len(series.p50) > 0
+
+
+# --- base-load P10/P90 band from the backtest spread --------------------------
+
+
+def _noisy_day(offset: int) -> DayRecord:
+    day = _day(offset)
+    scale = 1.0 + 0.3 * ((offset * 7) % 5 - 2) / 2
+    day.measured = [0.1 * scale] * 96
+    return day
+
+
+def test_base_band_reaches_the_series_through_the_runner_and_p50_is_equal():
+    few = _hcoord()
+    many = _hcoord()
+    many.store.learned_days.return_value = [_noisy_day(i) for i in range(1, 31)]
+    few_series, many_series = _wl(few), _wl(many)
+    assert few_series is not None and many_series is not None
+    # fewer than 14 scored days: the base band is as before (heating only)
+    base_only = _wl(_hcoord())
+    assert few_series.p10 == base_only.p10 and few_series.p90 == base_only.p90
+    gap_few = sum(few_series.p90) - sum(few_series.p10)
+    gap_many = sum(many_series.p90) - sum(many_series.p10)
+    assert gap_many > gap_few
+    assert all(
+        lo <= mid <= hi
+        for lo, mid, hi in zip(
+            many_series.p10, many_series.p50, many_series.p90, strict=True
+        )
+    )

@@ -32,6 +32,17 @@ REASON_NO_SAMPLES = "no_samples"
 REASON_LOW_COVERAGE = "low_coverage"
 
 
+def floor_battery_power_noise(power_w: float | None, floor_w: float) -> float | None:
+    """Return 0.0 for a reading within ``floor_w`` watts, else unchanged.
+
+    The floor is a parameter because this module is pure and imports no
+    integration constants; the coordinator passes ``BATTERY_POWER_NOISE_FLOOR_W``.
+    """
+    if power_w is None:
+        return None
+    return 0.0 if abs(power_w) <= floor_w else power_w
+
+
 @dataclass(frozen=True)
 class MeasuredQuarter:
     """One closed quarter of measured battery flow."""

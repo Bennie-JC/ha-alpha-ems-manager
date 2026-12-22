@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -44,6 +45,17 @@ async def test_finance_rows_survive_restart(
     again = await _restart(hass)
     assert again.days() == sorted(rows)
     assert {d: again.get_row(d) for d in rows} == rows
+
+
+async def test_load_basis_offset_survives_flush_and_restart(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    row = {**_row("2026-06-01", 1), "load_basis_offset_eur": 0.07}
+    assert store.put_row("2026-06-01", row)
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.get_row("2026-06-01")["load_basis_offset_eur"] == 0.07
 
 
 async def test_finance_rows_survive_schema_upgrade(
@@ -124,6 +136,7 @@ def _fake_coordinator(
                 "realised_cost_eur": {"value": 2.0, "label": "derived"},
                 "baseline_cost_eur": {"value": 3.0, "label": "derived"},
                 "regret_eur": {"value": 0.5, "label": "derived"},
+                "hindsight_cost_eur": {"value": 1.5, "label": "derived"},
             },
             "regret": {"steps": {"issued": {"value": 1.75, "label": "model"}}},
         }
@@ -173,6 +186,7 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     assert row["wear_eur"] == 0.4
     assert row["cycles"] == 0.5  # 10 kWh over 2 * 10 kWh
     assert row["actual_net_cost_eur"] == 2.0 and row["missed_eur"] == 0.5
+    assert row["hindsight_cost_eur"] == 1.5  # through the real seal call site
     assert row["efficiency_source"] == "learned"
     assert row["version"] == "9.9.9"
     # Information line and sum check of the sealed LP day (1.5 - 0.4 + 0.1 = 1.2).
@@ -192,6 +206,63 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     for name in ("planned_net_cost_eur", "wear_eur", "cycles", "actual_net_cost_eur"):
         assert row[name] is None
         assert row["reasons"][name]
+
+
+async def test_sealed_net_result_and_actual_net_cost_are_each_others_negative(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """``actual_net_cost_eur`` is the negative of a net return: -net_result_eur."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.ems.insight import daily_evaluation as de
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        StepFlow,
+        net_return,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.missed import MissedReport
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    rate, wear_rate = 0.12, 0.05
+    start = datetime(2026, 6, 1, tzinfo=UTC)
+    flows = [
+        StepFlow(start, 1.0, 1.0, 0.0, 0.0, 0.0, 2.0, 5.0, discharge_dc_kwh=0.0),
+        StepFlow(start, 1.0, 3.0, 0.0, 1.0, 0.0, 1.0, 3.5, discharge_dc_kwh=1.5),
+    ]
+    prices = [(0.10, 0.04), (0.30, 0.05)]
+    net = net_return(flows, prices, wear_rate, 3.0, rate)
+    assert net.wear_eur < 0 and net.soc_adjust_eur != 0
+    report = MissedReport(
+        perfect_eur=net.total_eur + 1.0,
+        realised_eur=net.total_eur,
+        lost_eur=1.0,
+        lp_objective_eur=0.0,
+        end_soc_actual_kwh=3.5,
+        end_soc_perfect_kwh=3.5,
+        bound_label="near-upper-bound",
+    )
+    record = de.build_record(report, None, None, 2)
+    assert record["realised_cost_eur"]["value"] == -report.realised_eur
+
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    sealed = coord.ems_shadow.net_return.sealed_days()[0]
+    sealed.total_eur = net.total_eur
+    sealed.stored_value_rate_eur_kwh = rate
+    sealed.import_saving_eur = net.import_saving_eur
+    sealed.export_gain_eur = net.export_gain_eur
+    sealed.wear_eur = net.wear_eur
+    sealed.soc_adjust_eur = net.soc_adjust_eur
+    coord.evidence_store = SimpleNamespace(
+        get_day=lambda d: {"evaluation": record, "regret": {}}
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    assert row["stored_value_rate_eur_kwh"] == rate
+    assert row["net_result_eur"] == pytest.approx(net.total_eur)
+    assert row["actual_net_cost_eur"] == pytest.approx(-row["net_result_eur"], abs=0.01)
 
 
 async def test_seal_row_keeps_sealed_wear_rate(
@@ -224,6 +295,28 @@ async def test_seal_row_keeps_sealed_wear_rate(
     )
     old = store.get_row("2026-06-02")
     assert old["wear_rate_eur_per_dc_kwh"] is None and old["wear_cpy_known"] is None
+
+
+async def test_seal_row_carries_soc_endpoints_and_rate(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    sealed = coord.ems_shadow.net_return.sealed_days()[0]
+    sealed.soc_start_kwh, sealed.soc_end_kwh = 2.0, 6.5
+    sealed.stored_value_rate_eur_kwh = 0.12
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row["soc_start_kwh"] == 2.0 and row["soc_end_kwh"] == 6.5
+    assert row["stored_value_rate_eur_kwh"] == 0.12
+
+    # An older sealed day (no attributes) stores None, never 0.
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store), other, None, None
+    )
+    old = store.get_row("2026-06-02")
+    assert old["soc_start_kwh"] is None and old["soc_end_kwh"] is None
+    assert old["stored_value_rate_eur_kwh"] is None
 
 
 async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
@@ -323,6 +416,7 @@ _EVAL = {
     "actual_net_cost_eur": 2.0,
     "plain_self_consumption_cost_eur": 3.0,
     "missed_eur": 0.5,
+    "hindsight_cost_eur": 1.25,
 }
 
 
@@ -534,6 +628,25 @@ async def test_complete_wear_fields_recomputes_sum_check(
     assert row["reasons"]["sum_check"] == "sum_check_failed"
 
 
+async def test_complete_wear_fields_recompute_uses_both_routes(
+    hass: HomeAssistant,
+) -> None:
+    store, _ = await _wear_store(hass)
+    row = store._days[WEAR_DAY]
+    # Route 1 is consistent (the plain WEAR_VALUES row); only the stored
+    # no-battery cost, gap and loss fields drift apart.
+    row.update(
+        cost_without_battery_eur=10.0,
+        actual_net_cost_eur=8.0,
+        baseline_gap_eur=0.3 + 5.0,
+    )
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["sum_check"] == "failed"
+    assert row["reasons"]["sum_check"] == "sum_check_failed"
+
+
 async def test_put_row_of_the_sealed_row_is_a_noop_after_completion(
     hass: HomeAssistant,
 ) -> None:
@@ -612,6 +725,33 @@ async def test_wear_completed_after_net_return_seals(
     assert store.ignored == 0
 
 
+async def test_soc_fields_completed_after_net_return_seals(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """Row sealed before the LP day: the SoC endpoints and rate arrive later."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    days: list[Any] = []
+    coord.ems_shadow.net_return.sealed_days = lambda: tuple(days)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    names = ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh")
+    assert all(store.get_row("2026-06-01")[n] is None for n in names)
+
+    sealed = _late_sealed(day)
+    sealed.soc_start_kwh, sealed.soc_end_kwh = 3.0, 4.0
+    sealed.stored_value_rate_eur_kwh = 0.1  # 0.1 == soc_adjust_eur of the fake
+    days.append(sealed)
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 1
+    row = store.get_row("2026-06-01")
+    assert (row["soc_start_kwh"], row["soc_end_kwh"]) == (3.0, 4.0)
+    assert row["stored_value_rate_eur_kwh"] == 0.1
+    assert row["stored_value_eur"] == 0.1
+
+
 async def test_wear_backfill_existing_rows_and_no_source(hass: HomeAssistant) -> None:
     store = await _restart(hass)
     has, lacks = date(2026, 6, 1), date(2026, 6, 2)
@@ -662,3 +802,133 @@ def test_refresh_completes_wear_after_feed_net_return() -> None:
     feed = src.index("self.ems_shadow.feed_net_return(")
     done = src.index("self._complete_finance_wear_fields()")
     assert seal < feed < done
+
+
+async def test_complete_row_backfills_hindsight_of_an_old_row(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    old = _open_row("2026-06-01")
+    del old["hindsight_cost_eur"]
+    old["schema"] = 1
+    store.put_row("2026-06-01", old)
+    assert store.complete_row("2026-06-01", {"hindsight_cost_eur": 1.25}, {}) is True
+    assert store.get_row("2026-06-01")["hindsight_cost_eur"] == 1.25
+
+
+async def test_seal_row_stores_fault_causes(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 3)
+    store = await _restart(hass)
+    fake = _fake_coordinator(day, store)
+    sections = fake.evidence_store.get_day(day.isoformat())
+    sections["regret"].update(
+        {"split": "computed", "quarters": {"10:00": {"execution": 0.5}}}
+    )
+    sections["execution"] = {
+        "quarters": {
+            "10:00": {"execution_gap": "not_commanded"},
+            "10:15": {"execution_gap": None},
+        }
+    }
+    AlphaEmsCoordinator._seal_finance_row(fake, day, None, None)
+    row = store.get_row("2026-06-03")
+    assert row is not None and row["fault_causes"] == {"not_commanded": 0.5}
+
+    other = date(2026, 6, 4)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store, with_sources=False), other, None, None
+    )
+    row = store.get_row("2026-06-04")
+    assert row is not None and row["fault_causes"] == {}
+    assert row["reasons"]["fault_causes"] == "split_unavailable"
+
+
+def _revaluation_coordinator(store: Any, sealed: list[Any]) -> Any:
+    return SimpleNamespace(
+        finance_day_store=store,
+        evidence_store=None,
+        _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _conversion_loss=lambda r, d, lim: (0.5, 0.15),
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
+        ),
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        integration_version="9.9.9",
+    )
+
+
+def _sealed_day(iso: str, start: Any, end: Any, rate: Any) -> Any:
+    return SimpleNamespace(
+        date=iso,
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=-0.4,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+        soc_start_kwh=start,
+        soc_end_kwh=end,
+        stored_value_rate_eur_kwh=rate,
+    )
+
+
+async def test_seal_row_price_revaluation_telescopes(hass: HomeAssistant) -> None:
+    """r0 0.20, r1 0.25, r2 0.18; SoC 4 -> 6 -> 5: sum = 5*0.18 - 4*0.20."""
+    store = await _restart(hass)
+    sealed = [
+        _sealed_day("2026-06-01", 4.0, 6.0, 0.25),
+        _sealed_day("2026-06-02", 6.0, 5.0, 0.18),
+        _sealed_day("2026-05-31", 3.0, 4.0, 0.20),
+    ]
+    coord = _revaluation_coordinator(store, sealed)
+    for d in (date(2026, 6, 1), date(2026, 6, 2)):
+        AlphaEmsCoordinator._seal_finance_row(coord, d, None, None)
+    rows = [store.get_row("2026-06-01"), store.get_row("2026-06-02")]
+    assert rows[0]["price_revaluation_eur"] == pytest.approx(0.2)
+    assert rows[1]["price_revaluation_eur"] == pytest.approx(-0.42)
+    stored = 4.0 * 0 + (6.0 - 4.0) * 0.25 + (5.0 - 6.0) * 0.18
+    total = stored + sum(r["price_revaluation_eur"] for r in rows)
+    assert total == pytest.approx(5 * 0.18 - 4 * 0.20, abs=0.01)
+    assert rows[0]["net_result_eur"] == 1.2  # unchanged
+
+
+async def test_seal_row_price_revaluation_none_without_previous_rate(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    sealed = [
+        _sealed_day("2026-06-01", 4.0, 6.0, 0.25),  # no day before it
+        _sealed_day("2026-06-03", 4.0, 6.0, 0.25),  # gap: 06-02 missing
+        _sealed_day("2026-06-05", 4.0, 6.0, 0.25),
+        _sealed_day("2026-06-04", 4.0, 6.0, None),  # pre-P-1708 day
+        _sealed_day("2026-06-06", None, 6.0, 0.25),  # no opening SoC
+        _sealed_day("2026-06-07", 4.0, 6.0, None),
+    ]
+    coord = _revaluation_coordinator(store, sealed)
+    for iso in ("2026-06-01", "2026-06-03", "2026-06-05", "2026-06-07", "2026-06-06"):
+        AlphaEmsCoordinator._seal_finance_row(
+            coord, date.fromisoformat(iso), None, None
+        )
+        assert store.get_row(iso)["price_revaluation_eur"] is None, iso
+
+
+async def test_complete_wear_fields_fills_baseline_gap(hass: HomeAssistant) -> None:
+    """The gap is derived once cash_saving_eur arrives; a legacy row stays None."""
+    store = await _restart(hass)
+    sealed = _sealed_row()
+    sealed["actual_net_cost_eur"] = 2.0
+    sealed["cost_without_battery_eur"] = 4.5
+    assert sealed["baseline_gap_eur"] is None
+    assert store.put_row(WEAR_DAY, sealed)
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES) is True
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    # cash 2.0 - (4.5 - 2.0) = -0.5
+    assert row["baseline_gap_eur"] == pytest.approx(-0.5)
+    legacy = _sealed_row()
+    legacy.pop("baseline_gap_eur")
+    other = "2026-06-02"
+    assert store.put_row(other, legacy)
+    assert store.complete_wear_fields(other, WEAR_VALUES) is True
+    # No baselines on that row: the gap stays unknown.
+    assert store.get_row(other).get("baseline_gap_eur") is None
