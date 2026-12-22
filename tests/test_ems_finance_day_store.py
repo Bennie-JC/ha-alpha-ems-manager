@@ -416,3 +416,29 @@ async def test_complete_extra_fields_unknown_day_unusable_and_read_only(
     store._read_only = True
     assert store.complete_extra_fields("2026-06-01", {"tariff": "a:b"}) is False
     assert store.get_row("2026-06-01")["tariff"] is None
+
+
+async def test_seal_stores_the_rolling_missed_shadow(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The close came first: sealing the row through the coordinator fills it."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+        encode_row,
+    )
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    for back, value in ((1, 1.0), (6, 2.0), (7, 4.0)):
+        iso = (date(2026, 6, 1) - timedelta(days=back)).isoformat()
+        store.put_row(iso, encode_row(FinanceDay(date=iso, missed_eur=value)))
+    day = date(2026, 6, 1)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
+    row = store.get_row(day.isoformat())
+    assert row["missed_eur"] == 0.5
+    shadow = row["shadow_missed"]["7d"]
+    assert shadow["netting_2026"] == {"eur": 3.5, "days": 3}
+    assert row["shadow_missed"]["30d"]["netting_2026"] == {"eur": 7.5, "days": 4}
