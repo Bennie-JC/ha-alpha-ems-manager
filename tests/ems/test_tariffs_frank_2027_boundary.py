@@ -135,3 +135,54 @@ def test_midnight_spanning_horizon_has_no_blocked_step_without_user_terms():
         opts, resolutions, starts, AMS, supplier_configured=True
     )
     assert out.blocked == (False,) * 16
+
+
+def _quarter_2027():
+    from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+        supplier_quarter_tariffs,
+    )
+
+    (t,) = supplier_quarter_tariffs(
+        [0.10],
+        [datetime(2027, 6, 1, 10, 0, tzinfo=UTC)],
+        load_bundled(),
+        "frank-energie",
+        "dynamic",
+        UTC,
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    return t
+
+
+def test_frank_2027_confirmed_fixed_monthly_still_enters_the_cost_calculation():
+    # #3548 scope change: the confirmed 7.25 stays; only a note is added.
+    fm = next(c for c in _frank(2027).components if c.kind == "fixed_monthly")
+    assert (fm.value, fm.confirmed, fm.status) == (7.25, True, "confirmed")
+    assert "re-confirmation from the official 2027 tariff sheet pending" in fm.note
+    assert "7.00 EUR/month" in fm.note
+    t = _quarter_2027()
+    assert t.fixed_monthly_eur == 7.25
+    assert "fixed_monthly" not in t.unconfirmed_kinds
+
+
+def test_frank_2027_still_passes_the_gate_with_confirmed_purchase_markup():
+    # #3552 scope change: purchase_markup stays confirmed, note only.
+    by_kind = {c.kind: c for c in _frank(2027).components}
+    pm = by_kind["purchase_markup"]
+    assert (pm.value, pm.confirmed, pm.status) == (0.01815, True, "confirmed")
+    assert "Official re-confirmation is pending" in pm.note
+    res = _no_user_terms_resolution(date(2027, 1, 1))
+    assert res.blocks_gate is False
+    assert not res.reasons
+    assert _quarter_2027().unconfirmed_kinds == ()
+
+
+def test_frank_2027_feed_in_note_documents_the_unmodelled_advertised_fee():
+    # #3549: documented in the note only, not modelled.
+    by_kind = {c.kind: c for c in _frank(2027).components}
+    fi = by_kind["feed_in_markup"]
+    assert (fi.value, fi.confirmed) == (0.5, True)
+    for text in ("0.0182", "NOT modelled", "feed_in_fee_per_kwh", "15%"):
+        assert text in fi.note
+    assert "feed_in_fee_per_kwh" not in by_kind
