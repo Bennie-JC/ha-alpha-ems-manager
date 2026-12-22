@@ -78,6 +78,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
+from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.device_roles import resolve_device_roles
@@ -140,6 +141,7 @@ from .ems_bridge import (
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
+from .ems_history import base_quarter_kwh, flex_roles
 from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
@@ -653,6 +655,46 @@ def _forecast_report(forecast: DayForecast | None) -> dict[str, Any]:
 _MAX_EXCLUDED_DAYS_REPORTED = 10
 
 
+def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
+    """Causal load-forecast backtest on stored closed days (aggregates only).
+
+    Computed lazily and cached per closed-day set, never on every refresh.
+    Measures stored days, which are coarser than live quarters.
+    """
+    from .sensor_provider import too_few_samples_reason
+
+    try:
+        today = dt_util.now().date()
+        records = storage_reader.learned_days(coordinator, before=today)
+        key = (today, len(records), records[-1].day if records else None)
+        cached = getattr(coordinator, "_ems_backtest_cache", None)
+        if isinstance(cached, tuple) and cached[0] == key:
+            report = cached[1]
+        else:
+            flex = flex_roles(resolve_device_roles(entry_options(coordinator)))
+
+            def _base(rec: Any, i: int) -> float | None:
+                roles = {
+                    r: (rec.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i] for r in flex
+                }
+                return base_quarter_kwh(
+                    rec.measured[i], rec.ev[i], rec.ev_expected[i], roles, flex
+                )
+
+            days, skipped = build_days(records, _base)
+            report = run_backtest(days)
+            report["days_skipped_not_96_quarters"] = skipped
+            coordinator._ems_backtest_cache = (key, report)
+    except Exception:
+        report = {"scope": "stored_days", "error": True}
+    scored, reason = too_few_samples_reason(coordinator)
+    return {
+        **report,
+        "live_scored_quarters": scored,
+        "too_few_samples_reason": reason,
+    }
+
+
 def _load_components_report(coordinator: Any) -> dict[str, Any]:
     """Per-component load forecast, bias and fit status; aggregates only.
 
@@ -734,6 +776,7 @@ async def _forecast_history_report(
         "summary_retention_days": FORECAST_SUMMARY_RETENTION_DAYS,
         "max_snapshots_per_target": FORECAST_MAX_SNAPSHOTS_PER_TARGET,
         "load_components": _load_components_report(coordinator),
+        "load_backtest": _load_backtest_report(coordinator),
     }
 
     storage = {
