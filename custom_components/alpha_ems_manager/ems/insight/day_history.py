@@ -60,6 +60,11 @@ EXTRA_FIELDS = (
     "cash_saving_eur",
     "stored_value_eur",
     "net_result_eur",
+    # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
+    # valued ``stored_value_eur``.
+    "soc_start_kwh",
+    "soc_end_kwh",
+    "stored_value_rate_eur_kwh",
     "sum_check",
     "sum_check_diff_eur",
     # Price coverage of the evaluation, written when the day is closed.
@@ -85,6 +90,13 @@ SUM_CHECK_OK = "ok"
 SUM_CHECK_FAILED = "failed"
 REASON_SUM_CHECK_FAILED = "sum_check_failed"
 REASON_NO_INPUT = "no_input"
+#: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
+_NO_REASON_EXTRAS = (
+    "sum_check_diff_eur",
+    "soc_start_kwh",
+    "soc_end_kwh",
+    "stored_value_rate_eur_kwh",
+)
 REASON_MISSING = "missing"
 
 
@@ -108,6 +120,11 @@ class FinanceDay:
     wear_rate_eur_per_dc_kwh: float | None = None
     #: Whether that rate came from a known cycles-per-year basis.
     wear_cpy_known: bool | None = None
+    #: Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
+    #: valued the day's SoC change; information only, never summed.
+    soc_start_kwh: float | None = None
+    soc_end_kwh: float | None = None
+    stored_value_rate_eur_kwh: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
@@ -213,6 +230,9 @@ def build_day_row(
     assumptions: Mapping[str, Any] | None = None,
     wear_rate: float | None = None,
     wear_cpy_known: bool | None = None,
+    soc_start_kwh: float | None = None,
+    soc_end_kwh: float | None = None,
+    stored_value_rate_eur_kwh: float | None = None,
     conversion_loss_eur: float | None = None,
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
@@ -227,6 +247,7 @@ def build_day_row(
     ``no_battery_reason``. ``plan_cost`` is the planned net cost at window
     start. ``assumptions`` may carry ``efficiency_source``. ``wear_rate`` and
     ``wear_cpy_known`` record the sealed wear rate and its basis (optional).
+    The SoC endpoints and the stored-value rate are optional information.
     The last four are the sealed LP day's components and the information-only
     conversion loss; ``sum_check`` runs on them with the row's wear.
     """
@@ -249,6 +270,9 @@ def build_day_row(
         "cash_saving_eur": _finite(cash_saving_eur),
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
+        "soc_start_kwh": _finite(soc_start_kwh),
+        "soc_end_kwh": _finite(soc_end_kwh),
+        "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
     }
     status, diff = sum_check(
         extras["cash_saving_eur"],
@@ -259,7 +283,7 @@ def build_day_row(
     extras["sum_check"] = status
     extras["sum_check_diff_eur"] = diff
     for name in (*extras,):
-        if name != "sum_check_diff_eur" and extras[name] is None:
+        if name not in _NO_REASON_EXTRAS and extras[name] is None:
             reasons[name] = REASON_NO_INPUT
     if status == SUM_CHECK_FAILED:
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED

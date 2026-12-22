@@ -9,7 +9,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.alpha_ems_manager.ems.insight.accounting import aggregate
+from custom_components.alpha_ems_manager.ems.insight.accounting import (
+    aggregate,
+    net_return,
+)
 from custom_components.alpha_ems_manager.ems_runner import (
     SEALED_DAYS_KEPT,
     NetReturnAccumulator,
@@ -357,3 +360,51 @@ def test_corrupt_ledger_leaves_the_rest_of_the_document() -> None:
 
 def _sealed_dict() -> dict:
     return SealedDay("2027-03-09", 1.0, 0.5, -0.1, 0.0, 1.4, 96, 0.0, True).to_dict()
+
+
+def test_seal_pass_writes_soc_endpoints_and_rate(monkeypatch) -> None:
+    acc = NetReturnAccumulator()
+    seal = acc._seal_finished_days
+    monkeypatch.setattr(acc, "_seal_finished_days", lambda *a, **k: None)
+    start = datetime(2027, 3, 10, 22, 0, tzinfo=TZ)
+    for i in range(30):  # 22:00 on the 10th to 02:50 on the 11th
+        acc.add(
+            start + timedelta(minutes=10 * i), BUSY, 5.0 - 0.01 * i, PRICE, TZ, WEAR
+        )
+    for i in range(30, 60):  # the 11th continues, then the 12th is today
+        acc.add(
+            start + timedelta(minutes=10 * i), BUSY, 5.0 - 0.01 * i, PRICE, TZ, WEAR
+        )
+    assert acc._flows[-1].start.astimezone(TZ).day == 11
+    monkeypatch.undo()
+    now = datetime(2027, 3, 12, 8, 0, tzinfo=TZ)
+    seal(now, TZ, WEAR, (0.3, 0.12))
+    first, second = acc.sealed_days()
+    rate = acc._stored_value((0.3, 0.12))
+    assert first.soc_start_kwh == acc._soc_start
+    assert second.soc_start_kwh == first.soc_end_kwh
+    assert first.soc_end_kwh != first.soc_start_kwh
+    for day in (first, second):
+        assert day.stored_value_rate_eur_kwh == rate
+        diff = day.soc_end_kwh - day.soc_start_kwh
+        assert abs(diff * day.stored_value_rate_eur_kwh - day.soc_adjust_eur) < 1e-9
+    assert SealedDay.from_dict(second.to_dict()) == second
+
+
+def test_sealed_day_soc_fields_default_to_none_in_old_documents() -> None:
+    old = SealedDay.from_dict(_sealed_dict())
+    assert old.soc_start_kwh is None and old.soc_end_kwh is None
+    assert old.stored_value_rate_eur_kwh is None
+    assert "soc_start_kwh" not in old.to_dict()
+    data = {**_sealed_dict(), "soc_start_kwh": float("nan")}
+    with pytest.raises(ValueError, match="soc_start_kwh"):
+        SealedDay.from_dict(data)
+
+
+def test_a_day_without_flows_keeps_its_soc_and_books_no_stored_value() -> None:
+    # The accumulator buckets only days that hold flows, so an empty day is the
+    # net-return identity itself: the end SoC equals the start SoC.
+    result = net_return([], [], WEAR, 4.2, 0.11)
+    assert result.soc_adjust_eur == 0.0
+    sealed = SealedDay("2027-03-09", 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0.0, True)
+    assert sealed.soc_start_kwh is None and sealed.soc_end_kwh is None

@@ -116,6 +116,12 @@ class SealedDay:
     ``evidence_days``, ``marginal_factor``, ``average``, ``basis`` and
     ``cpy_known`` (``False`` when the day was sealed while the cycles-per-year
     estimate was unknown). Diagnostic only: it never changes the stored rate.
+
+    ``soc_start_kwh``, ``soc_end_kwh`` and ``stored_value_rate_eur_kwh``
+    (optional, ``None`` in older documents) make ``soc_adjust_eur`` reproducible:
+    ``(soc_end_kwh - soc_start_kwh) * stored_value_rate_eur_kwh``. The start is
+    the previous day's end within the sealing pass (the accumulator's start SoC
+    for the first day); a day sealed in a multi-day pass shares the pass's rate.
     """
 
     date: str
@@ -133,6 +139,9 @@ class SealedDay:
     self_consumption_total_eur: float | None = None
     wear_rate_eur_per_dc_kwh: float | None = None
     wear_inputs: Mapping[str, Any] | None = None
+    soc_start_kwh: float | None = None
+    soc_end_kwh: float | None = None
+    stored_value_rate_eur_kwh: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -153,6 +162,9 @@ class SealedDay:
             extra["throughput_dc_kwh"] = self.throughput_dc_kwh
         if self.estimated_quarters is not None:
             extra["estimated_quarters"] = self.estimated_quarters
+        for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
+            if getattr(self, name) is not None:
+                extra[name] = getattr(self, name)
         return {
             **extra,
             "date": self.date,
@@ -211,6 +223,12 @@ class SealedDay:
             isinstance(quarters, bool) or not isinstance(quarters, int) or quarters < 0
         ):
             raise ValueError("sealed day estimated quarters is not valid")
+        soc_fields = []
+        for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
+            raw = data.get(name)
+            if raw is not None and not _finite(raw):
+                raise ValueError(f"sealed day {name} is not finite")
+            soc_fields.append(None if raw is None else float(raw))
         return cls(
             day,
             *numbers[:5],
@@ -223,6 +241,7 @@ class SealedDay:
             None if baseline_total is None else float(baseline_total),
             None if wear_rate is None else float(wear_rate),
             None if wear_inputs is None else dict(wear_inputs),
+            *soc_fields,
         )
 
 
@@ -657,8 +676,14 @@ class NetReturnAccumulator:
             "day",
         )
         baseline = self._self_consumption_by_day(battery_fn, wear, tz, stored_value)
+        last_soc: dict[str, float] = {}
+        for flow in self._flows:
+            last_soc[flow.start.astimezone(tz).strftime("%Y-%m-%d")] = flow.soc_end_kwh
         new = []
+        soc_before = self._soc_start
         for key, period in days.items():
+            soc_after = last_soc.get(key, soc_before)
+            day_soc_start, soc_before = soc_before, soc_after
             if key >= today or key in sealed:
                 continue
             missing = self._incomplete_minutes.get(key, 0.0)
@@ -682,6 +707,9 @@ class NetReturnAccumulator:
                     None if base is None else base.total_eur,
                     wear,
                     None if wear_inputs is None else dict(wear_inputs),
+                    day_soc_start,
+                    soc_after,
+                    stored_value,
                 )
             )
         if new:
