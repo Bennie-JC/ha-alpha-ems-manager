@@ -2611,6 +2611,28 @@ def _with_gate_note(text: str, note: str) -> str:
     return f"{text[:room]} {note}"
 
 
+def _with_reserve_attributes(
+    coordinator: Any, reserve_source: str | None, explanation: Any
+) -> Any:
+    """Add ``reserve_level``, ``level_source`` and ``recovery_mode``.
+
+    Runs for every action, including the hold at the reserve; the explanation
+    is unchanged when the reserve data is unknown.
+    """
+    reserve = getattr(coordinator, "emergency_reserve", None)
+    mode = resolve_recovery_mode(
+        None if reserve is None else reserve.risk.level, reserve_source
+    )
+    if mode is None:
+        return explanation
+    return replace(
+        explanation,
+        recovery_mode=str(mode.mode),
+        reserve_level=mode.level.name.lower(),
+        level_source=mode.source,
+    )
+
+
 def _next_executable_moment(coordinator: Any, now: datetime | None) -> str | None:
     """Local label of the next LP charge/discharge command target, or None."""
     moment = dt_util.utcnow() if now is None else now
@@ -3305,9 +3327,13 @@ class ShadowRunner:
         assessment = self.tariff_assessment or TariffAssessment(False)
         held = getattr(coordinator, "battery_held_at_floor", None)
         if action in HELD_OVERRIDE_ACTIONS and callable(held) and held() is True:
-            coordinator.decision_explanation = explain_held_at_reserve(
-                _next_executable_moment(coordinator, now),
-                tariffs_confirmed=assessment.confirmed,
+            coordinator.decision_explanation = _with_reserve_attributes(
+                coordinator,
+                self._emergency.reserve_source,
+                explain_held_at_reserve(
+                    _next_executable_moment(coordinator, now),
+                    tariffs_confirmed=assessment.confirmed,
+                ),
             )
             return
         segments = problem.battery.discharge_segments(problem.step_h)
@@ -3329,18 +3355,9 @@ class ShadowRunner:
                 text_en=_with_gate_note(explanation.text_en, gate.reason),
                 text_nl=_with_gate_note(explanation.text_nl, gate.reason),
             )
-        reserve = getattr(coordinator, "emergency_reserve", None)
-        mode = resolve_recovery_mode(
-            None if reserve is None else reserve.risk.level,
-            self._emergency.reserve_source,
+        explanation = _with_reserve_attributes(
+            coordinator, self._emergency.reserve_source, explanation
         )
-        if mode is not None:
-            explanation = replace(
-                explanation,
-                recovery_mode=str(mode.mode),
-                reserve_level=mode.level.name.lower(),
-                level_source=mode.source,
-            )
         held_benefit = getattr(coordinator, "holding_benefit", None)
         if action is Action.HOLD and isinstance(held_benefit, dict):
             value = held_benefit.get("benefit_eur")
