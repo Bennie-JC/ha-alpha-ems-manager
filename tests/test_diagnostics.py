@@ -1342,6 +1342,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert guard["financial_write_summary"] == {
         "low_benefit_writes": 0,
         "hold_skips": {},
+        "unprotected_holds": [],
     }
 
     now = dt_util.utcnow()

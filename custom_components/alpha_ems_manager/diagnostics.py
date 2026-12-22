@@ -2616,7 +2616,11 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
         "financial_charge_slots_reserved": FINANCIAL_CHARGE_PROTECT_WRITES,
         "write_log_today": [],
-        "financial_write_summary": {"low_benefit_writes": 0, "hold_skips": {}},
+        "financial_write_summary": {
+            "low_benefit_writes": 0,
+            "hold_skips": {},
+            "unprotected_holds": [],
+        },
         "financial_target": None,
         "financial_target_capped": None,
         "financial_until": None,
