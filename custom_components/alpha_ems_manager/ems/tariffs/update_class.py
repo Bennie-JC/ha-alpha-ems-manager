@@ -6,10 +6,10 @@ again) is decided by the caller.
 
 Materially different means any of: another supplier or contract, another
 contract type or resolution, a component kind present in only one profile, a
-condition added or removed, a confirmed component that is unconfirmed or
-missing in the new profile, or a component value that jumps by more than
-``MAX_RELATIVE_CHANGE`` (or flips sign). Dates, version and source fields and
-notes never count.
+condition added or removed, a unit switch of a component, a confirmed
+component that is unconfirmed or missing in the new profile, or a component
+value that jumps by more than ``MAX_RELATIVE_CHANGE`` (or flips sign). Dates,
+version and source fields and notes never count.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .registry import Component, Profile
-from .update_check import MAX_RELATIVE_CHANGE, _components
+from .update_check import MAX_RELATIVE_CHANGE
 
 SAME_TERMS: Literal["same_terms"] = "same_terms"
 MATERIALLY_DIFFERENT: Literal["materially_different"] = "materially_different"
@@ -33,6 +33,7 @@ REASON_CONDITION_ADDED = "condition_added"
 REASON_CONDITION_REMOVED = "condition_removed"
 REASON_CONFIRMATION_LOST = "confirmation_lost"
 REASON_VALUE_JUMP = "value_jump"
+REASON_UNIT_CHANGED = "unit_changed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,15 @@ class UpdateClass:
     @property
     def same_terms(self) -> bool:
         return self.kind == SAME_TERMS
+
+
+def _components(profile: Profile) -> dict[tuple[str, str | None], tuple[float, str]]:
+    """(kind, condition) -> (value, unit): a unit switch is not a new kind."""
+    return {
+        (c.kind, c.condition): (c.value, c.unit)
+        for c in profile.components
+        if c.value is not None
+    }
 
 
 def _confirmed_keys(profile: Profile) -> set[tuple[str, str | None]]:
@@ -80,7 +90,11 @@ def classify_update(previous_confirmed: Profile, new: Profile) -> UpdateClass:
         reasons.add(f"{REASON_CONFIRMATION_LOST}:{key[0]}")
 
     for key in old.keys() & cur.keys():
-        before, after = old[key], cur[key]
+        (before, old_unit), (after, new_unit) = old[key], cur[key]
+        if old_unit != new_unit:
+            # Values in different units are not comparable: report the switch.
+            reasons.add(f"{REASON_UNIT_CHANGED}:{key[0]}")
+            continue
         if before == after:
             continue
         # A sign flip always exceeds the threshold (relative change > 1).
