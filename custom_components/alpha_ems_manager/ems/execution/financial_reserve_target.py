@@ -129,15 +129,20 @@ def next_hold_window(
 
     ``until`` is computed like in ``financial_reserve_target``: the start of the
     next value-discharge row after that hold row, else the end of the plan,
-    bounded by ``now + max_raise_s``. ``None`` when no hold row follows, a hold
-    row starts at or beyond that bound, or no row has a usable start.
+    bounded by ``now + max_raise_s``. ``None`` when no hold row follows, a
+    value-discharge row comes before it, a hold row starts at or beyond that
+    bound, or no row has a usable start.
     """
     if now.tzinfo is None or max_raise_s <= 0:
         return None
     starts = [_instant(row.get("start")) for row in rows]
     bound = now + timedelta(seconds=max_raise_s)
     for k, start in enumerate(starts):
-        if start is None or start <= now or not _is_hold(rows[k]):
+        if start is None or start <= now:
+            continue
+        if _is_value_discharge(rows[k]):
+            return None  # a planned discharge comes first: the raise must end
+        if not _is_hold(rows[k]):
             continue
         if start >= bound:
             return None

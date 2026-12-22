@@ -330,3 +330,15 @@ def test_next_hold_window_is_bounded_by_the_raise_cap() -> None:
         START + timedelta(minutes=20),
     )
     assert next_hold_window(rows, START, 15 * 60.0) is None  # starts at the bound
+
+
+def test_next_hold_window_none_when_a_discharge_comes_before_the_hold() -> None:
+    rows = [
+        _row(0, "charge", 5.0),
+        _row(1, "discharge", -3.0),
+        _row(2, "discharge", -3.0),
+        _row(3, "hold"),
+    ]
+    assert next_hold_window(rows, START, _CAP) is None
+    rows[1] = _row(1, "self_consume", -1.0)
+    assert next_hold_window(rows, START, _CAP) is None

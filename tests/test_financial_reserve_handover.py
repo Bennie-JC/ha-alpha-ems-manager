@@ -477,6 +477,21 @@ def test_the_next_hold_at_or_after_the_cap_releases(monkeypatch) -> None:
     assert h2.run(START + timedelta(minutes=15)) == {}
 
 
+def test_a_discharge_between_the_charge_and_the_hold_releases(monkeypatch) -> None:
+    rows = _rows(
+        (0, "hold", 0.0),
+        (15, "charge", 5.12),
+        (30, "discharge", -3.0),
+        (45, "discharge", -3.0),
+        (60, "hold", 0.0),
+    )
+    h = _Handover(monkeypatch, soc=80.4, rows=rows)
+    assert h.run(START)["financial_target"] == 80.0
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+
+
 def test_no_later_hold_releases_a_startable_charge(monkeypatch) -> None:
     h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_HOLD_THEN_CHARGE))
     h.run(START)
