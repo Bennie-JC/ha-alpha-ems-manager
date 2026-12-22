@@ -51,11 +51,20 @@ REQUIRED_FIELDS = (
     "cycles",
     "missed_eur",
 )
+#: Extra fields that ``aggregate()`` also sums (None when no day has a value).
+AGGREGATE_EXTRA_FIELDS = (
+    "cash_saving_eur",
+    "stored_value_eur",
+    "net_result_eur",
+    "conversion_loss_eur",
+)
 #: Information and check fields of the row. They are not part of
-#: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``
-#: or an aggregate. ``conversion_loss_eur`` is information only and is part of
-#: no sum; the loss is already inside the realised grid flows, so
-#: ``cash_saving_eur`` is net of it. ``gross_cash_saving_eur`` is
+#: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
+#: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
+#: week total reconciles with the sensor sums; that still never changes
+#: ``complete``. ``conversion_loss_eur`` is not added to anything else; the loss
+#: is already inside the realised grid flows, so ``cash_saving_eur`` is net of it.
+#: ``gross_cash_saving_eur`` is
 #: ``cash_saving_eur + conversion_loss_eur`` and makes the identity readable:
 #: ``net = gross - conversion_loss - wear + stored`` (``wear_eur`` and
 #: ``conversion_loss_eur`` are positive costs; the loss is not subtracted
@@ -633,7 +642,8 @@ def _key(row: FinanceDay, by: str) -> str:
 def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
     """Sums per ``week`` (ISO), ``month``, ``year`` or ``version``, keyed by period.
 
-    Each group has the summed numeric fields (None when no day has it),
+    Each group has the summed numeric and aggregate extra fields (None when
+    no day has it),
     ``days`` and ``complete_days``.
     """
     if by not in AGGREGATE_BY:
@@ -642,11 +652,16 @@ def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
     for row in rows:
         group = groups.setdefault(
             _key(row, by),
-            {**dict.fromkeys(NUMERIC_FIELDS), "days": 0, "complete_days": 0},
+            {
+                **dict.fromkeys(NUMERIC_FIELDS),
+                **dict.fromkeys(AGGREGATE_EXTRA_FIELDS),
+                "days": 0,
+                "complete_days": 0,
+            },
         )
         group["days"] += 1
         group["complete_days"] += int(row.complete)
-        for name in NUMERIC_FIELDS:
+        for name in (*NUMERIC_FIELDS, *AGGREGATE_EXTRA_FIELDS):
             value = getattr(row, name)
             if value is not None:
                 group[name] = (group[name] or 0.0) + value
