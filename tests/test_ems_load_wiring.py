@@ -569,3 +569,33 @@ def test_previous_release_state_without_a_pattern_key_loads_unchanged(monkeypatc
     assert seen["pattern"] is None
     assert coord._ems_load_fallback == "none"
     assert len(series.p50) > 0
+
+
+# --- base-load P10/P90 band from the backtest spread --------------------------
+
+
+def _noisy_day(offset: int) -> DayRecord:
+    day = _day(offset)
+    scale = 1.0 + 0.3 * ((offset * 7) % 5 - 2) / 2
+    day.measured = [0.1 * scale] * 96
+    return day
+
+
+def test_base_band_reaches_the_series_through_the_runner_and_p50_is_equal():
+    few = _hcoord()
+    many = _hcoord()
+    many.store.learned_days.return_value = [_noisy_day(i) for i in range(1, 31)]
+    few_series, many_series = _wl(few), _wl(many)
+    assert few_series is not None and many_series is not None
+    # fewer than 14 scored days: the base band is as before (heating only)
+    base_only = _wl(_hcoord())
+    assert few_series.p10 == base_only.p10 and few_series.p90 == base_only.p90
+    gap_few = sum(few_series.p90) - sum(few_series.p10)
+    gap_many = sum(many_series.p90) - sum(many_series.p10)
+    assert gap_many > gap_few
+    assert all(
+        lo <= mid <= hi
+        for lo, mid, hi in zip(
+            many_series.p10, many_series.p50, many_series.p90, strict=True
+        )
+    )

@@ -153,6 +153,7 @@ from .ems.execution.translate import (
     simultaneous_battery_reason,
     step_has_no_battery_command,
 )
+from .ems.forecast.backtest import base_error_spread, build_days
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
@@ -1390,6 +1391,34 @@ def _day_mean_temps(
         return {}
 
 
+def _base_spread(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> Any:
+    """Per 6 hour block relative base-load error band, or ``None`` (< 14 days).
+
+    From the causal backtest of the stored closed days; only feeds P10/P90.
+    Never raises: a failure keeps today's band.
+    """
+    try:
+        records = [
+            r
+            for r in learned_days(coordinator, before=view.today)
+            if r.interval_count == SLOTS_PER_DAY
+        ]
+
+        def _base(rec: Any, i: int) -> float | None:
+            roles = {
+                r: (rec.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i] for r in flex
+            }
+            return base_quarter_kwh(
+                rec.measured[i], rec.ev[i], rec.ev_expected[i], roles, flex
+            )
+
+        days, _ = build_days(records, _base)
+        return base_error_spread(days)
+    except Exception as err:
+        _LOGGER.debug("EMS base load band not available (%s)", err)
+        return None
+
+
 def _base_profile(
     coordinator: Any,
     view: RefreshView,
@@ -1583,6 +1612,7 @@ def _weather_load(
             view.tz,
             sigma_table=learned_sigma_table(coordinator),
             bias=getattr(coordinator, "_ems_component_bias", None),
+            base_spread=_base_spread(coordinator, view, flex),
             heating_pattern=(
                 _heating_pattern(coordinator, view, flex, profile)
                 if slope > 0

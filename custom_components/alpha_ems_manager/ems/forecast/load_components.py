@@ -13,12 +13,13 @@ import math
 from collections import deque
 from collections.abc import Collection, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from ...const import FORECAST_WINDOW_WEIGHTS, FORECAST_WINDOWS
+from .backtest import SPREAD_CAP
 from .load import ERROR_WINDOW, MIN_ERRORS_FOR_BAND
 from .types import ForecastSeries
 from .weather_load import SLOTS_PER_DAY, weather_load_series
@@ -297,6 +298,7 @@ def compose_load(
     sigma_table: Sequence[tuple[float, float]] | None = None,
     bias: ComponentBias | None = None,
     heating_pattern: np.ndarray | None = None,
+    base_spread: Sequence[tuple[float, float]] | None = None,
 ) -> tuple[ForecastSeries, tuple[tuple[float, float, float], ...]]:
     """House load = base profile + heating + boiler, per quarter from ``start``.
 
@@ -313,7 +315,11 @@ def compose_load(
     part keeps the base-profile shape.
     ``boiler_profile`` is kWh per quarter (``None`` = no boiler part). The
     P10/P90 band comes from ``sigma`` (or ``sigma_table``) on the heating part
-    only; base and boiler are the same in all three. Returns the series and per
+    and, with ``base_spread`` (per 6 hour local block the relative ``(low,
+    high)`` backtest error, see ``backtest.base_error_spread``), also on the
+    base part: ``p50 * (1 + low)`` and ``p50 * (1 + high)``. Without a usable
+    ``base_spread`` the base is the same in all three, as is the boiler. P50
+    never depends on the spread. Returns the series and per
     quarter the raw ``(base, heating, boiler)`` kWh; the series is their sum with
     each part multiplied by its ``bias`` correction (none = 1.0).
     """
@@ -346,22 +352,23 @@ def compose_load(
         weights=weights,
     )
     boiler = [0.0] * steps if boiler_profile is None else list(boiler_profile)
+    lows, highs = _base_band_factors(base_spread, start, steps, tz)
     kb, kh, ko = (1.0, 1.0, 1.0)
     if bias is not None:
         kb, kh, ko = (bias.correction(c) for c in COMPONENTS)
     series = replace(
         base,
         p10=tuple(
-            kb * b + kh * h + ko * o
-            for b, h, o in zip(base.p50, heat.p10, boiler, strict=True)
+            kb * b * lo + kh * h + ko * o
+            for b, h, o, lo in zip(base.p50, heat.p10, boiler, lows, strict=True)
         ),
         p50=tuple(
             kb * b + kh * h + ko * o
             for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
         ),
         p90=tuple(
-            kb * b + kh * h + ko * o
-            for b, h, o in zip(base.p50, heat.p90, boiler, strict=True)
+            kb * b * hi + kh * h + ko * o
+            for b, h, o, hi in zip(base.p50, heat.p90, boiler, highs, strict=True)
         ),
     )
     components = tuple(
@@ -369,6 +376,34 @@ def compose_load(
         for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
     )
     return series, components
+
+
+def _base_band_factors(
+    spread: Sequence[tuple[float, float]] | None,
+    start: datetime,
+    steps: int,
+    tz: ZoneInfo,
+) -> tuple[list[float], list[float]]:
+    """Per quarter multipliers (low, high) for the base part; 1.0 when unusable."""
+    neutral = ([1.0] * steps, [1.0] * steps)
+    if spread is None or len(spread) != 4:
+        return neutral
+    try:
+        pairs = [(float(lo), float(hi)) for lo, hi in spread]
+    except (TypeError, ValueError):
+        return neutral
+    cap = SPREAD_CAP
+    if not all(math.isfinite(lo) and math.isfinite(hi) for lo, hi in pairs):
+        return neutral
+    # Ordered and capped: -cap <= low <= 0 <= high <= cap.
+    pairs = [(min(0.0, max(-cap, lo)), max(0.0, min(cap, hi))) for lo, hi in pairs]
+    lows, highs = [], []
+    for i in range(steps):
+        local = (start + timedelta(minutes=15 * i)).astimezone(tz)
+        lo, hi = pairs[local.hour // 6]
+        lows.append(1.0 + lo)
+        highs.append(1.0 + hi)
+    return lows, highs
 
 
 def boiler_profile(
