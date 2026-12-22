@@ -124,6 +124,7 @@ def _fake_coordinator(
                 "realised_cost_eur": {"value": 2.0, "label": "derived"},
                 "baseline_cost_eur": {"value": 3.0, "label": "derived"},
                 "regret_eur": {"value": 0.5, "label": "derived"},
+                "hindsight_cost_eur": {"value": 1.5, "label": "derived"},
             },
             "regret": {"steps": {"issued": {"value": 1.75, "label": "model"}}},
         }
@@ -173,6 +174,7 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     assert row["wear_eur"] == 0.4
     assert row["cycles"] == 0.5  # 10 kWh over 2 * 10 kWh
     assert row["actual_net_cost_eur"] == 2.0 and row["missed_eur"] == 0.5
+    assert row["hindsight_cost_eur"] == 1.5  # through the real seal call site
     assert row["efficiency_source"] == "learned"
     assert row["version"] == "9.9.9"
     # Information line and sum check of the sealed LP day (1.5 - 0.4 + 0.1 = 1.2).
@@ -345,6 +347,7 @@ _EVAL = {
     "actual_net_cost_eur": 2.0,
     "plain_self_consumption_cost_eur": 3.0,
     "missed_eur": 0.5,
+    "hindsight_cost_eur": 1.25,
 }
 
 
@@ -711,3 +714,15 @@ def test_refresh_completes_wear_after_feed_net_return() -> None:
     feed = src.index("self.ems_shadow.feed_net_return(")
     done = src.index("self._complete_finance_wear_fields()")
     assert seal < feed < done
+
+
+async def test_complete_row_backfills_hindsight_of_an_old_row(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    old = _open_row("2026-06-01")
+    del old["hindsight_cost_eur"]
+    old["schema"] = 1
+    store.put_row("2026-06-01", old)
+    assert store.complete_row("2026-06-01", {"hindsight_cost_eur": 1.25}, {}) is True
+    assert store.get_row("2026-06-01")["hindsight_cost_eur"] == 1.25
