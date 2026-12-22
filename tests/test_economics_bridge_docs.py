@@ -33,3 +33,15 @@ def test_worked_example_sums():
     assert D("1.55") + D("0.10") == D("1.65")
     assert D("1.65") - D("0.10") - D("0.30") + D("0.45") == D("1.70")
     assert D("1.20") + D("0.35") - D("0.30") + D("0.45") == D("1.70")
+
+
+@pytest.mark.parametrize(
+    ("page", "phrase"),
+    [("docs/en/economics.md", "day boundary"), ("docs/nl/economics.md", "daggrens")],
+)
+def test_bridge_states_day_boundary_caveat(page, phrase):
+    text = (ROOT / page).read_text()
+    start = text.index("`saving_vs_baseline_eur` (=")
+    section = " ".join(text[start : text.index("### ", start)].split())
+    assert phrase in section
+    assert "not verified in code" in section or "niet in code geverifieerd" in section
