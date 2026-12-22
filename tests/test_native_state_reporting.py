@@ -31,7 +31,15 @@ def _writer(readback: float | None, age_s: float = 0.0) -> BackupReserveWriter:
     return w
 
 
-def _coord(writer, soc, *, own_mode=True, reason="plan_missing", stored=None):
+def _coord(
+    writer,
+    soc,
+    *,
+    own_mode=True,
+    reason="plan_missing",
+    stored=None,
+    discharge_kw=0.8,
+):
     return SimpleNamespace(
         ems_live=SimpleNamespace(
             own_mode_active=own_mode, reason=reason, blocked_reason=None
@@ -40,7 +48,7 @@ def _coord(writer, soc, *, own_mode=True, reason="plan_missing", stored=None):
         read_soc_percent=lambda: soc,
         decision_explanation=stored,
         hass=SimpleNamespace(config=SimpleNamespace(language="en")),
-        battery_discharge_kw=0.8,
+        battery_discharge_kw=discharge_kw,
     )
 
 
@@ -71,9 +79,14 @@ def test_helper_ignores_financial_target() -> None:
     assert reserve_holds_soc(w, 50.0) is None
 
 
+@pytest.mark.parametrize("discharge_kw", [0.31, 0.8, 4.7])
 @pytest.mark.parametrize("reason", ["plan_missing", "modelled_prices_only", "own"])
-def test_native_when_reserve_released(reason) -> None:
-    c = _coord(_writer(40.0), 55.0, reason=reason)
+def test_native_when_reserve_released(reason, discharge_kw) -> None:
+    # The 22-12 scenarios: the battery really discharges (> 0.3 kW) while the
+    # reserve is released (read-back 40 below SoC 55); the sensor must not
+    # claim "hold" whatever the discharge power is.
+    c = _coord(_writer(40.0), 55.0, reason=reason, discharge_kw=discharge_kw)
+    assert c.battery_discharge_kw > 0.3
     assert s._ng_next_action_value(c) == "native"
     assert s._ng_reason_value(c) == "lp_not_steering"
     assert s._ng_reason_attributes(c)["reserve_held"] is False
