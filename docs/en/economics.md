@@ -329,6 +329,8 @@ old plan-based forecast no longer exists.
 
 **Reading a stored day row.** The row stores `cash_saving_eur` (already net of the conversion loss, because the loss is inside the realised grid flows) and `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive costs; `cash_saving_eur`, `stored_value_eur` and `net_result_eur` are returns. So `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur + stored_value_eur`, which is the same as `cash_saving_eur - wear_eur + stored_value_eur`. The loss is not subtracted twice and `net_result_eur` is unchanged. Rows written earlier have no gross figure (it reads as unknown).
 
+**Price revaluation of the opening stock.** Each day values its change in stored energy at its own `stored_value_rate_eur_kwh`; the opening stock is not revalued. Day sums therefore telescope into one closing valuation only while the rate is constant. The row carries the information term `price_revaluation_eur = soc_start_kwh * (stored_value_rate_eur_kwh - previous day's rate)`, using the sealed rate of the previous calendar day. Like `stored_value_eur` it is a return: positive means the opening stock became worth more. Then `sum(stored_value_eur) + sum(price_revaluation_eur)` equals the closing valuation minus the opening valuation over consecutive days. It is a design choice, information only: it is in no sum and `net_result_eur` is unchanged. It is unknown (not 0) when the previous day, its rate or `soc_start_kwh` is missing, for example for days sealed before those fields existed.
+
 ---
 
 ## Two boundaries not to confuse

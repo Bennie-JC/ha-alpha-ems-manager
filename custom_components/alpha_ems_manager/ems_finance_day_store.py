@@ -55,6 +55,7 @@ WEAR_COMPLETION_FIELDS = (
     "soc_start_kwh",
     "soc_end_kwh",
     "stored_value_rate_eur_kwh",
+    "price_revaluation_eur",
 )
 
 #: Every field that may differ between the sealed row and a completed row.
