@@ -252,18 +252,42 @@ def sum_check(
     wear: float | None,
     stored_value: float | None,
     net: float | None,
+    cost_without_battery: float | None = None,
+    actual_net_cost: float | None = None,
+    baseline_gap_eur: float | None = None,
+    gross_cash_saving: float | None = None,
+    conversion_loss: float | None = None,
 ) -> tuple[str | None, float | None]:
-    """Check ``cash_saving - wear + stored_value == net`` within 0.01 EUR.
+    """Compare two routes of the day result and the loss leg within 0.01 EUR.
 
-    ``wear`` is the positive cost. Works on the unrounded values. Returns
-    ``("ok", diff)`` or ``("failed", diff)`` where ``diff`` is the computed sum
-    minus ``net``; ``(None, None)`` when an input is unavailable.
+    ``wear`` is the positive cost. Works on the unrounded values.
+
+    * Route 1: ``cash_saving - wear + stored_value`` against ``net``.
+    * Route 2: ``(cost_without_battery - actual_net_cost) + baseline_gap - wear
+      + stored_value`` against ``net``.
+    * Loss leg: ``gross_cash_saving - conversion_loss`` against ``cash_saving``.
+
+    The first four inputs are required: when one is unavailable the result is
+    ``(None, None)``. Route 2 and the loss leg run only when all of their own
+    inputs are present (legacy rows lack them and keep the route-1 result).
+    Returns ``("ok", diff)`` or ``("failed", diff)`` where ``diff`` is the
+    largest absolute difference of the legs run, with its sign.
     """
     parts = [_finite(v) for v in (cash_saving, wear, stored_value, net)]
     if any(v is None for v in parts):
         return None, None
     cash, cost, stored, total = parts
-    diff = cash - cost + stored - total
+    diffs = [cash - cost + stored - total]
+    route2 = [
+        _finite(v) for v in (cost_without_battery, actual_net_cost, baseline_gap_eur)
+    ]
+    if all(v is not None for v in route2):
+        without, actual, gap = route2
+        diffs.append((without - actual) + gap - cost + stored - total)
+    loss = [_finite(v) for v in (gross_cash_saving, conversion_loss)]
+    if all(v is not None for v in loss):
+        diffs.append(loss[0] - loss[1] - cash)
+    diff = max(diffs, key=abs)
     # The tiny margin keeps a difference of exactly 0.01 passing despite float
     # representation; 0.011 still fails.
     ok = abs(diff) <= SUM_CHECK_TOLERANCE_EUR + 1e-9
@@ -397,6 +421,11 @@ def build_day_row(
         values["wear_eur"],
         extras["stored_value_eur"],
         extras["net_result_eur"],
+        nb,
+        values["actual_net_cost_eur"],
+        extras["baseline_gap_eur"],
+        extras["gross_cash_saving_eur"],
+        extras["conversion_loss_eur"],
     )
     extras["sum_check"] = status
     extras["sum_check_diff_eur"] = diff
