@@ -212,3 +212,110 @@ def test_runner_keeps_the_curtail_reason_of_its_last_run(options, reason):
     assert runner.curtail_reason is None  # before any run
     asyncio.run(runner.async_run(coord, RUN_NOW, _view_with_supplier(20)))
     assert runner.curtail_reason == reason
+
+
+# --- negative prices across the year boundary (net metering ends 31-12-2026) ---
+#
+# Real calculator and the bundled catalogue: 2026 quarters are netted, 2027
+# quarters carry the ``net_feed_in`` of the profile, and an unconfirmed 2027
+# profile blocks trading on the 2027 quarters only.
+
+_NEG_MARKET = -0.05  # synthetic, below zero in every quarter of the window
+_BOUNDARY_STEPS = 8  # 23:00 local on 31-12 to 00:45 on 1-1: four quarters each side
+
+
+def _negative_boundary(monkeypatch, supplier, contract, *, confirm_2027):
+    import dataclasses
+    from zoneinfo import ZoneInfo
+
+    from . import test_ems_shadow_runner as shadow
+    from .test_ems_runner_tariff_gate import (
+        _AUTOMATIC,
+        _boundary_window,
+        _bundled_timeline,
+        _calculator_expected,
+    )
+
+    real_view = shadow._view
+
+    def negative_view(*args, **kwargs):
+        view = real_view(*args, **kwargs)
+        days = {
+            day: dataclasses.replace(
+                f,
+                intervals=tuple(
+                    dataclasses.replace(i, market_price_eur_kwh=_NEG_MARKET)
+                    for i in f.intervals
+                ),
+            )
+            for day, f in view.price_forecasts.items()
+        }
+        return dataclasses.replace(view, price_forecasts=days)
+
+    monkeypatch.setattr(shadow, "_view", negative_view)
+    tl, registry = _bundled_timeline(supplier, contract, confirm_2027=confirm_2027)
+    start = datetime(2026, 12, 31, 23, 5, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    snap, days, view = _boundary_window(
+        monkeypatch,
+        tl,
+        start,
+        (supplier, contract),
+        _BOUNDARY_STEPS,
+        _AUTOMATIC,
+        True,
+    )
+    first = snap.prices_start
+    expected = (
+        _calculator_expected(registry, supplier, contract, view, first, _BOUNDARY_STEPS)
+        if confirm_2027
+        else None
+    )
+    return snap, days, expected
+
+
+def _suppliers():
+    from .year_transition_helpers import catalogue_suppliers
+
+    return catalogue_suppliers()
+
+
+@pytest.mark.parametrize(("supplier", "contract"), _suppliers())
+def test_confirmed_negative_quarters_2026_netted_2027_net_feed_in(
+    monkeypatch, supplier, contract
+):
+    snap, days, expected = _negative_boundary(
+        monkeypatch, supplier, contract, confirm_2027=True
+    )
+    n = _BOUNDARY_STEPS
+    assert [d.year for d in days[:n]] == [2026] * 4 + [2027] * 4
+    assert snap.tariffs_confirmed is True
+    exports, imports = list(snap.export_prices), list(snap.import_prices)
+    flags = list(snap.netting_quarters)
+    assert flags[:n] == [True] * 4 + [False] * 4
+    # AC-1: a 2026 quarter at a negative market price exports at the import
+    # price (netting); the feed-in it would have outside netting stays negative.
+    for i in range(4):
+        assert exports[i] == pytest.approx(imports[i])
+        assert snap.feed_in_prices[i] == pytest.approx(expected[i].net_feed_in)
+        assert snap.feed_in_prices[i] < 0
+    # AC-2: a 2027 quarter exports at the profile's net_feed_in, also below zero.
+    for i in range(4, n):
+        assert exports[i] == pytest.approx(expected[i].net_feed_in)
+        assert exports[i] < 0
+        assert exports[i] != pytest.approx(imports[i])
+
+
+@pytest.mark.parametrize(("supplier", "contract"), _suppliers())
+def test_unconfirmed_2027_profile_blocks_trading_on_negative_2027_quarters(
+    monkeypatch, supplier, contract
+):
+    snap, days, _ = _negative_boundary(
+        monkeypatch, supplier, contract, confirm_2027=False
+    )
+    n = _BOUNDARY_STEPS
+    assert [d.year for d in days[:n]] == [2026] * 4 + [2027] * 4
+    # AC-3: the gate reports exactly the 2027 quarters; 2026 stays tradable.
+    assert list(snap.tariff_blocked_steps)[:n] == [False] * 4 + [True] * 4
+    assert snap.tariffs_confirmed is False
+    assert "profile_needs_confirmation" in snap.tariff_reasons
+    assert list(snap.netting_quarters)[:n] == [True] * 4 + [False] * 4
