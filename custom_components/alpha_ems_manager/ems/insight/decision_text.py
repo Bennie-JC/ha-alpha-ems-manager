@@ -239,6 +239,29 @@ def explain_held_at_reserve(
     )
 
 
+def explain_native_mode(reserve_held: bool | None = None) -> DecisionExplanation:
+    """Explain that the inverter runs its own mode and the EMS does not steer.
+
+    ``reserve_held`` is the fresh read-back verdict of the managed reserve;
+    ``held_at_reserve`` is only True when it is True.
+    """
+    return DecisionExplanation(
+        action="native",
+        text_en=(
+            "Now: the inverter runs its own mode; the EMS is not steering the battery."
+        ),
+        text_nl=(
+            "Nu: de omvormer draait in zijn eigen modus; het EMS stuurt de "
+            "batterij niet aan."
+        ),
+        benefit_eur=None,
+        alternative=HOLD_ALTERNATIVE,
+        tariffs_confirmed=False,
+        reasons=(),
+        held_at_reserve=reserve_held is True,
+    )
+
+
 def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str:
     """Append the holding benefit to ``text``; unchanged unless it is positive."""
     if benefit_eur is None or benefit_eur <= 0:

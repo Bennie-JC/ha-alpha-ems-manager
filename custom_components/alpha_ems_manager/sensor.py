@@ -89,6 +89,7 @@ from .activity import (
     next_activity,
 )
 from .alphaess_device import DISPATCH_MODE_LABELS, GATED_DISPATCH_MODE_LABELS
+from .backup_reserve import reserve_holds_soc
 from .const import (
     ACCOUNTING_BASIS_LP,
     BATTERY_KW_PRECISION,
@@ -240,7 +241,11 @@ from .ems.forecast.device_roles import has_deferrable_device
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
-from .ems.insight.decision_text import HELD_OVERRIDE_ACTIONS, DecisionExplanation
+from .ems.insight.decision_text import (
+    HELD_OVERRIDE_ACTIONS,
+    DecisionExplanation,
+    explain_native_mode,
+)
 from .ems.insight.explain import REASON_KEYS
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
@@ -509,6 +514,13 @@ def _lp_not_steering(coordinator: AlphaEmsCoordinator) -> bool:
     )
 
 
+def _reserve_held(coordinator: AlphaEmsCoordinator) -> bool | None:
+    """Fresh read-back verdict: does the managed reserve hold the SoC?"""
+    read_soc = getattr(coordinator, "read_soc_percent", None)
+    soc = read_soc() if callable(read_soc) else None
+    return reserve_holds_soc(getattr(coordinator, "backup_reserve", None), soc)
+
+
 def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
     """``self_consume`` while the current quarter's hold is modelled, else None.
 
@@ -538,13 +550,15 @@ def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
 
 
 def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """The effective action: ``hold`` while the LP does not steer.
+    """The effective action: ``native`` while the LP does not steer.
+
+    ``hold`` only when the reserve's fresh read-back holds the SoC.
 
     Otherwise the leading plan's translated row of the current quarter, and
     without an LP plan view the insight's action.
     """
     if _lp_not_steering(coordinator):
-        return "hold"
+        return "hold" if _reserve_held(coordinator) is True else "native"
     lp_view = getattr(coordinator, "lp_plan_view", None)
     row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
     if row is None:
@@ -586,6 +600,7 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             "binding": [],
             "missing": [],
             "fallback_reason": getattr(coordinator.ems_live, "reason", None),
+            "reserve_held": _reserve_held(coordinator),
         }
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
@@ -595,6 +610,8 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
+    if _lp_not_steering(coordinator):
+        return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
     return found if isinstance(found, DecisionExplanation) else None
 
