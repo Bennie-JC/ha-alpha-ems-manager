@@ -625,6 +625,7 @@ from .ems.emergency_reserve.runtime import (
     physical_floor_percent,
 )
 from .ems.emergency_reserve.types import ReserveDecision
+from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
 from .ems.execution.decision import decision_at
 from .ems.execution.export_gate import (
     battery_export_block_reason,
@@ -904,6 +905,7 @@ from .pv_forecast import (
     build_forecast as build_pv_forecast,
 )
 from .quarter import (
+    EvCounterTracker,
     QuarterAccumulator,
     QuarterResult,
     interpretable_pv_w,
@@ -1608,6 +1610,8 @@ class SourceConfig:
     #: ``None`` = learned value or default.
     boiler_kwh_day_override: float | None = None
     ev_kwh_day_override: float | None = None
+    #: Optional ``total_increasing`` EV energy counter, a cross-check only.
+    ev_energy_added_entity: str | None = None
     #: Advanced measurement-source selection (grid and PV power): an optional
     #: alternative sensor per flow and a source override (auto|primary|alternative).
     grid_power_alt_entity: str | None = None
@@ -1737,6 +1741,7 @@ class SourceConfig:
                 value(CONF_BOILER_KWH_DAY_OVERRIDE)
             ),
             ev_kwh_day_override=_optional_number(value(CONF_EV_KWH_DAY_OVERRIDE)),
+            ev_energy_added_entity=value(CONF_EV_ENERGY_ADDED_ENTITY),
             grid_power_alt_entity=value(CONF_GRID_POWER_ALT_ENTITY) or None,
             pv_power_alt_entity=value(CONF_PV_POWER_ALT_ENTITY) or None,
             grid_source_override=_source_override(value(CONF_GRID_SOURCE_OVERRIDE)),
@@ -2690,6 +2695,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_record: RecorderResult = RecorderResult()
         self._accumulator = QuarterAccumulator(dt_util.get_default_time_zone())
         self._ev_accumulator: QuarterAccumulator | None = None
+        #: Cross-check of the optional EV energy counter. Never feeds the load
+        #: calculation; the integrated ``_ev_accumulator`` stays the only source.
+        self._ev_counter = EvCounterTracker()
+        #: Integrated EV energy of accepted quarters, per local day.
+        self._ev_registered_kwh: dict[date, float] = {}
         #: Measured PV generation, integrated on the same machinery as the other
         #: two. Present only when a PV source is configured. Its output is
         #: additive evidence: it can never reject an interval or change a learned
@@ -12119,6 +12129,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ev_results = self._ev_accumulator.add_sample(
                 moment, self._read_ev_power_w()
             )
+            self._reconcile_ev_counter(moment, ev_results)
 
         pv_results: list[QuarterResult] = []
         if self._pv_accumulator is not None:
@@ -12177,6 +12188,56 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             grid_export_results,
             role_results,
         )
+
+    @callback
+    def _reconcile_ev_counter(
+        self, moment: datetime, ev_results: list[QuarterResult]
+    ) -> None:
+        """Track the integrated EV energy and the optional counter, per day.
+
+        Read-only bookkeeping: nothing here reaches ``record_interval``.
+        """
+        for result in ev_results:
+            if result.accepted:
+                self._ev_registered_kwh[result.day] = self._ev_registered_kwh.get(
+                    result.day, 0.0
+                ) + max(0.0, result.energy_kwh)
+        today = dt_util.as_local(moment).date()
+        entity_id = self.config.ev_energy_added_entity
+        if entity_id:
+            state = self.hass.states.get(entity_id)
+            value: float | None = None
+            if state is not None:
+                try:
+                    value = float(state.state)
+                except (TypeError, ValueError):
+                    value = None
+                if value is not None and (
+                    state.attributes.get("unit_of_measurement") == "Wh"
+                ):
+                    value /= 1000.0
+            self._ev_counter.add_reading(today, value)
+        stale = [d for d in self._ev_registered_kwh if d < today - timedelta(days=1)]
+        for day in stale:
+            del self._ev_registered_kwh[day]
+
+    def ev_counter_reconciliation(self) -> dict[str, float | None]:
+        """Return today's integrated EV energy and the counter's delta.
+
+        ``registered_kwh_today`` is the sum of accepted integrated quarters
+        (``None`` without an EV power source); ``counter_delta_kwh_today`` is
+        ``None`` while the counter is missing or unreadable, and never negative.
+        """
+        today = dt_util.now().date()
+        registered = (
+            None
+            if self._ev_accumulator is None
+            else self._ev_registered_kwh.get(today, 0.0)
+        )
+        return {
+            "registered_kwh_today": registered,
+            "counter_delta_kwh_today": self._ev_counter.delta_kwh(today),
+        }
 
     @callback
     def _read_house_load_w(self) -> float | None:
