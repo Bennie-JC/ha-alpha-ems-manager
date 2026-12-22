@@ -17508,12 +17508,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> tuple[float | None, str]:
         """Measured no-battery counterfactual net cost of one day, with a reason.
 
-        Taken from the same window and prices as ``_day_benefit_eur``. ``None``
-        (never 0) when prices, coverage or the counterfactual are missing.
+        Taken from the same prices as ``_day_benefit_eur``, but on the estimated
+        real AC load (house load less the modelled inverter conversion loss, see
+        ``_realized_series``). ``None`` (never 0, never a house-load fallback)
+        when prices, coverage, the loss or the counterfactual are missing.
         """
-        window = self._day_realized_window(record, day, limits)
+        window = self._day_realized_window(record, day, limits, ac_load=True)
         if window is None:
             return None, "no_prices"
+        if self._conversion_loss(record, day, limits)[0] is None:
+            # A quarter whose loss cannot be derived is an incomplete quarter,
+            # never a silent house-load baseline.
+            return None, "incomplete_quarters"
         reason = window.decomposition_unavailable_reason
         if reason is not None:
             return None, str(reason)
@@ -17526,6 +17532,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if value is None:
             return None, "no_counterfactual"
         return value, ""
+
+    def _conversion_loss(
+        self, record: Any, day: date, limits: Any
+    ) -> tuple[float | None, float | None]:
+        """The day's modelled inverter conversion loss as ``(kWh, EUR)``.
+
+        The same per-quarter loss ``_no_battery_cost`` subtracts from the house
+        load; EUR is the loss times that quarter's import price, summed.
+        Information only. ``(None, None)`` when a quarter's loss or price is
+        missing. Gap quarters (excluded from the window) are not counted.
+        """
+        resolved = self._prices_for_day(day, record.interval_count)
+        if resolved is None:
+            return None, None
+        buy, sell, _basis = resolved
+        exclude = frozenset(self._day_gap_indexes(record))
+        series = self._realized_series(record, (buy, sell), limits, ac_load=True)
+        total_kwh = total_eur = 0.0
+        for i, lost in enumerate(series["conversion_loss_kwh"]):
+            if i in exclude:
+                continue
+            if lost is None or buy[i] is None:
+                return None, None
+            total_kwh += lost
+            total_eur += lost * buy[i]
+        return total_kwh, total_eur
 
     async def _dual_write_sealed(self, day: date, record: Any) -> None:
         """Mirror one just-sealed day into the new layout while that is on.
@@ -17569,8 +17601,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return None if window is None else window.realized_battery_benefit_eur
 
     @callback
-    def _day_realized_window(self, record: Any, day: date, limits: Any) -> Any:
-        """Return one day's realised window, or ``None`` without resolvable prices."""
+    def _day_realized_window(
+        self, record: Any, day: date, limits: Any, *, ac_load: bool = False
+    ) -> Any:
+        """Return one day's realised window, or ``None`` without resolvable prices.
+
+        ``ac_load`` builds it on the estimated AC load (see ``_realized_series``).
+        """
         resolved = self._prices_for_day(day, record.interval_count)
         if resolved is None:
             return None
@@ -17581,6 +17618,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 (buy, sell),
                 limits,
                 exclude=frozenset(self._day_gap_indexes(record)),
+                ac_load=ac_load,
             ),
             limits,
         )
@@ -18084,8 +18122,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         prices: tuple[list[float | None], list[float | None]],
         limits: Any,
         exclude: frozenset[int] = frozenset(),
+        *,
+        ac_load: bool = False,
     ) -> dict[str, list[Any]]:
         """Return one day's measured series, aligned and priced by interval index.
+
+        ``ac_load=True`` swaps ``load_kwh`` for the estimated real AC load: the
+        measured house load (grid + PV + battery power, so it contains the
+        charge and discharge losses of the inverter) less the modelled
+        conversion loss ``charge_dc * (1/eta_i - 1) + discharge_dc * (1 - eta_i)``
+        of that quarter. This is an estimate from the SoC steps and the planner's
+        ``eta_i``, not a measurement. A quarter whose loss cannot be derived
+        (no inverter profile, or no SoC step after quarter 0) gets ``None`` load,
+        never the house load; quarter 0 has no previous SoC and counts as 0.0
+        loss. The derived loss is also returned as ``conversion_loss_kwh``.
 
         ``exclude`` masks quarters (every measured series becomes ``None`` there)
         so an excluded gap quarter counts in neither the actual nor the
@@ -18143,6 +18193,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_charge_kwh": charge_series,
             "battery_discharge_kwh": discharge_series,
         }
+        if ac_load:
+            eta = self._inverter_eta()
+            loss: list[float | None] = []
+            for i in range(count):
+                step_charge, step_discharge = charge_series[i], discharge_series[i]
+                if i == 0:
+                    loss.append(0.0)
+                elif eta is None or step_charge is None or step_discharge is None:
+                    loss.append(None)
+                else:
+                    loss.append(
+                        step_charge * (1.0 / eta - 1.0) + step_discharge * (1.0 - eta)
+                    )
+            series["conversion_loss_kwh"] = loss
+            series["load_kwh"] = [
+                None if house is None or lost is None else max(0.0, house - lost)
+                for house, lost in zip(series["load_kwh"], loss, strict=True)
+            ]
         if exclude:
             for key in (
                 "grid_import_kwh",
@@ -18156,6 +18224,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     None if i in exclude else v for i, v in enumerate(series[key])
                 ]
         return series
+
+    def _inverter_eta(self) -> float | None:
+        """The planner's inverter efficiency, or ``None`` when unusable."""
+        profile = getattr(self, "inverter_profile", None)
+        eta = getattr(profile, "eta_i", None)
+        if isinstance(eta, bool) or not isinstance(eta, (int, float)):
+            return None
+        return float(eta) if 0.0 < float(eta) <= 1.0 else None
 
     @callback
     def _realized_window_for(self, series: dict[str, list[Any]], limits: Any) -> Any:
