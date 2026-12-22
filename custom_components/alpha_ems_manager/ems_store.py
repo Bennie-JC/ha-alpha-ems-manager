@@ -34,6 +34,7 @@ from .ems.ev.sessions import (
     ChargeSession,
     sessions_from_payload,
     sessions_to_payload,
+    sessions_tracker_from_payload,
 )
 from .ems.forecast.state import LearnedState
 
@@ -333,6 +334,22 @@ class EvSessionStore(Store[dict[str, Any]]):
             return []
         return sessions_from_payload(raw)
 
-    async def async_save_sessions(self, sessions: list[ChargeSession]) -> None:
-        """Write ``sessions`` (pruned to the newest bound) now."""
-        await self.async_save(sessions_to_payload(sessions))
+    async def async_load_state(
+        self,
+    ) -> tuple[list[ChargeSession], dict[str, Any] | None]:
+        """Return ``(sessions, tracker snapshot)``; ``([], None)`` when unreadable."""
+        try:
+            raw = await self.async_load()
+        except Exception as err:
+            _LOGGER.warning(
+                "EV session store could not be read (%s); starting empty",
+                type(err).__name__,
+            )
+            return [], None
+        return sessions_from_payload(raw), sessions_tracker_from_payload(raw)
+
+    async def async_save_sessions(
+        self, sessions: list[ChargeSession], tracker: dict[str, Any] | None = None
+    ) -> None:
+        """Write ``sessions`` (pruned to the newest bound) and the tracker now."""
+        await self.async_save(sessions_to_payload(sessions, tracker))
