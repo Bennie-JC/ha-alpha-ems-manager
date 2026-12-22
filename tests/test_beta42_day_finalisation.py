@@ -1064,6 +1064,55 @@ async def test_sealed_row_carries_conversion_loss_and_runs_the_sum_check(
     assert "sum_check" not in row["reasons"]
 
 
+async def test_sealed_row_carries_the_load_basis_offset(sealable) -> None:
+    """The offset is house-load minus AC-load no-battery cash; nothing else moves."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    limits = plan.state.limits
+    record = coordinator.store.days[yesterday]
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    house = coordinator._day_realized_window(record, yesterday, limits)
+    ac = coordinator._day_realized_window(record, yesterday, limits, ac_load=True)
+    expected = (
+        house.realized_no_battery_net_cash_eur - ac.realized_no_battery_net_cash_eur
+    )
+    assert row["load_basis_offset_eur"] == pytest.approx(expected)
+    assert row["load_basis_offset_eur"] != 0
+    # No basis moved.
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["cost_without_battery_eur"] == pytest.approx(
+        ac.realized_no_battery_net_cash_eur
+    )
+    assert row["sum_check"] == "ok"
+    assert "load_basis_offset_eur" not in row["reasons"]
+
+
+def test_load_basis_offset_is_zero_without_loss_and_none_without_window(
+    sealable,
+) -> None:
+    from custom_components.alpha_ems_manager.coordinator import _load_basis_offset
+
+    coordinator, plan, yesterday, _today = sealable
+    limits = plan.state.limits
+    record = coordinator.store.days[yesterday]
+    assert _load_basis_offset(coordinator, record, yesterday, limits) != 0
+    # A lossless inverter: the AC load equals the house load.
+    coordinator._inverter_eta = lambda: 1.0
+    assert _load_basis_offset(coordinator, record, yesterday, limits) == pytest.approx(
+        0.0, abs=1e-9
+    )
+    del coordinator._inverter_eta
+    coordinator._prices_for_day = lambda *_a, **_k: None
+    assert _load_basis_offset(coordinator, record, yesterday, limits) is None
+
+
 async def test_sealed_row_with_a_failing_sum_check_is_still_stored(sealable) -> None:
     from custom_components.alpha_ems_manager.ems_runner import SealedDay
 

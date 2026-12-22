@@ -6,8 +6,10 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.insight import day_history
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
+    AGGREGATE_EXTRA_FIELDS,
     EXTRA_FIELDS,
     NUMERIC_FIELDS,
+    REQUIRED_FIELDS,
     FinanceDay,
     aggregate,
     build_day_row,
@@ -664,6 +666,29 @@ def test_price_revaluation_round_trips_and_stays_out_of_sums():
         price_revaluation_eur=float("nan"),
     )  # fmt: skip
     assert bad.price_revaluation_eur is None
+
+
+def test_load_basis_offset_round_trips_and_changes_nothing_else():
+    args = (date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    base = build_day_row(*args, net_result_eur=1.2, cash_saving_eur=1.5)
+    row = build_day_row(
+        *args, net_result_eur=1.2, cash_saving_eur=1.5, load_basis_offset_eur=0.07
+    )
+    assert base.load_basis_offset_eur is None
+    assert "load_basis_offset_eur" not in base.reasons
+    assert row.load_basis_offset_eur == 0.07
+    assert decode_row(encode_row(row)).load_basis_offset_eur == 0.07
+    assert "load_basis_offset_eur" in EXTRA_FIELDS
+    assert "load_basis_offset_eur" not in NUMERIC_FIELDS
+    assert "load_basis_offset_eur" not in REQUIRED_FIELDS
+    assert "load_basis_offset_eur" not in AGGREGATE_EXTRA_FIELDS
+    for name in ("complete", "sum_check", "baseline_gap_eur", "net_result_eur"):
+        assert getattr(row, name) == getattr(base, name)
+    old = encode_row(row)
+    del old["load_basis_offset_eur"]
+    assert decode_row(old).load_basis_offset_eur is None
+    nan = build_day_row(*args, load_basis_offset_eur=float("nan"))
+    assert nan.load_basis_offset_eur is None
 
 
 def test_baseline_gap_equal_and_unequal_baselines():
