@@ -303,7 +303,9 @@ class EvSessionStore(Store[dict[str, Any]]):
 
     ``EV_SESSIONS_STORAGE_VERSION`` is the layout version. A bare list (the
     shape before the ``sessions`` envelope) is wrapped on load; a bump of the
-    version adds its step to ``_async_migrate_func``.
+    version adds its step to ``_async_migrate_func``. The optional window and
+    SoC fields of a session are additive: the layout version stays 1 because
+    the loader reads a missing key as unknown.
     """
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
