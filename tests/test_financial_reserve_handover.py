@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from types import SimpleNamespace
 
 import pytest
@@ -17,10 +18,12 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
     FINANCIAL_HOLD_MIN_QUARTERS,
+    FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
     FINANCIAL_MAX_RAISE_S,
     FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
     FINANCIAL_SMALL_DROP_PCT,
+    RAISE_MAX_WRITES_PER_DAY,
     BackupReserveWriter,
 )
 from custom_components.alpha_ems_manager.backup_reserve import (
@@ -206,13 +209,14 @@ async def test_spent_budget_ends_a_raise_whose_target_needs_a_new_write() -> Non
     writer = driver.writer
     await _fin(driver, 20.0, 55.0, soc=55.5)
     _spend_budget(writer)
+    writer._real.day = START.date().isoformat()  # the handover's calendar day
     before = writer.snapshot()
     # SoC moved up: the hold row now asks for level 60, a changed raise write.
     handover = _coord(writer=writer, soc=60.5)
     assert handover(START) == {}
     await driver.writer.async_step(
         now=driver.t,
-        day="d0",
+        day=START.date().isoformat(),
         now_iso=f"t{int(driver.t)}",
         option_on=True,
         hub_set=True,
@@ -227,6 +231,121 @@ async def test_spent_budget_ends_a_raise_whose_target_needs_a_new_write() -> Non
     )
     assert hub.writes[-1][1] == 20
     assert writer.financial_raised_level is None
+
+
+@requires_solver
+@pytest.mark.parametrize(
+    ("benefit", "refused"),
+    [
+        (None, True),
+        (0.0999, True),
+        (FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR, False),
+    ],
+)
+def test_last_slot_is_reserved_for_a_worthy_hold(benefit, refused, monkeypatch) -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 2  # 3 plan slots: the third is the last
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=benefit),
+        _financial_anchor=START,
+        _financial_last=(55.0, START),
+    )
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    out = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)(START)
+    if refused:
+        assert out == {}
+        assert coord._financial_anchor is None
+        assert coord._financial_last is None
+        assert writer._real.hold_skips_today == {"hold_last_slot_reserved": 1}
+    else:
+        assert out["financial_target"] == 55.0
+        assert "hold_last_slot_reserved" not in writer._real.hold_skips_today
+
+
+@requires_solver
+def test_a_spent_budget_lists_the_lost_hold_with_its_benefit(monkeypatch) -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 3  # every plan slot is spent
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=1.5),
+    )
+    run = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    assert run(START) == {}
+    run(START)
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["hold_skips"] == {"hold_budget_spent": 1}
+    assert [
+        (e["reason"], e["estimated_loss_eur"]) for e in summary["unprotected_holds"]
+    ] == [("hold_budget_spent", 1.5)]
+
+
+@requires_solver
+def test_a_hold_window_of_3599_seconds_is_refused_on_the_last_slot(monkeypatch) -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 2
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True, allow_grid_charging=True
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=1.0),
+    )
+    run = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3599)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    assert run(START) == {}
+    assert writer._real.hold_skips_today == {"hold_last_slot_reserved": 1}
+    run(START)  # same window: counted once
+    assert writer._real.hold_skips_today == {"hold_last_slot_reserved": 1}
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    assert run(START)["financial_target"] == 55.0
+
+
+@requires_solver
+def test_a_raise_already_in_place_is_never_refused_by_the_last_slot() -> None:
+    writer = BackupReserveWriter()
+    writer._real.financial_today = 2
+    writer._fin_raised = True
+    writer._fin_level = 55
+    handover = _coord(writer=writer)
+    if writer.financial_target_needs_write(55.0, 55.5):
+        pytest.skip("raise state not representable without a write")
+    assert handover(START)["financial_target"] == 55.0
 
 
 @requires_solver
@@ -390,6 +509,179 @@ def test_a_non_charge_row_after_a_hold_releases(monkeypatch) -> None:
     h.run(START)
     h.rows = _rows((0, "hold", 0.0), (15, "self_consume", -1.0), (60, "hold", 0.0))
     assert h.run(START + timedelta(minutes=20)) == {}
+
+
+# -- keep the raise through a startable charge when a hold follows (#3469) ----
+
+_H_C_H = [
+    (0, "hold", 0.0),
+    (15, "charge", 5.12),
+    (30, "hold", 0.0),
+    (45, "hold", 0.0),
+    (60, "discharge", -3.0),
+]
+
+
+def test_raise_is_kept_through_a_startable_charge_before_another_hold(
+    monkeypatch,
+) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    first = h.run(START)
+    assert first["financial_target"] == 80.0
+    assert h.coord._financial_last[1] == START + timedelta(minutes=60)
+    out = h.run(START + timedelta(minutes=15))
+    assert out["financial_target"] == 80.0
+    assert out["soc_pct"] == 80.4
+    assert h.coord._financial_anchor == START
+    assert h.coord._financial_last == (80, START + timedelta(minutes=60))
+    assert h.coord._dispatch_gap_records == []  # the charge is not "not started"
+
+
+def test_kept_until_is_the_next_hold_end_not_the_remembered_end(monkeypatch) -> None:
+    # The remembered end is the discharge at 30 min; the later hold runs to 120.
+    rows = _rows(
+        (0, "hold", 0.0),
+        (15, "charge", 5.12),
+        (30, "hold", 0.0),
+        (45, "hold", 0.0),
+        (60, "hold", 0.0),
+        (75, "hold", 0.0),
+        (90, "hold", 0.0),
+        (105, "discharge", -3.0),
+    )
+    h = _Handover(monkeypatch, soc=80.4, rows=rows)
+    h.run(START)
+    h.coord._financial_last = (80, START + timedelta(minutes=20))
+    now = START + timedelta(minutes=16)
+    out = h.run(now)
+    expected = START + timedelta(minutes=105)
+    assert h.coord._financial_last == (80, expected)
+    assert expected > START + timedelta(minutes=20)
+    base = time.monotonic()
+    assert out["financial_until"] - base == pytest.approx(
+        (expected - now).total_seconds(), abs=2.0
+    )
+
+
+def test_kept_until_is_capped_by_the_twelve_hour_anchor_cap(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    anchor = START - timedelta(hours=11, minutes=50)  # cap = START + 10 min
+    rows = _rows((0, "charge", 5.12), (5, "hold", 0.0), (45, "hold", 0.0))
+    h.rows = rows
+    h.coord._financial_anchor = anchor
+    h.coord._financial_last = (80, START + timedelta(hours=1))
+    out = h.run(START + timedelta(minutes=1))
+    cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    assert h.coord._financial_last == (80, cap)
+    assert out["financial_until"] - time.monotonic() == pytest.approx(
+        (cap - (START + timedelta(minutes=1))).total_seconds(), abs=2.0
+    )
+
+
+def test_the_next_hold_at_or_after_the_cap_releases(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    # cap = START + 20 min; the next hold starts at 30 min
+    h.coord._financial_anchor = START - timedelta(hours=12) + timedelta(minutes=20)
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+    # exactly at the cap: still released
+    h2 = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h2.run(START)
+    h2.coord._financial_anchor = START - timedelta(hours=12) + timedelta(minutes=30)
+    assert h2.run(START + timedelta(minutes=15)) == {}
+
+
+def test_a_discharge_between_the_charge_and_the_hold_releases(monkeypatch) -> None:
+    rows = _rows(
+        (0, "hold", 0.0),
+        (15, "charge", 5.12),
+        (30, "discharge", -3.0),
+        (45, "discharge", -3.0),
+        (60, "hold", 0.0),
+    )
+    h = _Handover(monkeypatch, soc=80.4, rows=rows)
+    assert h.run(START)["financial_target"] == 80.0
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+
+
+def test_no_later_hold_releases_a_startable_charge(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_HOLD_THEN_CHARGE))
+    h.run(START)
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+
+
+def test_a_remembered_target_above_the_soc_releases(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    h.soc = 79.9  # floor 79 < remembered 80
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    h2 = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h2.run(START)
+    h2.soc = 80.0  # floor 80 == target: kept
+    assert h2.run(START + timedelta(minutes=15))["financial_target"] == 80.0
+
+
+def test_unknown_soc_releases_a_charge_before_another_hold(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    h.soc = None
+    assert h.run(START + timedelta(minutes=15)) == {}
+
+
+@pytest.mark.parametrize("capacity", [None, 0.0])
+def test_unknown_capacity_still_keeps_before_another_hold(
+    monkeypatch, capacity
+) -> None:
+    h = _Handover(monkeypatch, soc=80.4, capacity=capacity, rows=_rows(*_H_C_H))
+    h.run(START)
+    assert h.run(START + timedelta(minutes=15))["financial_target"] == 80.0
+
+
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_hold_charge_hold_pattern_writes_no_end_with_the_real_writer(
+    monkeypatch, emergency
+) -> None:
+    """AC-1: hold, charge, hold, charge, hold: no end, one raise per hold row."""
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    rows = _rows(
+        (0, "hold", 0.0),
+        (15, "charge", 5.12),
+        (30, "hold", 0.0),
+        (45, "charge", 5.12),
+        (60, "hold", 0.0),
+        (75, "discharge", -3.0),
+    )
+    h = _Handover(monkeypatch, soc=60.4, rows=rows)
+    h.coord._reserve_percent_now = lambda: emergency
+    floor = emergency if emergency is not None else 10.0
+    ledger = driver.writer._real
+
+    async def feed(out) -> None:
+        until = driver.t + (out["financial_until"] - time.monotonic())
+        await _fin(driver, floor, out["financial_target"], out["soc_pct"], until=until)
+
+    levels = []
+    for minute, soc in [(0, 60.4), (16, 61.0), (31, 66.0), (46, 67.0), (61, 72.0)]:
+        h.soc = soc
+        out = h.run(START + timedelta(minutes=minute))
+        assert out, minute
+        levels.append(out["financial_target"])
+        await feed(out)
+    # The kept raise follows the rising SoC only through the hold rows.
+    assert levels == [60.0, 60.0, 66.0, 66.0, 72.0]
+    assert h.coord._financial_anchor == START
+    assert ledger.financial_end_today == 0  # no financial_end write
+    assert 1 <= ledger.financial_today <= 3  # at most one raise per hold row
+    assert driver.writer.financial_raised_level is not None
 
 
 # -- boundary of the startability rule and the real writer (#3222) ------------
@@ -888,7 +1180,9 @@ def _low_benefit_handover(monkeypatch, explanation, soc=80.4):
     """Raise during the hold quarter, then the charge quarter with headroom."""
     h = _Handover(monkeypatch, soc=soc, rows=_rows(*_HOLD_LONG))
     h.coord.backup_reserve = SimpleNamespace(
-        release_withheld=None, financial_hold_available=True
+        release_withheld=None,
+        financial_hold_available=True,
+        financial_raise_allowed=lambda worthy, now_ts: True,
     )
     assert h.run(START)["financial_target"] == 80.0
     h.coord.decision_explanation = explanation
@@ -1013,6 +1307,7 @@ def _hold_gate(monkeypatch, specs, benefit, *, needs_write=True):
     h.coord.backup_reserve = SimpleNamespace(
         release_withheld=None,
         financial_hold_available=True,
+        financial_raise_allowed=lambda worthy, now_ts: True,
         financial_target_needs_write=lambda target, soc: needs_write,
     )
     h.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit, action="hold")
@@ -1144,6 +1439,9 @@ def test_handover_flags_the_writer_and_the_gate_follows(
     h = _Handover(monkeypatch, soc=55.5, rows=rows)
     writer = BackupReserveWriter()
     h.coord.backup_reserve = writer
+    # a worthy hold: this test is about the plan slots, not the last-slot rule
+    h.coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
     h.coord._reserve_percent_now = lambda: {
         "off": None,
         "on-not-raised": 20.0,
@@ -1283,6 +1581,154 @@ async def test_near_blocked_row_enters_own_mode_and_never_raises(
     await s.coord._async_backup_reserve_step(_NOW)
     assert (BACKUP_RESERVE_WRITE_REGISTER, 96) not in s.hub.writes
     assert s.coord.backup_reserve.financial_raised_level != 96
+
+
+# -- a night of several non-contiguous charge quarters, then a hold (#3440) ---
+
+_NIGHT_ROWS = (
+    # Three charge quarters, each pair separated by two discharge quarters. A
+    # raise is kept at least FINANCIAL_MIN_HOLD_S (30 min) before it can be
+    # released, so every charge follows two hold quarters. The last charge is
+    # followed by a hold (index 13).
+    "hold",
+    "hold",
+    "charge",
+    "discharge",
+    "discharge",
+    "hold",
+    "hold",
+    "charge",
+    "discharge",
+    "discharge",
+    "hold",
+    "hold",
+    "charge",
+    "hold",
+    "hold",
+    "discharge",
+    "discharge",
+)
+_NIGHT_CHARGES = [i for i, k in enumerate(_NIGHT_ROWS) if k == "charge"]
+_NIGHT_FINAL_HOLD = 13
+
+
+def _night_view() -> LpPlanView:
+    steps = tuple(
+        _plan_step(
+            i,
+            charge=_CHARGE_AC_KWH if kind == "charge" else 0.0,
+            discharge=1.0 if kind == "discharge" else 0.0,
+        )
+        for i, kind in enumerate(_NIGHT_ROWS)
+    )
+    n = len(steps)
+    return LpPlanView(
+        anchor=_NOW,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.2,) * n,
+        export_price=(0.05,) * n,
+        load_kwh=(0.1,) * n,
+        pv_kwh=(0.0,) * n,
+        soc0_kwh=9.64,
+    )
+
+
+def _night_time(i: int) -> datetime:
+    """Quarter ``i`` of the night, one second in, so steps are over 15 min apart."""
+    return _NOW + timedelta(minutes=15 * i, seconds=i + 1)
+
+
+async def _drive_night(s, emergency, soc, *, up_to: int) -> None:
+    """Step the real writer once per quarter (15 min apart) up to ``up_to``.
+
+    The SoC is 80 in a charge quarter (the charge can start, so the raise is
+    released) and 96.4 elsewhere (a hold raises to 96).
+    """
+    for i in range(up_to + 1):
+        soc[0] = 80.0 if _NIGHT_ROWS[i] == "charge" else 96.4
+        now = _night_time(i)
+        with freeze_time(now):
+            await s.coord._async_backup_reserve_step(now)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_hold_after_the_last_of_several_charges_is_restored(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    s = setup
+    soc = [96.4]
+    _real_step_setup(s, _night_view(), soc, emergency)
+    writer = s.coord.backup_reserve
+    # A clean day: the fixture's stored writer already counts one raise.
+    writer._real.financial_today = 0
+    writer._real.financial_reassert_today = 0
+    assert len(_NIGHT_CHARGES) == 3
+    assert all(b - a >= 3 for a, b in pairwise(_NIGHT_CHARGES))
+    emergency_before = writer.snapshot()["writes_today_emergency"]
+
+    # Three plan raises and three releases, up to the last release.
+    await _drive_night(s, emergency, soc, up_to=_NIGHT_CHARGES[-1])
+    snap = writer.snapshot()
+    assert snap["writes_today_financial"] == 3
+    assert snap["writes_today_financial_reassert"] == 0
+    assert [lvl for _, lvl in s.hub.writes[::2]] == [96, 96, 96]
+    assert len(s.hub.writes) == 6
+    assert s.hub.writes[-1][1] < 96  # the last charge released the raise
+    assert writer.financial_hold_available is False  # plan budget spent
+    assert writer.financial_restore_available(
+        _night_time(_NIGHT_FINAL_HOLD).timestamp()
+    )
+
+    # The hold after the last charge is written again, as a restore.
+    await _drive_night_hold(s, soc, _NIGHT_FINAL_HOLD)
+    snap = writer.snapshot()
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    assert snap["writes_today_financial"] == 3
+    assert snap["writes_today_financial_reassert"] == 1
+    assert snap["writes_today_emergency"] == emergency_before
+    assert snap["writes_today_financial"] + snap["writes_today_financial_reassert"] <= (
+        RAISE_MAX_WRITES_PER_DAY
+    )
+    assert writer.financial_raised_level == 96
+    assert {a for a, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+    assert not {a for a, _ in s.hub.writes} & set(NEVER_WRITE_REGISTERS)
+    assert all(lvl >= max(int(emergency), 10) for _, lvl in s.hub.writes)
+
+
+async def _drive_night_hold(s, soc, index: int) -> None:
+    soc[0] = 96.4
+    now = _night_time(index)
+    with freeze_time(now):
+        await s.coord._async_backup_reserve_step(now)
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_no_hold_write_after_several_charges_at_the_combined_cap(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    """Boundary: with the combined cap spent the hold is not written again."""
+    s = setup
+    soc = [96.4]
+    _real_step_setup(s, _night_view(), soc, emergency)
+    writer = s.coord.backup_reserve
+    writer._real.financial_today = 0
+    writer._real.financial_reassert_today = 0
+    await _drive_night(s, emergency, soc, up_to=_NIGHT_CHARGES[-1])
+    writer._real.financial_reassert_today = (
+        RAISE_MAX_WRITES_PER_DAY - writer.snapshot()["writes_today_financial"]
+    )
+    now_ts = _night_time(_NIGHT_FINAL_HOLD).timestamp()
+    assert writer.financial_restore_available(now_ts) is False
+    before = list(s.hub.writes)
+    reassert = writer.snapshot()["writes_today_financial_reassert"]
+    await _drive_night_hold(s, soc, _NIGHT_FINAL_HOLD)
+    assert s.hub.writes == before
+    snap = writer.snapshot()
+    assert snap["writes_today_financial_reassert"] == reassert
+    assert snap["writes_today_financial"] + reassert <= RAISE_MAX_WRITES_PER_DAY
 
 
 @pytest.mark.parametrize(

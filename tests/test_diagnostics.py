@@ -1342,6 +1342,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert guard["financial_write_summary"] == {
         "low_benefit_writes": 0,
         "hold_skips": {},
+        "unprotected_holds": [],
     }
 
     now = dt_util.utcnow()
@@ -3465,6 +3466,60 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     assert not missing
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_return_levels_and_recurring_faults_fields_are_documented(
+    lang: str,
+) -> None:
+    """Every key of the two finance_days blocks and the stored fields is documented."""
+    from dataclasses import fields
+    from datetime import date
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FAULT_CAUSES,
+        FinanceDay,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (
+        recurring_faults,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.return_levels import (
+        return_levels,
+    )
+
+    rows = [
+        FinanceDay(
+            date=date(2026, 3, 1 + i).isoformat(),
+            actual_net_cost_eur=1.0,
+            planned_net_cost_eur=0.9,
+            hindsight_cost_eur=0.5,
+            plain_self_consumption_cost_eur=2.0,
+            fault_causes=dict.fromkeys(FAULT_CAUSES, 0.1),
+        )
+        for i in range(3)
+    ]
+    levels = return_levels(rows)
+    faults = recurring_faults(rows)
+    names: set[str] = set()
+    for scope in levels.values():
+        names.update(scope)
+    names.update(faults)
+    assert faults["causes"], "invented rows must produce causes"
+    for entry in faults["causes"]:
+        names.update(entry)
+    names.update(levels)
+    names.update(
+        f.name
+        for f in fields(FinanceDay)
+        if f.name in ("hindsight_cost_eur", "fault_causes")
+    )
+    names.update(FAULT_CAUSES)
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = sorted(n for n in names if f"`{n}`" not in text)
+    assert not missing
+
+
 # --- netting block (#2646) ---
 
 NETTING_KEYS = (
@@ -3943,8 +3998,20 @@ class _FakeFinanceStore:
 
 
 _FINANCE_ROWS = [
-    _finance_row("2026-12-01", "v1", 1.0),
-    _finance_row("2026-12-02", "v1", 2.0),
+    {
+        **_finance_row("2026-12-01", "v1", 1.0),
+        "cash_saving_eur": 1.0,
+        "stored_value_eur": 0.25,
+        "net_result_eur": 1.0,
+        "conversion_loss_eur": 0.5,
+    },
+    {
+        **_finance_row("2026-12-02", "v1", 2.0),
+        "cash_saving_eur": 2.0,
+        "stored_value_eur": 0.5,
+        "net_result_eur": 2.0,
+        "conversion_loss_eur": 0.25,
+    },
     _finance_row("2027-01-05", "v2", 4.0),
 ]
 
@@ -3973,8 +4040,37 @@ def test_diagnostics_finance_days_rows() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "return_levels",
+        "recurring_faults",
     }
+    assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
+    assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     json.dumps(block)
+
+
+def test_diagnostics_finance_days_recurring_faults() -> None:
+    """Same cause on two stored days is flagged; the empty store has a reason."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    rows = [
+        {**_finance_row(d, "v1", 1.0), "fault_causes": {"not_executed": 0.5}}
+        for d in ("2026-12-09", "2026-12-10")
+    ]
+    block = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+    )
+    cause = block["recurring_faults"]["causes"][0]
+    assert cause["flagged"] is True
+    assert cause["annualised_eur"] == 182.5
+    json.dumps(block)
+    empty = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([]))
+    )
+    assert empty["recurring_faults"]["causes"] == []
+    assert empty["recurring_faults"]["reason"]
 
 
 def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
@@ -4003,6 +4099,8 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "return_levels",
+        "recurring_faults",
     }
 
 
@@ -4022,6 +4120,16 @@ def test_diagnostics_finance_days_aggregates() -> None:
     assert agg["version"]["v2"]["actual_net_cost_eur"] == 4.0
     assert set(agg["year"]) == {"2026", "2027"}
     assert len(agg["month"]) == 2
+    keys = ("cash_saving_eur", "stored_value_eur", "net_result_eur")
+    for by in agg:
+        for group in agg[by].values():
+            assert set(group) >= {*keys, "conversion_loss_eur"}
+    v1 = agg["version"]["v1"]
+    assert (v1["cash_saving_eur"], v1["stored_value_eur"]) == (3.0, 0.75)
+    assert (v1["net_result_eur"], v1["conversion_loss_eur"]) == (3.0, 0.75)
+    # The 2027 row carries no extras: None, not 0.
+    assert agg["version"]["v2"]["net_result_eur"] is None
+    assert agg["year"]["2027"]["conversion_loss_eur"] is None
     json.dumps(agg)
 
 
@@ -4112,6 +4220,8 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "return_levels",
+        "recurring_faults",
     }
 
 

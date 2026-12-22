@@ -8,6 +8,7 @@ report is kept.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import replace
 from datetime import date, timedelta
 from functools import partial
@@ -222,6 +223,48 @@ def apply_shadow_missed(coord: Any, day: date | str) -> bool:
     except Exception:
         _LOGGER.debug("Shadow missed of %s not stored", day, exc_info=True)
         return False
+
+
+def _finite(value: Any) -> float | None:
+    """``value`` as a float when it is a finite number, else ``None``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _sealed_rates(coord: Any, day: date) -> tuple[float | None, float | None]:
+    """Sealed ``(stored_value_rate, wear_rate)`` of ``day``; ``None`` when open.
+
+    Looks in the finance row first, then in the sealed day of the net-return
+    accumulator (a day may close before its finance row is sealed). Each rate
+    counts only when it is a finite number (never raises).
+    """
+    iso = day.isoformat()
+    value = wear = None
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        row = finance.get_row(iso) if finance is not None else None
+        if row:
+            value = _finite(row.get("stored_value_rate_eur_kwh"))
+            wear = _finite(row.get("wear_rate_eur_per_dc_kwh"))
+    except Exception:
+        _LOGGER.debug("Sealed rates of %s not read from the row", day, exc_info=True)
+    if value is not None and wear is not None:
+        return value, wear
+    try:
+        accumulator = getattr(getattr(coord, "ems_shadow", None), "net_return", None)
+        sealed_days = getattr(accumulator, "sealed_days", None)
+        for sealed in sealed_days() if callable(sealed_days) else ():
+            if getattr(sealed, "date", None) == iso:
+                if value is None:
+                    value = _finite(getattr(sealed, "stored_value_rate_eur_kwh", None))
+                if wear is None:
+                    wear = _finite(getattr(sealed, "wear_rate_eur_per_dc_kwh", None))
+                break
+    except Exception:
+        _LOGGER.debug("Sealed rates of %s not read from net return", day, exc_info=True)
+    return value, wear
 
 
 def apply_missed_split(coord: Any, day: date | str) -> bool:
@@ -442,14 +485,26 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 coord, day, unavailable_record("no_battery_model", len(inputs.actuals))
             )
             return
-        wear = wear_for_battery(snapshot, battery).eur_per_dc_kwh
+        sealed_value, sealed_wear = _sealed_rates(coord, day)
+        wear = (
+            sealed_wear
+            if sealed_wear is not None
+            else wear_for_battery(snapshot, battery).eur_per_dc_kwh
+        )
         battery = replace(battery, wear_eur_per_dc_kwh=wear)
         # One stored-value price for every figure of the evaluation (both sides
-        # of each comparison value the end SoC the same way); 0.0 without a runner.
+        # of each comparison value the end SoC the same way). A day that is
+        # already sealed uses its sealed rate, like the seal path; an open day
+        # uses the live price; 0.0 without a runner.
         accumulator = getattr(getattr(coord, "ems_shadow", None), "net_return", None)
-        stored_value = (
-            float(accumulator.stored_value_now()) if accumulator is not None else 0.0
-        )
+        if sealed_value is not None:
+            stored_value = sealed_value
+        else:
+            stored_value = (
+                float(accumulator.stored_value_now())
+                if accumulator is not None
+                else 0.0
+            )
         ac = snapshot.inverter_max_ac_kw
         if ac is None:
             ac = battery.max_charge_kw + battery.max_discharge_kw

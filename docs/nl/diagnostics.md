@@ -383,6 +383,40 @@ Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at
 
 Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `retention_days`, 400) en hun sommen. `rows` heeft één item per afgesloten dag: `date`, `version`, de geldvelden, `cycles`, `efficiency_source` en `reasons` (waarom een veld `null` is). `aggregates` heeft vier groepen, `week` (ISO), `month`, `year` en `version`, elk per periode of versie met opgetelde velden plus `days` en `complete_days`. Rijen bevatten geen entiteits-id's of adressen. Zonder store of zonder afgesloten dagen is `rows` leeg en zegt `reason` waarom.
 
+Rijen hebben schema 2. Twee opgeslagen rijvelden voeden de onderstaande blokken: `hindsight_cost_eur` (de theoretische kosten van de dag) en `fault_causes` (uitvoeringskosten in EUR per foutoorzaak: `not_commanded`, `not_executed`, `discharged_instead`). Rijen van vóór schema 2 hebben `null` (of een lege `fault_causes`) met een reden in `reasons`; ze worden nooit als 0 gelezen.
+
+`finance_days.return_levels` zet drie niveaus van dezelfde dag naast elkaar, voor de bereiken `day`, `last_7_days` en `month`:
+
+- THEORETICAL (theoretisch): het optimum achteraf met perfecte prijzen en voorspellingen (`hindsight_cost_eur`).
+- ACHIEVABLE (haalbaar): `planned_net_cost_eur`, het uitgegeven plan doorgerekend op de werkelijke belasting en PV (de regret-stap `issued`), niet op de voorspelling ten tijde van het plan.
+- REALISED (gerealiseerd): de gemeten, afgerekende dag (`actual_net_cost_eur`).
+
+Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk bereik bevat deze velden:
+
+| Veld | Betekenis |
+| --- | --- |
+| `theoretical_cost_eur`, `achievable_cost_eur`, `realised_cost_eur` | Opgetelde kosten van dat niveau over de dagen van het bereik. |
+| `theoretical_saving_eur`, `achievable_saving_eur`, `realised_saving_eur` | Basislijn min die kosten, opgeteld over de dagen die beide hebben. |
+| `plan_gap_eur` | Gerealiseerde min haalbare kosten: wat de uitvoering verloor tegenover het uitgegeven plan. |
+| `days` | Afgesloten dagen in het bereik. |
+| `complete_days` | Dagen met alle drie de kosten en de basislijn. |
+| `reason` | Wat ontbreekt, of `null` als niets ontbreekt. |
+
+`last_7_days` is een venster van 7 KALENDERdata dat eindigt op de nieuwste afgesloten dag: een datum zonder rij is een gat en telt niet mee. Een waarde die geen enkele dag kan geven is `null`, nooit 0.
+
+`finance_days.recurring_faults` markeert uitvoeringsfouten die terugkomen:
+
+| Veld | Betekenis |
+| --- | --- |
+| `window_days` | Lengte van het kalendervenster (7). |
+| `min_days` | Aantal dagen dat een oorzaak gezien moet zijn om gemarkeerd te worden (2). |
+| `days_in_window` | Afgesloten dagen in het venster. |
+| `days_unknown` | Dagen met onbekende oorzaken (geen oorzaken opgeslagen, met een reden); ze tellen als onbekend, nooit als 0. |
+| `causes` | Eén item per geziene oorzaak, met `cause`, `days_with_cause`, `total_eur`, `mean_eur_per_day`, `annualised_eur` en `flagged`. |
+| `reason` | Waarom er geen oorzaken zijn, of `null`. |
+
+`annualised_eur` is het gemiddelde in EUR per dag met de oorzaak maal 365: een extrapolatie van het venster, geen gemeten jaarcijfer. Een oorzaak is `flagged` als hij op minstens 2 dagen is gezien; voor de markering geldt geen EUR-drempel.
+
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
 `base_value` (de basiswaarde van de slijtage, gelijk aan `wear_basis_eur_per_dc_kwh`; `null` zonder afgeleide waarde),
@@ -562,7 +596,7 @@ Een falend blok stopt de andere niet. De probestatus staat alleen in het geheuge
 
 Sleutels: `resolved_level` (het reservepercentage dat het reservesysteem bepaalde), `target_pct` (dat niveau als geheel getal 10..100), `target_source` (`normal`, `override`, `season`, `weather`, `outage` of `agenda`), `last_written_pct`, `pending_pct` (een door de schrijfregels vertraagde wijziging), `intended_write_pct` (het niveau dat deze cyclus zou schrijven, anders `null`), `readback_pct`, `readback_age_s` (seconden sinds de laatste uitlezing; zolang de schrijver actief is wordt die minstens elke 5 minuten en direct na elke schrijfactie ververst, alleen lezen), `readback_target_differs` (waar zolang een verse uitlezing afwijkt van `target_pct`; anders dan `mismatch`, dat alleen de controle van de laatste schrijfactie meldt) en `readback_target_differs_since_s` (seconden dat dit verschil duurt, `null` als het onwaar is), `last_write_at`, `writes_today`, `writes_total`, `mismatch`, `armed`, `reason` en `time_period_flag` (ruwe waarde, alleen gelezen). Financiële laag: `financial_target`, `financial_until` (eindtijd), `raised_reserve_active` (een verhoogde reserve is echt naar de omvormer geschreven en nog niet teruggekeerd; een hersteld maar nog niet bevestigd verhoogd niveau telt niet mee), `raised_reserve_until` (de eindtijd, anders leeg), `raised_reserve_stays_if_ha_down` (zelfde waarde: het verhoogde niveau blijft in de omvormer staan als Home Assistant stopt), `emergency_level`, `effective_level`, `last_decision_reason` (`written`, `held_back:<reden>`, `capped_by_soc`, `unchanged` of `none`), `writes_today_emergency`, `writes_today_financial` en `last_return_to_emergency_at`. `eps_safe` is een constante, geen meting: altijd `false`, en `eps_safe_state` is `unproven`, omdat niets bewijst dat de verhoogde reserve de noodstroomlevering veilig houdt.
 
-`reason` is `option_off`, `no_hub`, `armed`, of na een mislukte controle `readback_mismatch` (de uitlezing wijkt af van het geschreven niveau) of `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` of `pending_outage` (een wijziging wacht), `readback_mismatch_flag_off` (hetzelfde, met de tijdperiode-vlag uit: de omvormer negeerde de schrijfactie waarschijnlijk). Bij een mismatch wordt niets meer geschreven tot het doel verandert. De tellers overleven een herstart.
+`reason` is `option_off`, `no_hub`, `armed`, of na een mislukte controle `readback_mismatch` (de uitlezing wijkt af van het geschreven niveau) of `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` of `pending_outage` (een wijziging wacht), `readback_mismatch_flag_off` (hetzelfde, met de tijdperiode-vlag uit: de omvormer negeerde de schrijfactie waarschijnlijk). Bij een mismatch wordt niets meer geschreven tot het doel verandert. De tellers overleven een herstart. `financial_write_summary` bevat ook `unprotected_holds`: de geplande financiële holds van vandaag die niet zijn geschreven (de laatste 10, elk één keer per reden en venster), elk met `reason` (bijvoorbeeld `pending_daily_cap`, `pending_interval`, `hold_budget_spent`), `window_until` en `estimated_loss_eur` (de baatschatting, `null` als onbekend). De lijst is leeg na de dagwissel en wordt niet over een herstart bewaard.
 
 ## Is de prijs-kruiscontrole uitgevoerd? (`price.provenance`)
 

@@ -13,12 +13,13 @@ import math
 from collections import deque
 from collections.abc import Collection, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from ...const import FORECAST_WINDOW_WEIGHTS, FORECAST_WINDOWS
+from .backtest import SPREAD_CAP
 from .load import ERROR_WINDOW, MIN_ERRORS_FOR_BAND
 from .types import ForecastSeries
 from .weather_load import SLOTS_PER_DAY, weather_load_series
@@ -138,6 +139,48 @@ def fit_heating(days: Sequence[BaseDay]) -> dict[str, Any]:
     return _result(HEATING_OK, slope, n)
 
 
+HEATING_PATTERN_KERNEL = (0.25, 0.5, 0.25)
+
+
+def learn_heating_pattern(
+    cold_days: Sequence[Sequence[float | None]], base_profile: np.ndarray
+) -> np.ndarray | None:
+    """Normalised 96-slot hour-of-day pattern of the heating load, or ``None``.
+
+    ``cold_days`` holds, per clean heating day (mean temperature below the
+    balance point), the measured base kWh per quarter slot (``None`` = gap).
+    Per day the residual above ``base_profile`` (floored at 0, unfilled profile
+    slots count as 0) is normalised to sum 1; days with a gap or without any
+    residual are skipped. The mean over days is smoothed with a circular
+    3-slot kernel, floored at 0 and renormalised to sum 1. Fewer than
+    ``MIN_CLEAN_DAYS`` usable days, or an all-zero result, gives ``None`` (the
+    caller then spreads flat).
+    """
+    profile = np.nan_to_num(np.asarray(base_profile, dtype=float), nan=0.0)
+    shapes: list[np.ndarray] = []
+    for day in cold_days:
+        if len(day) != SLOTS_PER_DAY or any(
+            v is None or not math.isfinite(v) for v in day
+        ):
+            continue
+        residual = np.maximum(np.asarray(day, dtype=float) - profile, 0.0)
+        total = float(residual.sum())
+        if total > 0.0:
+            shapes.append(residual / total)
+    if len(shapes) < MIN_CLEAN_DAYS:
+        return None
+    mean = np.mean(shapes, axis=0)
+    smooth = sum(
+        w * np.roll(mean, k)
+        for w, k in zip(HEATING_PATTERN_KERNEL, (1, 0, -1), strict=True)
+    )
+    smooth = np.maximum(np.nan_to_num(smooth, nan=0.0), 0.0)
+    total = float(smooth.sum())
+    if not math.isfinite(total) or total <= 0.0:
+        return None
+    return smooth / total
+
+
 class _Const:
     """Signature stand-in: base profile as is (``default``) or zero-width shape."""
 
@@ -165,6 +208,35 @@ class ComponentBias:
         self._samples: dict[str, deque[tuple[float, float]]] = {
             c: deque(maxlen=COMPONENT_BIAS_WINDOW) for c in COMPONENTS
         }
+
+    def to_dict(self) -> dict[str, list[list[float]]]:
+        """JSON-safe snapshot: per component the samples as ``[actual, forecast]``."""
+        return {c: [[a, f] for a, f in buf] for c, buf in self._samples.items()}
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> ComponentBias:
+        """Restore a snapshot; corrupt input gives a neutral bias, never raises.
+
+        Each row is validated with the same rules as ``record`` and each
+        component is cut to the newest ``COMPONENT_BIAS_WINDOW`` samples.
+        """
+        bias = cls()
+        if not isinstance(raw, dict):
+            return bias
+        for component in COMPONENTS:
+            rows = raw.get(component)
+            if not isinstance(rows, (list, tuple)):
+                continue
+            for row in rows[-COMPONENT_BIAS_WINDOW:]:
+                try:
+                    actual, forecast = row
+                    if isinstance(actual, bool) or isinstance(forecast, bool):
+                        raise TypeError
+                    actual, forecast = float(actual), float(forecast)
+                except (TypeError, ValueError):
+                    continue
+                bias.record(component, actual, forecast)
+        return bias
 
     def record(self, component: str, actual: float | None, forecast: float) -> None:
         """Add one quarter; skip unknown components and unusable values."""
@@ -225,22 +297,44 @@ def compose_load(
     tz: ZoneInfo,
     sigma_table: Sequence[tuple[float, float]] | None = None,
     bias: ComponentBias | None = None,
+    heating_pattern: np.ndarray | None = None,
+    base_spread: Sequence[tuple[float, float]] | None = None,
 ) -> tuple[ForecastSeries, tuple[tuple[float, float, float], ...]]:
     """House load = base profile + heating + boiler, per quarter from ``start``.
 
     ``base_profile`` is the 96-slot mean base kWh (NaN = unfilled) on the
-    non-heating, non-boiler basis. Heating is ``heating_energy_kwh`` per local
-    day, spread flat over that day's quarters (a heating load such as a heat
-    pump keeps running at night, where the base profile is low) by the
-    existing ``weather_load_series`` (not a second spreading routine). The base
+    non-heating, non-boiler basis: ``ems_runner._base_profile`` removes the
+    heating inside the training days (when the heating fit is ``ok``) so it
+    is not added a second time here. Heating is ``heating_energy_kwh`` per local
+    day, spread over that day's quarters by the existing
+    ``weather_load_series`` (not a second spreading routine): with the learned
+    ``heating_pattern`` (96 slots, see ``learn_heating_pattern``) or, when it
+    is ``None`` or all zero, flat (a heating load such as a heat pump keeps
+    running at night, where the base profile is low). The day sum is the same
+    either way. The base
     part keeps the base-profile shape.
     ``boiler_profile`` is kWh per quarter (``None`` = no boiler part). The
     P10/P90 band comes from ``sigma`` (or ``sigma_table``) on the heating part
-    only; base and boiler are the same in all three. Returns the series and per
+    and, with ``base_spread`` (per 6 hour local block the relative ``(low,
+    high)`` backtest error, see ``backtest.base_error_spread``), also on the
+    base part: ``p50 * (1 + low)`` and ``p50 * (1 + high)``. Without a usable
+    ``base_spread`` the base is the same in all three, as is the boiler. P50
+    never depends on the spread. Returns the series and per
     quarter the raw ``(base, heating, boiler)`` kWh; the series is their sum with
     each part multiplied by its ``bias`` correction (none = 1.0).
     """
     steps = len(temps_c)
+    weights = np.ones(SLOTS_PER_DAY)
+    if heating_pattern is not None:
+        pattern = np.asarray(heating_pattern, dtype=float)
+        if pattern.shape != (SLOTS_PER_DAY,):
+            raise ValueError("heating_pattern must have one value per slot")
+        if (
+            np.all(np.isfinite(pattern))
+            and np.all(pattern >= 0.0)
+            and float(pattern.sum()) > 0.0
+        ):
+            weights = pattern
     if boiler_profile is not None and len(boiler_profile) != steps:
         raise ValueError("boiler_profile must have one value per quarter")
     base, _ = weather_load_series(
@@ -255,25 +349,26 @@ def compose_load(
         start,
         tz,
         sigma_table=sigma_table,
-        weights=np.ones(SLOTS_PER_DAY),
+        weights=weights,
     )
     boiler = [0.0] * steps if boiler_profile is None else list(boiler_profile)
+    lows, highs = _base_band_factors(base_spread, start, steps, tz)
     kb, kh, ko = (1.0, 1.0, 1.0)
     if bias is not None:
         kb, kh, ko = (bias.correction(c) for c in COMPONENTS)
     series = replace(
         base,
         p10=tuple(
-            kb * b + kh * h + ko * o
-            for b, h, o in zip(base.p50, heat.p10, boiler, strict=True)
+            kb * b * lo + kh * h + ko * o
+            for b, h, o, lo in zip(base.p50, heat.p10, boiler, lows, strict=True)
         ),
         p50=tuple(
             kb * b + kh * h + ko * o
             for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
         ),
         p90=tuple(
-            kb * b + kh * h + ko * o
-            for b, h, o in zip(base.p50, heat.p90, boiler, strict=True)
+            kb * b * hi + kh * h + ko * o
+            for b, h, o, hi in zip(base.p50, heat.p90, boiler, highs, strict=True)
         ),
     )
     components = tuple(
@@ -281,6 +376,34 @@ def compose_load(
         for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
     )
     return series, components
+
+
+def _base_band_factors(
+    spread: Sequence[tuple[float, float]] | None,
+    start: datetime,
+    steps: int,
+    tz: ZoneInfo,
+) -> tuple[list[float], list[float]]:
+    """Per quarter multipliers (low, high) for the base part; 1.0 when unusable."""
+    neutral = ([1.0] * steps, [1.0] * steps)
+    if spread is None or len(spread) != 4:
+        return neutral
+    try:
+        pairs = [(float(lo), float(hi)) for lo, hi in spread]
+    except (TypeError, ValueError):
+        return neutral
+    cap = SPREAD_CAP
+    if not all(math.isfinite(lo) and math.isfinite(hi) for lo, hi in pairs):
+        return neutral
+    # Ordered and capped: -cap <= low <= 0 <= high <= cap.
+    pairs = [(min(0.0, max(-cap, lo)), max(0.0, min(cap, hi))) for lo, hi in pairs]
+    lows, highs = [], []
+    for i in range(steps):
+        local = (start + timedelta(minutes=15 * i)).astimezone(tz)
+        lo, hi = pairs[local.hour // 6]
+        lows.append(1.0 + lo)
+        highs.append(1.0 + hi)
+    return lows, highs
 
 
 def boiler_profile(

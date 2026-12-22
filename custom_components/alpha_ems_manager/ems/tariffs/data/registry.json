@@ -109,7 +109,7 @@
           "confirmed": true,
           "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
           "source_date": "2026-12-12",
-          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. The fixed_monthly is listed below as missing: Frank has not published it for 2027.",
+          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. Frank also advertises the market price plus an inkoopvergoeding of 0.0182 EUR/kWh for feed-in (about a 15% bonus only if Frank may steer the panels), per https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding (last edited 14-12-2026, read 22-12-2026). That amount has no VAT basis and no 2027 statement, so it is NOT modelled: no second feed_in_markup component, because an unconfirmed decision-relevant component would block this profile. Frank publishes no feed-in costs; the profile has no feed_in_fee_per_kwh component and an absent component counts as 0 in the calculator. The 50% floor stays a conservative lower bound: the modelled export price can only be at or below the real one.",
           "status": "confirmed"
         },
         {
@@ -121,7 +121,7 @@
           "confirmed": true,
           "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
           "source_date": "2026-12-21",
-          "note": "Source quote: 'Inkoopvergoeding van €0,0182 per kWh' (checked 2026-12-21); 0.01815 incl. 21% VAT is the 2026 Frank convention (0.0150 excl. VAT), shown rounded as 0.0182 by Frank. Frank publishes no 2027-specific amount and no VAT basis: this confirmation rests on the currently published fee remaining in force for 2027, and no 2027 change announcement was found on frankenergie.nl. A secondary source (selectra.nl, 2026-12-10) says changes are announced at least one month in advance; this is not a Frank page and is not a Frank-confirmed term.",
+          "note": "Source quote: 'Inkoopvergoeding van €0,0182 per kWh' (checked 2026-12-21); 0.01815 incl. 21% VAT is the 2026 Frank convention (0.0150 excl. VAT), shown rounded as 0.0182 by Frank. Frank publishes no 2027-specific amount and no VAT basis: this confirmation rests on the currently published fee remaining in force for 2027, and no 2027 change announcement was found on frankenergie.nl. Official re-confirmation is pending: the page is dated 03-01-2025 and names no 2027 amount (read 22-12-2026). This note changes no calculation and no gate. A secondary source (selectra.nl, 2026-12-10) says changes are announced at least one month in advance; this is not a Frank page and is not a Frank-confirmed term.",
           "status": "confirmed"
         },
         {
@@ -134,7 +134,7 @@
           "status": "confirmed",
           "source_url": "https://www.frankenergie.nl/nl/dynamisch-energiecontract/dynamisch-energiecontract-vergelijken",
           "source_date": "2026-12-21",
-          "note": "Source quote: table row 'Vaste leveringsvergoeding (€/m) | € 7,25 | € 6,25 | € 5,99 | € 5,99 | € 8,50 | € 7,00' on the Frank dynamic contract comparison page (checked 2026-12-21); the first column is Frank (identified by elimination: the other columns are Zonneplan, Next Energy, Tibber, ANWB Energie, Eneco). The table is marked as updated April 2026. Frank states no VAT basis for this fee, so incl_vat=true is the nearest schema value. Frank published no explicit 2027 statement: the April 2026 value is assumed to hold for 2027. Never read as 0. This does not block trading (fixed_monthly is a non-blocking kind)."
+          "note": "Source quote: table row 'Vaste leveringsvergoeding (€/m) | € 7,25 | € 6,25 | € 5,99 | € 5,99 | € 8,50 | € 7,00' on the Frank dynamic contract comparison page (checked 2026-12-21); the first column is Frank (identified by elimination: the other columns are Zonneplan, Next Energy, Tibber, ANWB Energie, Eneco). The table is marked as updated April 2026. Frank states no VAT basis for this fee, so incl_vat=true is the nearest schema value. Frank published no explicit 2027 statement: the April 2026 value is assumed to hold for 2027. Supplier site currently shows 7.00 EUR/month (https://www.frankenergie.nl/nl/bang-voor-dynamisch5: 'Vaste vergoeding van €7 euro per maand', tariffs dated 03-01-2025, read 22-12-2026); re-confirmation from the official 2027 tariff sheet pending; neither page names 2027. The confirmed 7.25 stays in force and this note changes no calculation. Never read as 0. This does not block trading (fixed_monthly is a non-blocking kind)."
         }
       ]
     },

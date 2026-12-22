@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Final
+
+from .connection import ConnectionWindow
 
 #: Most sessions kept (the newest by start time).
 MAX_SESSIONS: Final = 1000
@@ -199,7 +201,9 @@ def fold_sessions(
 
     A run is consecutive samples (no gap longer than ``interval``) whose rate
     is at least ``min_kw``. The run still open at the last sample is not
-    closed, so it is returned by a later call once more data arrived.
+    closed, so it is returned by a later call once more data arrived. The run
+    end is the last sample start plus ``interval``; the charging minutes are the
+    sample count times the interval.
     """
     hours = interval.total_seconds() / 3600.0
     if hours <= 0:
@@ -220,6 +224,8 @@ def fold_sessions(
                     total,
                     max(k for _, k in run) / hours,
                     season_key(start),
+                    run_end=run[-1][0] + interval,
+                    charging_min=len(run) * interval.total_seconds() / 60.0,
                 )
             )
         run.clear()
@@ -239,6 +245,93 @@ def fold_sessions(
     else:
         close()
     return out
+
+
+def _minutes(delta: timedelta) -> float:
+    return delta.total_seconds() / 60.0
+
+
+def attach_windows(
+    sessions: Sequence[ChargeSession],
+    windows: Iterable[ConnectionWindow],
+    soc_points: Iterable[tuple[datetime, float]] = (),
+    open_window: ConnectionWindow | None = None,
+) -> list[ChargeSession]:
+    """Sessions with the connection window that contains their start.
+
+    A window matches when ``plug_in <= start <= unplug`` (edges inclusive); a
+    window with unknown ``plug_in`` never matches. The open window matches when
+    its ``plug_in`` is known and ``start >= plug_in``; it sets only ``plug_in``.
+    A closed incomplete window sets ``plug_in`` and ``unplug`` but leaves
+    ``available_min`` unknown. A run without a window keeps every window field
+    ``None``.
+
+    ``charging_min`` stays the recorded value, clipped to ``start`` .. ``unplug``
+    (an upper bound when the run has gaps); it is ``None`` when the run has no
+    recorded ``run_end`` or ``charging_min`` or when the window is unknown.
+
+    ``soc_points`` are ``(time, soc)`` pairs the caller already filtered for a
+    healthy, fresh car SoC. SoC at plug-in is the first point inside the window,
+    at unplug the last; ``None`` when there is none. Returns new sessions.
+    """
+    closed = [w for w in windows if w.plug_in is not None]
+    points = sorted(soc_points, key=lambda p: p[0])
+    out: list[ChargeSession] = []
+    for item in sessions:
+        out.append(_attach_one(item, closed, points, open_window))
+    return out
+
+
+def _attach_one(
+    item: ChargeSession,
+    closed: Sequence[ConnectionWindow],
+    points: Sequence[tuple[datetime, float]],
+    open_window: ConnectionWindow | None,
+) -> ChargeSession:
+    match: ConnectionWindow | None = None
+    for window in closed:
+        if (
+            window.plug_in is not None
+            and window.unplug is not None
+            and window.plug_in <= item.start <= window.unplug
+        ):
+            match = window
+            break
+    if (
+        match is None
+        and open_window is not None
+        and open_window.plug_in is not None
+        and item.start >= open_window.plug_in
+    ):
+        match = open_window
+    if match is None or match.plug_in is None:
+        return item
+    plug_in, unplug = match.plug_in, match.unplug
+    available: float | None = None
+    charging = item.charging_min
+    if unplug is not None:
+        if not match.incomplete:
+            available = _minutes(unplug - plug_in)
+        if item.run_end is None or charging is None:
+            charging = None
+        else:
+            charging = min(charging, _minutes(unplug - item.start))
+    elif item.run_end is None:
+        charging = None
+    inside = [
+        soc
+        for when, soc in points
+        if plug_in <= when and (unplug is None or when <= unplug)
+    ]
+    return replace(
+        item,
+        plug_in=plug_in,
+        unplug=unplug,
+        available_min=available,
+        charging_min=charging,
+        soc_plug_in=inside[0] if inside else None,
+        soc_unplug=inside[-1] if inside and unplug is not None else None,
+    )
 
 
 def sessions_to_payload(sessions: Iterable[ChargeSession]) -> dict[str, Any]:

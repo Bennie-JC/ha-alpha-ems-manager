@@ -744,6 +744,11 @@ FORECAST_SLOT_BANDS: Final = (
 CONF_NAME: Final = "name"
 
 CONF_BATTERY_SOC_ENTITY: Final = "battery_soc_entity"
+#: Measured battery power at or below this magnitude (W) is register noise: the
+#: inverter reading has a quantum of about 59 W and toggles 0 / -59 / -118 W at a
+#: flat SoC. Two quanta. Applies to the accounting feeds only (flow meter and
+#: charge accumulator), never to steering, reserve guards or the power sensor.
+BATTERY_POWER_NOISE_FLOOR_W: Final = 120
 CONF_BATTERY_POWER_ENTITY: Final = "battery_power_entity"
 CONF_BATTERY_POWER_SIGN: Final = "battery_power_sign"
 
@@ -3339,9 +3344,17 @@ SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
 SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
-#: The four values of the insight ``Action``. Its own tuple on purpose:
+#: The insight ``Action`` values plus ``native`` (inverter own mode, EMS not
+#: steering). Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
-NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail", "self_consume")
+NG_ACTION_OPTIONS: Final = (
+    "charge",
+    "discharge",
+    "hold",
+    "curtail",
+    "self_consume",
+    "native",
+)
 NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
 NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_failed",

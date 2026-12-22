@@ -91,6 +91,12 @@ def build_record(
     ``baseline_*`` are ``None`` when the baseline could not be simulated.
     ``assumptions`` is the one resolved set (efficiency, wear, sources) of the
     day; it is stored once per record and omitted when not given.
+
+    Sign: ``report.realised_eur`` and ``report.perfect_eur`` are net returns
+    (savings + export gain - wear + stored-value change). ``realised_cost_eur``,
+    ``hindsight_cost_eur`` and ``baseline_cost_eur`` are their NEGATIVES, so they
+    are not cash expenses. A cash figure such as ``cost_without_battery_eur`` is
+    another kind of number and is not comparable to them.
     """
     realised = -report.realised_eur
     hindsight = -report.perfect_eur

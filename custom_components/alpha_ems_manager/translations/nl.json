@@ -1720,7 +1720,8 @@
           "discharge": "Ontladen",
           "hold": "Vasthouden",
           "curtail": "Begrenzen",
-          "self_consume": "Eigen verbruik"
+          "self_consume": "Eigen verbruik",
+          "native": "Eigen modus omvormer"
         },
         "state_attributes": {
           "held_at_reserve": {
@@ -1998,7 +1999,7 @@
         "name": "Terugverdientijd warmtepomp"
       },
       "savings_vs_no_battery": {
-        "name": "Besparing ten opzichte van geen batterij"
+        "name": "Besparing ten opzichte van geen batterij (bruto, vóór slijtage)"
       },
       "savings_vs_self_consumption": {
         "name": "Besparing ten opzichte van eigen verbruik"

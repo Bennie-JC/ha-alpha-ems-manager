@@ -1378,6 +1378,45 @@ async def test_the_reassert_waits_for_the_interval(hub, armed_constants) -> None
     assert writer._real.financial_reassert_today == 1
 
 
+async def test_a_held_back_raise_is_listed_as_an_unprotected_hold(
+    hub, armed_constants
+) -> None:
+    writer, clk = await _raise_and_unload(hub)
+    clk.t += MIN_WRITE_INTERVAL_S - 60.0
+    for _ in range(3):  # every cycle while held back: counted once
+        await _iso_step(writer, clk, 60.0, benefit=0.42)
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["hold_skips"] == {"pending_interval": 1}
+    assert [
+        (e["reason"], e["estimated_loss_eur"]) for e in summary["unprotected_holds"]
+    ] == [("pending_interval", 0.42)]
+    assert (
+        summary["unprotected_holds"][0]["window_until"] == writer._financial_until_iso()
+    )
+
+
+def test_unprotected_holds_are_capped_deduped_and_reset_with_the_day() -> None:
+    writer = BackupReserveWriter()
+    for i in range(12):
+        writer.note_hold_skip("hold_budget_spent", f"w{i}", "d0", 0.5)
+    writer.note_hold_skip("hold_budget_spent", "w11", "d0", 0.5)  # duplicate
+    writer.note_hold_skip("hold_too_short", "w11", "d0")  # unknown loss
+    entries = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert len(entries) == 10
+    assert entries[0]["window_until"] == "w3"
+    assert entries[-1] == {
+        "reason": "hold_too_short",
+        "window_until": "w11",
+        "estimated_loss_eur": None,
+    }
+    assert writer._real.hold_skips_today["hold_budget_spent"] == 12
+    writer._real.roll("d1")
+    summary = writer.snapshot()["financial_write_summary"]
+    assert summary["unprotected_holds"] == []
+    writer.note_hold_skip("hold_budget_spent", "w0", "d1", 0.1)
+    assert len(writer.snapshot()["financial_write_summary"]["unprotected_holds"]) == 1
+
+
 async def test_an_open_outage_gate_refuses_the_reassert(hub, armed_constants) -> None:
     writer, clk = await _raise_and_unload(hub)
     clk.t += MIN_WRITE_INTERVAL_S
@@ -2140,6 +2179,7 @@ def test_summary_round_trips_and_resets_with_the_day() -> None:
     assert again.snapshot()["financial_write_summary"] == {
         "low_benefit_writes": 1,
         "hold_skips": {"hold_too_short": 1},
+        "unprotected_holds": [],
     }
     assert again.snapshot()["write_log_today"] == writer.snapshot()["write_log_today"]
     assert again._real.write_log[0]["benefit_eur"] == 0.001
@@ -2147,11 +2187,13 @@ def test_summary_round_trips_and_resets_with_the_day() -> None:
     assert other.snapshot()["financial_write_summary"] == {
         "low_benefit_writes": 0,
         "hold_skips": {},
+        "unprotected_holds": [],
     }
     writer._real.roll("d1")
     assert writer.snapshot()["financial_write_summary"] == {
         "low_benefit_writes": 0,
         "hold_skips": {},
+        "unprotected_holds": [],
     }
 
 
@@ -2310,3 +2352,73 @@ async def test_the_gap_survives_a_restart_and_old_state_still_loads(
     old.restore(legacy, day=DAY, now=0.0, age_s=None, now_utc=late)
     assert old._released_level == 60  # no stored release time: no gap check
     assert old._released_valid(late) is True
+
+
+# -- the last financial plan slot is kept for a worthy hold (#3470) -----------
+
+
+def _slot_writer(done: int, *, ahead: bool = False, protects: bool = False):
+    writer = BackupReserveWriter()
+    writer._real.financial_today = done
+    writer.charge_ahead = ahead
+    writer.protects_charge = protects
+    return writer
+
+
+def _held(writer, reserve_last_slot: bool):
+    return br.BackupReserveWriter._held_back(
+        writer._real,
+        0.0,
+        False,
+        60,
+        20,
+        br.KIND_FINANCIAL,
+        plan_slots=_financial_plan_slots(writer.charge_ahead, writer.protects_charge),
+        reserve_last_slot=reserve_last_slot,
+    )
+
+
+def test_last_slot_constants_are_the_proposed_boundaries() -> None:
+    assert br.FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR == 0.10
+    assert br.FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900 == 3600
+
+
+def test_weak_hold_is_refused_on_the_third_slot_worthy_is_written() -> None:
+    writer = _slot_writer(2)
+    assert _held(writer, True) == "pending_daily_cap"
+    assert _held(writer, False) is None
+    assert writer.financial_raise_allowed(False, 0.0) is False
+    assert writer.financial_raise_allowed(True, 0.0) is True
+    # the generic property keeps its meaning
+    assert writer.financial_hold_available is True
+
+
+def test_weak_hold_may_use_the_first_and_second_slot() -> None:
+    for done in (0, 1):
+        writer = _slot_writer(done)
+        assert _held(writer, True) is None
+        assert writer.financial_raise_allowed(False, 0.0) is True
+
+
+def test_with_two_plan_slots_the_second_is_reserved() -> None:
+    writer = _slot_writer(1, ahead=True)
+    assert _financial_plan_slots(True, False) == 2
+    assert _held(writer, True) == "pending_daily_cap"
+    assert writer.financial_raise_allowed(False, 0.0) is False
+    assert writer.financial_raise_allowed(True, 0.0) is True
+    assert _held(writer, False) is None
+    first = _slot_writer(0, ahead=True)
+    assert first.financial_raise_allowed(False, 0.0) is True
+
+
+def test_a_protecting_raise_keeps_the_last_slot_open() -> None:
+    writer = _slot_writer(2, ahead=True, protects=True)
+    assert writer.last_slot_worthy is True  # default: not reserved
+    assert _held(writer, not writer.last_slot_worthy) is None
+    assert writer.financial_raise_allowed(True, 0.0) is True
+
+
+def test_a_spent_generic_cap_refuses_even_a_worthy_hold() -> None:
+    writer = _slot_writer(3)
+    assert writer.financial_raise_allowed(True, 0.0) is False
+    assert _held(writer, False) == "pending_daily_cap"

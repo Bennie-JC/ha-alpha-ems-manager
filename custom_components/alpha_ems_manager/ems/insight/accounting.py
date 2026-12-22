@@ -88,7 +88,9 @@ def stored_value_eur_kwh(
     The export price is floored at zero and multiplied by the one-way
     efficiency (square root of the round trip); the plan's terminal slope caps
     it when known. The one figure values a gain and a loss alike, so day
-    buckets keep telescoping.
+    buckets telescope only while the rate stays constant; when the rate moves
+    from day to day the opening stock is not revalued by ``net_return`` (see the
+    ``price_revaluation_eur`` information term of the finance day row).
     """
     value = max(0.0, export_price)
     rt = round_trip_efficiency_percent
