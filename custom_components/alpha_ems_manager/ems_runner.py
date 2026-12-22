@@ -4856,6 +4856,22 @@ def _row_at(rows: Iterable[RowSpec], now: datetime) -> tuple[str | None, Any]:
     return None, None
 
 
+def _blocked_modelled_row_near(rows: Iterable[RowSpec], now: datetime) -> bool:
+    """A blocked modelled-price charge or export row in this or the next quarter.
+
+    Rows further ahead never decide the selector mode: the unpriced day behind
+    the rollover is full of them and must not turn the LP off.
+    """
+    horizon = _quarter_floor(now) + 2 * _QUARTER
+    return any(
+        r.not_executable == "modelled_price"
+        and r.action in (ACTION_CHARGE, ACTION_EXPORT)
+        and r.end > now
+        and r.start < horizon
+        for r in rows
+    )
+
+
 def _row_reason_at(rows: Iterable[RowSpec], now: datetime) -> str | None:
     """Decision reason of the row covering ``now``, else ``None``."""
     for row in rows:
@@ -5862,12 +5878,7 @@ class LiveSelector:
                 )
                 targets = [t for t in (*charge_targets, export_target) if t is not None]
             targets = [t for t in targets if _has_reason(t)]
-            blocked_targetable = any(
-                r.not_executable == "modelled_price"
-                and r.action in (ACTION_CHARGE, ACTION_EXPORT)
-                for r in rows
-            )
-            if not targets and blocked_targetable:
+            if not targets and _blocked_modelled_row_near(rows, now):
                 # Blocked modelled-price charge or export rows (a plan with only
                 # blocked discharge rows stays on the LP without a target): no
                 # LP target, the native AlphaESS mode takes over.
