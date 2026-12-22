@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
 from .need import EvNeed
+from .sessions import ChargeSession, season_key
 
 SOURCE_PLAN = "plan"
 SOURCE_NEED = "need"
@@ -32,6 +33,15 @@ REASON_PATTERN_UNRELIABLE = "pattern_unreliable"
 PATTERN_WINDOW_DAYS = 56
 MIN_CHARGING_DAYS = 6
 MAX_SPREAD = 0.35
+
+# Session-based expectation for non-daily charging (judgement calls).
+SESSION_WINDOW_DAYS = 365
+MIN_SESSIONS = 6
+MIN_SPAN_WEEKS = 4.0
+MIN_SEASON_SESSIONS = 2
+SEASON_FACTOR_BOUNDS = (0.5, 2.0)
+REASON_SESSIONS = "session_pattern"
+REASON_FEW_SESSIONS = "too_few_sessions"
 
 _STEP = timedelta(minutes=15)
 _STEP_HOURS = 0.25
@@ -141,3 +151,81 @@ def expected_ev_kwh(
         return pattern_kwh(history, day, today)
     except Exception:
         return EvExpectation(0.0, SOURCE_NONE, REASON_PATTERN_UNRELIABLE)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionExpectation:
+    """Probability-weighted EV kWh for one day from learned charge sessions."""
+
+    kwh: float
+    reason: str
+    confidence_percent: int
+    sessions_per_week: float = 0.0
+    mean_session_kwh: float = 0.0
+    weekday_probability: float = 0.0
+    season_factor: float = 1.0
+    start_hour_weights: tuple[float, ...] = ()
+
+
+def _noon(day: date) -> datetime:
+    return datetime.combine(day, time(12))
+
+
+def session_expectation(
+    sessions: Sequence[ChargeSession] | None, day: date, today: date
+) -> SessionExpectation:
+    """Expected kWh on ``day``: sessions/week x weekday share x kWh x season.
+
+    Only sessions that started before both ``day`` and ``today`` within
+    ``SESSION_WINDOW_DAYS`` count. Fewer than ``MIN_SESSIONS`` gives 0 with a
+    reason; no default kWh is ever used. The seasonal factor is the mean kWh of
+    the sessions in the season of ``day`` over the overall mean (clamped), and
+    stays 1 when that season has too few sessions.
+    """
+    try:
+        last = min(day, today) - timedelta(days=1)
+        first = last - timedelta(days=SESSION_WINDOW_DAYS - 1)
+        used = [
+            s
+            for s in (sessions or ())
+            if (v := _finite(s.kwh)) is not None
+            and v > 0.0
+            and first <= s.start.date() <= last
+        ]
+        if len(used) < MIN_SESSIONS:
+            return SessionExpectation(0.0, REASON_FEW_SESSIONS, 0)
+        mean = statistics.fmean(s.kwh for s in used)
+        span_days = (last - min(s.start.date() for s in used)).days + 1
+        weeks = min(max(span_days / 7, MIN_SPAN_WEEKS), SESSION_WINDOW_DAYS / 7)
+        per_week = len(used) / weeks
+        on_weekday = sum(1 for s in used if s.start.date().weekday() == day.weekday())
+        p_day = on_weekday / len(used)
+        in_season = [s.kwh for s in used if s.season == season_key(_noon(day))]
+        factor = 1.0
+        if len(in_season) >= MIN_SEASON_SESSIONS:
+            lo, hi = SEASON_FACTOR_BOUNDS
+            factor = min(max(statistics.fmean(in_season) / mean, lo), hi)
+        hours = [0.0] * 24
+        for s in used:
+            hours[s.start_hour % 24] += 1.0
+        weights = tuple(h / len(used) for h in hours)
+        confidence = round(100 * min(1.0, len(used) / (4 * MIN_SESSIONS)))
+        return SessionExpectation(
+            per_week * p_day * mean * factor,
+            REASON_SESSIONS,
+            confidence,
+            per_week,
+            mean,
+            p_day,
+            factor,
+            weights,
+        )
+    except Exception:
+        return SessionExpectation(0.0, REASON_FEW_SESSIONS, 0)
+
+
+def session_expectation_horizon(
+    sessions: Sequence[ChargeSession] | None, days: Sequence[date], today: date
+) -> list[SessionExpectation]:
+    """``session_expectation`` for each day of the planning horizon."""
+    return [session_expectation(sessions, d, today) for d in days]
