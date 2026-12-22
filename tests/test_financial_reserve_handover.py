@@ -1283,3 +1283,34 @@ async def test_near_blocked_row_enters_own_mode_and_never_raises(
     await s.coord._async_backup_reserve_step(_NOW)
     assert (BACKUP_RESERVE_WRITE_REGISTER, 96) not in s.hub.writes
     assert s.coord.backup_reserve.financial_raised_level != 96
+
+
+@pytest.mark.parametrize(
+    ("gap_s", "kind"),
+    [(2 * 3600, "financial"), (60, "financial_reassert")],
+)
+async def test_real_step_logs_a_raise_after_a_release_by_its_gap_with_benefit(
+    setup,  # noqa: F811
+    gap_s,
+    kind,
+) -> None:
+    """A restored release memory, then a real hold row through the coordinator.
+
+    The explanation is absent: the benefit comes from the holding figure, and
+    the kind follows the time since the release, not the planned end.
+    """
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], 20)
+    s.coord.decision_explanation = None
+    s.coord.holding_benefit = {"benefit_eur": 0.37}
+    writer = s.coord.backup_reserve
+    _released_state(s, 20, until=_NOW + timedelta(hours=3), fin_today=0)
+    writer._released_at_utc = _NOW.timestamp() - gap_s
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
+    entry = writer._real.write_log[-1]
+    assert (entry["kind"], entry["benefit_eur"]) == (kind, 0.37)
+    snap = writer.snapshot()
+    reassert = int(kind == "financial_reassert")
+    assert snap["writes_today_financial_reassert"] == reassert
+    assert snap["writes_today_financial"] == 1 - reassert
