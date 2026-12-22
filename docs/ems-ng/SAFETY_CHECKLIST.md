@@ -160,7 +160,9 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   unreadable means refuse; a refusal keeps the mode-2-only behaviour. The gate
   adds no write site; diagnostics report it as `control.extended_dispatch_gate`.
 - The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
-  the single service call site). It is off by default and has three gates that must
+  the single service call site). It is off by default and has a hard shadow gate
+  (`ev_write_allowed`: the option `ev_control_stage` must be exactly `live`, default and
+  migrated value `shadow`, result `skipped`/`ev_shadow`) in front of three gates that must
   all hold: the option `ev_control_enabled` (default false), control mode `active` and a
   battery owner that is `automatic`. It actuates the configured switch, number or
   select entity through a fixed service table (`switch` turn on/off, `number` set

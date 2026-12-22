@@ -120,6 +120,8 @@ async def test_an_older_minor_adds_only_the_steering_key(
     # The 2.8 -> 2.9 step adds the four permits (all false without old flags) and
     # the control-mode select records ``off`` on setup (#1751).
     assert options.pop(CONF_CONTROL_MODE) == CONTROL_MODE_OFF
+    # The EV shadow gate stage is added as ``shadow`` (nothing is sent).
+    assert options.pop("ev_control_stage") == "shadow"
     permits = {k: options.pop(k) for k in list(options) if k.startswith("permit_")}
     assert permits
     assert not any(permits.values())

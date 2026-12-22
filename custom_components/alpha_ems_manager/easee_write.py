@@ -4,6 +4,8 @@ Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 :class:`EvIntent` into exactly one service call, ``easee.set_circuit_dynamic_limit``,
 and only when ALL of these hold:
 
+* the option ``ev_control_stage`` is exactly ``live`` (default ``shadow``: the
+  hard shadow gate, nothing is sent, the result is ``skipped``/``ev_shadow``);
 * the option ``ev_control_enabled`` is true (default false);
 * the control mode is ``active``;
 * the battery owner is ``automatic`` (an unknown owner state does not block).
@@ -52,6 +54,7 @@ from .ev_adapter import (
     actuation_outcome,
     async_actuate,
     ev_permission,
+    ev_write_allowed,
 )
 from .log_throttle import ThrottledLogger
 from .own_context import OwnContextRegistry
@@ -187,6 +190,8 @@ async def async_write_ev_limit(
     now: datetime,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows."""
+    if not ev_write_allowed(options):
+        return _result(state, WriteResult(SKIPPED, "ev_shadow"))
     permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
     permission = ev_permission(control_mode, permit, owner_state)
     if not permission.allowed:

@@ -98,6 +98,7 @@ from .migration import (
     apply_mapping,
     map_airco_devices,
     map_control_mode,
+    map_ev_control_stage,
     map_permit_options,
 )
 from .services import async_register_services, async_unregister_services
@@ -430,6 +431,7 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     options = dict(entry.options)
     options.setdefault("value_origin", {})
     options = map_permit_options(options)
+    options = map_ev_control_stage(options)
     options = map_airco_devices(options)
     present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
     if present:

@@ -104,6 +104,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "ev_charger_device",
         "ev_charger_entity",
         "ev_control_enabled",
+        "ev_control_stage",
         "ev_departure_time",
         "ev_kwh_day_override",
         "ev_max_current_a",

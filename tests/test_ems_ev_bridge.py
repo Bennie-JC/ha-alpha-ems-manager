@@ -147,7 +147,7 @@ def _suspended_run(monkeypatch, outage_state):
     """Run one cycle with the LP suspended; return the EV write and boiler spies."""
     from unittest.mock import AsyncMock
 
-    coord, _ = _ev_coordinator("on")
+    coord, _ = _ev_coordinator("on", {**OPTS, "ev_control_stage": "live"})
     coord.data = {"outage": {"state": outage_state}}
     coord.control_mode = "auto"
     coord.own_contexts = MagicMock()
