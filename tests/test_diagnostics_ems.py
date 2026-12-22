@@ -200,8 +200,14 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "median_first_response_s",
         "executed_basis",
         "hold_divergence",
+        "hold_leak",
     }
     assert block.pop("executed_basis") in ("dc", None)
+    assert block.pop("hold_leak") == {
+        "days": {},
+        "soc_drop_threshold_pct": 1.0,
+        "reserve_margin_pct": 1.0,
+    }
     hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
     assert set(hold) == {
