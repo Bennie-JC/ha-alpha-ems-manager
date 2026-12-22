@@ -521,3 +521,36 @@ async def test_fake_charger_manual_change_yields(hass):
     result = await _fake_write(hass, ev, options, state, _intent(8.0), later)
     assert (result.status, result.detail) == ("skipped", "yield_external")
     assert ev.calls == []
+
+
+# -- unified permit key (permit_ev, legacy ev_control_enabled fallback) ----------
+
+
+def test_ev_permit_reads_the_legacy_key_when_permit_ev_is_absent():
+    assert ev_adapter.ev_permit({"ev_control_enabled": True}) is True
+    assert ev_adapter.ev_permit({"ev_control_enabled": False}) is False
+    assert ev_adapter.ev_permit({}) is False
+
+
+@pytest.mark.parametrize(
+    ("permit_ev", "legacy"),
+    [(True, False), (False, True), (True, True), (False, False)],
+)
+def test_ev_permit_prefers_permit_ev_when_both_keys_are_present(permit_ev, legacy):
+    options = {"permit_ev": permit_ev, "ev_control_enabled": legacy}
+    assert ev_adapter.ev_permit(options) is permit_ev
+
+
+def test_adapter_live_path_permit_ev_false_beats_legacy_true_zero_calls():
+    hass = _hass()
+    result, _ = _write(hass, {**CURRENT, "permit_ev": False})
+    assert (result.status, result.detail) == ("skipped", "not_permitted")
+    hass.services.async_call.assert_not_called()
+
+
+def test_adapter_live_path_permit_ev_true_alone_writes():
+    hass = _hass()
+    options = {k: v for k, v in CURRENT.items() if k != "ev_control_enabled"}
+    result, _ = _write(hass, {**options, "permit_ev": True})
+    assert result.detail != "not_permitted"
+    assert _calls(hass)

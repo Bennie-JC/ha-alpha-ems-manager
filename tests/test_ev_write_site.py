@@ -869,3 +869,20 @@ def test_easee_no_permit_returns_not_permitted(released):
     r = _write(hass, _intent(10.0), _options(ev_control_enabled=False))
     assert (r.status, r.detail) == ("skipped", "not_permitted")
     hass.services.async_call.assert_not_called()
+
+
+# -- unified permit key ------------------------------------------------------------
+
+
+def test_easee_live_path_permit_ev_false_beats_legacy_true_zero_calls(released):
+    hass = _hass()
+    r = _write(hass, _intent(10.0), _options(permit_ev=False))
+    assert r.status == "skipped"
+    hass.services.async_call.assert_not_called()
+
+
+def test_easee_live_path_permit_ev_true_alone_writes(released):
+    hass = _hass()
+    options = _options(permit_ev=True)
+    del options["ev_control_enabled"]
+    assert _write(hass, _intent(10.0), options).status == "written"
