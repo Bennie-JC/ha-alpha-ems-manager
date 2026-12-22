@@ -639,3 +639,95 @@ def test_weather_load_passes_ok_slope_and_start_day_to_base_profile(
     assert isinstance(seen[-1][0], date)
     assert _wl(_hcoord({**HEATING_OK, "status": "no_slope"})) is not None
     assert seen[-1][1] == 0.0
+
+
+# --- learned hour-of-day heating pattern -------------------------------------
+
+from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
+    MIN_CLEAN_DAYS,
+    learn_heating_pattern,
+)
+
+_EVENING = np.zeros(96)
+_EVENING[72:88] = 1.0  # 18:00-22:00
+
+
+def _cold_days(n: int, noise: float = 0.0) -> list[list[float]]:
+    rng = np.random.default_rng(1)
+    return [
+        list(0.1 + 2.0 * _EVENING / 16 * (1 + noise * rng.random())) for _ in range(n)
+    ]
+
+
+def _heat_p50(pattern, temp: float = 6.0) -> np.ndarray:
+    profile = np.full(96, 0.1)
+    temps = np.full(96, temp)
+    _, comps = compose_load(
+        profile,
+        0.5,
+        None,
+        temps,
+        np.full(96, 1.0),
+        _START,
+        _START,
+        _TZ,
+        heating_pattern=pattern,
+    )
+    return np.array([c[1] for c in comps])
+
+
+def test_learned_pattern_is_valid_and_peaks_in_the_evening() -> None:
+    pattern = learn_heating_pattern(_cold_days(20, noise=0.3), np.full(96, 0.1))
+    assert pattern is not None
+    assert pattern.shape == (96,)
+    assert np.all(np.isfinite(pattern)) and np.all(pattern >= 0.0)
+    assert pattern.sum() == pytest.approx(1.0, abs=1e-12)
+    assert pattern[72:88].sum() > 0.9
+
+
+def test_pattern_needs_the_minimum_number_of_days() -> None:
+    profile = np.full(96, 0.1)
+    assert learn_heating_pattern(_cold_days(MIN_CLEAN_DAYS - 1), profile) is None
+    assert learn_heating_pattern(_cold_days(MIN_CLEAN_DAYS), profile) is not None
+    gappy = _cold_days(MIN_CLEAN_DAYS)
+    gappy[0][3] = None  # a day with a gap is not clean
+    assert learn_heating_pattern(gappy, profile) is None
+
+
+def test_pattern_without_residual_is_none() -> None:
+    flat = [[0.1] * 96 for _ in range(20)]
+    assert learn_heating_pattern(flat, np.full(96, 0.1)) is None
+    assert learn_heating_pattern(flat, np.full(96, np.nan)) is not None
+
+
+@pytest.mark.parametrize("kind", ["evening", "random", "spike"])
+def test_day_sum_is_unchanged_by_any_pattern(kind: str) -> None:
+    rng = np.random.default_rng(7)
+    pattern = {
+        "evening": _EVENING / _EVENING.sum(),
+        "random": rng.random(96),
+        "spike": np.eye(96)[10],
+    }[kind]
+    flat = _heat_p50(None)
+    shaped = _heat_p50(pattern)
+    assert abs(shaped.sum() - flat.sum()) < 1e-9
+    assert flat.sum() == pytest.approx(0.5 * 10.0)
+    assert not np.allclose(shaped, flat)
+
+
+@pytest.mark.parametrize("pattern", [np.zeros(96), np.full(96, np.nan), -np.ones(96)])
+def test_unusable_pattern_equals_flat(pattern) -> None:
+    assert np.array_equal(_heat_p50(pattern), _heat_p50(None))
+
+
+def test_pattern_with_wrong_length_is_rejected() -> None:
+    with pytest.raises(ValueError, match="one value per slot"):
+        _heat_p50(np.ones(95))
+
+
+def test_evening_house_has_lower_quarter_mae_than_flat() -> None:
+    learned = learn_heating_pattern(_cold_days(20, noise=0.3), np.full(96, 0.1))
+    truth = 0.5 * 10.0 * _EVENING / _EVENING.sum()
+    mae_flat = float(np.mean(np.abs(_heat_p50(None) - truth)))
+    mae_learned = float(np.mean(np.abs(_heat_p50(learned) - truth)))
+    assert mae_learned < mae_flat

@@ -160,10 +160,12 @@ from .ems.forecast.load_components import (
     FALLBACK_NO_HISTORY,
     FALLBACK_NO_TEMPERATURE,
     FALLBACK_NONE,
+    HEATING_BALANCE_C,
     HEATING_OK,
     boiler_profile,
     compose_load,
     heating_energy_kwh,
+    learn_heating_pattern,
 )
 from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
@@ -1436,6 +1438,46 @@ def _base_profile(
     return np.array(out)
 
 
+def _heating_pattern(
+    coordinator: Any,
+    view: RefreshView,
+    flex: frozenset[str],
+    profile: Any,
+) -> Any:
+    """Learned hour-of-day heating pattern from the cold learned days, or None.
+
+    Recomputed every refresh from the learned days (no stored state). Cold
+    days are those with a known mean temperature below the heating balance.
+    """
+    records = [
+        r
+        for r in learned_days(coordinator, before=view.today)
+        if r.interval_count == SLOTS_PER_DAY
+    ]
+    temps = _day_mean_temps(coordinator, records, view)
+    cold: list[list[float | None]] = []
+    for record in records:
+        temp = temps.get(record.day)
+        if temp is None or temp >= HEATING_BALANCE_C:
+            continue
+        cold.append(
+            [
+                base_quarter_kwh(
+                    record.measured[i],
+                    record.ev[i],
+                    record.ev_expected[i],
+                    {
+                        r: (record.role_kwh.get(r) or [None] * SLOTS_PER_DAY)[i]
+                        for r in flex
+                    },
+                    flex,
+                )
+                for i in range(SLOTS_PER_DAY)
+            ]
+        )
+    return learn_heating_pattern(cold, profile)
+
+
 def _boiler_quarters(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -1539,6 +1581,11 @@ def _weather_load(
             view.tz,
             sigma_table=learned_sigma_table(coordinator),
             bias=getattr(coordinator, "_ems_component_bias", None),
+            heating_pattern=(
+                _heating_pattern(coordinator, view, flex, profile)
+                if slope > 0
+                else None
+            ),
         )
     except Exception as err:
         _LOGGER.warning(
