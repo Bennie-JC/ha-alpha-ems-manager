@@ -3465,6 +3465,60 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     assert not missing
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_return_levels_and_recurring_faults_fields_are_documented(
+    lang: str,
+) -> None:
+    """Every key of the two finance_days blocks and the stored fields is documented."""
+    from dataclasses import fields
+    from datetime import date
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FAULT_CAUSES,
+        FinanceDay,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.recurring_faults import (
+        recurring_faults,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.return_levels import (
+        return_levels,
+    )
+
+    rows = [
+        FinanceDay(
+            date=date(2026, 3, 1 + i).isoformat(),
+            actual_net_cost_eur=1.0,
+            planned_net_cost_eur=0.9,
+            hindsight_cost_eur=0.5,
+            plain_self_consumption_cost_eur=2.0,
+            fault_causes=dict.fromkeys(FAULT_CAUSES, 0.1),
+        )
+        for i in range(3)
+    ]
+    levels = return_levels(rows)
+    faults = recurring_faults(rows)
+    names: set[str] = set()
+    for scope in levels.values():
+        names.update(scope)
+    names.update(faults)
+    assert faults["causes"], "invented rows must produce causes"
+    for entry in faults["causes"]:
+        names.update(entry)
+    names.update(levels)
+    names.update(
+        f.name
+        for f in fields(FinanceDay)
+        if f.name in ("hindsight_cost_eur", "fault_causes")
+    )
+    names.update(FAULT_CAUSES)
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = sorted(n for n in names if f"`{n}`" not in text)
+    assert not missing
+
+
 # --- netting block (#2646) ---
 
 NETTING_KEYS = (

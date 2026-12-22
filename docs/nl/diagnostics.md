@@ -383,6 +383,40 @@ Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at
 
 Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `retention_days`, 400) en hun sommen. `rows` heeft één item per afgesloten dag: `date`, `version`, de geldvelden, `cycles`, `efficiency_source` en `reasons` (waarom een veld `null` is). `aggregates` heeft vier groepen, `week` (ISO), `month`, `year` en `version`, elk per periode of versie met opgetelde velden plus `days` en `complete_days`. Rijen bevatten geen entiteits-id's of adressen. Zonder store of zonder afgesloten dagen is `rows` leeg en zegt `reason` waarom.
 
+Rijen hebben schema 2. Twee opgeslagen rijvelden voeden de onderstaande blokken: `hindsight_cost_eur` (de theoretische kosten van de dag) en `fault_causes` (uitvoeringskosten in EUR per foutoorzaak: `not_commanded`, `not_executed`, `discharged_instead`). Rijen van vóór schema 2 hebben `null` (of een lege `fault_causes`) met een reden in `reasons`; ze worden nooit als 0 gelezen.
+
+`finance_days.return_levels` zet drie niveaus van dezelfde dag naast elkaar, voor de bereiken `day`, `last_7_days` en `month`:
+
+- THEORETICAL (theoretisch): het optimum achteraf met perfecte prijzen en voorspellingen (`hindsight_cost_eur`).
+- ACHIEVABLE (haalbaar): `planned_net_cost_eur`, het uitgegeven plan doorgerekend op de werkelijke belasting en PV (de regret-stap `issued`), niet op de voorspelling ten tijde van het plan.
+- REALISED (gerealiseerd): de gemeten, afgerekende dag (`actual_net_cost_eur`).
+
+Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk bereik bevat deze velden:
+
+| Veld | Betekenis |
+| --- | --- |
+| `theoretical_cost_eur`, `achievable_cost_eur`, `realised_cost_eur` | Opgetelde kosten van dat niveau over de dagen van het bereik. |
+| `theoretical_saving_eur`, `achievable_saving_eur`, `realised_saving_eur` | Basislijn min die kosten, opgeteld over de dagen die beide hebben. |
+| `plan_gap_eur` | Gerealiseerde min haalbare kosten: wat de uitvoering verloor tegenover het uitgegeven plan. |
+| `days` | Afgesloten dagen in het bereik. |
+| `complete_days` | Dagen met alle drie de kosten en de basislijn. |
+| `reason` | Wat ontbreekt, of `null` als niets ontbreekt. |
+
+`last_7_days` is een venster van 7 KALENDERdata dat eindigt op de nieuwste afgesloten dag: een datum zonder rij is een gat en telt niet mee. Een waarde die geen enkele dag kan geven is `null`, nooit 0.
+
+`finance_days.recurring_faults` markeert uitvoeringsfouten die terugkomen:
+
+| Veld | Betekenis |
+| --- | --- |
+| `window_days` | Lengte van het kalendervenster (7). |
+| `min_days` | Aantal dagen dat een oorzaak gezien moet zijn om gemarkeerd te worden (2). |
+| `days_in_window` | Afgesloten dagen in het venster. |
+| `days_unknown` | Dagen met onbekende oorzaken (geen oorzaken opgeslagen, met een reden); ze tellen als onbekend, nooit als 0. |
+| `causes` | Eén item per geziene oorzaak, met `cause`, `days_with_cause`, `total_eur`, `mean_eur_per_day`, `annualised_eur` en `flagged`. |
+| `reason` | Waarom er geen oorzaken zijn, of `null`. |
+
+`annualised_eur` is het gemiddelde in EUR per dag met de oorzaak maal 365: een extrapolatie van het venster, geen gemeten jaarcijfer. Een oorzaak is `flagged` als hij op minstens 2 dagen is gezien; voor de markering geldt geen EUR-drempel.
+
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
 `base_value` (de basiswaarde van de slijtage, gelijk aan `wear_basis_eur_per_dc_kwh`; `null` zonder afgeleide waarde),
