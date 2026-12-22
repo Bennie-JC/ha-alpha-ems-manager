@@ -3,7 +3,10 @@
 No Home Assistant imports. A session is one closed charging run folded from the
 registered EV energy (kWh per fixed interval). The record keeps only what a
 multi-year pattern needs: start time, weekday, start hour, kWh, peak kW and a
-season key. The list is bounded and pruning keeps the newest sessions.
+season key. Optional fields add the plug-in and unplug time, the run end, the
+available and charging minutes and the SoC at plug-in and unplug. ``None`` means
+unknown and is never derived or defaulted. The list is bounded and pruning keeps
+the newest sessions.
 """
 
 from __future__ import annotations
@@ -52,8 +55,33 @@ class ChargeSession:
     kwh: float
     peak_kw: float
     season: str
+    plug_in: datetime | None = None
+    unplug: datetime | None = None
+    run_end: datetime | None = None
+    #: Minutes from plug-in to unplug.
+    available_min: float | None = None
+    #: Minutes actually charging inside the window.
+    charging_min: float | None = None
+    soc_plug_in: float | None = None
+    soc_unplug: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        out = self._base_dict()
+        for key in ("plug_in", "unplug", "run_end"):
+            moment = getattr(self, key)
+            if moment is not None:
+                out[key] = moment.isoformat()
+        for key in ("available_min", "charging_min"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = round(value, 1)
+        for key in ("soc_plug_in", "soc_unplug"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = round(value, 1)
+        return out
+
+    def _base_dict(self) -> dict[str, Any]:
         return {
             "start": self.start.isoformat(),
             "weekday": self.weekday,
@@ -70,11 +98,51 @@ def _finite(value: Any) -> float | None:
     return float(value) if math.isfinite(value) and value >= 0 else None
 
 
+def _soc(value: Any) -> float | None:
+    number = _finite(value)
+    return number if number is not None and number <= 100 else None
+
+
+def _moment(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The optional window fields of a stored dict; unknown stays ``None``."""
+    plug_in = _moment(raw.get("plug_in"))
+    unplug = _moment(raw.get("unplug"))
+    available = _finite(raw.get("available_min"))
+    if plug_in is not None and unplug is not None:
+        try:
+            if unplug < plug_in:
+                plug_in = unplug = available = None
+        except TypeError:  # naive against aware
+            plug_in = unplug = available = None
+    else:
+        available = None
+    return {
+        "plug_in": plug_in,
+        "unplug": unplug,
+        "run_end": _moment(raw.get("run_end")),
+        "available_min": available,
+        "charging_min": _finite(raw.get("charging_min")),
+        "soc_plug_in": _soc(raw.get("soc_plug_in")),
+        "soc_unplug": _soc(raw.get("soc_unplug")),
+    }
+
+
 def session_from_dict(raw: Any) -> ChargeSession | None:
     """A session from a stored dict, or None when unusable.
 
     Older payloads may lack ``weekday``, ``start_hour``, ``peak_kw`` or
-    ``season``: they are derived from ``start`` (peak falls back to 0).
+    ``season``: they are derived from ``start`` (peak falls back to 0). The
+    plug-in, unplug, run end, minute and SoC fields are never derived: when
+    absent or invalid they are ``None``.
     """
     if not isinstance(raw, Mapping):
         return None
@@ -99,7 +167,13 @@ def session_from_dict(raw: Any) -> ChargeSession | None:
     if not isinstance(season, str) or not season:
         season = season_key(start)
     return ChargeSession(
-        start, weekday, hour, kwh, _finite(raw.get("peak_kw")) or 0.0, season
+        start,
+        weekday,
+        hour,
+        kwh,
+        _finite(raw.get("peak_kw")) or 0.0,
+        season,
+        **_window(raw),
     )
 
 

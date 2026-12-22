@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.ev.sessions import (
     prune_sessions,
     season_key,
     sessions_from_payload,
+    sessions_to_payload,
 )
 from custom_components.alpha_ems_manager.ems_store import EvSessionStore
 
@@ -124,3 +125,90 @@ def test_bad_payloads_read_as_empty() -> None:
     for raw in (None, 5, {"sessions": "x"}, {"sessions": [1, None, {"kwh": 1}]}):
         assert sessions_from_payload(raw) == []
     assert DOMAIN in EV_SESSIONS_STORAGE_KEY
+
+
+_NEW = (
+    "plug_in",
+    "unplug",
+    "run_end",
+    "available_min",
+    "charging_min",
+    "soc_plug_in",
+    "soc_unplug",
+)
+_BASE = {"start": "2026-01-07T18:00:00", "kwh": 5.0, "peak_kw": 7.0}
+
+
+def test_new_fields_default_to_unknown_and_are_not_invented() -> None:
+    session = ChargeSession(T0, 2, 18, 5.0, 7.0, "winter")
+    assert all(getattr(session, k) is None for k in _NEW)
+    assert not set(_NEW) & set(session.to_dict())
+
+
+def test_old_payload_loads_with_unknown_window_not_derived_from_start() -> None:
+    (session,) = sessions_from_payload({"sessions": [_BASE]})
+    assert session.start == T0 and session.kwh == 5.0
+    assert all(getattr(session, k) is None for k in _NEW)
+
+
+def test_window_round_trips_with_available_minutes() -> None:
+    plug, unplug = T0, T0 + timedelta(hours=10)
+    session = ChargeSession(
+        T0,
+        2,
+        18,
+        5.0,
+        7.0,
+        "winter",
+        plug_in=plug,
+        unplug=unplug,
+        run_end=T0 + timedelta(hours=1),
+        available_min=(unplug - plug).total_seconds() / 60,
+        charging_min=45.0,
+        soc_plug_in=30.0,
+        soc_unplug=80.0,
+    )
+    payload = sessions_to_payload([session])
+    (back,) = sessions_from_payload(payload)
+    assert back == session
+    assert back.available_min == 600.0
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"plug_in": "2026-01-07T18:00:00", "unplug": "2026-01-07T17:00:00"},
+        {"available_min": 60.0},  # no timestamps: never accepted
+        {"charging_min": -1},
+        {"charging_min": float("inf")},
+        {"charging_min": "x"},
+        {"soc_plug_in": -0.1},
+        {"soc_unplug": 100.1},
+        {"soc_unplug": float("nan")},
+        {"plug_in": "garbage"},
+    ],
+)
+def test_invalid_window_values_load_as_unknown(extra: dict) -> None:
+    (session,) = sessions_from_payload([{**_BASE, **extra}])
+    assert session.available_min is None
+    assert session.charging_min is None
+    assert session.soc_plug_in is None and session.soc_unplug is None
+    assert session.plug_in is None and session.unplug is None
+
+
+def test_unplug_before_plug_in_clears_the_whole_window() -> None:
+    raw = {
+        **_BASE,
+        "plug_in": "2026-01-07T18:00:00",
+        "unplug": "2026-01-07T17:00:00",
+        "available_min": 60.0,
+    }
+    (session,) = sessions_from_payload([raw])
+    assert session.plug_in is None and session.unplug is None
+    assert session.available_min is None
+
+
+def test_mixed_naive_and_aware_window_is_unknown() -> None:
+    raw = {**_BASE, "plug_in": "2026-01-07T18:00:00", "unplug": "2026-01-08T06:00:00Z"}
+    (session,) = sessions_from_payload([raw])
+    assert session.plug_in is None and session.unplug is None

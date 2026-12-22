@@ -47,6 +47,38 @@ class EvWeek:
     mean_price: float | None
 
 
+def shadow_side_plan(charger: EvCharger, prices: Sequence[float]) -> tuple[float, ...]:
+    """Grid-side kW per quarter of a side plan: cheapest quarters first.
+
+    Pure and LP-neutral: it reads a copy of the prices and never touches the
+    LP input. Quarters are sorted by (price, index) like ``weekly_ev_metrics``;
+    unknown prices sort last. Full power per quarter, the last one trimmed (but
+    not below the minimum power).
+    """
+    n = min(charger.steps, len(prices))
+    plan = [0.0] * n
+    step_h = charger.step_hours
+    coeff = step_h * charger.efficiency
+    left = charger.target_kwh
+    if n <= 0 or left <= 1e-9 or coeff <= 0:
+        return tuple(plan)
+
+    def _key(i: int) -> tuple[bool, float, int]:
+        p = prices[i]
+        known = isinstance(p, int | float) and math.isfinite(p)
+        return (not known, float(p) if known else 0.0, i)
+
+    allowed = [i for i in range(n) if charger.spec.allowed[i]]
+    for i in sorted(allowed, key=_key):
+        if left <= 1e-9:
+            break
+        kw = min(charger.power_max_kw, left / coeff)
+        kw = max(kw, min(charger.power_min_kw, charger.power_max_kw))
+        plan[i] = kw
+        left -= kw * coeff
+    return tuple(plan)
+
+
 def departure_at(charger: EvCharger, plan_start: datetime) -> datetime:
     """Absolute departure; ``departure_step`` is relative to the plan start."""
     return plan_start + charger.departure_step * _QUARTER

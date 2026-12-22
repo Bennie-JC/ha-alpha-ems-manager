@@ -165,6 +165,7 @@ from .const import (
     SENSOR_EMERGENCY_WEATHER_WARNINGS,
     SENSOR_EV_CHARGE_PLAN,
     SENSOR_EV_DECISION_REASON,
+    SENSOR_EV_EXPECTED_COST,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
     SENSOR_EXPECTED_BASE,
     SENSOR_EXPECTED_BASE_TODAY,
@@ -1932,6 +1933,19 @@ def _ev_charge_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     )
 
 
+def _ev_expected_cost_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the expected cost of the shadow EV plan in EUR; unknown, never 0."""
+    view = _ev_view(coordinator)
+    return None if view is None else view.expected_cost_eur
+
+
+def _ev_expected_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The reason code and text while the expected cost is unknown."""
+    return _with_value_reason(
+        coordinator, SENSOR_EV_EXPECTED_COST, {}, _ev_expected_cost_value
+    )
+
+
 def _ev_expected_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the expected EV SoC at departure in percent; unknown, never 0."""
     view = _ev_view(coordinator)
@@ -3673,6 +3687,15 @@ EV_PLAN_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         value_fn=_ev_expected_soc_value,
         attributes_fn=_ev_expected_soc_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_EXPECTED_COST,
+        name="EV Expected Cost",
+        icon="mdi:currency-eur",
+        native_unit_of_measurement="EUR",
+        value_fn=_ev_expected_cost_value,
+        attributes_fn=_ev_expected_cost_attributes,
         unrecorded=True,
     ),
 )

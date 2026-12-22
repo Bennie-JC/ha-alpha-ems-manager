@@ -1943,6 +1943,9 @@
       "ev_expected_soc_at_departure": {
         "name": "EV Expected SoC at Departure"
       },
+      "ev_expected_cost": {
+        "name": "EV Expected Cost"
+      },
       "lp_plan_series": {
         "name": "LP Plan Series"
       },

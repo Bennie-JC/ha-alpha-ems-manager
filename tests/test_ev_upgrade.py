@@ -232,7 +232,11 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
     assert _ours(hass, stored) == before_ids
 
 
-EV_PLAN_SUFFIXES = {"ev_charge_plan", "ev_expected_soc_at_departure"}
+EV_PLAN_SUFFIXES = {
+    "ev_charge_plan",
+    "ev_expected_soc_at_departure",
+    "ev_expected_cost",
+}
 #: Also EV plan sensors (#2125), but they need an EV charger on top.
 EV_NEED_SUFFIX = "expected_ev_need"
 EV_DAY_SUFFIXES = {"expected_ev_today", "expected_ev_tomorrow"}

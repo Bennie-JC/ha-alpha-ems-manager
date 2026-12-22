@@ -119,7 +119,12 @@ from .ems.ev.const import (
 )
 from .ems.ev.health import assess_reading
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
-from .ems.ev.plan_view import EvPlanView, build_view, decision_reason
+from .ems.ev.plan_view import (
+    EvPlanView,
+    build_view,
+    decision_reason,
+    expected_cost_eur,
+)
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -204,7 +209,13 @@ from .ems.insight.decision_text import (
     explain_held_at_reserve,
     with_holding_benefit,
 )
-from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
+from .ems.insight.ev_metrics import (
+    EvStep,
+    EvWeek,
+    merge_steps,
+    shadow_side_plan,
+    weekly_ev_metrics,
+)
 from .ems.insight.evidence_sections import (
     SECTION_EXECUTION,
     SECTION_PLANS,
@@ -2953,6 +2964,8 @@ class ShadowRunner:
     _ev_intent: EvIntent | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
+    #: Shadow side plan (kW, import price per quarter); never part of the LP.
+    _ev_side: tuple[tuple[float, ...], tuple[float, ...]] | None = None
     # Weekly EV insight: one step per planned quarter, newest plan wins.
     ev_steps: deque[EvStep] = field(default_factory=lambda: deque(maxlen=672))
     ev_charger: Any = None
@@ -3309,6 +3322,9 @@ class ShadowRunner:
         try:
             spec = self._ev_spec
             loads = getattr(plan, "loads", None)
+            side = self._ev_side
+            if spec is not None and side is not None:
+                loads = {spec.name: side[0]}
             if spec is None or not isinstance(loads, Mapping) or spec.name not in loads:
                 self.ev_charger = None
                 return
@@ -4030,6 +4046,14 @@ class ShadowRunner:
         at, kw = self._ev_plan
         index = max(0, int((now - at) / _STEP))
         battery = ev_options(coordinator).get("ev_battery_kwh")
+        cost = None
+        if self._ev_side is not None:
+            cost = expected_cost_eur(
+                kw[index:],
+                self._ev_side[1][index:],
+                spec.step_hours,
+                spec.departure_step,
+            )
         return replace(
             build_view(
                 kw[index:],
@@ -4043,6 +4067,7 @@ class ShadowRunner:
                 detail,
             ),
             soc_age_min=self._ev_soc_age_min,
+            expected_cost_eur=cost,
         )
 
     async def _write_ev(self, coordinator: Any) -> None:
@@ -4359,7 +4384,9 @@ class ShadowRunner:
                 off, 0.0, None, reason, self._ev_cycles, self.ev_reason, self.ev_source
             )
         loads = getattr(getattr(outcome, "plan", None), "loads", None)
-        if isinstance(loads, Mapping) and spec.name in loads:
+        if self._ev_side is not None:
+            self._ev_plan = (now, self._ev_side[0])
+        elif isinstance(loads, Mapping) and spec.name in loads:
             self._ev_plan = (now, tuple(float(v) for v in loads[spec.name]))
         planned = 0.0
         if self._ev_plan is not None:
@@ -4397,6 +4424,7 @@ class ShadowRunner:
                 self.ev_reason = REASON_OUTAGE
                 self.ev_source = None
                 self._ev_spec = None
+                self._ev_side = None
                 return inputs
             options = ev_options(coordinator)
             state = (
@@ -4424,7 +4452,9 @@ class ShadowRunner:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
             self._ev_spec = None
+            self._ev_side = None
             return inputs
+        self._ev_side = None
         self.ev_reason = ev.reason
         self.ev_source = ev.source
         self._ev_spec = ev.spec
@@ -4435,6 +4465,15 @@ class ShadowRunner:
             else None
         )
         if ev.spec is None:
+            return inputs
+        if not ev_write_allowed(options):
+            # Shadow is LP-neutral (D-0435): plan beside the LP from a copy of
+            # the prices, never add the EV load to the problem.
+            try:
+                prices = tuple(float(v) for v in problem.import_price)
+                self._ev_side = (shadow_side_plan(ev.spec, prices), prices)
+            except Exception:
+                _LOGGER.debug("EV side plan failed", exc_info=True)
             return inputs
         limit = import_limit_kw(options)
         if limit is not None:

@@ -3252,6 +3252,7 @@ SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
 #: Entity keys of the EV dashboard sensors (#1007): next planned charge block,
 #: expected SoC at departure and why the charger is on or off.
 SENSOR_EV_CHARGE_PLAN: Final = "ev_charge_plan"
+SENSOR_EV_EXPECTED_COST: Final = "ev_expected_cost"
 SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE: Final = "ev_expected_soc_at_departure"
 SENSOR_EV_DECISION_REASON: Final = "ev_decision_reason"
 
