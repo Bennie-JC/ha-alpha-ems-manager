@@ -3633,6 +3633,8 @@ class ShadowRunner:
                     getattr(flows, "grid_import_w", None),
                     getattr(flows, "grid_export_w", None),
                     soc_pct=soc_pct,
+                    reserve_pct=_write_floor_pct_of(coordinator),
+                    hold_active=_hold_active_of(coordinator),
                 )
                 if closed is not None:
                     self.pending_quarters.append(closed)
@@ -5485,6 +5487,25 @@ def _first_charge_start_soc(
         if measured_soc_kwh is not None and math.isfinite(measured_soc_kwh):
             return min(derived, float(measured_soc_kwh))
         return derived
+    except Exception:
+        return None
+
+
+def _write_floor_pct_of(coordinator: Any) -> float | None:
+    """The plan's write floor (percent), never the policy floor; None if unknown."""
+    try:
+        plan = (getattr(coordinator, "data", None) or {}).get("battery_plan")
+        floor = float(plan.reserve.write_floor_percent)
+        return floor if math.isfinite(floor) else None
+    except Exception:
+        return None
+
+
+def _hold_active_of(coordinator: Any) -> bool | None:
+    """True while the backup reserve writer holds a raised level; None if unknown."""
+    try:
+        writer = coordinator.backup_reserve
+        return writer.financial_raised_level is not None
     except Exception:
         return None
 

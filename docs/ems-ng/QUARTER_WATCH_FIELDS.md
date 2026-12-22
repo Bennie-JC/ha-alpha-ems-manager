@@ -29,6 +29,33 @@ The other keys of `plan_execution` (`quarters`, `mean_abs_deviation_kwh`,
 `mean_signed_bias_kwh`, `unmeasured_quarters`, `mean_abs_power_error_kw`,
 `mean_grid_kw`, `median_first_response_s`) are unchanged.
 
+## `plan_execution.hold_leak`
+
+Per local day, the closed quarters where the plan said `hold` but the battery
+leaked anyway: no battery command was written, no hold (reserve raise) was
+active, the SoC fell by more than `soc_drop_threshold_pct` and ended more than
+`reserve_margin_pct` above the write floor of the plan, and the measured
+battery energy was a discharge. A quarter with an unknown floor, hold state,
+SoC or measured energy is never flagged. Diagnostics only: it raises no
+notification and changes no control.
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `days` | map | Local date (`YYYY-MM-DD`) to the entry below. At most 7 days are kept, in memory only (no Store). |
+| `days.<date>.quarters` | list | Flagged quarters of that day, at most 96. |
+| `days.<date>.quarters[].quarter_start` | ISO 8601 UTC | Start of the flagged quarter. |
+| `days.<date>.quarters[].kwh_lost` | kWh | Measured DC discharge energy of the quarter, positive. |
+| `days.<date>.quarters[].price_eur_kwh` | EUR/kWh | Import price of the quarter; null when unknown. |
+| `days.<date>.quarters[].soc_start_pct` | percent | First SoC sampled in the quarter. |
+| `days.<date>.quarters[].soc_end_pct` | percent | SoC at the quarter boundary. |
+| `days.<date>.count` | count | Number of flagged quarters of that day. |
+| `days.<date>.kwh_lost_total` | kWh | Sum of `kwh_lost` of that day. |
+| `soc_drop_threshold_pct` | percent | `HOLD_LEAK_SOC_DROP_THRESHOLD_PCT`, currently 1.0. A drop exactly at the threshold is not flagged. |
+| `reserve_margin_pct` | percent | `HOLD_LEAK_RESERVE_MARGIN_PCT`, currently 1.0. A SoC exactly at the margin is not flagged. |
+
+These field names are stable: a rename is a breaking change for the daily
+report check.
+
 ## `hold_execution`
 
 Top-level diagnostics block: one entry per executed explicit hold quarter

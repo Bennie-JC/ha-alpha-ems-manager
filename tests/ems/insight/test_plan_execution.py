@@ -286,6 +286,7 @@ def test_signed_bias_and_summary_keys() -> None:
         "median_first_response_s",
         "executed_basis",
         "hold_divergence",
+        "hold_leak",
     }
     assert summary["mean_signed_bias_kwh"] == pytest.approx(-0.5, abs=0.02)
 
@@ -914,3 +915,150 @@ def test_native_quarters_are_not_counted_as_planned_holds() -> None:
     assert run(ACTION_NATIVE) == {}
     counted = run("hold")
     assert counted[T0.date().isoformat()]["quarters"] == 1
+
+
+def _leak(
+    *,
+    action="hold",
+    command=False,
+    active=False,
+    reserve=40.0,
+    soc=(69.0, 67.0),
+    kwh=-0.4,
+    slot=T0,
+    trace=None,
+):
+    """Run one hold quarter through plan, samples, close and resolve."""
+    trace = trace or PlanExecutionTrace()
+    trace.plan(slot, 0.0, no_command=True, action=action, price=0.3)
+    if command:
+        trace.command(slot, 1.0)
+    trace.sample(
+        slot, 0.0, 1000.0, soc_pct=soc[0], reserve_pct=reserve, hold_active=active
+    )
+    trace.sample(
+        slot + timedelta(minutes=15),
+        0.0,
+        1000.0,
+        soc_pct=soc[1],
+        reserve_pct=reserve,
+        hold_active=active,
+    )
+    trace.resolve(slot, -1.6, kwh, "integrated", None, 1.0, 1.6)
+    return trace
+
+
+def _flagged(trace):
+    return trace.hold_leak()["days"].get(T0.date().isoformat(), {"count": 0})["count"]
+
+
+def test_hold_leak_flags_a_leaking_hold_quarter() -> None:
+    trace = _leak()
+    leak = trace.summary()["hold_leak"]
+    assert leak["soc_drop_threshold_pct"] == 1.0
+    assert leak["reserve_margin_pct"] == 1.0
+    day = leak["days"][T0.date().isoformat()]
+    assert day["count"] == 1
+    assert day["kwh_lost_total"] == pytest.approx(0.4)
+    assert day["quarters"] == [
+        {
+            "quarter_start": T0.isoformat(),
+            "kwh_lost": pytest.approx(0.4),
+            "price_eur_kwh": 0.3,
+            "soc_start_pct": 69.0,
+            "soc_end_pct": 67.0,
+        }
+    ]
+
+
+def test_hold_leak_flags_every_quarter_of_an_incident_replay() -> None:
+    trace = PlanExecutionTrace()
+    soc = 69.0
+    for i in range(6):
+        slot = T0 + timedelta(minutes=15 * i)
+        _leak(slot=slot, soc=(soc, soc - 1.5), trace=trace)
+        soc -= 1.5
+    day = trace.hold_leak()["days"][T0.date().isoformat()]
+    assert day["count"] == 6
+    assert day["kwh_lost_total"] == pytest.approx(2.4)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"command": True},
+        {"active": True},
+        {"action": "self_consume"},
+        {"soc": (69.0, 68.0)},  # drop exactly at the threshold
+        {"soc": (69.0, 69.5)},
+        {"soc": (42.5, 41.0)},  # ends exactly at floor + margin
+        {"soc": (41.0, 40.0)},  # at the floor
+        {"reserve": None},
+        {"soc": (None, 67.0)},
+        {"soc": (69.0, None)},
+        {"kwh": 0.3},  # a charge
+        {"kwh": None},  # unmeasured
+    ],
+    ids=[
+        "command_written",
+        "hold_active",
+        "self_consume",
+        "drop_at_threshold",
+        "soc_rises",
+        "at_floor_margin",
+        "at_floor",
+        "reserve_unknown",
+        "soc_start_unknown",
+        "soc_end_unknown",
+        "charging",
+        "unmeasured",
+    ],
+)
+def test_hold_leak_does_not_flag(kwargs) -> None:
+    assert _flagged(_leak(**kwargs)) == 0
+
+
+def test_hold_leak_does_not_flag_when_hold_state_is_unknown() -> None:
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True, action="hold", price=0.3)
+    trace.sample(T0, 0.0, 1000.0, soc_pct=69.0, reserve_pct=40.0)
+    trace.sample(
+        T0 + timedelta(minutes=15), 0.0, 1000.0, soc_pct=67.0, reserve_pct=40.0
+    )
+    trace.resolve(T0, -1.6, -0.4, "integrated", None, 1.0, 1.6)
+    assert _flagged(trace) == 0
+
+
+def test_hold_leak_any_raised_sample_counts_as_active() -> None:
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True, action="hold", price=0.3)
+    trace.sample(T0, 0.0, 1000.0, soc_pct=69.0, reserve_pct=40.0, hold_active=False)
+    trace.sample(
+        T0 + timedelta(minutes=5),
+        0.0,
+        1000.0,
+        soc_pct=68.0,
+        reserve_pct=40.0,
+        hold_active=True,
+    )
+    trace.sample(
+        T0 + timedelta(minutes=15),
+        0.0,
+        1000.0,
+        soc_pct=67.0,
+        reserve_pct=40.0,
+        hold_active=False,
+    )
+    trace.resolve(T0, -1.6, -0.4, "integrated", None, 1.0, 1.6)
+    assert _flagged(trace) == 0
+
+
+def test_hold_leak_keeps_at_most_seven_days_and_96_quarters() -> None:
+    trace = PlanExecutionTrace()
+    for d in range(9):
+        _leak(slot=T0 + timedelta(days=d), trace=trace)
+    assert len(trace.hold_leak()["days"]) == 7
+    trace = PlanExecutionTrace()
+    trace._hold_leaks[T0.date()] = [{"kwh_lost": 0.1}] * 96
+    _leak(trace=trace)
+    assert trace.hold_leak()["days"][T0.date().isoformat()]["count"] == 96
