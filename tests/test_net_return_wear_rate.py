@@ -339,3 +339,36 @@ def test_month_boundary_day_is_sealed_at_once_not_lost():
     assert [d.date for d in days if d.date == "2026-03-31"] == ["2026-03-31"]
     assert acc.last_seal()["outcome"] == "sealed"
     assert days[-1].wear_inputs["cpy_known"] is False
+
+
+def test_seal_deferral_cap_boundary_refreshes_11_12_13():
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        resolve_wear_dc,
+    )
+
+    opts = {
+        "battery_investment_eur": 10000,
+        "battery_subsidy_eur": 0,
+        "expected_life_cycles": 10000,
+    }
+    rate = resolve_wear_dc(opts, 20.0, "option", 1.0, 1.0, None, None).eur_per_dc_kwh
+    prior = resolve_wear_dc(opts, 20.0, "option", 1.0, 1.0, None, 365.0)
+    assert rate == prior.eur_per_dc_kwh
+    acc = NetReturnAccumulator()
+    now = _feed_day(acc, datetime(2026, 3, 10, 8, 0, tzinfo=UTC), rate, _UNKNOWN)
+    for refresh in range(1, 13):
+        _refresh(acc, now, rate, _UNKNOWN)
+        now += timedelta(minutes=15)
+        if refresh in (11, 12):
+            seal = acc.last_seal()
+            assert seal["outcome"] == "deferred"
+            assert seal["deferrals"] == refresh
+            assert acc.sealed_days() == ()
+    assert acc._seal_deferrals == 12
+    _refresh(acc, now, rate, _UNKNOWN)
+    assert acc.last_seal()["outcome"] == "sealed"
+    assert acc._seal_deferrals == 0
+    days = acc.sealed_days()
+    assert days
+    assert all(d.wear_inputs["cpy_known"] is False for d in days)
+    assert {d.wear_rate_eur_per_dc_kwh for d in days} == {prior.eur_per_dc_kwh}
