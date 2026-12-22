@@ -108,3 +108,116 @@ def test_no_notification_or_repair_calls_in_new_code():
     block = src[src.index("def _shadow_joint_ok") : src.index("def _ng_plan_horizon")]
     assert "persistent_notification" not in block
     assert "issue_registry" not in block
+
+
+# --- AC-2: the existing decision sensors are pinned with non-default values ---
+
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    SENSOR_NEXT_PLANNED_ACTION,
+    SENSOR_NG_DECISION_EXPLANATION,
+    SENSOR_NG_DECISION_REASON,
+)
+from custom_components.alpha_ems_manager.ems.insight.decision_text import (  # noqa: E402
+    DecisionExplanation,
+)
+
+_DECISION = DecisionExplanation(
+    action="discharge",
+    text_en="Discharging now saves 0.42 EUR.",
+    text_nl="Nu ontladen bespaart 0,42 EUR.",
+    benefit_eur=0.42,
+    alternative="hold",
+    tariffs_confirmed=True,
+    reasons=("discharge_high_price", "soc_ok"),
+    chosen_cost_eur=-0.42,
+    alternative_cost_eur=0.0,
+    recovery_mode="normal",
+    reserve_level="medium",
+    level_source="auto",
+    held_at_reserve=False,
+)
+
+
+def _decision_coord(shadow_joint=None, option=False):
+    coord = _coord(shadow_joint, option=option)
+    coord.hass = SimpleNamespace(config=SimpleNamespace(language="nl"), data={})
+    coord.decision_explanation = _DECISION
+    coord.ems_live = SimpleNamespace(
+        blocked_reason="hold_value_above_price",
+        blocked_missing=["price_feed"],
+        own_mode_active=False,
+    )
+    coord.display_plan_view = lambda: None
+    coord.lp_plan_view = lambda: None
+    return coord
+
+
+def _decision_snapshot(coord):
+    by_key = {d.key: d for d in s.SENSORS}
+    out = {}
+    for key in (
+        SENSOR_NG_DECISION_EXPLANATION,
+        SENSOR_NG_DECISION_REASON,
+        SENSOR_NEXT_PLANNED_ACTION,
+    ):
+        d = by_key[key]
+        out[key] = (d.value_fn(coord), d.attributes_fn(coord))
+    return out
+
+
+def test_existing_decision_sensors_are_pinned_and_independent_of_the_shadow():
+    off = _decision_snapshot(_decision_coord())
+    on = _decision_snapshot(_decision_coord(OK, option=True))
+    assert on == off
+    value, attrs = off[SENSOR_NG_DECISION_EXPLANATION]
+    assert value == "Nu ontladen bespaart 0,42 EUR."
+    assert attrs["action"] == "discharge"
+    assert attrs["benefit_eur"] == 0.42
+    assert attrs["alternative"] == "hold"
+    assert attrs["reasons"] == ["discharge_high_price", "soc_ok"]
+    assert attrs["text_en"] == "Discharging now saves 0.42 EUR."
+    assert attrs["reserve_level"] == "medium"
+    assert attrs["level_source"] == "auto"
+    assert attrs["held_at_reserve"] is False
+    assert off[SENSOR_NG_DECISION_REASON][0] == "hold_value_above_price"
+    assert off[SENSOR_NG_DECISION_REASON][1]["missing"] == ["price_feed"]
+    assert off[SENSOR_NEXT_PLANNED_ACTION][0] is None
+    assert off[SENSOR_NEXT_PLANNED_ACTION][1]["plan_source"] is None
+
+
+# --- the real setup call site ---
+
+
+def _setup_keys(option):
+    import asyncio
+
+    coord = _decision_coord(OK, option=option)
+    coord.entry.entry_id = "e1"
+    coord.entry.title = "t"
+    coord.hass = SimpleNamespace(data={})
+    coord.last_update_success = True
+    added: list = []
+
+    async def _no_texts(_hass) -> None:
+        return None
+
+    async def run():
+        with (
+            patch.object(s, "async_load_steering_texts", _no_texts),
+            patch.object(s, "remove_sensor_registry_entries", lambda *a: None),
+        ):
+            await s.async_setup_entry(
+                None, SimpleNamespace(runtime_data=coord), added.extend
+            )
+
+    asyncio.run(run())
+    return added
+
+
+def test_setup_creates_the_sensor_only_with_the_option():
+    key = s.SENSOR_NG_DESTINATION_EXPLANATION
+    on = [e for e in _setup_keys(True) if e.entity_description.key == key]
+    off = [e for e in _setup_keys(False) if e.entity_description.key == key]
+    assert len(on) == 1
+    assert off == []
+    assert on[0].available is True
