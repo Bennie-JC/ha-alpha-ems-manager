@@ -327,6 +327,8 @@ inside `ng_net_return_month` are part of the same sum. When no day is closed yet
 `no_finalised_days_in_accounting_period`). Outside LP steering the state is `unknown`: the
 old plan-based forecast no longer exists.
 
+**Reading a stored day row.** The row stores `cash_saving_eur` (already net of the conversion loss, because the loss is inside the realised grid flows) and `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive costs; `cash_saving_eur`, `stored_value_eur` and `net_result_eur` are returns. So `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur + stored_value_eur`, which is the same as `cash_saving_eur - wear_eur + stored_value_eur`. The loss is not subtracted twice and `net_result_eur` is unchanged. Rows written earlier have no gross figure (it reads as unknown).
+
 ---
 
 ## Two boundaries not to confuse

@@ -1056,6 +1056,7 @@ async def test_sealed_row_carries_conversion_loss_and_runs_the_sum_check(
     _kwh, eur = coordinator._conversion_loss(record, yesterday, plan.state.limits)
     assert eur > 0
     assert row["conversion_loss_eur"] == pytest.approx(eur)
+    assert row["gross_cash_saving_eur"] == pytest.approx(1.5 + eur)
     assert row["cash_saving_eur"] == pytest.approx(1.5)
     assert row["stored_value_eur"] == pytest.approx(0.1)
     assert row["net_result_eur"] == pytest.approx(1.2)

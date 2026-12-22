@@ -33,6 +33,11 @@ subtracted again. `roundtrip_loss_kwh` reports the loss in kWh from the
 efficiency band of the battery at the given power (`EfficiencyBand`,
 `BatterySpec.roundtrip_efficiency_at`) and is carried in the reading basis.
 The SoC revaluation (`soc_adjust_eur`) is not part of the realised return.
+Day row identity: `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`
+and `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur +
+stored_value_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive
+costs; the other terms are returns. The loss is not subtracted twice (it is
+already inside `cash_saving_eur`) and `net_result_eur` is unchanged.
 The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
 Netting: under net metering the import and export prices of a step are the
