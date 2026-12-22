@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -753,3 +754,72 @@ async def test_seal_row_stores_fault_causes(hass: HomeAssistant) -> None:
     row = store.get_row("2026-06-04")
     assert row is not None and row["fault_causes"] == {}
     assert row["reasons"]["fault_causes"] == "split_unavailable"
+
+
+def _revaluation_coordinator(store: Any, sealed: list[Any]) -> Any:
+    return SimpleNamespace(
+        finance_day_store=store,
+        evidence_store=None,
+        _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _conversion_loss=lambda r, d, lim: (0.5, 0.15),
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
+        ),
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        integration_version="9.9.9",
+    )
+
+
+def _sealed_day(iso: str, start: Any, end: Any, rate: Any) -> Any:
+    return SimpleNamespace(
+        date=iso,
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=-0.4,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+        soc_start_kwh=start,
+        soc_end_kwh=end,
+        stored_value_rate_eur_kwh=rate,
+    )
+
+
+async def test_seal_row_price_revaluation_telescopes(hass: HomeAssistant) -> None:
+    """r0 0.20, r1 0.25, r2 0.18; SoC 4 -> 6 -> 5: sum = 5*0.18 - 4*0.20."""
+    store = await _restart(hass)
+    sealed = [
+        _sealed_day("2026-06-01", 4.0, 6.0, 0.25),
+        _sealed_day("2026-06-02", 6.0, 5.0, 0.18),
+        _sealed_day("2026-05-31", 3.0, 4.0, 0.20),
+    ]
+    coord = _revaluation_coordinator(store, sealed)
+    for d in (date(2026, 6, 1), date(2026, 6, 2)):
+        AlphaEmsCoordinator._seal_finance_row(coord, d, None, None)
+    rows = [store.get_row("2026-06-01"), store.get_row("2026-06-02")]
+    assert rows[0]["price_revaluation_eur"] == pytest.approx(0.2)
+    assert rows[1]["price_revaluation_eur"] == pytest.approx(-0.42)
+    stored = 4.0 * 0 + (6.0 - 4.0) * 0.25 + (5.0 - 6.0) * 0.18
+    total = stored + sum(r["price_revaluation_eur"] for r in rows)
+    assert total == pytest.approx(5 * 0.18 - 4 * 0.20, abs=0.01)
+    assert rows[0]["net_result_eur"] == 1.2  # unchanged
+
+
+async def test_seal_row_price_revaluation_none_without_previous_rate(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    sealed = [
+        _sealed_day("2026-06-01", 4.0, 6.0, 0.25),  # no day before it
+        _sealed_day("2026-06-03", 4.0, 6.0, 0.25),  # gap: 06-02 missing
+        _sealed_day("2026-06-05", 4.0, 6.0, 0.25),
+        _sealed_day("2026-06-04", 4.0, 6.0, None),  # pre-P-1708 day
+        _sealed_day("2026-06-06", None, 6.0, 0.25),  # no opening SoC
+        _sealed_day("2026-06-07", 4.0, 6.0, None),
+    ]
+    coord = _revaluation_coordinator(store, sealed)
+    for iso in ("2026-06-01", "2026-06-03", "2026-06-05", "2026-06-07", "2026-06-06"):
+        AlphaEmsCoordinator._seal_finance_row(
+            coord, date.fromisoformat(iso), None, None
+        )
+        assert store.get_row(iso)["price_revaluation_eur"] is None, iso

@@ -291,6 +291,8 @@ status `unknown`: de oude planverwachting bestaat niet meer.
 
 **Een opgeslagen dagrij lezen.** De rij bevat `cash_saving_eur` (al netto van het omzettingsverlies, omdat het verlies in de gerealiseerde netstromen zit) en `gross_cash_saving_eur = cash_saving_eur + conversion_loss_eur`. `wear_eur` en `conversion_loss_eur` staan als positieve kosten opgeslagen; `cash_saving_eur`, `stored_value_eur` en `net_result_eur` zijn opbrengsten. Dus `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur + stored_value_eur`, hetzelfde als `cash_saving_eur - wear_eur + stored_value_eur`. Het verlies wordt niet dubbel afgetrokken en `net_result_eur` is ongewijzigd. Eerder geschreven rijen hebben geen brutocijfer (onbekend).
 
+**Prijsherwaardering van de beginvoorraad.** Elke dag waardeert zijn verandering in opgeslagen energie tegen het eigen `stored_value_rate_eur_kwh`; de beginvoorraad wordt niet herwaardeerd. Dagsommen vormen dus alleen bij een constant tarief samen één slotwaardering. De rij bevat de informatieterm `price_revaluation_eur = soc_start_kwh * (stored_value_rate_eur_kwh - tarief van de vorige dag)`, met het verzegelde tarief van de vorige kalenderdag. Net als `stored_value_eur` is het een opbrengst: positief betekent dat de beginvoorraad meer waard werd. Over opeenvolgende dagen is dan `sum(stored_value_eur) + sum(price_revaluation_eur)` gelijk aan de slotwaardering min de beginwaardering. Het is een ontwerpkeuze, alleen informatie: het zit in geen enkele som en `net_result_eur` is ongewijzigd. Het is onbekend (niet 0) als de vorige dag, zijn tarief of `soc_start_kwh` ontbreekt, bijvoorbeeld bij dagen verzegeld voor die velden bestonden.
+
 ---
 
 ## Terugverdientijd: Battery Return

@@ -72,6 +72,9 @@ EXTRA_FIELDS = (
     "soc_start_kwh",
     "soc_end_kwh",
     "stored_value_rate_eur_kwh",
+    # Revaluation of the opening stock at today's rate vs the previous day's:
+    # soc_start_kwh * (rate - previous day's rate). Information only.
+    "price_revaluation_eur",
     "sum_check",
     "sum_check_diff_eur",
     # Price coverage of the evaluation, written when the day is closed.
@@ -103,6 +106,7 @@ _NO_REASON_EXTRAS = (
     "soc_start_kwh",
     "soc_end_kwh",
     "stored_value_rate_eur_kwh",
+    "price_revaluation_eur",
 )
 REASON_MISSING = "missing"
 
@@ -132,6 +136,11 @@ class FinanceDay:
     soc_start_kwh: float | None = None
     soc_end_kwh: float | None = None
     stored_value_rate_eur_kwh: float | None = None
+    #: ``soc_start_kwh * (stored_value_rate_eur_kwh - previous day's rate)``: the
+    #: price revaluation of the opening stock, a return like ``stored_value_eur``
+    #: (positive: the opening stock became worth more). Information only, in no
+    #: sum and not in ``net_result_eur``; ``None`` without the previous day's rate.
+    price_revaluation_eur: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
@@ -304,6 +313,7 @@ def build_day_row(
     soc_start_kwh: float | None = None,
     soc_end_kwh: float | None = None,
     stored_value_rate_eur_kwh: float | None = None,
+    price_revaluation_eur: float | None = None,
     conversion_loss_eur: float | None = None,
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
@@ -349,6 +359,7 @@ def build_day_row(
         "soc_start_kwh": _finite(soc_start_kwh),
         "soc_end_kwh": _finite(soc_end_kwh),
         "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
+        "price_revaluation_eur": _finite(price_revaluation_eur),
     }
     if (
         extras["cash_saving_eur"] is not None

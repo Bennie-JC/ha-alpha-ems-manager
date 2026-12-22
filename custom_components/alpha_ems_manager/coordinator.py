@@ -1039,11 +1039,31 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
     The one lookup behind the finance row at seal time and its later
     completion. The LP components are taken from the sealed day even when
     ``wear_eur`` is ``None``; wear is the positive cost (``SealedDay.wear_eur``
-    is a negative return component).
+    is a negative return component). ``price_revaluation_eur`` is information
+    only: the opening stock times this day's stored-value rate minus the rate of
+    the preceding calendar day; ``None`` when that day, its rate or this day's
+    opening SoC is missing (never 0).
     """
-    for sealed in coordinator.ems_shadow.net_return.sealed_days():
+    sealed_days = tuple(coordinator.ems_shadow.net_return.sealed_days())
+    try:
+        previous_iso = (date.fromisoformat(iso) - timedelta(days=1)).isoformat()
+    except ValueError:
+        previous_iso = None
+    for sealed in sealed_days:
         if sealed.date != iso:
             continue
+        previous_rate = None
+        for before in sealed_days:
+            if before.date == previous_iso:
+                previous_rate = getattr(before, "stored_value_rate_eur_kwh", None)
+                break
+        start = getattr(sealed, "soc_start_kwh", None)
+        rate = getattr(sealed, "stored_value_rate_eur_kwh", None)
+        revaluation = (
+            start * (rate - previous_rate)
+            if all(isinstance(v, (int, float)) for v in (start, rate, previous_rate))
+            else None
+        )
         wear = None if sealed.wear_eur is None else -sealed.wear_eur
         inputs = getattr(sealed, "wear_inputs", None)
         throughput = sealed.throughput_dc_kwh
@@ -1071,6 +1091,7 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
             "stored_value_rate_eur_kwh": getattr(
                 sealed, "stored_value_rate_eur_kwh", None
             ),
+            "price_revaluation_eur": revaluation,
         }
     return None
 
@@ -17549,7 +17570,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sealed_values = _sealed_day_values(self, iso)
             wear = throughput = wear_rate = cpy_known = None
             cash_saving = stored_value = net_result = None
-            soc_start = soc_end = value_rate = None
+            soc_start = soc_end = value_rate = revaluation = None
             if sealed_values is not None:
                 wear = sealed_values["wear_eur"]
                 throughput = sealed_values["throughput_dc_kwh"]
@@ -17561,6 +17582,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_start = sealed_values["soc_start_kwh"]
                 soc_end = sealed_values["soc_end_kwh"]
                 value_rate = sealed_values["stored_value_rate_eur_kwh"]
+                revaluation = sealed_values["price_revaluation_eur"]
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             row = build_day_row(
@@ -17584,6 +17606,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_start_kwh=soc_start,
                 soc_end_kwh=soc_end,
                 stored_value_rate_eur_kwh=value_rate,
+                price_revaluation_eur=revaluation,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
             )

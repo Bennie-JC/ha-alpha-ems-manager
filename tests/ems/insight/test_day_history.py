@@ -600,3 +600,35 @@ def test_old_row_without_gross_decodes_as_none():
     decoded = decode_row(old)
     assert decoded is not None and decoded.gross_cash_saving_eur is None
     assert decoded.net_result_eur == 1.9
+
+
+def test_price_revaluation_round_trips_and_stays_out_of_sums():
+    row = build_day_row(date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    assert row.price_revaluation_eur is None
+    row = build_day_row(
+        date(2026, 6, 1),
+        "1",
+        _ev(),
+        4.0,
+        "",
+        1.0,
+        0.4,
+        0.5,
+        price_revaluation_eur=0.2,
+        net_result_eur=1.2,
+        cash_saving_eur=1.5,
+        stored_value_eur=0.1,
+    )
+    assert row.price_revaluation_eur == 0.2
+    assert row.sum_check == "ok"  # net_result_eur is not touched by it
+    assert decode_row(encode_row(row)).price_revaluation_eur == 0.2
+    assert "price_revaluation_eur" in EXTRA_FIELDS
+    assert "price_revaluation_eur" not in NUMERIC_FIELDS
+    old = encode_row(row)
+    del old["price_revaluation_eur"]
+    assert decode_row(old).price_revaluation_eur is None
+    bad = build_day_row(
+        date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5,
+        price_revaluation_eur=float("nan"),
+    )  # fmt: skip
+    assert bad.price_revaluation_eur is None
