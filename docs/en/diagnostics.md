@@ -646,6 +646,10 @@ compared) and `cross_check_compared` (number of values compared: 0, 1 or 2).
 
 Present while EV planning is on. Besides the plan fields (`intent`, `planned_kw`, `would_be_limit_w`, `would_be_limit_a`, `reason_off`, `cycles`, `plan_reason`, `need_source`, `conflict`) it carries: `mode` (the control stage, `shadow` or `live`), `write_attempts_blocked` (cycles in which the shadow gate stopped a charger write), `soc_age_min` (age of the car's SoC reading in minutes), `connected_source` (the option that decided the connected state: `ev_state_entity` or `ev_charger_entity`), `expected_cost_eur` (expected cost of the planned charging), `registered_kwh_today` (energy integrated from the charge power today) and `counter_delta_kwh_today` (today's change of the charger's energy counter, never negative). An unknown value is `null`, never 0. In `steering.devices.ev` the code `ev.shadow` explains that the charger is permitted but the shadow gate is closed.
 
+## What would the EV, boiler and battery do together? (`ev_shadow_joint` block)
+
+Present only while the option `ev_shadow_joint_enabled` is on. `status` is `ok`, `skipped` (with a `reason`, for example `not_run` before the first solve) or `failed` (with the error class as `reason` and no values). When `ok` it holds `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count` and `need_source`. It is a second, read-only solve beside the executed plan: it never changes `planned_net_cost` or any control value.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
