@@ -3336,6 +3336,9 @@ SENSOR_SAVINGS_VS_SELF_CONSUMPTION: Final = "savings_vs_self_consumption"
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
 SENSOR_NG_DECISION_REASON: Final = "ng_decision_reason"
 SENSOR_NG_DECISION_EXPLANATION: Final = "ng_decision_explanation"
+#: Additive destination sensor fed by the EV shadow joint result; created only
+#: with ``ev_shadow_joint_enabled``. Never replaces the decision sensors above.
+SENSOR_NG_DESTINATION_EXPLANATION: Final = "ng_destination_explanation"
 SENSOR_NG_PLAN_HORIZON: Final = "ng_plan_horizon"
 SENSOR_NG_PLAN_NET_COST: Final = "ng_plan_net_cost"
 SENSOR_NG_SOLVE_TIME: Final = "ng_solve_time"

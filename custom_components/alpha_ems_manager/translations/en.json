@@ -2040,6 +2040,9 @@
           }
         }
       },
+      "ng_destination_explanation": {
+        "name": "Destination explanation"
+      },
       "ng_plan_horizon": {
         "name": "Plan horizon"
       },
