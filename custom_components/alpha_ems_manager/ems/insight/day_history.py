@@ -41,6 +41,24 @@ NUMERIC_FIELDS = (
 )
 #: Fields that decide whether a day is complete.
 REQUIRED_FIELDS = NUMERIC_FIELDS
+#: Information and check fields of the row. They are not part of
+#: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``
+#: or an aggregate. ``conversion_loss_eur`` is information only and is part of
+#: no sum. A row written before they existed decodes them as ``None``.
+EXTRA_FIELDS = (
+    "conversion_loss_eur",
+    "cash_saving_eur",
+    "stored_value_eur",
+    "net_result_eur",
+    "sum_check",
+    "sum_check_diff_eur",
+)
+#: Tolerance of the sum check, in EUR.
+SUM_CHECK_TOLERANCE_EUR = 0.01
+SUM_CHECK_OK = "ok"
+SUM_CHECK_FAILED = "failed"
+REASON_SUM_CHECK_FAILED = "sum_check_failed"
+REASON_NO_INPUT = "no_input"
 REASON_MISSING = "missing"
 
 
@@ -62,6 +80,18 @@ class FinanceDay:
     wear_rate_eur_per_dc_kwh: float | None = None
     #: Whether that rate came from a known cycles-per-year basis.
     wear_cpy_known: bool | None = None
+    #: Modelled inverter conversion loss at the import price; information only.
+    conversion_loss_eur: float | None = None
+    #: Sealed LP day: import saving plus export gain (a saving, not a cost).
+    cash_saving_eur: float | None = None
+    #: Sealed LP day: value of the change in stored energy.
+    stored_value_eur: float | None = None
+    #: Sealed LP day total (a return, not a cost).
+    net_result_eur: float | None = None
+    #: ``ok`` or ``failed`` (cash saving - wear + stored value against net).
+    sum_check: str | None = None
+    #: Signed difference of that check (computed minus net), EUR.
+    sum_check_diff_eur: float | None = None
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -74,6 +104,29 @@ def _finite(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if math.isfinite(value) else None
+
+
+def sum_check(
+    cash_saving: float | None,
+    wear: float | None,
+    stored_value: float | None,
+    net: float | None,
+) -> tuple[str | None, float | None]:
+    """Check ``cash_saving - wear + stored_value == net`` within 0.01 EUR.
+
+    ``wear`` is the positive cost. Works on the unrounded values. Returns
+    ``("ok", diff)`` or ``("failed", diff)`` where ``diff`` is the computed sum
+    minus ``net``; ``(None, None)`` when an input is unavailable.
+    """
+    parts = [_finite(v) for v in (cash_saving, wear, stored_value, net)]
+    if any(v is None for v in parts):
+        return None, None
+    cash, cost, stored, total = parts
+    diff = cash - cost + stored - total
+    # The tiny margin keeps a difference of exactly 0.01 passing despite float
+    # representation; 0.011 still fails.
+    ok = abs(diff) <= SUM_CHECK_TOLERANCE_EUR + 1e-9
+    return (SUM_CHECK_OK if ok else SUM_CHECK_FAILED), diff
 
 
 def _eval_value(
@@ -120,6 +173,10 @@ def build_day_row(
     assumptions: Mapping[str, Any] | None = None,
     wear_rate: float | None = None,
     wear_cpy_known: bool | None = None,
+    conversion_loss_eur: float | None = None,
+    cash_saving_eur: float | None = None,
+    stored_value_eur: float | None = None,
+    net_result_eur: float | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -130,6 +187,8 @@ def build_day_row(
     ``no_battery_reason``. ``plan_cost`` is the planned net cost at window
     start. ``assumptions`` may carry ``efficiency_source``. ``wear_rate`` and
     ``wear_cpy_known`` record the sealed wear rate and its basis (optional).
+    The last four are the sealed LP day's components and the information-only
+    conversion loss; ``sum_check`` runs on them with the row's wear.
     """
     values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
@@ -145,6 +204,26 @@ def build_day_row(
         values[name] = _finite(raw)
         reasons[name] = "" if values[name] is not None else "no_input"
 
+    extras: dict[str, Any] = {
+        "conversion_loss_eur": _finite(conversion_loss_eur),
+        "cash_saving_eur": _finite(cash_saving_eur),
+        "stored_value_eur": _finite(stored_value_eur),
+        "net_result_eur": _finite(net_result_eur),
+    }
+    status, diff = sum_check(
+        extras["cash_saving_eur"],
+        values["wear_eur"],
+        extras["stored_value_eur"],
+        extras["net_result_eur"],
+    )
+    extras["sum_check"] = status
+    extras["sum_check_diff_eur"] = diff
+    for name in (*extras,):
+        if name != "sum_check_diff_eur" and extras[name] is None:
+            reasons[name] = REASON_NO_INPUT
+    if status == SUM_CHECK_FAILED:
+        reasons["sum_check"] = REASON_SUM_CHECK_FAILED
+
     source = (assumptions or {}).get("efficiency_source")
     return FinanceDay(
         date=date.isoformat() if isinstance(date, date_type) else str(date),
@@ -154,6 +233,7 @@ def build_day_row(
         wear_cpy_known=wear_cpy_known if isinstance(wear_cpy_known, bool) else None,
         reasons={k: v for k, v in reasons.items() if v},
         **values,
+        **extras,
     )
 
 
@@ -167,6 +247,7 @@ def encode_row(row: FinanceDay) -> dict[str, Any]:
         "efficiency_source": row.efficiency_source,
         "wear_rate_eur_per_dc_kwh": row.wear_rate_eur_per_dc_kwh,
         "wear_cpy_known": row.wear_cpy_known,
+        **{name: getattr(row, name) for name in EXTRA_FIELDS},
         "reasons": dict(row.reasons),
     }
 
@@ -185,6 +266,11 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
     source = data.get("efficiency_source")
     cpy_known = data.get("wear_cpy_known")
     values = {name: _finite(data.get(name)) for name in NUMERIC_FIELDS}
+    extras: dict[str, Any] = {
+        name: _finite(data.get(name)) for name in EXTRA_FIELDS if name != "sum_check"
+    }
+    check = data.get("sum_check")
+    extras["sum_check"] = check if isinstance(check, str) else None
     row_reasons = {
         str(k): str(v)
         for k, v in (reasons if isinstance(reasons, Mapping) else {}).items()
@@ -203,6 +289,7 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         if isinstance(schema, int) and not isinstance(schema, bool)
         else SCHEMA,
         **values,
+        **extras,
     )
 
 

@@ -3925,6 +3925,35 @@ def test_diagnostics_finance_days_rows() -> None:
     json.dumps(block)
 
 
+def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
+    """The conversion-loss and sum-check fields pass through verbatim."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_finance_row("2026-12-03", "v1", 1.0),
+        "conversion_loss_eur": 0.4,
+        "cash_saving_eur": 2.0,
+        "stored_value_eur": 0.1,
+        "net_result_eur": 1.7,
+        "sum_check": "ok",
+        "sum_check_diff_eur": 0.0,
+    }
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore([row]))
+    block = _finance_days_block(coord)
+    assert block["rows"][0]["conversion_loss_eur"] == 0.4
+    assert block["rows"][0]["sum_check"] == "ok"
+    assert set(block) == {
+        "schema",
+        "retention_days",
+        "rows",
+        "aggregates",
+        "reason",
+        "seal_gap_days",
+    }
+
+
 def test_diagnostics_finance_days_aggregates() -> None:
     """Four aggregate groups; the version group separates two versions."""
     import json

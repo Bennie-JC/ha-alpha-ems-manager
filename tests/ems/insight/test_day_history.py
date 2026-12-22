@@ -5,12 +5,14 @@ from datetime import date, timedelta
 import pytest
 
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
+    EXTRA_FIELDS,
     NUMERIC_FIELDS,
     FinanceDay,
     aggregate,
     build_day_row,
     decode_row,
     encode_row,
+    sum_check,
 )
 from custom_components.alpha_ems_manager.ems.insight.value_labels import not_computed
 
@@ -28,6 +30,17 @@ def _ev(realised=2.0, baseline=3.0, regret=0.5):
     }
 
 
+def _extras(**kw):
+    args = {
+        "conversion_loss_eur": 0.5,
+        "cash_saving_eur": 2.0,
+        "stored_value_eur": 0.1,
+        "net_result_eur": 1.9,
+    }
+    args.update(kw)
+    return args
+
+
 def _row(day, version="1", **kw):
     args = {
         "evaluation": _ev(),
@@ -36,6 +49,7 @@ def _row(day, version="1", **kw):
         "plan_cost": 1.5,
         "wear": 0.2,
         "cycles": 0.8,
+        **_extras(),
     }
     args.update(kw)
     return build_day_row(
@@ -225,3 +239,65 @@ def test_old_row_without_wear_rate_keys_decodes_unchanged():
     assert back.wear_rate_eur_per_dc_kwh is None and back.wear_cpy_known is None
     assert back.reasons == {} and back.complete
     assert decode_row({"date": "2026-03-01"}).reasons.keys() == set(NUMERIC_FIELDS)
+
+
+def test_sum_check_passes_and_fails():
+    assert sum_check(2.0, 0.5, 0.25, 1.75) == ("ok", pytest.approx(0.0))
+    status, diff = sum_check(2.0, 0.5, 0.25, 1.5)
+    assert status == "failed" and diff == pytest.approx(0.25)
+    assert sum_check(None, 0.5, 0.25, 1.75) == (None, None)
+    assert sum_check(2.0, 0.5, 0.25, float("nan")) == (None, None)
+
+
+def test_sum_check_boundary_is_inclusive_at_one_cent():
+    status, diff = sum_check(1.01, 0.0, 0.0, 1.0)
+    assert status == "ok" and diff == pytest.approx(0.01)
+    status, diff = sum_check(1.0, 0.0, 0.0, 1.01)
+    assert status == "ok" and diff == pytest.approx(-0.01)
+    status, diff = sum_check(1.011, 0.0, 0.0, 1.0)
+    assert status == "failed" and diff == pytest.approx(0.011)
+
+
+def test_row_carries_extras_and_the_check_marks_failure():
+    day = date(2026, 3, 1)
+    row = _row(day, wear=0.2, **_extras())
+    assert row.sum_check == "ok" and "sum_check" not in row.reasons
+    assert row.conversion_loss_eur == 0.5
+    bad = _row(day, wear=0.2, **_extras(net_result_eur=1.911))
+    assert bad.sum_check == "failed"
+    assert bad.sum_check_diff_eur == pytest.approx(-0.011)
+    assert bad.reasons["sum_check"] == "sum_check_failed"
+    assert bad.wear_eur == 0.2  # the row stays complete and stored
+    assert decode_row(encode_row(bad)) == bad
+
+
+def test_row_without_sealed_day_leaves_extras_none_with_reason():
+    row = _row(date(2026, 3, 1), **dict.fromkeys(_extras()))
+    for name in EXTRA_FIELDS:
+        assert getattr(row, name) is None
+    assert row.reasons["sum_check"] == "no_input"
+    assert row.reasons["cash_saving_eur"] == "no_input"
+
+
+def test_old_row_decodes_with_none_extras():
+    old = encode_row(_row(date(2026, 3, 1)))
+    for name in EXTRA_FIELDS:
+        old.pop(name)
+    old["reasons"] = {}
+    decoded = decode_row(old)
+    assert decoded is not None
+    assert decoded.reasons == {}
+    assert all(getattr(decoded, name) is None for name in EXTRA_FIELDS)
+    assert decoded.actual_net_cost_eur == 2.0
+
+
+def test_extras_do_not_change_completeness_or_aggregates():
+    plain = _year()
+    extra = [
+        _row(r_date, v, **_extras())
+        for r_date, v in ((date.fromisoformat(r.date), r.version) for r in plain)
+    ]
+    for by in ("week", "month", "year", "version"):
+        assert aggregate(extra, by) == aggregate(plain, by)
+    assert all(r.complete for r in extra)
+    assert not set(EXTRA_FIELDS) & set(NUMERIC_FIELDS)

@@ -130,11 +130,20 @@ def _fake_coordinator(
         if with_sources
         else None
     )
-    sealed = SimpleNamespace(date=iso, wear_eur=-0.4, throughput_dc_kwh=10.0)
+    sealed = SimpleNamespace(
+        date=iso,
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=-0.4,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+    )
     return SimpleNamespace(
         finance_day_store=store,
         evidence_store=SimpleNamespace(get_day=lambda d: sections),
         _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
+        _conversion_loss=lambda r, d, lim: (0.5, 0.15),
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(
                 sealed_days=lambda: (sealed,) if with_sources else ()
@@ -166,6 +175,12 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     assert row["actual_net_cost_eur"] == 2.0 and row["missed_eur"] == 0.5
     assert row["efficiency_source"] == "learned"
     assert row["version"] == "9.9.9"
+    # Information line and sum check of the sealed LP day (1.5 - 0.4 + 0.1 = 1.2).
+    assert row["conversion_loss_eur"] == 0.15
+    assert row["cash_saving_eur"] == 1.5 and row["stored_value_eur"] == 0.1
+    assert row["net_result_eur"] == 1.2
+    assert row["sum_check"] == "ok"
+    assert abs(row["sum_check_diff_eur"]) < 1e-9
 
     # Missing sources give None plus a reason, never 0.
     other = date(2026, 6, 2)

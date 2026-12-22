@@ -1036,3 +1036,44 @@ def test_no_battery_cost_incomplete_with_a_missing_soc_step(sealable) -> None:
         None,
         "incomplete_quarters",
     )
+
+
+async def test_sealed_row_carries_conversion_loss_and_runs_the_sum_check(
+    sealable,
+) -> None:
+    """The real seal path stores the information line and the check result."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    # import 1.0 + export 0.5 - wear 0.4 + stored 0.1 = 1.2
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    _kwh, eur = coordinator._conversion_loss(record, yesterday, plan.state.limits)
+    assert eur > 0
+    assert row["conversion_loss_eur"] == pytest.approx(eur)
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["stored_value_eur"] == pytest.approx(0.1)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
+    assert "sum_check" not in row["reasons"]
+
+
+async def test_sealed_row_with_a_failing_sum_check_is_still_stored(sealable) -> None:
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.211, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    assert row is not None
+    assert row["sum_check"] == "failed"
+    assert row["sum_check_diff_eur"] == pytest.approx(-0.011)
+    assert row["reasons"]["sum_check"] == "sum_check_failed"

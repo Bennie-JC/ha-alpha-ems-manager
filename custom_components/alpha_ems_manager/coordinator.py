@@ -17472,11 +17472,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 record, day, limits
             )
             wear = throughput = wear_rate = cpy_known = None
+            cash_saving = stored_value = net_result = None
             for sealed in self.ems_shadow.net_return.sealed_days():
                 if sealed.date == iso:
                     # ``SealedDay.wear_eur`` is a negative return component; the
                     # finance row carries wear as a positive cost.
                     wear = None if sealed.wear_eur is None else -sealed.wear_eur
+                    # Components of the sealed LP day, for the row's sum check.
+                    cash_saving = sealed.import_saving_eur + sealed.export_gain_eur
+                    stored_value = sealed.soc_adjust_eur
+                    net_result = sealed.total_eur
                     throughput = sealed.throughput_dc_kwh
                     # The rate the day was sealed at, not the live resolver's.
                     wear_rate = getattr(sealed, "wear_rate_eur_per_dc_kwh", None)
@@ -17484,6 +17489,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if isinstance(inputs, Mapping):
                         cpy_known = inputs.get("cpy_known")
                     break
+            _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -17498,6 +17504,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 settlement_assumptions(self),
                 wear_rate=wear_rate,
                 wear_cpy_known=cpy_known,
+                conversion_loss_eur=loss_eur,
+                cash_saving_eur=cash_saving,
+                stored_value_eur=stored_value,
+                net_result_eur=net_result,
             )
             store.put_row(iso, encode_row(row))
         except Exception as err:
