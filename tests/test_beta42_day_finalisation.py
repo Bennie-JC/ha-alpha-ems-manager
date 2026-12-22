@@ -1174,3 +1174,43 @@ async def test_sealed_row_with_a_failing_sum_check_is_still_stored(sealable) -> 
     assert row["sum_check"] == "failed"
     assert row["sum_check_diff_eur"] == pytest.approx(-0.011)
     assert row["reasons"]["sum_check"] == "sum_check_failed"
+
+
+async def test_sealing_adds_boiler_fields_and_changes_no_other_field(
+    sealable, monkeypatch
+) -> None:
+    """The boiler series adds the three fields and leaves every other field of
+    the sealed finance row byte-identical (compared with a seal without it)."""
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    store = coordinator.finance_day_store
+
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    without = dict(store.get_row(iso))
+    assert without["boiler_kwh"] is None
+
+    buy, _sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    record.role_kwh["boiler"] = [0.5] * record.interval_count
+    record.final_benefit = None
+    store._days.pop(iso)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    with_boiler = dict(store.get_row(iso))
+
+    assert with_boiler["boiler_kwh"] == pytest.approx(0.5 * record.interval_count)
+    assert with_boiler["boiler_cost_eur"] == pytest.approx(sum(0.5 * p for p in buy))
+    mean = sum(buy) / len(buy)
+    assert with_boiler["boiler_flat_cost_eur"] == pytest.approx(
+        0.5 * record.interval_count * mean
+    )
+    boiler_keys = {"boiler_kwh", "boiler_cost_eur", "boiler_flat_cost_eur"}
+    strip = lambda r: {  # noqa: E731
+        k: (
+            {rk: rv for rk, rv in v.items() if rk not in boiler_keys}
+            if k == "reasons"
+            else v
+        )
+        for k, v in r.items()
+        if k not in boiler_keys
+    }
+    assert strip(with_boiler) == strip(without)

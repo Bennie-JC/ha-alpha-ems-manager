@@ -667,6 +667,7 @@ from .ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
     floor_battery_power_noise,
 )
+from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
@@ -1048,6 +1049,22 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 _OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
+
+
+def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
+    """Boiler kWh and cost of one day; ``(None, None, None)`` without data.
+
+    Never raises: a missing price source or boiler series leaves the fields empty.
+    """
+    try:
+        resolved = coordinator._prices_for_day(day, record.interval_count)
+        series = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        if resolved is None or series is None:
+            return None, None, None
+        return boiler_day_cost(series, resolved[0], record.interval_count)
+    except Exception as err:
+        _LOGGER.debug("Boiler cost of day %s unavailable: %s", day, err)
+        return None, None, None
 
 
 def _load_basis_offset(
@@ -17840,6 +17857,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             offset = _load_basis_offset(self, record, day, limits)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
+            boiler = _boiler_day_cost(self, record, day)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -17865,6 +17883,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 load_basis_offset_eur=offset,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
+                boiler_kwh=boiler[0],
+                boiler_cost_eur=boiler[1],
+                boiler_flat_cost_eur=boiler[2],
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.
