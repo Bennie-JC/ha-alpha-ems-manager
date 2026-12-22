@@ -91,3 +91,23 @@ a measured power counts as missing.
 | `quarters[].soc_delta_kwh` | kWh | `(soc_end_pct - soc_start_pct) / 100 * battery_capacity_kwh`, charge positive; null when an input or the measured value is missing. The SoC samples are the first and last in the quarter, not the exact boundaries. |
 | `quarters[].soc_mismatch` | bool | True when `abs(measured_battery_kwh - soc_delta_kwh) > max(SOC_MISMATCH_FLOOR_KWH, SOC_MISMATCH_FRACTION * abs(soc_delta_kwh))` (0.3 kWh and 0.35, `ems/insight/evidence_sections.py`; the fraction absorbs conversion loss). Flag only: the measured value is never changed. Null for an unmeasured quarter. |
 | `quarters[].command_written` | bool | A battery command with a power was published for the quarter; null when unknown. |
+
+## `next_action` while the LP does not steer
+
+Deliberate behaviour change: while the live selector hands the battery to the
+inverter's own mode (own mode, `plan_missing` recovery, `gate_pending`,
+`modelled_prices_only`), `next_action` is now `native` instead of `hold`.
+`hold` stays only when the managed reserve's fresh read-back is at or above the
+SoC (`reserve_holds_soc`; a stale or absent read-back, or an unknown SoC, never
+counts as held). Dashboards or automations matching `next_action == hold`
+during a fallback see `native`. Reserve writes and execution are unchanged.
+
+| Field | Values | Meaning |
+|---|---|---|
+| `next_action` | `native` | Inverter self-consumption; the EMS is not steering the battery. |
+| `next_action_reason` attribute `reserve_held` | true / false / null | Fresh read-back at or above SoC / below SoC / unknown (stale read-back or unknown SoC). Only set in the `lp_not_steering` branch. |
+
+`decision_explanation` says the inverter runs its own mode in that state, even
+when the stored explanation predates the fallback; its `held_at_reserve` equals
+`reserve_held is True`.
+

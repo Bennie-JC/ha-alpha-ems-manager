@@ -3339,9 +3339,17 @@ SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
 SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
-#: The four values of the insight ``Action``. Its own tuple on purpose:
+#: The insight ``Action`` values plus ``native`` (inverter own mode, EMS not
+#: steering). Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
-NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail", "self_consume")
+NG_ACTION_OPTIONS: Final = (
+    "charge",
+    "discharge",
+    "hold",
+    "curtail",
+    "self_consume",
+    "native",
+)
 NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
 NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_failed",
