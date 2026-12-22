@@ -737,15 +737,19 @@ def test_boundary_feed_in_and_fixed_monthly_per_side(bundled_registry):
     assert q[1].net_feed_in == pytest.approx(BOUNDARY_MARKET + 0.01815)
     # 2027: feed_in_markup 0.5 is a statutory floor, a fraction of the market
     # price; with no fee the net price is max(market, 0.5 * market) = market.
-    fim_27 = next(c for c in p27.components if c.kind == "feed_in_markup")
-    assert fim_27.confirmed and fim_27.value == 0.5
-    assert fim_27.unit == "fraction_of_supply_tariff"
-    assert q[2].net_feed_in == pytest.approx(
-        floor_feed_in(BOUNDARY_MARKET, BOUNDARY_MARKET, 0.5)
+    # Since #3569 a confirmed 0.01815 per-kWh markup sits next to the floor.
+    fim_27 = next(
+        c
+        for c in p27.components
+        if c.kind == "feed_in_markup" and c.unit == "fraction_of_supply_tariff"
     )
-    assert q[2].net_feed_in == pytest.approx(BOUNDARY_MARKET)
-    assert q[2].net_feed_in != pytest.approx(q[1].net_feed_in)
-    # The floor binds when the market price is below what the markup would add.
+    assert fim_27.confirmed and fim_27.value == 0.5
+    assert q[2].net_feed_in == pytest.approx(
+        floor_feed_in(BOUNDARY_MARKET + 0.01815, BOUNDARY_MARKET, 0.5)
+    )
+    assert q[2].net_feed_in == pytest.approx(BOUNDARY_MARKET + 0.01815)
+    # Both sides now equal market + 0.01815 here; the 2027 side adds the floor.
+    # At a negative market price the floor does not apply; the markup adds.
     (neg,) = supplier_quarter_tariffs(
         [-0.04],
         [BOUNDARY_STARTS[2]],
@@ -755,7 +759,8 @@ def test_boundary_feed_in_and_fixed_monthly_per_side(bundled_registry):
         energy_tax_excl=_boundary_taxes()[1],
         vat=VAT,
     )
-    assert neg.net_feed_in == pytest.approx(floor_feed_in(-0.04, -0.04, 0.5))
+    assert neg.net_feed_in == pytest.approx(floor_feed_in(-0.04 + 0.01815, -0.04, 0.5))
+    assert neg.net_feed_in == pytest.approx(-0.04 + 0.01815)
 
     # fixed_monthly: unconfirmed in 2026 (never a confirmed 0), confirmed 7.25
     # in 2027; it never blocks the gate.
