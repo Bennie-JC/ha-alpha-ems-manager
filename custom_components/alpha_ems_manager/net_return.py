@@ -687,7 +687,9 @@ class NetReturnAccumulator:
             if key >= today or key in sealed:
                 continue
             missing = self._incomplete_minutes.get(key, 0.0)
-            net = period.net
+            # Wear and total carry the gap discharge, like the live day figure
+            # (``_totals``); the throughput is added from the tally below.
+            net = self._with_gap(period.net, [key], wear) or period.net
             gap = self._gap_tally.get(key, {})
             base = baseline.get(key)
             new.append(
@@ -702,7 +704,8 @@ class NetReturnAccumulator:
                     missing,
                     missing <= 0,
                     None if base is None else base.realized_eur,
-                    (net.throughput_dc_kwh or 0.0) + gap.get("throughput_dc_kwh", 0.0),
+                    (period.net.throughput_dc_kwh or 0.0)
+                    + gap.get("throughput_dc_kwh", 0.0),
                     int(gap.get("estimated_quarters", 0.0)),
                     None if base is None else base.total_eur,
                     wear,
