@@ -394,6 +394,179 @@ def test_a_non_charge_row_after_a_hold_releases(monkeypatch) -> None:
     assert h.run(START + timedelta(minutes=20)) == {}
 
 
+# -- keep the raise through a startable charge when a hold follows (#3469) ----
+
+_H_C_H = [
+    (0, "hold", 0.0),
+    (15, "charge", 5.12),
+    (30, "hold", 0.0),
+    (45, "hold", 0.0),
+    (60, "discharge", -3.0),
+]
+
+
+def test_raise_is_kept_through_a_startable_charge_before_another_hold(
+    monkeypatch,
+) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    first = h.run(START)
+    assert first["financial_target"] == 80.0
+    assert h.coord._financial_last[1] == START + timedelta(minutes=60)
+    out = h.run(START + timedelta(minutes=15))
+    assert out["financial_target"] == 80.0
+    assert out["soc_pct"] == 80.4
+    assert h.coord._financial_anchor == START
+    assert h.coord._financial_last == (80, START + timedelta(minutes=60))
+    assert h.coord._dispatch_gap_records == []  # the charge is not "not started"
+
+
+def test_kept_until_is_the_next_hold_end_not_the_remembered_end(monkeypatch) -> None:
+    # The remembered end is the discharge at 30 min; the later hold runs to 120.
+    rows = _rows(
+        (0, "hold", 0.0),
+        (15, "charge", 5.12),
+        (30, "hold", 0.0),
+        (45, "hold", 0.0),
+        (60, "hold", 0.0),
+        (75, "hold", 0.0),
+        (90, "hold", 0.0),
+        (105, "discharge", -3.0),
+    )
+    h = _Handover(monkeypatch, soc=80.4, rows=rows)
+    h.run(START)
+    h.coord._financial_last = (80, START + timedelta(minutes=20))
+    now = START + timedelta(minutes=16)
+    out = h.run(now)
+    expected = START + timedelta(minutes=105)
+    assert h.coord._financial_last == (80, expected)
+    assert expected > START + timedelta(minutes=20)
+    base = time.monotonic()
+    assert out["financial_until"] - base == pytest.approx(
+        (expected - now).total_seconds(), abs=2.0
+    )
+
+
+def test_kept_until_is_capped_by_the_twelve_hour_anchor_cap(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    anchor = START - timedelta(hours=11, minutes=50)  # cap = START + 10 min
+    rows = _rows((0, "charge", 5.12), (5, "hold", 0.0), (45, "hold", 0.0))
+    h.rows = rows
+    h.coord._financial_anchor = anchor
+    h.coord._financial_last = (80, START + timedelta(hours=1))
+    out = h.run(START + timedelta(minutes=1))
+    cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    assert h.coord._financial_last == (80, cap)
+    assert out["financial_until"] - time.monotonic() == pytest.approx(
+        (cap - (START + timedelta(minutes=1))).total_seconds(), abs=2.0
+    )
+
+
+def test_the_next_hold_at_or_after_the_cap_releases(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    # cap = START + 20 min; the next hold starts at 30 min
+    h.coord._financial_anchor = START - timedelta(hours=12) + timedelta(minutes=20)
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+    # exactly at the cap: still released
+    h2 = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h2.run(START)
+    h2.coord._financial_anchor = START - timedelta(hours=12) + timedelta(minutes=30)
+    assert h2.run(START + timedelta(minutes=15)) == {}
+
+
+def test_a_discharge_between_the_charge_and_the_hold_releases(monkeypatch) -> None:
+    rows = _rows(
+        (0, "hold", 0.0),
+        (15, "charge", 5.12),
+        (30, "discharge", -3.0),
+        (45, "discharge", -3.0),
+        (60, "hold", 0.0),
+    )
+    h = _Handover(monkeypatch, soc=80.4, rows=rows)
+    assert h.run(START)["financial_target"] == 80.0
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+
+
+def test_no_later_hold_releases_a_startable_charge(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_HOLD_THEN_CHARGE))
+    h.run(START)
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    assert h.coord._financial_last is None
+
+
+def test_a_remembered_target_above_the_soc_releases(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    h.soc = 79.9  # floor 79 < remembered 80
+    assert h.run(START + timedelta(minutes=15)) == {}
+    assert h.coord._financial_anchor is None
+    h2 = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h2.run(START)
+    h2.soc = 80.0  # floor 80 == target: kept
+    assert h2.run(START + timedelta(minutes=15))["financial_target"] == 80.0
+
+
+def test_unknown_soc_releases_a_charge_before_another_hold(monkeypatch) -> None:
+    h = _Handover(monkeypatch, soc=80.4, rows=_rows(*_H_C_H))
+    h.run(START)
+    h.soc = None
+    assert h.run(START + timedelta(minutes=15)) == {}
+
+
+@pytest.mark.parametrize("capacity", [None, 0.0])
+def test_unknown_capacity_still_keeps_before_another_hold(
+    monkeypatch, capacity
+) -> None:
+    h = _Handover(monkeypatch, soc=80.4, capacity=capacity, rows=_rows(*_H_C_H))
+    h.run(START)
+    assert h.run(START + timedelta(minutes=15))["financial_target"] == 80.0
+
+
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_hold_charge_hold_pattern_writes_no_end_with_the_real_writer(
+    monkeypatch, emergency
+) -> None:
+    """AC-1: hold, charge, hold, charge, hold: no end, one raise per hold row."""
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    rows = _rows(
+        (0, "hold", 0.0),
+        (15, "charge", 5.12),
+        (30, "hold", 0.0),
+        (45, "charge", 5.12),
+        (60, "hold", 0.0),
+        (75, "discharge", -3.0),
+    )
+    h = _Handover(monkeypatch, soc=60.4, rows=rows)
+    h.coord._reserve_percent_now = lambda: emergency
+    floor = emergency if emergency is not None else 10.0
+    ledger = driver.writer._real
+
+    async def feed(out) -> None:
+        until = driver.t + (out["financial_until"] - time.monotonic())
+        await _fin(driver, floor, out["financial_target"], out["soc_pct"], until=until)
+
+    levels = []
+    for minute, soc in [(0, 60.4), (16, 61.0), (31, 66.0), (46, 67.0), (61, 72.0)]:
+        h.soc = soc
+        out = h.run(START + timedelta(minutes=minute))
+        assert out, minute
+        levels.append(out["financial_target"])
+        await feed(out)
+    # The kept raise follows the rising SoC only through the hold rows.
+    assert levels == [60.0, 60.0, 66.0, 66.0, 72.0]
+    assert h.coord._financial_anchor == START
+    assert ledger.financial_end_today == 0  # no financial_end write
+    assert 1 <= ledger.financial_today <= 3  # at most one raise per hold row
+    assert driver.writer.financial_raised_level is not None
+
+
 # -- boundary of the startability rule and the real writer (#3222) ------------
 
 
