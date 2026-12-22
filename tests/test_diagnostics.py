@@ -3974,10 +3974,36 @@ def test_diagnostics_finance_days_rows() -> None:
         "reason",
         "seal_gap_days",
         "return_levels",
+        "recurring_faults",
     }
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     json.dumps(block)
+
+
+def test_diagnostics_finance_days_recurring_faults() -> None:
+    """Same cause on two stored days is flagged; the empty store has a reason."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    rows = [
+        {**_finance_row(d, "v1", 1.0), "fault_causes": {"not_executed": 0.5}}
+        for d in ("2026-12-09", "2026-12-10")
+    ]
+    block = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+    )
+    cause = block["recurring_faults"]["causes"][0]
+    assert cause["flagged"] is True
+    assert cause["annualised_eur"] == 182.5
+    json.dumps(block)
+    empty = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([]))
+    )
+    assert empty["recurring_faults"]["causes"] == []
+    assert empty["recurring_faults"]["reason"]
 
 
 def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
@@ -4007,6 +4033,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "reason",
         "seal_gap_days",
         "return_levels",
+        "recurring_faults",
     }
 
 
@@ -4117,6 +4144,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "reason",
         "seal_gap_days",
         "return_levels",
+        "recurring_faults",
     }
 
 
