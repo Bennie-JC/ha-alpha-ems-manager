@@ -80,6 +80,7 @@ from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
+from .ems.forecast.device_demand import MIN_DAYS
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.efficiency_resolve import rejected_estimate
@@ -150,6 +151,7 @@ from .ems_runner import (
     boiler_legionella_report,
     boiler_planning_state,
 )
+from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
@@ -399,6 +401,42 @@ def _curtailment_block(coordinator: Any) -> dict[str, Any]:
 def _sigma_source(coordinator: Any) -> str:
     """``learned`` when the runner uses a learned sigma table, else ``default``."""
     return "learned" if learned_sigma_table(coordinator) is not None else "default"
+
+
+EV_SESSIONS_LISTED = 5
+
+
+def _ev_sessions_block(coordinator: Any) -> dict[str, Any]:
+    """Counts and the newest few EV sessions; unknown stays null, never 0."""
+    raw = getattr(coordinator, "ev_sessions", None)
+    sessions = [s for s in (raw if isinstance(raw, (list, tuple)) else []) if s]
+    sessions.sort(key=lambda s: s.start)
+    known = [s for s in sessions if s.available_min is not None]
+
+    def _iso(moment: Any) -> str | None:
+        return None if moment is None else moment.isoformat()
+
+    def _num(value: Any, digits: int) -> float | None:
+        return None if value is None else round(value, digits)
+
+    newest = [
+        {
+            "start": _iso(s.start),
+            "plug_in": _iso(s.plug_in),
+            "unplug": _iso(s.unplug),
+            "available_min": _num(s.available_min, 1),
+            "charging_min": _num(s.charging_min, 1),
+            "kwh": _num(s.kwh, 3),
+            "window_known": s.available_min is not None,
+        }
+        for s in reversed(sessions[-EV_SESSIONS_LISTED:])
+    ]
+    return {
+        "total": len(sessions),
+        "window_known": len(known),
+        "window_unknown": len(sessions) - len(known),
+        "newest": newest,
+    }
 
 
 def _cop_status(coordinator: Any) -> str:
@@ -1589,7 +1627,20 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             coordinator, entry_options(coordinator)
         ),
         "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
+        "boiler_role": boiler_role_evidence(
+            _store_records(coordinator),
+            getattr(coordinator, "_role_entities", None),
+            int(MIN_DAYS),
+            isinstance(learned.get("boiler"), dict)
+            and learned["boiler"].get("kwh_per_day") is not None,
+        ),
     }
+
+
+def _store_records(coordinator: AlphaEmsCoordinator) -> list[Any]:
+    """Return the stored day records, empty when the store is unavailable."""
+    days = getattr(getattr(coordinator, "store", None), "days", None)
+    return list(days.values()) if isinstance(days, dict) else []
 
 
 def _pv_site_report(
@@ -3436,6 +3487,7 @@ async def async_get_config_entry_diagnostics(
             "sigma": _sigma_source(coordinator),
             "cop_status": _cop_status(coordinator),
         }
+    report["ev_sessions"] = _ev_sessions_block(coordinator)
     learned = getattr(coordinator, "ems_learned", None)
     gate = read_gate(learned) if isinstance(learned, LearnedState) else None
     if gate is not None and gate["last_day"] is not None:

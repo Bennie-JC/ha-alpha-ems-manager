@@ -6,8 +6,11 @@ from typing import Any
 
 import pytest
 import voluptuous as vol
+import voluptuous_serialize
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.config_flow import _EV_VEHICLE_KEYS
@@ -23,9 +26,11 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONFIG_ENTRY_VERSION,
     DEFAULT_EV_PLANNING_ENABLED,
+    DEFAULT_EV_SHADOW_JOINT_ENABLED,
 )
 from custom_components.alpha_ems_manager.ems.ev.const import (
     CONF_EV_CHARGE_SWITCH_ENTITY,
@@ -56,6 +61,7 @@ WRITE_KEYS = {
 EV_KEYS = {
     CONF_EV_POWER_ENTITY,
     CONF_EV_PLANNING_ENABLED,
+    CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_MAX_CURRENT_A,
@@ -78,6 +84,7 @@ async def open_ev(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
 
 def test_planning_default_is_off_and_version_unchanged() -> None:
     assert DEFAULT_EV_PLANNING_ENABLED is False
+    assert DEFAULT_EV_SHADOW_JOINT_ENABLED is False
     assert CONFIG_ENTRY_VERSION == 2
 
 
@@ -96,6 +103,7 @@ async def test_the_form_shows_defaults_with_planning_off(
         str(k): k.default() for k in schema.schema if k.default is not vol.UNDEFINED
     }
     assert defaults[CONF_EV_PLANNING_ENABLED] is False
+    assert defaults[CONF_EV_SHADOW_JOINT_ENABLED] is False
     assert not WRITE_KEYS & {str(k) for k in schema.schema}
     assert CONF_EV_CONTROL_ENABLED not in {str(k) for k in schema.schema}
 
@@ -362,3 +370,32 @@ async def test_vehicle_step_rejects_invalid_combinations(
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
+
+
+@pytest.mark.parametrize("value", [True, False])
+async def test_shadow_joint_option_round_trips_and_serialises(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, value: bool
+) -> None:
+    result = await open_ev(hass, setup_integration.entry_id)
+    # Serialise the form the way the frontend does (lesson 5eff5ec0).
+    serialised = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(serialised)
+    field = next(f for f in serialised if f["name"] == CONF_EV_SHADOW_JOINT_ENABLED)
+    assert field["required"] is True
+    assert field["default"] is False
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: False,
+            CONF_EV_SHADOW_JOINT_ENABLED: value,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 7400,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_EV_SHADOW_JOINT_ENABLED] is value
+    assert setup_integration.options[CONF_EV_CONTROL_STAGE] == "shadow"

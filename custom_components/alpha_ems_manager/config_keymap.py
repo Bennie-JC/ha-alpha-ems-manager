@@ -113,6 +113,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "ev_power_max_w",
         "ev_power_min_w",
         "ev_required_energy_kwh",
+        "ev_shadow_joint_enabled",
         "ev_soc_max_age_min",
         "export_floor_eur_kwh",
         "export_uncertainty_cap_eur_per_kwh",

@@ -448,6 +448,7 @@
         "data": {
           "ev_power_entity": "EV charger power (optional)",
           "ev_planning_enabled": "Plan EV charging",
+          "ev_shadow_joint_enabled": "EV shadow joint solve (advanced)",
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
           "ev_max_current_a": "Maximum charge current",
@@ -491,6 +492,7 @@
         "data_description": {
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
+          "ev_shadow_joint_enabled": "Off by default. Runs a separate shadow solve; never changes charger writes.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
