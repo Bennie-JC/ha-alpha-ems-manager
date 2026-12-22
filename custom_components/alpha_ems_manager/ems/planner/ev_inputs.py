@@ -47,6 +47,21 @@ KEY_IMPORT_LIMIT_KW = ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW
 
 _STEP = timedelta(minutes=15)
 
+#: Charger minimum current (A), mains voltage (V) and phase count assumed when
+#: nothing is configured (6 A x 3 phases at 230 V is about 4.14 kW).
+DEFAULT_MIN_CURRENT_A = 6.0
+DEFAULT_VOLTS = 230.0
+DEFAULT_PHASES = 3
+
+
+def charger_power_kw(
+    current_a: float = DEFAULT_MIN_CURRENT_A,
+    phases: int = DEFAULT_PHASES,
+    volts: float = DEFAULT_VOLTS,
+) -> float:
+    """Power (kW) a charger draws at ``current_a`` on ``phases`` phases."""
+    return current_a * phases * volts / 1000.0
+
 
 @dataclass(frozen=True)
 class EvState:

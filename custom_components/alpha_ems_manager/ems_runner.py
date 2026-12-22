@@ -285,8 +285,10 @@ from .ems.planner.compare import (
     window_summary,
 )
 from .ems.planner.ev_inputs import (
+    DEFAULT_MIN_CURRENT_A,
     EvState,
     _soc_fraction,
+    charger_power_kw,
     ev_spec_from_state,
     import_limit_kw,
 )
@@ -4758,8 +4760,17 @@ class ShadowRunner:
         ev = ev_spec_from_state(
             options, state, now, steps=problem.steps, step_hours=problem.step_h
         )
-        rows = ev_phase_indices(ev_phase_count(options))
-        return ev.spec, rows, import_limit_kw(options)
+        phases = ev_phase_count(options)
+        rows = ev_phase_indices(phases)
+        spec = ev.spec
+        if spec is not None:
+            try:
+                amps = float(options.get("ev_min_current_a", DEFAULT_MIN_CURRENT_A))
+            except (TypeError, ValueError):
+                amps = DEFAULT_MIN_CURRENT_A
+            min_kw = min(charger_power_kw(amps, phases), spec.power_max_kw)
+            spec = replace(spec, power_min_kw=min_kw)
+        return spec, rows, import_limit_kw(options)
 
     async def _async_shadow_joint(
         self, coordinator: Any, now: datetime, base: Any
@@ -4784,7 +4795,7 @@ class ShadowRunner:
             plan = await coordinator.hass.async_add_executor_job(
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
-            self.shadow_joint = sj.from_plan(plan, problem.step_h)
+            self.shadow_joint = sj.from_plan(plan, problem.step_h, spec.power_min_kw)
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)

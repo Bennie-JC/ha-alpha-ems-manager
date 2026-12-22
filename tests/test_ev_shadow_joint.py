@@ -6,6 +6,8 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_bridge, ems_runner
 from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
 from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
@@ -60,7 +62,7 @@ def test_ok_state_is_a_separate_solve_with_ev_energy(monkeypatch):
         "export_kwh",
     ):
         assert getattr(res, f) is not None
-    assert res.dead_band_steps is None and res.need_source is None
+    assert res.need_source is None
     joint = [p for p in calls if _has_ev(p)]
     assert len(joint) == 1  # one separate solve; the PV-only shadow has no EV
     # the executed problem never carried the EV
@@ -213,3 +215,34 @@ def test_boiler_load_with_its_legionella_rows_reaches_the_shadow_problem(
     due = seen[0].loads[0].legionella_by_step
     assert due is not None  # the legionella step is armed in the executed one
     assert boilers[0].legionella_by_step == due
+
+
+def _plan_with_ev(kw):
+    intent = SimpleNamespace(kind="ev", kw=kw)
+    other = SimpleNamespace(kind="boiler", kw=[1.0, 1.0])
+    return SimpleNamespace(
+        intents={"ev": intent, "b": other},
+        breakdown=SimpleNamespace(import_eur=1.0, export_eur=-0.5),
+        steps=[SimpleNamespace(charge_ac_kwh=0, discharge_ac_kwh=0, export_kwh=0)],
+    )
+
+
+def test_dead_band_counts_steps_below_minimum_only():
+    plan = _plan_with_ev([0.0, 2.0, 4.14, 7.0, 1.0])
+    assert sj.dead_band(plan, 0.25, 4.14) == (2, pytest.approx(0.75))
+    res = sj.from_plan(plan, 0.25, 4.14)
+    assert res.dead_band_steps == 2
+    assert res.dead_band_kwh == pytest.approx(0.75)
+    assert sj.from_plan(plan, 0.25).dead_band_steps is None
+
+
+def test_shadow_spec_gets_the_minimum_current_power_not_the_executed_one(
+    monkeypatch,
+):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord({**ON, "ev_phases": 3})
+    _run(coord)
+    ev = [x.spec for p in calls if _has_ev(p) for x in p.loads if x.spec.name == "ev"]
+    assert ev and ev[0].power_min_kw == pytest.approx(4.14)
+    res = coord.ems_shadow.shadow_joint
+    assert res.dead_band_steps is not None and res.dead_band_kwh >= 0
