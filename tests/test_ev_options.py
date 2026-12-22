@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
@@ -22,6 +23,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
+    CONF_EV_SOC_MAX_AGE_MIN,
     CONFIG_ENTRY_VERSION,
     DEFAULT_EV_PLANNING_ENABLED,
 )
@@ -60,6 +62,8 @@ EV_KEYS = {
     CONF_EV_POWER_MIN_W,
     CONF_EV_POWER_MAX_W,
     *NEW_ENTITY_KEYS,
+    CONF_EV_CONTROL_STAGE,
+    CONF_EV_SOC_MAX_AGE_MIN,
     *_EV_VEHICLE_KEYS,
 }
 
@@ -80,7 +84,9 @@ def test_planning_default_is_off_and_version_unchanged() -> None:
 async def test_the_form_shows_defaults_with_planning_off(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    assert not EV_KEYS & set(setup_integration.options)
+    # The migration already stores the stage (shadow); nothing else is stored.
+    assert not (EV_KEYS - {CONF_EV_CONTROL_STAGE}) & set(setup_integration.options)
+    assert setup_integration.options[CONF_EV_CONTROL_STAGE] == "shadow"
     result = await open_ev(hass, setup_integration.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ev"
@@ -119,8 +125,11 @@ async def test_saving_keeps_every_other_key(
 
     after = setup_integration.options
     assert {k: v for k, v in after.items() if k not in (*EV_KEYS, "value_origin")} == {
-        k: v for k, v in before_options.items() if k != "value_origin"
+        k: v
+        for k, v in before_options.items()
+        if k not in (CONF_EV_CONTROL_STAGE, "value_origin")
     }
+    assert after[CONF_EV_CONTROL_STAGE] == before_options[CONF_EV_CONTROL_STAGE]
     assert after[CONF_EV_PLANNING_ENABLED] is True
     assert CONF_EV_CONTROL_ENABLED not in after
     assert after[CONF_EV_POWER_MAX_W] == 7400
