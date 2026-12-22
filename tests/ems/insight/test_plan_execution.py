@@ -283,8 +283,8 @@ def test_signed_bias_and_summary_keys() -> None:
         "mean_abs_power_error_kw",
         "mean_grid_kw",
         "median_first_response_s",
-        "median_first_response_s",
         "executed_basis",
+        "hold_divergence",
     }
     assert summary["mean_signed_bias_kwh"] == pytest.approx(-0.5, abs=0.02)
 
