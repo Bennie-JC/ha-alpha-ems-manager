@@ -39,6 +39,7 @@ async def _step(
     target: float | None = None,
     until_s: float | None = None,
     soc: float = 90.0,
+    benefit: float | None = None,
 ) -> None:
     mono = _MONO0 + (at - T0).total_seconds()  # same scale as time.monotonic()
     await writer.async_step(
@@ -53,6 +54,7 @@ async def _step(
         financial_target=target,
         financial_until=None if until_s is None else mono + until_s,
         soc_pct=soc,
+        financial_benefit_eur=benefit,
     )
 
 
@@ -434,6 +436,44 @@ async def test_unload_with_a_raise_writes_emergency_and_without_writes_nothing(
     n = len(hub.writes)
     await coord.async_release_financial_reserve()  # raise is gone: no write
     assert len(hub.writes) == n
+
+
+async def test_unload_release_stores_its_time_and_a_late_raise_is_financial(
+    monkeypatch,
+) -> None:
+    from freezegun import freeze_time
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.backup_reserve import (
+        REASSERT_MAX_GAP_S,
+    )
+
+    monkeypatch.setattr(mod, "read_discharge_cutoff_percent", lambda hass: 10.0)
+    hub = FakeHub()
+    writer = _writer(hub)
+    coord = _coordinator(writer)
+    await _step(writer, T0, 20.0, target=80.0, until_s=6 * 3600.0)
+    released = T0 + timedelta(minutes=10)
+    with freeze_time(released):
+        await coord.async_release_financial_reserve()
+    stored = coord.saved[-1][1]
+    assert stored["released_level"] == 80
+    assert stored["released_at"] == released.isoformat()
+    # restart: the memory is restored; a raise long after the release is new
+    late = released + timedelta(seconds=REASSERT_MAX_GAP_S + 60)
+    fresh = _writer(hub)
+    fresh.restore(stored, day=DAY, now=0.0, age_s=None, now_utc=late.timestamp())
+    assert fresh._released_level == 80  # still inside the planned end
+    await _step(fresh, late, 20.0, target=80.0, until_s=3600.0, benefit=0.42)
+    entry = fresh._real.write_log[-1]
+    assert (entry["kind"], entry["benefit_eur"]) == ("financial", 0.42)
+    assert fresh._real.financial_reassert_today == 0
+    # a quick restart after the release is still a continuation
+    quick = _writer(FakeHub())
+    soon = released + timedelta(seconds=REASSERT_MAX_GAP_S - 60)
+    quick.restore(stored, day=DAY, now=0.0, age_s=None, now_utc=soon.timestamp())
+    await _step(quick, soon, 20.0, target=80.0, until_s=3600.0)
+    assert quick._real.write_log[-1]["kind"] == "financial_reassert"
 
 
 # -- wiring: async_unload_entry --------------------------------------------------
