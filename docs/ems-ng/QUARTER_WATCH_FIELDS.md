@@ -91,6 +91,21 @@ a measured power counts as missing.
 | `quarters[].soc_delta_kwh` | kWh | `(soc_end_pct - soc_start_pct) / 100 * battery_capacity_kwh`, charge positive; null when an input or the measured value is missing. The SoC samples are the first and last in the quarter, not the exact boundaries. |
 | `quarters[].soc_mismatch` | bool | True when `abs(measured_battery_kwh - soc_delta_kwh) > max(SOC_MISMATCH_FLOOR_KWH, SOC_MISMATCH_FRACTION * abs(soc_delta_kwh))` (0.3 kWh and 0.35, `ems/insight/evidence_sections.py`; the fraction absorbs conversion loss). Flag only: the measured value is never changed. Null for an unmeasured quarter. |
 | `quarters[].command_written` | bool | A battery command with a power was published for the quarter; null when unknown. |
+| `quarters[].steering` | text | Who steered the battery in the quarter, noted every cycle (latest note of the quarter wins): `lp`, `own_mode` (the live selector handed the battery to the native mode) or `recovery_gate` (own mode because of a reserve recovery or the first-action gate); null when unknown, also on rows written before this field existed. |
+| `quarters[].battery_held` | bool | True when the managed reserve's fresh read-back was at or above the SoC (`reserve_holds_soc`), false when below; null when the read-back was stale or absent or the SoC unknown. Never inferred from a target or the floor. |
+| `quarters[].value_eur` | EUR | `-measured_battery_kwh * price`. `measured_battery_kwh` is charge positive, so a discharge (negative kWh) gives a positive value delivered and a charge a negative one. Null when the quarter is unmeasured or has no price. Wear is not included. Example: `measured_battery_kwh` -0.5 at `price` 0.2 gives `value_eur` 0.1. |
+| `quarters[].held_value_eur_per_kwh` | EUR | The plan step's hold value for the quarter as returned by `hold_value_eur` (the value of keeping the battery energy for a later quarter); null when the plan step has no hold value and on rows without a plan. Example: 0.05. |
+
+### `planned_action` `native`
+
+A quarter the LP did not steer (`steering` is `own_mode` or `recovery_gate`) is
+booked with `planned_action` `native`, never `hold`: the plan was solved in
+shadow only and the inverter's own mode decided. `native` quarters are not
+counted in `hold_divergence`. A quarter without a closed plan trace (no solve
+outcome, for example `plan_missing` or `modelled_prices_only`) keeps
+`planned_action` null and still carries `steering` and `battery_held` when the
+runner noted them. A watch rule that reads `planned_action` `hold` as "the plan
+held the battery" must not read `native` that way.
 
 ## `next_action` while the LP does not steer
 

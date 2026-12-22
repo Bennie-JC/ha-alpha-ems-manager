@@ -9,7 +9,8 @@ a reason, never 0. No prices and no settings are stored.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import math
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -33,6 +34,15 @@ SOC_MISMATCH_FLOOR_KWH = 0.3
 #: Share of the SoC-implied energy that is tolerated on top: AC (measured)
 #: energy differs from DC (SoC) energy by the conversion loss.
 SOC_MISMATCH_FRACTION = 0.35
+
+
+def _is_number(value: Any) -> bool:
+    """A finite int or float (bool excluded)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def soc_cross_check(
@@ -137,6 +147,13 @@ def history_entry(
     Every field is always present; a value that was not measured is None and
     ``measured_reason`` says why (None when measured).
     ``planned_battery_kw`` is ``planned_battery_kwh / 0.25`` (charge positive).
+    ``steering`` is ``lp``, ``own_mode`` or ``recovery_gate`` and ``battery_held``
+    says the managed reserve's fresh read-back was at or above the SoC (None when
+    unknown); a quarter the LP did not steer carries ``planned_action`` ``native``.
+    ``value_eur`` is ``-measured_battery_kwh * price``: the measured kWh has
+    charge positive, so a discharge (negative kWh) is a positive value
+    delivered; None when either input is missing. ``held_value_eur_per_kwh`` is
+    the plan step's hold value per kWh (None when unknown).
     """
     planned = trace.planned_battery_kwh
     soc_delta, soc_mismatch = soc_cross_check(
@@ -144,6 +161,11 @@ def history_entry(
         trace.soc_start_pct,
         trace.soc_end_pct,
         capacity_kwh,
+    )
+    measured = trace.measured_battery_kwh
+    price = trace.price
+    value = (
+        -measured * price + 0.0 if _is_number(measured) and _is_number(price) else None
     )
     return {
         "quarter_start": trace.slot_start.astimezone(UTC).isoformat(),
@@ -163,6 +185,10 @@ def history_entry(
         "soc_delta_kwh": soc_delta,
         "soc_mismatch": soc_mismatch,
         "command_written": trace.command_written,
+        "steering": trace.steering,
+        "battery_held": trace.battery_held,
+        "value_eur": value,
+        "held_value_eur_per_kwh": trace.hold_value_eur_kwh,
     }
 
 
@@ -178,8 +204,16 @@ def merge_quarter(
 NO_TRACE_REASON = "no_trace"
 
 
-def no_trace_history_entry(slot_start: datetime) -> dict[str, Any]:
-    """A ``quarter_history`` row for a quarter that left no closed trace."""
+def no_trace_history_entry(
+    slot_start: datetime,
+    steering: str | None = None,
+    battery_held: bool | None = None,
+) -> dict[str, Any]:
+    """A ``quarter_history`` row for a quarter that left no closed trace.
+
+    ``planned_action`` stays None (never ``hold``); ``steering`` and
+    ``battery_held`` are what the runner noted for the quarter, else None.
+    """
     return {
         "quarter_start": slot_start.astimezone(UTC).isoformat(),
         "planned_action": None,
@@ -197,6 +231,10 @@ def no_trace_history_entry(slot_start: datetime) -> dict[str, Any]:
         "soc_delta_kwh": None,
         "soc_mismatch": None,
         "command_written": None,
+        "steering": steering,
+        "battery_held": battery_held,
+        "value_eur": None,
+        "held_value_eur_per_kwh": None,
     }
 
 
@@ -205,11 +243,13 @@ def missing_history_rows(
     day: str,
     tz: tzinfo,
     before: datetime | None = None,
+    steering_of: Callable[[datetime], tuple[str | None, bool | None]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """No-trace rows for the local quarters of ``day`` that have no row yet.
 
     Only quarters starting before ``before`` (all when None) are filled, and a
     key already present is never returned, so an existing row is kept.
+    ``steering_of`` maps a quarter start to its noted (steering, battery_held).
     """
     have = (existing or {}).get("quarters") or {}
     local_day = date.fromisoformat(day)
@@ -220,6 +260,7 @@ def missing_history_rows(
             break
         key = slot.astimezone(tz).strftime("%H:%M")
         if key not in have and key not in rows:
-            rows[key] = no_trace_history_entry(slot)
+            noted = steering_of(slot) if steering_of is not None else (None, None)
+            rows[key] = no_trace_history_entry(slot, *noted)
         slot += timedelta(minutes=15)
     return rows
