@@ -454,6 +454,8 @@
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
           "ev_energy_added_entity": "Energy added sensor",
+          "ev_control_stage": "Control stage",
+          "ev_soc_max_age_min": "Parked SoC maximum age",
           "ev_departure_time": "Default departure time (weekdays)",
           "ev_required_energy_kwh": "Required energy",
           "ev_battery_kwh": "Net battery capacity",
@@ -495,6 +497,8 @@
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
           "ev_energy_added_entity": "Optional. The sensor with the energy added in the current session, in kWh.",
+          "ev_control_stage": "Shadow only records what EV control would do. Real control is a separate decision.",
+          "ev_soc_max_age_min": "How old, in minutes, a car battery level may be while parked before it is no longer trusted. Default 1440 (24 hours).",
           "ev_departure_time": "The time of day by which the vehicle should be charged.",
           "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time.",
           "ev_battery_kwh": "Usable (net) battery capacity of the car, in kWh.",
@@ -956,6 +960,12 @@
     }
   },
   "selector": {
+    "ev_control_stage": {
+      "options": {
+        "shadow": "Shadow (record only)",
+        "live": "Live"
+      }
+    },
     "battery_wear_basis": {
       "options": {
         "current": "Current (calendar factor)",

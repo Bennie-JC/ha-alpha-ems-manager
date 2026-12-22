@@ -454,6 +454,8 @@
           "ev_soc_entity": "Accuniveau-sensor",
           "ev_state_entity": "Laadstatus-sensor",
           "ev_energy_added_entity": "Sensor toegevoegde energie",
+          "ev_control_stage": "Regelstadium",
+          "ev_soc_max_age_min": "Maximale leeftijd SoC bij parkeren",
           "ev_departure_time": "Standaard vertrektijd (werkdagen)",
           "ev_required_energy_kwh": "Benodigde energie",
           "ev_battery_kwh": "Netto accucapaciteit",
@@ -495,6 +497,8 @@
           "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
           "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
           "ev_energy_added_entity": "Optioneel. De sensor met de energie die in de huidige sessie is toegevoegd, in kWh.",
+          "ev_control_stage": "Schaduw legt alleen vast wat de EV-regeling zou doen. Echte regeling is een aparte beslissing.",
+          "ev_soc_max_age_min": "Maximale leeftijd in minuten van het accuniveau van de geparkeerde auto. Standaard 1440 (24 uur).",
           "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
           "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
           "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
@@ -956,6 +960,12 @@
     }
   },
   "selector": {
+    "ev_control_stage": {
+      "options": {
+        "shadow": "Schaduw (alleen vastleggen)",
+        "live": "Live"
+      }
+    },
     "battery_wear_basis": {
       "options": {
         "current": "Huidig (kalenderfactor)",
