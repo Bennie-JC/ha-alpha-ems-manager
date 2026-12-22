@@ -105,12 +105,14 @@ from .ems.assets.boiler_legionella import (
     next_cycle_due,
     window_dates,
 )
+from .ems.assets.ev import EvCharger
 from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.risk import RiskConfig
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
 )
+from .ems.ev import const as ev_c
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
 from .ems.ev.const import (
@@ -120,7 +122,9 @@ from .ems.ev.const import (
     HEALTH_OK,
     REASON_ALREADY_AT_TARGET,
 )
+from .ems.ev.expectation import session_expectation
 from .ems.ev.health import assess_reading
+from .ems.ev.limits import max_deliverable_kwh
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
 from .ems.ev.plan_view import (
     EvPlanView,
@@ -286,6 +290,9 @@ from .ems.planner.compare import (
 )
 from .ems.planner.ev_inputs import (
     DEFAULT_MIN_CURRENT_A,
+    KEY_POWER_MAX_W,
+    KEY_POWER_MIN_W,
+    REASON_NOT_CONNECTED,
     EvState,
     _soc_fraction,
     charger_power_kw,
@@ -4750,12 +4757,27 @@ class ShadowRunner:
         self.shadow_evidence.observe(verdict)
         self.shadow_value = self._shadow_value(problem, plan, live_plan)
 
+    @staticmethod
+    def _learned_ev_kwh(coordinator: Any, now: datetime) -> float:
+        """Learned EV kWh expected today from the charge sessions; 0 when unknown."""
+        try:
+            sessions = getattr(coordinator, "ev_sessions", None)
+            kwh = session_expectation(sessions, now.date(), now.date()).kwh
+            return float(kwh) if math.isfinite(kwh) and kwh > 0.0 else 0.0
+        except Exception:
+            return 0.0
+
     def _shadow_joint_spec(
         self, coordinator: Any, now: datetime, problem: Any
-    ) -> tuple[Any, tuple[int, ...], float | None]:
-        """Shadow EV spec for the joint solve; sets no executed EV state.
+    ) -> tuple[Any, tuple[int, ...], float | None, str]:
+        """Shadow EV spec for the joint solve and the source of its need.
 
-        Does not touch ``ev_reason``, ``_ev_spec`` or ``ev_charge_now``.
+        Sets no executed EV state: ``ev_reason``, ``_ev_spec`` and
+        ``ev_charge_now`` stay untouched. With a departure spec the hard
+        ``min_kwh`` is never changed; the learned expectation may only raise the
+        soft target. Without a plugged-in session the learned expectation is the
+        soft target over the whole horizon. A SoC problem (``soc_*``, #3517)
+        keeps the departure behaviour: the expectation does not override it.
         """
         options = ev_options(coordinator)
         state = read_ev_state(coordinator.hass, options, now)
@@ -4764,7 +4786,23 @@ class ShadowRunner:
         )
         phases = ev_phase_count(options)
         rows = ev_phase_indices(phases)
+        limit = import_limit_kw(options)
         spec = ev.spec
+        source = sj.NEED_SOURCE_NONE
+        soc_problem = str(ev.reason or "").startswith("soc_")
+        learned = 0.0
+        if not soc_problem and (spec is not None or ev.reason == REASON_NOT_CONNECTED):
+            learned = self._learned_ev_kwh(coordinator, now)
+        if spec is not None:
+            source = sj.NEED_SOURCE_DEPARTURE
+            soft = spec.soft_target_kwh
+            if soft is not None and learned > soft:
+                spec = replace(spec, soft_target_kwh=learned, required_kwh=learned)
+                source = sj.NEED_SOURCE_LEARNED
+        elif learned > 0.0:
+            spec = self._learned_only_spec(options, problem, learned, limit)
+            if spec is not None:
+                source = sj.NEED_SOURCE_LEARNED
         if spec is not None:
             try:
                 amps = float(options.get("ev_min_current_a", DEFAULT_MIN_CURRENT_A))
@@ -4772,7 +4810,42 @@ class ShadowRunner:
                 amps = DEFAULT_MIN_CURRENT_A
             min_kw = min(charger_power_kw(amps, phases), spec.power_max_kw)
             spec = replace(spec, power_min_kw=min_kw)
-        return spec, rows, import_limit_kw(options)
+        return spec, rows, limit, source
+
+    @staticmethod
+    def _learned_only_spec(
+        options: Mapping[str, Any], problem: Any, learned: float, limit: float | None
+    ) -> Any:
+        """Soft-only EV (no hard minimum) over the horizon; ``None`` if unusable."""
+        try:
+            p_min = float(options[KEY_POWER_MIN_W]) / 1000.0
+            p_max = float(options[KEY_POWER_MAX_W]) / 1000.0
+            eff = float(
+                options.get(
+                    ev_c.CONF_EV_CHARGE_EFFICIENCY, ev_c.DEFAULT_EV_CHARGE_EFFICIENCY
+                )
+            )
+            deliverable = max_deliverable_kwh(
+                p_max, problem.steps, problem.step_h, eff, limit
+            )
+            soft = min(learned, deliverable)
+            if not (soft > 0.0 and 0.0 <= p_min <= p_max):
+                return None
+            return EvCharger(
+                steps=problem.steps,
+                plugged_in=True,
+                departure_step=problem.steps,
+                required_kwh=soft,
+                power_min_kw=p_min,
+                power_max_kw=p_max,
+                efficiency=eff,
+                step_hours=problem.step_h,
+                min_kwh=0.0,
+                soft_target_kwh=soft,
+                shortfall_cost_eur_per_kwh=ev_c.DEFAULT_EV_SHORTFALL_EUR_PER_KWH,
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
 
     async def _async_shadow_joint(
         self, coordinator: Any, now: datetime, base: Any
@@ -4789,7 +4862,7 @@ class ShadowRunner:
             self.shadow_joint = sj.skipped(sj.REASON_EXTENDED_DISPATCH_OPEN)
             return
         try:
-            spec, rows, limit = self._shadow_joint_spec(coordinator, now, base)
+            spec, rows, limit, source = self._shadow_joint_spec(coordinator, now, base)
             if spec is None:
                 self.shadow_joint = sj.skipped(sj.REASON_NO_EV_SPEC)
                 return
@@ -4797,7 +4870,10 @@ class ShadowRunner:
             plan = await coordinator.hass.async_add_executor_job(
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
-            self.shadow_joint = sj.from_plan(plan, problem.step_h, spec.power_min_kw)
+            self.shadow_joint = replace(
+                sj.from_plan(plan, problem.step_h, spec.power_min_kw),
+                need_source=source,
+            )
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)

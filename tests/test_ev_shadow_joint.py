@@ -12,7 +12,8 @@ from custom_components.alpha_ems_manager import ems_bridge, ems_runner
 from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
 from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
 
-from .test_ems_ev_bridge import OPTS, _ev_coordinator, _run
+from .test_ems_ev_bridge import OPTS, _entity_states, _ev_coordinator, _run
+from .test_ems_shadow_runner import NOW
 
 ON = {**OPTS, "ev_shadow_joint_enabled": True}
 
@@ -62,7 +63,7 @@ def test_ok_state_is_a_separate_solve_with_ev_energy(monkeypatch):
         "export_kwh",
     ):
         assert getattr(res, f) is not None
-    assert res.need_source is None
+    assert res.need_source == "departure"
     joint = [p for p in calls if _has_ev(p)]
     assert len(joint) == 1  # one separate solve; the PV-only shadow has no EV
     # the executed problem never carried the EV
@@ -246,3 +247,157 @@ def test_shadow_spec_gets_the_minimum_current_power_not_the_executed_one(
     assert ev and ev[0].power_min_kw == pytest.approx(4.14)
     res = coord.ems_shadow.shadow_joint
     assert res.dead_band_steps is not None and res.dead_band_kwh >= 0
+
+
+# --- learned expectation as the shadow need (#3535) -------------------------
+
+
+def _sessions(kwh=10.0, days=60):
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.ev.sessions import (
+        ChargeSession,
+        season_key,
+    )
+
+    out = []
+    for i in range(1, days + 1):
+        start = NOW - timedelta(days=i)
+        out.append(
+            ChargeSession(
+                start=start,
+                weekday=start.weekday(),
+                start_hour=18,
+                kwh=kwh,
+                peak_kw=7.0,
+                season=season_key(start),
+            )
+        )
+    return out
+
+
+def _spec_spy(monkeypatch):
+    """Record the EvCharger handed to the shadow joint problem."""
+    specs = []
+    real = ems_runner.shadow_joint_problem
+
+    def spy(base, spec, rows, limit):
+        specs.append(spec)
+        return real(base, spec, rows, limit)
+
+    monkeypatch.setattr(ems_runner, "shadow_joint_problem", spy)
+    return specs
+
+
+def _soc_coord(soc_state="10", *, charger="on", changed=None, extra=None):
+    opts = {
+        **ON,
+        "ev_soc_entity": "sensor.soc",
+        "ev_battery_kwh": 60.0,
+        "ev_min_soc": 0.2,
+        "ev_target_soc": 0.8,
+        **(extra or {}),
+    }
+    coord, solved = _coord(opts, state=charger)
+    at = NOW if changed is None else changed
+    coord.hass.states.get.side_effect = _entity_states(
+        {"binary_sensor.stub_charger": (charger, at), "sensor.soc": (soc_state, at)}
+    )
+    return coord, solved
+
+
+def _learned_kwh():
+    from custom_components.alpha_ems_manager.ems.ev.expectation import (
+        session_expectation,
+    )
+
+    return session_expectation(_sessions(), NOW.date(), NOW.date()).kwh
+
+
+def test_departure_min_kwh_is_independent_of_the_learned_value(monkeypatch):
+    specs = _spec_spy(monkeypatch)
+    mins = []
+    for sessions in ([], _sessions(kwh=5.0), _sessions(kwh=200.0)):
+        coord, _ = _soc_coord()
+        coord.ev_sessions = sessions
+        _run(coord)
+        spec = specs[-1]
+        mins.append(spec.min_kwh)
+        assert coord.ems_shadow.shadow_joint.status == "ok"
+    assert mins[0] > 0 and mins[0] == mins[1] == mins[2]
+
+
+def test_learned_value_only_raises_the_soft_target_with_a_departure(monkeypatch):
+    specs = _spec_spy(monkeypatch)
+    coord, _ = _soc_coord()
+    _run(coord)
+    base = specs[-1]
+    assert coord.ems_shadow.shadow_joint.need_source == "departure"
+    coord, _ = _soc_coord()
+    coord.ev_sessions = _sessions(kwh=200.0)
+    _run(coord)
+    raised = specs[-1]
+    assert raised.soft_target_kwh > base.soft_target_kwh
+    assert raised.min_kwh == base.min_kwh
+    assert coord.ems_shadow.shadow_joint.need_source == "learned"
+    coord, _ = _soc_coord()
+    coord.ev_sessions = _sessions(kwh=0.5)  # below the departure need: no change
+    _run(coord)
+    low = specs[-1]
+    assert low.soft_target_kwh == base.soft_target_kwh
+    assert coord.ems_shadow.shadow_joint.need_source == "departure"
+
+
+def test_without_a_session_the_learned_expectation_is_the_soft_target(monkeypatch):
+    specs = _spec_spy(monkeypatch)
+    coord, solved = _coord(ON, state="off")
+    coord.ev_sessions = _sessions()
+    _run(coord)
+    spec = specs[-1]
+    res = coord.ems_shadow.shadow_joint
+    assert res.status == "ok" and res.need_source == "learned"
+    assert spec.soft_target_kwh == pytest.approx(_learned_kwh())
+    assert spec.min_kwh == 0.0
+    assert spec.power_min_kw == pytest.approx(4.14) or spec.power_min_kw > 0
+    assert not any(_has_ev(p) for p in solved)
+
+
+def test_without_a_session_and_without_learning_it_still_skips(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON, state="off")
+    coord.ev_sessions = _sessions(days=2)  # too few sessions: expectation is 0
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.reason == "no_ev_spec"
+    assert coord.ems_shadow.shadow_joint.need_source is None
+    assert not [p for p in calls if _has_ev(p)]
+
+
+def test_stale_soc_is_not_overridden_by_the_expectation(monkeypatch):
+    from datetime import UTC, datetime
+
+    calls = _spy(monkeypatch)
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    coord, _ = _soc_coord(changed=old)
+    coord.ev_sessions = _sessions(kwh=200.0)
+    _run(coord)
+    assert coord.ems_shadow.ev_reason == "soc_stale"
+    assert coord.ems_shadow.shadow_joint.reason == "no_ev_spec"
+    assert not [p for p in calls if _has_ev(p)]
+    # stale SoC with a manual fallback keeps the departure need, never raised
+    coord, _ = _soc_coord(changed=old, extra={"ev_manual_kwh": 12.0})
+    coord.ev_sessions = _sessions(kwh=200.0)
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.need_source == "departure"
+
+
+def test_executed_plan_is_identical_with_and_without_learned_data():
+    for charger in ("on", "off"):
+        plain, solved_plain = _coord(ON, state=charger)
+        learned, solved_learned = _coord(ON, state=charger)
+        learned.ev_sessions = _sessions(kwh=200.0)
+        _run(plain)
+        _run(learned)
+        assert solved_learned == solved_plain
+        for attr in ("ev_reason", "_ev_spec", "ev_plan", "ev_source"):
+            assert getattr(learned.ems_shadow, attr) == getattr(plain.ems_shadow, attr)
+        learned.hass.services.async_call.assert_not_called()

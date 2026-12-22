@@ -18,6 +18,11 @@ REASON_RECOGNITION_NOT_OK = "recognition_not_ok"
 REASON_EXTENDED_DISPATCH_OPEN = "extended_dispatch_open"
 REASON_NO_EV_SPEC = "no_ev_spec"
 
+#: Where the shadow EV need came from (``ShadowJointResult.need_source``).
+NEED_SOURCE_LEARNED = "learned"
+NEED_SOURCE_DEPARTURE = "departure"
+NEED_SOURCE_NONE = "none"
+
 
 @dataclass(frozen=True)
 class ShadowJointResult:
@@ -26,7 +31,7 @@ class ShadowJointResult:
     ``dead_band_steps`` counts the EV steps with ``0 < p < minimum`` (the LP only
     relaxes the minimum, so the shadow cost is a lower bound) and
     ``dead_band_kwh`` is the energy a charger clamping them to off would lose.
-    Both are ``None`` without a minimum. ``need_source`` stays ``None`` here.
+    Both are ``None`` without a minimum. ``need_source`` is set by the runner.
     """
 
     status: str
