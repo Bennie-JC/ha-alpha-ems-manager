@@ -149,6 +149,7 @@ from .const import (
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_RETURNING,
+    BATTERY_POWER_NOISE_FLOOR_W,
     BOOKING_SKIP_NO_OPEN_QUARTER,
     BOOKING_SKIP_NO_OWNERSHIP,
     BOOKING_SKIP_NOT_MEASURABLE,
@@ -652,7 +653,10 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
-from .ems.insight.battery_flow_meter import BatteryFlowMeter
+from .ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+    floor_battery_power_noise,
+)
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
@@ -12195,7 +12199,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.battery_flow_meter is not None
             or self._battery_charge_accumulator is not None
         ):
-            power = self._canonical_battery_power_w()
+            # One noise floor for both accounting feeds; steering, the reserve
+            # guards and the power sensor keep reading the raw value.
+            power = floor_battery_power_noise(
+                self._canonical_battery_power_w(), BATTERY_POWER_NOISE_FLOOR_W
+            )
         if self.battery_flow_meter is not None:
             self.battery_flow_meter.add_sample(moment, power)
 
