@@ -1118,6 +1118,22 @@ def shadow_pv_only_problem(problem: Problem) -> Problem:
     return replace(problem, pv_only_charge=(True,) * problem.steps)
 
 
+def shadow_joint_problem(
+    base: Problem,
+    ev_spec: Any,
+    phases: tuple[int, ...] | None = None,
+    max_import_kw: float | None = None,
+) -> Problem:
+    """EV-free ``base`` (boiler already in its loads) plus the shadow EV spec.
+
+    For the shadow solve only; ``base`` is not touched and the boiler load is
+    reused as the executed path built it.
+    """
+    if max_import_kw is not None:
+        base = replace(base, max_import_kw=max_import_kw)
+    return JointProblemBuilder(base).add_ev(ev_spec, phases=phases).build()
+
+
 def _arbitrage_block(
     snap: BridgeSnapshot, steps: int
 ) -> tuple[bool, tuple[bool, ...] | None]:
