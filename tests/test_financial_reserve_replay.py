@@ -118,6 +118,11 @@ async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
         else _ANCHOR + timedelta(minutes=1, seconds=FINANCIAL_MAX_RAISE_S)
     )
     max_fin = max_total = 0
+    writes_prev = len(s.hub.writes)
+    anchor_prev = None
+    first_cap = _ANCHOR + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+    charge_fin_writes = 0
+    refresh_at: list[int] = []
     for i in range(_FIRST_DISCHARGE):
         now = _ANCHOR + timedelta(minutes=15 * i + 1)
         s.coord.decision_explanation = SimpleNamespace(
@@ -138,6 +143,26 @@ async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
         max_total = max(max_total, counters["writes_today"])
         assert counters["writes_today_financial"] <= FINANCIAL_MAX_WRITES_PER_DAY, i
         assert counters["writes_today"] <= MAX_WRITES_PER_DAY, i
+        # The daily counters reset at midnight: count the register writes.
+        new_writes = len(s.hub.writes) - writes_prev
+        writes_prev = len(s.hub.writes)
+        if new_writes and i in _CHARGE_QUARTERS:
+            charge_fin_writes += new_writes
+        # The refresh is the new anchor of the raise after the 12 h limit: the
+        # level is unchanged, so no register write is needed, but the end moves
+        # and stays at most FINANCIAL_MAX_RAISE_S after the refresh.
+        anchor_now = s.coord._financial_anchor
+        if (
+            anchor_now != anchor_prev
+            and anchor_now is not None
+            and anchor_prev is not None
+            and now >= first_cap
+        ):
+            refresh_at.append(i)
+            until = datetime.fromisoformat(counters["financial_until"])
+            assert until <= now + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
+            assert new_writes == 0, "the refresh needs no extra write"
+        anchor_prev = anchor_now
         if now < cap_end:
             ends_in_window = ends
             assert ends == 0, f"financial_end written in quarter {i}"
@@ -153,6 +178,8 @@ async def _replay(s, emergency, *, until_discharge: bool = False) -> dict:
         "max_fin": max_fin,
         "max_total": max_total,
         "held": held,
+        "charge_fin_writes": charge_fin_writes,
+        "refresh_at": refresh_at,
     }
 
 
@@ -171,15 +198,6 @@ async def test_overnight_charge_and_hold_sequence_is_never_released(
     assert all(level is not None for level in out["held"].values())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known gap: the raise follows the rising SoC after each charge quarter "
-        "and uses up the daily plan slots; at the 12 h raise limit the hold ends "
-        "and cannot be re-raised, so it is unprotected until the discharge. "
-        "Fixing it needs a decision on the raise limit or the write budget."
-    ),
-)
 @pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
 async def test_hold_lasts_until_the_valuable_discharge(
     setup,  # noqa: F811
@@ -191,6 +209,13 @@ async def test_hold_lasts_until_the_valuable_discharge(
     out = await _replay(setup, emergency, until_discharge=True)
     assert out["ends"] == 0
     assert all(level is not None for level in out["held"].values())
+    # The write budget holds after every quarter (asserted in the replay), the
+    # charge quarters spend at most one financial write and the 12 h limit is
+    # followed by exactly one refresh write.
+    assert out["max_fin"] <= FINANCIAL_MAX_WRITES_PER_DAY
+    assert out["max_total"] <= MAX_WRITES_PER_DAY
+    assert out["charge_fin_writes"] <= 1
+    assert len(out["refresh_at"]) == 1
 
 
 async def test_replay_fails_without_the_keep_through_charge_decision(
@@ -206,3 +231,53 @@ async def test_replay_fails_without_the_keep_through_charge_decision(
     monkeypatch.setattr(mod, "next_hold_window", lambda *a, **k: None)
     with pytest.raises(AssertionError, match="financial_end written in quarter"):
         await _replay(setup, 20.0)
+
+
+async def test_replay_fails_without_keep_through_charge(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Mutation (a): the charge-following keep reverted spends the slots."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(mod, "charge_before_discharge", lambda *a, **k: False)
+    with pytest.raises(AssertionError):
+        await _replay(setup, 20.0, until_discharge=True)
+
+
+async def test_replay_fails_without_refresh_at_the_cap(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Mutation (b): no refresh at the cap leaves the reserve released."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(mod, "next_value_discharge", lambda *a, **k: None)
+    with pytest.raises(AssertionError):
+        await _replay(setup, 20.0, until_discharge=True)
+
+
+async def test_cap_releases_when_no_discharge_is_ahead(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """No value discharge ahead: no refresh write, the raise ends at the cap."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(mod, "next_value_discharge", lambda *a, **k: None)
+    out = await _replay(setup, 20.0)  # asserts no end up to the cap
+    assert out["refresh_at"] == []
+    writer = setup.coord.backup_reserve
+    assert writer.financial_raised_level is None  # released at the cap
+
+
+async def test_no_refresh_when_the_slot_is_spent(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """A spent daily slot budget gives no refresh and no extra write."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    writer = setup.coord.backup_reserve
+    monkeypatch.setattr(
+        type(writer), "financial_raise_allowed", lambda self, w, t: False
+    )
+    with pytest.raises(AssertionError):
+        await _replay(setup, 20.0, until_discharge=True)
+    assert writer.snapshot()["writes_today_financial"] <= 2

@@ -644,11 +644,13 @@ from .ems.execution.export_gate import (
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import (
     charge_ahead,
+    charge_before_discharge,
     charge_row_now,
     financial_reserve_target,
     hold_window_protects_charge,
     hold_window_seconds,
     next_hold_window,
+    next_value_discharge,
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -3873,6 +3875,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._financial_last = None
             return {}
         target, until = result
+        # While a raise is in place and another charge row follows before the
+        # next value discharge, the SoC still rises: keep the remembered level
+        # instead of spending a daily write slot on every charge quarter. The
+        # new level is written once, after the last charge (never above SoC:
+        # the writer caps the level at the actual SoC).
+        remembered = getattr(self, "_financial_last", None)
+        if (
+            remembered is not None
+            and getattr(self, "_financial_anchor", None) is not None
+            and target > remembered[0]
+            and charge_before_discharge(rows, now)
+        ):
+            target = int(remembered[0])
         # A spent daily budget cannot carry a new or changed raise: hand over
         # only a raise that is already in place at its level (no write needed).
         writer = getattr(self, "backup_reserve", None)
@@ -3951,7 +3966,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             anchor = self._financial_anchor = now
         cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
         if now >= cap:
-            return {}
+            # The plan still holds and a value discharge lies ahead: one
+            # refresh raise inside the daily budget (a slot is kept back for it
+            # by the charge-following keep above). Each raise still ends at
+            # most FINANCIAL_MAX_RAISE_S after it is written.
+            if (
+                writer is None
+                or next_value_discharge(rows, now) is None
+                or not writer.financial_raise_allowed(True, now.timestamp())
+            ):
+                return {}
+            anchor = self._financial_anchor = now
+            cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
         until = min(until, cap)
         previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
