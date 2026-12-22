@@ -230,6 +230,46 @@ The daily figures of the last closed day can differ in sign and size on purpose:
 baseline cost minus realised cost. They differ in the SoC revaluation, the baseline
 definition and the day boundary, so do not compare them one to one.
 
+### From `saving_vs_baseline_eur` to `net_result_eur`
+
+Do not read `saving_vs_baseline_eur` and `net_result_eur` as one chain. The report's
+`saving_vs_baseline_eur` is `baseline_cost_eur - realised_cost_eur`. On the stored day
+row `baseline_cost_eur` is `plain_self_consumption_cost_eur`, a simulated plain
+self-consumption baseline, and `realised_cost_eur` is `actual_net_cost_eur`. No field
+splits the difference between that simulated baseline and the measured
+`cost_without_battery_eur`, so the bridge below starts one step later, from the row's
+measured saving `cost_without_battery_eur - actual_net_cost_eur`.
+
+Signs: `wear_eur` and `conversion_loss_eur` are positive costs; every other term is a
+return (positive is a gain).
+
+| Step | Field | Sign | Synthetic example (EUR) |
+|---|---|---|---|
+| Start: measured cost without battery minus realised cost | `cost_without_battery_eur - actual_net_cost_eur` | return | 1.20 |
+| plus the gap between the two zero-measurements | `baseline_gap_eur` | return | +0.35 |
+| = realised cash saving, net of the conversion loss | `cash_saving_eur` | return | 1.55 |
+| plus the conversion loss (already inside the grid flows) | `conversion_loss_eur` | positive amount | +0.10 |
+| = gross cash saving | `gross_cash_saving_eur` | return | 1.65 |
+| minus the conversion loss again | `conversion_loss_eur` | positive amount | -0.10 |
+| minus battery wear | `wear_eur` | positive cost | -0.30 |
+| plus the value of the stored energy | `stored_value_eur` | return | +0.45 |
+| = net result | `net_result_eur` | return | **1.70** |
+
+Short form: `net_result_eur = (cost_without_battery_eur - actual_net_cost_eur) +
+baseline_gap_eur - wear_eur + stored_value_eur` (1.20 + 0.35 - 0.30 + 0.45 = 1.70). The
+conversion loss cancels, so it is not subtracted twice.
+
+Two differences are **not** captured by any field: the difference between the report's
+`saving_vs_baseline_eur` (simulated `plain_self_consumption_cost_eur` baseline) and the
+row's measured `cost_without_battery_eur - actual_net_cost_eur`, and the day boundary.
+The day-boundary difference is derived from the documentation and is not verified in
+code.
+
+`stored_value_eur` values the change in stored energy, `soc_end_kwh - soc_start_kwh`,
+at `stored_value_rate_eur_kwh`. `price_revaluation_eur` (the repricing of the opening
+stock) is information only and is **not** a term of this bridge. The numbers above are
+synthetic, not an installation's figures.
+
 ### So which amounts may you add?
 
 There is an attribute for that: **`figure_basis`**. It names the basis of every amount on
