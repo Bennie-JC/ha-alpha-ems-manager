@@ -364,3 +364,42 @@ def test_shadow_missed_round_trips_through_encode_decode() -> None:
     assert (
         day_history.decode_row({"date": "x", "shadow_missed": 3}).shadow_missed is None
     )
+
+
+def test_missed_split_fields_parts_and_failure_reason() -> None:
+    regret = {
+        "split": "computed",
+        "components": {
+            "execution": {"value": 0.25},
+            "forecast": {"value": 0.125},
+            "model_threshold": {"value": 0.0625},
+        },
+    }
+    values, reasons = day_history.missed_split_fields(regret)
+    assert values == {"missed_execution_eur": 0.25, "missed_planning_eur": 0.1875}
+    assert reasons == {}
+    failed = {
+        "split": "unavailable",
+        "failed_step": "issued",
+        "failure_reasons": {"issued": "no_issued_plan"},
+    }
+    values, reasons = day_history.missed_split_fields(failed)
+    assert set(values.values()) == {None}
+    assert reasons == {"missed_execution_eur": "no_issued_plan"}
+    _, reasons = day_history.missed_split_fields({"split": "unavailable"})
+    assert reasons == {"missed_execution_eur": "not_computed"}
+    assert day_history.missed_split_fields(None) == (
+        {"missed_execution_eur": None, "missed_planning_eur": None},
+        {},
+    )
+
+
+def test_split_fields_round_trip_and_old_rows_decode_to_none() -> None:
+    row = day_history.FinanceDay(
+        date="2026-12-15", missed_execution_eur=0.5, missed_planning_eur=0.25
+    )
+    back = day_history.decode_row(day_history.encode_row(row))
+    assert (back.missed_execution_eur, back.missed_planning_eur) == (0.5, 0.25)
+    old = day_history.decode_row({"date": "2026-12-01", "missed_eur": 1.0})
+    assert old.missed_execution_eur is None and old.missed_planning_eur is None
+    assert old.missed_eur == 1.0

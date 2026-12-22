@@ -30,6 +30,7 @@ from ..ems.insight.daily_evaluation import read_record as read_evaluation_record
 from ..ems.insight.day_history import (
     EVALUATION_FIELDS,
     evaluation_fields,
+    missed_split_fields,
     rolling_missed,
 )
 from ..ems.insight.findings import SECTION_FINDINGS, build_findings
@@ -223,6 +224,29 @@ def apply_shadow_missed(coord: Any, day: date | str) -> bool:
         return False
 
 
+def apply_missed_split(coord: Any, day: date | str) -> bool:
+    """Store the execution/planning split of ``day`` in its row (never raises).
+
+    Reads the stored ``regret`` section; only absent values are set. Called
+    after the regret is stored and after a row is sealed, so both orders of
+    close and seal are covered.
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        regret = (evidence.get_day(iso) or {}).get(SECTION_REGRET)
+        if not isinstance(regret, dict):
+            return False
+        values, reasons = missed_split_fields(regret)
+        return bool(finance.complete_extra_fields(iso, values, reasons))
+    except Exception:
+        _LOGGER.debug("Missed split of %s not stored", day, exc_info=True)
+        return False
+
+
 def _regime_of(local_date: date) -> str:
     return (
         REGIME_NETTING
@@ -249,7 +273,8 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
         if evaluation is not None:
             values, reasons = evaluation_fields(evaluation)
             changed = bool(finance.complete_row(iso, values, reasons))
-        return apply_shadow_missed(coord, iso) or changed
+        split = apply_missed_split(coord, iso)
+        return apply_shadow_missed(coord, iso) or split or changed
     except Exception:
         _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
         return False
@@ -499,6 +524,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             regret = unavailable_record(type(err).__name__, len(inputs.actuals))
         _store_regret(coord, day, regret)
         _store_findings(coord, day, regret)
+        complete_finance_row(coord, day)
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:
                 coord.insight_reports[

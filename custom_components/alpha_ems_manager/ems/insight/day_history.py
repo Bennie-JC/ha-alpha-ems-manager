@@ -59,6 +59,10 @@ EXTRA_FIELDS = (
     "tariff",
     # Shadow signal: rolling missed value per regime (nothing reads it).
     "shadow_missed",
+    # Missed value split (regret ladder): planned but not executed, and the
+    # structural hindsight gap (forecast + model threshold).
+    "missed_execution_eur",
+    "missed_planning_eur",
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
 DICT_EXTRA_FIELDS = ("shadow_missed",)
@@ -112,6 +116,9 @@ class FinanceDay:
     tariff: str | None = None
     #: ``rolling_missed`` result: 7d and 30d sums per regime; information only.
     shadow_missed: dict[str, Any] | None = None
+    #: Missed value split: planned but not executed, and the hindsight gap.
+    missed_execution_eur: float | None = None
+    missed_planning_eur: float | None = None
     reasons: dict[str, str] = field(default_factory=dict)
     schema: int = SCHEMA
 
@@ -318,6 +325,47 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
         **values,
         **extras,
     )
+
+
+REASON_NOT_COMPUTED = "not_computed"
+
+
+def missed_split_fields(
+    regret: Mapping[str, Any] | None,
+) -> tuple[dict[str, float | None], dict[str, str]]:
+    """The execution/planning split of the stored ``regret`` section of a day.
+
+    Parts are taken as the ladder rounded them (never rounded again). When the
+    split is not computed both are ``None`` and ``reasons`` carries the stored
+    failure reason of the failed step (never a guess).
+    """
+    empty: dict[str, float | None] = {
+        "missed_execution_eur": None,
+        "missed_planning_eur": None,
+    }
+    if not isinstance(regret, Mapping):
+        return empty, {}
+    try:
+        if regret.get("split") == "computed":
+            comps = regret["components"]
+            values = {
+                "missed_execution_eur": _finite(comps["execution"]["value"]),
+                "missed_planning_eur": None,
+            }
+            fc = _finite(comps["forecast"]["value"])
+            mt = _finite(comps["model_threshold"]["value"])
+            if fc is not None and mt is not None:
+                values["missed_planning_eur"] = fc + mt
+            if None not in values.values():
+                return values, {}
+    except (KeyError, TypeError):
+        pass
+    reasons = regret.get("failure_reasons")
+    step = regret.get("failed_step")
+    reason = (
+        reasons.get(step) if isinstance(reasons, Mapping) and step is not None else None
+    )
+    return empty, {"missed_execution_eur": str(reason or REASON_NOT_COMPUTED)}
 
 
 #: Rolling windows of the shadow signal, in local days up to and including the day.
