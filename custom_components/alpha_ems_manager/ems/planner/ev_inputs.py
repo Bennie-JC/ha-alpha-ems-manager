@@ -65,6 +65,8 @@ class EvState:
     charge_now: bool = False
     #: Option key that decided ``connected`` (diagnostics), else None.
     connected_source: str | None = None
+    #: Age of the SoC reading in minutes (from ``last_changed``), else None.
+    soc_age_min: float | None = None
 
 
 @dataclass(frozen=True)
