@@ -127,6 +127,61 @@ def build_days(
     return days, skipped
 
 
+#: Base-load band: needs this many scored days per 6 hour block, else no band.
+SPREAD_MIN_DAYS = 14
+#: Backtest window (days) for the band.
+SPREAD_WINDOW_DAYS = 28
+#: Cap on the relative half-width of the band (+-60 %).
+SPREAD_CAP = 0.6
+
+
+def base_error_spread(
+    days: Sequence[BacktestDay],
+    window: int = SPREAD_WINDOW_DAYS,
+    min_days: int = SPREAD_MIN_DAYS,
+    cap: float = SPREAD_CAP,
+) -> list[tuple[float, float]] | None:
+    """Relative error quantiles per 6 hour block of the learned base forecast.
+
+    Per scored day and block: ``actual / forecast - 1`` of the block sums, for
+    the last ``window`` days. Returns per block ``(low, high)`` with
+    ``-cap <= low <= 0 <= high <= cap`` (the 10 % and 90 % quantiles), or
+    ``None`` when any block has fewer than ``min_days`` scored days.
+    """
+    rel: list[list[float]] = [[] for _ in range(BLOCKS)]
+    start = max(1, len(days) - window)
+    for idx in range(start, len(days)):
+        target = days[idx]
+        fc = learned_forecast(days[:idx], target)
+        for b in range(BLOCKS):
+            sl = slice(b * BLOCK_SLOTS, (b + 1) * BLOCK_SLOTS)
+            pairs = [
+                (y, f)
+                for y, f in zip(target.base[sl], fc[sl], strict=True)
+                if math.isfinite(y) and math.isfinite(f)
+            ]
+            if len(pairs) < BLOCK_SLOTS:
+                continue
+            total_f = sum(f for _, f in pairs)
+            if total_f > 0.0:
+                rel[b].append(sum(y for y, _ in pairs) / total_f - 1.0)
+    if any(len(r) < min_days for r in rel):
+        return None
+    out = []
+    for r in rel:
+        lo, hi = sorted(_quantile(r, q) for q in (0.1, 0.9))
+        out.append((min(0.0, max(-cap, lo)), max(0.0, min(cap, hi))))
+    return out
+
+
+def _quantile(values: Sequence[float], q: float) -> float:
+    ordered = sorted(values)
+    pos = q * (len(ordered) - 1)
+    lo = math.floor(pos)
+    hi = min(lo + 1, len(ordered) - 1)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
+
+
 def _score_day(
     actual: Slots, forecast: Slots
 ) -> tuple[float, float, list[float], list[int]]:

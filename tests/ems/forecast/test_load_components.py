@@ -786,3 +786,74 @@ def test_bias_non_finite_and_bad_rows_are_dropped():
     assert len(b.to_dict()["base"]) == MIN_ERRORS_FOR_BAND
     assert b.correction("base") == 2.0
     assert "other" not in b.to_dict()
+
+
+# --- base-load band from the backtest spread -------------------------------
+from custom_components.alpha_ems_manager.ems.forecast.backtest import (  # noqa: E402
+    SPREAD_CAP,
+    BacktestDay,
+    base_error_spread,
+)
+
+
+def _noisy_days(n: int, noise: float = 0.2, seed: int = 3) -> list[BacktestDay]:
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n):
+        scale = np.repeat(1.0 + noise * rng.standard_normal(4), 24)
+        base = tuple(float(v) for v in 0.1 * np.clip(scale, 0.1, None))
+        out.append(BacktestDay(date(2026, 1, 1) + timedelta(days=i), base))
+    return out
+
+
+def _band(spread):
+    profile = np.full(96, 0.1)
+    return compose_load(
+        profile,
+        0.0,
+        None,
+        np.full(96, 10.0),
+        np.full(96, 1.0),
+        _START,
+        _START,
+        _TZ,
+        base_spread=spread,
+    )[0]
+
+
+def test_spread_needs_fourteen_scored_days() -> None:
+    assert base_error_spread(_noisy_days(14)) is None  # 13 scored
+    assert base_error_spread(_noisy_days(15)) is not None  # 14 scored
+
+
+def test_base_band_is_ordered_with_enough_days_and_p50_is_unchanged() -> None:
+    spread = base_error_spread(_noisy_days(30))
+    assert spread is not None
+    plain, wide = _band(None), _band(spread)
+    assert wide.p50 == plain.p50  # the LP input is identical
+    assert plain.p10 == plain.p50 == plain.p90  # fewer days: today's band
+    assert all(
+        lo < mid < hi for lo, mid, hi in zip(wide.p10, wide.p50, wide.p90, strict=True)
+    )
+
+
+def test_base_band_is_finite_and_capped() -> None:
+    spread = base_error_spread(_noisy_days(30, noise=5.0))
+    assert spread is not None
+    assert all(-SPREAD_CAP <= lo <= 0.0 <= hi <= SPREAD_CAP for lo, hi in spread)
+    wide = _band([(-9.0, 9.0)] * 4)
+    for lo, mid, hi in zip(wide.p10, wide.p50, wide.p90, strict=True):
+        assert math.isfinite(lo) and math.isfinite(hi)
+        assert lo == pytest.approx(mid * (1 - SPREAD_CAP))
+        assert hi == pytest.approx(mid * (1 + SPREAD_CAP))
+    assert _band([(float("nan"), 0.1)] * 4).p10 == _band(None).p10
+
+
+def test_export_margin_stays_within_its_cap_with_a_very_wide_band() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.scenarios import (
+        export_uncertainty_margin,
+    )
+
+    wide = _band([(-9.0, 9.0)] * 4)
+    out = export_uncertainty_margin(wide, wide, (0.30,) * 96, 0.02)
+    assert all(0.0 <= m <= 0.02 for m in out)
