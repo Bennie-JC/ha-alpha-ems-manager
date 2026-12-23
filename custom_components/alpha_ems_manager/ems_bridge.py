@@ -167,6 +167,8 @@ class BoilerInputs:
     legionella_by_step: int | None
     # Per-step electrical bound; ``None`` keeps ``power_max_kw`` on every step.
     power_max_kw_by_step: tuple[float, ...] | None = None
+    # Learned electric kWh per K in heat-pump mode; ``None`` keeps the COP formula.
+    heat_kwh_el_per_k: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1176,6 +1178,7 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
                 if boiler.power_max_kw_by_step is None
                 else tuple(boiler.power_max_kw_by_step[:steps])
             ),
+            heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
         )
     except ValueError:
         return None

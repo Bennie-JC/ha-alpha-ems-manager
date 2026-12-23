@@ -66,6 +66,10 @@ class BoilerBufferLoad:
     #: Optional per-step electrical bound (kW); ``None`` = ``power_max_kw`` each
     #: step. ``power_max_kw`` itself still drives ``is_reachable``.
     power_max_kw_by_step: tuple[float, ...] | None = None
+    #: Learned electric kWh per K of water rise in heat-pump mode; ``None`` keeps
+    #: ``cop * p_el * dt / heat_capacity``. Steps before ``legionella_by_step``
+    #: (element runs) and the reachability check keep the old formula.
+    heat_kwh_el_per_k: float | None = None
     cop_heating_params: CopParams = DEFAULT_COP_HEATING
     slack_penalty_eur_per_c: float = 1000.0
     name: str = "boiler_buffer"
@@ -103,6 +107,10 @@ class BoilerBufferLoad:
                 _finite(f"{nm}[{i}]", v)
         if any(v < 0 for v in draw):
             raise ValueError("draw_kwh_th must be >= 0")
+        if self.heat_kwh_el_per_k is not None:
+            _finite("heat_kwh_el_per_k", self.heat_kwh_el_per_k)
+            if self.heat_kwh_el_per_k <= 0:
+                raise ValueError("heat_kwh_el_per_k must be > 0")
         if self.t_min_c > self.t_max_c:
             raise ValueError("t_min_c must be <= t_max_c")
         if self.volume_l <= 0:
@@ -148,12 +156,24 @@ class BoilerBufferLoad:
                 f"by step {k} at full power from {self.start_temp_c} C"
             )
 
-    def _next_temp(self, t: int, temp: float, p_el_kw: float) -> float:
-        heat = self.cop[t] * p_el_kw * self.step_hours - self.draw_kwh_th[t]
+    def _uses_learned_rate(self, t: int) -> bool:
+        """Heat-pump step with a learned rate; element steps before the legionella
+        deadline keep the COP formula."""
+        k = self.legionella_by_step
+        return self.heat_kwh_el_per_k is not None and (k is None or t >= k)
+
+    def _next_temp(
+        self, t: int, temp: float, p_el_kw: float, learned: bool = True
+    ) -> float:
+        if learned and self._uses_learned_rate(t):
+            heat = p_el_kw * self.step_hours / self.heat_kwh_el_per_k
+            heat_k = heat - self.draw_kwh_th[t] / self.heat_capacity_kwh_per_k
+            return temp - self.loss_per_step * (temp - self.t_amb_c[t]) + heat_k
+        heat_kwh = self.cop[t] * p_el_kw * self.step_hours - self.draw_kwh_th[t]
         return (
             temp
             - self.loss_per_step * (temp - self.t_amb_c[t])
-            + heat / self.heat_capacity_kwh_per_k
+            + heat_kwh / self.heat_capacity_kwh_per_k
         )
 
     def is_reachable(self) -> bool:
@@ -163,8 +183,14 @@ class BoilerBufferLoad:
             return True
         temp = self.start_temp_c
         for t in range(k):
-            temp = self._next_temp(t, temp, self.power_max_kw)
+            temp = self._next_temp(t, temp, self.power_max_kw, learned=False)
         return temp >= self.legionella_min_c - 1e-9
+
+    def _row_heat_coeff(self, t: int) -> float:
+        """Degrees of water rise per kW of electric power in step ``t``."""
+        if self._uses_learned_rate(t):
+            return self.step_hours / self.heat_kwh_el_per_k
+        return self.cop[t] * self.step_hours / self.heat_capacity_kwh_per_k
 
     # Column layout: p_el[0..n-1], T[0..n], s[0..n].
     def _temp(self, n: int, t: int) -> int:
@@ -215,7 +241,7 @@ class BoilerBufferLoad:
                     (
                         1.0,
                         -keep,
-                        -self.cop[t] * self.step_hours / self.heat_capacity_kwh_per_k,
+                        -self._row_heat_coeff(t),
                     ),
                     rhs,
                     rhs,
