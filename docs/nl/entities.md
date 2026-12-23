@@ -268,7 +268,7 @@ samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic A
 blijft `idle` tonen voor zo'n kwartier.
 
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur` (brutowaarde van het actievenster), `net_value_eur`, `net_value_basis`, `reason`.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit.
 
 **Over de grens waarop gemeten wordt:** `objective_boundary` — `battery` bij kopen,
 `meter` bij verkopen — en `objective_boundary_rule`, dat uitlegt dat élk gepubliceerd

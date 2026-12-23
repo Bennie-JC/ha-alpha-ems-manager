@@ -1975,6 +1975,46 @@ def _export_import_cost(view: LpPlanView, first: int, last: int) -> float:
     return cost
 
 
+_ENERGY_BASIS = (
+    "planned_kwh is AC energy from the grid (charge) or to the grid (export) over "
+    "the action's own quarters; expected_value_eur is that energy at the gross "
+    "import or export price (a charge is a negative cost); battery_kwh_dc is the "
+    "DC energy change of the battery over the same quarters"
+)
+
+
+def _action_quarters_energy(
+    view: LpPlanView, first: int, last: int, action: str
+) -> tuple[float, float, float] | None:
+    """Return ``(ac_kwh, value_eur, dc_kwh)`` over the action's own quarters.
+
+    Charge quarters have grid charge, export quarters have export energy; hold
+    quarters inside the execution window are ignored. ``None`` when no quarter
+    of the window qualifies.
+    """
+    steps = view.plan.steps
+    limit = min(last, len(steps), len(view.import_price), len(view.export_price))
+    charge = action == ECONOMIC_ACTION_CHARGE
+    ac = value = dc = 0.0
+    found = False
+    for i in range(max(first, 0), limit):
+        row = steps[i]
+        kwh = float(row.grid_charge_kwh if charge else row.export_kwh)
+        if kwh <= 1e-9:
+            continue
+        found = True
+        prev = float(view.soc0_kwh) if i == 0 else float(steps[i - 1].soc_kwh)
+        delta = float(row.soc_kwh) - prev
+        ac += kwh
+        if charge:
+            value -= view.import_price[i] * kwh
+            dc += max(0.0, delta)
+        else:
+            value += view.export_price[i] * kwh
+            dc += max(0.0, -delta)
+    return (ac, value, dc) if found else None
+
+
 def _lp_next_action(
     coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[str, dict[str, Any]]:
@@ -2021,17 +2061,28 @@ def _lp_next_action(
             view.export_price[index] * row.export_kwh
             - view.import_price[index] * row.import_kwh
         )
+    planned_kwh = _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION)
+    extra: dict[str, Any] = {}
+    own = _action_quarters_energy(view, first, last, action)
+    if own is not None:
+        planned_kwh = _round(own[0], BATTERY_KWH_PRECISION)
+        value = own[1]
+        extra = {
+            "energy_basis": _ENERGY_BASIS,
+            "battery_kwh_dc": _round(own[2], BATTERY_KWH_PRECISION),
+        }
     net = value
     if action == ECONOMIC_ACTION_EXPORT:
         net = value - _export_import_cost(view, first, last)
     return action, {
         "starts_at": iso_utc(start),
         "ends_at": iso_utc(end),
-        "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
+        "planned_kwh": planned_kwh,
         "price_eur_kwh": price,
         "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
         "net_value_eur": _round(net, ECONOMIC_EUR_PRECISION),
         "net_value_basis": _NET_VALUE_BASIS,
+        **extra,
         "reason": coordinator.ems_live.reason,
     }
 
