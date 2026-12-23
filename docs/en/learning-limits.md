@@ -70,3 +70,22 @@ constants are listed as `NAME`.
 
 No learner writes an inverter or battery setting. The inverter's own discharge cutoff is
 never changed by any of them.
+
+## Load forecast metric (diagnostics)
+
+`load_forecast_metric` names one leading consumption-forecast metric: the base load
+(house load minus EV minus classified flex roles), because that series feeds the LP and the
+bias correction. House load and grid import are context only. It reports windows of 7, 14
+and 30 closed days (today is never included). A window with fewer than
+`LOAD_METRIC_MIN_DAYS` (3) complete days is `unknown` with reason `insufficient_days`,
+never an estimate.
+
+- `bias_pct` and `quarters` come from the champion error trend (base load).
+- `wape_pct` comes from the forecast history (house load without EV, `wape_basis`),
+  because the trend stores no sum of actuals. A zero actual sum gives `unknown`.
+- `cross_check` compares only the bias of both systems over the days present in both
+  (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
+  delta is expected and is informational: no status is derived from its size.
+
+The block is read-only and changes no setting; it never touches the inverter's own 10 %
+discharge cutoff or the reserve.

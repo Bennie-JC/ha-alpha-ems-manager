@@ -124,6 +124,21 @@ class ErrorTrend:
         view = _view(bucket) if bucket else None
         return None if view is None else view["bias_pct"]
 
+    def day_biases(
+        self, quantity: str, forecaster_id: str
+    ) -> list[tuple[date, int, float]]:
+        """Read-only ``(day, samples, bias_pct)`` per recorded day, oldest first.
+
+        Days without a bias figure are left out. Nothing is stored or changed.
+        """
+        entry = self._data.get(quantity, {}).get(forecaster_id)
+        out: list[tuple[date, int, float]] = []
+        for key in sorted(entry["days"]) if entry else ():
+            view = _view(entry["days"][key])
+            if view is not None and view["bias_pct"] is not None:
+                out.append((date.fromisoformat(key), view["n"], view["bias_pct"]))
+        return out
+
     def summary(self, now: date | datetime) -> dict[str, Any]:
         """Per quantity and forecaster: 24 h, 7 d, 30 d and weekly values.
 

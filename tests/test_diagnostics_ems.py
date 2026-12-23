@@ -611,6 +611,54 @@ async def test_diagnostics_forecast_error_trend_has_no_raw_series(
     assert "days" not in entry and "weekly" not in entry
 
 
+async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        LOAD_CHAMPION_ID,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+    from custom_components.alpha_ems_manager.history_store import DayIndexRow
+
+    coordinator = setup_integration.runtime_data
+    today = dt_util.now().date()
+    for offset, (n, bias) in {
+        1: (96, 10.0),
+        2: (48, 4.0),
+        3: (96, -2.0),
+        0: (96, 50.0),
+    }.items():
+        coordinator.forecast_error_trend.record(
+            "load",
+            LOAD_CHAMPION_ID,
+            today - timedelta(days=offset),
+            ForecastScore(1.0, bias, 0, 0, 0, 0, n),
+        )
+    for offset, (pred, act, err) in {
+        1: (11, 10, 2),
+        2: (9, 10, 1.5),
+        3: (21, 20, 3),
+    }.items():
+        coordinator.history.days[today - timedelta(days=offset)] = DayIndexRow(
+            summary={"c": 96, "ps": pred, "as": act, "ae": err}
+        )
+    trend_before = coordinator.forecast_error_trend.to_dict()
+    runner_before = coordinator.data
+
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "load_forecast_metric"
+    ]
+    w = block["windows"]["7"]
+    assert (w["bias_pct"], w["wape_pct"], w["status"]) == (4.0, 16.25, "known")
+    assert block["cross_check"]["delta_pp"] == 1.5
+    assert coordinator.forecast_error_trend.to_dict() == trend_before
+    assert coordinator.data is runner_before
+
+
 OUTAGE_KEYS = {
     "cycles",
     "modes_visited",
