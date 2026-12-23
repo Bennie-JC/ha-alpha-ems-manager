@@ -123,6 +123,7 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
+from .ems.insight.performance_windows import build_performance_windows
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -2385,6 +2386,22 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
+    """KPIs over 7/14/30 closed days from the stored finance rows (read-only)."""
+    decoded: list[Any] = []
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is not None:
+        with contextlib.suppress(Exception):
+            decoded = [
+                d
+                for d in map(
+                    decode_finance_row, store.rows()[-FINANCE_DAY_RETENTION_DAYS:]
+                )
+                if d is not None
+            ]
+    return build_performance_windows(decoded, dt_util.now().date())
+
+
 def _decision_days_block(coordinator: Any) -> dict[str, Any]:
     """The compact decision rows of the newest closed days.
 
@@ -3652,6 +3669,7 @@ async def async_get_config_entry_diagnostics(
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
+    report["performance_windows"] = _performance_windows_block(coordinator)
     report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

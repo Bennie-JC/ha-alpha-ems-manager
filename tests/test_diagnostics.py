@@ -131,6 +131,8 @@ async def test_diagnostics_report_every_documented_section(
         "finance_days",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
+        # KPIs over 7/14/30 closed days from the finance rows.
+        "performance_windows",
         # Per-day regret attribution and recurring categories (O-0125).
         "regret_attribution",
         # Read-only inverter register probe: hex addresses, status, raw value.
@@ -4605,6 +4607,20 @@ async def test_diagnostics_report_carries_the_decision_days_block(
     block = payload["decision_days"]
     assert set(block) == set(DECISION_BLOCK_KEYS)
     assert len(block["rows"]) == 90
+
+
+async def test_diagnostics_report_carries_the_performance_windows(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The real report builder emits the performance windows block."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["performance_windows"]
+    assert set(block) == {"7", "14", "30"}
+    for window in block.values():
+        assert {"days_requested", "days_with_data", "excluded_days", "kpis"} <= set(
+            window
+        )
+        assert len(window["kpis"]) == 4
 
 
 def test_diagnostics_regret_attribution_block() -> None:

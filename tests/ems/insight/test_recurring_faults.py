@@ -113,3 +113,12 @@ def test_empty_gives_empty_list_and_reason() -> None:
     out = recurring_faults([])
     assert out["causes"] == []
     assert out["reason"] == "no sealed finance days stored yet"
+
+
+def test_window_parameter_default_is_seven_and_override_widens() -> None:
+    rows = [_day(f"2026-12-{d:02d}", {"not_executed": 1.0}) for d in range(1, 21)]
+    default = recurring_faults(rows)
+    assert default["window_days"] == 7 and default["days_in_window"] == 7
+    wide = recurring_faults(rows, window_days=14)
+    assert wide["window_days"] == 14 and wide["days_in_window"] == 14
+    assert recurring_faults([], window_days=30)["window_days"] == 30
