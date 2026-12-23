@@ -50,6 +50,7 @@ from .const import (
     DOMAIN,
     DOMAIN_FRANK,
     EMS_STORE_DATA_KEY,
+    LAST_RELOAD_REASON_DATA_KEY,
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     LEGACY_UNTOUCHED_WEAR_DEFAULT,
@@ -104,6 +105,16 @@ from .migration import (
     map_control_mode,
     map_ev_control_stage,
     map_permit_options,
+)
+from .reload_reason import (
+    REASON_ENTRY_RELOAD,
+    REASON_HA_STOP,
+    REASON_OPTIONS_UPDATE,
+    REASON_STARTUP,
+    START_WARM,
+    build_record,
+    changed_keys,
+    valid_record,
 )
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
@@ -548,6 +559,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     await coordinator.async_prepare()
     # Read-only: the marker is loaded before the first refresh, never written.
     coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
+    coordinator.last_reload_reason = _consume_reload_reason(hass, entry)
     # Activation runs after setup returns; setup never waits for it. A rolled
     # back, refused, complete or verified marker is left alone, so a restart
     # never undoes a rollback. Unload cancels the task.
@@ -722,6 +734,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     return True
 
 
+def _record_unload_reason(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Keep a pending record, else name the unload; never breaks the unload."""
+    try:
+        pending = hass.data.setdefault(LAST_RELOAD_REASON_DATA_KEY, {})
+        if valid_record(pending.get(entry.entry_id)) is None:
+            reason = REASON_HA_STOP if hass.is_stopping else REASON_ENTRY_RELOAD
+            pending[entry.entry_id] = build_record(reason, dt_util.utcnow())
+    except Exception:
+        _LOGGER.debug("unload reason not recorded", exc_info=True)
+
+
+def _consume_reload_reason(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry
+) -> dict[str, Any]:
+    """Pop the pending unload record; a missing or invalid one is a cold startup."""
+    now = dt_util.utcnow()
+    try:
+        pending = hass.data.get(LAST_RELOAD_REASON_DATA_KEY)
+        raw = pending.pop(entry.entry_id, None) if isinstance(pending, dict) else None
+        record = valid_record(raw)
+        if record is not None:
+            return build_record(
+                record["reason"], now, record["changed_keys"], START_WARM
+            )
+    except Exception:
+        _LOGGER.debug("reload reason unreadable", exc_info=True)
+    return build_record(REASON_STARTUP, now)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Tear down one Alpha EMS Manager instance."""
     coordinator = entry.runtime_data
@@ -771,6 +812,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         hass.data.setdefault(RELOAD_TOKEN_DATA_KEY, {})[entry.entry_id] = (
             dt_util.utcnow()
         )
+        _record_unload_reason(hass, entry)
         price_store = getattr(coordinator, "price_store", None)
         if price_store is not None:
             await price_store.async_flush()
@@ -847,7 +889,14 @@ def _reload_unless_mode_only(
         current = (_without_mode(entry.options), dict(entry.data))
         if current == seen:
             return
+        keys = changed_keys(seen, current)
         seen = current
+        try:
+            hass.data.setdefault(LAST_RELOAD_REASON_DATA_KEY, {})[entry.entry_id] = (
+                build_record(REASON_OPTIONS_UPDATE, dt_util.utcnow(), keys)
+            )
+        except Exception:
+            _LOGGER.debug("options update reason not recorded", exc_info=True)
         await async_reload_entry(hass, entry)
 
     return _listener
