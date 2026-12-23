@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from .decision_text import TRADING_GAIN_TEXT_EN, TRADING_GAIN_TEXT_NL
+from .regret_drivers import planning_regret_drivers
 from .value_labels import VALUE_LABELS
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
@@ -217,6 +218,7 @@ def _comparison(
         "flags": [],
         "reason": None,
         "coverage_quarters": None,
+        "planning_regret_drivers": None,
     }
     if not isinstance(stored_record, dict):
         out["reason"] = "no_closed_day"
@@ -233,6 +235,7 @@ def _comparison(
     steps = stored_regret.get("steps") if isinstance(stored_regret, dict) else None
     issued, issued_label, _ = _stored_figure(steps, "issued")
     out["issued_plan_cost_eur"] = issued
+    out["planning_regret_drivers"] = planning_regret_drivers(stored_regret)
     labels["issued_plan_cost_eur"] = issued_label
     soc = stored_record.get("end_soc_kwh")
     for name in ("realised", "baseline"):
