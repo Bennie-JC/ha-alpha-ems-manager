@@ -45,6 +45,9 @@ from .const import (
     CONF_ENTSOE_TOKEN,
     CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
+    DECISION_DAY_MAX_BYTES,
+    DECISION_DAY_MIN_RETENTION_DAYS,
+    DECISION_DAY_RETENTION_DAYS,
     FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -117,6 +120,7 @@ from .ems.insight.day_history import AGGREGATE_BY
 from .ems.insight.day_history import SCHEMA as FINANCE_DAY_SCHEMA
 from .ems.insight.day_history import aggregate as aggregate_finance_days
 from .ems.insight.day_history import decode_row as decode_finance_row
+from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -2376,6 +2380,47 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _decision_days_block(coordinator: Any) -> dict[str, Any]:
+    """The compact decision rows of the newest closed days.
+
+    Rows hold dates, numbers and short reason codes only. Read-only and never
+    raises: a missing or unreadable store gives no rows and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "schema": DECISION_ROW_SCHEMA,
+        "retention_days": DECISION_DAY_RETENTION_DAYS,
+        "min_retention_days": DECISION_DAY_MIN_RETENTION_DAYS,
+        "max_bytes": DECISION_DAY_MAX_BYTES,
+        "rows_stored": 0,
+        "bytes_estimate": 0,
+        "read_only": False,
+        "refused_rows": 0,
+        "rows": [],
+        "reason": None,
+    }
+    store = getattr(coordinator, "decision_day_store", None)
+    if store is None:
+        block["reason"] = "decision day store not available"
+        return block
+    try:
+        rows = store.rows()
+        block["rows_stored"] = len(rows)
+        block["bytes_estimate"] = len(json.dumps(rows, default=str))
+        block["read_only"] = bool(store.read_only)
+        block["refused_rows"] = int(store.refused)
+        block["rows"] = rows[-DECISION_DAY_MIN_RETENTION_DAYS:]
+    except Exception:
+        block["reason"] = "decision day store could not be read"
+        return block
+    if not rows:
+        block["reason"] = (
+            "decision day store is read-only"
+            if block["read_only"]
+            else "no decision days stored yet"
+        )
+    return block
+
+
 REGRET_ATTRIBUTION_DAYS = 7
 _ATTRIBUTION_EUR_FIELDS = (
     "forecast_load",
@@ -3601,6 +3646,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["decision_days"] = _decision_days_block(coordinator)
     report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

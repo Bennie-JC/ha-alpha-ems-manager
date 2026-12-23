@@ -128,6 +128,8 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        # Compact decision rows of the newest closed days (O-0125).
+        "decision_days",
         # Per-day regret attribution and recurring categories (O-0125).
         "regret_attribution",
         # Read-only inverter register probe: hex addresses, status, raw value.
@@ -4461,6 +4463,98 @@ def _attribution_coord(days: dict) -> object:
             return days[day]
 
     return SimpleNamespace(evidence_store=_Store())
+
+
+DECISION_BLOCK_KEYS = (
+    "schema",
+    "retention_days",
+    "min_retention_days",
+    "max_bytes",
+    "rows_stored",
+    "bytes_estimate",
+    "read_only",
+    "refused_rows",
+    "rows",
+    "reason",
+)
+
+
+def _decision_coord(count: int) -> Any:
+    from datetime import date, timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+        build_decision_row,
+    )
+
+    start = date(2026, 1, 1)
+    rows = [
+        build_decision_row((start + timedelta(days=i)).isoformat(), {})
+        for i in range(count)
+    ]
+    store = SimpleNamespace(
+        rows=lambda: rows, read_only=False, refused=2, days=lambda: []
+    )
+    return SimpleNamespace(decision_day_store=store)
+
+
+def test_diagnostics_decision_days_block_caps_rows_at_90() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _decision_days_block
+
+    block = _decision_days_block(_decision_coord(110))
+    assert set(block) == set(DECISION_BLOCK_KEYS)
+    assert len(block["rows"]) == 90
+    assert block["rows"][-1]["date"] == "2026-04-20"
+    assert block["rows_stored"] == 110
+    assert block["refused_rows"] == 2
+    assert block["bytes_estimate"] > 0
+    assert block["reason"] is None
+
+
+def test_diagnostics_decision_days_block_missing_empty_and_broken_store() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _decision_days_block
+
+    missing = _decision_days_block(SimpleNamespace())
+    assert missing["rows"] == [] and missing["reason"]
+    assert _decision_days_block(_decision_coord(0))["reason"]
+
+    class _Broken:
+        def rows(self) -> list:
+            raise RuntimeError("boom")
+
+    broken = _decision_days_block(SimpleNamespace(decision_day_store=_Broken()))
+    assert broken["rows"] == [] and broken["reason"]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_decision_days_fields_are_documented(lang: str) -> None:
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import FIELDS
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`decision_days`" in text
+    missing = [
+        n
+        for n in (*DECISION_BLOCK_KEYS, *FIELDS)
+        if n not in ("date", "schema") and f"`{n}`" not in text
+    ]
+    # the row fields are listed in prose; each must be named in backticks
+    assert not [m for m in missing if m in DECISION_BLOCK_KEYS]
+    assert not missing
+
+
+async def test_diagnostics_report_carries_the_decision_days_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The real report builder calls the block builder with the coordinator."""
+    coordinator = setup_integration.runtime_data
+    coordinator.decision_day_store = _decision_coord(95).decision_day_store
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["decision_days"]
+    assert set(block) == set(DECISION_BLOCK_KEYS)
+    assert len(block["rows"]) == 90
 
 
 def test_diagnostics_regret_attribution_block() -> None:
