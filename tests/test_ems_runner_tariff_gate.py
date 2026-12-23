@@ -518,7 +518,8 @@ def test_a_poisoned_blocked_price_does_not_change_the_plan():
 def test_the_reserve_floor_holds_on_every_kept_step(floor):
     problem = _problem(_bridge_snapshot(120, min_soc=floor))
     assert problem.steps == 120
-    assert problem.battery.min_soc_frac == pytest.approx(floor / 100.0)
+    # The LP floor is the rounded write floor (ceil + 1), never the raw floor.
+    assert problem.battery.min_soc_frac == pytest.approx((int(floor) + 1) / 100.0)
 
 
 def test_the_first_action_gate_follows_the_prefix(monkeypatch):

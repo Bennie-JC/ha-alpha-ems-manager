@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
     effective_power_limits,
 )
 from custom_components.alpha_ems_manager.ems.planner import committed as committed_mod
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 
 from .test_ems_shadow_comparisons import _lp_solver
 from .test_ems_shadow_runner import NOW, _coordinator, _view
@@ -150,7 +151,9 @@ def test_floor_is_unchanged_and_the_bound_applied(options, min_soc):
     expected = rt.physical_floor_percent(min_soc, options)
     assert snap_plain.battery_min_soc_percent == expected
     assert snap_learned.battery_min_soc_percent == expected
-    assert problem.battery.min_soc_frac == pytest.approx(expected / 100.0)
+    assert problem.battery.min_soc_frac == pytest.approx(
+        rounded_cutoff_percent(expected) / 100.0
+    )
     assert problem.battery.max_charge_kw == pytest.approx(3.0 * KEEP)
     assert problem.battery.max_discharge_kw == 2.5
     if options and min_soc == 2.0:

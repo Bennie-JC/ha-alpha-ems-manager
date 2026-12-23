@@ -349,9 +349,10 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     plain = _coord(_record(), options=options)
     raised = _coord(_record(), options=options)
     raised.capacity_trend = trend
-    # Derived on the usable window (10 % floor, 100 % ceiling).
+    # Derived on the usable window (10 % floor planned as its rounded write
+    # floor of 11 %, 100 % ceiling).
     # No cycles estimate: the prior of 365 cycles per year (factor 0.5475).
-    derived = 10000.0 / (10000 * 2.0 * 0.9) * (365 / (10000 / 15))
+    derived = 10000.0 / (10000 * 2.0 * 0.89) * (365 / (10000 / 15))
     assert _captured_wear(plain) == pytest.approx(derived)
     assert _captured_wear(raised) == pytest.approx(derived * 1.5)
     assert _captured_wear(raised) == pytest.approx(
@@ -736,7 +737,7 @@ def test_a_plan_that_differs_from_the_executed_energy_shows_in_execution() -> No
     _run(coord)
     row = _split_row(coord)
     regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
-    assert row["missed_execution_eur"] == pytest.approx(-0.348281, abs=1e-6)
+    assert row["missed_execution_eur"] == pytest.approx(-0.349947, abs=1e-6)
     assert row["missed_execution_eur"] + row["missed_planning_eur"] == pytest.approx(
         regret["regret_eur"]["value"], abs=1e-6
     )

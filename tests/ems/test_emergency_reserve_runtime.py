@@ -34,6 +34,9 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.forecast.weather import WeatherPoint
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.ems.reserve_model import (
+    rounded_cutoff_percent,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 from custom_components.alpha_ems_manager.ems_runtime.weather_refresh import WeatherState
 from custom_components.alpha_ems_manager.weather_source import WeatherFetch
@@ -180,15 +183,16 @@ async def _off(inputs):
 
 async def test_reserve_off_block_on_fills_recovery_from_min_soc():
     out = await _off(_recovery_inputs())
-    # min 20% of 10 kWh = 2.0, measured SoC 1.0 -> 1.0 kWh shortfall; the LP
-    # start SoC itself is the measured one and no LP floor is added.
+    # min 20% is planned as its rounded write floor, 21% of 10 kWh = 2.1, and
+    # the measured SoC is 1.0 -> 1.1 kWh shortfall; the LP start SoC itself is
+    # the measured one and no LP floor is added.
     assert out.problem.soc0_kwh == pytest.approx(1.0)
-    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.0)
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.1)
     assert out.problem.emergency_floor_frac is None
-    assert out.problem.recovery_floor_frac == (0.2,) * out.problem.steps
+    assert out.problem.recovery_floor_frac == (0.21,) * out.problem.steps
     fb = out.fallback_problem
     if fb is not None:
-        assert fb.recovery_grid_charge_kwh == pytest.approx(1.0)
+        assert fb.recovery_grid_charge_kwh == pytest.approx(1.1)
         assert fb.emergency_floor_frac is None
 
 
@@ -198,10 +202,10 @@ async def test_reserve_off_unblocked_recovery_budget_and_plan_from_measured_soc(
     out = await _off(_recovery_inputs(block=False))
     p = out.problem
     assert p.soc0_kwh == pytest.approx(1.0)
-    assert p.recovery_grid_charge_kwh == pytest.approx(1.0)
+    assert p.recovery_grid_charge_kwh == pytest.approx(1.1)
     plan = solve_plan(p)
     steps = plan.steps
-    floor = 2.0
+    floor = 2.1
     first = next(i for i, st in enumerate(steps) if st.soc_kwh >= floor - 1e-6)
     # Reaches the floor by grid charging, never discharging or exporting below it.
     assert sum(st.grid_charge_kwh for st in steps[: first + 1]) > 0
@@ -247,7 +251,7 @@ async def test_reserve_off_unblocked_recovery_budget_and_plan_from_measured_soc(
         assert st.export_kwh <= 1e-6
 
 
-@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.0}])
+@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.1}])
 async def test_reserve_off_recovery_budget_is_zero_otherwise(kw):
     out = await _off(_recovery_inputs(**kw))
     assert out.problem.recovery_grid_charge_kwh == 0.0
@@ -272,10 +276,16 @@ async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
     assert floors is not None and len(floors) == out.problem.steps
     assert max(floors) > 0.3 and min(floors) >= 0.3 - 1e-9
     decision = coord.emergency_reserve
+    # The LP floor is the rounded write floor of the decided reserve.
+    rounded = (
+        rounded_cutoff_percent(round(decision.current_reserve_frac * 100.0, 6)) / 100.0
+    )
     assert decision.risk.level is RiskLevel.ANNOUNCED
     assert decision.risk.reason_code
-    assert decision.current_reserve_frac == floors[0]
-    assert decision.current_reserve_kwh == pytest.approx(floors[0] * 10.0, abs=1e-3)
+    assert floors[0] == pytest.approx(rounded)
+    assert decision.current_reserve_kwh == pytest.approx(
+        decision.current_reserve_frac * 10.0, abs=1e-3
+    )
     assert decision.backup_hours is not None
     assert decision.next_change_at is not None
     assert decision.next_change_frac is not None
@@ -341,7 +351,7 @@ async def test_a_sizing_error_is_contained(monkeypatch):
         _coord(options), options, NOW, inputs
     )
     # The degraded path runs whenever the reserve is on, whatever the old keys.
-    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
+    assert out.problem.emergency_floor_frac == (0.31,) * out.problem.steps
 
 
 def test_build_sources_without_a_session_only_has_the_calendar():
@@ -826,7 +836,7 @@ async def test_failure_after_the_ttl_uses_the_flat_normal_fallback(monkeypatch):
         monkeypatch, later=timedelta(hours=6, minutes=1)
     )
     assert runtime.reserve_source == "fallback"
-    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
+    assert out.problem.emergency_floor_frac == (0.31,) * out.problem.steps
 
 
 async def test_failure_on_a_first_cycle_uses_the_fallback_clamped(monkeypatch):
@@ -837,7 +847,7 @@ async def test_failure_on_a_first_cycle_uses_the_fallback_clamped(monkeypatch):
         _coord(options), options, NOW, _inputs(min_soc=20.0)
     )
     assert runtime.reserve_source == "fallback"
-    assert out.problem.emergency_floor_frac == (0.2,) * out.problem.steps
+    assert out.problem.emergency_floor_frac == (0.21,) * out.problem.steps
 
 
 async def test_failure_ignores_the_retired_backup_options(monkeypatch):
@@ -858,7 +868,7 @@ async def test_feature_off_clears_the_last_good_value(monkeypatch):
     # Re-enabling with a failing calculation never replays the old value.
     out = await runtime.async_prepare(_coord(ON), ON, NOW, _inputs())
     assert runtime.reserve_source == "fallback"
-    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
+    assert out.problem.emergency_floor_frac == (0.31,) * out.problem.steps
 
 
 async def test_reserve_off_leaves_the_lp_result_unchanged():
@@ -870,9 +880,9 @@ async def test_reserve_off_leaves_the_lp_result_unchanged():
     # passes the unclamped start SoC): the gap is charged in step 0.
     inputs = _recovery_inputs(block=False)
     out = await _off(inputs)
-    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.0)
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.1)
     after = solve_plan(out.problem)
-    assert after.steps[0].charge_ac_kwh >= 1.0 - 1e-6
+    assert after.steps[0].charge_ac_kwh >= 1.1 - 1e-6
     assert min(s.soc_kwh for s in after.steps) >= 2.0 - 1e-6
     # Block on: only the recovery fields differ; start SoC and floors stay.
     blocked = _recovery_inputs()
@@ -1008,7 +1018,7 @@ async def test_retired_backup_options_are_ignored_by_the_reserve(
     assert max(floors) >= 0.3  # normal target; the higher floor wins when raised
     if source.report is not None:
         assert max(floors) > 0.3  # backup-sized, not capped at 1 kW
-    assert out.problem.battery.min_soc_frac == pytest.approx(0.2)
+    assert out.problem.battery.min_soc_frac == pytest.approx(0.21)
 
 
 @pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
@@ -1209,7 +1219,9 @@ async def test_a_failing_source_never_raises_the_floors(monkeypatch, state):
         assert failed.risk.level is RiskLevel.NORMAL
         assert failed.risk.reason_code == "source_unavailable:weather_warnings"
         assert section["reason_kind"] == "source_status"
-        assert set(failed.floor_frac_per_step) == {0.0}
+        assert set(failed.floor_frac_per_step) == {
+            base_out.problem.battery.min_soc_frac
+        }
         assert section["percent_basis"] == base.percent_basis
     else:
         # The healthy planned interruption drives the reason; the failing

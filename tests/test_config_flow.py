@@ -2451,9 +2451,10 @@ async def test_merged_emergency_page_keeps_reserve_values_and_floor(
     assert await floors(saved) == before
     if enabled and override > 40.0:
         # Raised: the reserve floor (60 %) beats the 40 % minimum SoC.
-        assert max(before[0]) == pytest.approx(0.6)
+        # (planned as its rounded write floor, 61 %)
+        assert max(before[0]) == pytest.approx(0.61)
     elif enabled:
-        assert before[0] is None or max(before[0]) == pytest.approx(0.4)
+        assert before[0] is None or max(before[0]) == pytest.approx(0.41)
 
 
 async def test_merged_emergency_page_holds_the_override_and_advanced_does_not(

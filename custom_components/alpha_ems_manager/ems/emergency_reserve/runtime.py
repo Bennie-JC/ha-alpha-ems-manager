@@ -51,7 +51,11 @@ from ...const import (
 )
 from ..optimizer.model import Problem, build_and_solve, recovery_shortfall_kwh
 from ..planner.loop import PlannerInputs, PlannerOutcome
-from ..reserve_model import EmergencyState, build_reserve_snapshot
+from ..reserve_model import (
+    EmergencyState,
+    build_reserve_snapshot,
+    rounded_cutoff_percent,
+)
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
 from .risk import RiskConfig, assess_risk, season_levels_per_step
@@ -758,6 +762,18 @@ class EmergencyReserveRuntime:
         fallback = inputs.fallback_problem
 
         def apply(p: Any, frac: tuple[float, ...]) -> Any:
+            # A reserve floor above the (already rounded) minimum SoC is written
+            # as a rounded cutoff, so plan against that rounded value, capped at
+            # the ceiling. Floors at or below the minimum stay as they are.
+            lo, hi = p.battery.min_soc_frac, p.battery.max_soc_frac
+            frac = tuple(
+                f
+                if f <= lo
+                else max(
+                    f, min(rounded_cutoff_percent(round(f * 100.0, 6)) / 100.0, hi)
+                )
+                for f in frac
+            )
             # The higher of the minimum SoC and the reserve floor wins.
             p = dataclasses.replace(
                 p,

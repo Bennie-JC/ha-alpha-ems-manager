@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.model import (
     recovery_shortfall_kwh,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerInputs
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 
 CAP = 10.0
 N = 6
@@ -159,7 +160,7 @@ def test_runtime_sets_the_recovery_value_where_floors_are_applied(block) -> None
         _problem(block_arbitrage=block, emergency_floor_frac=None, soc0_kwh=3.0)
     )
     out = rt.EmergencyReserveRuntime._with_floors(inputs, (0.5,) * N)
-    want = 2.0
+    want = 2.1  # the 0.5 floor is planned as its rounded write floor, 0.51
     assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
     assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
 
@@ -167,6 +168,13 @@ def test_runtime_sets_the_recovery_value_where_floors_are_applied(block) -> None
 # --- Min-SoC recovery across the three emergency-reserve states (#1700) ---
 
 MIN_SOC = 0.15
+
+
+def _lp_frac(floor: float) -> float:
+    """A reserve floor above the minimum is planned as its rounded write floor."""
+    return rounded_cutoff_percent(round(floor * 100.0, 6)) / 100.0
+
+
 STATES = ["off", "on_not_raised", "on_raised"]
 # Reserve target per state: at or below the min SoC is not raised.
 # The tests plan on 2027-01-05, inside the default winter window (December to
@@ -181,7 +189,8 @@ _NORMAL = {"off": None, "on_not_raised": MIN_SOC, "on_raised": 0.4}
 
 def _state_floor(state: str) -> float:
     """The recovery floor of a reserve state: the level target, else MIN_SOC."""
-    return max(MIN_SOC, _NORMAL[state] or 0.0)
+    target = _NORMAL[state] or 0.0
+    return _lp_frac(target) if target > MIN_SOC else MIN_SOC
 
 
 def _low_problem(**kw) -> Problem:
@@ -293,7 +302,7 @@ def test_no_recovery_budget_without_permission_or_write_path(state, kw) -> None:
 
 
 @pytest.mark.parametrize(
-    ("floor", "want_frac"), [(0.10, MIN_SOC), (0.40, 0.40), (MIN_SOC, MIN_SOC)]
+    ("floor", "want_frac"), [(0.10, MIN_SOC), (0.40, 0.41), (MIN_SOC, MIN_SOC)]
 )
 def test_with_floors_recovery_floor_is_the_higher_of_min_soc_and_floor(
     floor, want_frac
@@ -305,14 +314,17 @@ def test_with_floors_recovery_floor_is_the_higher_of_min_soc_and_floor(
     want = (want_frac - 0.1) * CAP
     assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
     assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
-    # The LP floor is unchanged.
-    assert out.problem.emergency_floor_frac == (floor,) * N
+    # A floor above the minimum is planned as its rounded write floor.
+    assert (
+        out.problem.emergency_floor_frac
+        == (want_frac if floor > MIN_SOC else floor,) * N
+    )
 
 
 def test_with_floors_takes_the_max_per_step() -> None:
     floors = (0.05, 0.2, 0.1, 0.3, 0.15, 0.1)
     out = rt.EmergencyReserveRuntime._with_floors(_low_inputs(), floors)
-    want = tuple(max(MIN_SOC, f) for f in floors)
+    want = tuple(_lp_frac(f) if f > MIN_SOC else MIN_SOC for f in floors)
     assert out.problem.recovery_floor_frac == want
     assert out.fallback_problem.recovery_floor_frac == want[: N - 2]
 
@@ -354,9 +366,9 @@ def test_degraded_floors_set_the_per_step_max_recovery_floor() -> None:
     runtime, options = _enabled_runtime()
     options[rt.CONF_EMERGENCY_TARGET_NORMAL] = 0.4
     out = _run(runtime, options, _low_inputs())
-    assert out.problem.recovery_floor_frac == (0.4,) * N
-    assert out.fallback_problem.recovery_floor_frac == (0.4,) * (N - 2)
-    assert out.problem.recovery_grid_charge_kwh == pytest.approx(3.0)
+    assert out.problem.recovery_floor_frac == (0.41,) * N
+    assert out.fallback_problem.recovery_floor_frac == (0.41,) * (N - 2)
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(3.1)
 
 
 def test_recovery_failure_on_an_error_exit_returns_the_inputs() -> None:

@@ -39,6 +39,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.model import (
     recovery_shortfall_kwh,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerInputs
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 
 from .fakes import FakeAlphaEss
 from .test_lp_recovery_charge import (
@@ -57,10 +58,12 @@ STEP_H = 0.25
 PRICE = 0.30
 RAISED = 0.4  # the reserve target of the raised state (see _NORMAL there)
 # Effective floor in kWh per state: the higher of the minimum SoC and the reserve.
+# A raised reserve is planned as its rounded write floor (#3627).
+RAISED_LP = rounded_cutoff_percent(round(RAISED * 100.0, 6)) / 100.0
 FLOOR_KWH = {
     "off": MIN_SOC * CAP,
     "on_not_raised": MIN_SOC * CAP,
-    "on_raised": RAISED * CAP,
+    "on_raised": RAISED_LP * CAP,
 }
 # Start just above the minimum SoC, and just below it (the recovery case).
 ABOVE = MIN_SOC * CAP + 0.1
@@ -158,9 +161,9 @@ def test_raised_floor_wins_over_the_minimum_soc() -> None:
     base, _ = _plan("on_not_raised", ABOVE)
     raised, sol = _plan("on_raised", ABOVE)
     assert base.recovery_grid_charge_kwh == 0.0
-    assert raised.recovery_grid_charge_kwh == pytest.approx(RAISED * CAP - ABOVE)
-    assert min(raised.recovery_floor_frac) == pytest.approx(RAISED)
-    assert np.asarray(sol.soc_kwh)[-1] >= RAISED * CAP - TOL
+    assert raised.recovery_grid_charge_kwh == pytest.approx(RAISED_LP * CAP - ABOVE)
+    assert min(raised.recovery_floor_frac) == pytest.approx(RAISED_LP)
+    assert np.asarray(sol.soc_kwh)[-1] >= RAISED_LP * CAP - TOL
 
 
 def test_winter_window_lifts_the_not_raised_reserve_to_the_winter_target() -> None:
@@ -179,15 +182,15 @@ def test_winter_window_lifts_the_not_raised_reserve_to_the_winter_target() -> No
     out = _prepare_state_quiet("on_not_raised", _planner_inputs(ABOVE), options)
     problem = out.problem
     assert DEFAULT_EMERGENCY_TARGET_WINTER > MIN_SOC
-    assert min(problem.recovery_floor_frac) == pytest.approx(
-        DEFAULT_EMERGENCY_TARGET_WINTER
+    winter_lp = (
+        rounded_cutoff_percent(round(DEFAULT_EMERGENCY_TARGET_WINTER * 100.0, 6))
+        / 100.0
     )
-    assert problem.recovery_grid_charge_kwh == pytest.approx(
-        DEFAULT_EMERGENCY_TARGET_WINTER * CAP - ABOVE
-    )
+    assert min(problem.recovery_floor_frac) == pytest.approx(winter_lp)
+    assert problem.recovery_grid_charge_kwh == pytest.approx(winter_lp * CAP - ABOVE)
     sol = build_and_solve(problem)
     assert sol.status == "Optimal"
-    assert np.asarray(sol.soc_kwh)[-1] >= DEFAULT_EMERGENCY_TARGET_WINTER * CAP - TOL
+    assert np.asarray(sol.soc_kwh)[-1] >= winter_lp * CAP - TOL
 
 
 # --- Layer 2: the own-mode floor hold on the fake inverter ----------------------
