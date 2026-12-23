@@ -347,9 +347,13 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_power_max_kw",
         "boiler_volume_l",
         "boiler_temperature_entity",
+        "boiler_energy_entity",
+        "boiler_power_entity",
         "boiler_t_min_c",
         "boiler_t_max_c",
         "clear_boiler_temperature_entity",
+        "clear_boiler_energy_entity",
+        "clear_boiler_power_entity",
     ],
     "airco": [
         "airco_planning_enabled",

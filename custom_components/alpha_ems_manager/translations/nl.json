@@ -119,6 +119,14 @@
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
       "invalid_energy_entity": "Dit moet een energiesensor in Wh of kWh zijn.",
+      "boiler_power_equals_other_role_power": "Deze vermogenssensor wordt al door een ander apparaat op de energiepagina gebruikt. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_house_load": "Dit is de huisverbruiksensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_grid": "Dit is de netvermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_pv": "Dit is de zonnevermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_battery": "Dit is de batterijvermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_ev": "Dit is de EV-vermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_energy_has_other_role": "Deze energiesensor heeft een andere functie op de energiepagina. Kies de eigen energiesensor van de boiler.",
+      "boiler_power_not_power_sensor": "Dit moet een vermogenssensor in W of kW zijn.",
       "invalid_percentage_entity": "Dit moet een percentagesensor in % zijn.",
       "entity_not_numeric": "Die entiteit levert geen getal en kan daarom niet als meting worden gebruikt.",
       "pv_entity_required": "Je hebt aangegeven dat dit systeem zonnepanelen heeft, dus een PV-productiesensor is vereist.",
@@ -536,7 +544,7 @@
       },
       "energy": {
         "title": "Energiedashboard",
-        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard, in de volgorde van de velden hieronder:\n{devices}\n\nZonder energiedashboardconfiguratie wordt niets opgeslagen.\n\n{origins}",
+        "description": "Classificeer de apparaten van je energiedashboard, in veldvolgorde:\n{devices}\n\nZonder dashboard wordt niets opgeslagen. De boilerrij is alleen-lezen zodra de Boilerpagina sensoren kent.\n\n{origins}",
         "data": {
           "energy_prefill_sources": "Lege bronnen vullen uit energiedashboard",
           "device_role": "Functie van apparaat met zelfde nummer",
@@ -905,24 +913,32 @@
       },
       "boiler": {
         "title": "Boiler",
-        "description": "Planningsinvoer en temperaturen van de boiler. Vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
+        "description": "Planningsinvoer, temperaturen en sensoren van de boiler. De sensoren worden alleen gelezen; vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
         "data": {
           "boiler_planning_enabled": "Boiler plannen (schaduw)",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
           "boiler_volume_l": "Boilerinhoud",
           "boiler_temperature_entity": "Boilertemperatuur-entiteit",
+          "boiler_energy_entity": "Boiler-energiesensor",
+          "boiler_power_entity": "Boiler-vermogenssensor",
           "boiler_t_min_c": "Minimale boilertemperatuur",
           "boiler_t_max_c": "Maximale boilertemperatuur",
-          "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit"
+          "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit",
+          "clear_boiler_energy_entity": "Wissen: Boiler-energiesensor",
+          "clear_boiler_power_entity": "Wissen: Boiler-vermogenssensor"
         },
         "data_description": {
           "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
           "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",
+          "boiler_energy_entity": "Optionele energiesensor (kWh) van de boiler-submeter. Alleen lezen. Leeg: boilerrij van de energiepagina.",
+          "boiler_power_entity": "Optionele vermogenssensor (W/kW) van de boiler. Alleen lezen; niet de huis-, net-, zonne-, batterij- of EV-sensor.",
           "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
           "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum.",
-          "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
+          "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "airco": {

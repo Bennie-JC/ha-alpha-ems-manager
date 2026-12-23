@@ -355,6 +355,8 @@ staat op precies één pagina. De vroegere pagina *Bronnen* is verdeeld over Net
 Accu en EV; *Accuplanning* is onderdeel van Accu. Opgeslagen
 waarden en sleutels blijven ongewijzigd.
 
+Op de Boilerpagina kies je ook de boiler-energiesensor (`boiler_energy_entity`, apparaatklasse energie) en de boiler-vermogenssensor (`boiler_power_entity`, apparaatklasse vermogen). De sensoren worden alleen gelezen; er wordt niets naar de boiler gestuurd. Een vermogenssensor die ook de huis-, net-, zonne-, batterij-, EV- of een ander apparaat-vermogenssensor is, wordt geweigerd, omdat de boiler dan dubbel geteld zou worden. Zodra hier een sensor is ingesteld, is de boilerrij op de energiedashboardpagina alleen-lezen. Vink het wisvakje aan om een sensor te verwijderen.
+
 ## Bronnen (Sources)
 
 Dezelfde sensoren als bij de installatie, plus drie velden die alleen hier staan. De
