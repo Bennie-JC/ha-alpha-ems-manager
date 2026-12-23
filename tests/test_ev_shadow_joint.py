@@ -460,3 +460,26 @@ def test_discovered_connection_limit_is_not_read_by_the_solve():
     assert "connection_limit_kw" not in inspect.getsource(
         ems_runner.ShadowRunner._shadow_joint_spec
     )
+
+
+def test_ok_result_prices_joint_and_side_plan_on_one_basis(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    problem = next(p for p in calls if _has_ev(p))
+    assert res.joint["quarters"] > 0 and res.side["quarters"] > 0
+    for fig in (res.joint, res.side):
+        assert fig["cost_eur"] is not None and fig["unknown_reason"] is None
+        assert fig["kwh"] > 0
+    # the joint EV energy in the figures is the EV energy of the joint result
+    assert res.joint["kwh"] == pytest.approx(res.ev_kwh, abs=1e-3)
+    assert set(res.assumptions) == {
+        "charger_efficiency",
+        "wear_eur_per_dc_kwh",
+        "stored_energy_value_eur_kwh",
+        "reserve_floor_pct",
+    }
+    assert res.assumptions["wear_eur_per_dc_kwh"] == pytest.approx(
+        problem.battery.wear_eur_per_dc_kwh, abs=1e-4
+    )

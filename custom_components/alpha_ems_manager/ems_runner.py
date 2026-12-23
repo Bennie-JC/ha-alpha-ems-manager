@@ -235,6 +235,7 @@ from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
     merge_steps,
+    price_plan_kw,
     shadow_side_plan,
     weekly_ev_metrics,
 )
@@ -5004,10 +5005,35 @@ class ShadowRunner:
                 need_source=source,
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
+                **self._shadow_comparison(plan, problem, spec),
             )
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)
+
+    @staticmethod
+    def _shadow_comparison(plan: Any, problem: Any, spec: Any) -> dict[str, Any]:
+        """Joint and side plan priced on one price series, horizon and step."""
+        try:
+            prices = tuple(problem.import_price)
+            joint_kw = sj.joint_ev_kw(plan)
+            side_kw = shadow_side_plan(spec, prices)
+            n = min(len(prices), problem.steps, len(side_kw))
+            if joint_kw is not None:
+                n = min(n, len(joint_kw))
+            step_h = problem.step_h
+            return {
+                "joint": price_plan_kw(
+                    None if joint_kw is None else joint_kw[:n], prices[:n], step_h
+                ),
+                "side": price_plan_kw(side_kw[:n], prices[:n], step_h),
+                "assumptions": sj.comparison_assumptions(
+                    problem, getattr(spec, "efficiency", None)
+                ),
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow comparison failed", exc_info=True)
+            return {}
 
     @staticmethod
     def _shadow_value(problem: Any, shadow_plan: Any, live_plan: Any) -> Any:
