@@ -70,6 +70,7 @@ from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
 from .ems_price_store import PriceStore
 from .ems_restart_marker_store import (
+    RestartMarkerStore,
     async_load_reload_reason,
     async_save_reload_reason,
 )
@@ -899,6 +900,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await FinanceDayStore(hass, entry.entry_id).async_remove()
     await DecisionDayStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
+    # Unload persists the unload reason here, so removal must delete it too.
+    await RestartMarkerStore(hass, entry.entry_id).async_remove()
     # Only our record of the dashboard; the dashboard itself stays (it is the
     # user's).
     await dashboard_store(hass, entry.entry_id).async_remove()
