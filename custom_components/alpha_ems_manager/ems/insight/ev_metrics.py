@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from ..assets.ev import EvCharger
+from ..ev.plan_view import expected_cost_eur
 
 _QUARTER = timedelta(minutes=15)
 
@@ -77,6 +78,52 @@ def shadow_side_plan(charger: EvCharger, prices: Sequence[float]) -> tuple[float
         plan[i] = kw
         left -= kw * coeff
     return tuple(plan)
+
+
+#: Closed list of reasons a plan figure is not computable.
+UNKNOWN_NO_PLAN = "no_plan"
+UNKNOWN_NO_PRICE = "no_price"
+
+
+def price_plan_kw(
+    plan_kw: Sequence[float] | None,
+    prices: Sequence[float | None] | None,
+    step_hours: float,
+) -> dict[str, float | int | str | None]:
+    """Cost (EUR), grid kWh and charging quarters of a grid-side kW per quarter.
+
+    Pure. Both plans of the shadow comparison go through this one function with
+    the same ``prices`` and ``step_hours``, so their figures share a basis. The
+    kW values are grid-side: the charger efficiency is already inside them.
+    Anything not computable is ``None`` with ``unknown_reason`` from
+    ``UNKNOWN_*`` (a planned quarter without a finite price is unknown, never 0).
+    """
+    unknown: dict[str, float | int | str | None] = {
+        "cost_eur": None,
+        "kwh": None,
+        "quarters": None,
+    }
+    try:
+        ok = (
+            plan_kw is not None
+            and prices is not None
+            and math.isfinite(step_hours)
+            and step_hours > 0
+        )
+        kw = [float(v) for v in plan_kw] if ok else []
+        if not ok or not all(math.isfinite(v) for v in kw):
+            return {**unknown, "unknown_reason": UNKNOWN_NO_PLAN}
+    except (TypeError, ValueError):
+        return {**unknown, "unknown_reason": UNKNOWN_NO_PLAN}
+    cost = expected_cost_eur(kw, prices, step_hours)
+    if cost is None:
+        return {**unknown, "unknown_reason": UNKNOWN_NO_PRICE}
+    return {
+        "cost_eur": cost,
+        "kwh": round(sum(v for v in kw if v > 0) * step_hours, 4),
+        "quarters": sum(1 for v in kw if v > 0),
+        "unknown_reason": None,
+    }
 
 
 def departure_at(charger: EvCharger, plan_start: datetime) -> datetime:

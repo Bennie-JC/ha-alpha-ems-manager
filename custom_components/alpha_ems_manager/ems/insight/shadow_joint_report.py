@@ -17,6 +17,43 @@ def _num(value: Any) -> float | None:
     return round(float(value), 4) if isinstance(value, (int, float)) else None
 
 
+_FIGURES = ("cost_eur", "kwh", "quarters")
+_ASSUMPTIONS = (
+    "charger_efficiency",
+    "wear_eur_per_dc_kwh",
+    "stored_energy_value_eur_kwh",
+    "reserve_floor_pct",
+)
+REASON_NOT_COMPUTED = "not_computed"
+_KNOWN_REASONS = frozenset({"no_plan", "no_price", REASON_NOT_COMPUTED})
+
+
+def _variant(raw: Any) -> dict[str, Any]:
+    """``cost_eur``/``kwh``/``quarters`` of one plan; null plus a closed reason."""
+    if not isinstance(raw, dict):
+        return {**dict.fromkeys(_FIGURES), "unknown_reason": REASON_NOT_COMPUTED}
+    out: dict[str, Any] = {k: _num(raw.get(k)) for k in _FIGURES}
+    quarters = raw.get("quarters")
+    out["quarters"] = (
+        quarters
+        if isinstance(quarters, int) and not isinstance(quarters, bool)
+        else None
+    )
+    reason = raw.get("unknown_reason")
+    if any(v is None for v in out.values()):
+        out["unknown_reason"] = (
+            reason if reason in _KNOWN_REASONS else REASON_NOT_COMPUTED
+        )
+    else:
+        out["unknown_reason"] = None
+    return out
+
+
+def _assumptions(raw: Any) -> dict[str, float | None]:
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: _num(raw.get(k)) for k in _ASSUMPTIONS}
+
+
 def shadow_joint_block(result: Any) -> dict[str, Any]:
     """Render a ``ShadowJointResult`` (or ``None``: enabled but not run yet)."""
     if result is None:
@@ -43,6 +80,9 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "need_source": getattr(result, "need_source", None),
             "import_limit_kw": _num(getattr(result, "import_limit_kw", None)),
             "import_limit_source": getattr(result, "import_limit_source", None),
+            "joint": _variant(getattr(result, "joint", None)),
+            "side": _variant(getattr(result, "side", None)),
+            "assumptions": _assumptions(getattr(result, "assumptions", None)),
         }
     if status == STATUS_SKIPPED:
         return {"status": STATUS_SKIPPED, "reason": reason}
