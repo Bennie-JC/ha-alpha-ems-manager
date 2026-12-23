@@ -1850,9 +1850,13 @@ def _lp_next_target(
 
 
 def _lp_next_self_consume(
-    coordinator: AlphaEmsCoordinator, view: LpPlanView
+    coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[datetime, dict[str, Any]] | None:
     """Return the earliest self_consume stretch at or after the current quarter.
+
+    While the battery is ``held`` at the floor the current quarter never counts
+    and the stretch must start at a later self_consume row that discharges: the
+    LP only plans that from a held floor when it lowered the floor for the row.
 
     Consecutive self_consume quarters merge into one start/end. Display only: it
     never creates or changes an execution target (self_consume has no command).
@@ -1869,7 +1873,23 @@ def _lp_next_self_consume(
     own = {ACTION_SELF_CONSUME}
     if _financial_cap_active(coordinator):
         own.add(ACTION_HOLD)
-    first = next((i for i in range(k, len(rows)) if rows[i].action in own), None)
+    steps = view.plan.steps
+
+    def starts_stretch(i: int) -> bool:
+        if rows[i].action not in own:
+            return False
+        if not held:
+            return True
+        return (
+            rows[i].action == ACTION_SELF_CONSUME
+            and i < len(steps)
+            and float(steps[i].discharge_ac_kwh) > 0
+        )
+
+    first = next(
+        (i for i in range(k + 1 if held else k, len(rows)) if starts_stretch(i)),
+        None,
+    )
     if first is None:
         return None
     last = first
@@ -1925,10 +1945,11 @@ def _lp_next_action(
 
     A command target wins; a self_consume stretch (discharge for own use) is
     reported when there is no target or when it starts earlier. While the
-    battery is ``held`` at the reserve the stretch is skipped.
+    battery is ``held`` at the reserve only a later reserve-lowering discharge
+    counts, never the current quarter.
     """
     target = _lp_next_target(coordinator, view)
-    stretch = None if held else _lp_next_self_consume(coordinator, view)
+    stretch = _lp_next_self_consume(coordinator, view, held=held)
     if stretch is not None and (
         target is None
         or stretch[0] < datetime.fromisoformat(str(target["window_start"]))
