@@ -9,7 +9,10 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.alpha_ems_manager.ems.forecast import error_trend as et
-from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+    MAX_DAYS,
+    ErrorTrend,
+)
 from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
 
 
@@ -30,6 +33,7 @@ def test_windows_match_hand_calculation():
         "mae": 1.0,
         "bias_pct": 10.0,
         "n": 10,
+        "wape_pct": None,
         "days": 1,
         "span_days": 1,
     }  # latest day only
@@ -110,6 +114,7 @@ def test_score_is_used_as_given_not_recomputed():
         "mae": 4.25,
         "bias_pct": 7.5,
         "n": 8,
+        "wape_pct": None,
         "days": 1,
         "span_days": 1,
     }
@@ -362,3 +367,58 @@ def test_span_days_counts_a_gap():
     s = _fill(4, gap_after=2)
     assert s["7d"]["days"] == 4
     assert s["7d"]["span_days"] == 7
+
+
+def _sc(n, actual, mae=1.0, bias=10.0):
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    return ForecastScore(mae, bias, 0, 0, 0, 1.0, n, actual)
+
+
+def test_trend_keeps_actual_sum_and_wape() -> None:
+    t = ErrorTrend()
+    assert t.record("load", "a", date(2026, 3, 1), _sc(4, 8.0, mae=1.0))
+    view = t.summary(date(2026, 3, 1))["quantities"]["load"]["a"]["24h"]
+    assert view["wape_pct"] == pytest.approx(50.0)
+    assert t.day_actuals("load", "a") == [(date(2026, 3, 1), 4, 8.0, 4)]
+    back = ErrorTrend.from_dict(t.to_dict())
+    assert back.to_dict() == t.to_dict()
+
+
+def test_old_four_slot_bucket_loads_without_wape_and_mixed_window_is_none() -> None:
+    t = ErrorTrend()
+    t.record("load", "a", date(2026, 3, 2), _sc(4, 8.0))
+    raw = t.to_dict()
+    ent = raw["data"]["load"]["a"]
+    ent["days"]["2026-03-01"] = [4.0, 4.0, 40.0, 4.0]
+    ent["weeks"]["2026-W09"] = [4.0, 4.0, 40.0, 4.0]
+    back = ErrorTrend.from_dict(raw)
+    old = back.day_actuals("load", "a")[0]
+    assert old == (date(2026, 3, 1), 4, 0.0, 0)
+    s = back.summary(date(2026, 3, 2))["quantities"]["load"]["a"]
+    assert s["7d"]["wape_pct"] is None and s["7d"]["n"] == 8
+    assert s["7d"]["mae"] == 1.0 and s["7d"]["bias_pct"] == pytest.approx(10.0)
+    only_old = ErrorTrend.from_dict(
+        {
+            "v": 1,
+            "active": {},
+            "data": {
+                "load": {
+                    "a": {"days": {"2026-03-01": [4.0, 4.0, 40.0, 4.0]}, "weeks": {}}
+                }
+            },
+        }
+    )
+    v = only_old.summary(date(2026, 3, 1))["quantities"]["load"]["a"]["24h"]
+    assert v["wape_pct"] is None and v["bias_pct"] == pytest.approx(10.0)
+
+
+def test_actual_slots_stay_bounded_by_max_days_and_missing_actual_is_none() -> None:
+    t = ErrorTrend()
+    for i in range(40):
+        t.record("load", "a", date(2026, 1, 1) + timedelta(days=i), _sc(2, 3.0))
+    assert len(t.day_actuals("load", "a")) == MAX_DAYS
+    t.record("pv", "p", date(2026, 3, 1), _sc(2, None))
+    assert t.day_actuals("pv", "p") == [(date(2026, 3, 1), 2, 0.0, 0)]
+    v = t.summary(date(2026, 3, 1))["quantities"]["pv"]["p"]["24h"]
+    assert v["wape_pct"] is None

@@ -20,6 +20,8 @@ class ForecastScore:
     pinball_p90: float
     coverage_p10_p90: float
     n: int
+    #: Sum of the valid actual steps (kWh); None when not known.
+    actual_kwh: float | None = None
 
 
 def _pinball(q: float, y: float, f: float) -> float:
@@ -56,4 +58,5 @@ def score(forecast: ForecastSeries, actual: Sequence[float]) -> ForecastScore:
         pinball_p90=sum(_pinball(0.9, r[0], r[3]) for r in rows) / n,
         coverage_p10_p90=sum(1 for r in rows if r[1] <= r[0] <= r[3]) / n,
         n=n,
+        actual_kwh=sum_y,
     )
