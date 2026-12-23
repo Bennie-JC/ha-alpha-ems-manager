@@ -35,6 +35,8 @@ from .const import (
     AIRCO_OUTDOOR_RANGE_C,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
+    BOILER_DRAW_TH_CAP_KWH,
+    BOILER_DRAW_TH_FLOOR_KWH,
     BOILER_LEGIONELLA_EXTRA_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
@@ -98,6 +100,7 @@ from .const import (
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
 from .easee_write import SKIPPED, EvWriteState, WriteResult, async_write_ev_limit
+from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
     earliest_reachable_step,
@@ -175,6 +178,11 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.backtest import base_error_spread, build_days
 from .ems.forecast.challenger import read_gate
+from .ems.forecast.device_demand_resolve import (
+    SOURCE_LEARNED,
+    SOURCE_OVERRIDE,
+    resolve_device_demand,
+)
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
 from .ems.forecast.load_components import (
@@ -539,6 +547,43 @@ def boiler_legionella_due_in_horizon(
     )
 
 
+def _boiler_daily_draw_th(
+    coordinator: Any, t_min: float, t_max: float, volume: float
+) -> float:
+    """Thermal draw per day: the measured demand, else the fixed constant.
+
+    Only an override or a confident learned boiler demand replaces the
+    constant. The electric kWh per day is turned into thermal energy with the
+    reference heating COP, minus the standing loss of the tank at the mean
+    setpoint, and clamped.
+    """
+    learned = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = learned.get("device_demand") if isinstance(learned, dict) else None
+    boiler = entry.get("boiler") if isinstance(entry, dict) else None
+    boiler = boiler if isinstance(boiler, dict) else {}
+    resolved = resolve_device_demand(
+        "boiler",
+        getattr(getattr(coordinator, "config", None), "boiler_kwh_day_override", None),
+        boiler.get("kwh_per_day"),
+        boiler.get("confidence"),
+    )
+    if resolved.source not in (SOURCE_OVERRIDE, SOURCE_LEARNED):
+        return BOILER_DAILY_DRAW_KWH_TH
+    cop_ref = cop_heating(BOILER_AMBIENT_C, DEFAULT_COP_HEATING)
+    t_ref = (t_min + t_max) / 2
+    loss_th_day = (
+        BOILER_LOSS_PER_STEP
+        * (t_ref - BOILER_AMBIENT_C)
+        * volume
+        * WATER_KWH_PER_L_K
+        * 96
+    )
+    return max(
+        BOILER_DRAW_TH_FLOOR_KWH,
+        min(BOILER_DRAW_TH_CAP_KWH, resolved.value * cop_ref - loss_th_day),
+    )
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -599,7 +644,7 @@ def _boiler_build(
         now = dt_util.utcnow()
     # Per-step thermal draw: the daily draw plus the run's extra energy on the
     # due day. The reachability check sees the same draw as the LP.
-    base_draw = BOILER_DAILY_DRAW_KWH_TH / 96
+    base_draw = _boiler_daily_draw_th(coordinator, t_min, t_max, volume) / 96
     draw = [base_draw] * horizon_steps
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps

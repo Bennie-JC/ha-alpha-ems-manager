@@ -5,10 +5,12 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
+from collections.abc import Sequence
 from datetime import datetime, tzinfo
 from typing import Any
 
 from ..const import AIRCO_LEARNED_A_MAX, AIRCO_LEARNED_A_MIN, AIRCO_THERMAL_B
+from ..ems.assets.boiler_legionella import in_window
 from ..ems.energy.load_flow import LoadFlow, separate
 from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_demand import learn_device_demand
@@ -91,14 +93,21 @@ DEVICE_DEMAND_DAY_KEY = "device_demand_day"
 
 
 def device_demand_flows(
-    records: list[DayRecord], flex: frozenset[str]
+    records: list[DayRecord],
+    flex: frozenset[str],
+    legionella_windows: Sequence[dict[str, object]] | None = None,
+    tz: tzinfo | None = None,
 ) -> tuple[list[LoadFlow], dict[str, str]]:
     """Per-day ``LoadFlow`` of the boiler and EV plus their role map.
 
     A device counts when it has at least one sample on any day (the boiler
     only when also classified); a device without samples is left out rather
-    than dropping every quarter.
+    than dropping every quarter. With ``legionella_windows`` and ``tz`` a
+    boiler quarter whose UTC start lies inside a run window is left out, so a
+    legionella run is not counted as normal demand; without them nothing
+    changes.
     """
+    masked = bool(legionella_windows) and tz is not None
     names = [
         r
         for r in ("boiler",)
@@ -116,6 +125,12 @@ def device_demand_flows(
                 series[i] if series is not None and i < len(series) else None
                 for i in range(rec.interval_count)
             ]
+            if name == "boiler" and masked:
+                for i in range(rec.interval_count):
+                    if in_window(
+                        legionella_windows, interval_start_utc(rec.day, i, tz)
+                    ):
+                        comps[name][i] = None
         flows.append(separate(rec.measured[: rec.interval_count], comps))
     return flows, {n: n for n in names}
 
@@ -125,16 +140,19 @@ def teach_device_demand(
     records: list[DayRecord],
     flex: frozenset[str],
     day: str | None = None,
+    tz: tzinfo | None = None,
 ) -> None:
     """Store ``{role: {kwh_per_day, share, confidence}}`` in the learned extra.
 
     ``day`` is the newest record day; it is stored too, so a second call for
-    the same day is a no-op.
+    the same day is a no-op. With ``tz`` the tracker's legionella run windows
+    are kept out of the boiler demand.
     """
     state = coord.ems_learned
     if day is not None and state.extra.get(DEVICE_DEMAND_DAY_KEY) == day:
         return
-    flows, roles = device_demand_flows(records, flex)
+    windows = getattr(getattr(coord, "legionella_tracker", None), "windows", None)
+    flows, roles = device_demand_flows(records, flex, windows, tz)
     learned = learn_device_demand(flows, roles) if flows and roles else {}
     entry = {
         role: {
@@ -190,7 +208,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         newest = records[-1].day.isoformat()
         previous = thermal.get("base")
         if isinstance(previous, dict) and previous.get("last_day") == newest:
-            teach_device_demand(coord, records, flex, newest)
+            teach_device_demand(coord, records, flex, newest, tz)
             return
         obs = ObsBuffer.from_state(coord.ems_learned.weather.get("obs"))
         days = load_days(records, obs, now, tz, flex)
@@ -198,7 +216,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         if updated != thermal:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
         coord.ems_cop_samples = cop_samples(days)
-        teach_device_demand(coord, records, flex, newest)
+        teach_device_demand(coord, records, flex, newest, tz)
         apply_cop_gate(coord)
         if learn_rc(coord):
             persist_learned(coord)
