@@ -63,13 +63,14 @@ def _field_status(state: str) -> TariffStatus:
 
 
 def _profile_status(reasons: Sequence[str]) -> TariffStatus:
-    status: TariffStatus = "confirmed"
+    # Any unconfirmed supplier profile reason blocks arbitrage, so it never
+    # reads as a softer status than "missing".
     for reason in reasons:
-        if reason in (_PROFILE_REASON, "no_supplier_profile"):
+        if reason in (_PROFILE_REASON, "no_supplier_profile") or reason.startswith(
+            _PROFILE_REASON + ":"
+        ):
             return "missing"
-        if reason.startswith(_PROFILE_REASON + ":"):
-            status = "assumed"
-    return status
+    return "confirmed"
 
 
 def _worst(statuses: Sequence[TariffStatus]) -> TariffStatus:
