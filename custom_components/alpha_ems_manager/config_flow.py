@@ -1265,7 +1265,9 @@ def _ev_schema(
                     (
                         vol.Required(
                             CONF_EV_CONTROL_STAGE,
-                            default=_ev_stage_default(current(CONF_EV_CONTROL_STAGE)),
+                            default=_ev_stage_default(
+                                current(CONF_EV_CONTROL_STAGE, None)
+                            ),
                         ),
                         selector.SelectSelector(
                             selector.SelectSelectorConfig(
@@ -1282,7 +1284,7 @@ def _ev_schema(
                         vol.Required(
                             CONF_EV_SOC_MAX_AGE_MIN,
                             default=_ev_soc_max_age_default(
-                                current(CONF_EV_SOC_MAX_AGE_MIN)
+                                current(CONF_EV_SOC_MAX_AGE_MIN, None)
                             ),
                         ),
                         _number_selector(
