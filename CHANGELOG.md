@@ -60,7 +60,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.96.md`](docs/ems-ng/R
 
 ### Tariffs
 
-- Frank Energie dynamic 2027 `fixed_monthly` set to 7.00 as an unconfirmed (assumed) value. (#3548, #3549, #3552, #3562)
+- Frank Energie dynamic 2027: registry notes only (the supplier site shows 7.00 EUR/month; `fixed_monthly` stays 7.25 confirmed and `purchase_markup` stays 0.01815 confirmed, no downgrade). (#3548, #3549, #3552, #3562)
 - Guard test: unconfirmed or missing Zonneplan and NextEnergy components are never used as reliable. (#3553, #3567)
 - Year-boundary replay with the real catalogue: tariff switch at 23:00 UTC on 31-12. (#3554, #3568)
 - A plan running over midnight across the year boundary is priced per quarter and blocked without user terms, with no SoC jump. (#3555, #3573)
