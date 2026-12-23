@@ -56,12 +56,44 @@ class EvPlanView:
     reason: str | None
     #: The raw reason code behind ``reason`` (an attribute of the sensor).
     detail: str | None = None
+    #: Age of the SoC the plan rests on, in minutes; ``None`` when unknown.
+    soc_age_min: float | None = None
+    #: Expected grid cost of the plan in EUR: sum of kWh times price per quarter;
+    #: ``None`` when a planned quarter has no known price.
+    expected_cost_eur: float | None = None
 
 
 def _positive(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def expected_cost_eur(
+    plan_kw: Sequence[float],
+    prices: Sequence[float | None],
+    step_hours: float,
+    departure_step: int | None = None,
+) -> float | None:
+    """Sum of planned kWh times price (EUR/kWh) over the planned quarters.
+
+    Quarters without planned energy need no price. ``None`` when a planned
+    quarter has no finite price (unknown, never 0).
+    """
+    total = 0.0
+    limit = len(plan_kw) if departure_step is None else max(0, departure_step)
+    for i, kw in enumerate(plan_kw[:limit]):
+        if not kw > 0:
+            continue
+        price = prices[i] if i < len(prices) else None
+        if (
+            isinstance(price, bool)
+            or not isinstance(price, int | float)
+            or not math.isfinite(price)
+        ):
+            return None
+        total += float(kw) * step_hours * float(price)
+    return round(total, 4)
 
 
 def decision_reason(

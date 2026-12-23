@@ -68,6 +68,9 @@ _LATE_FIELDS = (
     "sum_check_diff_eur",
     "baseline_gap_eur",
     "load_basis_offset_eur",
+    "boiler_kwh",
+    "boiler_cost_eur",
+    "boiler_flat_cost_eur",
 )
 
 _LOGGER = logging.getLogger(__name__)

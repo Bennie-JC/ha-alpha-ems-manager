@@ -29,6 +29,11 @@ UTC = UTC
 T0 = datetime(2027, 1, 5, 2, 0, tzinfo=UTC)
 
 
+async def _no_ev_sessions():
+    """The EV session store of a fresh install (#3572): no sessions, no snapshot."""
+    return [], None
+
+
 class _Store:
     def __init__(self, data=None):
         self.data = dict(data or {})
@@ -336,6 +341,8 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
             _restore_floor_hold=lambda now: None,
             _restore_diagnostics_counters=lambda: None,
             _start_register_probe=lambda: None,
+            _ev_session_store=SimpleNamespace(async_load_state=_no_ev_sessions),
+            _ev_payload_key=lambda: (),
         )
         with (
             patch.object(cm, "PriceStore", _Fake),

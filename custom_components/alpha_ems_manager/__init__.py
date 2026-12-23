@@ -33,8 +33,11 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .airco_write import restore_airco_units
+from .boiler_sources import mapped_role_boiler_sources
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BOILER_ENERGY_ENTITY,
+    CONF_BOILER_POWER_ENTITY,
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
@@ -99,6 +102,7 @@ from .migration import (
     apply_mapping,
     map_airco_devices,
     map_control_mode,
+    map_ev_control_stage,
     map_permit_options,
 )
 from .services import async_register_services, async_unregister_services
@@ -431,6 +435,7 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     options = dict(entry.options)
     options.setdefault("value_origin", {})
     options = map_permit_options(options)
+    options = map_ev_control_stage(options)
     options = map_airco_devices(options)
     present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
     if present:
@@ -494,6 +499,20 @@ def _migrate_2_9_to_2_10(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> Non
     hass.config_entries.async_update_entry(entry, options=options, minor_version=10)
 
 
+def _migrate_2_10_to_2_11(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Copy the boiler role pair into the boiler sensor options.
+
+    Only when exactly one device has role ``boiler`` and a power entity is
+    mapped for it; ``setdefault`` only, nothing is deleted or guessed.
+    """
+    options = dict(entry.options)
+    energy, power = mapped_role_boiler_sources(options)
+    if energy is not None and power is not None:
+        options.setdefault(CONF_BOILER_ENERGY_ENTITY, energy)
+        options.setdefault(CONF_BOILER_POWER_ENTITY, power)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=11)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -505,6 +524,7 @@ _MINOR_STEPS = {
     (2, 7): _migrate_2_7_to_2_8,
     (2, 8): _migrate_2_8_to_2_9,
     (2, 9): _migrate_2_9_to_2_10,
+    (2, 10): _migrate_2_10_to_2_11,
 }
 
 

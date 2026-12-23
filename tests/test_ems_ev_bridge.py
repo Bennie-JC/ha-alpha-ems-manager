@@ -56,11 +56,20 @@ def test_read_ev_state_returns_plain_values():
     assert ems_runner.read_ev_state(hass, {}).connected is None
 
 
-def test_connected_charger_adds_the_ev_and_calls_no_service():
-    coord, solved = _ev_coordinator("on")
+def test_connected_charger_adds_the_ev_only_when_live_and_calls_no_service():
+    coord, solved = _ev_coordinator("on", {**OPTS, "ev_control_stage": "live"})
     _run(coord)
     assert coord.ems_shadow.ev_reason is None
     assert len(solved[0].loads) == 1
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_shadow_keeps_the_ev_out_of_the_lp_and_plans_beside_it():
+    coord, solved = _ev_coordinator("on")
+    _run(coord)
+    assert coord.ems_shadow.ev_reason is None
+    assert all(p.loads == () for p in solved)
+    assert coord.ems_shadow._ev_side is not None
     coord.hass.services.async_call.assert_not_called()
 
 
@@ -104,7 +113,8 @@ def test_read_ev_state_assesses_soc_health():
     hass = MagicMock()
     for raw, changed, health, soc in (
         ("55", now, "ok", 55.0),
-        ("55", now - timedelta(hours=3), "stale", None),
+        ("55", now - timedelta(hours=3), "ok", 55.0),
+        ("55", now - timedelta(hours=25), "stale", None),
         ("155", now, "implausible", None),
         ("unavailable", now, "unavailable", None),
     ):
@@ -118,7 +128,7 @@ def test_read_ev_state_assesses_soc_health():
 
 def test_import_limit_reaches_main_and_fallback_problem_only_when_set():
     for limit, want in ((3.5, 3.5), (None, None)):
-        opts = dict(OPTS)
+        opts = {**OPTS, "ev_control_stage": "live"}
         if limit is not None:
             opts["ev_grid_import_limit_kw"] = limit
         coord, solved = _ev_coordinator("on", opts)
@@ -147,7 +157,7 @@ def _suspended_run(monkeypatch, outage_state):
     """Run one cycle with the LP suspended; return the EV write and boiler spies."""
     from unittest.mock import AsyncMock
 
-    coord, _ = _ev_coordinator("on")
+    coord, _ = _ev_coordinator("on", {**OPTS, "ev_control_stage": "live"})
     coord.data = {"outage": {"state": outage_state}}
     coord.control_mode = "auto"
     coord.own_contexts = MagicMock()

@@ -365,8 +365,10 @@ def test_2027_profiles_are_the_pinned_suppliers():
 
 @pytest.mark.parametrize("profile", PROFILES_2027, ids=_id)
 def test_2027_profile_pins_kinds_and_statuses(profile):
+    # A feed_in_markup may appear twice: a per-kWh amount and a fraction floor.
+    keyed = [(c.kind, c.unit) for c in profile.components]
+    assert len(set(keyed)) == len(keyed), "duplicate kind and unit"
     actual = {c.kind: c.status for c in profile.components}
-    assert len(actual) == len(profile.components), "duplicate kind"
     assert actual == PINNED_2027[profile.supplier_id]
 
 

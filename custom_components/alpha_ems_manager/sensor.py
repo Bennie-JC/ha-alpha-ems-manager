@@ -89,6 +89,7 @@ from .activity import (
     next_activity,
 )
 from .alphaess_device import DISPATCH_MODE_LABELS, GATED_DISPATCH_MODE_LABELS
+from .backup_reserve import reserve_holds_soc
 from .const import (
     ACCOUNTING_BASIS_LP,
     BATTERY_KW_PRECISION,
@@ -165,6 +166,7 @@ from .const import (
     SENSOR_EMERGENCY_WEATHER_WARNINGS,
     SENSOR_EV_CHARGE_PLAN,
     SENSOR_EV_DECISION_REASON,
+    SENSOR_EV_EXPECTED_COST,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
     SENSOR_EXPECTED_BASE,
     SENSOR_EXPECTED_BASE_TODAY,
@@ -194,6 +196,7 @@ from .const import (
     SENSOR_NG_ACTIVE_STRATEGY,
     SENSOR_NG_DECISION_EXPLANATION,
     SENSOR_NG_DECISION_REASON,
+    SENSOR_NG_DESTINATION_EXPLANATION,
     SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
     SENSOR_NG_FALLBACK_REASON,
     SENSOR_NG_NET_RETURN_MONTH,
@@ -239,8 +242,17 @@ from .ems.forecast.device_roles import has_deferrable_device
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
-from .ems.insight.decision_text import HELD_OVERRIDE_ACTIONS, DecisionExplanation
+from .ems.insight.decision_text import (
+    HELD_OVERRIDE_ACTIONS,
+    DecisionExplanation,
+    explain_native_mode,
+)
+from .ems.insight.destination_explainer import (
+    DestinationExplanation,
+    explain_destination,
+)
 from .ems.insight.explain import REASON_KEYS
+from .ems.insight.shadow_joint import STATUS_OK as SHADOW_JOINT_STATUS_OK
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_DEVICES,
@@ -264,12 +276,14 @@ from .ems_plan_view import (
     iso_utc,
     lp_series_rows,
 )
+from .ems_runner import ev_options
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import candidate_version, last_applied
 from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
+    _applied_wear_rate_now,
     battery_efficiency,
     device_investments,
     household_load_today,
@@ -508,6 +522,13 @@ def _lp_not_steering(coordinator: AlphaEmsCoordinator) -> bool:
     )
 
 
+def _reserve_held(coordinator: AlphaEmsCoordinator) -> bool | None:
+    """Fresh read-back verdict: does the managed reserve hold the SoC?"""
+    read_soc = getattr(coordinator, "read_soc_percent", None)
+    soc = read_soc() if callable(read_soc) else None
+    return reserve_holds_soc(getattr(coordinator, "backup_reserve", None), soc)
+
+
 def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
     """``self_consume`` while the current quarter's hold is modelled, else None.
 
@@ -537,13 +558,15 @@ def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
 
 
 def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """The effective action: ``hold`` while the LP does not steer.
+    """The effective action: ``native`` while the LP does not steer.
+
+    ``hold`` only when the reserve's fresh read-back holds the SoC.
 
     Otherwise the leading plan's translated row of the current quarter, and
     without an LP plan view the insight's action.
     """
     if _lp_not_steering(coordinator):
-        return "hold"
+        return "hold" if _reserve_held(coordinator) is True else "native"
     lp_view = getattr(coordinator, "lp_plan_view", None)
     row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
     if row is None:
@@ -585,6 +608,7 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             "binding": [],
             "missing": [],
             "fallback_reason": getattr(coordinator.ems_live, "reason", None),
+            "reserve_held": _reserve_held(coordinator),
         }
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
@@ -594,6 +618,8 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
+    if _lp_not_steering(coordinator):
+        return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
     return found if isinstance(found, DecisionExplanation) else None
 
@@ -644,6 +670,83 @@ def _ng_decision_explanation_attributes(
         "level_source": found.level_source,
         "held_at_reserve": found.held_at_reserve,
         **({} if decision is None else {"decision": decision_view(decision)}),
+    }
+
+
+#: Attribute keys of the destination sensor, documented field by field in
+#: ``docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`` (a test keeps them equal).
+DESTINATION_ATTRIBUTE_KEYS: tuple[str, ...] = (
+    "reason_en",
+    "reason_nl",
+    "runner_up",
+    "battery_eur_per_kwh",
+    "boiler_eur_per_kwh",
+    "ev_eur_per_kwh",
+    "export_eur_per_kwh",
+    "shadow_net_cost_eur",
+    "shadow_ev_kwh",
+    "shadow_boiler_kwh",
+    "shadow_battery_charge_kwh",
+    "shadow_battery_discharge_kwh",
+    "shadow_export_kwh",
+)
+
+
+def _shadow_joint_ok(coordinator: AlphaEmsCoordinator) -> Any:
+    """The shadow joint result when the option is on and its status is ok."""
+    if not ev_options(coordinator).get("ev_shadow_joint_enabled"):
+        return None
+    result = getattr(getattr(coordinator, "ems_shadow", None), "shadow_joint", None)
+    if getattr(result, "status", None) != SHADOW_JOINT_STATUS_OK:
+        return None
+    return result
+
+
+def _destination_explanation(
+    coordinator: AlphaEmsCoordinator,
+) -> DestinationExplanation | None:
+    if _shadow_joint_ok(coordinator) is None:
+        return None
+    efficiency = battery_efficiency(coordinator).get("applied_pct")
+    return explain_destination(
+        export_price=_export_price_value(coordinator),
+        import_price=_import_price_value(coordinator),
+        round_trip_efficiency=None if efficiency is None else efficiency / 100.0,
+        battery_wear_eur_per_kwh=_applied_wear_rate_now(coordinator),
+        # No boiler heat cost is published yet: the boiler stays unavailable.
+        boiler_heat_cost_eur_per_kwh=None,
+    )
+
+
+def _destination_available(coordinator: AlphaEmsCoordinator) -> bool:
+    return _shadow_joint_ok(coordinator) is not None
+
+
+def _destination_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    found = _destination_explanation(coordinator)
+    return None if found is None else found.chosen
+
+
+def _destination_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    found = _destination_explanation(coordinator)
+    result = _shadow_joint_ok(coordinator)
+    if found is None or result is None:
+        return {}
+    per_kwh = {a.destination: a.value_eur_per_kwh for a in found.alternatives}
+    return {
+        "reason_en": found.reason_en,
+        "reason_nl": found.reason_nl,
+        "runner_up": found.runner_up,
+        "battery_eur_per_kwh": per_kwh["battery"],
+        "boiler_eur_per_kwh": per_kwh["boiler"],
+        "ev_eur_per_kwh": per_kwh["ev"],
+        "export_eur_per_kwh": per_kwh["export"],
+        "shadow_net_cost_eur": result.net_cost_eur,
+        "shadow_ev_kwh": result.ev_kwh,
+        "shadow_boiler_kwh": result.boiler_kwh,
+        "shadow_battery_charge_kwh": result.battery_charge_kwh,
+        "shadow_battery_discharge_kwh": result.battery_discharge_kwh,
+        "shadow_export_kwh": result.export_kwh,
     }
 
 
@@ -1929,6 +2032,19 @@ def _ev_charge_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     }
     return _with_value_reason(
         coordinator, SENSOR_EV_CHARGE_PLAN, attrs, _ev_charge_plan_value
+    )
+
+
+def _ev_expected_cost_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the expected cost of the shadow EV plan in EUR; unknown, never 0."""
+    view = _ev_view(coordinator)
+    return None if view is None else view.expected_cost_eur
+
+
+def _ev_expected_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The reason code and text while the expected cost is unknown."""
+    return _with_value_reason(
+        coordinator, SENSOR_EV_EXPECTED_COST, {}, _ev_expected_cost_value
     )
 
 
@@ -3654,6 +3770,18 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     ),
 )
 
+#: Created only with ``ev_shadow_joint_enabled``; unavailable unless the shadow
+#: joint result is ``ok``. No dashboard references it.
+DESTINATION_SENSOR = AlphaEmsSensorDescription(
+    key=SENSOR_NG_DESTINATION_EXPLANATION,
+    name="Destination explanation",
+    icon="mdi:call-split",
+    value_fn=_destination_value,
+    attributes_fn=_destination_attributes,
+    available_fn=_destination_available,
+    unrecorded=True,
+)
+
 # Created only while EV planning is enabled; otherwise they would stay unknown.
 EV_PLAN_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
@@ -3673,6 +3801,15 @@ EV_PLAN_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         value_fn=_ev_expected_soc_value,
         attributes_fn=_ev_expected_soc_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_EXPECTED_COST,
+        name="EV Expected Cost",
+        icon="mdi:currency-eur",
+        native_unit_of_measurement=CURRENCY_EURO,
+        value_fn=_ev_expected_cost_value,
+        attributes_fn=_ev_expected_cost_attributes,
         unrecorded=True,
     ),
 )
@@ -4742,6 +4879,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             *EMERGENCY_RESERVE_SENSORS,
             *OUTAGE_SENSORS,
             *EV_PLAN_SENSORS,
+            DESTINATION_SENSOR,
             EXPECTATION_HEATING_COOLING_SENSOR,
             EXPECTATION_BOILER_SENSOR,
             BOILER_LEGIONELLA_NEXT_SENSOR,
@@ -4770,6 +4908,8 @@ async def async_setup_entry(
     descriptions = descriptions + STEERING_SENSORS
     if options.get(CONF_EV_PLANNING_ENABLED, False) is True:
         descriptions = descriptions + EV_PLAN_SENSORS
+    if ev_options(coordinator).get("ev_shadow_joint_enabled"):
+        descriptions = (*descriptions, DESTINATION_SENSOR)
     await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
     payback = _payback_descriptions(coordinator)

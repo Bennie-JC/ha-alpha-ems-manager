@@ -252,6 +252,8 @@ EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
 BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
 AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
 OUTAGE_APPROVAL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.outage_approval"
+EV_SESSIONS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_sessions"
+EV_SESSIONS_STORAGE_VERSION: Final = 1
 EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 
 #: Own file for the weekly shadow ledger (never shares a key with the EMS store).
@@ -319,7 +321,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
 #: Minor 8 fills source sensors that were never stored from discovery.
-CONFIG_ENTRY_MINOR_VERSION: Final = 10
+CONFIG_ENTRY_MINOR_VERSION: Final = 11
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -768,6 +770,11 @@ DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
 #: entity id}``, written from the dashboard's rate sensor when the energy page
 #: is saved. Not a form field. Roles stay keyed by the consumption statistic.
 CONF_DEVICE_POWER_ENTITIES: Final = "device_power_entities"
+#: Boiler sub-meter, single source of truth: energy (kWh) statistic entity and
+#: power entity. Seeded from the boiler role by the 2.10 -> 2.11 migration; when
+#: set they win over the role map (see ``boiler_sources``).
+CONF_BOILER_ENERGY_ENTITY: Final = "boiler_energy_entity"
+CONF_BOILER_POWER_ENTITY: Final = "boiler_power_entity"
 #: Static boolean on the energy options page. Off by default; when on, the grid,
 #: PV and battery sensors of the energy dashboard fill the *empty* source keys.
 CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
@@ -779,9 +786,15 @@ CONF_EV_PLANNING_ENABLED: Final = "ev_planning_enabled"
 CONF_EV_CHARGER_ENTITY: Final = "ev_charger_entity"
 CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
 CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
+CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
+#: Advanced option: switches on the separate EV shadow joint solve (battery,
+#: boiler, EV, export). Off by default, stored only when the EV options page is
+#: saved, and never read by the EV write gate (``ev_write_allowed``).
+CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
+DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
@@ -793,6 +806,12 @@ CONF_EV_CONTROL_ENABLED: Final = "ev_control_enabled"
 CONF_EV_CHARGER_DEVICE: Final = "ev_charger_device"
 CONF_EV_MAX_CURRENT_A: Final = "ev_max_current_a"
 DEFAULT_EV_CONTROL_ENABLED: Final = False
+#: Hard EV shadow gate. Only the exact value ``live`` lets any EV service call
+#: out; ``shadow`` (the default, also for migrated installs) sends nothing.
+CONF_EV_CONTROL_STAGE: Final = "ev_control_stage"
+EV_CONTROL_STAGE_SHADOW: Final = "shadow"
+EV_CONTROL_STAGE_LIVE: Final = "live"
+DEFAULT_EV_CONTROL_STAGE: Final = EV_CONTROL_STAGE_SHADOW
 #: Ceiling of each per-phase current written to the charger, in A.
 DEFAULT_EV_MAX_CURRENT_A: Final = 16.0
 MAX_EV_CURRENT_A: Final = 32.0
@@ -1324,6 +1343,9 @@ BOILER_LOSS_PER_STEP: Final = 0.002
 BOILER_AMBIENT_C: Final = 15.0
 #: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
 BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
+#: Clamp of the thermal draw per day derived from a measured boiler demand.
+BOILER_DRAW_TH_FLOOR_KWH: Final = 0.5
+BOILER_DRAW_TH_CAP_KWH: Final = 12.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
@@ -3243,6 +3265,7 @@ SENSOR_MINIMUM_SOC_FORECAST: Final = "minimum_soc_forecast"
 #: Entity keys of the EV dashboard sensors (#1007): next planned charge block,
 #: expected SoC at departure and why the charger is on or off.
 SENSOR_EV_CHARGE_PLAN: Final = "ev_charge_plan"
+SENSOR_EV_EXPECTED_COST: Final = "ev_expected_cost"
 SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE: Final = "ev_expected_soc_at_departure"
 SENSOR_EV_DECISION_REASON: Final = "ev_decision_reason"
 
@@ -3316,6 +3339,9 @@ SENSOR_SAVINGS_VS_SELF_CONSUMPTION: Final = "savings_vs_self_consumption"
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
 SENSOR_NG_DECISION_REASON: Final = "ng_decision_reason"
 SENSOR_NG_DECISION_EXPLANATION: Final = "ng_decision_explanation"
+#: Additive destination sensor fed by the EV shadow joint result; created only
+#: with ``ev_shadow_joint_enabled``. Never replaces the decision sensors above.
+SENSOR_NG_DESTINATION_EXPLANATION: Final = "ng_destination_explanation"
 SENSOR_NG_PLAN_HORIZON: Final = "ng_plan_horizon"
 SENSOR_NG_PLAN_NET_COST: Final = "ng_plan_net_cost"
 SENSOR_NG_SOLVE_TIME: Final = "ng_solve_time"
@@ -3334,9 +3360,17 @@ SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
 SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
-#: The four values of the insight ``Action``. Its own tuple on purpose:
+#: The insight ``Action`` values plus ``native`` (inverter own mode, EMS not
+#: steering). Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
-NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail", "self_consume")
+NG_ACTION_OPTIONS: Final = (
+    "charge",
+    "discharge",
+    "hold",
+    "curtail",
+    "self_consume",
+    "native",
+)
 NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
 NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_failed",
@@ -6376,3 +6410,16 @@ DECISION_MODEL_SELF_CONSUME: Final = "model_self_consume"
 HOLD_NOT_EXECUTABLE: Final = "hold_not_executable"
 # Display margin above the executed floor within which a hold stays a hold.
 FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
+
+#: Key of the learned boiler power levels in ``LearnedState.extra``.
+BOILER_POWER_LEVELS_KEY = "boiler_power_levels"
+
+#: Key of the learned boiler thermal values in ``LearnedState.extra``.
+BOILER_THERMAL_KEY = "boiler_thermal"
+#: Physical bounds of the learned heat-up rate (electric kWh per K of water
+#: temperature rise in heat-pump mode) and the learned standing loss (fraction
+#: of the difference to ``BOILER_AMBIENT_C`` lost per quarter).
+BOILER_HEAT_KWH_EL_PER_K_MIN = 0.02
+BOILER_HEAT_KWH_EL_PER_K_MAX = 0.5
+BOILER_LOSS_PER_STEP_MIN = 0.0005
+BOILER_LOSS_PER_STEP_MAX = 0.02

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -18,6 +21,7 @@ from custom_components.alpha_ems_manager.ems.forecast.device_demand_resolve impo
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems_runtime import load_models
+from custom_components.alpha_ems_manager.storage import interval_start_utc
 
 
 def test_no_data_is_default():
@@ -140,3 +144,107 @@ def test_device_demand_runs_once_per_day():
     assert coord.ems_learned is first
     load_models.teach_device_demand(coord, records, flex, "2026-03-02")
     assert coord.ems_learned is not first
+
+
+def _window_records(days, tz):
+    out = []
+    for day in days:
+        n = interval_count(day, tz)
+        out.append(
+            SimpleNamespace(
+                day=day,
+                interval_count=n,
+                measured=[0.15] * n,
+                ev=[0.0] * n,
+                role_kwh={"boiler": [0.05] * n},
+            )
+        )
+    return out
+
+
+def interval_count(day, tz):
+    from datetime import datetime, time, timedelta
+
+    start = datetime.combine(day, time(0), tzinfo=tz).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time(0), tzinfo=tz).astimezone(UTC)
+    return int((end - start) / timedelta(minutes=15))
+
+
+def _run_window(start, hours):
+    return [
+        {
+            "start": start.isoformat(),
+            "end": (start + timedelta(hours=hours)).isoformat(),
+        }
+    ]
+
+
+def test_ac4_window_quarters_never_enter_learned_demand_on_a_dst_day():
+    tz = ZoneInfo("Europe/Amsterdam")
+    days = [date(2027, 3, 20) + timedelta(days=i) for i in range(10)]  # spans 03-28
+    records = _window_records(days, tz)
+    assert 92 <= min(r.interval_count for r in records) < 96
+    # The run lies on the spring-forward day and carries a huge boiler spike.
+    start = datetime(2027, 3, 28, 0, 0, tzinfo=UTC)
+    dst = next(r for r in records if r.day == date(2027, 3, 28))
+    for i in range(dst.interval_count):
+        t = interval_start_utc(dst.day, i, tz)
+        if start <= t <= start + timedelta(hours=4):
+            dst.role_kwh["boiler"][i] = 1.0
+            dst.measured[i] = 1.1
+    flex = frozenset({"boiler"})
+    spiked = SimpleNamespace(ems_learned=LearnedState())
+    load_models.teach_device_demand(spiked, records, flex)
+    masked = SimpleNamespace(
+        ems_learned=LearnedState(),
+        legionella_tracker=SimpleNamespace(windows=_run_window(start, 4)),
+    )
+    load_models.teach_device_demand(masked, records, flex, None, tz)
+    key = load_models.DEVICE_DEMAND_KEY
+    high = spiked.ems_learned.extra[key]["boiler"]["kwh_per_day"]
+    low = masked.ems_learned.extra[key]["boiler"]["kwh_per_day"]
+    assert high > low
+    assert low == pytest.approx(0.05 * 96, rel=0.02)
+
+
+def test_ac4_callers_without_the_parameter_are_unchanged():
+    records = [_record(0.05, 0.1) for _ in range(30)]
+    flex = frozenset({"boiler"})
+    assert load_models.device_demand_flows(records, flex) == (
+        load_models.device_demand_flows(records, flex, None, None)
+    )
+    windowed = SimpleNamespace(ems_learned=LearnedState())
+    plain = SimpleNamespace(ems_learned=LearnedState())
+    load_models.teach_device_demand(plain, records, flex)
+    # Windows without a timezone cannot be mapped: no masking.
+    load_models.teach_device_demand(windowed, records, flex, None, None)
+    assert windowed.ems_learned.extra == plain.ems_learned.extra
+
+
+def test_ac4_teach_load_models_passes_the_tracker_windows():
+    """Real call site: ``teach_load_models`` masks the tracker's run windows."""
+    from tests.ems.test_base_load import _teach_coord
+    from tests.test_storage_reader import D0, TZ, _record
+
+    now = datetime(2027, 1, 20, 12, 0, tzinfo=TZ)
+    results = []
+    for windows in (None, "run"):
+        records = [_record(D0 + timedelta(days=n), seed=n) for n in range(12)]
+        for rec in records:
+            n = rec.interval_count
+            rec.measured, rec.ev = [0.3] * n, [0.0] * n
+            rec.role_kwh = {"airco": [0.05] * n, "boiler": [0.05] * n}
+        target = next(r for r in records if r.is_learned)
+        start = interval_start_utc(target.day, 8, TZ)
+        for i in range(8, 24):
+            target.role_kwh["boiler"][i] = 1.0
+            target.measured[i] = 1.3
+        coord = _teach_coord(records, None)
+        coord.ems_store = MagicMock()
+        coord.legionella_tracker = SimpleNamespace(
+            windows=_run_window(start, 4) if windows else []
+        )
+        load_models.teach_load_models(coord, now, TZ)
+        entry = coord.ems_learned.extra[load_models.DEVICE_DEMAND_KEY]["boiler"]
+        results.append(entry["kwh_per_day"])
+    assert results[0] > results[1]

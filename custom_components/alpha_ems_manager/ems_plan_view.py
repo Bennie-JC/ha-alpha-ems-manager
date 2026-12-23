@@ -344,7 +344,8 @@ def advice_action(row_action: str) -> str:
 
     ``export`` is a discharge to the grid; ``self_consume`` stays its own
     advice (the battery covers the house load); hold and every refused or
-    unknown label show ``hold``.
+    unknown label show ``hold``. ``native`` (inverter own mode) never comes
+    from a plan row: the sensor sets it while the LP does not steer.
     """
     if row_action in ("charge", "discharge", "curtail", "self_consume"):
         return row_action

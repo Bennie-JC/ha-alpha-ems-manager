@@ -135,6 +135,8 @@ Plannen en de controle van je entiteiten zijn **alleen-lezen**: ze lezen standen
 niets. Automatische sturing blijft uit tot je die zelf inschakelt. Een laadcommando wordt
 alleen verstuurd als aan al het volgende voldaan is:
 
+0. de harde EV-schaduwpoort is open: de optie `ev_control_stage` is precies `live`
+   (standaard en gemigreerde waarde `shadow`: er wordt nooit iets naar de lader of auto gestuurd);
 1. de optie **EV-lader sturen toestaan** (`ev_control_enabled`) staat aan (standaard uit);
 2. de stuurmodus is `active`;
 3. de batterij-eigenaar is `automatic`.
@@ -142,6 +144,11 @@ alleen verstuurd als aan al het volgende voldaan is:
 Het commando loopt via één generieke adapter die de ingestelde schakelaar-, number- of
 select-entiteit aanroept met een vaste servicetabel; het servicedomein moet gelijk zijn aan
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
+
+Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`,
+`connected_source`, `expected_cost_eur`, `registered_kwh_today` en `counter_delta_kwh_today`.
+De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 
 ---
 

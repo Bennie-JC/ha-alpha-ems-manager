@@ -505,6 +505,27 @@ def test_day_payload_without_source_tag_loads_unchanged() -> None:
     assert bad is not None and bad.source_tag is None
 
 
+async def test_ev_session_store_keeps_sessions_across_an_upgrade(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    """A stored EV session document of an older layout survives a re-save."""
+    from custom_components.alpha_ems_manager.const import EV_SESSIONS_STORAGE_KEY
+    from custom_components.alpha_ems_manager.ems_store import EvSessionStore
+
+    key = EV_SESSIONS_STORAGE_KEY.format(entry_id="E")
+    hass_storage[key] = {
+        "version": 0,
+        "key": key,
+        "data": [{"start": "2025-03-05T07:00:00", "kwh": 6.5, "peak_kw": 7.0}],
+    }
+    store = EvSessionStore(hass, "E")
+    sessions = await store.async_load_sessions()
+    assert [s.kwh for s in sessions] == [6.5]
+    await store.async_save_sessions(sessions)
+    again = await EvSessionStore(hass, "E").async_load_sessions()
+    assert again == sessions
+
+
 def test_previous_release_learned_state_keeps_load_and_trend_day() -> None:
     """The weather base profile does not change the load basis: nothing is wiped."""
     from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
@@ -587,3 +608,22 @@ def test_load_basis_change_drops_component_bias() -> None:
 
     state = _bias_coord({"component_bias": {"base": [[1.0, 1.0]]}}).ems_learned
     assert "component_bias" not in ensure_load_basis(state, "base:boiler").extra
+
+
+async def test_ev_session_store_old_payload_has_unknown_window(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    """A version 1 payload without the window keys loads with unknown fields."""
+    from custom_components.alpha_ems_manager.const import EV_SESSIONS_STORAGE_KEY
+    from custom_components.alpha_ems_manager.ems_store import EvSessionStore
+
+    key = EV_SESSIONS_STORAGE_KEY.format(entry_id="W")
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {"sessions": [{"start": "2025-03-05T07:00:00", "kwh": 6.5}]},
+    }
+    (session,) = await EvSessionStore(hass, "W").async_load_sessions()
+    assert session.kwh == 6.5
+    assert session.plug_in is None and session.unplug is None
+    assert session.available_min is None and session.soc_plug_in is None

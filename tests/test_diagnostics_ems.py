@@ -6,6 +6,7 @@ import dataclasses
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
@@ -199,8 +200,14 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
         "median_first_response_s",
         "executed_basis",
         "hold_divergence",
+        "hold_leak",
     }
     assert block.pop("executed_basis") in ("dc", None)
+    assert block.pop("hold_leak") == {
+        "days": {},
+        "soc_drop_threshold_pct": 1.0,
+        "reserve_margin_pct": 1.0,
+    }
     hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
     assert set(hold) == {
@@ -283,6 +290,82 @@ async def test_diagnostics_weather_section(
         "cop_status": "default",
     }
     assert set(after) == set(before) | {"ems_weather"}
+
+
+async def test_diagnostics_ev_sessions_section(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.ev.sessions import ChargeSession
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ev_sessions = []
+    before = await async_get_config_entry_diagnostics(hass, setup_integration)
+    empty = {"total": 0, "window_known": 0, "window_unknown": 0, "newest": []}
+    assert before["ev_sessions"] == empty
+    del coordinator.ev_sessions  # a coordinator without the attribute
+    missing = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert missing["ev_sessions"] == empty
+
+    t0 = datetime(2030, 1, 1, 18, 0)
+    known = ChargeSession(
+        start=t0,
+        weekday=1,
+        start_hour=18,
+        kwh=7.5,
+        peak_kw=3.7,
+        season="winter",
+        plug_in=datetime(2030, 1, 1, 17, 30),
+        unplug=datetime(2030, 1, 2, 7, 30),
+        available_min=840.0,
+        charging_min=120.0,
+    )
+    unknown = ChargeSession(
+        start=datetime(2030, 1, 3, 18, 0),
+        weekday=3,
+        start_hour=18,
+        kwh=4.0,
+        peak_kw=3.7,
+        season="winter",
+    )
+    coordinator.ev_sessions = [known, unknown]
+    after = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = after["ev_sessions"]
+    assert set(after) == set(before)
+    assert block["total"] == 2
+    assert block["window_known"] == 1
+    assert block["window_unknown"] == 1
+    newest_first = block["newest"]
+    assert [row["window_known"] for row in newest_first] == [False, True]
+    assert newest_first[0]["plug_in"] is None
+    assert newest_first[0]["unplug"] is None
+    assert newest_first[0]["available_min"] is None
+    assert newest_first[0]["charging_min"] is None
+    assert newest_first[0]["kwh"] == 4.0
+    assert newest_first[1]["available_min"] == 840.0
+    assert newest_first[1]["charging_min"] == 120.0
+
+    coordinator.ev_sessions = [
+        dataclasses.replace(known, start=datetime(2030, 2, day, 18, 0))
+        for day in range(1, 10)
+    ]
+    capped = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_sessions"
+    ]
+    assert capped["total"] == 9
+    assert len(capped["newest"]) == 5
+    assert capped["newest"][0]["start"].startswith("2030-02-09")
+
+
+def test_ev_sessions_fields_are_documented() -> None:
+    root = Path(__file__).resolve().parent.parent / "docs"
+    fields = ("ev_sessions", "window_known", "window_unknown", "available_min")
+    for page in ("en/diagnostics.md", "nl/diagnostics.md"):
+        text = (root / page).read_text(encoding="utf-8")
+        for name in (*fields, "charging_min", "plug_in", "unplug", "`null`"):
+            assert name in text, (page, name)
+    inventory = (root / "LEARNED_DATA_INVENTORY.md").read_text(encoding="utf-8")
+    for name in (*fields, "charging_min", "never 0"):
+        assert name in inventory, name
 
 
 async def test_diagnostics_load_gate_section(
@@ -652,6 +735,130 @@ async def test_device_demand_block_defaults_and_override(
         "learning"
     ]["device_demand"]
     assert block["planning_state"]["airco"] == "no_indoor_signal"
+
+
+DEVICE_DEMAND_KEYS = {
+    "devices",
+    "resolved",
+    "share_sum",
+    "planning_state",
+    "boiler_legionella",
+    "boiler_power_levels",
+    "boiler_thermal",
+    "role_sources_unmapped",
+    "boiler_role",
+}
+BOILER_ROLE_KEYS = {
+    "sources",
+    "mapped",
+    "first_day",
+    "complete_days",
+    "kwh_last_7_days",
+    "valid_quarters_last_7_days",
+    "min_days_required",
+    "learned",
+}
+
+
+async def test_device_demand_boiler_role_block_shape_and_no_ids(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Pin the device_demand key set and the nested boiler_role block."""
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    coordinator = setup_integration.runtime_data
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]
+    assert set(block) == DEVICE_DEMAND_KEYS
+    assert block["boiler_role"] is None  # no boiler role on a synthetic install
+
+    coordinator._role_entities = {"boiler": ("sensor.secret_boiler_power",)}
+    record = DayRecord(day=date(2026, 12, 1), tz_key="UTC", interval_count=96)
+    record.role_kwh["boiler"] = [0.25] * 96
+    coordinator.store.days[record.day] = record
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    boiler = payload["learning"]["device_demand"]["boiler_role"]
+    assert set(boiler) == BOILER_ROLE_KEYS
+    assert boiler["sources"] == 1 and boiler["mapped"] is True
+    assert boiler["complete_days"] == 1 and boiler["first_day"] == "2026-12-01"
+    assert boiler["kwh_last_7_days"] == 24.0
+    assert boiler["min_days_required"] == 7 and boiler["learned"] is False
+    assert "sensor.secret_boiler_power" not in repr(
+        payload["learning"]["device_demand"]
+    )
+
+
+async def test_device_demand_exposes_learned_boiler_power_levels(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The learned boiler levels and counts sit nested in device_demand."""
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]["boiler_power_levels"]
+    assert block == {
+        "heat_pump_kw": None,
+        "element_kw": None,
+        "heat_pump_quarters": None,
+        "element_quarters": None,
+    }
+    levels = {
+        "heat_pump_kw": 0.55,
+        "element_kw": 2.4,
+        "heat_pump_quarters": 30,
+        "element_quarters": 4,
+    }
+    state = coordinator.ems_learned
+    coordinator.ems_learned = dataclasses.replace(
+        state, extra={**state.extra, "boiler_power_levels": levels}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["learning"]["device_demand"]["boiler_power_levels"] == levels
+
+
+async def test_device_demand_exposes_learned_boiler_thermal(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The learned heat-up rate, loss, counts and confidence sit in device_demand."""
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    keys = {
+        "heat_kwh_el_per_k",
+        "loss_per_step",
+        "heating_episodes",
+        "idle_stretches",
+        "idle_transitions",
+        "heat_confidence",
+        "loss_confidence",
+    }
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]["boiler_thermal"]
+    assert block == dict.fromkeys(keys)
+    learned = {
+        "heat_kwh_el_per_k": 0.08,
+        "loss_per_step": 0.003,
+        "heating_episodes": 12,
+        "idle_stretches": 9,
+        "idle_transitions": 70,
+        "heat_confidence": 1.0,
+        "loss_confidence": 1.0,
+        "stray": 1,
+    }
+    state = coordinator.ems_learned
+    coordinator.ems_learned = dataclasses.replace(
+        state, extra={**state.extra, "boiler_thermal": learned}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    got = payload["learning"]["device_demand"]["boiler_thermal"]
+    assert set(got) == keys
+    assert got["heat_kwh_el_per_k"] == 0.08 and got["idle_transitions"] == 70
 
 
 async def test_emergency_reserve_normal_block(

@@ -41,6 +41,7 @@ async def test_diagnostics_report_every_documented_section(
     # ``ems_shadow`` is present: the setup refresh skips a round (``last_failure``).
     assert set(payload) == {
         "ems_shadow",
+        "ev_sessions",
         "entry",
         "price_source",
         "integration",

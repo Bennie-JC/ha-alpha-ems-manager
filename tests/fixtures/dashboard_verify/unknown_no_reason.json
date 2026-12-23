@@ -201,6 +201,11 @@
  },
  {
   "attributes": {},
+  "entity_id": "sensor.alpha_ems_ev_expected_cost",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
   "entity_id": "sensor.alpha_ems_import_price",
   "state": "unknown"
  },

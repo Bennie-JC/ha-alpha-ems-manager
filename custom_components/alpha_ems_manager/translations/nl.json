@@ -119,6 +119,14 @@
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
       "invalid_energy_entity": "Dit moet een energiesensor in Wh of kWh zijn.",
+      "boiler_power_equals_other_role_power": "Deze vermogenssensor wordt al door een ander apparaat op de energiepagina gebruikt. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_house_load": "Dit is de huisverbruiksensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_grid": "Dit is de netvermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_pv": "Dit is de zonnevermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_battery": "Dit is de batterijvermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_power_equals_ev": "Dit is de EV-vermogenssensor, dus de boiler zou dubbel geteld worden. Kies de eigen vermogenssensor van de boiler.",
+      "boiler_energy_has_other_role": "Deze energiesensor heeft een andere functie op de energiepagina. Kies de eigen energiesensor van de boiler.",
+      "boiler_power_not_power_sensor": "Dit moet een vermogenssensor in W of kW zijn.",
       "invalid_percentage_entity": "Dit moet een percentagesensor in % zijn.",
       "entity_not_numeric": "Die entiteit levert geen getal en kan daarom niet als meting worden gebruikt.",
       "pv_entity_required": "Je hebt aangegeven dat dit systeem zonnepanelen heeft, dus een PV-productiesensor is vereist.",
@@ -448,12 +456,15 @@
         "data": {
           "ev_power_entity": "Laadvermogen auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
+          "ev_shadow_joint_enabled": "EV-schaduw gezamenlijk (geavanceerd)",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
           "ev_max_current_a": "Maximale laadstroom",
           "ev_soc_entity": "Accuniveau-sensor",
           "ev_state_entity": "Laadstatus-sensor",
           "ev_energy_added_entity": "Sensor toegevoegde energie",
+          "ev_control_stage": "Regelstadium",
+          "ev_soc_max_age_min": "Maximale leeftijd SoC bij parkeren",
           "ev_departure_time": "Standaard vertrektijd (werkdagen)",
           "ev_required_energy_kwh": "Benodigde energie",
           "ev_battery_kwh": "Netto accucapaciteit",
@@ -489,12 +500,15 @@
         "data_description": {
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
           "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
+          "ev_shadow_joint_enabled": "Standaard uit. Aparte schaduwberekening; verandert nooit lader-writes.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
           "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
           "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
           "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
           "ev_energy_added_entity": "Optioneel. De sensor met de energie die in de huidige sessie is toegevoegd, in kWh.",
+          "ev_control_stage": "Schaduw legt alleen vast wat de EV-regeling zou doen. Echte regeling is een aparte beslissing.",
+          "ev_soc_max_age_min": "Maximale leeftijd in minuten van het accuniveau van de geparkeerde auto. Standaard 1440 (24 uur).",
           "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
           "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
           "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
@@ -530,7 +544,7 @@
       },
       "energy": {
         "title": "Energiedashboard",
-        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard, in de volgorde van de velden hieronder:\n{devices}\n\nZonder energiedashboardconfiguratie wordt niets opgeslagen.\n\n{origins}",
+        "description": "Classificeer de apparaten van je energiedashboard, in veldvolgorde:\n{devices}\n\nZonder dashboard wordt niets opgeslagen. De boilerrij is alleen-lezen zodra de Boilerpagina sensoren kent.\n\n{origins}",
         "data": {
           "energy_prefill_sources": "Lege bronnen vullen uit energiedashboard",
           "device_role": "Functie van apparaat met zelfde nummer",
@@ -899,24 +913,32 @@
       },
       "boiler": {
         "title": "Boiler",
-        "description": "Planningsinvoer en temperaturen van de boiler. Vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
+        "description": "Planningsinvoer, temperaturen en sensoren van de boiler. De sensoren worden alleen gelezen; vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
         "data": {
           "boiler_planning_enabled": "Boiler plannen (schaduw)",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
           "boiler_volume_l": "Boilerinhoud",
           "boiler_temperature_entity": "Boilertemperatuur-entiteit",
+          "boiler_energy_entity": "Boiler-energiesensor",
+          "boiler_power_entity": "Boiler-vermogenssensor",
           "boiler_t_min_c": "Minimale boilertemperatuur",
           "boiler_t_max_c": "Maximale boilertemperatuur",
-          "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit"
+          "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit",
+          "clear_boiler_energy_entity": "Wissen: Boiler-energiesensor",
+          "clear_boiler_power_entity": "Wissen: Boiler-vermogenssensor"
         },
         "data_description": {
           "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
           "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",
+          "boiler_energy_entity": "Optionele energiesensor (kWh) van de boiler-submeter. Alleen lezen. Leeg: boilerrij van de energiepagina.",
+          "boiler_power_entity": "Optionele vermogenssensor (W/kW) van de boiler. Alleen lezen; niet de huis-, net-, zonne-, batterij- of EV-sensor.",
           "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
           "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum.",
-          "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
+          "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "airco": {
@@ -956,6 +978,12 @@
     }
   },
   "selector": {
+    "ev_control_stage": {
+      "options": {
+        "shadow": "Schaduw (alleen vastleggen)",
+        "live": "Live"
+      }
+    },
     "battery_wear_basis": {
       "options": {
         "current": "Huidig (kalenderfactor)",
@@ -1213,6 +1241,12 @@
     },
     "steering_status_step_ev_owner_not_automatic": {
       "message": "Geef de handmatige overname vrij of wacht tot de externe aansturing stopt."
+    },
+    "steering_status_blocker_ev_shadow": {
+      "message": "De EV-lader heeft toestemming, maar de EV-schaduwpoort is dicht, dus er wordt geen opdracht verstuurd; het plan wordt alleen vastgelegd."
+    },
+    "steering_status_step_ev_shadow": {
+      "message": "Zet het Regelstadium in de EV-opties op Live als je wilt dat de EV-lader wordt aangestuurd."
     },
     "steering_status_blocker_boiler_not_planned": {
       "message": "Er is nog geen plan van de optimizer, dus er valt niets naar de boiler te sturen."
@@ -1720,7 +1754,8 @@
           "discharge": "Ontladen",
           "hold": "Vasthouden",
           "curtail": "Begrenzen",
-          "self_consume": "Eigen verbruik"
+          "self_consume": "Eigen verbruik",
+          "native": "Eigen modus omvormer"
         },
         "state_attributes": {
           "held_at_reserve": {
@@ -1865,6 +1900,7 @@
           "ev_mode_not_active": "EV: Control Mode niet Live",
           "ev_control_disabled": "EV: besturing uit",
           "ev_owner_not_automatic": "EV: niet automatisch",
+          "ev_shadow": "EV: alleen schaduw",
           "boiler_not_planned": "Boiler: geen plan",
           "boiler_recovering": "Boiler: plan herstelt",
           "boiler_control_disabled": "Boiler: besturing uit",
@@ -1943,6 +1979,9 @@
       "ev_expected_soc_at_departure": {
         "name": "Verwachte SoC auto bij vertrek"
       },
+      "ev_expected_cost": {
+        "name": "EV verwachte kosten"
+      },
       "lp_plan_series": {
         "name": "LP-planreeks"
       },
@@ -2016,6 +2055,9 @@
             "name": "Vastgehouden op reserve"
           }
         }
+      },
+      "ng_destination_explanation": {
+        "name": "Toelichting bestemming"
       },
       "ng_plan_horizon": {
         "name": "Planhorizon"

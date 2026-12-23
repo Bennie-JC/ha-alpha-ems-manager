@@ -46,11 +46,14 @@ from typing import Any
 
 from .const import (
     CONF_EV_CONTROL_ENABLED,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_MAX_W,
+    CONF_PERMIT_EV,
     CONTROL_MODE_SHADOW,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_POWER_MAX_W,
+    EV_CONTROL_STAGE_LIVE,
 )
 from .ems.ev.capabilities import (
     ChargerCapabilities,
@@ -287,10 +290,36 @@ def _read_back(hass: Any, control: str, options: Any) -> float | None:
     return value if value is not None and math.isfinite(value) else None
 
 
+def ev_write_allowed(options: Any) -> bool:
+    """True only when ``ev_control_stage`` is exactly ``live`` (default shadow)."""
+    try:
+        return options.get(CONF_EV_CONTROL_STAGE) == EV_CONTROL_STAGE_LIVE
+    except Exception:
+        return False
+
+
+def ev_permit(options: Any) -> bool:
+    """The EV permit: ``permit_ev`` when present, else legacy ``ev_control_enabled``."""
+    try:
+        if CONF_PERMIT_EV in options:
+            return bool(options.get(CONF_PERMIT_EV))
+        return bool(options.get(CONF_EV_CONTROL_ENABLED, False))
+    except Exception:
+        return False
+
+
 async def _call_service(
-    hass: Any, domain: str, service: str, data: dict[str, Any], extra: dict[str, Any]
+    hass: Any,
+    domain: str,
+    service: str,
+    data: dict[str, Any],
+    extra: dict[str, Any],
+    *,
+    options: Any = None,
 ) -> None:
-    """The single service call site of the generic EV path."""
+    """The single service call site of the generic EV path (shadow gated)."""
+    if not ev_write_allowed(options):
+        raise PermissionError("ev_shadow")
     async with asyncio.timeout(WRITE_TIMEOUT_S):
         await hass.services.async_call(domain, service, data, blocking=True, **extra)
 
@@ -452,7 +481,9 @@ async def async_write_ev(
     min_off_s: float = DEFAULT_MIN_OFF_S,
 ) -> EvWriteResult:
     """Send ``intent`` to the configured charger entities when every gate allows."""
-    permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
+    if not ev_write_allowed(options):
+        return _result(state, EvWriteResult(SKIPPED, "ev_shadow"))
+    permit = ev_permit(options)
     denied = ev_permission(control_mode, permit, owner_state)
     if not denied.allowed:
         return _result(state, EvWriteResult(SKIPPED, denied.blocker_code))
@@ -522,7 +553,7 @@ async def async_write_ev(
         )
         key = f"{service}:{entity_id}"
         try:
-            await _call_service(hass, domain, service, body, extra)
+            await _call_service(hass, domain, service, body, extra, options=options)
             if _WRITE_LOG.clear(key):
                 _LOGGER.info(
                     "EV charger write %s on %s works again", service, entity_id

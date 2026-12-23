@@ -132,6 +132,8 @@ Planning and the validation of your entities are **read-only**: they read states
 nothing. Automatic control stays off until you enable it yourself. A charger command is sent
 only when all of these hold:
 
+0. the hard EV shadow gate is open: the option `ev_control_stage` is exactly `live`
+   (default and migrated value `shadow`: nothing is ever sent to the charger or the car);
 1. the option **Allow EV charger control** (`ev_control_enabled`) is on (default off);
 2. the control mode is `active`;
 3. the battery owner is `automatic`.
@@ -139,6 +141,11 @@ only when all of these hold:
 The command goes through one generic adapter that calls the configured switch, number or
 select entity with a fixed service table; the service domain must match the entity domain.
 See [Control and safety](control-and-safety.md) for the modes.
+
+While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`,
+`connected_source`, `expected_cost_eur`, `registered_kwh_today` and `counter_delta_kwh_today`.
+The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 
 ---
 

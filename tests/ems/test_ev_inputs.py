@@ -178,3 +178,16 @@ def test_legacy_need_is_capped_by_the_import_limit():
     r = ev_spec_from_state(opts, EvState(True), NOW)
     assert r.reason == "capped_by_import_limit"
     assert r.spec.required_kwh == pytest.approx(0.9 * 28 * 0.25)
+
+
+def test_charger_power_kw_default_is_six_amps_three_phases():
+    assert ev_inputs.charger_power_kw() == pytest.approx(4.14)
+    assert ev_inputs.charger_power_kw(6, 3, 230) == pytest.approx(4.14)
+
+
+@pytest.mark.parametrize(
+    ("amps", "phases", "volts", "kw"),
+    [(6, 1, 230, 1.38), (10, 3, 230, 6.9), (6, 3, 240, 4.32), (0, 3, 230, 0.0)],
+)
+def test_charger_power_kw_scales(amps, phases, volts, kw):
+    assert ev_inputs.charger_power_kw(amps, phases, volts) == pytest.approx(kw)

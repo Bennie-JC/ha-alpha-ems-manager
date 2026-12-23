@@ -393,3 +393,44 @@ class QuarterAccumulator:
         self._held_value_w = None
         self._energy_wh = 0.0
         self._valid_seconds = 0.0
+
+
+class EvCounterTracker:
+    """Cross-check of a ``total_increasing`` energy counter, per local day.
+
+    The counter is a health value only: it never feeds any load calculation and
+    never replaces the integrated power. A reading below the previous one is a
+    reset, so the tracker re-anchors on it and adds nothing; the daily delta
+    therefore only ever grows by non-negative steps. Nothing is persisted.
+    """
+
+    def __init__(self) -> None:
+        self._day: date | None = None
+        self._last: float | None = None
+        self._delta: float = 0.0
+
+    def add_reading(self, day: date, value_kwh: float | None) -> None:
+        """Take one reading for local ``day``; invalid readings are ignored."""
+        if (
+            value_kwh is None
+            or isinstance(value_kwh, bool)
+            or not isinstance(value_kwh, int | float)
+            or value_kwh != value_kwh
+            or value_kwh in (float("inf"), float("-inf"))
+            or value_kwh < 0
+        ):
+            return
+        if self._day != day:
+            self._day = day
+            self._last = float(value_kwh)
+            self._delta = 0.0
+            return
+        if self._last is not None and value_kwh > self._last:
+            self._delta += float(value_kwh) - self._last
+        self._last = float(value_kwh)
+
+    def delta_kwh(self, day: date) -> float | None:
+        """Return the counter's growth on ``day``, or ``None`` when unknown."""
+        if self._day != day or self._last is None:
+            return None
+        return self._delta

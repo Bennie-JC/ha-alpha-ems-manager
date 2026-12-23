@@ -19,12 +19,10 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BATTERY_OWNER_AUTOMATIC,
     CONF_AIRCO_CONTROL_ENABLED,
-    CONF_EV_CONTROL_ENABLED,
     CONF_PERMIT_BOILER,
     CONF_PERMIT_PV_CURTAIL,
     CONTROL_MODE_OFF,
     DEFAULT_AIRCO_CONTROL_ENABLED,
-    DEFAULT_EV_CONTROL_ENABLED,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
     ECONOMIC_ACTION_DISCHARGE,
@@ -58,6 +56,7 @@ from .ems.status.steering_blockers import (
 )
 from .ems_bridge import entry_options
 from .ems_runner import BLOCKED_UNCONFIRMED_TARIFFS
+from .ev_adapter import ev_permit, ev_write_allowed
 
 _COMMAND_ACTIONS = (
     ECONOMIC_ACTION_CHARGE,
@@ -93,6 +92,7 @@ ALL_CODES = (
     "ev.mode_not_active",
     "ev.control_disabled",
     "ev.owner_not_automatic",
+    "ev.shadow",
     "boiler.not_planned",
     "boiler.recovering",
     "boiler.control_disabled",
@@ -224,12 +224,11 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             battery_owner_automatic=owner == BATTERY_OWNER_AUTOMATIC,
             battery_action_executable=plan is not None
             and _executable_action(coordinator),
-            ev_control_enabled=_flag(
-                options, CONF_EV_CONTROL_ENABLED, DEFAULT_EV_CONTROL_ENABLED
-            ),
+            ev_control_enabled=ev_permit(options),
             # The EV has no ownership state of its own; only the mode and the
             # option gate it, so this fact is not a blocker.
             ev_owner_automatic=True,
+            ev_shadow_gate=not ev_write_allowed(options),
             boiler_control_enabled=_flag(options, CONF_PERMIT_BOILER, False),
             airco_control_enabled=_flag(
                 options, CONF_AIRCO_CONTROL_ENABLED, DEFAULT_AIRCO_CONTROL_ENABLED
@@ -337,6 +336,7 @@ def _device_entries(
             tariffs_confirmed=tariffs_ok if component == COMPONENT_BATTERY else True,
             last_code=_last_code(result),
             written=written_at is not None,
+            shadow_gate=component == COMPONENT_EV and not ev_write_allowed(options),
         )
 
     entries: list[tuple[str, DeviceFacts, Any, str]] = []

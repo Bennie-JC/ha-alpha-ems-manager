@@ -271,7 +271,11 @@ def test_bundled_zonneplan_values_are_feed_in_only():
 def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     reg = load_bundled()
     profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
-    kinds = {c.kind: c for c in profile.components}
+    kinds = {
+        c.kind: c
+        for c in profile.components
+        if c.unit != "eur_per_kwh" or c.kind != "feed_in_markup"
+    }
     assert kinds["feed_in_markup"].value == 0.5
     assert kinds["feed_in_markup"].confirmed
     assert "minimaal 50 procent" in kinds["feed_in_markup"].note
@@ -342,7 +346,12 @@ def test_frank_2026_notes_state_vat_basis_and_both_sources():
 def test_frank_2027_purchase_and_fixed_monthly_confirmed():
     reg = load_bundled()
     p = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
-    by_kind = {c.kind: c for c in p.components}
+    # The per-kWh feed_in_markup (#3569) is pinned in the Frank 2027 boundary test.
+    by_kind = {
+        c.kind: c
+        for c in p.components
+        if not (c.kind == "feed_in_markup" and c.unit == "eur_per_kwh")
+    }
     assert set(by_kind) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
     pm = by_kind["purchase_markup"]
     assert (pm.value, pm.unit, pm.incl_vat) == (0.01815, "eur_per_kwh", True)
@@ -365,7 +374,7 @@ def test_frank_2027_purchase_and_fixed_monthly_confirmed():
     assert "Vaste leveringsvergoeding (€/m) | € 7,25" in fm.note
     assert "no VAT basis" in fm.note
     assert "no explicit 2027 statement" in fm.note
-    assert by_kind["feed_in_markup"].value == 0.5
+    assert by_kind["feed_in_markup"].value == 0.5  # the fraction floor
 
 
 def test_frank_2026_confirmed_fixed_and_markup_vat_conversion():
@@ -604,7 +613,16 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     ):
         profile = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
         assert profile is not None
-        got[supplier] = {c.kind: c.value for c in profile.components}
+        got[supplier] = {
+            c.kind: c.value
+            for c in profile.components
+            # Frank 2027 has a second per-kWh feed_in_markup (#3569).
+            if not (
+                supplier == "frank-energie"
+                and c.unit == "eur_per_kwh"
+                and c.kind == "feed_in_markup"
+            )
+        }
         # Components whose value or VAT basis is not established stay in the
         # profile as unconfirmed (assumed) entries; see the pinned set below.
     assert got["frank-energie"] == {

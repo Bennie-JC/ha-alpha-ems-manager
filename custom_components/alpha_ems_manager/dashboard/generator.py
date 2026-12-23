@@ -735,6 +735,10 @@ def build_dashboard(
                         ),
                         t("card_ev_charge_plan"),
                     ),
+                    _entities(
+                        keys(const.SENSOR_EV_EXPECTED_COST),
+                        t("card_ev_expected_cost"),
+                    ),
                     *_source_notes(e(const.SENSOR_EV_CHARGE_PLAN), t),
                 ],
             )

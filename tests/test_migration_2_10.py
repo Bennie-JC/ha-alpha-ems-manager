@@ -16,7 +16,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH as KEY,
 )
 from custom_components.alpha_ems_manager.const import (
-    CONFIG_ENTRY_MINOR_VERSION,
     DOMAIN,
     LEGACY_UNTOUCHED_WEAR_DEFAULT,
 )
@@ -33,7 +32,7 @@ def _entry(hass, options):
 async def test_untouched_default_is_dropped_and_backed_up(hass: HomeAssistant) -> None:
     entry = _entry(hass, {KEY: LEGACY_UNTOUCHED_WEAR_DEFAULT, "other": 1})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 10
+    assert entry.minor_version == 11
     assert KEY not in entry.options
     assert entry.options["other"] == 1
     assert entry.options["migration_backup"]["dropped"] == [
@@ -46,7 +45,7 @@ async def test_untouched_default_is_dropped_and_backed_up(hass: HomeAssistant) -
 async def test_other_stored_values_survive(hass: HomeAssistant, value) -> None:
     entry = _entry(hass, {KEY: value})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 10
+    assert entry.minor_version == 11
     assert entry.options[KEY] == value
     assert "migration_backup" not in entry.options
 

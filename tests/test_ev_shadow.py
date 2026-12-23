@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -18,6 +20,16 @@ from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 
 from .test_ems_ev_bridge import OPTS
 from .test_ems_shadow_runner import NOW, _coordinator, _view
+
+_SHADOW_FIELDS = (
+    "mode",
+    "write_attempts_blocked",
+    "soc_age_min",
+    "connected_source",
+    "expected_cost_eur",
+    "registered_kwh_today",
+    "counter_delta_kwh_today",
+)
 
 
 def _coord(state="on", kw=3.0, options=None):
@@ -36,11 +48,21 @@ def _coord(state="on", kw=3.0, options=None):
     return coord
 
 
+def _fixed_side_plan(monkeypatch, kw):
+    """Pin the side plan to ``kw`` in every quarter (the LP no longer plans it)."""
+    monkeypatch.setattr(
+        ems_runner,
+        "shadow_side_plan",
+        lambda charger, prices: (kw,) * len(prices),
+    )
+
+
 def _run(coord, now=NOW):
     asyncio.run(coord.ems_shadow.async_run(coord, now, _view()))
 
 
-def test_connected_charger_records_intent_and_diagnostics_block():
+def test_connected_charger_records_intent_and_diagnostics_block(monkeypatch):
+    _fixed_side_plan(monkeypatch, 3.0)
     coord = _coord()
     _run(coord)
     shadow = coord.ems_shadow.ev_plan
@@ -51,8 +73,9 @@ def test_connected_charger_records_intent_and_diagnostics_block():
     assert block["intent"] == "limit" and block["cycles"] == 1
 
 
-def test_below_min_is_off():
-    coord = _coord(kw=0.5)
+def test_below_min_is_off(monkeypatch):
+    _fixed_side_plan(monkeypatch, 0.5)
+    coord = _coord()
     _run(coord)
     shadow = coord.ems_shadow.ev_plan
     assert not shadow.intent.on
@@ -102,6 +125,63 @@ async def test_diagnostics_block_only_when_planning_on(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["ev_shadow"]["intent"] == "limit"
     assert payload["ev_shadow"]["cycles"] == 1
+    block = payload["ev_shadow"]
+    for key in _SHADOW_FIELDS:
+        assert key in block
+    assert block["mode"] == "shadow"
+    assert block["write_attempts_blocked"] == 0
+    # Unknown values are None, never 0.
+    assert block["soc_age_min"] is None
+    assert block["connected_source"] is None
+    assert block["expected_cost_eur"] is None
+    assert block["counter_delta_kwh_today"] is None
+    json.dumps(payload["ev_shadow"])
+
+
+async def test_diagnostics_shadow_fields_carry_the_runner_state(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    runner = setup_integration.runtime_data.ems_shadow
+    runner.ev_plan = ems_runner.EvDevicePlan(
+        EvIntent(True, 3000.0, 4.3, NOW), 3.0, 3000.0, None, 1
+    )
+    runner.write_attempts_blocked = 4
+    runner._ev_soc_age_min = 12.5
+    runner._ev_connected_source = "ev_state_entity"
+    runner.ev_view = SimpleNamespace(expected_cost_eur=1.25)
+    block = runner.ev_shadow_diagnostics(
+        SimpleNamespace(
+            entry=SimpleNamespace(data={}, options={"ev_control_stage": "live"}),
+            ev_counter_reconciliation=lambda: {
+                "registered_kwh_today": 2.0,
+                "counter_delta_kwh_today": None,
+            },
+        )
+    )
+    assert block["mode"] == "live"
+    assert block["write_attempts_blocked"] == 4
+    assert block["soc_age_min"] == 12.5
+    assert block["connected_source"] == "ev_state_entity"
+    assert block["expected_cost_eur"] == 1.25
+    assert block["registered_kwh_today"] == 2.0
+    assert block["counter_delta_kwh_today"] is None
+    json.dumps(block)
+
+
+def test_changed_modules_add_no_notification_or_repairs_call() -> None:
+    root = Path(ems_runner.__file__).parent
+    for rel in (
+        "steering_status.py",
+        "ems/status/steering_blockers.py",
+        "ems/status/device_blockers.py",
+    ):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert "persistent_notification" not in text
+        assert "issue_registry" not in text
+    runner = (root / "ems_runner.py").read_text(encoding="utf-8")
+    start = runner.index("def ev_shadow_diagnostics")
+    body = runner[start : runner.index("async def _write_ev", start)]
+    assert "persistent_notification" not in body and "issue_registry" not in body
 
 
 def test_trial_publishes_would_write_with_zero_service_calls() -> None:
@@ -141,8 +221,11 @@ async def test_diagnostics_publish_would_write_map(
     assert payload["would_write"]["boiler"] == {"would_write": True, "mode": "trial"}
 
 
-def test_ev_off_intent_counts_as_would_write_while_a_limit_is_in_force() -> None:
-    coord = _coord(kw=0.5)  # below the minimum: the intent is off
+def test_ev_off_intent_counts_as_would_write_while_a_limit_is_in_force(
+    monkeypatch,
+) -> None:
+    _fixed_side_plan(monkeypatch, 0.5)  # below the minimum: the intent is off
+    coord = _coord()
     coord.control_mode = "trial"
     _run(coord)
     assert coord.ems_shadow.would_write["ev"]["would_write"] is False
@@ -170,3 +253,15 @@ def test_one_cycle_solves_one_joint_plan() -> None:
     assert len(calls) == 1
     assert coord.ems_shadow._ev_cycles == 1
     coord.hass.services.async_call.assert_not_called()
+
+
+def test_en_and_nl_docs_name_the_same_shadow_fields() -> None:
+    docs = Path(ems_runner.__file__).parents[2] / "docs"
+    for lang in ("en", "nl"):
+        for name in ("diagnostics.md", "ev-charging.md"):
+            text = (docs / lang / name).read_text(encoding="utf-8")
+            for key in _SHADOW_FIELDS:
+                assert f"`{key}`" in text, (lang, name, key)
+        assert "`ev.shadow`" in (docs / lang / "diagnostics.md").read_text(
+            encoding="utf-8"
+        )
