@@ -513,6 +513,15 @@ def _migrate_2_10_to_2_11(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=11)
 
 
+def _migrate_2_11_to_2_12(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Store ``ev_control_stage`` explicitly as shadow when it is absent.
+
+    An existing value is kept; no option key is dropped.
+    """
+    options = map_ev_control_stage(dict(entry.options))
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=12)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -525,6 +534,7 @@ _MINOR_STEPS = {
     (2, 8): _migrate_2_8_to_2_9,
     (2, 9): _migrate_2_9_to_2_10,
     (2, 10): _migrate_2_10_to_2_11,
+    (2, 11): _migrate_2_11_to_2_12,
 }
 
 
