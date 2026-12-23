@@ -653,7 +653,7 @@ Aanwezig zolang EV-planning aan staat. Naast de planvelden (`intent`, `planned_k
 
 ## Wat zouden EV, boiler en batterij samen doen? (`ev_shadow_joint`-blok)
 
-Alleen aanwezig als de optie `ev_shadow_joint_enabled` aan staat. `status` is `ok`, `skipped` (met een `reason`, bijvoorbeeld `not_run` vóór de eerste berekening) of `failed` (met de foutklasse als `reason` en zonder waarden). Bij `ok` bevat het `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count` en `need_source`. Het is een tweede, alleen-lezen berekening naast het uitgevoerde plan: het verandert `planned_net_cost` en alle regelwaarden nooit.
+Alleen aanwezig als de optie `ev_shadow_joint_enabled` aan staat. `status` is `ok`, `skipped` (met een `reason`, bijvoorbeeld `not_run` vóór de eerste berekening) of `failed` (met de foutklasse als `reason` en zonder waarden). Bij `ok` bevat het `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count`, `need_source`, `import_limit_kw` en `import_limit_source`. `import_limit_kw` is de netafname-limiet die de berekening kreeg via de optie `ev_grid_import_limit_kw` (`import_limit_source` is dan `option`); zonder die optie is het `null` en de bron `unknown`, en wordt er geen limiet aangenomen. De ontdekte `connection_limit_kw` wordt niet gebruikt. Het is een tweede, alleen-lezen berekening naast het uitgevoerde plan: het verandert `planned_net_cost` en alle regelwaarden nooit.
 
 ## Wat er níet in de diagnostiek staat
 

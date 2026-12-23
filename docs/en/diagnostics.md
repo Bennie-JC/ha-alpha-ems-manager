@@ -692,7 +692,7 @@ Present while EV planning is on. Besides the plan fields (`intent`, `planned_kw`
 
 ## What would the EV, boiler and battery do together? (`ev_shadow_joint` block)
 
-Present only while the option `ev_shadow_joint_enabled` is on. `status` is `ok`, `skipped` (with a `reason`, for example `not_run` before the first solve) or `failed` (with the error class as `reason` and no values). When `ok` it holds `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count` and `need_source`. It is a second, read-only solve beside the executed plan: it never changes `planned_net_cost` or any control value.
+Present only while the option `ev_shadow_joint_enabled` is on. `status` is `ok`, `skipped` (with a `reason`, for example `not_run` before the first solve) or `failed` (with the error class as `reason` and no values). When `ok` it holds `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count`, `need_source`, `import_limit_kw` and `import_limit_source`. `import_limit_kw` is the grid import limit the solve was given from the option `ev_grid_import_limit_kw` (`import_limit_source` is `option`); without that option it is `null` and the source is `unknown`, and no limit is assumed. The discovered `connection_limit_kw` is not used. It is a second, read-only solve beside the executed plan: it never changes `planned_net_cost` or any control value.
 
 ## Which EV sessions were registered? (`ev_sessions` block)
 
