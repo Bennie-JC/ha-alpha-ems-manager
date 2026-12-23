@@ -64,9 +64,15 @@ from .test_stage_b_runtime import prepared
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
 
 HUB = "alpha_hub"
-EMERGENCY = 20.0
+#: Synthetic, non-default level of the real emergency reserve (override option).
+EMERGENCY = 37.0
 DISPATCH_KEYS = (DISPATCH_MODE_SELECT, DISPATCH_POWER, DISPATCH_DURATION)
-BASE_OPTIONS = {CONF_PROBE_HUB: HUB, CONF_MANAGED_BACKUP_RESERVE: True}
+BASE_OPTIONS = {
+    CONF_PROBE_HUB: HUB,
+    CONF_MANAGED_BACKUP_RESERVE: True,
+    "emergency_reserve_enabled": True,
+    "emergency_reserve_override_percent": EMERGENCY,
+}
 SEEDED_DAYS = BIAS_MIN_EVIDENCE_DAYS + 3
 
 
@@ -139,9 +145,6 @@ async def _cycle(
     with (
         patch.object(coord_mod, "HubHoldingReader", _Reader),
         patch.object(AlphaEmsCoordinator, "_start_register_probe"),
-        patch.object(
-            AlphaEmsCoordinator, "_reserve_percent_now", lambda self: EMERGENCY
-        ),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -171,6 +174,7 @@ async def _cycle(
             "learned",
             type("V", (), {"today": NORMAL, "tz": None})(),
         )
+        print("DBG", coord.ems_shadow.last_reason, coord.ems_shadow.last_failure, coord.ems_shadow.recognition_ok)
         factor = restore_bias_correction(coord).effective("load", NORMAL)[0]
     unsub()
     await hass.config_entries.async_remove(entry.entry_id)
