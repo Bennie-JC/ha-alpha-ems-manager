@@ -25,43 +25,46 @@ it as part of the duration. The write guard allows 0x0887 only.
 
 | Mode | Meaning | Power / cutoff honoured | Status |
 |---|---|---|---|
-| 2 | State of charge control: hold, charge, discharge, export | yes / yes | partly confirmed |
-| 1 | Charge from PV only; used for the hold-and-store-PV hold at power 0 only behind the mode-1 gate (see "Hold situations") | unknown for a 0 W hold | partly confirmed |
+| 2 | State of charge control: charge, discharge, export (real runs only, never a hold) | yes / yes | partly confirmed |
+| 1 | Charge from PV only; used only for a real PV-only charge run (negative power) behind the mode-1 gate | yes / unknown | partly confirmed |
 | 3 | Not used | unknown | partly confirmed |
 | 4, 5, 6, 7, 19 | Not used | unknown | unconfirmed |
 
 The PV switch is not a mode: it combines with any mode. Mode 2 is the only
 statically executable mode (`CONTROL_EXECUTABLE_DISPATCH_MODES = {2}`). Mode 1
 is sendable only while the mode-1 gate is open and the SoC is above the mode-1
-floor refusal; in every other case the hold is written in mode 2.
+floor refusal; in every other case it is refused and no dispatch is written.
 
 Sources: the community dispatch page
 <https://projects.hillviewlodge.ie/alphaess/#dispatch> is **NOT official
 AlphaESS documentation**. The official AlphaESS dispatch document V1.2 is not in
 this repository, so only the community page is cited. The mode-1 semantics for
-a 0 W hold are unconfirmed on the device.
+a PV-only charge run are unconfirmed on the device.
 
-## Hold situations
+## Hold via the backup reserve
 
-`dispatch.py:mode_for_situation` picks the mode per situation and never reads a
-price. The coordinator (`_floor_hold_mode`) applies the gate and the fallback.
+A hold is never written through the dispatch. No dispatch hold exists: no mode 1
+at 0 W, no mode 2 hold at the floor and no EMS-written substitute. `hold_executable()`
+always returns False. Dispatch is used only for real charge, discharge and
+PV-only charge runs, always with the dead-man.
 
-| Situation | Mode | Power | Cutoff |
-|---|---|---|---|
-| Full hold (SoC at the ceiling, discharge does not pay) | 2 | 0 | floor |
-| Hold and store PV (PV-storing hold row) | 1 behind the gate, else 2 | 0 | floor |
-| Normal self-consumption | none: no dispatch, the inverter's normal mode | n/a | n/a |
-| Emergency reserve (the hold situation at the effective write floor; only while the EMS hold is the guard, i.e. the 0x0850 read-back is not fresh and matching) | 2 | 0 | effective write floor |
+A hold is enforced only by raising the inverter backup reserve through the
+managed reserve writer (`backup_reserve.py`):
 
-Fallback rules: the hold is mode 2 whenever the mode-1 gate is closed, the floor
-is unknown, the SoC is unreadable or at or below the mode-1 floor refusal, the
-hold row does not store PV, or an outage is active. Arm and renewal use the same
-helper, so a gate that closes after the arm makes the next renewal mode 2.
-Full holds and emergency-reserve holds are always mode 2.
+- `effective_reserve = max(emergency reserve, min(financial target, SoC))`,
+  rounded and bounded to 10-100.
+- There are at most 4 financial writes a day, and a raise lasts at most 12 h.
+- At or below the floor mode 1 is refused; the reserve raise covers the hold.
 
-Outage rule: in an outage no write limits discharge and a hold stops at once;
-an outage never selects mode 1, and the only floor is the inverter's own
-cutoff.
+Outage and restart: a normal unload or restart keeps the raise
+(`kept_on_unload`). Only disabling the entry releases it. The raise stays in the
+inverter, and the inverter has no expiry timer of its own, so nothing lowers it
+until the integration writes the release.
+
+### What `hold_not_executable` means
+
+The plan label `hold_not_executable` means that the hold is not executed via
+dispatch. It is not an error. The quarter stays self-consumption.
 
 ## SoC scale
 
@@ -93,12 +96,11 @@ negative power, the mode label the select itself offers and the PV switch on
 sustain, and the sixty-second tick) the floor guard reads
 `max(rounded_write_floor_percent, read-back discharge cutoff)`; an unreadable
 cutoff, SoC or write floor refuses. At or below that floor mode 1 is not sent:
-a start arms nothing and the EMS fallback hold (mode 2 at zero, used when the inverter does not guard the reserve) takes the
-battery, and a running mode-1 run is stopped and cleaned up. After a mode-1
+a start arms nothing (the reserve raise covers the hold), and a running mode-1 run is stopped and cleaned up. After a mode-1
 send the read-back also checks the PV field (on) and the power sign
 (negative); a mismatch after the one retry stops the dispatch and cleans up.
 The inverter's own discharge cutoff entity is only read, never written. A stop,
-a cleanup and the floor hold (no non-zero power) stay sendable under the
+a cleanup stays sendable under the
 PV-only intent whatever the flag says.
 The PV switch off and curtail follow their own flag (`pv_switch_gate`): the
 mode-1 flag plus the PV read-back. An unreadable read-back closes it, and so
@@ -134,8 +136,8 @@ Result: all four lines are used by financial runs, so none was removed.
 |---|---|---|
 | `DISPATCH_DEADMAN_MINUTES=(3.0, 2.5)` and the 60 s renewal alternation (`alphaess_device.py`, `dispatch.py` `deadman_minutes`) | Keep | `_duration_to_command` feeds it to every live financial arm and re-arm (`CONTROL_LIVE_DISPATCH_INTENTS`). The vendor automation fires on a state change of the duration helper, so writing the same value twice re-arms nothing; the alternation is needed by financial runs too, not only the hold. Covered by `tests/test_deadman_rearm_alternation.py` and `tests/test_dispatch_deadman_short.py`. |
 | `LEGACY_DISPATCH_DEADMAN_MINUTES=(20, 25)` and `is_own_deadman_minutes` | Keep | `is_own_deadman_minutes` is part of the ownership evidence of a financial run (`coordinator.py` duration verdict). A financial run armed before an upgrade still carries 20 or 25 minutes and must stay recognised and stoppable. Never written any more. Covered by `test_legacy_20_and_25_minutes_are_recognised_as_own`. |
-| `DEADMAN_FALLBACK_MINUTES=(5.0, 10.0)`, `_deadman_review`, `_deadman_not_applied` | Keep | The vendor helper is an input_number with step 5, so 3.0/2.5 needs a verified read-back. Since D-0387 no run is armed, renewed or kept while the fallback is active: a run start is refused and a running run is stopped at once with `deadman_not_short`, and no run is written in dispatch mode 1. Only holds keep the helper-native values. Diagnostics `deadman_fallback_active` and `deadman_rule` follow this rule and stay. Covered by `tests/test_dispatch_deadman_fallback.py`. |
-| `_async_renew_floor_hold` parts, `FLOOR_HOLD_RENEW_*` | Keep | This is the renewal of the fallback HOLD, which stays unchanged. No other hold-only renewal remains after the earlier issues; the financial run renews through the normal 60 s run tick. |
+| `DEADMAN_FALLBACK_MINUTES=(5.0, 10.0)`, `_deadman_review`, `_deadman_not_applied` | Keep | The vendor helper is an input_number with step 5, so 3.0/2.5 needs a verified read-back. Since D-0387 no run is armed, renewed or kept while the fallback is active: a run start is refused and a running run is stopped at once with `deadman_not_short`, and no run is written in dispatch mode 1.  Diagnostics `deadman_fallback_active` and `deadman_rule` follow this rule and stay. Covered by `tests/test_dispatch_deadman_fallback.py`. |
+| `FLOOR_HOLD_RENEW_*` constants | Keep | Only the renewal timing constants remain; `_async_renew_floor_hold` is gone with the dispatch hold. The dead-man minutes stay above this renewal interval, and a financial run renews through the normal 60 s run tick. |
 
 Guards unchanged: the dispatch time never goes below `DISPATCH_TIME_MIN_SECONDS`,
 the cutoff stays `max(wanted, inverter cutoff)`, and registers 0x0712 and 0x084F
