@@ -32,6 +32,7 @@ from .steering_blockers import (
     BLOCKER_OWNER_NOT_AUTOMATIC,
     BLOCKER_RECOVERING,
     BLOCKER_RECOVERY_TIMED_OUT,
+    BLOCKER_SHADOW,
     BLOCKER_TARIFFS_UNCONFIRMED,
     BLOCKER_VERIFY_FAILED,
     COMPONENT_AIRCO,
@@ -72,6 +73,7 @@ DEVICE_CODES: dict[str, tuple[str, ...]] = {
         BLOCKER_FOREIGN_DISPATCH,
         BLOCKER_CONFLICT,
         BLOCKER_COOLDOWN,
+        BLOCKER_SHADOW,
     ),
     COMPONENT_BOILER: (*_COMMON, BLOCKER_FOREIGN_DISPATCH),
     COMPONENT_AIRCO: (
@@ -112,6 +114,8 @@ class DeviceFacts:
     #: capability code, taken from the last write outcome; None when it was fine.
     last_code: str | None = None
     written: bool = False
+    #: EV only: the shadow gate is closed, so nothing is ever written.
+    shadow_gate: bool = False
 
 
 def _permission_code(f: DeviceFacts) -> str | None:
@@ -138,7 +142,9 @@ def device_blocker(f: DeviceFacts) -> Blocker | None:
     """Return the one blocker of the device, or None when nothing blocks it."""
     name = _permission_code(f)
     if name is None:
-        if f.last_code == BLOCKER_VERIFY_FAILED:
+        if f.shadow_gate:
+            name = BLOCKER_SHADOW
+        elif f.last_code == BLOCKER_VERIFY_FAILED:
             name = BLOCKER_VERIFY_FAILED
         elif f.lp_recovery_timed_out:
             if BLOCKER_RECOVERY_TIMED_OUT in DEVICE_CODES.get(f.component, ()):

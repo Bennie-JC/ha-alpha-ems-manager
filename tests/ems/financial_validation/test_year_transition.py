@@ -16,12 +16,17 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.alpha_ems_manager.ems.tariffs.assessment import assess_tariffs
+from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+    assess_tariffs,
+    assess_tariffs_by_step,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+    floor_feed_in,
     supplier_quarter_tariffs,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
@@ -42,7 +47,13 @@ from custom_components.alpha_ems_manager.ems.tariffs.rules import (
     RuleValue,
     netting_active_at,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+    ProfileConfirmation,
+    Resolution,
+    UserTerms,
+    unconfirmed_kinds,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
 from tests.year_transition_helpers import catalogue_suppliers, complete_registry
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -554,3 +565,376 @@ def test_lp_year_change_uses_calculator_prices_of_each_quarters_year(
     assert sol.status == "Optimal"
     assert list(sol.export_kwh) == pytest.approx([1.0] * 48)
     assert -sol.objective == pytest.approx(sum(exp))
+
+
+# --- Real catalogue and real statutory rules across the switch (Frank dynamic) ---
+
+FRANK = ("frank-energie", "dynamic")
+# 22:30 and 22:45 UTC are 23:30 and 23:45 local on 31-12 (2026); 23:00 and
+# 23:15 UTC are 00:00 and 00:15 local on 1-1 (2027).
+SWITCH = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)
+BOUNDARY_STARTS = [SWITCH + timedelta(minutes=15 * i) for i in (-2, -1, 0, 1)]
+BOUNDARY_MARKET = 0.10
+
+
+def _confirm(profile, kinds):
+    return ProfileConfirmation(
+        profile.version,
+        profile.valid_from,
+        frozenset(kinds),
+        frozenset(),
+    )
+
+
+def _boundary_terms(registry, kinds_2026, kinds_2027) -> UserTerms:
+    p26 = profile_at(registry, *FRANK, date(2026, 12, 31))
+    p27 = profile_at(registry, *FRANK, date(2027, 1, 1))
+    return UserTerms(
+        confirmations=(_confirm(p26, kinds_2026), _confirm(p27, kinds_2027))
+    )
+
+
+def _boundary_resolutions(registry, terms):
+    timeline = ProfileTimeline.build(registry, terms, *FRANK, AMS)
+    return timeline.resolutions(BOUNDARY_STARTS)
+
+
+def _applied_registry(registry, resolutions) -> Registry:
+    """The bundled registry with each side's profile as the terms apply it."""
+    by_year = {r.profile.valid_from.year: r.profile for r in resolutions}
+    return replace(
+        registry,
+        profiles=tuple(
+            by_year.get(p.valid_from.year, p)
+            if (p.supplier_id, p.contract_id) == FRANK
+            else p
+            for p in registry.profiles
+        ),
+    )
+
+
+def _boundary_gate(resolutions):
+    """Per-step gate with the real rules: no ``energy_tax_table`` override."""
+    opts = TariffOptions(rules_from=date(2026, 1, 1))
+    assert opts.energy_tax_table == ()
+    return assess_tariffs_by_step(
+        opts, resolutions, BOUNDARY_STARTS, AMS, supplier_configured=True
+    )
+
+
+def _boundary_taxes():
+    tax_2026 = tax_at(TariffOptions(rules_from=date(2026, 1, 1)), date(2026, 12, 31))
+    tax_2027 = tax_at(TariffOptions(rules_from=date(2026, 1, 1)), date(2027, 1, 1))
+    # The values come from the statutory rules, not from this test.
+    assert tax_2026 == DUTCH_RULES.years[0].energy_tax_eur_kwh.value
+    assert tax_2027 == RULES_2027.energy_tax_eur_kwh.value
+    assert tax_2026 != tax_2027
+    return tax_2026, tax_2027
+
+
+def _boundary_quarters(registry):
+    return [
+        _calc_quarter(registry, *FRANK, s, BOUNDARY_MARKET) for s in BOUNDARY_STARTS
+    ]
+
+
+def test_boundary_quarters_use_the_tax_of_their_local_year(bundled_registry):
+    """AC-1: 22:45 UTC is taxed as 2026, 23:00 UTC as 2027, real rules."""
+    tax_2026, tax_2027 = _boundary_taxes()
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    res = _boundary_resolutions(bundled_registry, terms)
+    reg = _applied_registry(bundled_registry, res)
+    q = _boundary_quarters(reg)
+    assert [_local_year(s) for s in BOUNDARY_STARTS] == [2026, 2026, 2027, 2027]
+    pm = next(
+        c
+        for c in profile_at(reg, *FRANK, date(2026, 12, 31)).components
+        if c.kind == "purchase_markup"
+    )
+    # The catalogue markup is VAT-inclusive: divide it out before the VAT step.
+    assert pm.incl_vat is True
+    markup_excl = pm.value / (1 + VAT)
+    for t, tax in zip(q, (tax_2026, tax_2026, tax_2027, tax_2027), strict=True):
+        assert t.import_price == pytest.approx(
+            (BOUNDARY_MARKET + markup_excl + tax) * (1 + VAT)
+        )
+
+
+def test_boundary_import_prices_differ_by_the_tax_change_times_vat(bundled_registry):
+    """AC-2: same purchase_markup on both sides, so only the tax moves the price."""
+    tax_2026, tax_2027 = _boundary_taxes()
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    res = _boundary_resolutions(bundled_registry, terms)
+    p26, p27 = res[1].profile, res[2].profile
+    assert (p26.valid_from.year, p27.valid_from.year) == (2026, 2027)
+    # Precondition: nothing decision-relevant is left unconfirmed on either side.
+    assert unconfirmed_kinds(p26, decision_relevant=True) == ()
+    assert unconfirmed_kinds(p27, decision_relevant=True) == ()
+    pm = {
+        y: next(c for c in p.components if c.kind == "purchase_markup")
+        for y, p in ((2026, p26), (2027, p27))
+    }
+    assert pm[2026].value == pm[2027].value == 0.01815
+    assert pm[2026].incl_vat == pm[2027].incl_vat
+
+    q = _boundary_quarters(_applied_registry(bundled_registry, res))
+    assert q[1].import_price == pytest.approx(q[0].import_price)
+    assert q[3].import_price == pytest.approx(q[2].import_price)
+    delta = q[2].import_price - q[1].import_price
+    assert delta == pytest.approx((tax_2027 - tax_2026) * (1 + VAT))
+    # A stale 2026 tax on the 2027 quarter would give a zero difference (AC-6).
+    stale = _calc_quarter(
+        _applied_registry(bundled_registry, res),
+        *FRANK,
+        BOUNDARY_STARTS[1],
+        BOUNDARY_MARKET,
+    )
+    assert q[2].import_price != pytest.approx(stale.import_price)
+
+
+def test_boundary_stale_2026_tax_on_2027_quarters_is_caught(bundled_registry):
+    """AC-6: the AC-2 relation fails when the 2027 quarters keep the 2026 tax."""
+    tax_2026, tax_2027 = _boundary_taxes()
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    res = _boundary_resolutions(bundled_registry, terms)
+    reg = _applied_registry(bundled_registry, res)
+    stale = [
+        supplier_quarter_tariffs(
+            [BOUNDARY_MARKET],
+            [s],
+            reg,
+            *FRANK,
+            AMS,
+            energy_tax_excl=tax_2026,
+            vat=VAT,
+        )[0]
+        for s in BOUNDARY_STARTS
+    ]
+    delta = stale[2].import_price - stale[1].import_price
+    assert delta != pytest.approx((tax_2027 - tax_2026) * (1 + VAT))
+    assert delta == pytest.approx(0.0)
+
+
+def test_boundary_feed_in_and_fixed_monthly_per_side(bundled_registry):
+    """AC-3 and AC-4 with the confirmed-terms scenario."""
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    res = _boundary_resolutions(bundled_registry, terms)
+    q = _boundary_quarters(_applied_registry(bundled_registry, res))
+    p26, p27 = res[1].profile, res[2].profile
+
+    fim_26 = next(c for c in p26.components if c.kind == "feed_in_markup")
+    assert fim_26.confirmed and fim_26.value == 0.01815
+    # 2026: market price plus the confirmed feed_in_markup (no bonus: its
+    # condition is not confirmed).
+    assert q[1].net_feed_in == pytest.approx(BOUNDARY_MARKET + 0.01815)
+    # 2027: feed_in_markup 0.5 is a statutory floor, a fraction of the market
+    # price; with no fee the net price is max(market, 0.5 * market) = market.
+    # Since #3569 a confirmed 0.01815 per-kWh markup sits next to the floor.
+    fim_27 = next(
+        c
+        for c in p27.components
+        if c.kind == "feed_in_markup" and c.unit == "fraction_of_supply_tariff"
+    )
+    assert fim_27.confirmed and fim_27.value == 0.5
+    assert q[2].net_feed_in == pytest.approx(
+        floor_feed_in(BOUNDARY_MARKET + 0.01815, BOUNDARY_MARKET, 0.5)
+    )
+    assert q[2].net_feed_in == pytest.approx(BOUNDARY_MARKET + 0.01815)
+    # Both sides now equal market + 0.01815 here; the 2027 side adds the floor.
+    # At a negative market price the floor does not apply; the markup adds.
+    (neg,) = supplier_quarter_tariffs(
+        [-0.04],
+        [BOUNDARY_STARTS[2]],
+        _applied_registry(bundled_registry, res),
+        *FRANK,
+        AMS,
+        energy_tax_excl=_boundary_taxes()[1],
+        vat=VAT,
+    )
+    assert neg.net_feed_in == pytest.approx(floor_feed_in(-0.04 + 0.01815, -0.04, 0.5))
+    assert neg.net_feed_in == pytest.approx(-0.04 + 0.01815)
+
+    # fixed_monthly: unconfirmed in 2026 (never a confirmed 0), confirmed 7.25
+    # in 2027; it never blocks the gate.
+    for t in q[:2]:
+        assert t.fixed_monthly_eur == 0
+        assert "fixed_monthly" in t.unconfirmed_kinds
+    for t in q[2:]:
+        assert t.fixed_monthly_eur == pytest.approx(7.25)
+        assert "fixed_monthly" not in t.unconfirmed_kinds
+    gate = _boundary_gate(res)
+    assert gate.blocked == (False,) * 4
+    assert gate.global_reasons == ()
+
+
+def test_boundary_without_user_terms_blocks_only_the_2026_side(bundled_registry):
+    """AC-5: 2027 stands on the catalogue; 2026 needs both markups confirmed."""
+    res = _boundary_resolutions(bundled_registry, UserTerms())
+    # The 2026 side is not confirmed: it falls back to the catalogue-confirmed
+    # 2027 profile for pricing, but ``pending`` is the profile of its own date.
+    assert [r.pending.valid_from.year for r in res[:2]] + [
+        r.profile.valid_from.year for r in res[2:]
+    ] == [2026, 2026, 2027, 2027]
+    assert [r.blocks_gate for r in res] == [True, True, False, False]
+    assert unconfirmed_kinds(res[2].profile, decision_relevant=True) == ()
+    assert unconfirmed_kinds(res[1].pending, decision_relevant=True) == (
+        "feed_in_markup",
+        "purchase_markup",
+    )
+    gate = _boundary_gate(res)
+    assert gate.blocked == (True, True, False, False)
+    for reasons in gate.step_reasons[:2]:
+        assert {
+            "unconfirmed_supplier_profile:purchase_markup",
+            "unconfirmed_supplier_profile:feed_in_markup",
+        } <= set(reasons)
+    assert gate.step_reasons[2:] == ((), ())
+
+
+# --- LP over midnight 22:00-02:00 local with the real catalogue and rules ---
+
+LP_STARTS = _quarters(datetime(2026, 12, 31, 22, 0), 16)
+# A clear spread: cheap before the boundary, expensive after it.
+LP_MARKET = [0.02] * 8 + [0.30] * 8
+
+
+def _lp_blocked_gate(resolutions):
+    opts = TariffOptions(rules_from=date(2026, 1, 1))
+    return assess_tariffs_by_step(
+        opts, resolutions, LP_STARTS, AMS, supplier_configured=True
+    )
+
+
+def _lp_quarters(registry, starts):
+    """Calculator result per quarter, each with its own profile and tax year."""
+    return [
+        _calc_quarter(registry, *FRANK, s, m)
+        for s, m in zip(starts, LP_MARKET, strict=True)
+    ]
+
+
+def _lp_prices(quarters):
+    from custom_components.alpha_ems_manager.ems.tariffs.marginal_export import (
+        marginal_export_prices,
+    )
+
+    imp = [t.import_price for t in quarters]
+    feed = [t.net_feed_in for t in quarters]
+    netted = [
+        netting_active_at(s.astimezone(AMS).date(), DUTCH_RULES) for s in LP_STARTS
+    ]
+    exp = marginal_export_prices(imp, feed, netted, [0.0] * 16, 100.0, 0.0).prices
+    return imp, list(exp)
+
+
+def _assert_lp_prices(imp, exp, expected_quarters):
+    exp_imp, exp_exp = _lp_prices(expected_quarters)
+    assert imp == pytest.approx(exp_imp)
+    assert exp == pytest.approx(exp_exp)
+
+
+def _lp_solve(imp, exp):
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+    from tests.ems.lp_scenario_helpers import battery, make_problem
+
+    bat = battery()
+    problem = make_problem(imp, exp, [0.1] * 16, [0.0] * 16, bat, soc0_kwh=4.0)
+    sol = build_and_solve(problem)
+    assert sol.status == "Optimal"
+    return bat, sol
+
+
+def test_lp_over_midnight_priced_per_quarter_without_jump(bundled_registry):
+    """AC-1/2/3: both profiles confirmed, 16 quarters, no blocked step."""
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    timeline = ProfileTimeline.build(bundled_registry, terms, *FRANK, AMS)
+    res = timeline.resolutions(LP_STARTS)
+    gate = _lp_blocked_gate(res)
+    assert gate.blocked == (False,) * 16
+    assert [_local_year(s) for s in LP_STARTS] == [2026] * 8 + [2027] * 8
+    assert [s.astimezone(AMS).hour for s in LP_STARTS[::4]] == [22, 23, 0, 1]
+
+    reg = _applied_registry(bundled_registry, res)
+    quarters = _lp_quarters(reg, LP_STARTS)
+    imp, exp = _lp_prices(quarters)
+    # The 2027 export price differs from 2026 (tax change, 50 % floor).
+    assert exp[8] != pytest.approx(exp[7])
+    _assert_lp_prices(imp, exp, quarters)
+
+    bat, sol = _lp_solve(imp, exp)
+    soc = [4.0, *map(float, sol.soc_kwh[-16:])]
+    assert len(soc) == 17
+    # The plan reacts to the price step: it is not idle.
+    assert (
+        max(map(float, sol.charge_ac_kwh)) > 1e-6
+        or max(map(float, sol.discharge_ac_kwh)) > 1e-6
+        or max(map(float, sol.export_kwh)) > 1e-6
+    )
+    # Power limits are AC; the SoC moves by the DC energy (band efficiency 0.95).
+    eff = bat.bands[0].eta_charge
+    limit = (
+        max(bat.max_charge_kw / eff, bat.max_discharge_kw / bat.bands[0].eta_discharge)
+        * 0.25
+    )
+    assert abs(soc[9] - soc[8]) <= limit + 1e-6
+    assert all(abs(b - a) <= limit + 1e-6 for a, b in pairwise(soc))
+
+
+def test_lp_over_midnight_mutated_2027_tariffs_fail_the_price_assertion(
+    bundled_registry,
+):
+    """AC-5: 2026 tariffs on the 2027 quarters are caught by the shared helper."""
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    res = ProfileTimeline.build(bundled_registry, terms, *FRANK, AMS).resolutions(
+        LP_STARTS
+    )
+    quarters = _lp_quarters(_applied_registry(bundled_registry, res), LP_STARTS)
+    # Same market prices, but the 2027 quarters priced as the day before.
+    stale = [
+        _calc_quarter(
+            _applied_registry(bundled_registry, res),
+            *FRANK,
+            s - timedelta(days=1),
+            m,
+        )
+        for s, m in zip(LP_STARTS[8:], LP_MARKET[8:], strict=True)
+    ]
+    mutated = quarters[:8] + stale
+    imp, exp = _lp_prices(mutated)
+    with pytest.raises(AssertionError):
+        _assert_lp_prices(imp, exp, quarters)
+
+
+def test_lp_over_midnight_without_user_terms_blocks_only_the_2026_steps(
+    bundled_registry,
+):
+    """AC-4: no user terms. Registry state, as pinned by the boundary test above.
+
+    Frank 2026 purchase_markup and feed_in_markup are unconfirmed, so the 2026
+    steps are blocked. The 2027 profile is catalogue-confirmed (D-0436: never
+    downgraded), so its steps are not blocked. The proposal expected the 2027
+    side blocked too; that premise no longer holds on this branch.
+    """
+    res = ProfileTimeline.build(bundled_registry, UserTerms(), *FRANK, AMS).resolutions(
+        LP_STARTS
+    )
+    gate = _lp_blocked_gate(res)
+    assert gate.blocked == (True,) * 8 + (False,) * 8
+    for reasons in gate.step_reasons[:8]:
+        assert {
+            "unconfirmed_supplier_profile:purchase_markup",
+            "unconfirmed_supplier_profile:feed_in_markup",
+        } <= set(reasons)
+    assert gate.step_reasons[8:] == ((),) * 8

@@ -40,6 +40,11 @@ def _utc_days():
     dt_util.set_default_time_zone(before)
 
 
+async def _no_ev_sessions():
+    """The EV session store of a fresh install (#3572): no sessions, no snapshot."""
+    return [], None
+
+
 def _rows(days, per_hour=0.5, skip=(), reset_at=None, start=FIRST):
     """Cumulative hourly sums, 0.5 kWh per hour by default."""
     rows, total = [], 0.0
@@ -251,6 +256,8 @@ def test_startup_wiring_schedules_the_backfill() -> None:
             _restore_floor_hold=lambda now: None,
             _restore_diagnostics_counters=lambda: None,
             _start_register_probe=lambda: None,
+            _ev_session_store=SimpleNamespace(async_load_state=_no_ev_sessions),
+            _ev_payload_key=lambda: (),
         )
         with (
             patch.object(cm, "PriceStore", _Fake),

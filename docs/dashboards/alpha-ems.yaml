@@ -336,6 +336,12 @@ views:
       - sensor.alpha_ems_ev_decision_reason
   - type: grid
     cards:
+    - type: entities
+      title: 'Expected: EV charging cost'
+      entities:
+      - sensor.alpha_ems_ev_expected_cost
+  - type: grid
+    cards:
     - type: conditional
       conditions:
       - condition: state

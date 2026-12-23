@@ -193,3 +193,334 @@ async def test_stored_t_max_is_kept_after_setup_and_options_open(
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
+
+
+# --- Boiler sensors on the boiler page (energy + power) ---------------------
+
+import json  # noqa: E402
+from pathlib import Path  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+
+from homeassistant.config_entries import ConfigEntryState  # noqa: E402
+
+from custom_components.alpha_ems_manager import boiler_sources  # noqa: E402
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_BOILER_ENERGY_ENTITY,
+    CONF_BOILER_POWER_ENTITY,
+    CONF_DEVICE_POWER_ENTITIES,
+    CONF_DEVICE_ROLES,
+    CONF_EV_POWER_ENTITY,
+    CONF_GRID_POWER_ENTITY,
+    CONF_HOUSE_LOAD_ENTITY,
+    CONF_PV_POWER_ENTITY,
+)
+
+_TRANSLATIONS = Path(boiler_sources.__file__).parent / "translations"
+E_BOILER = "sensor.syn_boiler_kwh"
+P_BOILER = "sensor.syn_boiler_w"
+E_AIRCO = "sensor.syn_airco_kwh"
+P_AIRCO = "sensor.syn_airco_w"
+SHARED = "sensor.syn_shared_w"
+
+
+def _opts(entry: MockConfigEntry, **extra: Any) -> dict[str, Any]:
+    return {
+        **entry.options,
+        CONF_BOILER_ENERGY_ENTITY: E_BOILER,
+        CONF_BOILER_POWER_ENTITY: P_BOILER,
+        **extra,
+    }
+
+
+async def _form(hass: HomeAssistant, entry: MockConfigEntry, **options: Any):
+    hass.config_entries.async_update_entry(entry, options=options)
+    return await _control(hass, entry.entry_id)
+
+
+def _defaults(result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+
+
+def _field(result: dict[str, Any], key: str) -> Any:
+    return next(k for k in result["data_schema"].schema if str(k) == key)
+
+
+async def _save_boiler(
+    hass: HomeAssistant, result: dict[str, Any], **values: Any
+) -> dict[str, Any]:
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_defaults(result), **values}
+    )
+
+
+async def test_ac1_page_shows_both_selectors_with_stored_values(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _form(hass, setup_integration, **_opts(setup_integration))
+    for key, stored in (
+        (CONF_BOILER_ENERGY_ENTITY, E_BOILER),
+        (CONF_BOILER_POWER_ENTITY, P_BOILER),
+    ):
+        assert _field(result, key).description["suggested_value"] == stored
+    _serialise(result)
+
+
+async def test_ac1_selectors_filter_on_energy_and_power_device_class(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _control(hass, setup_integration.entry_id)
+    schema = result["data_schema"].schema
+    energy = schema[_field(result, CONF_BOILER_ENERGY_ENTITY)]
+    power = schema[_field(result, CONF_BOILER_POWER_ENTITY)]
+    assert energy.config["device_class"] == ["energy"]
+    assert power.config["device_class"] == ["power"]
+    assert energy.config["domain"] == ["sensor"]
+    assert power.config["domain"] == ["sensor"]
+
+
+async def test_ac2_valid_pair_is_saved_and_nothing_else_changes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    before = dict(setup_integration.options)
+    result = await _control(hass, setup_integration.entry_id)
+    on_page = set(_defaults(result))
+    result = await _save_boiler(
+        hass,
+        result,
+        **{CONF_BOILER_ENERGY_ENTITY: E_BOILER, CONF_BOILER_POWER_ENTITY: P_BOILER},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    after = setup_integration.options
+    assert after[CONF_BOILER_ENERGY_ENTITY] == E_BOILER
+    assert after[CONF_BOILER_POWER_ENTITY] == P_BOILER
+    changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+    assert (
+        changed
+        <= {
+            CONF_BOILER_ENERGY_ENTITY,
+            CONF_BOILER_POWER_ENTITY,
+            "value_origin",
+        }
+        | on_page
+    )
+
+
+_ROLES = {
+    CONF_DEVICE_ROLES: {E_AIRCO: "airco", E_BOILER: "boiler"},
+    CONF_DEVICE_POWER_ENTITIES: {E_AIRCO: P_AIRCO},
+}
+_CASES = {
+    "boiler_power_equals_other_role_power": (CONF_BOILER_POWER_ENTITY, P_AIRCO, _ROLES),
+    "boiler_power_equals_house_load": (
+        CONF_BOILER_POWER_ENTITY,
+        SHARED,
+        {CONF_HOUSE_LOAD_ENTITY: SHARED},
+    ),
+    "boiler_power_equals_grid": (
+        CONF_BOILER_POWER_ENTITY,
+        SHARED,
+        {CONF_GRID_POWER_ENTITY: SHARED},
+    ),
+    "boiler_power_equals_pv": (
+        CONF_BOILER_POWER_ENTITY,
+        SHARED,
+        {CONF_PV_POWER_ENTITY: SHARED},
+    ),
+    "boiler_power_equals_battery": (
+        CONF_BOILER_POWER_ENTITY,
+        SHARED,
+        {CONF_BATTERY_POWER_ENTITY: SHARED},
+    ),
+    "boiler_power_equals_ev": (
+        CONF_BOILER_POWER_ENTITY,
+        SHARED,
+        {CONF_EV_POWER_ENTITY: SHARED},
+    ),
+    "boiler_energy_has_other_role": (CONF_BOILER_ENERGY_ENTITY, E_AIRCO, _ROLES),
+}
+
+
+@pytest.mark.parametrize("code", sorted(_CASES))
+async def test_ac2_double_counting_case_shows_its_error_and_stores_nothing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, code: str
+) -> None:
+    field, value, extra = _CASES[code]
+    result = await _form(
+        hass, setup_integration, **{**setup_integration.options, **extra}
+    )
+    stored = dict(setup_integration.options)
+    result = await _save_boiler(hass, result, **{field: value})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {field: code}
+    assert dict(setup_integration.options) == stored
+
+
+async def test_ac2_counter_as_power_sensor_shows_its_error_and_stores_nothing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    counter = "sensor.syn_counter_kwh"
+    hass.states.async_set(counter, "5", {"unit_of_measurement": "kWh"})
+    result = await _control(hass, setup_integration.entry_id)
+    stored = dict(setup_integration.options)
+    result = await _save_boiler(hass, result, **{CONF_BOILER_POWER_ENTITY: counter})
+    assert result["errors"] == {
+        CONF_BOILER_POWER_ENTITY: "boiler_power_not_power_sensor"
+    }
+    assert dict(setup_integration.options) == stored
+
+
+async def test_ac3_clearing_a_selector_removes_the_key_and_the_entry_loads(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _form(hass, setup_integration, **_opts(setup_integration))
+    result = await _save_boiler(
+        hass, result, **{"clear_" + CONF_BOILER_POWER_ENTITY: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_BOILER_POWER_ENTITY not in setup_integration.options
+    assert setup_integration.options[CONF_BOILER_ENERGY_ENTITY] == E_BOILER
+    await hass.async_block_till_done()
+    assert setup_integration.state is ConfigEntryState.LOADED
+
+
+async def test_ac3_clearing_the_energy_selector_removes_its_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _form(hass, setup_integration, **_opts(setup_integration))
+    result = await _save_boiler(
+        hass, result, **{"clear_" + CONF_BOILER_ENERGY_ENTITY: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_BOILER_ENERGY_ENTITY not in setup_integration.options
+    assert setup_integration.options[CONF_BOILER_POWER_ENTITY] == P_BOILER
+
+
+def _flat(tree: Any, prefix: str = "") -> set[str]:
+    if not isinstance(tree, dict):
+        return {prefix}
+    return {k for key, sub in tree.items() for k in _flat(sub, f"{prefix}.{key}")}
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_ac4_new_fields_notes_and_errors_exist_in_both_languages(lang: str) -> None:
+    data = json.loads((_TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
+    step = data["options"]["step"]["boiler"]
+    for key in (CONF_BOILER_ENERGY_ENTITY, CONF_BOILER_POWER_ENTITY):
+        for section in ("data", "data_description"):
+            assert step[section][key], (lang, section, key)
+            assert step[section]["clear_" + key], (lang, section, key)
+    assert "only read" in step["description"] or "alleen gelezen" in step["description"]
+    codes = [
+        getattr(boiler_sources, name)
+        for name in dir(boiler_sources)
+        if name.startswith("ERR_")
+    ]
+    assert len(codes) == 8
+    for code in codes:
+        assert data["options"]["error"][code], (lang, code)
+    assert data["options"]["step"]["energy"]["description"].count("{origins}") == 1
+    assert "Boiler" in data["options"]["step"]["energy"]["description"]
+
+
+def test_ac4_en_and_nl_have_the_same_boiler_and_error_keys() -> None:
+    trees = [
+        json.loads((_TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
+        for lang in ("en", "nl")
+    ]
+    assert _flat(trees[0]["options"]["step"]["boiler"]) == _flat(
+        trees[1]["options"]["step"]["boiler"]
+    )
+    assert _flat(trees[0]["options"]["error"]) == _flat(trees[1]["options"]["error"])
+
+
+async def test_ac5_saving_the_page_changes_no_other_option(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _form(
+        hass, setup_integration, **{**setup_integration.options, **_ROLES}
+    )
+    before = dict(setup_integration.options)
+    on_page = set(_defaults(result))
+    result = await _save_boiler(hass, result, **{CONF_BOILER_POWER_ENTITY: P_BOILER})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    after = setup_integration.options
+    assert after[CONF_DEVICE_ROLES] == before[CONF_DEVICE_ROLES]
+    assert after[CONF_DEVICE_POWER_ENTITIES] == before[CONF_DEVICE_POWER_ENTITIES]
+    changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+    assert changed <= {CONF_BOILER_POWER_ENTITY, "value_origin"} | on_page
+
+
+async def _energy_save(
+    hass: HomeAssistant, entry: MockConfigEntry, options: dict[str, Any]
+) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.ems.forecast.energy_prefs import (
+        DeviceConsumption,
+        EnergyPrefsProposal,
+    )
+
+    hass.config_entries.async_update_entry(entry, options=options)
+    proposal = EnergyPrefsProposal(
+        devices=(
+            DeviceConsumption(E_BOILER, stat_rate=P_BOILER, name="Boiler"),
+            DeviceConsumption(E_AIRCO, name="Airco"),
+        )
+    )
+    read = "custom_components.alpha_ems_manager.config_flow.async_read_energy_prefs"
+    with patch(read, return_value=proposal):
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "advanced_menu"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "energy"}
+        )
+        return await hass.config_entries.options.async_configure(
+            result["flow_id"], {"device_0": "base", "device_1": "airco"}
+        )
+
+
+async def test_ac5_energy_page_does_not_write_the_boiler_row_when_keys_exist(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    options = _opts(
+        setup_integration,
+        **{CONF_DEVICE_ROLES: {E_BOILER: "boiler"}, CONF_DEVICE_POWER_ENTITIES: {}},
+    )
+    result = await _energy_save(hass, setup_integration, options)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = setup_integration.options
+    assert saved[CONF_DEVICE_ROLES][E_BOILER] == "boiler"
+    assert E_BOILER not in saved[CONF_DEVICE_POWER_ENTITIES]
+    # Other rows are still written.
+    assert saved[CONF_DEVICE_ROLES][E_AIRCO] == "airco"
+
+
+async def test_ac5_energy_page_still_writes_the_boiler_row_without_the_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k not in (CONF_BOILER_ENERGY_ENTITY, CONF_BOILER_POWER_ENTITY)
+    }
+    options[CONF_DEVICE_ROLES] = {E_BOILER: "boiler"}
+    hass.states.async_set(
+        P_BOILER, "500", {"unit_of_measurement": "W", "device_class": "power"}
+    )
+    result = await _energy_save(hass, setup_integration, options)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = setup_integration.options
+    assert saved[CONF_DEVICE_ROLES][E_BOILER] == "base"
+    assert saved[CONF_DEVICE_POWER_ENTITIES][E_BOILER] == P_BOILER
+
+
+def test_ac6_boiler_steering_stays_shadow_only() -> None:
+    # The page only reads the sensors: no write permission key is on it.
+    from custom_components.alpha_ems_manager import config_flow
+
+    assert not [k for k in config_flow._BOILER_PAGE_KEYS if k.startswith("permit_")]

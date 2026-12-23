@@ -31,6 +31,7 @@ __init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migr
 __init__.py::_migrate_2_7_to_2_8::async_update_entry config one-off options migration at setup; adds discovered source sensors for keys never stored and records them in the backup marker, touches options only
 __init__.py::_migrate_2_8_to_2_9::async_update_entry config one-off options migration at setup; adds the add-only value_origin mapping, touches options only
 __init__.py::_migrate_2_9_to_2_10::async_update_entry config one-off options migration at setup; drops the old untouched wear default and records it in the backup marker, touches options only
+__init__.py::_migrate_2_10_to_2_11::async_update_entry config one-off options migration at setup; copies the boiler role's energy and power entities into the boiler sensor options with setdefault only, deletes nothing, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
@@ -62,6 +63,7 @@ ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save 
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
+ems_store.py::EvSessionStore.async_save_sessions::async_save storage writes our own learned EV charge session store; no actuator effect
 ems_store.py::OutageApprovalStore.async_save::async_save storage writes our own outage approval flag store; no actuator effect
 ems_store.py::OutageApprovalStore.async_remove::async_remove storage method sharing the name; deletes our own outage approval flag store on entry removal
 ems_runtime/deprecation_notices.py::remove_retired_sensor_entries::async_remove storage idempotent registry cleanup at setup; removes only the retired sensor entries (exact unique id, sensor platform) of this config entry that no automation, script, scene or generated dashboard references, recorder history untouched
@@ -160,7 +162,9 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   unreadable means refuse; a refusal keeps the mode-2-only behaviour. The gate
   adds no write site; diagnostics report it as `control.extended_dispatch_gate`.
 - The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
-  the single service call site). It is off by default and has three gates that must
+  the single service call site). It is off by default and has a hard shadow gate
+  (`ev_write_allowed`: the option `ev_control_stage` must be exactly `live`, default and
+  migrated value `shadow`, result `skipped`/`ev_shadow`) in front of three gates that must
   all hold: the option `ev_control_enabled` (default false), control mode `active` and a
   battery owner that is `automatic`. It actuates the configured switch, number or
   select entity through a fixed service table (`switch` turn on/off, `number` set

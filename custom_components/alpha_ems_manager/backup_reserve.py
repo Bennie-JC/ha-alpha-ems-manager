@@ -1139,6 +1139,12 @@ class BackupReserveWriter:
             return round(self.readback_pct)
         return None if self.armed else ledger.last_level
 
+    def fresh_readback_pct(self) -> float | None:
+        """The register read-back in percent, only while it is fresh."""
+        if self.readback_pct is not None and self._readback_fresh():
+            return self.readback_pct
+        return None
+
     def _readback_fresh(self, now: float | None = None) -> bool:
         ref = self._now if now is None else now
         return (
@@ -1502,3 +1508,21 @@ class BackupReserveWriter:
             "reason": self.reason,
             "time_period_flag": self.time_period_flag,
         }
+
+
+def reserve_holds_soc(
+    writer: BackupReserveWriter | None, soc_pct: float | None
+) -> bool | None:
+    """Whether the reserve register really holds the battery at the SoC.
+
+    Uses only the fresh read-back (never the intended target, the persisted
+    financial target or the emergency floor). ``True`` when the read-back is at
+    or above the SoC, ``False`` when below, ``None`` when the read-back is
+    stale or absent or the SoC is unknown.
+    """
+    if writer is None or soc_pct is None:
+        return None
+    readback = writer.fresh_readback_pct()
+    if readback is None:
+        return None
+    return round(readback) >= soc_pct

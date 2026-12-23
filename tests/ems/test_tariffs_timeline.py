@@ -226,12 +226,16 @@ def test_frank_2027_blocks_trading_from_local_midnight_not_before():
 
 
 def test_frank_2027_fraction_floor_is_never_a_per_kwh_export_price():
+    # #3569: only the 0.01815 per-kWh markup is added; the 0.5 fraction is the
+    # floor and never enters the per-kWh sum.
     tl = _frank_timeline()
     profile, terms = _frank_2027_terms(tl, _local(2027, 1, 1, 12, 0))
     assert markup_fraction(profile) == 0.5
-    assert _sum(profile, "feed_in_markup") == 0.0
-    assert _sum(profile, "feed_in_markup", confirmed_only=False) == 0.0
-    assert terms.feed_in_compensation == 0.0
+    assert _sum(profile, "feed_in_markup") == pytest.approx(0.01815)
+    assert _sum(profile, "feed_in_markup", confirmed_only=False) == pytest.approx(
+        0.01815
+    )
+    assert terms.feed_in_compensation == pytest.approx(0.01815)
     assert terms.feed_in_floor_fraction == 0.5
 
 

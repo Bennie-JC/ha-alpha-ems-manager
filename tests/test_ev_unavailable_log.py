@@ -39,6 +39,7 @@ SWITCH = "switch.synthetic_charge"
 NUMBER_A = "number.synthetic_current"
 OPTIONS = {
     "ev_control_enabled": True,
+    "ev_control_stage": "live",
     "ev_charge_switch_entity": SWITCH,
     "ev_current_number_entity": NUMBER_A,
 }
@@ -139,6 +140,7 @@ def test_easee_limit_write_failures_are_throttled(caplog):
     hass.services.async_call = AsyncMock(side_effect=ValueError("unavailable"))
     easee_options = {
         "ev_control_enabled": True,
+        "ev_control_stage": "live",
         "ev_charger_device": "synthetic-device-id",
     }
 

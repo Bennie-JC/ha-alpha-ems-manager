@@ -346,6 +346,27 @@ def test_off_and_trial_always_block_and_never_say_none(component):
             assert blocker.code.split(".", 1)[1] in {"mode_off", "mode_trial"}
 
 
+def test_ev_shadow_blocker_needs_a_closed_gate_and_a_permit(released):
+    assert "ev.shadow" not in codes(OPEN)
+    closed = replace(OPEN, ev_shadow_gate=True)
+    assert "ev.shadow" in codes(closed)
+    assert "ev.shadow" not in codes(replace(closed, ev_control_enabled=False))
+    assert "boiler.shadow" not in codes(closed)
+
+
+def test_ev_device_shadow_blocker_only_for_a_permitted_live_ev():
+    base = _devices.DeviceFacts(
+        component="ev", mode="active", permit=True, lp_plan_exists=True, written=True
+    )
+    shadow = replace(base, shadow_gate=True)
+    assert _devices.device_blocker(shadow).code == "ev.shadow"
+    assert _devices.device_blocker(replace(shadow, permit=False)).code == (
+        "ev.not_permitted"
+    )
+    assert _devices.device_blocker(replace(shadow, mode="off")).code == "ev.mode_off"
+    assert _devices.device_blocker(base) is None
+
+
 def test_device_blocker_names_the_precedence_mode_permit_owner():
     base = _devices.DeviceFacts(
         component="ev", mode="active", permit=True, lp_plan_exists=True, written=True

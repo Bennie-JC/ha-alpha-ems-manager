@@ -365,11 +365,13 @@ def _timed_out_coordinator(cause="default"):
     if cause == "default":
         cause = SimpleNamespace(ok_solves=2, reloads=1, last_failure="infeasible")
     coordinator.ems_live.recovery_cause = cause
-    # Permit the devices, so the recovery blocker is the one that shows.
+    # Permit the devices, so the recovery blocker is the one that shows. The EV
+    # also needs the live stage, or its shadow gate blocker (#3578) shows first.
     coordinator.config = SimpleNamespace(control_execution_enabled=True, dry_run=False)
     coordinator.battery_owner = SimpleNamespace(state="automatic")
     coordinator.entry.options = {
         "ev_control_enabled": True,
+        "ev_control_stage": "live",
         "permit_boiler": True,
         "airco_control_enabled": True,
     }

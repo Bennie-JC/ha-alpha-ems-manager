@@ -62,7 +62,10 @@ def test_ev_joins_the_same_plan_through_with_ev(monkeypatch):
         )
         return SimpleNamespace(spec=ev, reason=None, source="soc")
 
-    monkeypatch.setattr(ems_runner, "ev_options", lambda c: {})
+    # Only the live stage adds the EV to the LP; shadow is LP-neutral (#3550).
+    monkeypatch.setattr(
+        ems_runner, "ev_options", lambda c: {"ev_control_stage": "live"}
+    )
     monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: None)
     monkeypatch.setattr(ems_runner, "import_limit_kw", lambda o: None)
     monkeypatch.setattr(ems_runner, "_soc_fraction", lambda o, s: (None, None))

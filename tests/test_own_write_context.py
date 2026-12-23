@@ -20,7 +20,11 @@ from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 from custom_components.alpha_ems_manager.own_context import OwnContextRegistry
 
 PKG = Path(__file__).parent.parent / "custom_components" / "alpha_ems_manager"
-OPTIONS = {"ev_control_enabled": True, "ev_charger_device": "synthetic-device-id"}
+OPTIONS = {
+    "ev_control_enabled": True,
+    "ev_control_stage": "live",
+    "ev_charger_device": "synthetic-device-id",
+}
 
 
 def _hass() -> MagicMock:

@@ -165,6 +165,10 @@ class BoilerInputs:
     draw_kwh_th: tuple[float, ...]
     legionella_min_c: float
     legionella_by_step: int | None
+    # Per-step electrical bound; ``None`` keeps ``power_max_kw`` on every step.
+    power_max_kw_by_step: tuple[float, ...] | None = None
+    # Learned electric kWh per K in heat-pump mode; ``None`` keeps the COP formula.
+    heat_kwh_el_per_k: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1118,6 +1122,22 @@ def shadow_pv_only_problem(problem: Problem) -> Problem:
     return replace(problem, pv_only_charge=(True,) * problem.steps)
 
 
+def shadow_joint_problem(
+    base: Problem,
+    ev_spec: Any,
+    phases: tuple[int, ...] | None = None,
+    max_import_kw: float | None = None,
+) -> Problem:
+    """EV-free ``base`` (boiler already in its loads) plus the shadow EV spec.
+
+    For the shadow solve only; ``base`` is not touched and the boiler load is
+    reused as the executed path built it.
+    """
+    if max_import_kw is not None:
+        base = replace(base, max_import_kw=max_import_kw)
+    return JointProblemBuilder(base).add_ev(ev_spec, phases=phases).build()
+
+
 def _arbitrage_block(
     snap: BridgeSnapshot, steps: int
 ) -> tuple[bool, tuple[bool, ...] | None]:
@@ -1153,6 +1173,12 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
             draw_kwh_th=tuple(boiler.draw_kwh_th[:steps]),
             legionella_min_c=boiler.legionella_min_c,
             legionella_by_step=boiler.legionella_by_step,
+            power_max_kw_by_step=(
+                None
+                if boiler.power_max_kw_by_step is None
+                else tuple(boiler.power_max_kw_by_step[:steps])
+            ),
+            heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
         )
     except ValueError:
         return None

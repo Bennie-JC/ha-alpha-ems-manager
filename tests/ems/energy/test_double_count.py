@@ -13,11 +13,16 @@ from datetime import date
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import CONF_DEVICE_ROLES
 from custom_components.alpha_ems_manager.ems.energy.load_flow import (
     quarter_base_kwh,
     separate,
 )
+from custom_components.alpha_ems_manager.ems.forecast.device_roles import (
+    resolve_device_roles,
+)
 from custom_components.alpha_ems_manager.ems_history import (
+    FLEX_ROLES,
     add_back_flexible,
     base_quarter_kwh,
     flex_roles,
@@ -104,3 +109,25 @@ def test_both_entry_points_share_one_derivation() -> None:
             MEASURED, ev, expected, None, ()
         )
     assert record.baseline_at(0) == quarter_base_kwh(MEASURED, EV_KWH, True, None, ())
+
+
+def test_flex_roles_constant_never_contains_ev() -> None:
+    assert "ev" not in FLEX_ROLES
+
+
+def test_flex_roles_drops_a_stored_ev_role() -> None:
+    assert flex_roles({"stat_a": "ev", "stat_b": "boiler"}) == frozenset({"boiler"})
+
+
+def test_ev_in_the_role_map_still_subtracts_the_ev_once() -> None:
+    options = {CONF_DEVICE_ROLES: {"stat_a": "ev", "stat_b": "boiler"}}
+    roles = resolve_device_roles(options)
+    assert roles["stat_a"] == "ev"
+    flex = flex_roles(roles)
+    assert flex == frozenset({"boiler"})
+    # House 5 kWh, EV 3 kWh, the boiler has no sample in this quarter set.
+    assert base_quarter_kwh(5.0, 3.0, True, {"boiler": 0.0}, flex) == pytest.approx(2.0)
+    # The ``ev`` sub-meter sample must not be taken out a second time.
+    assert base_quarter_kwh(
+        5.0, 3.0, True, {"boiler": 0.0, "ev": 3.0}, flex
+    ) == pytest.approx(2.0)

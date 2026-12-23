@@ -348,6 +348,8 @@ exactly one page. The former *Sources* page is split over Grid and meter, Solar,
 and EV, and the *Battery planning* page is part of Battery. Stored values and
 their keys are unchanged.
 
+The Boiler page also lets you choose the boiler energy sensor (`boiler_energy_entity`, device class energy) and the boiler power sensor (`boiler_power_entity`, device class power). The sensors are only read; nothing is sent to the boiler. A power sensor that is also the house, grid, solar, battery, EV or another device's power sensor is rejected, because the boiler would be counted twice. Once a sensor is set here, the boiler row on the energy dashboard page is read-only. Tick the clear box to remove a sensor.
+
 ## Sources
 
 The same sensors as at setup, plus three fields that only appear here. The on-screen

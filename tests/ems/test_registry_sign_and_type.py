@@ -65,6 +65,7 @@ FEED_IN_VAT_FLAG: dict[Key, bool] = {
     ("frank-energie", "2026-01-01", "feed_in_markup"): True,
     ("frank-energie", "2026-01-01", "feed_in_bonus"): False,
     ("frank-energie", "2027-01-01", "feed_in_markup"): False,
+    ("frank-energie", "2027-01-01", "feed_in_markup:eur_per_kwh"): True,
     ("zonneplan", "2026-01-01", "feed_in_markup"): True,
     ("zonneplan", "2026-01-01", "feed_in_bonus"): False,
     ("zonneplan", "2027-01-01", "feed_in_markup"): True,
@@ -86,7 +87,12 @@ PROFILES = [
 
 
 def _key(profile, comp) -> Key:
-    return (profile.supplier_id, profile.valid_from.isoformat(), comp.kind)
+    kind = comp.kind
+    if comp.unit == "eur_per_kwh" and any(
+        o.kind == kind and o.unit != comp.unit for o in profile.components
+    ):
+        kind = f"{kind}:{comp.unit}"  # shares its kind with a fraction floor
+    return (profile.supplier_id, profile.valid_from.isoformat(), kind)
 
 
 def _tariff(components: tuple[Component, ...]):

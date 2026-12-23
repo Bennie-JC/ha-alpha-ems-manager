@@ -588,7 +588,12 @@ def _start_advice_reason(coordinator: Any) -> str:
 
 #: Sensor keys of the plan sensors that read ``not_configured`` or ``not_planned``.
 EV_PLAN_KEYS = frozenset(
-    {"ev_charge_plan", "ev_expected_soc_at_departure", "expected_ev_need"}
+    {
+        "ev_charge_plan",
+        "ev_expected_soc_at_departure",
+        "ev_expected_cost",
+        "expected_ev_need",
+    }
 )
 BOILER_PLAN_KEY = "expected_boiler"
 BOILER_LEGIONELLA_NEXT_KEY = "boiler_legionella_next"

@@ -628,6 +628,14 @@ from .ems.emergency_reserve.runtime import (
     physical_floor_percent,
 )
 from .ems.emergency_reserve.types import ReserveDecision
+from .ems.ev.connection import ConnectionTracker
+from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
+from .ems.ev.sessions import (
+    ChargeSession,
+    attach_windows,
+    fold_sessions,
+    merge_sessions,
+)
 from .ems.execution.decision import decision_at
 from .ems.execution.export_gate import (
     battery_export_block_reason,
@@ -636,11 +644,13 @@ from .ems.execution.export_gate import (
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.financial_reserve_target import (
     charge_ahead,
+    charge_before_discharge,
     charge_row_now,
     financial_reserve_target,
     hold_window_protects_charge,
     hold_window_seconds,
     next_hold_window,
+    next_value_discharge,
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -659,6 +669,7 @@ from .ems.insight.battery_flow_meter import (
     BatteryFlowMeter,
     floor_battery_power_noise,
 )
+from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
@@ -815,6 +826,7 @@ from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
     EmsLearnedStore,
+    EvSessionStore,
     EvWriteStore,
 )
 from .energy_balance import (
@@ -915,6 +927,7 @@ from .pv_forecast import (
     build_forecast as build_pv_forecast,
 )
 from .quarter import (
+    EvCounterTracker,
     QuarterAccumulator,
     QuarterResult,
     interpretable_pv_w,
@@ -1038,6 +1051,22 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 _OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
+
+
+def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
+    """Boiler kWh and cost of one day; ``(None, None, None)`` without data.
+
+    Never raises: a missing price source or boiler series leaves the fields empty.
+    """
+    try:
+        resolved = coordinator._prices_for_day(day, record.interval_count)
+        series = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        if resolved is None or series is None:
+            return None, None, None
+        return boiler_day_cost(series, resolved[0], record.interval_count)
+    except Exception as err:
+        _LOGGER.debug("Boiler cost of day %s unavailable: %s", day, err)
+        return None, None, None
 
 
 def _load_basis_offset(
@@ -1171,6 +1200,10 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+#: Bounds of the shadow EV session recording (#3546).
+EV_SAMPLE_LIMIT = 400
+EV_WINDOW_LIMIT = 20
+EV_PENDING_LIMIT = 20
 #: Seconds after a quarter tick at which the watchdog checks for a plan round.
 QUARTER_WATCHDOG_SECONDS = 30
 #: Seconds after a hold row ended during which a stale ``ems_live`` keeps the
@@ -1418,6 +1451,30 @@ def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
     coordinator._financial_last = None
     coordinator._financial_anchor_restored = False
     return False
+
+
+def _financial_keep_through_fallback(
+    coordinator: Any, soc: float | None, now: datetime
+) -> dict[str, Any]:
+    """Keep a live raise while no plan rows exist (#3558).
+
+    Without steering rows (own mode, modelled prices only, plan missing) the
+    remembered target stays until its original end, bounded by the 12 h cap
+    from the anchor. Nothing is written or reset; a spent end or cap releases.
+    """
+    last = getattr(coordinator, "_financial_last", None)
+    anchor = getattr(coordinator, "_financial_anchor", None)
+    if last is None or anchor is None:
+        return {}
+    target, last_until = last
+    until = min(last_until, anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S))
+    if until <= now:
+        return {}
+    return {
+        "financial_target": float(target),
+        "financial_until": time.monotonic() + (until - now).total_seconds(),
+        "soc_pct": soc,
+    }
 
 
 def _financial_keep_for_charge(
@@ -1689,6 +1746,8 @@ class SourceConfig:
     #: ``None`` = learned value or default.
     boiler_kwh_day_override: float | None = None
     ev_kwh_day_override: float | None = None
+    #: Optional ``total_increasing`` EV energy counter, a cross-check only.
+    ev_energy_added_entity: str | None = None
     #: Advanced measurement-source selection (grid and PV power): an optional
     #: alternative sensor per flow and a source override (auto|primary|alternative).
     grid_power_alt_entity: str | None = None
@@ -1818,6 +1877,7 @@ class SourceConfig:
                 value(CONF_BOILER_KWH_DAY_OVERRIDE)
             ),
             ev_kwh_day_override=_optional_number(value(CONF_EV_KWH_DAY_OVERRIDE)),
+            ev_energy_added_entity=value(CONF_EV_ENERGY_ADDED_ENTITY),
             grid_power_alt_entity=value(CONF_GRID_POWER_ALT_ENTITY) or None,
             pv_power_alt_entity=value(CONF_PV_POWER_ALT_ENTITY) or None,
             grid_source_override=_source_override(value(CONF_GRID_SOURCE_OVERRIDE)),
@@ -2771,6 +2831,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_record: RecorderResult = RecorderResult()
         self._accumulator = QuarterAccumulator(dt_util.get_default_time_zone())
         self._ev_accumulator: QuarterAccumulator | None = None
+        #: Cross-check of the optional EV energy counter. Never feeds the load
+        #: calculation; the integrated ``_ev_accumulator`` stays the only source.
+        self._ev_counter = EvCounterTracker()
+        #: Integrated EV energy of accepted quarters, per local day.
+        self._ev_registered_kwh: dict[date, float] = {}
+        #: Shadow-only EV session recording (#3546): stored sessions, the
+        #: connection tracker, accepted quarter samples not yet folded and the
+        #: runs whose window is still unknown. Nothing here sends a command.
+        self.ev_sessions: list[ChargeSession] = []
+        self._ev_session_store = EvSessionStore(hass, entry.entry_id)
+        self._ev_tracker = ConnectionTracker()
+        self._ev_samples: list[tuple[datetime, float]] = []
+        self._ev_folded_until: datetime | None = None
+        self._ev_pending: list[ChargeSession] = []
+        self._ev_saved_payload: tuple[Any, ...] | None = None
         #: Measured PV generation, integrated on the same machinery as the other
         #: two. Present only when a PV source is configured. Its output is
         #: additive evidence: it can never reject an interval or change a learned
@@ -3769,6 +3844,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not rows and _keep_restored_anchor(self, now):
             return {}  # plan not built yet: the restored anchor waits
         soc = self._read_soc_percent()
+        if not rows:
+            kept = _financial_keep_through_fallback(self, soc, now)
+            if kept:
+                return kept
         # Tell the writer whether a charge lies ahead and whether a raise now
         # would protect it, so an intraday hold keeps a slot back for it.
         ahead = charge_ahead(rows, now, FINANCIAL_CHARGE_PROTECT_HORIZON_S)
@@ -3813,6 +3892,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._financial_last = None
             return {}
         target, until = result
+        # While a raise is in place and another charge row follows before the
+        # next value discharge, the SoC still rises: keep the remembered level
+        # instead of spending a daily write slot on every charge quarter. The
+        # new level is written once, after the last charge (never above SoC:
+        # the writer caps the level at the actual SoC).
+        remembered = getattr(self, "_financial_last", None)
+        if (
+            remembered is not None
+            and getattr(self, "_financial_anchor", None) is not None
+            and target > remembered[0]
+            and charge_before_discharge(rows, now)
+        ):
+            target = int(remembered[0])
         # A spent daily budget cannot carry a new or changed raise: hand over
         # only a raise that is already in place at its level (no write needed).
         writer = getattr(self, "backup_reserve", None)
@@ -3891,7 +3983,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             anchor = self._financial_anchor = now
         cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
         if now >= cap:
-            return {}
+            # The plan still holds and a value discharge lies ahead: one
+            # refresh raise inside the daily budget (a slot is kept back for it
+            # by the charge-following keep above). Each raise still ends at
+            # most FINANCIAL_MAX_RAISE_S after it is written.
+            if (
+                writer is None
+                or next_value_discharge(rows, now) is None
+                or not writer.financial_raise_allowed(True, now.timestamp())
+            ):
+                return {}
+            anchor = self._financial_anchor = now
+            cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
         until = min(until, cap)
         previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
@@ -4046,6 +4149,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        sessions, snapshot = await self._ev_session_store.async_load_state()
+        self.ev_sessions = sessions
+        self._ev_tracker = ConnectionTracker.from_snapshot(snapshot)
+        self._ev_saved_payload = self._ev_payload_key()
         self._start_register_probe()
         await self.runtime_store.async_load()
         self.achievable_power = AchievablePowerState.from_dict(
@@ -12227,6 +12334,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ev_results = self._ev_accumulator.add_sample(
                 moment, self._read_ev_power_w()
             )
+            self._reconcile_ev_counter(moment, ev_results)
 
         pv_results: list[QuarterResult] = []
         if self._pv_accumulator is not None:
@@ -12289,6 +12397,113 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             grid_export_results,
             role_results,
         )
+
+    @callback
+    def _reconcile_ev_counter(
+        self, moment: datetime, ev_results: list[QuarterResult]
+    ) -> None:
+        """Track the integrated EV energy and the optional counter, per day.
+
+        Read-only bookkeeping: nothing here reaches ``record_interval``.
+        """
+        for result in ev_results:
+            if result.accepted:
+                if (
+                    self._ev_folded_until is None
+                    or result.start_utc >= self._ev_folded_until
+                ):
+                    self._ev_samples.append(
+                        (result.start_utc, max(0.0, result.energy_kwh))
+                    )
+                    del self._ev_samples[:-EV_SAMPLE_LIMIT]
+                self._ev_registered_kwh[result.day] = self._ev_registered_kwh.get(
+                    result.day, 0.0
+                ) + max(0.0, result.energy_kwh)
+        today = dt_util.as_local(moment).date()
+        entity_id = self.config.ev_energy_added_entity
+        if entity_id:
+            state = self.hass.states.get(entity_id)
+            value: float | None = None
+            if state is not None:
+                try:
+                    value = float(state.state)
+                except (TypeError, ValueError):
+                    value = None
+                if value is not None and (
+                    state.attributes.get("unit_of_measurement") == "Wh"
+                ):
+                    value /= 1000.0
+            self._ev_counter.add_reading(today, value)
+        stale = [d for d in self._ev_registered_kwh if d < today - timedelta(days=1)]
+        for day in stale:
+            del self._ev_registered_kwh[day]
+
+    def _ev_payload_key(self) -> tuple[Any, ...]:
+        return (
+            tuple(repr(s.to_dict()) for s in self.ev_sessions),
+            # ``last`` moves every cycle and is not worth a write on its own.
+            repr({k: v for k, v in self._ev_tracker.snapshot().items() if k != "last"}),
+        )
+
+    @callback
+    def record_ev_connection(self, moment: datetime, connected: bool | None) -> None:
+        """Feed the cycle's EV connected state; record sessions (shadow only).
+
+        ``connected`` comes from the ``read_ev_state`` result of the cycle; it
+        is ``None`` while unknown, which closes no window. Never raises and
+        sends no service call.
+        """
+        try:
+            self._ev_tracker.observe(moment, connected)
+            del self._ev_tracker.windows[:-EV_WINDOW_LIMIT]
+            fresh = fold_sessions(self._ev_samples, timedelta(minutes=15))
+            if fresh:
+                self._ev_folded_until = max(s.run_end for s in fresh if s.run_end)
+                self._ev_samples = [
+                    x for x in self._ev_samples if x[0] >= self._ev_folded_until
+                ]
+            known = {s.start for s in self.ev_sessions} | {
+                s.start for s in self._ev_pending
+            }
+            fresh = [s for s in fresh if s.start not in known]
+            pending = self._ev_pending + fresh
+            attached = attach_windows(
+                pending, self._ev_tracker.windows, [], self._ev_tracker.open_window()
+            )
+            # A closed window cannot improve later: only unplug-less runs wait.
+            self._ev_pending = [s for s in attached if s.unplug is None][
+                -EV_PENDING_LIMIT:
+            ]
+            merged = merge_sessions(self.ev_sessions, attached)
+            self.ev_sessions = merged
+            key = self._ev_payload_key()
+            if key != self._ev_saved_payload:
+                self._ev_saved_payload = key
+                self.hass.async_create_task(
+                    self._ev_session_store.async_save_sessions(
+                        merged, self._ev_tracker.snapshot()
+                    )
+                )
+        except Exception:
+            _LOGGER.debug("EV session recording failed", exc_info=True)
+
+    def ev_counter_reconciliation(self) -> dict[str, float | None]:
+        """Return today's integrated EV energy and the counter's delta.
+
+        ``registered_kwh_today`` is the sum of accepted integrated quarters
+        (``None`` without an EV power source); ``counter_delta_kwh_today`` is
+        ``None`` while the counter is missing or unreadable, and never negative.
+        """
+        today = dt_util.now().date()
+        registered = (
+            None
+            if self._ev_accumulator is None
+            else self._ev_registered_kwh.get(today, 0.0)
+        )
+        return {
+            "registered_kwh_today": registered,
+            "counter_delta_kwh_today": self._ev_counter.delta_kwh(today),
+        }
 
     @callback
     def _read_house_load_w(self) -> float | None:
@@ -12414,6 +12629,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 state.state, state.attributes.get("unit_of_measurement")
             )
         )
+
+    def _read_boiler_temp_c(self) -> float | None:
+        """Return the configured boiler water temperature in Celsius, or ``None``.
+
+        Unset entity, missing, unavailable, unknown, non-numeric or non-finite
+        state all give ``None``, never zero.
+        """
+        entity_id = getattr(self.config, "boiler_temperature_entity", None)
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
 
     def _read_ev_power_w(self) -> float | None:
         """Return the current flexible-load reading in watts, or ``None``."""
@@ -12553,6 +12786,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ago is genuinely unknown, and repeating today's reading across them
         # would be inventing history.
         soc_percent = self._read_soc_percent()
+        # Same rule for the boiler water temperature: a point sample for the
+        # quarter that has just closed only, never for a backfilled quarter.
+        boiler_temp_c = self._read_boiler_temp_c()
         latest_start = max(
             (result.start_utc for result in house_results if result.accepted),
             default=None,
@@ -12636,6 +12872,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     else grid_export_result.energy_kwh
                 ),
                 role_kwh=pair_role_quarter(role_results, result.start_utc),
+                boiler_temp_c=(
+                    boiler_temp_c if result.start_utc == latest_start else None
+                ),
             ):
                 # The index fell outside the day. Unreachable under a stable
                 # timezone, so reaching it means the stored day's shape and the
@@ -17668,6 +17907,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             offset = _load_basis_offset(self, record, day, limits)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
+            boiler = _boiler_day_cost(self, record, day)
             row = build_day_row(
                 day,
                 getattr(self, "integration_version", None),
@@ -17693,6 +17933,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 load_basis_offset_eur=offset,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
+                boiler_kwh=boiler[0],
+                boiler_cost_eur=boiler[1],
+                boiler_flat_cost_eur=boiler[2],
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.

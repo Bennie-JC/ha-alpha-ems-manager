@@ -1,0 +1,99 @@
+"""Outcome of the EV shadow joint solve (battery, boiler, EV, export).
+
+Pure data and arithmetic: nothing here reads Home Assistant or calls a service.
+The shadow solve is a second problem beside the executed LP; its result is kept
+in memory on ``ShadowRunner.shadow_joint`` and never reaches an actuator.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+STATUS_OK = "ok"
+STATUS_SKIPPED = "skipped"
+STATUS_FAILED = "failed"
+
+REASON_RECOGNITION_NOT_OK = "recognition_not_ok"
+REASON_EXTENDED_DISPATCH_OPEN = "extended_dispatch_open"
+REASON_NO_EV_SPEC = "no_ev_spec"
+
+#: Where the shadow EV need came from (``ShadowJointResult.need_source``).
+NEED_SOURCE_LEARNED = "learned"
+NEED_SOURCE_DEPARTURE = "departure"
+NEED_SOURCE_NONE = "none"
+
+
+@dataclass(frozen=True)
+class ShadowJointResult:
+    """One shadow joint outcome. Values are ``None`` unless ``status == "ok"``.
+
+    ``dead_band_steps`` counts the EV steps with ``0 < p < minimum`` (the LP only
+    relaxes the minimum, so the shadow cost is a lower bound) and
+    ``dead_band_kwh`` is the energy a charger clamping them to off would lose.
+    Both are ``None`` without a minimum. ``need_source`` is set by the runner.
+    """
+
+    status: str
+    reason: str | None = None
+    net_cost_eur: float | None = None
+    ev_kwh: float | None = None
+    boiler_kwh: float | None = None
+    battery_charge_kwh: float | None = None
+    battery_discharge_kwh: float | None = None
+    export_kwh: float | None = None
+    dead_band_steps: int | None = None
+    dead_band_kwh: float | None = None
+    need_source: str | None = None
+
+
+def skipped(reason: str) -> ShadowJointResult:
+    return ShadowJointResult(STATUS_SKIPPED, reason)
+
+
+def failed(exc: BaseException) -> ShadowJointResult:
+    return ShadowJointResult(STATUS_FAILED, type(exc).__name__)
+
+
+def _load_kwh(plan: Any, kind: str, step_h: float) -> float:
+    return float(
+        sum(
+            sum(i.kw) * step_h
+            for i in plan.intents.values()
+            if getattr(i, "kind", None) == kind
+        )
+    )
+
+
+def dead_band(plan: Any, step_h: float, min_kw: float) -> tuple[int, float]:
+    """Steps and kWh of the EV plan below ``min_kw`` (same rule as ``ev_intent``)."""
+    steps = 0
+    kwh = 0.0
+    for i in plan.intents.values():
+        if getattr(i, "kind", None) != "ev":
+            continue
+        for p in i.kw:
+            if 1e-6 < p < min_kw - 1e-6:
+                steps += 1
+                kwh += p * step_h
+    return steps, kwh
+
+
+def from_plan(
+    plan: Any, step_h: float, min_kw: float | None = None
+) -> ShadowJointResult:
+    """Summarise a solved joint ``PlanResult``."""
+    b = plan.breakdown
+    steps, kwh = (None, None) if not min_kw else dead_band(plan, step_h, min_kw)
+    return ShadowJointResult(
+        STATUS_OK,
+        None,
+        net_cost_eur=float(b.import_eur + b.export_eur),
+        ev_kwh=_load_kwh(plan, "ev", step_h),
+        boiler_kwh=_load_kwh(plan, "boiler", step_h),
+        battery_charge_kwh=float(sum(s.charge_ac_kwh for s in plan.steps)),
+        battery_discharge_kwh=float(sum(s.discharge_ac_kwh for s in plan.steps)),
+        export_kwh=float(sum(s.export_kwh for s in plan.steps)),
+        dead_band_steps=steps,
+        dead_band_kwh=kwh,
+    )

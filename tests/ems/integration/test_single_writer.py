@@ -54,6 +54,7 @@ OPTIONS = {
     "airco_control_enabled": True,
     "airco_device": AIRCO,
     "ev_control_enabled": True,
+    "ev_control_stage": "live",
     "ev_charger_device": CHARGER,
 }
 

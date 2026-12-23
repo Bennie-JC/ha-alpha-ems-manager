@@ -46,6 +46,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
         ("purchase_markup", None): (0.01815, "supplier_cost", True, True),
         ("fixed_monthly", None): (7.25, "fixed_cost", True, True),
         ("feed_in_markup", None): (0.5, "compensation", False, True),
+        # Second feed_in_markup of the profile, keyed by its unit (see _ckey).
+        ("feed_in_markup", "eur_per_kwh"): (0.01815, "compensation", True, True),
     },
     ("zonneplan", D("2026-01-01")): {
         ("feed_in_markup", None): (0.02, "compensation", True, True),
@@ -135,6 +137,18 @@ def _name(row: ROW, key: CompKey | None = None) -> str:
     return base if key is None else f"{base}/{key[0]}[{key[1]}]"
 
 
+def _ckey(p, c) -> CompKey:
+    """(kind, condition); a per-kWh feed_in_markup next to a fraction floor is
+    keyed by its unit, because the two share kind and condition."""
+    if (
+        c.kind == "feed_in_markup"
+        and c.unit == "eur_per_kwh"
+        and any(o.kind == c.kind and o.unit != c.unit for o in p.components)
+    ):
+        return (c.kind, c.unit)
+    return (c.kind, c.condition)
+
+
 def check_table(registry: Registry) -> list[str]:
     """Return every mismatch between the registry and ``EXPECTED``."""
     problems: list[str] = []
@@ -151,7 +165,7 @@ def check_table(registry: Registry) -> list[str]:
             problems.append(f"{_name(row)}: profile has no SOURCE_HOST row")
         elif urlparse(p.source.url).hostname != host:
             problems.append(f"{_name(row)}: source host is not {host}")
-        actual = {(c.kind, c.condition): c for c in p.components}
+        actual = {_ckey(p, c): c for c in p.components}
         for key in sorted(actual.keys() - expected.keys(), key=str):
             problems.append(f"{_name(row, key)}: component has no EXPECTED row")
         for key in sorted(expected.keys() - actual.keys(), key=str):

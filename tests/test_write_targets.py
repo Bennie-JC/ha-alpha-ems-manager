@@ -379,7 +379,11 @@ def _ev_write(hass):
         async_write_ev_limit(
             hass,
             EvIntent(True, 6 * 690.0, 6.0, NOW),
-            {"ev_control_enabled": True, "ev_charger_device": "synthetic-device"},
+            {
+                "ev_control_enabled": True,
+                "ev_control_stage": "live",
+                "ev_charger_device": "synthetic-device",
+            },
             control_mode="active",
             state=state,
             read_limit=read,

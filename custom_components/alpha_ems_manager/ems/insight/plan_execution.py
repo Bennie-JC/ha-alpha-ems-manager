@@ -27,6 +27,10 @@ _RESPONSE_TOLERANCE = 0.1
 _RESPONSE_FLOOR_KW = 0.01
 #: Days of hold-divergence counters kept (the oldest day is dropped).
 HOLD_DAYS_KEEP = 7
+#: A hold quarter leaks when the SoC fell by more than this (percentage points).
+HOLD_LEAK_SOC_DROP_THRESHOLD_PCT = 1.0
+#: ... and ended more than this above the write floor.
+HOLD_LEAK_RESERVE_MARGIN_PCT = 1.0
 #: A no-command quarter diverges when the battery energy differs by more than this.
 HOLD_BATTERY_THRESHOLD_KWH = 0.1
 #: A no-command quarter diverges when the grid import differs by more than this.
@@ -39,6 +43,15 @@ HOLD_BATTERY_POWER_THRESHOLD_KW = 0.1
 #: Planned action of a self-consume row (same value as ems.execution.translate;
 #: insight stays free of imports from the rest of the package).
 _ACTION_SELF_CONSUME = "self_consume"
+ACTION_HOLD = "hold"
+#: Booked as ``planned_action`` while the LP does not steer the battery (own
+#: mode, recovery or first-action gate): the plan is shadow only, the native
+#: mode decides. Such quarters are never counted as planned holds.
+ACTION_NATIVE = "native"
+#: Steering values of ``note_steering``.
+STEERING_LP = "lp"
+STEERING_OWN_MODE = "own_mode"
+STEERING_RECOVERY_GATE = "recovery_gate"
 
 
 def _floor(moment: datetime) -> datetime:
@@ -57,6 +70,8 @@ class _PlanRecord:
     action: str | None = None
     #: Import price in EUR/kWh of the quarter (not the export price).
     price: float | None = None
+    #: Hold value in EUR/kWh of the plan step of the quarter, when known.
+    hold_value_eur_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +115,19 @@ class QuarterTrace:
     #: Why a configured counter delta was not used (``counter_reset`` or
     #: ``counter_missing``); None otherwise.
     counter_reason: str | None = None
+    #: Who steered the battery in the quarter (``lp``, ``own_mode`` or
+    #: ``recovery_gate``); None when unknown.
+    steering: str | None = None
+    #: True when the managed reserve's fresh read-back was at or above the SoC;
+    #: None when unknown.
+    battery_held: bool | None = None
+    #: Hold value in EUR/kWh of the plan step of the quarter; None when unknown.
+    hold_value_eur_kwh: float | None = None
+    #: Write floor (percent) of the plan during the quarter; None when unknown.
+    reserve_pct: float | None = None
+    #: True when any sample in the quarter saw a raised backup reserve; None
+    #: when never known.
+    hold_active: bool | None = None
 
     @property
     def executed_basis(self) -> str | None:
@@ -121,6 +149,8 @@ class UnplannedQuarter:
     measured_battery_kw: float | None
     samples: int
     measured_reason: str | None = None
+    steering: str | None = None
+    battery_held: bool | None = None
 
 
 @dataclass
@@ -137,12 +167,36 @@ class PlanExecutionTrace:
     _response_s: float | None = None
     _soc_first: float | None = None
     _soc_last: float | None = None
+    _reserve_pct: float | None = None
+    _hold_active: bool | None = None
+    #: Per local day: flagged hold-leak quarters (in memory only).
+    _hold_leaks: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
     #: Per local day: counters of quarters without a battery command.
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
     #: Plan records of closed no-command quarters awaiting ``resolve``.
     _hold_pending: dict[datetime, _PlanRecord] = field(default_factory=dict)
     #: The last quarter closed without a plan; see ``take_unplanned``.
     last_unplanned: UnplannedQuarter | None = None
+    #: Per quarter slot: (steering, battery_held), latest call wins. Kept after
+    #: ``close`` so a quarter without a trace still reports it.
+    _steering: dict[datetime, tuple[str | None, bool | None]] = field(
+        default_factory=dict
+    )
+
+    def note_steering(
+        self, now: datetime, steering: str | None, battery_held: bool | None
+    ) -> None:
+        """Record who steers and whether the reserve holds, for the quarter of now."""
+        self._steering[_floor(now)] = (
+            steering,
+            None if battery_held is None else bool(battery_held),
+        )
+        for old in sorted(self._steering)[:-RING_SIZE]:
+            del self._steering[old]
+
+    def steering_of(self, slot_start: datetime) -> tuple[str | None, bool | None]:
+        """The noted (steering, battery_held) of a quarter; Nones when none."""
+        return self._steering.get(_floor(slot_start), (None, None))
 
     def take_unplanned(self) -> UnplannedQuarter | None:
         """Return the last unplanned closed quarter once, then ``None``."""
@@ -173,6 +227,7 @@ class PlanExecutionTrace:
         day: date | None = None,
         action: str | None = None,
         price: float | None = None,
+        hold_value_eur_kwh: float | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
@@ -180,7 +235,8 @@ class PlanExecutionTrace:
         plan carried no battery command; ``import_kwh`` is the planned grid
         import and ``day`` the local date of the quarter start (UTC date when
         not given). ``action`` is the planned action and ``price`` the import
-        price (EUR/kWh) of the quarter; both are optional.
+        price (EUR/kWh) of the quarter; both are optional, as is
+        ``hold_value_eur_kwh`` (the plan step's hold value per kWh).
         """
         slot = _floor(slot_start)
         self._planned[slot] = _PlanRecord(
@@ -190,6 +246,7 @@ class PlanExecutionTrace:
             day if day is not None else slot.date(),
             action,
             None if price is None else float(price),
+            None if hold_value_eur_kwh is None else float(hold_value_eur_kwh),
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -203,6 +260,8 @@ class PlanExecutionTrace:
         grid_import_w: float | None = None,
         grid_export_w: float | None = None,
         soc_pct: float | None = None,
+        reserve_pct: float | None = None,
+        hold_active: bool | None = None,
     ) -> QuarterTrace | None:
         """Add one flow sample; a sample in a new quarter closes the old one.
 
@@ -221,6 +280,10 @@ class PlanExecutionTrace:
             if self._soc_first is None:
                 self._soc_first = float(soc_pct)
             self._soc_last = float(soc_pct)
+        if reserve_pct is not None:
+            self._reserve_pct = float(reserve_pct)
+        if hold_active is not None:
+            self._hold_active = bool(self._hold_active) or bool(hold_active)
         if grid_import_w is not None or grid_export_w is not None:
             self._grid_w_sum += (grid_import_w or 0.0) - (grid_export_w or 0.0)
             self._grid_n += 1
@@ -254,9 +317,10 @@ class PlanExecutionTrace:
         planned = None if record is None else record.battery_kwh
         trace = None
         self.last_unplanned = None
+        steering, battery_held = self.steering_of(slot)
         if planned is None and self._samples >= 1:
             self.last_unplanned = UnplannedQuarter(
-                slot, None, self._samples, REASON_PENDING
+                slot, None, self._samples, REASON_PENDING, steering, battery_held
             )
         if planned is not None:
             command = self._commands.get(slot)
@@ -278,9 +342,20 @@ class PlanExecutionTrace:
                 ),
                 command_written=command is not None,
                 measured_reason=REASON_PENDING,
+                steering=steering,
+                battery_held=battery_held,
+                hold_value_eur_kwh=(
+                    None if record is None else record.hold_value_eur_kwh
+                ),
+                reserve_pct=self._reserve_pct,
+                hold_active=self._hold_active,
             )
             self.traces.append(trace)
-            if record is not None and record.no_command:
+            if (
+                record is not None
+                and record.no_command
+                and record.action != ACTION_NATIVE
+            ):
                 self._hold_pending[slot] = record
                 for old in sorted(self._hold_pending)[:-_PLAN_KEEP]:
                     del self._hold_pending[old]
@@ -290,6 +365,8 @@ class PlanExecutionTrace:
         self._response_s = None
         self._soc_first = None
         self._soc_last = None
+        self._reserve_pct = None
+        self._hold_active = None
         self._slot = None
         self._samples = 0
         return trace
@@ -367,6 +444,55 @@ class PlanExecutionTrace:
                 counts["import_divergent_quarters"] += 1
         for old in sorted(self._hold_days)[:-HOLD_DAYS_KEEP]:
             del self._hold_days[old]
+        self._count_hold_leak(day, record, trace)
+
+    def _count_hold_leak(
+        self, day: date, record: _PlanRecord, trace: QuarterTrace
+    ) -> None:
+        """Flag a hold quarter whose SoC fell with no hold command or raise."""
+        start, end = trace.soc_start_pct, trace.soc_end_pct
+        kwh = trace.measured_battery_kwh
+        if (
+            record.action != ACTION_HOLD
+            or trace.command_written is not False
+            or trace.hold_active is not False
+            or trace.reserve_pct is None
+            or start is None
+            or end is None
+            or kwh is None
+            or kwh >= 0
+            or start - end <= HOLD_LEAK_SOC_DROP_THRESHOLD_PCT
+            or end - trace.reserve_pct <= HOLD_LEAK_RESERVE_MARGIN_PCT
+        ):
+            return
+        quarters = self._hold_leaks.setdefault(day, [])
+        quarters.append(
+            {
+                "quarter_start": trace.slot_start.isoformat(),
+                "kwh_lost": round(-kwh, 4),
+                "price_eur_kwh": trace.price,
+                "soc_start_pct": start,
+                "soc_end_pct": end,
+            }
+        )
+        del quarters[:-96]
+        for old in sorted(self._hold_leaks)[:-HOLD_DAYS_KEEP]:
+            del self._hold_leaks[old]
+
+    def hold_leak(self) -> dict[str, Any]:
+        """Per-day flagged hold-leak quarters; see QUARTER_WATCH_FIELDS."""
+        return {
+            "days": {
+                d.isoformat(): {
+                    "quarters": [dict(q) for q in qs],
+                    "count": len(qs),
+                    "kwh_lost_total": round(sum(q["kwh_lost"] for q in qs), 4),
+                }
+                for d, qs in sorted(self._hold_leaks.items())
+            },
+            "soc_drop_threshold_pct": HOLD_LEAK_SOC_DROP_THRESHOLD_PCT,
+            "reserve_margin_pct": HOLD_LEAK_RESERVE_MARGIN_PCT,
+        }
 
     def hold_divergence(self) -> dict[str, Any]:
         """Per-day counters of no-command quarters; see QUARTER_WATCH_FIELDS."""
@@ -408,4 +534,5 @@ class PlanExecutionTrace:
             "median_first_response_s": median(responses) if responses else None,
             "executed_basis": EXECUTED_BASIS_DC if n else None,
             "hold_divergence": self.hold_divergence(),
+            "hold_leak": self.hold_leak(),
         }

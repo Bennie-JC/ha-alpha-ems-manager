@@ -119,6 +119,14 @@
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
       "invalid_energy_entity": "This must be an energy sensor measured in Wh or kWh.",
+      "boiler_power_equals_other_role_power": "This power sensor is already used by another device on the energy page. Choose the boiler's own power sensor.",
+      "boiler_power_equals_house_load": "This is the house-load sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_grid": "This is the grid power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_pv": "This is the solar power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_battery": "This is the battery power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_ev": "This is the EV power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_energy_has_other_role": "This energy sensor has another function on the energy page. Choose the boiler's own energy sensor.",
+      "boiler_power_not_power_sensor": "This must be a power sensor measured in W or kW.",
       "invalid_percentage_entity": "This must be a percentage sensor measured in %.",
       "entity_not_numeric": "That entity does not report a number, so it cannot be used as a measurement.",
       "pv_entity_required": "You marked this system as having solar panels, so a PV production sensor is required.",
@@ -448,12 +456,15 @@
         "data": {
           "ev_power_entity": "EV charger power (optional)",
           "ev_planning_enabled": "Plan EV charging",
+          "ev_shadow_joint_enabled": "EV shadow joint solve (advanced)",
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
           "ev_max_current_a": "Maximum charge current",
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
           "ev_energy_added_entity": "Energy added sensor",
+          "ev_control_stage": "Control stage",
+          "ev_soc_max_age_min": "Parked SoC maximum age",
           "ev_departure_time": "Default departure time (weekdays)",
           "ev_required_energy_kwh": "Required energy",
           "ev_battery_kwh": "Net battery capacity",
@@ -489,12 +500,15 @@
         "data_description": {
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
+          "ev_shadow_joint_enabled": "Off by default. Runs a separate shadow solve; never changes charger writes.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
           "ev_energy_added_entity": "Optional. The sensor with the energy added in the current session, in kWh.",
+          "ev_control_stage": "Shadow only records what EV control would do. Real control is a separate decision.",
+          "ev_soc_max_age_min": "How old, in minutes, a car battery level may be while parked before it is no longer trusted. Default 1440 (24 hours).",
           "ev_departure_time": "The time of day by which the vehicle should be charged.",
           "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time.",
           "ev_battery_kwh": "Usable (net) battery capacity of the car, in kWh.",
@@ -530,7 +544,7 @@
       },
       "energy": {
         "title": "Energy dashboard",
-        "description": "Classify the devices of your Home Assistant energy dashboard, in the order of the fields below:\n{devices}\n\nWithout an energy dashboard configuration nothing is saved.\n\n{origins}",
+        "description": "Classify the devices of your energy dashboard, in field order:\n{devices}\n\nNothing is saved without an energy dashboard. The boiler row is read-only once the Boiler page has sensors.\n\n{origins}",
         "data": {
           "energy_prefill_sources": "Fill empty sources from energy dashboard",
           "device_role": "Function of device with the same number",
@@ -899,24 +913,32 @@
       },
       "boiler": {
         "title": "Boiler",
-        "description": "Boiler planning inputs and temperatures. Nothing is sent to the boiler from this page.\n\n{origins}",
+        "description": "Boiler planning inputs, temperatures and the boiler sensors. The sensors are only read; nothing is sent to the boiler from this page.\n\n{origins}",
         "data": {
           "boiler_planning_enabled": "Plan the boiler (shadow)",
           "boiler_power_max_kw": "Boiler maximum electrical power",
           "boiler_volume_l": "Boiler volume",
           "boiler_temperature_entity": "Boiler temperature entity",
+          "boiler_energy_entity": "Boiler energy sensor",
+          "boiler_power_entity": "Boiler power sensor",
           "boiler_t_min_c": "Boiler minimum temperature",
           "boiler_t_max_c": "Boiler maximum temperature",
-          "clear_boiler_temperature_entity": "Clear: Boiler temperature entity"
+          "clear_boiler_temperature_entity": "Clear: Boiler temperature entity",
+          "clear_boiler_energy_entity": "Clear: Boiler energy sensor",
+          "clear_boiler_power_entity": "Clear: Boiler power sensor"
         },
         "data_description": {
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
           "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned.",
+          "boiler_energy_entity": "Optional energy sensor (kWh) of the boiler sub-meter. Read only. Empty: use the energy page boiler row.",
+          "boiler_power_entity": "Optional power sensor (W/kW) of the boiler. Read only; not the house, grid, solar, battery or EV sensor.",
           "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
           "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum.",
-          "clear_boiler_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
+          "clear_boiler_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_boiler_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_boiler_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "airco": {
@@ -956,6 +978,12 @@
     }
   },
   "selector": {
+    "ev_control_stage": {
+      "options": {
+        "shadow": "Shadow (record only)",
+        "live": "Live"
+      }
+    },
     "battery_wear_basis": {
       "options": {
         "current": "Current (calendar factor)",
@@ -1213,6 +1241,12 @@
     },
     "steering_status_step_ev_owner_not_automatic": {
       "message": "Release the manual override, or wait until the external control ends."
+    },
+    "steering_status_blocker_ev_shadow": {
+      "message": "The EV charger is permitted, but the EV shadow gate is closed, so no command is sent; the plan is only recorded."
+    },
+    "steering_status_step_ev_shadow": {
+      "message": "Set Control stage to Live in the EV options when you want the EV charger to be steered."
     },
     "steering_status_blocker_boiler_not_planned": {
       "message": "There is no optimizer plan yet, so there is nothing to send to the boiler."
@@ -1720,7 +1754,8 @@
           "discharge": "Discharge",
           "hold": "Hold",
           "curtail": "Curtail",
-          "self_consume": "Self-consume"
+          "self_consume": "Self-consume",
+          "native": "Inverter own mode"
         },
         "state_attributes": {
           "held_at_reserve": {
@@ -1865,6 +1900,7 @@
           "ev_mode_not_active": "EV: Control Mode not Live",
           "ev_control_disabled": "EV: control off",
           "ev_owner_not_automatic": "EV: not under automatic control",
+          "ev_shadow": "EV: shadow only",
           "boiler_not_planned": "Boiler: no plan",
           "boiler_recovering": "Boiler: plan recovering",
           "boiler_control_disabled": "Boiler: control off",
@@ -1943,6 +1979,9 @@
       "ev_expected_soc_at_departure": {
         "name": "EV Expected SoC at Departure"
       },
+      "ev_expected_cost": {
+        "name": "EV Expected Cost"
+      },
       "lp_plan_series": {
         "name": "LP Plan Series"
       },
@@ -2016,6 +2055,9 @@
             "name": "Held at reserve"
           }
         }
+      },
+      "ng_destination_explanation": {
+        "name": "Destination explanation"
       },
       "ng_plan_horizon": {
         "name": "Plan horizon"

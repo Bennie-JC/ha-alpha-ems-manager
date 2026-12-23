@@ -1174,3 +1174,85 @@ async def test_sealed_row_with_a_failing_sum_check_is_still_stored(sealable) -> 
     assert row["sum_check"] == "failed"
     assert row["sum_check_diff_eur"] == pytest.approx(-0.011)
     assert row["reasons"]["sum_check"] == "sum_check_failed"
+
+
+async def test_sealing_adds_boiler_fields_and_changes_no_other_field(
+    sealable, monkeypatch
+) -> None:
+    """The boiler series adds the three fields and leaves every other field of
+    the sealed finance row byte-identical (compared with a seal without it)."""
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    store = coordinator.finance_day_store
+
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    without = dict(store.get_row(iso))
+    assert without["boiler_kwh"] is None
+
+    buy, _sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    record.role_kwh["boiler"] = [0.5] * record.interval_count
+    record.final_benefit = None
+    store._days.pop(iso)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    with_boiler = dict(store.get_row(iso))
+
+    assert with_boiler["boiler_kwh"] == pytest.approx(0.5 * record.interval_count)
+    assert with_boiler["boiler_cost_eur"] == pytest.approx(sum(0.5 * p for p in buy))
+    mean = sum(buy) / len(buy)
+    assert with_boiler["boiler_flat_cost_eur"] == pytest.approx(
+        0.5 * record.interval_count * mean
+    )
+    boiler_keys = {"boiler_kwh", "boiler_cost_eur", "boiler_flat_cost_eur"}
+    strip = lambda r: {  # noqa: E731
+        k: (
+            {rk: rv for rk, rv in v.items() if rk not in boiler_keys}
+            if k == "reasons"
+            else v
+        )
+        for k, v in r.items()
+        if k not in boiler_keys
+    }
+    assert strip(with_boiler) == strip(without)
+
+
+async def test_sealed_finance_row_counts_the_ev_once_in_the_load_basis(
+    sealable,
+) -> None:
+    """The EV stays inside the house load of the day row; it is never taken out.
+
+    The realised counterfactual runs on the whole household (EV included) next to
+    ``grid_import_at``. Subtracting the EV there as well (``baseline_at``) would
+    make the no-battery cost drop. Same day with and without EV samples must seal
+    to the same no-battery cost.
+    """
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    limits = plan.state.limits
+    plain = coordinator.store.days[yesterday]
+    with_ev = DayRecord(day=yesterday, tz_key=TZ)
+    for index in range(with_ev.interval_count):
+        with_ev.record_interval(
+            index,
+            measured_kwh=0.25,
+            ev_kwh=0.1,
+            ev_expected=True,
+            pv_kwh=plain.pv_at(index),
+            grid_import_kwh=plain.grid_import_at(index),
+            grid_export_kwh=plain.grid_export_at(index),
+            soc_percent=plain.soc[index],
+        )
+    coordinator.store.days[yesterday] = with_ev
+    series = coordinator._realized_series(with_ev, ([0.2] * 96, [0.1] * 96), limits)
+    # House 0.25 incl. EV 0.1: the load basis is 0.25, not 0.25 - 0.1.
+    assert all(v == pytest.approx(0.25) for v in series["load_kwh"])
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    expected, reason = coordinator._no_battery_cost(plain, yesterday, limits)
+    assert reason == "" and expected is not None
+    assert row["cost_without_battery_eur"] == pytest.approx(expected)

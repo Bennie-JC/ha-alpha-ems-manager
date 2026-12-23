@@ -176,7 +176,7 @@ def test_values_outside_the_options_are_none() -> None:
 
 def test_action_options_are_the_four_actions_and_economic_is_untouched() -> None:
     assert tuple(NG["ng_next_action"].options) == NG_ACTION_OPTIONS
-    assert set(NG_ACTION_OPTIONS) == {a.value for a in Action}
+    assert set(NG_ACTION_OPTIONS) == {a.value for a in Action} | {"native"}
     assert tuple(NG["ng_decision_reason"].options) == REASON_KEYS
     assert len(ECONOMIC_ACTION_OPTIONS) > 4
 

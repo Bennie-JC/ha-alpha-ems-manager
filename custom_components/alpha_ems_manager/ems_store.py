@@ -24,9 +24,17 @@ from .const import (
     BOILER_WRITE_STORAGE_KEY,
     EMS_STORAGE_KEY,
     EMS_STORE_SAVE_DELAY,
+    EV_SESSIONS_STORAGE_KEY,
+    EV_SESSIONS_STORAGE_VERSION,
     EV_WRITE_STORAGE_KEY,
     OUTAGE_APPROVAL_STORAGE_KEY,
     STORAGE_VERSION_EMS,
+)
+from .ems.ev.sessions import (
+    ChargeSession,
+    sessions_from_payload,
+    sessions_to_payload,
+    sessions_tracker_from_payload,
 )
 from .ems.forecast.state import LearnedState
 
@@ -289,3 +297,59 @@ class AircoWriteStore:
     async def async_remove(self) -> None:
         """Delete the stored file."""
         await self._store.async_remove()
+
+
+class EvSessionStore(Store[dict[str, Any]]):
+    """Learned EV charge sessions (bounded, newest kept) in their own file.
+
+    ``EV_SESSIONS_STORAGE_VERSION`` is the layout version. A bare list (the
+    shape before the ``sessions`` envelope) is wrapped on load; a bump of the
+    version adds its step to ``_async_migrate_func``. The optional window and
+    SoC fields of a session are additive: the layout version stays 1 because
+    the loader reads a missing key as unknown.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        super().__init__(
+            hass,
+            EV_SESSIONS_STORAGE_VERSION,
+            EV_SESSIONS_STORAGE_KEY.format(entry_id=entry_id),
+        )
+
+    async def _async_migrate_func(
+        self, old_major_version: int, old_minor_version: int, old_data: Any
+    ) -> dict[str, Any]:
+        # Versions below 1 stored the bare session list.
+        return sessions_to_payload(sessions_from_payload(old_data))
+
+    async def async_load_sessions(self) -> list[ChargeSession]:
+        """Return the stored sessions; empty when absent or unreadable."""
+        try:
+            raw = await self.async_load()
+        except Exception as err:
+            _LOGGER.warning(
+                "EV session store could not be read (%s); starting empty",
+                type(err).__name__,
+            )
+            return []
+        return sessions_from_payload(raw)
+
+    async def async_load_state(
+        self,
+    ) -> tuple[list[ChargeSession], dict[str, Any] | None]:
+        """Return ``(sessions, tracker snapshot)``; ``([], None)`` when unreadable."""
+        try:
+            raw = await self.async_load()
+        except Exception as err:
+            _LOGGER.warning(
+                "EV session store could not be read (%s); starting empty",
+                type(err).__name__,
+            )
+            return [], None
+        return sessions_from_payload(raw), sessions_tracker_from_payload(raw)
+
+    async def async_save_sessions(
+        self, sessions: list[ChargeSession], tracker: dict[str, Any] | None = None
+    ) -> None:
+        """Write ``sessions`` (pruned to the newest bound) and the tracker now."""
+        await self.async_save(sessions_to_payload(sessions, tracker))

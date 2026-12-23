@@ -17,14 +17,17 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.const import (
     CONF_CONTROL_MODE,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
+    CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     CONTROL_MODE_OFF,
     DEFAULT_EV_PLANNING_ENABLED,
+    DEFAULT_EV_SHADOW_JOINT_ENABLED,
     DEFAULT_STEERING,
     DOMAIN,
 )
@@ -120,6 +123,8 @@ async def test_an_older_minor_adds_only_the_steering_key(
     # The 2.8 -> 2.9 step adds the four permits (all false without old flags) and
     # the control-mode select records ``off`` on setup (#1751).
     assert options.pop(CONF_CONTROL_MODE) == CONTROL_MODE_OFF
+    # The EV shadow gate stage is added as ``shadow`` (nothing is sent).
+    assert options.pop("ev_control_stage") == "shadow"
     permits = {k: options.pop(k) for k in list(options) if k.startswith("permit_")}
     assert permits
     assert not any(permits.values())
@@ -130,7 +135,8 @@ async def test_an_older_minor_adds_only_the_steering_key(
         "contract_id": "dynamic",
         "value_origin": {},
     }
-    assert not EV_KEYS & set(stored.options)
+    # The stage key is the one EV key the migration stores (asserted above).
+    assert not (EV_KEYS - {CONF_EV_CONTROL_STAGE}) & set(stored.options)
 
 
 async def test_entity_and_unique_ids_are_stable_across_a_reload(
@@ -167,6 +173,9 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
 
     assert DEFAULT_EV_PLANNING_ENABLED is False
     assert CONF_EV_PLANNING_ENABLED not in stored.options
+    assert DEFAULT_EV_SHADOW_JOINT_ENABLED is False
+    assert CONF_EV_SHADOW_JOINT_ENABLED not in stored.options
+    assert stored.options.get(CONF_EV_SHADOW_JOINT_ENABLED, False) is False
     # With planning off only the EV decision reason sensor exists (#1007); it
     # reports ``disabled`` (#1343). The plan and expected-SoC sensors are not created.
     # The charge-now switch (#1009) exists and is off. Nothing else
@@ -230,7 +239,11 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
     assert _ours(hass, stored) == before_ids
 
 
-EV_PLAN_SUFFIXES = {"ev_charge_plan", "ev_expected_soc_at_departure"}
+EV_PLAN_SUFFIXES = {
+    "ev_charge_plan",
+    "ev_expected_soc_at_departure",
+    "ev_expected_cost",
+}
 #: Also EV plan sensors (#2125), but they need an EV charger on top.
 EV_NEED_SUFFIX = "expected_ev_need"
 EV_DAY_SUFFIXES = {"expected_ev_today", "expected_ev_tomorrow"}

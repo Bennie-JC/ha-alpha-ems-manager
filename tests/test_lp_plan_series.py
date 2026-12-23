@@ -154,7 +154,11 @@ async def test_setup_creates_the_series_sensor_as_the_unrecorded_class(monkeypat
     # The hass here is a mock with no registry; the orphan cleanup (#2075) is
     # tested elsewhere.
     monkeypatch.setattr(sensor_module, "remove_sensor_registry_entries", MagicMock())
-    coord = MagicMock(entry=SimpleNamespace(entry_id="e", title="t"))
+    # Setup reads the entry's data and options for the shadow joint option
+    # (#3597), as a real config entry always carries both.
+    coord = MagicMock(
+        entry=SimpleNamespace(entry_id="e", title="t", data={}, options={})
+    )
     added: list = []
     await sensor_module.async_setup_entry(
         MagicMock(),
@@ -355,7 +359,9 @@ def test_next_action_reads_the_row_of_the_current_quarter(monkeypatch):
 
 def test_next_action_keeps_the_own_mode_guard_first():
     coordinator = _advice_coordinator(_plan_view([(1, 0, 0)]), own_mode=True)
-    assert sensor_module._ng_next_action_value(coordinator) == "hold"
+    # While the LP does not steer the sensor reports ``native`` (#3565); the
+    # plan row (charge here) never leaks through.
+    assert sensor_module._ng_next_action_value(coordinator) == "native"
 
 
 def test_next_action_falls_back_to_the_insight_without_a_plan_view():

@@ -1,0 +1,384 @@
+"""Learned EV charge sessions: pure records, run folding and bounded storage form.
+
+No Home Assistant imports. A session is one closed charging run folded from the
+registered EV energy (kWh per fixed interval). The record keeps only what a
+multi-year pattern needs: start time, weekday, start hour, kWh, peak kW and a
+season key. Optional fields add the plug-in and unplug time, the run end, the
+available and charging minutes and the SoC at plug-in and unplug. ``None`` means
+unknown and is never derived or defaulted. The list is bounded and pruning keeps
+the newest sessions.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any, Final
+
+from .connection import ConnectionWindow
+
+#: Most sessions kept (the newest by start time).
+MAX_SESSIONS: Final = 1000
+#: A run shorter than this adds nothing but noise.
+MIN_SESSION_KWH: Final = 0.1
+#: An interval at or above this energy rate (kW) counts as charging.
+MIN_CHARGING_KW: Final = 0.5
+
+_SEASONS: Final = (
+    "winter",
+    "winter",
+    "spring",
+    "spring",
+    "spring",
+    "summer",
+    "summer",
+    "summer",
+    "autumn",
+    "autumn",
+    "autumn",
+    "winter",
+)
+
+
+def season_key(moment: datetime) -> str:
+    """Meteorological season of ``moment`` (winter is Dec to Feb)."""
+    return _SEASONS[moment.month - 1]
+
+
+@dataclass(frozen=True)
+class ChargeSession:
+    """One closed charging run."""
+
+    start: datetime
+    weekday: int
+    start_hour: int
+    kwh: float
+    peak_kw: float
+    season: str
+    plug_in: datetime | None = None
+    unplug: datetime | None = None
+    run_end: datetime | None = None
+    #: Minutes from plug-in to unplug.
+    available_min: float | None = None
+    #: Minutes actually charging inside the window.
+    charging_min: float | None = None
+    soc_plug_in: float | None = None
+    soc_unplug: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        out = self._base_dict()
+        for key in ("plug_in", "unplug", "run_end"):
+            moment = getattr(self, key)
+            if moment is not None:
+                out[key] = moment.isoformat()
+        for key in ("available_min", "charging_min"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = round(value, 1)
+        for key in ("soc_plug_in", "soc_unplug"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = round(value, 1)
+        return out
+
+    def _base_dict(self) -> dict[str, Any]:
+        return {
+            "start": self.start.isoformat(),
+            "weekday": self.weekday,
+            "start_hour": self.start_hour,
+            "kwh": round(self.kwh, 3),
+            "peak_kw": round(self.peak_kw, 3),
+            "season": self.season,
+        }
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
+
+
+def _soc(value: Any) -> float | None:
+    number = _finite(value)
+    return number if number is not None and number <= 100 else None
+
+
+def _moment(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The optional window fields of a stored dict; unknown stays ``None``."""
+    plug_in = _moment(raw.get("plug_in"))
+    unplug = _moment(raw.get("unplug"))
+    available = _finite(raw.get("available_min"))
+    if plug_in is not None and unplug is not None:
+        try:
+            if unplug < plug_in:
+                plug_in = unplug = available = None
+        except TypeError:  # naive against aware
+            plug_in = unplug = available = None
+    else:
+        available = None
+    return {
+        "plug_in": plug_in,
+        "unplug": unplug,
+        "run_end": _moment(raw.get("run_end")),
+        "available_min": available,
+        "charging_min": _finite(raw.get("charging_min")),
+        "soc_plug_in": _soc(raw.get("soc_plug_in")),
+        "soc_unplug": _soc(raw.get("soc_unplug")),
+    }
+
+
+def session_from_dict(raw: Any) -> ChargeSession | None:
+    """A session from a stored dict, or None when unusable.
+
+    Older payloads may lack ``weekday``, ``start_hour``, ``peak_kw`` or
+    ``season``: they are derived from ``start`` (peak falls back to 0). The
+    plug-in, unplug, run end, minute and SoC fields are never derived: when
+    absent or invalid they are ``None``.
+    """
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        start = datetime.fromisoformat(str(raw["start"]))
+    except (KeyError, ValueError):
+        return None
+    kwh = _finite(raw.get("kwh"))
+    if kwh is None:
+        return None
+    weekday = raw.get("weekday")
+    if (
+        not isinstance(weekday, int)
+        or isinstance(weekday, bool)
+        or not 0 <= weekday <= 6
+    ):
+        weekday = start.weekday()
+    hour = raw.get("start_hour")
+    if not isinstance(hour, int) or isinstance(hour, bool) or not 0 <= hour <= 23:
+        hour = start.hour
+    season = raw.get("season")
+    if not isinstance(season, str) or not season:
+        season = season_key(start)
+    return ChargeSession(
+        start,
+        weekday,
+        hour,
+        kwh,
+        _finite(raw.get("peak_kw")) or 0.0,
+        season,
+        **_window(raw),
+    )
+
+
+def prune_sessions(
+    sessions: Iterable[ChargeSession], limit: int = MAX_SESSIONS
+) -> list[ChargeSession]:
+    """Distinct sessions (by start), oldest first, keeping the newest ``limit``."""
+    by_start: dict[str, ChargeSession] = {}
+    for item in sessions:
+        by_start[item.start.isoformat()] = item
+    ordered = sorted(by_start.values(), key=lambda s: s.start)
+    return ordered[-limit:] if limit > 0 else []
+
+
+def fold_sessions(
+    samples: Sequence[tuple[datetime, float]],
+    interval: timedelta,
+    *,
+    min_kw: float = MIN_CHARGING_KW,
+    min_kwh: float = MIN_SESSION_KWH,
+) -> list[ChargeSession]:
+    """Fold ``(interval start, kWh in that interval)`` samples into sessions.
+
+    A run is consecutive samples (no gap longer than ``interval``) whose rate
+    is at least ``min_kw``. The run still open at the last sample is not
+    closed, so it is returned by a later call once more data arrived. The run
+    end is the last sample start plus ``interval``; the charging minutes are the
+    sample count times the interval.
+    """
+    hours = interval.total_seconds() / 3600.0
+    if hours <= 0:
+        return []
+    ordered = sorted(samples, key=lambda s: s[0])
+    out: list[ChargeSession] = []
+    run: list[tuple[datetime, float]] = []
+
+    def close() -> None:
+        total = sum(k for _, k in run)
+        if run and total >= min_kwh:
+            start = run[0][0]
+            out.append(
+                ChargeSession(
+                    start,
+                    start.weekday(),
+                    start.hour,
+                    total,
+                    max(k for _, k in run) / hours,
+                    season_key(start),
+                    run_end=run[-1][0] + interval,
+                    charging_min=len(run) * interval.total_seconds() / 60.0,
+                )
+            )
+        run.clear()
+
+    for moment, kwh in ordered:
+        value = _finite(kwh)
+        charging = value is not None and value / hours >= min_kw
+        if run and moment - run[-1][0] > interval:
+            close()
+        if charging and value is not None:
+            run.append((moment, value))
+        else:
+            close()
+    # The trailing run may still be charging: leave it open.
+    if run and ordered and ordered[-1][0] == run[-1][0]:
+        run.clear()
+    else:
+        close()
+    return out
+
+
+def _minutes(delta: timedelta) -> float:
+    return delta.total_seconds() / 60.0
+
+
+def attach_windows(
+    sessions: Sequence[ChargeSession],
+    windows: Iterable[ConnectionWindow],
+    soc_points: Iterable[tuple[datetime, float]] = (),
+    open_window: ConnectionWindow | None = None,
+) -> list[ChargeSession]:
+    """Sessions with the connection window that contains their start.
+
+    A window matches when ``plug_in <= start <= unplug`` (edges inclusive); a
+    window with unknown ``plug_in`` never matches. The open window matches when
+    its ``plug_in`` is known and ``start >= plug_in``; it sets only ``plug_in``.
+    A closed incomplete window sets ``plug_in`` and ``unplug`` but leaves
+    ``available_min`` unknown. A run without a window keeps every window field
+    ``None``.
+
+    ``charging_min`` stays the recorded value, clipped to ``start`` .. ``unplug``
+    (an upper bound when the run has gaps); it is ``None`` when the run has no
+    recorded ``run_end`` or ``charging_min`` or when the window is unknown.
+
+    ``soc_points`` are ``(time, soc)`` pairs the caller already filtered for a
+    healthy, fresh car SoC. SoC at plug-in is the first point inside the window,
+    at unplug the last; ``None`` when there is none. Returns new sessions.
+    """
+    closed = [w for w in windows if w.plug_in is not None]
+    points = sorted(soc_points, key=lambda p: p[0])
+    out: list[ChargeSession] = []
+    for item in sessions:
+        out.append(_attach_one(item, closed, points, open_window))
+    return out
+
+
+def _attach_one(
+    item: ChargeSession,
+    closed: Sequence[ConnectionWindow],
+    points: Sequence[tuple[datetime, float]],
+    open_window: ConnectionWindow | None,
+) -> ChargeSession:
+    match: ConnectionWindow | None = None
+    for window in closed:
+        if (
+            window.plug_in is not None
+            and window.unplug is not None
+            and window.plug_in <= item.start <= window.unplug
+        ):
+            match = window
+            break
+    if (
+        match is None
+        and open_window is not None
+        and open_window.plug_in is not None
+        and item.start >= open_window.plug_in
+    ):
+        match = open_window
+    if match is None or match.plug_in is None:
+        return item
+    plug_in, unplug = match.plug_in, match.unplug
+    available: float | None = None
+    charging = item.charging_min
+    if unplug is not None:
+        if not match.incomplete:
+            available = _minutes(unplug - plug_in)
+        if item.run_end is None or charging is None:
+            charging = None
+        else:
+            charging = min(charging, _minutes(unplug - item.start))
+    elif item.run_end is None:
+        charging = None
+    inside = [
+        soc
+        for when, soc in points
+        if plug_in <= when and (unplug is None or when <= unplug)
+    ]
+    return replace(
+        item,
+        plug_in=plug_in,
+        unplug=unplug,
+        available_min=available,
+        charging_min=charging,
+        soc_plug_in=inside[0] if inside else None,
+        soc_unplug=inside[-1] if inside and unplug is not None else None,
+    )
+
+
+def merge_sessions(
+    stored: Iterable[ChargeSession], new: Iterable[ChargeSession]
+) -> list[ChargeSession]:
+    """Merge ``new`` into ``stored`` by start, then prune to the bound.
+
+    A session with a known window (``available_min``) replaces one with an
+    unknown window; an unknown window never overwrites a known one. Otherwise
+    the newer (``new``) session wins.
+    """
+    by_start: dict[str, ChargeSession] = {}
+    for item in stored:
+        by_start[item.start.isoformat()] = item
+    for item in new:
+        key = item.start.isoformat()
+        old = by_start.get(key)
+        if (
+            old is not None
+            and old.available_min is not None
+            and item.available_min is None
+        ):
+            continue
+        by_start[key] = item
+    return prune_sessions(by_start.values())
+
+
+def sessions_to_payload(
+    sessions: Iterable[ChargeSession], tracker: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"sessions": [s.to_dict() for s in prune_sessions(sessions)]}
+    if tracker is not None:
+        out["tracker"] = tracker
+    return out
+
+
+def sessions_tracker_from_payload(raw: Any) -> dict[str, Any] | None:
+    """The stored connection tracker snapshot, or ``None`` when absent."""
+    if not isinstance(raw, Mapping):
+        return None
+    snapshot = raw.get("tracker")
+    return dict(snapshot) if isinstance(snapshot, Mapping) else None
+
+
+def sessions_from_payload(raw: Any) -> list[ChargeSession]:
+    """Sessions of a stored payload: a dict with ``sessions`` or a bare list."""
+    items = raw.get("sessions") if isinstance(raw, Mapping) else raw
+    if not isinstance(items, (list, tuple)):
+        return []
+    return prune_sessions(s for s in map(session_from_dict, items) if s is not None)
