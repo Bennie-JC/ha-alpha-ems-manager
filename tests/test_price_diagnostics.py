@@ -423,6 +423,7 @@ def test_the_price_source_block_lists_the_allow_listed_fields() -> None:
     )
 
     assert block["enabled"] is True
+    assert block["next_attempt"] is None  # the status carries no next attempt
     assert block["source_order"] == ["nordpool", "energycharts"]
     assert block["last_attempt"]["nordpool"] == {
         "ok": False,
@@ -456,6 +457,21 @@ def test_the_price_source_block_without_a_status_or_store() -> None:
     block = price_source_diagnostics(None, _Store(), sources=("nordpool",))
     assert block["last_attempt"] == {"nordpool": None}
     assert block["last_refresh_at"] is None
+    assert block["next_attempt"] is None
+
+
+def test_the_price_source_block_next_attempt_is_a_flat_iso_value() -> None:
+    from dataclasses import replace
+
+    when = _AT + timedelta(minutes=12)
+    block = price_source_diagnostics(
+        replace(_status(), next_attempt=when), _Store(), sources=("nordpool",)
+    )
+    assert block["next_attempt"] == "2026-12-11T13:17:00+00:00"
+    block = price_source_diagnostics(
+        replace(_status(), next_attempt=None), _Store(), sources=("nordpool",)
+    )
+    assert block["next_attempt"] is None
 
 
 async def test_the_price_source_is_disabled_without_a_service(
@@ -616,6 +632,7 @@ def test_the_price_source_block_key_set_is_pinned() -> None:
         "source_order",
         "last_attempt",
         "last_refresh_at",
+        "next_attempt",
         "stored_days",
         "stored_range",
         "retention_days",

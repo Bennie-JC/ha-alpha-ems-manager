@@ -2054,6 +2054,11 @@ def price_source_diagnostics(
         "source_order": list(sources),
         "last_attempt": {source: last_attempt.get(source) for source in sources},
         "last_refresh_at": None if status is None else _iso(status.at),
+        "next_attempt": (
+            None
+            if status is None or status.next_attempt is None
+            else _iso(status.next_attempt)
+        ),
         "stored_days": len(days),
         "stored_range": {
             "first": days[0].isoformat() if days else None,
