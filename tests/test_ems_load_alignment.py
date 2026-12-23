@@ -213,3 +213,53 @@ def test_the_lp_series_is_unchanged_by_the_recording(monkeypatch) -> None:
     other = _prepared(True)
     assert ems_runner  # runner imports the helper lazily, so the patch applies
     assert _run(other, _view()).load_forecast.p50 == with_record
+
+
+def _three_closed_days(flex: bool = True):
+    from custom_components.alpha_ems_manager.ems_runner import _record_alignment
+
+    coord = _prepared(flex)
+    _refresh(coord)
+    for n in range(3):
+        day = DAY + timedelta(days=n)
+        lp = SimpleNamespace(
+            start=_midnight(day), step_minutes=15, p50=tuple([0.2] * 96)
+        )
+        base = SimpleNamespace(start=lp.start, step_minutes=15, p50=tuple([0.1] * 96))
+        _record_alignment(coord, base, lp, frozenset({"boiler"}), TZ)
+        _teach_day(coord, day)
+    _close(coord, DAY + timedelta(days=2))
+    return coord
+
+
+def test_double_count_verdict_from_rows_the_recording_produced() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        double_count_verdict,
+    )
+
+    coord = _three_closed_days()
+    rows = learned_mod.load_alignment_rows(coord)
+    assert len(rows) == 3
+    ratios = sorted(r["lp_over_actual_plus_addback"] for r in rows)
+    out = double_count_verdict(rows)
+    assert out["days_valid"] == 3 and out["days_requested"] == 3
+    assert out["ratio_median"] == pytest.approx(ratios[1], abs=1e-3)
+    assert out["verdict"] in {"consistent", "suspect"}
+    assert double_count_verdict(rows[:2])["verdict"] == "unknown"
+
+
+def test_lp_series_unchanged_by_the_double_count_field(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast import load_metric
+
+    coord = _prepared(True)
+    view = _view()
+    plain = _run(coord, view).load_forecast.p50
+    factor = getattr(coord, "applied_factor", None)
+    monkeypatch.setattr(
+        load_metric,
+        "double_count_verdict",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not be used")),
+    )
+    other = _prepared(True)
+    assert _run(other, _view()).load_forecast.p50 == plain
+    assert getattr(other, "applied_factor", None) == factor

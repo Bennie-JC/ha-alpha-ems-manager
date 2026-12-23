@@ -71,6 +71,22 @@ constants are listed as `NAME`.
 No learner writes an inverter or battery setting. The inverter's own discharge cutoff is
 never changed by any of them.
 
+## Load double-count check (diagnostics)
+
+`load_double_count_check` summarises the per-day rows of `load_forecast_alignment` into one
+measured verdict. For each closed day the ratio `lp_over_actual_plus_addback` compares the
+LP load with the realised base load plus the flex add-back. The block reports
+`days_requested`, `days_valid` (rows with a ratio), `ratio_mean`, `ratio_median`, the
+`tolerance` (1.0 +/- 0.05, tunable constant `DOUBLE_COUNT_TOLERANCE`), `verdict` and `reason`.
+
+- `unknown` with reason `insufficient_days`: fewer than `DOUBLE_COUNT_MIN_DAYS` (3) days
+  have a ratio; the ratios are then null.
+- `consistent`: the median ratio lies inside the tolerance.
+- `suspect`: the median ratio lies outside the tolerance.
+
+The verdict uses the median, so one outlier day cannot flip it; the mean is only reported.
+`suspect` states a measurement, not a cause. The check changes no limit, factor or forecast.
+
 ## Load forecast metric (diagnostics)
 
 `load_forecast_metric` names one leading consumption-forecast metric: the base load

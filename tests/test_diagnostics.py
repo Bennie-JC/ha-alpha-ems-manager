@@ -108,6 +108,8 @@ async def test_diagnostics_report_every_documented_section(
         # Bounded forecast bias correction per quantity (load, pv).
         "bias_correction",
         "load_forecast_alignment",
+        # Seven-day double-counting verdict for the LP load series (#3658).
+        "load_double_count_check",
         # Leading load-forecast metric, 7/14/30 day windows (#3657).
         "load_forecast_metric",
         # Bounded learned reserve raise in the volatile floor hold.

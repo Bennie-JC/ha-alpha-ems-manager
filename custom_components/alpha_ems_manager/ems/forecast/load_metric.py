@@ -8,8 +8,10 @@ stored and nothing feeds a control decision.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, timedelta
+from math import isfinite
+from statistics import median
 from typing import Any
 
 from ...metrics import window_from_summaries
@@ -18,6 +20,15 @@ from .error_trend import LOAD_CHAMPION_ID, ErrorTrend
 LOAD_METRIC_WINDOWS = (7, 14, 30)
 #: Fewest complete days a window needs before it reports a figure.
 LOAD_METRIC_MIN_DAYS = 3
+
+#: Centre of the band in which the LP load equals actual base load plus the
+#: add-back. It comes from the research report, not from a proven physical
+#: bound, so it stays a named constant that can be tuned.
+DOUBLE_COUNT_RATIO_CENTRE = 1.0
+#: Half-width of that band (1.0 +/- 0.05).
+DOUBLE_COUNT_TOLERANCE = 0.05
+#: Fewest days with a ratio before the double-count check gives a verdict.
+DOUBLE_COUNT_MIN_DAYS = 3
 
 LEADING_BASIS = "base_load"
 BASIS_DEFINITION = (
@@ -141,3 +152,48 @@ def build_load_forecast_metric(
         },
         "cross_check": _cross_check(days_a, history_days, today),
     }
+
+
+def double_count_verdict(
+    rows: Iterable[Mapping[str, Any]],
+    tolerance: float = DOUBLE_COUNT_TOLERANCE,
+    min_days: int = DOUBLE_COUNT_MIN_DAYS,
+) -> dict[str, Any]:
+    """Summarise ``lp_over_actual_plus_addback`` of the alignment rows.
+
+    The verdict states a measurement only, never a cause: ``suspect`` means the
+    median ratio lies outside ``1.0 +/- tolerance``. Rows without a usable
+    ratio do not count. The mean is reported but the verdict uses the median,
+    so one outlier day cannot flip it. Pure and read-only.
+    """
+    listed = list(rows)
+    ratios: list[float] = []
+    for row in listed:
+        value = row.get("lp_over_actual_plus_addback") if hasattr(row, "get") else None
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and isfinite(value)
+        ):
+            ratios.append(float(value))
+    out: dict[str, Any] = {
+        "days_requested": len(listed),
+        "days_valid": len(ratios),
+        "ratio_mean": None,
+        "ratio_median": None,
+        "tolerance": {"centre": DOUBLE_COUNT_RATIO_CENTRE, "plus_minus": tolerance},
+        "verdict": "unknown",
+        "reason": "insufficient_days",
+    }
+    if len(ratios) < max(1, min_days):
+        return out
+    mid = median(ratios)
+    out["ratio_mean"] = round(sum(ratios) / len(ratios), 4)
+    out["ratio_median"] = round(mid, 4)
+    if abs(mid - DOUBLE_COUNT_RATIO_CENTRE) > tolerance:
+        out["verdict"] = "suspect"
+        out["reason"] = "median_ratio_outside_tolerance"
+    else:
+        out["verdict"] = "consistent"
+        out["reason"] = "median_ratio_within_tolerance"
+    return out
