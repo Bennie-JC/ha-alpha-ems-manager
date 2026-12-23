@@ -9,9 +9,15 @@ from collections.abc import Sequence
 from datetime import datetime, tzinfo
 from typing import Any
 
-from ..const import AIRCO_LEARNED_A_MAX, AIRCO_LEARNED_A_MIN, AIRCO_THERMAL_B
+from ..const import (
+    AIRCO_LEARNED_A_MAX,
+    AIRCO_LEARNED_A_MIN,
+    AIRCO_THERMAL_B,
+    BOILER_POWER_LEVELS_KEY,
+)
 from ..ems.assets.boiler_legionella import in_window
 from ..ems.energy.load_flow import LoadFlow, separate
+from ..ems.forecast.boiler_power_levels import learn_boiler_power_levels
 from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_demand import learn_device_demand
 from ..ems.forecast.device_roles import resolve_device_roles
@@ -169,6 +175,43 @@ def teach_device_demand(
         coord.ems_learned = dataclasses.replace(state, extra=extra)
 
 
+def teach_boiler_power_levels(
+    coord: Any,
+    records: list[DayRecord],
+    tz: tzinfo | None = None,
+) -> None:
+    """Store the learned heat-pump and element level in the learned extra.
+
+    Only measured boiler quarters count; quarters inside a legionella run
+    window are left out. Nothing is stored without any boiler energy series.
+    """
+    state = coord.ems_learned
+    windows = getattr(getattr(coord, "legionella_tracker", None), "windows", None)
+    masked = bool(windows) and tz is not None
+    quarters: list[float | None] = []
+    for rec in records:
+        series = rec.role_kwh.get("boiler")
+        if not series:
+            continue
+        for i in range(min(rec.interval_count, len(series))):
+            if masked and in_window(windows, interval_start_utc(rec.day, i, tz)):
+                continue
+            quarters.append(series[i])
+    if not quarters:
+        return
+    lv = learn_boiler_power_levels(quarters)
+    entry = {
+        "heat_pump_kw": lv.heat_pump_kw,
+        "element_kw": lv.element_kw,
+        "heat_pump_quarters": lv.heat_pump_quarters,
+        "element_quarters": lv.element_quarters,
+    }
+    if state.extra.get(BOILER_POWER_LEVELS_KEY) != entry:
+        coord.ems_learned = dataclasses.replace(
+            state, extra={**state.extra, BOILER_POWER_LEVELS_KEY: entry}
+        )
+
+
 def learn_rc(coord: Any) -> bool:
     """Fit the room RC model and write ``thermal["rc"]``; ``True`` when written.
 
@@ -209,6 +252,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         previous = thermal.get("base")
         if isinstance(previous, dict) and previous.get("last_day") == newest:
             teach_device_demand(coord, records, flex, newest, tz)
+            teach_boiler_power_levels(coord, records, tz)
             return
         obs = ObsBuffer.from_state(coord.ems_learned.weather.get("obs"))
         days = load_days(records, obs, now, tz, flex)
@@ -217,6 +261,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
         coord.ems_cop_samples = cop_samples(days)
         teach_device_demand(coord, records, flex, newest, tz)
+        teach_boiler_power_levels(coord, records, tz)
         apply_cop_gate(coord)
         if learn_rc(coord):
             persist_learned(coord)

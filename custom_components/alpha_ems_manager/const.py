@@ -6410,3 +6410,6 @@ DECISION_MODEL_SELF_CONSUME: Final = "model_self_consume"
 HOLD_NOT_EXECUTABLE: Final = "hold_not_executable"
 # Display margin above the executed floor within which a hold stays a hold.
 FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
+
+#: Key of the learned boiler power levels in ``LearnedState.extra``.
+BOILER_POWER_LEVELS_KEY = "boiler_power_levels"

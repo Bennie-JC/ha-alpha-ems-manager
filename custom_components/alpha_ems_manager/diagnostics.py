@@ -1572,6 +1572,25 @@ def _measurement_source_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return report
 
 
+def _boiler_power_levels_report(state: Any) -> dict[str, Any]:
+    """Learned boiler heat-pump and element level (kW) with quarter counts."""
+    raw = (
+        state.extra.get("boiler_power_levels")
+        if isinstance(state, LearnedState)
+        else None
+    )
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        key: raw.get(key)
+        for key in (
+            "heat_pump_kw",
+            "element_kw",
+            "heat_pump_quarters",
+            "element_quarters",
+        )
+    }
+
+
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
@@ -1628,6 +1647,7 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "boiler_legionella": boiler_legionella_report(
             coordinator, entry_options(coordinator)
         ),
+        "boiler_power_levels": _boiler_power_levels_report(state),
         "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
         "boiler_role": boiler_role_evidence(
             _store_records(coordinator),

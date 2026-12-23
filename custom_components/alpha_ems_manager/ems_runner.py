@@ -40,6 +40,7 @@ from .const import (
     BOILER_LEGIONELLA_EXTRA_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
+    BOILER_POWER_LEVELS_KEY,
     BOILER_SETPOINT_MAX_C,
     BOILER_TEMP_RANGE_C,
     CHARGE_CAMPAIGN_HYSTERESIS_KWH,
@@ -584,6 +585,16 @@ def _boiler_daily_draw_th(
     )
 
 
+def _learned_heat_pump_kw(coordinator: Any) -> float | None:
+    """Learned heat-pump level (kW) of the boiler, ``None`` when unknown."""
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_POWER_LEVELS_KEY) if isinstance(extra, dict) else None
+    value = entry.get("heat_pump_kw") if isinstance(entry, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -674,6 +685,20 @@ def _boiler_build(
     by_step = legionella_by_step(
         _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
     )
+    # Legionella steps (the due day and every step up to the deadline, which
+    # the hard target needs at full power) keep the configured maximum; every
+    # other step is bounded by the learned heat-pump level.
+    hp_kw = _learned_heat_pump_kw(coordinator)
+    by_power = (
+        None
+        if hp_kw is None
+        else tuple(
+            power
+            if i in due_steps or (by_step is not None and i < by_step)
+            else min(power, hp_kw)
+            for i in range(horizon_steps)
+        )
+    )
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
@@ -685,6 +710,7 @@ def _boiler_build(
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=by_step,
+        power_max_kw_by_step=by_power,
     )
 
 

@@ -1,0 +1,246 @@
+"""Learned boiler heat-pump level bounds normal heating steps (synthetic data)."""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager import ems_runner as r
+from custom_components.alpha_ems_manager.const import (
+    BOILER_POWER_LEVELS_KEY,
+    CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_POWER_MAX_KW,
+    CONF_BOILER_TEMPERATURE_ENTITY,
+)
+from custom_components.alpha_ems_manager.ems.assets import boiler_legionella as bl
+from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
+    BoilerBufferLoad,
+)
+from custom_components.alpha_ems_manager.ems.forecast import boiler_power_levels as m
+from custom_components.alpha_ems_manager.ems.forecast.boiler_power_levels import (
+    learn_boiler_power_levels,
+)
+from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
+from custom_components.alpha_ems_manager.ems_runtime.load_models import (
+    teach_boiler_power_levels,
+)
+from custom_components.alpha_ems_manager.storage import DayRecord
+from tests.test_ems_bridge_boiler import _boiler, _loads, _snap
+
+T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+HP = 0.55 * 0.25  # kWh per heat-pump quarter
+EL = 2.4 * 0.25
+OPTS = {
+    CONF_BOILER_PLANNING_ENABLED: True,
+    CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank",
+    CONF_BOILER_POWER_MAX_KW: 4.0,
+}
+
+
+def _coord(levels=None, last_cycle=None, tracker=None):
+    extra = {} if levels is None else {BOILER_POWER_LEVELS_KEY: levels}
+    states = {"sensor.tank": SimpleNamespace(state="50.0", attributes={})}
+    return SimpleNamespace(
+        hass=SimpleNamespace(states=SimpleNamespace(get=states.get)),
+        ems_learned=LearnedState(extra=extra),
+        legionella_tracker=tracker,
+    )
+
+
+# --- learner (AC-2) ----------------------------------------------------------
+
+
+def test_learner_levels_on_synthetic_day() -> None:
+    q = [0.0] * 20 + [HP] * 30 + [EL] * 4 + [None] * 5
+    lv = learn_boiler_power_levels(q)
+    assert lv.heat_pump_kw == pytest.approx(0.55)
+    assert lv.element_kw == pytest.approx(2.4)
+    assert (lv.heat_pump_quarters, lv.element_quarters) == (30, 4)
+
+
+def test_learner_standby_threshold_edge() -> None:
+    at = m.STANDBY_KW * m.QUARTER_H
+    lv = learn_boiler_power_levels([at] * 20)
+    assert lv.heat_pump_kw is None and lv.heat_pump_quarters == 0
+    above = learn_boiler_power_levels([at * 1.01] * 20)
+    assert above.heat_pump_quarters == 20
+
+
+def test_learner_split_threshold_edge() -> None:
+    at = m.SPLIT_KW * m.QUARTER_H
+    assert learn_boiler_power_levels([at] * 20).heat_pump_quarters == 20
+    assert learn_boiler_power_levels([at * 1.01] * 20).element_quarters == 20
+
+
+def test_learner_minimum_count_edges() -> None:
+    n = m.MIN_HEAT_PUMP_QUARTERS
+    assert learn_boiler_power_levels([HP] * (n - 1)).heat_pump_kw is None
+    assert learn_boiler_power_levels([HP] * n).heat_pump_kw == pytest.approx(0.55)
+    k = m.MIN_ELEMENT_QUARTERS
+    assert learn_boiler_power_levels([EL] * (k - 1)).element_kw is None
+    assert learn_boiler_power_levels([EL] * k).element_kw == pytest.approx(2.4)
+
+
+def test_learner_ignores_partial_and_invalid_quarters() -> None:
+    lv = learn_boiler_power_levels([None, float("nan"), -1.0] + [HP] * 8)
+    assert lv.heat_pump_quarters == 8
+    assert learn_boiler_power_levels([]).heat_pump_kw is None
+
+
+def test_learner_median_is_robust_to_outliers() -> None:
+    lv = learn_boiler_power_levels([HP] * 9 + [1.1 * 0.25])
+    assert lv.heat_pump_kw == pytest.approx(0.55)
+
+
+# --- teach + restart (AC-2 legionella exclusion, AC-5) ----------------------
+
+
+def _record(series):
+    rec = DayRecord(day=date(2027, 1, 4), tz_key="UTC", interval_count=96)
+    rec.role_kwh["boiler"] = series
+    return rec
+
+
+def test_teach_excludes_legionella_window_quarters() -> None:
+    series = [HP] * 40 + [EL] * 8 + [0.0] * 48
+    tracker = SimpleNamespace(
+        windows=[
+            {
+                "start": datetime(2027, 1, 4, 10, 0, tzinfo=UTC).isoformat(),
+                "end": datetime(2027, 1, 4, 12, 0, tzinfo=UTC).isoformat(),
+            }
+        ]
+    )
+    coord = _coord(tracker=tracker)
+    teach_boiler_power_levels(coord, [_record(series)], UTC)
+    got = coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]
+    assert got["element_quarters"] == 0 and got["element_kw"] is None
+    assert got["heat_pump_kw"] == pytest.approx(0.55)
+    plain = _coord()
+    teach_boiler_power_levels(plain, [_record(series)], UTC)
+    assert plain.ems_learned.extra[BOILER_POWER_LEVELS_KEY]["element_quarters"] == 8
+
+
+def test_teach_without_boiler_series_writes_nothing() -> None:
+    coord = _coord()
+    teach_boiler_power_levels(
+        coord, [DayRecord(day=date(2027, 1, 4), tz_key="UTC")], UTC
+    )
+    assert BOILER_POWER_LEVELS_KEY not in coord.ems_learned.extra
+
+
+def test_levels_survive_a_restart_and_old_state_loads() -> None:
+    coord = _coord()
+    teach_boiler_power_levels(coord, [_record([HP] * 96)], UTC)
+    again = LearnedState.from_dict(coord.ems_learned.to_dict())
+    assert (
+        again.extra[BOILER_POWER_LEVELS_KEY]
+        == coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]
+    )
+    old = LearnedState.from_dict(LearnedState().to_dict())
+    assert BOILER_POWER_LEVELS_KEY not in old.extra
+
+
+# --- model and bridge (AC-1) -------------------------------------------------
+
+
+def test_default_has_no_per_step_bound_and_identical_bounds() -> None:
+    assert _boiler().power_max_kw_by_step is None
+    load = _loads(_snap(boiler=_boiler())).loads[0]
+    assert load.power_max_kw_by_step is None
+    assert load.bounds(5)[:5] == [(0.0, 2.0)] * 5
+
+
+def test_without_learned_level_inputs_are_unchanged() -> None:
+    for coord in (_coord(), _coord({"heat_pump_kw": None, "element_kw": 2.4})):
+        inp = r.boiler_from_options(coord, OPTS, now=T0)
+        assert inp is not None and inp.power_max_kw_by_step is None
+        base = dataclasses.replace(inp, power_max_kw_by_step=None)
+        assert b._boiler_load(inp, 192) == b._boiler_load(base, 192)
+
+
+def test_per_step_bound_validated() -> None:
+    with pytest.raises(ValueError, match="power_max_kw_by_step"):
+        dataclasses.replace(
+            _loads(_snap(boiler=_boiler())).loads[0], power_max_kw_by_step=(1.0,)
+        )
+
+
+# --- feasibility property (AC-3, AC-4) ---------------------------------------
+
+
+@pytest.mark.parametrize("learned", [0.55, 1.0, 4.0, 6.0])
+@pytest.mark.parametrize("price", [0.05, 0.3])
+@pytest.mark.parametrize("due", [False, True])
+def test_no_normal_step_exceeds_learned_level(learned, price, due) -> None:
+    tracker = bl.LegionellaTracker()
+    if due:
+        tracker.last_cycle = T0 - timedelta(days=6)
+    coord = _coord({"heat_pump_kw": learned}, tracker=tracker)
+    inp = r.boiler_from_options(coord, OPTS, now=T0)
+    assert inp is not None and inp.power_max_kw == 4.0
+    limit = min(4.0, learned)
+    by = inp.power_max_kw_by_step
+    assert by is not None and len(by) == 192
+    due_steps = set(r._legionella_due_steps(tracker.last_cycle, T0, 192))
+    if inp.legionella_by_step is not None:
+        due_steps |= set(range(inp.legionella_by_step))
+    for i, v in enumerate(by):
+        assert v == (4.0 if i in due_steps else limit)
+    problem = _loads(
+        _snap(
+            boiler=inp,
+            import_prices=(price,) * 192,
+        )
+    )
+    raw = build_and_solve(problem)
+    assert raw.status == "Optimal"
+    load = problem.loads[0]
+    x = raw.load_values[load.name]
+    for t, kwh in enumerate(load.contribution_kwh(x)):
+        cap = 4.0 if t in due_steps else limit
+        assert kwh <= cap * 0.25 + 1e-6
+        assert kwh <= 4.0 * 0.25 + 1e-6
+
+
+def test_legionella_unchanged_with_and_without_level() -> None:
+    tracker = bl.LegionellaTracker()
+    tracker.last_cycle = T0 - timedelta(days=6)
+    without = r.boiler_from_options(_coord(tracker=tracker), OPTS, now=T0)
+    with_lv = r.boiler_from_options(
+        _coord({"heat_pump_kw": 0.55}, tracker=tracker), OPTS, now=T0
+    )
+    assert without is not None and with_lv is not None
+    for f in ("legionella_by_step", "draw_kwh_th", "power_max_kw", "start_temp_c"):
+        assert getattr(without, f) == getattr(with_lv, f)
+    a = b._boiler_load(without, 192)
+    c = b._boiler_load(with_lv, 192)
+    assert a is not None and c is not None
+    assert a.is_reachable() == c.is_reachable()
+
+
+def test_reachability_uses_configured_maximum(monkeypatch) -> None:
+    seen = []
+    real = bl.earliest_reachable_step
+
+    def spy(**kw):
+        seen.append(kw["power_max_kw"])
+        return real(**kw)
+
+    monkeypatch.setattr(r, "earliest_reachable_step", spy)
+    r.boiler_from_options(_coord({"heat_pump_kw": 0.55}), OPTS, now=T0)
+    assert seen == [4.0]
+
+
+def test_model_is_reachable_uses_scalar_not_per_step_bound() -> None:
+    base = _loads(_snap(boiler=_boiler(legionella_by_step=None))).loads[0]
+    low = dataclasses.replace(base, power_max_kw_by_step=(0.1,) * base.steps)
+    assert isinstance(low, BoilerBufferLoad)
+    k = dataclasses.replace(base, legionella_by_step=10)
+    k_low = dataclasses.replace(k, power_max_kw_by_step=(0.1,) * k.steps)
+    assert k.is_reachable() == k_low.is_reachable()
