@@ -17,6 +17,7 @@ import contextlib
 import json
 import math
 import time
+from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
@@ -2226,6 +2227,36 @@ def _entry_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
     }
 
 
+def _options_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
+    """Return the effective options: entry data merged with options, redacted.
+
+    Options win over data. The merge reads the entry directly, so it also works
+    when the entry is not loaded. The migration backup key is dropped (a
+    redacted key would still show its name); secret-like keys are redacted and
+    entity ids stay readable. A malformed entry yields ``{}`` instead of raising.
+    """
+    try:
+        merged = {
+            key: value
+            for key, value in {**dict(entry.data), **dict(entry.options)}.items()
+            if key != MIGRATION_BACKUP_KEY
+        }
+        to_redact = _ENTRY_REDACT_FLOOR | _secret_like_keys(merged)
+        return async_redact_data(merged, to_redact)
+    except (TypeError, ValueError, AttributeError):
+        return {}
+
+
+def _price_source_in_use(leading: Mapping[date, str]) -> str:
+    """Name the price source the EMS uses: one source, ``mixed`` or ``none``."""
+    sources = set(leading.values())
+    if not sources:
+        return "none"
+    if len(sources) == 1:
+        return next(iter(sources))
+    return "mixed"
+
+
 _WEAR_FORMULA = (
     "average = (investment - subsidy) * (1 - residual_value_percent / 100)"
     " / (warranty_cycles * capacity_kwh); "
@@ -2894,6 +2925,7 @@ async def async_get_config_entry_diagnostics(
     if coordinator is None:
         return {
             "entry": _entry_block(entry),
+            "options": _options_block(entry),
             "integration": {
                 "loaded": False,
                 "state": entry.state.value,
@@ -2962,6 +2994,7 @@ async def async_get_config_entry_diagnostics(
         "price_source": _price_source_report(coordinator),
         "health": summarize(getattr(coordinator, "health_results", None)),
         "entry": _entry_block(entry),
+        "options": _options_block(entry),
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,
@@ -3375,6 +3408,7 @@ async def async_get_config_entry_diagnostics(
             ),
             "curtailment": _curtailment_block(coordinator),
             "export_limit_shadow": _export_limit_shadow_block(coordinator),
+            "source_in_use": _price_source_in_use(coordinator.price_leading_source),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())

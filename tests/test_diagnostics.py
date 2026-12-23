@@ -43,6 +43,7 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "entry",
+        "options",
         "price_source",
         "integration",
         "sources",
@@ -1217,6 +1218,11 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
         if key.endswith("_entity") and isinstance(value, str):
             allowed[f"entry.data.{key}"] = {value}
     allowed["entry.data.frank_entry_id"] = {str(entry.data["frank_entry_id"])}
+    # Documented: the top-level ``options`` block is the effective merge of the
+    # entry data and options, so the same configured ids show up there.
+    for key, value in {**entry.data, **entry.options}.items():
+        if isinstance(value, str):
+            allowed[f"options.{key}"] = {value}
     # Documented: the sourced warranty terms of the wear resolver cite the public
     # vendor warranty document (a constant of the code base, not user data).
     for name, term in const.WARRANTY_TERMS.items():
@@ -3033,6 +3039,50 @@ async def test_unloaded_entry_reports_the_entry_block(
     assert payload["entry"]["version"] == setup_integration.version
     assert payload["entry"]["minor_version"] == setup_integration.minor_version
     assert payload["entry"]["data"]["house_load_entity"] == HOUSE_LOAD
+
+
+async def test_options_block_is_the_redacted_effective_merge(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Options win over data, secrets are redacted, the backup key is dropped."""
+    from custom_components.alpha_ems_manager.migration import MIGRATION_BACKUP_KEY
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        data={**setup_integration.data, "max_export_kw": 1.0, "dup_key": "from-data"},
+        options={
+            **setup_integration.options,
+            "dup_key": "from-options",
+            "entsoe_token": "Real-token",
+            "x_password_x": "Real-pw",
+            MIGRATION_BACKUP_KEY: {"a": 1},
+        },
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    block = payload["options"]
+    assert block["dup_key"] == "from-options"
+    assert block["max_export_kw"] == 1.0
+    assert block["house_load_entity"] == HOUSE_LOAD
+    assert block["entsoe_token"] == _REDACTED
+    assert block["x_password_x"] == _REDACTED
+    assert MIGRATION_BACKUP_KEY not in block
+    assert "Real-token" not in repr(block)
+    assert payload["entry"]["data"]["dup_key"] == "from-data"
+    json.dumps(block)
+
+
+async def test_unloaded_entry_reports_the_options_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The early-return branch carries the options block too."""
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["options"]["house_load_entity"] == HOUSE_LOAD
 
 
 # --- tariff_gate block (#2198) ---

@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import timedelta
 from unittest.mock import patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -476,6 +477,58 @@ async def test_the_price_block_names_the_leading_source(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["price"]["leading_source"] == {"2027-03-10": "own"}
     assert payload["price"]["own_rejected"] == {"2027-03-11": "gap"}
+
+
+@pytest.mark.parametrize(
+    ("leading", "expected"),
+    [
+        ({}, "none"),
+        ({date(2027, 3, 10): "own"}, "own"),
+        ({date(2027, 3, 10): "own", date(2027, 3, 11): "own"}, "own"),
+        ({date(2027, 3, 10): "frank"}, "frank"),
+        ({date(2027, 3, 10): "unavailable"}, "unavailable"),
+        ({date(2027, 3, 10): "own", date(2027, 3, 11): "frank"}, "mixed"),
+    ],
+)
+async def test_the_price_block_names_the_source_in_use(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, leading, expected
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.price_leading_source = leading
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["price"]["source_in_use"] == expected
+
+
+async def test_source_in_use_leaves_the_cross_check_not_run_without_an_entry(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """No selected entry: the cross-check stays not_run, source_in_use is added."""
+    coordinator = setup_integration.runtime_data
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            data={**setup_integration.data, CONF_FRANK_ENTRY_ID: None},
+        )
+    await hass.async_block_till_done()
+    # The update reloaded the entry: carry the driven series to the new coordinator.
+    forecasts = coordinator.price_forecasts
+    coordinator = setup_integration.runtime_data
+    coordinator.price_forecasts.update(forecasts)
+    # The state of an installation without a selected entry: the coordinator
+    # records the check as not run (``capability.usable`` is false).
+    coordinator.price_forecasts[NORMAL] = coordinator._cross_check_not_run(
+        coordinator.price_forecasts[NORMAL], "no_supplier_source"
+    )
+    coordinator.price_leading_source = {NORMAL: "own"}
+
+    price = await download(hass, setup_integration)
+
+    assert price["entry_selected"] is False
+    assert price["source_in_use"] == "own"
+    assert price["provenance"]["cross_check_status"] == "not_run"
+    assert price["provenance"]["cross_check_reason"] == "no_supplier_source"
 
 
 async def test_a_configured_key_never_reaches_the_download(

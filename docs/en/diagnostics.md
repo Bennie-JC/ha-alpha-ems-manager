@@ -533,6 +533,13 @@ addresses and coordinates are redacted: such a key keeps its name, but its value
 `**REDACTED**`. The migration backup is never included. Entity ids are shown as
 configured.
 
+The top-level `options` block lists the effective value of every option key: the entry
+`data` merged with the entry `options`, where an option wins over data with the same key.
+A verifier can read it without knowing the precedence. It is also present when the entry is
+not loaded. Credentials, e-mail addresses and coordinates are redacted (the key keeps its
+name, the value reads `**REDACTED**`), the migration backup is never included, and entity
+ids stay readable. `entry.options` and `entry.data` are unchanged.
+
 ---
 
 ## Which floor does the reserve use? (`emergency_reserve` floor fields)
@@ -641,6 +648,13 @@ carries: `import_cross_check` and `export_cross_check` (`agrees`, `disagrees` or
 `no_current_interval` or `no_all_in_price`), `cross_check_max_deviation_eur_kwh`
 (largest absolute deviation of the compared pairs, `null` when nothing was
 compared) and `cross_check_compared` (number of values compared: 0, 1 or 2).
+
+`price.source_in_use` names the source the EMS really uses, taken from the per-day
+`price.leading_source` map: `own` (own archive), `frank` (supplier), `unavailable`,
+`mixed` (days differ) or `none` (no day recorded). When no supplier entry is selected
+(`capability` reads `frank_entry_not_selected`), the cross-check stays `not_run` with
+`cross_check_reason` `no_supplier_source`. That is expected when `source_in_use` is `own`:
+the prices come from the own archive and there is no live supplier figure to compare.
 
 ## What would the EV charger do? (`ev_shadow` block)
 
