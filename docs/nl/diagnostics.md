@@ -360,6 +360,24 @@ is elke waarde behalve `regime_today` `null`.
 | `next_year_ready` | `true` alleen als het profiel van volgend jaar bevestigd is (door de gebruiker of de catalogus), geen veld ontbreekt of onbevestigd is en de wettelijke velden bevestigd zijn; `null` vóór de eerste run. |
 | `next_year_block_reason` | Waarom volgend jaar niet gereed is: `none`, `kind_missing`, `kind_unconfirmed` of `profile_unconfirmed` (in die volgorde van voorrang); `null` vóór de eerste run. |
 
+## Waaruit bestaat de inkoopprijs?
+
+Het `price`-blok bevat een `import_price_breakdown`-blok naast `tariff_gate`. Het splitst
+de inkoopprijs van het huidige kwartier in zijn delen. Het is alleen-lezen en wijzigt geen
+prijs. De delen volgen de formule van de prijssensor
+`(markt + inkoopopslag + energiebelasting) * (1 + btw)`. Zonder geprijsd huidig kwartier of
+leveranciersprofiel zijn de waarden `null` en geeft `reason` de reden.
+
+| Sleutel | Betekenis |
+|---|---|
+| `market` | Marktprijs van het huidige kwartier (EUR/kWh, excl. btw). |
+| `purchase_markup_excl_vat` | De inkoopopslag van de leverancier excl. btw; een opslag incl. btw ingevoerd wordt gedeeld door 1 + btw. |
+| `purchase_markup_basis` | Hoe de opslag in het profiel is ingevoerd: `excl_vat`, `incl_vat`, `mixed` of `null`. |
+| `energy_tax_excl_vat` | Energiebelasting van de lokale datum, excl. btw. |
+| `vat_rate` | Het btw-tarief dat één keer over de som wordt gelegd, bijvoorbeeld `0.21`. |
+| `import_price` | Inkoopprijs van het huidige kwartier, de waarde van de prijssensor. |
+| `reason` | `null` bij een volledig blok, anders `no_priced_current_quarter`, `no_import_price_current_quarter`, `no_supplier_profile` of `error:<Uitzonderingsnaam>`. |
+
 ---
 
 ## Welk salderingsbudget gebruikte het plan?

@@ -3224,6 +3224,19 @@ async def test_unloaded_entry_reports_the_options_block(
     assert payload["options"]["house_load_entity"] == HOUSE_LOAD
 
 
+# --- import_price_breakdown block (#3687) ---
+
+IMPORT_PRICE_BREAKDOWN_KEYS = (
+    "market",
+    "purchase_markup_excl_vat",
+    "purchase_markup_basis",
+    "energy_tax_excl_vat",
+    "vat_rate",
+    "import_price",
+    "reason",
+)
+
+
 # --- tariff_gate block (#2198) ---
 
 TARIFF_GATE_KEYS = (
@@ -3574,6 +3587,15 @@ async def test_diagnostics_price_block_carries_the_tariff_gate(
     assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
 
 
+async def test_diagnostics_price_block_carries_the_import_price_breakdown(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert (
+        tuple(payload["price"]["import_price_breakdown"]) == IMPORT_PRICE_BREAKDOWN_KEYS
+    )
+
+
 async def test_diagnostics_price_block_carries_the_price_watch(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -3653,6 +3675,18 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
         encoding="utf-8"
     )
     missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
+    assert not missing
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_import_price_breakdown_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`import_price_breakdown`" in text
+    missing = [k for k in IMPORT_PRICE_BREAKDOWN_KEYS if f"`{k}`" not in text]
     assert not missing
 
 
