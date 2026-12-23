@@ -869,3 +869,64 @@ def test_year_boundary_rows_keep_their_own_regime_when_sealed_late() -> None:
     assert set(old["7d"]) == {"netting_2026"} == set(old["30d"])
     assert old["7d"]["netting_2026"] == {"eur": 7.0, "days": 3}
     assert old["30d"]["netting_2026"] == {"eur": 7.0, "days": 3}
+
+
+def _plan_inputs_record() -> dict[str, Any]:
+    start = interval_start_utc(DAY, 0, TZ)
+    rows = [[0.5 + 0.1 * i, 0.0, 0.2 + 0.01 * i, 0.05, 0.0, 0.0, 1.0] for i in range(6)]
+    return {"t": start.isoformat(), "rows": rows}
+
+
+def _attribution_coord(plan_inputs: bool = True) -> Any:
+    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
+    day: dict[str, Any] = {"plans": _plans([0.5] * 6)}
+    if plan_inputs:
+        day["plan_inputs"] = {"records": [_plan_inputs_record()]}
+    coord.evidence_store = _Evidence({DAY.isoformat(): day})
+    return coord
+
+
+def test_day_close_stores_attribution_summing_to_the_ladder_regret() -> None:
+    coord = _attribution_coord()
+    _run(coord)
+    day = coord.evidence_store.days[DAY.isoformat()]
+    attribution = day["attribution"]
+    assert attribution["split"] == "computed"
+    total = sum(c["value"] for c in attribution["categories"].values() if "value" in c)
+    assert total == pytest.approx(day["regret"]["regret_eur"]["value"], abs=0.01)
+
+
+def test_day_close_with_unavailable_ladder_stores_unavailable_attribution() -> None:
+    coord = _coord(_record())
+    coord.evidence_store = _Evidence()
+    _run(coord)
+    attribution = coord.evidence_store.days[DAY.isoformat()]["attribution"]
+    assert attribution["split"] == "unavailable"
+    assert attribution["reason"] == "no_issued_plan"
+    assert attribution["categories"] == {}
+
+
+def test_day_close_without_plan_inputs_marks_forecast_shares_unknown() -> None:
+    coord = _attribution_coord(plan_inputs=False)
+    _run(coord)
+    attribution = coord.evidence_store.days[DAY.isoformat()]["attribution"]
+    assert attribution["split"] == "computed"
+    cats = attribution["categories"]
+    for name in ("forecast_load", "forecast_pv", "price"):
+        assert cats[name]["value"] == 0.0
+    assert cats["unknown"]["reasons"] == {"missing_evidence": 6}
+
+
+def test_a_failing_attribution_build_is_swallowed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coord = _attribution_coord()
+    with (
+        caplog.at_level("DEBUG"),
+        patch.object(missed_mod, "build_attribution", side_effect=RuntimeError("x")),
+    ):
+        _run(coord)
+    days = coord.evidence_store.days[DAY.isoformat()]
+    assert "attribution" not in days
+    assert "regret" in days and "findings" in days and "evaluation" in days
+    assert "Attribution for" in caplog.text

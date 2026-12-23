@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -36,6 +36,7 @@ from ..ems.insight.day_history import (
 )
 from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
+from ..ems.insight.regret_attribution import SECTION_ATTRIBUTION, build_attribution
 from ..ems.insight.regret_ladder import (
     REASON_NO_ISSUED_PLAN,
     SECTION_REGRET,
@@ -362,6 +363,80 @@ def _store_findings(coord: Any, day: date, regret: dict[str, Any]) -> None:
         _LOGGER.debug("Findings for %s not stored", day, exc_info=True)
 
 
+def _attribution_evidence(
+    sections: dict[str, Any] | None, actuals: Any, tz: Any
+) -> dict[str, dict[str, float]]:
+    """Per-quarter planned vs actual inputs for the attribution (never raises).
+
+    The planned side comes from the newest stored ``plan_inputs`` record issued
+    at or before the quarter whose horizon covers it, and the issued battery kWh
+    from the ``plans`` section. A quarter without them gets no key, so the
+    attribution marks its forecast share ``unknown``.
+    """
+    out: dict[str, dict[str, float]] = {}
+    sections = sections or {}
+    records = (sections.get("plan_inputs") or {}).get("records")
+    records = records if isinstance(records, list) else []
+    parsed: list[tuple[Any, dict[str, Any]]] = []
+    for rec in records:
+        try:
+            t = datetime.fromisoformat(rec["t"])
+            t = t.replace(minute=t.minute - t.minute % 15, second=0, microsecond=0)
+            if isinstance(rec.get("rows"), list):
+                parsed.append((t, rec))
+        except Exception:
+            continue
+    parsed.sort(key=lambda item: item[0])
+    plans = (sections.get("plans") or {}).get("quarters")
+    plans = plans if isinstance(plans, dict) else {}
+    for a in actuals:
+        label = a.start.astimezone(tz).strftime("%H:%M")
+        row: dict[str, float] = {
+            "load_actual_kwh": a.load_kwh,
+            "pv_actual_kwh": a.pv_kwh,
+            "price_actual": a.import_price,
+        }
+        for t, rec in reversed(parsed):
+            if t > a.start:
+                continue
+            idx = round((a.start - t).total_seconds() / 900)
+            rows = rec["rows"]
+            if 0 <= idx < len(rows) and len(rows[idx]) >= 3:
+                load, pv, price = rows[idx][:3]
+                if None not in (load, pv, price):
+                    row.update(
+                        load_planned_kwh=load, pv_planned_kwh=pv, price_planned=price
+                    )
+                    break
+        cell = (plans.get(label) or {}).get("planned_battery_kwh")
+        value = cell.get("value") if isinstance(cell, dict) else None
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            row["battery_planned_kwh"] = float(value)
+        out[label] = row
+    return out
+
+
+def _store_attribution(
+    coord: Any,
+    day: date,
+    regret: dict[str, Any],
+    actuals: Any = (),
+    tz: Any = None,
+) -> None:
+    """Replace the `attribution` section of `day` from its regret (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is None:
+            return
+        sections = store.get_day(day.isoformat())
+        evidence = _attribution_evidence(sections, actuals, tz) if actuals else None
+        store.merge_section(
+            day.isoformat(), SECTION_ATTRIBUTION, build_attribution(regret, evidence)
+        )
+    except Exception:
+        _LOGGER.debug("Attribution for %s not stored", day, exc_info=True)
+
+
 def _regret_record(
     coord: Any,
     day: date,
@@ -471,7 +546,9 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                     reason, assumptions=settlement_assumptions(coord), **counts
                 ),
             )
-            _store_regret(coord, day, unavailable_record(reason))
+            unavailable = unavailable_record(reason)
+            _store_regret(coord, day, unavailable)
+            _store_attribution(coord, day, unavailable)
             return
         options = entry_options(coord)
         snapshot = snapshot_from_coordinator(coord, dt_util.utcnow())
@@ -481,9 +558,9 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             _store_evaluation(
                 coord, day, not_computed_record("no_battery_model", len(inputs.actuals))
             )
-            _store_regret(
-                coord, day, unavailable_record("no_battery_model", len(inputs.actuals))
-            )
+            unavailable = unavailable_record("no_battery_model", len(inputs.actuals))
+            _store_regret(coord, day, unavailable)
+            _store_attribution(coord, day, unavailable)
             return
         sealed_value, sealed_wear = _sealed_rates(coord, day)
         wear = (
@@ -579,6 +656,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             regret = unavailable_record(type(err).__name__, len(inputs.actuals))
         _store_regret(coord, day, regret)
         _store_findings(coord, day, regret)
+        _store_attribution(coord, day, regret, inputs.actuals, tz)
         complete_finance_row(coord, day)
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:
