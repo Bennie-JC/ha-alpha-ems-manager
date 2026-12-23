@@ -61,6 +61,7 @@ ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing 
 ems_restart_marker_store.py::RestartMarkerStore.async_save_marker::async_save storage writes the last-good-plan marker (timestamp, release, options hash, profile version; marker only) after an LP cycle; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_save_plan::async_save storage writes the last-valid-plan snapshot (compact per-quarter kWh, no owner data) next to the marker; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save storage writes the recovery start, reload count and the stamped ok streak with its time (timestamps and counters only, no plan data; a stamp younger than LP_STALE_MINUTES restores at most RECOVERY_CYCLES - 1 after a restart, the gate guards stay live); no actuator effect
+ems_restart_marker_store.py::async_save_reload_reason::async_save storage writes or clears the last unload reason record (reason text and timestamp only) in the restart marker document; no actuator effect
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
