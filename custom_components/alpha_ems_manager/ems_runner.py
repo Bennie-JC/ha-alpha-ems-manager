@@ -4978,14 +4978,13 @@ class ShadowRunner:
     ) -> None:
         """Separate joint solve (EV-free base plus shadow EV); memory only.
 
-        Same guards as the PV-only shadow. The executed run never sees it: a
-        failure is kept as ``status=failed`` on ``shadow_joint`` and nothing else.
+        Starts from the EV-free ``base`` problem and builds its own problem, so
+        only the recognition guard applies (also while the extended dispatch gate
+        is open). The executed run never sees it: a failure is kept as
+        ``status=failed`` on ``shadow_joint`` and nothing else.
         """
         if not self.recognition_ok:
             self.shadow_joint = sj.skipped(sj.REASON_RECOGNITION_NOT_OK)
-            return
-        if self.extended_dispatch_open:
-            self.shadow_joint = sj.skipped(sj.REASON_EXTENDED_DISPATCH_OPEN)
             return
         try:
             spec, rows, limit, source = self._shadow_joint_spec(coordinator, now, base)

@@ -15,7 +15,6 @@ STATUS_SKIPPED = "skipped"
 STATUS_FAILED = "failed"
 
 REASON_RECOGNITION_NOT_OK = "recognition_not_ok"
-REASON_EXTENDED_DISPATCH_OPEN = "extended_dispatch_open"
 REASON_NO_EV_SPEC = "no_ev_spec"
 
 #: Where the shadow EV need came from (``ShadowJointResult.need_source``).
