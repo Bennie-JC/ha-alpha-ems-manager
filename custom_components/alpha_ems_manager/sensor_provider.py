@@ -32,6 +32,7 @@ from .data_provider.reasons import (
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
     REASON_COMPARISON_DISABLED,
+    REASON_EV_SHADOW_ONLY,
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
@@ -339,6 +340,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_EV_SHADOW_ONLY: (
+        "EV charging is only planned in shadow mode, so the live plan holds no "
+        "EV need. See the EV charge plan sensor."
+    ),
     REASON_BOILER_INVALID_OPTIONS: (
         "The boiler planning options are invalid, so the boiler is not planned."
     ),

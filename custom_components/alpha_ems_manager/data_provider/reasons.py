@@ -20,6 +20,8 @@ REASON_TREND_BIAS_MISSING = "trend_bias_missing"
 REASON_ACTIVE_PREDICTOR_MISSING = "active_predictor_missing"
 REASON_PLAN_NOT_AVAILABLE = "plan_not_available"
 REASON_NOT_PLANNED = "not_planned"
+# EV runs in the shadow stage: the live plan holds no EV need, the shadow view does.
+REASON_EV_SHADOW_ONLY = "ev_shadow_only"
 REASON_LEARNED_REJECTED = "learned_rejected"
 # Boiler planning is on but the boiler cannot enter the plan (ems_runner states).
 REASON_BOILER_INVALID_OPTIONS = "invalid_options"
@@ -104,6 +106,7 @@ REASON_CODES = frozenset(
         REASON_LEARNING_IN_PROGRESS,
         REASON_PLAN_NOT_AVAILABLE,
         REASON_NOT_PLANNED,
+        REASON_EV_SHADOW_ONLY,
         REASON_BOILER_INVALID_OPTIONS,
         REASON_BOILER_NO_TEMPERATURE_SIGNAL,
         REASON_BOILER_LEGIONELLA_UNREACHABLE,

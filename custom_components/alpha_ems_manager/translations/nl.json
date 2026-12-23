@@ -1094,6 +1094,7 @@
         "learning_in_progress": "Het systeem leert deze waarde nog, dus hij is nog niet beschikbaar.",
         "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
         "not_planned": "Voor deze periode is niets gepland.",
+        "ev_shadow_only": "EV-laden wordt alleen in schaduwmodus gepland, dus het live plan bevat geen EV-behoefte. Zie de sensor EV-laadplan.",
         "invalid_options": "De boilerplanningsopties zijn ongeldig, dus de boiler wordt niet gepland.",
         "no_temperature_signal": "Er is geen bruikbare boilertemperatuur beschikbaar, dus de boiler wordt niet gepland.",
         "legionella_unreachable": "De boiler kan de legionellatemperatuur niet binnen de planningshorizon bereiken, dus de boiler wordt niet gepland.",
