@@ -221,3 +221,46 @@ def test_setup_creates_the_sensor_only_with_the_option():
     assert len(on) == 1
     assert off == []
     assert on[0].available is True
+
+
+def _boiler_coord(rows, plan=True, store=True):
+    coord = _coord(OK)
+    coord.config = SimpleNamespace(has_boiler_plan=plan)
+    if store:
+        coord.finance_day_store = SimpleNamespace(rows=lambda: list(rows))
+    return coord
+
+
+def _row(kwh, cost):
+    return {"boiler_kwh": kwh, "boiler_flat_cost_eur": cost, "boiler_cost_eur": 99.0}
+
+
+def test_boiler_value_is_flat_cost_per_kwh_of_the_newest_qualifying_row():
+    rows = [_row(2.0, 0.2), _row(4.0, 1.2), _row(None, 1.0), _row(3.0, None)]
+    _, attrs = _attrs(_boiler_coord(rows))
+    assert attrs["boiler_eur_per_kwh"] == pytest.approx(0.30)
+    assert attrs["ev_eur_per_kwh"] == pytest.approx(0.30)
+    assert attrs["export_eur_per_kwh"] == pytest.approx(0.10)
+    assert attrs["battery_eur_per_kwh"] == pytest.approx(0.22)
+
+
+def test_boiler_can_win_the_ranking():
+    state, attrs = _attrs(_boiler_coord([_row(2.0, 1.0)]))
+    assert attrs["boiler_eur_per_kwh"] == pytest.approx(0.5)
+    assert state == "boiler"
+    assert attrs["runner_up"] == "ev"
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[], [_row(0, 1.0)], [_row(None, 1.0)], [_row(2.0, None)], [_row(2.0, 0.0)]],
+)
+def test_boiler_value_is_none_not_zero_without_a_qualifying_row(rows):
+    _, attrs = _attrs(_boiler_coord(rows))
+    assert attrs["boiler_eur_per_kwh"] is None
+
+
+def test_boiler_value_is_none_with_planning_off_or_no_store():
+    rows = [_row(2.0, 1.0)]
+    assert _attrs(_boiler_coord(rows, plan=False))[1]["boiler_eur_per_kwh"] is None
+    assert _attrs(_boiler_coord(rows, store=False))[1]["boiler_eur_per_kwh"] is None

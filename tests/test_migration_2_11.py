@@ -30,11 +30,13 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BOILER_POWER_ENTITY,
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_POWER_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONFIG_ENTRY_MINOR_VERSION,
+    DEFAULT_EV_CONTROL_STAGE,
     DOMAIN,
 )
 from custom_components.alpha_ems_manager.ems_runtime.roles import (
@@ -62,7 +64,7 @@ def _entry(hass, options, minor=10):
 async def test_migration_copies_the_boiler_pair(hass: HomeAssistant) -> None:
     entry = _entry(hass, OPTS)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 11
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 12
     assert entry.options[CONF_BOILER_ENERGY_ENTITY] == E_BOILER
     assert entry.options[CONF_BOILER_POWER_ENTITY] == P_BOILER
     rest = {
@@ -70,7 +72,7 @@ async def test_migration_copies_the_boiler_pair(hass: HomeAssistant) -> None:
         for k, v in entry.options.items()
         if k not in (CONF_BOILER_ENERGY_ENTITY, CONF_BOILER_POWER_ENTITY)
     }
-    assert rest == OPTS
+    assert rest == {**OPTS, CONF_EV_CONTROL_STAGE: DEFAULT_EV_CONTROL_STAGE}
 
 
 async def test_migration_is_idempotent_and_keeps_explicit_values(
@@ -101,14 +103,17 @@ async def test_migration_leaves_other_entries_untouched(
 ) -> None:
     entry = _entry(hass, options)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 11
-    assert dict(entry.options) == options
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
+    assert dict(entry.options) == {
+        **options,
+        CONF_EV_CONTROL_STAGE: DEFAULT_EV_CONTROL_STAGE,
+    }
 
 
 async def test_downgrade_is_left_as_is(hass: HomeAssistant) -> None:
-    entry = _entry(hass, OPTS, minor=12)
+    entry = _entry(hass, OPTS, minor=13)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 12
+    assert entry.minor_version == 13
     assert dict(entry.options) == OPTS
 
 

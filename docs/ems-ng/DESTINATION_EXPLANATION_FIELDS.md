@@ -21,7 +21,7 @@ It is unknown when no destination has an available value.
 | `reason_nl` | text | The same reason in Dutch. |
 | `runner_up` | text | The second best destination, or `None` when only one has a value. |
 | `battery_eur_per_kwh` | EUR/kWh | Avoided import price x round-trip efficiency minus wear cost. `None` while an input is missing. |
-| `boiler_eur_per_kwh` | EUR/kWh | Avoided heat cost per kWh of heat. `None` while no boiler heat cost is published. |
+| `boiler_eur_per_kwh` | EUR/kWh | Avoided heat cost per kWh of heat: `boiler_flat_cost_eur / boiler_kwh` of the most recent finance day row with `boiler_kwh > 0` (the unsteered cost, i.e. that day's mean import price; a plan-time reference, not a saving claim, and it can differ from a real alternative heat source). `None` (never 0) with boiler planning off, no finance store or no qualifying row. |
 | `ev_eur_per_kwh` | EUR/kWh | Shortfall price, or the avoided import price. `None` while an input is missing. |
 | `export_eur_per_kwh` | EUR/kWh | The export price. `None` while it is unknown. |
 | `shadow_net_cost_eur` | EUR | Net cost of the shadow joint plan. |
