@@ -4716,6 +4716,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await finance_store.async_flush()
             except Exception:
                 _LOGGER.exception("Finance day store could not be flushed to disk")
+        decision_store = getattr(self, "decision_day_store", None)
+        if decision_store is not None:
+            try:
+                await decision_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Decision day store could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
