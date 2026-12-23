@@ -115,7 +115,9 @@ def test_empty_store_names_the_missing_challenger_forecast():
     value, attrs = _reliability(coord)
     assert value is None
     assert attrs["unavailable_reason"] == "no_challenger_forecast"
-    assert forecast_error_trend_diagnostics(coord) == {"active": {}, "quantities": {}}
+    diag = forecast_error_trend_diagnostics(coord)
+    assert diag["active"] == {} and diag["quantities"] == {}
+    assert "base load" in diag["basis"]
 
 
 def test_stored_trend_below_the_threshold_reports_too_few_samples():
