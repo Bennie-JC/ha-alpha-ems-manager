@@ -1681,6 +1681,7 @@
           "reserve_source_last_good": "Reservedrempel uit de laatste goede gegevens",
           "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)",
           "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus",
+          "held_at_reserve": "Vastgehouden op de reserve: de geplande ontlading wordt niet uitgevoerd",
           "holding_benefit": "Vasthouden: de energie bewaren levert meer op dan direct eigen verbruik"
         }
       },

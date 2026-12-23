@@ -100,6 +100,7 @@ RUNNER_PRODUCED = {
     "reserve_source_fallback",
     "lp_not_steering",
     "holding_benefit",
+    "held_at_reserve",
 }
 
 

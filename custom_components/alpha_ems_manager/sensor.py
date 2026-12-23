@@ -596,7 +596,14 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
     key = None if key is None else canonical_reserve_reason(key)
+    if _reason_held_at_reserve(coordinator, key):
+        return "held_at_reserve"
     return key if key in REASON_KEYS else None
+
+
+def _reason_held_at_reserve(coordinator: AlphaEmsCoordinator, key: str | None) -> bool:
+    """Display only: a discharge label while the battery sits at the reserve."""
+    return key == "discharge_high_price" and _held_overrides(coordinator, "discharge")
 
 
 def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -614,7 +621,11 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     reason = None if snapshot is None else snapshot.next_action_reason
     if reason is None:
         return {}
-    return {"binding": list(reason.binding), **dict(reason.params)}
+    attributes = {"binding": list(reason.binding), **dict(reason.params)}
+    original = canonical_reserve_reason(reason.reason_key)
+    if _reason_held_at_reserve(coordinator, original):
+        attributes["original_reason"] = original
+    return attributes
 
 
 def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
