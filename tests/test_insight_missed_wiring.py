@@ -712,6 +712,7 @@ def test_close_stores_the_execution_planning_split_in_the_row() -> None:
     assert row["missed_planning_eur"] == (
         comps["forecast"]["value"] + comps["model_threshold"]["value"]
     )
+    assert row["missed_forecast_eur"] == comps["forecast"]["value"]
     total = row["missed_execution_eur"] + row["missed_planning_eur"]
     assert total == pytest.approx(regret["regret_eur"]["value"], abs=1e-6)
     assert total == pytest.approx(row["missed_eur"], abs=0.01)
@@ -751,6 +752,8 @@ def test_a_day_without_stored_plans_leaves_the_split_open_with_the_reason() -> N
     row = _split_row(coord)
     assert row["missed_execution_eur"] is None
     assert row["missed_planning_eur"] is None
+    assert row["missed_forecast_eur"] is None
+    assert row["reasons"]["missed_forecast_eur"] == "no_issued_plan"
     assert row["reasons"]["missed_execution_eur"] == "no_issued_plan"
     assert row["reasons"]["missed_execution_eur"] == regret["failure_reasons"]["issued"]
 

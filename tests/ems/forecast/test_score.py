@@ -77,3 +77,9 @@ def test_zero_actual_total_gives_no_bias() -> None:
 def test_all_nan_raises() -> None:
     with pytest.raises(ValueError, match="no valid"):
         score(_series([1], [1], [1]), [float("nan")])
+
+
+def test_actual_kwh_is_sum_of_valid_actual_steps() -> None:
+    nan = float("nan")
+    s = score(_series([0, 0, 0], [1, 1, 1], [2, 2, 2]), [0.5, nan, 1.25])
+    assert s.n == 2 and s.actual_kwh == pytest.approx(1.75)

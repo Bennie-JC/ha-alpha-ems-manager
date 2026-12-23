@@ -28,8 +28,11 @@ LOAD_CHAMPION_ID = "load_champion"
 LOAD_CHALLENGER_ID = "load_challenger"
 PV_CORRECTION_ID = "pv_correction"
 
-# Bucket layout: [samples, sum of abs error, bias_pct * samples, samples with bias]
-_N, _ABS, _BIAS, _BN = range(4)
+# Bucket layout: [samples, sum of abs error, bias_pct * samples, samples with
+# bias, sum of actual kWh, samples that carried an actual]. A stored 4-slot
+# bucket loads with the last two at zero (no WAPE for it).
+_N, _ABS, _BIAS, _BN, _ACT, _AN = range(6)
+_SLOTS = 6
 
 
 def _finite(value: Any) -> float | None:
@@ -51,7 +54,7 @@ def _week_start(key: str) -> date:
 
 
 def _merge(target: list[float], other: list[float]) -> None:
-    for i in range(4):
+    for i in range(_SLOTS):
         target[i] += other[i]
 
 
@@ -59,20 +62,28 @@ def _view(bucket: list[float]) -> dict[str, Any] | None:
     n = int(bucket[_N])
     if n <= 0:
         return None
+    full = int(bucket[_AN]) == n and bucket[_ACT] > 0
     return {
         "mae": bucket[_ABS] / n,
         "bias_pct": bucket[_BIAS] / bucket[_BN] if bucket[_BN] > 0 else None,
         "n": n,
+        # WAPE only when every sample of the bucket carried an actual.
+        "wape_pct": 100.0 * bucket[_ABS] / bucket[_ACT] if full else None,
     }
 
 
 def _clean_bucket(raw: Any) -> list[float] | None:
-    if not isinstance(raw, list) or len(raw) != 4:
+    if not isinstance(raw, list) or len(raw) not in (4, _SLOTS):
         return None
     vals = [_finite(v) for v in raw]
     if any(v is None for v in vals) or vals[_N] <= 0 or vals[_ABS] < 0:  # type: ignore[operator]
         return None
-    return [float(v) for v in vals]  # type: ignore[arg-type]
+    out = [float(v) for v in vals]  # type: ignore[arg-type]
+    if len(out) == 4:
+        return [*out, 0.0, 0.0]
+    if out[_ACT] < 0 or out[_AN] < 0 or out[_AN] > out[_N]:
+        return None
+    return out
 
 
 class ErrorTrend:
@@ -101,12 +112,17 @@ class ErrorTrend:
         bias = _finite(score.bias_pct)
         row = [float(n), mae * n, (bias * n) if bias is not None else 0.0]
         row.append(float(n) if bias is not None else 0.0)
+        actual = _finite(score.actual_kwh)
+        if actual is not None and actual >= 0:
+            row += [actual, float(n)]
+        else:
+            row += [0.0, 0.0]
         forecasters = self._data.setdefault(quantity, {})
         if forecaster_id not in forecasters and len(forecasters) >= MAX_FORECASTERS:
             return False
         entry = forecasters.setdefault(forecaster_id, {"days": {}, "weeks": {}})
-        _merge(entry["days"].setdefault(day.isoformat(), [0.0] * 4), row)
-        _merge(entry["weeks"].setdefault(_week_key(day), [0.0] * 4), row)
+        _merge(entry["days"].setdefault(day.isoformat(), [0.0] * _SLOTS), row)
+        _merge(entry["weeks"].setdefault(_week_key(day), [0.0] * _SLOTS), row)
         self._prune(entry)
         return True
 
@@ -138,6 +154,23 @@ class ErrorTrend:
             if view is not None and view["bias_pct"] is not None:
                 out.append((date.fromisoformat(key), view["n"], view["bias_pct"]))
         return out
+
+    def day_actuals(
+        self, quantity: str, forecaster_id: str
+    ) -> list[tuple[date, int, float, int]]:
+        """Read-only ``(day, n, actual_kwh, actual_n)`` per day, oldest first.
+
+        ``actual_samples`` is 0 for a day stored before the sum was kept.
+        """
+        entry = self._data.get(quantity, {}).get(forecaster_id)
+        return (
+            [
+                (date.fromisoformat(k), int(b[_N]), b[_ACT], int(b[_AN]))
+                for k, b in sorted(entry["days"].items())
+            ]
+            if entry
+            else []
+        )
 
     def summary(self, now: date | datetime) -> dict[str, Any]:
         """Per quantity and forecaster: 24 h, 7 d, 30 d and weekly values.
@@ -173,7 +206,7 @@ class ErrorTrend:
     def _window(
         days: Mapping[date, list[float]], today: date | None = None, span: int = 0
     ) -> dict[str, Any] | None:
-        total = [0.0] * 4
+        total = [0.0] * _SLOTS
         used: list[date] = []
         for day, bucket in days.items():
             if today is None or today - timedelta(days=span) < day <= today:
