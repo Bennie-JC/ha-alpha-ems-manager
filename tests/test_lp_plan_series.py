@@ -154,7 +154,11 @@ async def test_setup_creates_the_series_sensor_as_the_unrecorded_class(monkeypat
     # The hass here is a mock with no registry; the orphan cleanup (#2075) is
     # tested elsewhere.
     monkeypatch.setattr(sensor_module, "remove_sensor_registry_entries", MagicMock())
-    coord = MagicMock(entry=SimpleNamespace(entry_id="e", title="t"))
+    # Setup reads the entry's data and options for the shadow joint option
+    # (#3597), as a real config entry always carries both.
+    coord = MagicMock(
+        entry=SimpleNamespace(entry_id="e", title="t", data={}, options={})
+    )
     added: list = []
     await sensor_module.async_setup_entry(
         MagicMock(),
