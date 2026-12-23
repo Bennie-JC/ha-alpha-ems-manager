@@ -145,10 +145,14 @@ from .ems.optimizer.wear_derivation import (
 )
 from .ems.outage.publisher import numeric_ups_counts
 from .ems.outage.report import export_summary
-from .ems.tariffs.from_options import config_rule_statuses, options_from_config
+from .ems.tariffs.from_options import (
+    config_rule_statuses,
+    options_from_config,
+    tax_at,
+)
 from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rule_status import OVERRIDE
-from .ems.tariffs.rules import CONFIRMED, netting_active_at
+from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES, netting_active_at
 from .ems_bridge import (
     WEAR_APPLY_RAISE,
     cpy_unavailable_reason_for,
@@ -177,10 +181,13 @@ from .ems_runtime.learned import (
     load_alignment_rows,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
+from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
     async_load_registry,
     effective_rules,
+    profile_terms_excl_vat,
     registry_health,
+    resolve_timeline,
 )
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
@@ -323,6 +330,86 @@ def _awaiting_components(reasons: Any) -> list[str]:
     if "missing_energy_tax" in reasons:
         kinds.add("energy_tax")
     return sorted(kinds)
+
+
+IMPORT_PRICE_BREAKDOWN_KEYS: Final = (
+    "market",
+    "purchase_markup_excl_vat",
+    "purchase_markup_basis",
+    "energy_tax_excl_vat",
+    "vat_rate",
+    "import_price",
+    "reason",
+)
+
+
+def _import_price_breakdown_block(coordinator: Any) -> dict[str, Any]:
+    """The import price of the current quarter split into its parts (read only).
+
+    ``market`` and ``import_price`` come from the row of
+    ``coordinator.priced_quarters()`` that covers now, so the block cannot drift
+    from the price sensor. The parts are
+    ``(market + purchase_markup_excl_vat + energy_tax_excl_vat) * (1 + vat_rate)``.
+    ``purchase_markup_basis`` says how the markup was entered in the profile
+    (``excl_vat``, ``incl_vat``, ``mixed`` or None); the markup shown is always
+    excl. VAT. Never raises: on a missing quarter or profile the values are None
+    and ``reason`` names why.
+    """
+    block: dict[str, Any] = dict.fromkeys(IMPORT_PRICE_BREAKDOWN_KEYS)
+    try:
+        now = dt_util.now()
+        row = next(
+            (
+                r
+                for r in coordinator.priced_quarters()
+                if r[0] <= now < r[0] + timedelta(minutes=15)
+            ),
+            None,
+        )
+        if row is None:
+            block["reason"] = "no_priced_current_quarter"
+            return block
+        start, market, import_price = row[0], row[1], row[2]
+        if import_price is None:
+            block["market"] = market
+            block["reason"] = "no_import_price_current_quarter"
+            return block
+        tz = dt_util.get_default_time_zone()
+        config = coordinator.config
+        profile = resolve_timeline(config, tz).resolutions([start])[0].profile
+        if profile is None:
+            block["market"] = market
+            block["import_price"] = import_price
+            block["reason"] = "no_supplier_profile"
+            return block
+        options = resolve_price_options(config, [start], tz)
+        local_date = start.astimezone(tz).date()
+        flags = {
+            bool(c.incl_vat)
+            for c in profile.components
+            if c.kind == "purchase_markup" and c.confirmed
+        }
+        basis = None
+        if flags:
+            basis = (
+                "mixed"
+                if len(flags) > 1
+                else ("incl_vat" if True in flags else "excl_vat")
+            )
+        tax = (
+            None if options is None else tax_at(options, local_date, effective_rules())
+        )
+        block.update(
+            market=market,
+            purchase_markup_excl_vat=profile_terms_excl_vat(profile).purchase_margin,
+            purchase_markup_basis=basis,
+            energy_tax_excl_vat=tax,
+            vat_rate=float(DUTCH_RULES.vat.value),
+            import_price=import_price,
+        )
+    except Exception as err:
+        block["reason"] = f"error:{type(err).__name__}"
+    return block
 
 
 def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
@@ -3559,6 +3646,7 @@ async def async_get_config_entry_diagnostics(
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
+            "import_price_breakdown": _import_price_breakdown_block(coordinator),
             "tariff_status_check": _tariff_status_check_block(coordinator),
             "tariff_status_check_all": _tariff_status_check_all_block(coordinator),
             "netting": _netting_block(coordinator),

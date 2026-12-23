@@ -357,6 +357,24 @@ value except `regime_today` is `null`.
 | `next_year_ready` | `true` only when the next-year profile is confirmed (by the user or by the catalogue), no field is missing or unconfirmed and the statutory fields are confirmed; `null` before the first run. |
 | `next_year_block_reason` | Why next year is not ready: `none`, `kind_missing`, `kind_unconfirmed` or `profile_unconfirmed` (in that order of precedence); `null` before the first run. |
 
+## Which parts make up the import price?
+
+The `price` block holds an `import_price_breakdown` block next to `tariff_gate`. It splits
+the import price of the current quarter into its parts. It is read only and changes no
+price. The parts follow the price sensor formula
+`(market + purchase markup + energy tax) * (1 + VAT)`. Without a priced current quarter or
+a supplier profile the values are `null` and `reason` says why.
+
+| Key | Meaning |
+|---|---|
+| `market` | Market price of the current quarter (EUR/kWh, excl. VAT). |
+| `purchase_markup_excl_vat` | The supplier purchase markup excl. VAT; a markup entered incl. VAT is divided by 1 + VAT. |
+| `purchase_markup_basis` | How the markup was entered in the profile: `excl_vat`, `incl_vat`, `mixed` or `null`. |
+| `energy_tax_excl_vat` | Energy tax of the local date, excl. VAT. |
+| `vat_rate` | The VAT rate applied once over the sum, for example `0.21`. |
+| `import_price` | Import price of the current quarter, the value of the price sensor. |
+| `reason` | `null` when the block is complete, else `no_priced_current_quarter`, `no_import_price_current_quarter`, `no_supplier_profile` or `error:<ExceptionName>`. |
+
 ---
 
 ## Which netting budget did the plan use?
