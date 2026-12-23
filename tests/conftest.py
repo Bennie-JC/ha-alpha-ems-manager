@@ -840,3 +840,26 @@ def no_real_clock_quarter_tick(monkeypatch: pytest.MonkeyPatch) -> None:
         return registered(hass, action, **kwargs)
 
     monkeypatch.setattr(module, "async_track_time_change", register)
+
+    # The same real-clock leak has two more doors, both armed by setup: the
+    # 30 s quarter watchdog (``async_call_later``) and the 60 s safety sample
+    # (``async_track_time_interval``). Each one, landing inside a slow test,
+    # runs an unpinned refresh or physical tick against the real day and tears
+    # down the pinned run. Only these two registrations are dropped.
+    def drop_handler(real, handler: str, position: int):
+        def register_other(hass, *args, **kwargs):
+            if getattr(args[position], "__name__", None) == handler:
+                return dropped
+            return real(hass, *args, **kwargs)
+
+        return register_other
+
+    later, interval = module.async_call_later, module.async_track_time_interval
+    monkeypatch.setattr(
+        module, "async_call_later", drop_handler(later, "_quarter_watchdog_fire", 1)
+    )
+    monkeypatch.setattr(
+        module,
+        "async_track_time_interval",
+        drop_handler(interval, "_handle_safety_sample", 0),
+    )

@@ -780,6 +780,54 @@ async def test_the_fixture_drops_only_the_quarter_registration(
     assert not getattr(midnight, "dropped_quarter_tick", False), midnight
 
 
+async def test_the_fixture_also_drops_the_watchdog_and_safety_sample(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
+) -> None:
+    """The 30 s quarter watchdog and 60 s safety sample never run on the real clock.
+
+    Both are armed by setup and, landing inside a slow test, refresh against the
+    real day and tear down the pinned run (the flake of #3613).
+
+    *Mutations: drop nothing in the fixture's two extra registrations and the
+    watchdog or interval assert fails; drop every timer and the weather-refresh
+    assert fails.*
+    """
+    from custom_components.alpha_ems_manager import coordinator as coordinator_module
+
+    later, interval = (
+        coordinator_module.async_call_later,
+        coordinator_module.async_track_time_interval,
+    )
+    seen: dict[str, object] = {}
+
+    def spy_later(hass, delay, action, *args, **kwargs):
+        unsub = later(hass, delay, action, *args, **kwargs)
+        seen[getattr(action, "__name__", repr(action))] = unsub
+        return unsub
+
+    def spy_interval(hass, action, every, *args, **kwargs):
+        unsub = interval(hass, action, every, *args, **kwargs)
+        seen[getattr(action, "__name__", repr(action))] = unsub
+        return unsub
+
+    monkeypatch.setattr(coordinator_module, "async_call_later", spy_later)
+    monkeypatch.setattr(coordinator_module, "async_track_time_interval", spy_interval)
+
+    await owned_live_charge(hass, config_data, frank, live_surface)
+
+    for name in ("_quarter_watchdog_fire", "_handle_safety_sample"):
+        assert name in seen, sorted(seen)
+        assert getattr(seen[name], "dropped_quarter_tick", False) is True, name
+    assert "_handle_backup_reserve_readback" in seen, sorted(seen)
+    readback = seen["_handle_backup_reserve_readback"]
+    assert not getattr(readback, "dropped_quarter_tick", False), readback
+
+
 def test_the_register_helper_survives_every_shape_of_reading() -> None:
     """It is still called, for diagnostics, so it must be total."""
     from custom_components.alpha_ems_manager.coordinator import (
