@@ -47,7 +47,10 @@ from ..ems.forecast.error_trend import (
     LOAD_CHAMPION_ID,
     PV_CORRECTION_ID,
     BiasCorrectionState,
+    BIAS_EVIDENCE_RETENTION,
+    BIAS_MIN_EVIDENCE_DAYS,
     ErrorTrend,
+    collect_flex_evidence,
     forecast_day_eligible,
 )
 from ..ems.forecast.indoor_obs import IndoorBuffer
@@ -556,6 +559,62 @@ def update_bias_correction(
         )
 
 
+BIAS_EVIDENCE_KEY = "bias_evidence"
+
+
+def bias_evidence_days(coord: Any) -> list[dict[str, Any]]:
+    """The passive flex-route evidence rows (oldest first), restored once."""
+    rows = getattr(coord, "bias_evidence_rows", None)
+    if isinstance(rows, list):
+        return rows
+    store = getattr(coord, "runtime_store", None)
+    raw = None if store is None else store.get(BIAS_EVIDENCE_KEY)
+    out: list[dict[str, Any]] = []
+    items = raw.get("days") if isinstance(raw, Mapping) else None
+    for row in items if isinstance(items, list) else ():
+        if isinstance(row, Mapping) and isinstance(row.get("day"), str):
+            out.append(dict(row))
+    coord.bias_evidence_rows = out = out[-BIAS_EVIDENCE_RETENTION:]
+    return out
+
+
+def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
+    """Diagnostics view of the passive evidence; the correction is never applied."""
+    rows = bias_evidence_days(coord)
+    return {
+        "route": "flex" if flex else "standard",
+        "evidence_days": sum(1 for r in rows if r.get("eligible") is True),
+        "required_days": BIAS_MIN_EVIDENCE_DAYS,
+        "days": [dict(r) for r in rows],
+        "applied": False,
+    }
+
+
+def _collect_flex_evidence(coord: Any, day: date) -> None:
+    """Record the evidence row of one closed flex-route day; never raises.
+
+    Separate from ``update_bias_correction``: nothing here changes a factor.
+    The bias is the champion trend's (base series), not the LP series.
+    """
+    try:
+        rows = bias_evidence_days(coord)
+        key = day.isoformat()
+        if any(r.get("day") == key for r in rows):
+            return
+        evidence = getattr(coord, "evidence_store", None)
+        record = None if evidence is None else evidence.get_day(key)
+        regret = record.get("regret") if isinstance(record, Mapping) else None
+        bias = error_trend(coord).day_bias("load", LOAD_CHAMPION_ID, day)
+        rows.append({"day": key, **collect_flex_evidence(regret, bias)})
+        rows.sort(key=lambda r: r["day"])
+        del rows[:-BIAS_EVIDENCE_RETENTION]
+        store = getattr(coord, "runtime_store", None)
+        if store is not None:
+            store.set_section(BIAS_EVIDENCE_KEY, {"v": 1, "days": rows})
+    except Exception as err:
+        _LOGGER.warning("EMS bias evidence failed (%s: %s)", type(err).__name__, err)
+
+
 def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> None:
     """Evaluate the day before ``completed``: its regret split is stored by now."""
     day = completed - timedelta(days=1)
@@ -782,6 +841,15 @@ def load_alignment_rows(coord: Any) -> list[dict[str, Any]]:
         return []
 
 
+def _open_trend_day(coord: Any) -> date | None:
+    """Day of the open trend accumulator, or None."""
+    try:
+        raw = coord.ems_learned.extra.get(TREND_DAY_KEY)
+        return LoadScoreDay.from_dict(raw).day if raw else None
+    except Exception:
+        return None
+
+
 def _score_champion_only(
     coord: Any, day: date, actual: float, champion: float, *, flex: bool = False
 ):
@@ -994,10 +1062,13 @@ def teach_load(
             if champion is not None:
                 chall = getattr(coord, "_ems_issued_challenger", {}).get(start)
                 day = start.astimezone(tz).date()
+                before = _open_trend_day(coord)
                 if chall is None:
                     _score_champion_only(coord, day, actual, champion, flex=True)
                 else:
                     _score_trend_only(coord, day, actual, champion, chall)
+                if before is not None and before < day:
+                    _collect_flex_evidence(coord, before)
             return
         _score_quarter(coord, result, actual, tz)
     except Exception as err:

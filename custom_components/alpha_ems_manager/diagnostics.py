@@ -169,7 +169,12 @@ from .ems_runner import (
 from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
-from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY, load_alignment_rows
+from .ems_runtime.learned import (
+    SCORE_KEY,
+    TREND_DAY_KEY,
+    bias_evidence_block,
+    load_alignment_rows,
+)
 from .ems_runtime.load_challenge import LoadScoreDay
 from .ems_runtime.registry_notice import (
     async_load_registry,
@@ -3752,6 +3757,10 @@ async def async_get_config_entry_diagnostics(
         )
         if isinstance(bias_state, BiasCorrectionState)
         else None
+    )
+    report["bias_evidence"] = bias_evidence_block(
+        coordinator,
+        flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
     )
     alignment_rows = load_alignment_rows(coordinator)
     report["load_forecast_alignment"] = alignment_rows
