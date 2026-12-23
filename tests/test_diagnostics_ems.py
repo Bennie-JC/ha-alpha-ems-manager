@@ -601,7 +601,12 @@ async def test_diagnostics_forecast_error_trend_has_no_raw_series(
     ]
     assert block["active"] == {"pv": "pv_correction"}
     entry = block["quantities"]["pv"]["pv_correction"]
-    assert entry["7d"] == {"mae_kwh": 2.0, "samples": 24}
+    assert entry["7d"] == {
+        "mae_kwh": 2.0,
+        "samples": 24,
+        "days": 3,
+        "span_days": 3,
+    }
     assert entry["weeks"] >= 1
     assert "days" not in entry and "weekly" not in entry
 

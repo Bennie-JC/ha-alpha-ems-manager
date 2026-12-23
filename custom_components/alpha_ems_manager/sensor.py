@@ -3947,7 +3947,11 @@ def _trend_quantity(
 
 
 def _trend_value(quantity: str) -> Callable[[AlphaEmsCoordinator], float | None]:
-    """7-day MAE of the active forecaster, ``None`` with too little data."""
+    """MAE of the active forecaster over the 7-day window, ``None`` without data.
+
+    The window holds only the stored days inside the last 7; the ``days`` and
+    ``span_days`` attributes of the ``7d`` window say how many that are.
+    """
 
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
         active, per = _trend_quantity(coordinator, quantity)
@@ -3965,6 +3969,8 @@ def _trend_window(window: dict[str, Any] | None) -> dict[str, Any] | None:
         "mae_kwh": round(window["mae"], 3),
         "bias_pct": None if bias is None else round(bias, 1),
         "samples": window["n"],
+        "days": window.get("days"),
+        "span_days": window.get("span_days"),
     }
 
 

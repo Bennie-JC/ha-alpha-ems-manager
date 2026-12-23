@@ -980,6 +980,13 @@ async def _forecast_history_report(
                 "per-interval percentage is computed: a near-zero overnight "
                 "actual makes one meaningless"
             ),
+            "window_days": list(FORECAST_METRIC_WINDOWS),
+            "basis": (
+                "forecast history baseline (house load minus EV), a "
+                "separate system from the champion error trend; "
+                "wape_percent is a weighted absolute percentage error and "
+                "is not an MAE; mae_kwh_per_interval is the MAE"
+            ),
             "rolling": rolling,
             f"detail_{deep_window}_days": detail.as_dict(),
             "by_horizon": by_horizon,
@@ -1869,6 +1876,8 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
                     else {
                         "mae_kwh": round(entry[span]["mae"], 3),
                         "samples": entry[span]["n"],
+                        "days": entry[span].get("days"),
+                        "span_days": entry[span].get("span_days"),
                     }
                 )
                 for span in ("24h", "7d", "30d")
@@ -1876,7 +1885,16 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
             | {"weeks": len(entry["weekly"])}
             for fid, entry in per.items()
         }
-    return {"active": dict(summary["active"]), "quantities": quantities}
+    return {
+        "active": dict(summary["active"]),
+        "basis": (
+            "champion error trend: MAE in kWh per quarter hour of the "
+            "scored forecaster, over the stored days inside each window "
+            "(days and span_days give the real coverage); the load "
+            "quantity is the base load without roles"
+        ),
+        "quantities": quantities,
+    }
 
 
 def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
