@@ -1068,7 +1068,9 @@ def teach_load(
                 else:
                     _score_trend_only(coord, day, actual, champion, chall)
                 if before is not None and before < day:
-                    _collect_flex_evidence(coord, before)
+                    # The regret split of a day is written after it closes (async
+                    # day close): read the day before, like the standard route.
+                    _collect_flex_evidence(coord, before - timedelta(days=1))
             return
         _score_quarter(coord, result, actual, tz)
     except Exception as err:

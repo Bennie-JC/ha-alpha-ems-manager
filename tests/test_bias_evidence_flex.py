@@ -128,16 +128,19 @@ def test_collect_without_bias_figure_is_not_eligible():
 def test_eligible_days_raise_evidence_days_toward_required():
     coord = _flex_coord(_all_regret(8))
     before = _lp_series(coord)
-    _run_days(coord, 3)
+    _run_days(coord, 4)
     block = learned_mod.bias_evidence_block(coord, flex=True)
     assert block["route"] == "flex"
     assert block["required_days"] == BIAS_MIN_EVIDENCE_DAYS
     assert block["evidence_days"] == 3
-    assert [r["day"] for r in block["days"]][:2] == [
+    # Closing day N reads day N-1 (its regret is written after N closes), so the
+    # first row is the day before the first taught day (no record, no trend).
+    assert [r["day"] for r in block["days"]][1:3] == [
         DAY.isoformat(),
         (DAY + timedelta(days=1)).isoformat(),
     ]
-    assert all(r["eligible"] and r["bias_pct"] is not None for r in block["days"])
+    assert block["days"][0]["eligible"] is False
+    assert all(r["eligible"] and r["bias_pct"] is not None for r in block["days"][1:])
     assert block["applied"] is False
     assert coord.runtime_store.sections["bias_evidence"]["days"] == block["days"]
     assert _lp_series(coord) == before
@@ -146,7 +149,7 @@ def test_eligible_days_raise_evidence_days_toward_required():
 def test_correction_and_lp_series_stay_untouched():
     coord = _flex_coord(_all_regret(10))
     before = _lp_series(coord)
-    _run_days(coord, 7)
+    _run_days(coord, 8)
     block = learned_mod.bias_evidence_block(coord, flex=True)
     assert block["evidence_days"] >= BIAS_MIN_EVIDENCE_DAYS
     assert block["applied"] is False
@@ -162,7 +165,7 @@ def test_missing_record_and_bad_split_do_not_count():
         (DAY + timedelta(days=2)).isoformat(): _regret(),
     }  # day 1 has no record at all
     coord = _flex_coord(regret)
-    _run_days(coord, 3)
+    _run_days(coord, 4)
     block = learned_mod.bias_evidence_block(coord, flex=True)
     by_day = {r["day"]: r for r in block["days"]}
     assert by_day[DAY.isoformat()]["reason"] == "split_not_computed"
@@ -179,10 +182,26 @@ def test_flex_route_never_calls_update_bias_correction():
         patch.object(learned_mod, "update_bias_correction") as update,
         patch.object(learned_mod, "_advance_bias") as advance,
     ):
-        _run_days(coord, 3)
+        _run_days(coord, 4)
     update.assert_not_called()
     advance.assert_not_called()
     assert learned_mod.bias_evidence_block(coord, flex=True)["evidence_days"] == 3
+
+
+def test_regret_written_after_the_day_closes_still_counts():
+    """The regret split of day N arrives after N closed (async day close)."""
+    coord = _flex_coord({})
+    for i in range(5):
+        day = DAY + timedelta(days=i)
+        _teach_day(coord, day)
+        # Day i-1 closed on the first quarter of day i; its regret lands now.
+        coord.evidence_store.by_day[(day - timedelta(days=1)).isoformat()] = _regret()
+    _close(coord, DAY + timedelta(days=4))
+    block = learned_mod.bias_evidence_block(coord, flex=True)
+    by_day = {r["day"]: r for r in block["days"]}
+    for i in range(4):
+        assert by_day[(DAY + timedelta(days=i)).isoformat()]["eligible"] is True
+    assert block["evidence_days"] == 4
 
 
 def test_collector_is_wired_in_the_flex_branch():
@@ -228,3 +247,36 @@ def test_standard_route_constants_are_pinned():
     assert BIAS_MIN_EVIDENCE_DAYS == 5
     assert BIAS_MAX_STEP == 0.01
     assert BIAS_MAX_DEVIATION == 0.15
+
+
+async def test_section_round_trips_through_the_real_runtime_store(
+    hass, hass_storage
+) -> None:
+    from custom_components.alpha_ems_manager.ems_runtime_store import (
+        EmsRuntimeStore,
+    )
+
+    rows = [
+        {
+            "day": "2027-01-05",
+            "eligible": True,
+            "forecast_share": 0.8333,
+            "bias_pct": 3.2,
+        },
+        {"day": "2027-01-06", "eligible": False, "reason": "no_regret_record"},
+    ]
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    coord = SimpleNamespace(
+        runtime_store=store,
+        evidence_store=_Evidence({}),
+        forecast_error_trend=error_trend.ErrorTrend(),
+    )
+    store.set_section("bias_evidence", {"v": 1, "days": rows})
+    await store.async_flush()
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("bias_evidence") == {"v": 1, "days": rows}
+    restored = SimpleNamespace(runtime_store=reloaded)
+    assert learned_mod.bias_evidence_days(restored) == rows
+    assert coord.runtime_store is store
