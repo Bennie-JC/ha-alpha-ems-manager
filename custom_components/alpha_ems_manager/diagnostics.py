@@ -34,6 +34,7 @@ from .backup_reserve import (
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
+    BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_EMERGENCY_KNMI_API_KEY,
@@ -1591,6 +1592,26 @@ def _boiler_power_levels_report(state: Any) -> dict[str, Any]:
     }
 
 
+def _boiler_thermal_report(state: Any) -> dict[str, Any]:
+    """Learned boiler heat-up rate and standing loss with counts and confidence."""
+    raw = (
+        state.extra.get(BOILER_THERMAL_KEY) if isinstance(state, LearnedState) else None
+    )
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        key: raw.get(key)
+        for key in (
+            "heat_kwh_el_per_k",
+            "loss_per_step",
+            "heating_episodes",
+            "idle_stretches",
+            "idle_transitions",
+            "heat_confidence",
+            "loss_confidence",
+        )
+    }
+
+
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
@@ -1648,6 +1669,7 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             coordinator, entry_options(coordinator)
         ),
         "boiler_power_levels": _boiler_power_levels_report(state),
+        "boiler_thermal": _boiler_thermal_report(state),
         "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
         "boiler_role": boiler_role_evidence(
             _store_records(coordinator),
