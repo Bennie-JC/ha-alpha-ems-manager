@@ -272,6 +272,8 @@ RESTART_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 RELOAD_TOKEN_DATA_KEY: Final = f"{DOMAIN}_reload_token"
+#: In-memory pending unload record (why the entry is being torn down).
+LAST_RELOAD_REASON_DATA_KEY: Final = f"{DOMAIN}_last_reload_reason"
 #: In-memory hand-over of the coordinator of an unloaded entry that kept a
 #: financial reserve raise, so ``async_remove_entry`` can release it.
 PENDING_RELEASE_DATA_KEY: Final = f"{DOMAIN}_pending_release"

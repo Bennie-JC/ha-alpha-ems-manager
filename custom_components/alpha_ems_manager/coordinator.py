@@ -2927,6 +2927,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.reserve_raise = ReserveRaiseState()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
+        #: Why this setup ran (see reload_reason.py); display only.
+        self.last_reload_reason: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}

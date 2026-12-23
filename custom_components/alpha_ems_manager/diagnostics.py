@@ -3001,6 +3001,7 @@ async def async_get_config_entry_diagnostics(
             "learning_interval_minutes": 15,
             "slots_per_day": SLOTS_PER_DAY,
         },
+        "last_reload_reason": getattr(coordinator, "last_reload_reason", None),
         "installation_profile": _installation_profile(coordinator),
         "dashboard": await _dashboard_block(hass, entry, coordinator),
         "sources": {

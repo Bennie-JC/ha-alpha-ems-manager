@@ -305,6 +305,22 @@ profiel is ontdekt, en als de entry niet geladen is.
 
 ---
 
+## Waarom is de integratie voor het laatst herladen? (blok `last_reload_reason`)
+
+**Kijk in:** `last_reload_reason`
+
+`reason` zegt waarom de entry voor het laatst is afgebroken en opnieuw opgezet:
+`options_update` (een wijziging van opties of data), `entry_reload` (een handmatige
+herlaadactie of een andere unload), `ha_stop` (Home Assistant stopte) of `startup`
+(niets vastgelegd). `changed_keys` somt de gesorteerde namen, nooit de waarden, van de
+gewijzigde instellingen op en is leeg tenzij de reden `options_update` is. `at` is de
+UTC-tijd van die setup. `start` is `warm` als de unload in hetzelfde Home
+Assistant-proces gebeurde en `cold` na een volledige herstart. De reden staat in de
+herstartmarker, dus na een volledige herstart toont hij nog `ha_stop` met `start: cold`.
+Hij wordt alleen hier getoond en geeft geen melding.
+
+---
+
 ## Wat is het health-blok?
 
 Het `health`-blok vat de installatiecontroles samen: `status` (`ok`, `warning` of

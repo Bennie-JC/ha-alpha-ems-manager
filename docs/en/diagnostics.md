@@ -304,6 +304,21 @@ entry is not loaded.
 
 ---
 
+## Why did the integration last reload? (`last_reload_reason` block)
+
+**Look in:** `last_reload_reason`
+
+`reason` says why the entry was last torn down and set up again: `options_update`
+(an options or data change), `entry_reload` (a manual reload or another unload),
+`ha_stop` (Home Assistant stopped) or `startup` (nothing recorded). `changed_keys` lists
+the sorted names, never the values, of the changed settings, and is empty unless the
+reason is `options_update`. `at` is the UTC time of that setup. `start` is `warm` when
+the unload happened in the same Home Assistant process and `cold` after a full
+restart. The reason is kept in the restart marker, so after a full restart it still
+shows `ha_stop` with `start: cold`. It is shown here only and raises no notification.
+
+---
+
 ## What is the health block?
 
 The `health` block summarises the installation health checks: `status` (`ok`, `warning`
