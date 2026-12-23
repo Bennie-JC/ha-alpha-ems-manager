@@ -1343,6 +1343,9 @@ BOILER_LOSS_PER_STEP: Final = 0.002
 BOILER_AMBIENT_C: Final = 15.0
 #: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
 BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
+#: Clamp of the thermal draw per day derived from a measured boiler demand.
+BOILER_DRAW_TH_FLOOR_KWH: Final = 0.5
+BOILER_DRAW_TH_CAP_KWH: Final = 12.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
