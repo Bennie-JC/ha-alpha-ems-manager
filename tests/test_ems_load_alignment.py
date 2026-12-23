@@ -1,0 +1,215 @@
+"""Per-day load forecast alignment: LP load vs realised base load (synthetic)."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.alpha_ems_manager.const import CONF_DEVICE_ROLES
+from custom_components.alpha_ems_manager.ems_history import ALIGNMENT_BUFFER_CAP
+from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
+from tests.test_ems_load_base_basis import _role_days
+from tests.test_ems_load_wiring import _coord, _run, _trained_state
+from tests.test_ems_shadow_runner import _view
+
+TZ = ZoneInfo("Europe/Amsterdam")
+DAY = date(2027, 1, 5)
+FLEX = {CONF_DEVICE_ROLES: {"b": "boiler"}}
+ROLE = {"boiler": 0.1}
+
+
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, datetime.min.time(), tzinfo=TZ).astimezone(UTC)
+
+
+def _prepared(flex: bool):
+    coord = _coord(_trained_state())
+    coord.entry = SimpleNamespace(data={}, options=FLEX if flex else {})
+    if flex:
+        coord.store.learned_days.return_value = _role_days(ROLE)
+    coord._ems_issued_load = {}
+    coord._ems_issued_champion = {}
+    return coord
+
+
+def _refresh(coord):
+    _run(coord, _view())
+
+
+def _teach_day(coord, day, quarters=96, actual=0.3, skip=()):
+    start = _midnight(day)
+    for i in range(quarters):
+        if i in skip:
+            continue
+        key = start + timedelta(minutes=15 * i)
+        coord._ems_issued_load[key] = 0.2
+        coord._ems_issued_champion[key] = 0.25
+        result = SimpleNamespace(start_utc=key, energy_kwh=actual + 0.1)
+        learned_mod.teach_load(coord, result, None, False, TZ, ROLE)
+
+
+def _close(coord, day):
+    """The first quarter of the next day closes ``day``."""
+    _teach_day(coord, day + timedelta(days=1), quarters=1)
+
+
+@pytest.mark.parametrize("flex", [True, False])
+def test_closed_day_gives_a_row_for_flex_and_non_flex(flex) -> None:
+    coord = _prepared(flex)
+    _refresh(coord)
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["day"] == DAY.isoformat()
+    assert row["n_quarters"] == 96
+    assert row["actual_base_kwh"] == pytest.approx(96 * (0.3 if flex else 0.4))
+    assert row["champion_kwh"] == pytest.approx(96 * 0.25)
+    lp, addback = row["lp_load_kwh"], row["addback_kwh"]
+    assert row["bias_pct"] == pytest.approx(
+        100 * (lp - row["actual_base_kwh"]) / row["actual_base_kwh"], abs=0.01
+    )
+    assert row["lp_over_actual_plus_addback"] == pytest.approx(
+        lp / (row["actual_base_kwh"] + addback), abs=1e-3
+    )
+    assert row["basis"] == ("base:boiler" if flex else "total")
+    if flex:
+        assert addback == pytest.approx(96 * 0.1)
+    else:
+        assert addback == 0.0
+
+
+def test_actual_is_the_base_energy_without_the_role() -> None:
+    coord = _prepared(True)
+    _refresh(coord)
+    _teach_day(coord, DAY, actual=0.5)  # total 0.6 minus the boiler 0.1
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["actual_base_kwh"] == pytest.approx(96 * 0.5)
+
+
+def test_incomplete_day_is_skipped_never_zero_filled() -> None:
+    coord = _prepared(True)
+    _refresh(coord)
+    _teach_day(coord, DAY, skip=(3,))  # a restart mid-day lost a quarter
+    _close(coord, DAY)
+    assert learned_mod.load_alignment_rows(coord) == []
+
+
+def test_missing_lp_source_skips_the_day() -> None:
+    coord = _prepared(True)  # no refresh: no LP quarters were buffered
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    assert learned_mod.load_alignment_rows(coord) == []
+
+
+def test_first_write_wins_in_the_buffer() -> None:
+    coord = _prepared(True)
+    _refresh(coord)
+    before = {k: list(v) for k, v in coord.load_alignment["buffer"].items()}
+    coord.store.learned_days.return_value = _role_days({"boiler": 0.9})
+    _refresh(coord)
+    assert coord.load_alignment["buffer"] == before
+
+
+def test_buffer_is_capped() -> None:
+    coord = _prepared(False)
+    series = SimpleNamespace(
+        start=_midnight(DAY), step_minutes=15, p50=tuple([0.2] * 300)
+    )
+    learned_mod.record_alignment_series(coord, series, series, "total", TZ)
+    assert len(coord.load_alignment["buffer"]) == ALIGNMENT_BUFFER_CAP
+
+
+def test_only_the_newest_seven_rows_are_kept() -> None:
+    coord = _prepared(False)
+    _refresh(coord)
+    for n in range(9):
+        day = DAY + timedelta(days=n)
+        series = SimpleNamespace(
+            start=_midnight(day), step_minutes=15, p50=tuple([0.2] * 96)
+        )
+        learned_mod.record_alignment_series(coord, series, series, "total", TZ)
+        _teach_day(coord, day)
+    rows = learned_mod.load_alignment_rows(coord)
+    assert len(rows) == 7
+    assert rows[-1]["day"] == (DAY + timedelta(days=7)).isoformat()
+
+
+@pytest.mark.parametrize(
+    ("day", "count"), [(date(2027, 3, 28), 92), (date(2027, 10, 31), 100)]
+)
+def test_dst_days_need_their_own_quarter_count(day, count) -> None:
+    coord = _prepared(False)
+    series = SimpleNamespace(
+        start=_midnight(day), step_minutes=15, p50=tuple([0.2] * count)
+    )
+    learned_mod.record_alignment_series(coord, series, series, "total", TZ)
+    _teach_day(coord, day, quarters=count)
+    _close(coord, day)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["n_quarters"] == count
+    # A 96-quarter expectation would have skipped it: one quarter short is skipped.
+    coord = _prepared(False)
+    learned_mod.record_alignment_series(coord, series, series, "total", TZ)
+    _teach_day(coord, day, quarters=count - 1)
+    _close(coord, day)
+    assert learned_mod.load_alignment_rows(coord) == []
+
+
+class _Store:
+    def __init__(self):
+        self.doc = {}
+
+    def get(self, key):
+        import copy
+
+        return copy.deepcopy(self.doc.get(key))
+
+    def set_section(self, key, value):
+        import copy
+
+        self.doc[key] = copy.deepcopy(value)
+        return True
+
+
+def test_state_survives_a_restart() -> None:
+    store = _Store()
+    coord = _prepared(False)
+    coord.runtime_store = store
+    _refresh(coord)
+    _teach_day(coord, DAY, quarters=50)
+    restarted = _prepared(False)
+    restarted.runtime_store = store
+    restarted._ems_issued_champion = coord._ems_issued_champion
+    _teach_day(restarted, DAY)  # re-seen quarters are not counted twice
+    _close(restarted, DAY)
+    (row,) = learned_mod.load_alignment_rows(restarted)
+    assert row["n_quarters"] == 96
+
+
+def test_a_basis_change_clears_everything() -> None:
+    coord = _prepared(False)
+    _refresh(coord)
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    assert learned_mod.load_alignment_rows(coord)
+    coord.entry = SimpleNamespace(data={}, options=FLEX)
+    _teach_day(coord, DAY + timedelta(days=1), quarters=2)
+    state = coord.load_alignment
+    assert state["basis"] == "base:boiler"
+    assert state["rows"] == [] and state["buffer"] == {}
+    assert state["acc"]["n"] == 2 or state["acc"]["n"] == 1
+
+
+def test_the_lp_series_is_unchanged_by_the_recording(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    coord = _prepared(True)
+    with_record = _run(coord, _view()).load_forecast.p50
+    monkeypatch.setattr(learned_mod, "record_alignment_series", lambda *a, **k: None)
+    other = _prepared(True)
+    assert ems_runner  # runner imports the helper lazily, so the patch applies
+    assert _run(other, _view()).load_forecast.p50 == with_record

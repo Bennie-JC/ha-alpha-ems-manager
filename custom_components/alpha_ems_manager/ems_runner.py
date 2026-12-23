@@ -393,6 +393,7 @@ from .ems_history import (
     flex_roles,
     history_from_days,
     learned_load_series,
+    load_basis,
     profiled_role_means,
     remember_issued,
 )
@@ -1954,6 +1955,25 @@ def _remember_challenger(
         _LOGGER.debug("EMS challenger series not remembered (%s)", err)
 
 
+def _record_alignment(
+    coordinator: Any,
+    base: ForecastSeries | None,
+    lp: ForecastSeries | None,
+    flex: frozenset[str],
+    tz: Any,
+) -> None:
+    """Measure only: hand the LP load and its add-back to the alignment buffer."""
+    if base is None or lp is None:
+        return
+    try:
+        # Imported here: ems_runtime imports this module at load time.
+        from .ems_runtime.learned import record_alignment_series
+
+        record_alignment_series(coordinator, lp, base, load_basis(flex), tz)
+    except Exception as err:
+        _LOGGER.debug("EMS load alignment not recorded (%s)", err)
+
+
 def _load_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
@@ -1979,6 +1999,7 @@ def _load_series_unscaled(
             flex,
         )
         learned = learned_load_series(state, legacy, history, now, view.tz)
+        learned_base = learned
         if learned is not None and flex:
             thermal = coordinator.ems_learned.thermal
             choice = select_load_models(
@@ -1992,6 +2013,7 @@ def _load_series_unscaled(
             # the add-back below skips every modelled role either way.
             if choice.variant != VARIANT_AIRCO_BASE or flex - {"airco"}:
                 learned = _add_back(coordinator, learned, flex, view.tz)
+        _record_alignment(coordinator, learned_base, learned, flex, view.tz)
     except Exception as err:
         _LOGGER.warning(
             "EMS learned load forecast failed, using legacy (%s: %s)",

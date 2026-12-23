@@ -22,6 +22,10 @@ from .storage import SLOTS_PER_DAY, DayRecord, day_type_of, interval_start_utc
 
 #: Today plus tomorrow at the widest (a fall-back day has 100 quarters).
 ISSUED_CAP = 192
+#: Quarters of the LP load buffer (a 100-quarter DST day still fits).
+ALIGNMENT_BUFFER_CAP = 200
+#: Closed days kept by the load forecast alignment block.
+ALIGNMENT_ROWS = 7
 #: The one synthetic PV array: the coordinator only has the all-site total.
 PV_ARRAY = "total"
 

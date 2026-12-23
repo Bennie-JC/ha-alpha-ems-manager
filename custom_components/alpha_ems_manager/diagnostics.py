@@ -159,7 +159,7 @@ from .ems_runner import (
 from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
-from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
+from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY, load_alignment_rows
 from .ems_runtime.load_challenge import LoadScoreDay
 from .ems_runtime.registry_notice import (
     async_load_registry,
@@ -3622,6 +3622,7 @@ async def async_get_config_entry_diagnostics(
         if isinstance(bias_state, BiasCorrectionState)
         else None
     )
+    report["load_forecast_alignment"] = load_alignment_rows(coordinator)
     ev_block = getattr(ems_shadow, "ev_shadow_diagnostics", None)
     ev_shadow = ev_block(coordinator) if callable(ev_block) else None
     if ev_shadow is not None:

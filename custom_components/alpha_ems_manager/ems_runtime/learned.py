@@ -70,6 +70,8 @@ from ..ems.insight.counter_side import (
 )
 from ..ems_bridge import entry_options
 from ..ems_history import (
+    ALIGNMENT_BUFFER_CAP,
+    ALIGNMENT_ROWS,
     COMPONENT_BIAS_KEY,
     LOAD_TREND_DAY_KEY,
     FixedSeriesForecaster,
@@ -601,6 +603,185 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
         )
 
 
+ALIGNMENT_KEY = "load_alignment"
+_QUARTER = timedelta(minutes=15)
+
+
+def _empty_alignment(basis: str | None) -> dict[str, Any]:
+    return {"basis": basis, "acc": None, "buffer": {}, "rows": []}
+
+
+def restore_load_alignment(coord: Any) -> dict[str, Any]:
+    """The load alignment state, restored from the runtime store once."""
+    state = getattr(coord, "load_alignment", None)
+    if isinstance(state, dict):
+        return state
+    stored = None
+    store = getattr(coord, "runtime_store", None)
+    if store is not None:
+        try:
+            stored = store.get(ALIGNMENT_KEY)
+        except Exception:  # never blocks the forecast path
+            stored = None
+    state = _empty_alignment(None)
+    if isinstance(stored, dict):
+        acc, buffer, rows = stored.get("acc"), stored.get("buffer"), stored.get("rows")
+        state = {
+            "basis": stored.get("basis"),
+            "acc": acc if isinstance(acc, dict) else None,
+            "buffer": buffer if isinstance(buffer, dict) else {},
+            "rows": [r for r in rows if isinstance(r, dict)]
+            if isinstance(rows, list)
+            else [],
+        }
+    coord.load_alignment = state
+    return state
+
+
+def _persist_alignment(coord: Any, state: dict[str, Any]) -> None:
+    store = getattr(coord, "runtime_store", None)
+    if store is None:
+        return
+    try:
+        store.set_section(ALIGNMENT_KEY, state)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS load alignment could not be saved (%s: %s)", type(err).__name__, err
+        )
+
+
+def _alignment_for_basis(coord: Any, basis: str) -> dict[str, Any]:
+    """The state for ``basis``; a changed basis drops accumulator, buffer, rows."""
+    state = restore_load_alignment(coord)
+    if state.get("basis") != basis:
+        had = state.get("basis") is not None
+        state.clear()
+        state.update(_empty_alignment(basis))
+        if had:
+            _persist_alignment(coord, state)
+    return state
+
+
+def _local_day(key: str, tz: tzinfo) -> date:
+    return datetime.fromisoformat(key).astimezone(tz).date()
+
+
+def _full_day_quarters(day: date, tz: tzinfo) -> int:
+    midnight = datetime.min.time()
+    start = datetime.combine(day, midnight, tzinfo=tz).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), midnight, tzinfo=tz)
+    return int((end.astimezone(UTC) - start) / _QUARTER)
+
+
+def record_alignment_series(
+    coord: Any,
+    series: ForecastSeries,
+    base: ForecastSeries,
+    basis: str,
+    tz: tzinfo,
+) -> None:
+    """Remember the LP load and its add-back per quarter, first write wins.
+
+    ``base`` is the learned series before the flexible add-back; never raises.
+    """
+    try:
+        if series.step_minutes != 15 or len(base.p50) != len(series.p50):
+            return
+        state = _alignment_for_basis(coord, basis)
+        buffer = state["buffer"]
+        changed = False
+        for i, (lp, raw) in enumerate(zip(series.p50, base.p50, strict=True)):
+            key = (series.start + i * _QUARTER).astimezone(UTC).isoformat()
+            if key not in buffer:
+                buffer[key] = [float(lp), float(lp) - float(raw)]
+                changed = True
+        while len(buffer) > ALIGNMENT_BUFFER_CAP:
+            del buffer[min(buffer)]
+            changed = True
+        if changed:
+            _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.debug("EMS load alignment not recorded (%s)", err)
+
+
+def _alignment_row(
+    coord: Any, state: dict[str, Any], acc: dict[str, Any], tz: tzinfo
+) -> dict[str, Any] | None:
+    """The row of the closed accumulator day, or None; drops that day's quarters."""
+    day = date.fromisoformat(acc["day"])
+    buffer = state["buffer"]
+    taken = {k: buffer.pop(k) for k in list(buffer) if _local_day(k, tz) <= day}
+    mine = {k: v for k, v in taken.items() if _local_day(k, tz) == day}
+    full = _full_day_quarters(day, tz)
+    if len(mine) != full or int(acc["n"]) != full:
+        return None
+    lp = sum(v[0] for v in mine.values())
+    addback = sum(v[1] for v in mine.values())
+    actual = float(acc["actual_kwh"])
+    champions = getattr(coord, "_ems_issued_champion", {})
+    values = [champions.get(datetime.fromisoformat(k)) for k in mine]
+    champion = None if any(v is None for v in values) else sum(values)
+    denominator = actual + addback
+    return {
+        "day": day.isoformat(),
+        "lp_load_kwh": round(lp, 4),
+        "actual_base_kwh": round(actual, 4),
+        "bias_pct": round(100 * (lp - actual) / actual, 2) if actual > 0 else None,
+        "n_quarters": full,
+        "basis": state["basis"],
+        "addback_kwh": round(addback, 4),
+        "champion_kwh": None if champion is None else round(champion, 4),
+        "lp_over_actual_plus_addback": (
+            round(lp / denominator, 4) if denominator > 0 else None
+        ),
+    }
+
+
+def _accumulate_alignment(
+    coord: Any, result: Any, actual: float, basis: str, tz: tzinfo
+) -> None:
+    """Add one realised base quarter to its day; a later day closes the earlier one.
+
+    Never raises. Shared by flexible and other roles (called before the flex
+    branch of ``teach_load``).
+    """
+    try:
+        state = _alignment_for_basis(coord, basis)
+        start = result.start_utc.astimezone(UTC)
+        day = result.start_utc.astimezone(tz).date()
+        acc = state["acc"]
+        if acc is not None and acc.get("last") and start.isoformat() <= acc["last"]:
+            return  # a quarter is counted once
+        if acc is not None and date.fromisoformat(acc["day"]) > day:
+            return
+        if acc is not None and date.fromisoformat(acc["day"]) < day:
+            row = _alignment_row(coord, state, acc, tz)
+            if row is not None:
+                state["rows"] = [*state["rows"], row][-ALIGNMENT_ROWS:]
+            acc = None
+        if acc is None:
+            acc = state["acc"] = {
+                "day": day.isoformat(),
+                "actual_kwh": 0.0,
+                "n": 0,
+                "last": None,
+            }
+        acc["actual_kwh"] = float(acc["actual_kwh"]) + float(actual)
+        acc["n"] = int(acc["n"]) + 1
+        acc["last"] = start.isoformat()
+        _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.debug("EMS load alignment not accumulated (%s)", err)
+
+
+def load_alignment_rows(coord: Any) -> list[dict[str, Any]]:
+    """The closed-day rows (newest last) for diagnostics; never raises."""
+    try:
+        return [dict(r) for r in restore_load_alignment(coord)["rows"]]
+    except Exception:
+        return []
+
+
 def _score_champion_only(
     coord: Any, day: date, actual: float, champion: float, *, flex: bool = False
 ):
@@ -793,6 +974,7 @@ def teach_load(
         if actual is None:
             return
         _remember_intraday(coord, result.start_utc, actual, issued, tz)
+        _accumulate_alignment(coord, result, actual, load_basis(flex), tz)
         learner = _load_learner(coord)
         learner.record(result.start_utc.astimezone(tz), actual, issued)
         coord.ems_learned = dataclasses.replace(
