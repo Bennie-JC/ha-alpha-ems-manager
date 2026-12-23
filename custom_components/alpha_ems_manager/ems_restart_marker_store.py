@@ -43,6 +43,13 @@ class RestartMarkerStore:
             _LOGGER.debug("restart marker unreadable; cold start", exc_info=True)
             return None
 
+    async def async_remove(self) -> None:
+        """Delete the document of a removed entry; never raises."""
+        try:
+            await self._store.async_remove()
+        except Exception:
+            _LOGGER.debug("restart marker not removed", exc_info=True)
+
     async def async_load_recovery(self) -> Any:
         """Return the stored recovery record, or None; never raises."""
         try:

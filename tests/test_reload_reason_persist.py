@@ -121,3 +121,21 @@ async def test_diagnostics_carry_the_last_reload_reason_block(
     ]
     assert set(block) == {"reason", "changed_keys", "at", "start"}
     assert block["reason"] == "startup"
+
+
+async def test_unload_keeps_the_reason_and_removal_deletes_the_marker_store(
+    hass: HomeAssistant, freezer, mock_config_entry: MockConfigEntry, hass_storage
+) -> None:
+    from custom_components.alpha_ems_manager import async_remove_entry
+
+    await setup_at(hass, freezer, mock_config_entry, START)
+    key = RESTART_MARKER_STORAGE_KEY.format(entry_id=mock_config_entry.entry_id)
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    # An unload without removal persists the reason.
+    assert "reload_reason" in hass_storage[key]["data"]
+
+    await async_remove_entry(hass, mock_config_entry)
+    await hass.async_block_till_done()
+    assert key not in hass_storage
