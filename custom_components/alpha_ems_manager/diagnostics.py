@@ -97,6 +97,7 @@ from .ems.forecast.load_components import (
     HEATING_TOO_FEW_DAYS,
     ComponentBias,
 )
+from .ems.forecast.load_metric import build_load_forecast_metric
 from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
@@ -3646,6 +3647,18 @@ async def async_get_config_entry_diagnostics(
         else None
     )
     report["load_forecast_alignment"] = load_alignment_rows(coordinator)
+    history_rows = getattr(getattr(coordinator, "history", None), "days", None)
+    report["load_forecast_metric"] = build_load_forecast_metric(
+        getattr(coordinator, "forecast_error_trend", None),
+        {
+            day: row.summary
+            for day, row in (
+                history_rows if isinstance(history_rows, dict) else {}
+            ).items()
+            if getattr(row, "summary", None)
+        },
+        today_date,
+    )
     ev_block = getattr(ems_shadow, "ev_shadow_diagnostics", None)
     ev_shadow = ev_block(coordinator) if callable(ev_block) else None
     if ev_shadow is not None:
