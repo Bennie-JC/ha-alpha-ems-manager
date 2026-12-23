@@ -37,12 +37,17 @@ from .const import (
     BOILER_DAILY_DRAW_KWH_TH,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
+    BOILER_HEAT_KWH_EL_PER_K_MAX,
+    BOILER_HEAT_KWH_EL_PER_K_MIN,
     BOILER_LEGIONELLA_EXTRA_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
+    BOILER_LOSS_PER_STEP_MAX,
+    BOILER_LOSS_PER_STEP_MIN,
     BOILER_POWER_LEVELS_KEY,
     BOILER_SETPOINT_MAX_C,
     BOILER_TEMP_RANGE_C,
+    BOILER_THERMAL_KEY,
     CHARGE_CAMPAIGN_HYSTERESIS_KWH,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_AIRCO_HEAT_BELOW_C,
@@ -595,6 +600,32 @@ def _learned_heat_pump_kw(coordinator: Any) -> float | None:
     return float(value) if math.isfinite(value) and value > 0 else None
 
 
+def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | None]:
+    """Learned ``(heat_kwh_el_per_k, loss_per_step)``, each ``None`` when unknown.
+
+    A stored value is clamped to its physical bounds again here, so a hand-edited
+    or older state cannot push the model outside them.
+    """
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_THERMAL_KEY) if isinstance(extra, dict) else None
+    entry = entry if isinstance(entry, dict) else {}
+
+    def pick(key: str, lo: float, hi: float) -> float | None:
+        value = entry.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return min(hi, max(lo, float(value))) if math.isfinite(value) else None
+
+    return (
+        pick(
+            "heat_kwh_el_per_k",
+            BOILER_HEAT_KWH_EL_PER_K_MIN,
+            BOILER_HEAT_KWH_EL_PER_K_MAX,
+        ),
+        pick("loss_per_step", BOILER_LOSS_PER_STEP_MIN, BOILER_LOSS_PER_STEP_MAX),
+    )
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -699,18 +730,20 @@ def _boiler_build(
             for i in range(horizon_steps)
         )
     )
+    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
         t_min_c=t_min,
         t_max_c=t_max,
         start_temp_c=start,
-        loss_per_step=BOILER_LOSS_PER_STEP,
+        loss_per_step=BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=by_step,
         power_max_kw_by_step=by_power,
+        heat_kwh_el_per_k=learned_heat,
     )
 
 

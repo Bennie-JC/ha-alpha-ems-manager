@@ -744,6 +744,7 @@ DEVICE_DEMAND_KEYS = {
     "planning_state",
     "boiler_legionella",
     "boiler_power_levels",
+    "boiler_thermal",
     "role_sources_unmapped",
     "boiler_role",
 }
@@ -818,6 +819,46 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["learning"]["device_demand"]["boiler_power_levels"] == levels
+
+
+async def test_device_demand_exposes_learned_boiler_thermal(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The learned heat-up rate, loss, counts and confidence sit in device_demand."""
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    keys = {
+        "heat_kwh_el_per_k",
+        "loss_per_step",
+        "heating_episodes",
+        "idle_stretches",
+        "idle_transitions",
+        "heat_confidence",
+        "loss_confidence",
+    }
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]["boiler_thermal"]
+    assert block == dict.fromkeys(keys)
+    learned = {
+        "heat_kwh_el_per_k": 0.08,
+        "loss_per_step": 0.003,
+        "heating_episodes": 12,
+        "idle_stretches": 9,
+        "idle_transitions": 70,
+        "heat_confidence": 1.0,
+        "loss_confidence": 1.0,
+        "stray": 1,
+    }
+    state = coordinator.ems_learned
+    coordinator.ems_learned = dataclasses.replace(
+        state, extra={**state.extra, "boiler_thermal": learned}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    got = payload["learning"]["device_demand"]["boiler_thermal"]
+    assert set(got) == keys
+    assert got["heat_kwh_el_per_k"] == 0.08 and got["idle_transitions"] == 70
 
 
 async def test_emergency_reserve_normal_block(
