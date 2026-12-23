@@ -108,7 +108,7 @@ discharge cutoff or the reserve.
 
 ## Performance windows (diagnostics)
 
-`performance_windows` reports four KPIs over the 7, 14 and 30 closed days before today,
+`performance_windows` reports ten KPIs over the 7, 14 and 30 closed days before today,
 read from the stored finance day rows (no new storage; today is never included). Per window:
 `days_requested`, `days_with_data` (days kept), `excluded_days` and `kpis`, each KPI with
 `value`, `n_days`, `status` (`known`|`unknown`) and `reason`.
@@ -126,6 +126,19 @@ read from the stored finance day rows (no new storage; today is never included).
   `wear_eur` is also known.
 - `recurring_cause`: the cause codes flagged by `recurring_faults` with the window as its
   parameter (default stays 7 days); `n_days` excludes days with an unknown cause.
+
+- **Forecast-error KPIs** come from the champion error trend (`load_champion`, `pv_correction`)
+  over the same closed days and do not depend on the finance assumptions:
+  `load_bias_pct`, `pv_bias_pct` (sample-weighted mean of the daily bias) and `load_wape_pct`,
+  `pv_wape_pct` (100 x sum of absolute error / sum of actual). A day stored before the sum of
+  actuals was kept is not counted. WAPE is `unknown` with `mixed_actuals` when a day carries an
+  actual for only part of its samples, and with `zero_actual` when the actual sum is 0.
+- `forecast_regret_share`: sum of `missed_forecast_eur` / sum of `missed_eur` over the equal-assumption
+  days where both are present (a row without `missed_forecast_eur` is not counted; `zero_regret`
+  when the sum of `missed_eur` is 0).
+- `plan_execution_deviation` is always `unknown` with reason `not_recorded_per_day`: no per-day
+  value is stored.
+- Too few counted days gives `unknown` with `not_recorded` (none) or `insufficient_days`, never 0.
 
 The block is read-only: it writes nothing and never touches the inverter's own 10 % discharge
 cutoff or the reserve.
