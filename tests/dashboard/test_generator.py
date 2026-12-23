@@ -38,8 +38,8 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-#: Updated for #3238 (PR #3268): the boiler card and boiler plan markdown were added.
-FULL_HASH = "95402cafe1f443781288962ba9ac96e648d4c09c4474de9ef9e2aa848ebb9e74"
+#: Updated for #3574: the EV view gained the expected EV charging cost card.
+FULL_HASH = "b2d5b0f63c5e5514e047cd4b65d30bcab2eda63e2be973e9c30ecdaf6358c7b8"
 
 
 class _Entry:
