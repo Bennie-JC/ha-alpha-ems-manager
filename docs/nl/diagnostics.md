@@ -433,6 +433,21 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 
 `annualised_eur` is het gemiddelde in EUR per dag met de oorzaak maal 365: een extrapolatie van het venster, geen gemeten jaarcijfer. Een oorzaak is `flagged` als hij op minstens 2 dagen is gezien; voor de markering geldt geen EUR-drempel.
 
+Het blok `regret_attribution` toont waar de dagelijkse regret-euro's naartoe gingen, voor de laatste 7 afgesloten dagen. `days` heeft één item per dag met `date`, `regret_eur`, `forecast_load_eur`, `forecast_pv_eur`, `price_eur`, `non_executable_eur`, `execution_eur`, `model_eur`, `unknown_eur`, `unknown_share`, `status` (`computed` of `unavailable`) en `reason`. Een categorie die niet berekend is (bijvoorbeeld `non_executable` zonder signaal) en elk cijfer van een onbeschikbare dag is `null`, nooit 0. `unknown_share` is `unknown_eur` gedeeld door `regret_eur`. Zonder evidence-store of zonder data is `days` leeg en zegt `regret_attribution.reason` waarom.
+
+`regret_attribution.recurring` markeert categorieën die terugkomen, over de laatste 7 kalenderdagen eindigend op de nieuwste dag:
+
+| Veld | Betekenis |
+| --- | --- |
+| `window_days` | Lengte van het kalendervenster (7). |
+| `min_days` | Aantal dagen dat een categorie gezien moet zijn om gemarkeerd te worden (2). |
+| `days_in_window` | Dagen met een opgeslagen attributie in het venster. |
+| `days_unknown` | Dagen met een onbeschikbare attributie of een `unknown`-aandeel boven 50%; ze tellen als onbekend, nooit als 0. |
+| `categories` | Eén item per categorie met een positief bedrag: `category`, `days_with_category`, `total_eur`, `mean_eur_per_day`, `annualised_eur` en `flagged`. |
+| `reason` | Waarom er geen categorieën zijn, of `null`. |
+
+Alleen `forecast_load`, `forecast_pv`, `price`, `non_executable` en `execution` kunnen gemarkeerd worden; `model` en `unknown` worden getoond maar nooit gemarkeerd. `annualised_eur` is een extrapolatie van het venstersgemiddelde maal 365, geen gemeten jaarcijfer.
+
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
 `base_value` (de basiswaarde van de slijtage, gelijk aan `wear_basis_eur_per_dc_kwh`; `null` zonder afgeleide waarde),
