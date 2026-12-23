@@ -1,0 +1,180 @@
+"""Tests for the compact decision row."""
+
+from __future__ import annotations
+
+import json
+
+from custom_components.alpha_ems_manager.const import DECISION_DAY_MAX_ROW_BYTES
+from custom_components.alpha_ems_manager.ems.insight import decision_row as dr
+from custom_components.alpha_ems_manager.ems.insight.regret_attribution import (
+    CATEGORIES,
+    unavailable_attribution,
+)
+
+
+def _c(value):
+    return {"value": value, "label": "measured"}
+
+
+NC = {"label": "not computed", "reason": "no_samples"}
+
+
+def _q(planned, measured, gap=None):
+    return {
+        "planned_battery_kwh": _c(planned) if planned is not None else NC,
+        "measured_battery_kwh": _c(measured) if measured is not None else NC,
+        "execution_gap": gap,
+    }
+
+
+def _sections():
+    cats = {c: {"value": 0.1 * (i + 1), "basis": "x"} for i, c in enumerate(CATEGORIES)}
+    cats["non_executable"] = NC
+    return {
+        "execution": {
+            "quarters": {
+                "00:00": _q(1.0, 0.8),
+                "00:15": _q(2.0, 0.1, "not_executed"),
+                "00:30": _q(-1.5, -1.0),
+                "00:45": _q(-0.5, None),
+                "01:00": _q(None, 0.4),
+            }
+        },
+        "quarter_history": {
+            "quarters": {
+                "00:00": {"soc_end_pct": 40.0},
+                "00:15": {"soc_end_pct": 12.5},
+                "00:30": {"soc_end_pct": None},
+            }
+        },
+        "attribution": {"split": "computed", "reason": None, "categories": cats},
+        "findings": {
+            "day": {"regret_eur": 1.0, "label": "m", "reason": "dominant_forecast"},
+            "quarters": {
+                "00:00": {
+                    "regret_eur": 0.2,
+                    "label": "m",
+                    "reason": "dominant_forecast",
+                },
+                "00:15": {
+                    "regret_eur": 0.3,
+                    "label": "m",
+                    "reason": "dominant_execution",
+                },
+                "00:30": NC,
+            },
+        },
+    }
+
+
+FINANCE = {
+    "missed_eur": 0.7,
+    "cycles": 0.4,
+    "wear_eur": 0.12,
+    "net_result_eur": 1.5,
+    "tariff": "dynamic",
+}
+EXTERNAL = {
+    "minutes_below_reserve": 15,
+    "load_forecast_bias_pct": -3.2,
+    "load_forecast_wape_pct": 21.0,
+    "pv_forecast_bias_pct": 4.1,
+    "pv_forecast_wape_pct": 30.5,
+    "regime": "post_netting",
+}
+
+
+def _full():
+    return dr.build_decision_row("2026-03-02", _sections(), FINANCE, EXTERNAL)
+
+
+def test_field_set_and_schema() -> None:
+    row = _full()
+    assert tuple(row) == dr.FIELDS
+    assert row["schema"] == dr.SCHEMA == 1
+    assert row["date"] == "2026-03-02"
+    assert row["missed_eur"] == 0.7 and row["tariff"] == "dynamic"
+    assert row["regime"] == "post_netting" and row["minutes_below_reserve"] == 15
+    assert row["lowest_soc_pct"] == 12.5
+    assert row["signals"] == {"dominant_execution": 1, "dominant_forecast": 2}
+
+
+def test_kwh_sums_and_unmeasured_quarter_excluded() -> None:
+    row = _full()
+    assert row["planned_charge_kwh"] == 3.0
+    assert row["planned_discharge_kwh"] == 2.0
+    assert row["executed_charge_kwh"] == 1.3  # 0.8 + 0.1 + 0.4
+    assert row["executed_discharge_kwh"] == 1.0  # the unmeasured quarter is not 0
+    assert row["deviation_quarters"] == 1
+    assert row["reasons"]["unmeasured_quarters"] == "1"
+
+
+def test_regret_categories_equal_attribution_totals() -> None:
+    sections = _sections()
+    row = dr.build_decision_row("2026-03-02", sections, FINANCE, EXTERNAL)
+    cats = sections["attribution"]["categories"]
+    for name in CATEGORIES:
+        expected = cats[name].get("value")
+        assert row["regret_categories"][name] == expected
+    assert row["regret_categories"]["non_executable"] is None
+
+
+def test_unavailable_attribution_is_none_with_reason() -> None:
+    sections = _sections()
+    sections["attribution"] = unavailable_attribution("no_ladder")
+    row = dr.build_decision_row("d", sections, FINANCE, EXTERNAL)
+    assert row["regret_categories"] is None
+    assert row["reasons"]["regret_categories"] == "no_ladder"
+    del sections["attribution"]
+    row = dr.build_decision_row("d", sections, FINANCE, EXTERNAL)
+    assert row["regret_categories"] is None
+    assert row["reasons"]["regret_categories"] == "no_source"
+
+
+def test_day_without_findings() -> None:
+    sections = _sections()
+    del sections["findings"]
+    row = dr.build_decision_row("d", sections, FINANCE, EXTERNAL)
+    assert row["signals"] is None
+    assert row["reasons"]["signals"] == "no_source"
+
+
+def test_empty_sources_give_none_with_reason_never_zero() -> None:
+    row = dr.build_decision_row("d", None, None, None)
+    for name in dr.FIELDS:
+        if name in ("date", "schema", "reasons"):
+            continue
+        assert row[name] is None, name
+        assert row["reasons"][name] in {"no_source"}, name
+
+
+def test_gaps_only_quarters_no_measurement() -> None:
+    sections = {"execution": {"quarters": {"00:00": _q(1.0, None)}}}
+    row = dr.build_decision_row("d", sections)
+    assert row["executed_charge_kwh"] is None
+    assert row["reasons"]["executed_charge_kwh"] == "no_measurement"
+    assert row["planned_charge_kwh"] == 1.0
+
+
+def test_unnecessary_eur_has_no_source() -> None:
+    row = _full()
+    assert row["unnecessary_eur"] is None
+    assert row["reasons"]["unnecessary_eur"] == "no_source"
+
+
+def test_size_and_reason_length() -> None:
+    row = _full()
+    assert len(json.dumps(row)) < DECISION_DAY_MAX_ROW_BYTES
+    empty = dr.build_decision_row("d", None)
+    assert len(json.dumps(empty)) < DECISION_DAY_MAX_ROW_BYTES
+    long = dr.encode_row({"reasons": {"x" * 80: "y" * 80}})
+    ((k, v),) = long["reasons"].items()
+    assert len(k) == len(v) == dr.MAX_REASON_CHARS
+
+
+def test_round_trip_and_unknown_field_dropped() -> None:
+    row = _full()
+    assert dr.decode_row(json.loads(json.dumps(row))) == row
+    assert dr.decode_row({**row, "extra": 1}) == row
+    assert dr.decode_row("nope") is None
+    assert tuple(dr.decode_row({})) == dr.FIELDS

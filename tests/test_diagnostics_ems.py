@@ -1589,3 +1589,12 @@ async def test_evidence_diagnostics_count_stored_findings(
     evidence = report["ems_runtime_store"]["evidence"]
     assert evidence["findings_quarter"] == 2
     assert evidence["findings_day"] == 1
+
+
+def test_decision_row_fields_are_documented() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import FIELDS
+
+    root = Path(__file__).resolve().parent.parent / "docs"
+    inventory = (root / "LEARNED_DATA_INVENTORY.md").read_text(encoding="utf-8")
+    for name in FIELDS:
+        assert f"`{name}`" in inventory, name
