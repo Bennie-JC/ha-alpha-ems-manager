@@ -952,3 +952,38 @@ def test_flex_unmarked_day_of_today_is_finished_as_champion_only():
     _flex_run(coord, run)
     assert _trend_n(coord, "load_champion") == 96
     assert _trend_n(coord, "load_challenger") is None
+
+
+def test_load_day_trend_holds_sum_of_actuals_through_teach_load():
+    coord = _gate_coord()
+    coord.forecast_error_trend = ErrorTrend()
+    coord.runtime_store = _FakeRuntimeStore()
+    _day(coord, 0, actual=0.75)  # made-up non-default actual per quarter
+    _day(coord, 1, quarters=1, actual=0.75)
+    for fid in ("load_champion", "load_challenger"):
+        days = coord.forecast_error_trend.day_actuals("load", fid)
+        assert days == [(date(2026, 3, 2), 96, pytest.approx(72.0), 96)]
+    view = coord.forecast_error_trend.summary(date(2026, 3, 3))
+    champ = view["quantities"]["load"]["load_champion"]["24h"]
+    assert champ["wape_pct"] == pytest.approx(100.0 * 1.25 * 96 / 72.0)
+    stored = coord.runtime_store.doc["forecast_error_trend"]
+    assert ErrorTrend.from_dict(stored).day_actuals("load", "load_champion") == (
+        coord.forecast_error_trend.day_actuals("load", "load_champion")
+    )
+
+
+def test_pv_day_trend_holds_sum_of_actuals():
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(),
+        _ems_issued_pv={},
+        forecast_error_trend=ErrorTrend(),
+        runtime_store=_FakeRuntimeStore(),
+    )
+    d0 = datetime(2026, 6, 1, 9, 0, tzinfo=UTC)
+    for start, actual in ((d0, 0.5), (d0 + timedelta(hours=4), 2.0)):
+        coord._ems_issued_pv[start] = 1.0
+        learned.teach_pv(coord, SimpleNamespace(start_utc=start), actual, _TZ)
+    coord._ems_issued_pv[d0 + timedelta(days=1)] = 0.0
+    learned.teach_pv(coord, SimpleNamespace(start_utc=d0 + timedelta(days=1)), 0.0, _TZ)
+    days = coord.forecast_error_trend.day_actuals("pv", "pv_correction")
+    assert days == [(date(2026, 6, 1), 2, pytest.approx(2.5), 2)]

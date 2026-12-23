@@ -105,3 +105,20 @@ never an estimate.
 
 The block is read-only and changes no setting; it never touches the inverter's own 10 %
 discharge cutoff or the reserve.
+
+## Forecast-error records (storage only)
+
+The champion error trend keeps, per day and per week, the sum of the actual kWh
+and the number of samples that carried an actual, for load and PV. From them a
+window reports `wape_pct` (100 x sum of absolute error / sum of actual). A window
+reports it only when every sample in it carried an actual and the sum is above
+zero; trend data stored before this record existed has no actual sum, so any
+window that contains such a day reports `null` rather than a partial figure.
+
+The finance day row also stores `missed_forecast_eur`, the forecast part of the
+regret split (`missed_planning_eur` is the forecast plus the model threshold).
+It stays empty, with the stored reason, when the split was not computed, and it
+is in no sum and does not change whether a row is complete.
+
+These records are information only. Nothing feeds back into dispatch, the bias
+correction, the 10 % floor or the reserve.

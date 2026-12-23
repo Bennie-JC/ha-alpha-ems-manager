@@ -443,7 +443,11 @@ def test_missed_split_fields_parts_and_failure_reason() -> None:
         },
     }
     values, reasons = day_history.missed_split_fields(regret)
-    assert values == {"missed_execution_eur": 0.25, "missed_planning_eur": 0.1875}
+    assert values == {
+        "missed_execution_eur": 0.25,
+        "missed_planning_eur": 0.1875,
+        "missed_forecast_eur": 0.125,
+    }
     assert reasons == {}
     failed = {
         "split": "unavailable",
@@ -452,11 +456,21 @@ def test_missed_split_fields_parts_and_failure_reason() -> None:
     }
     values, reasons = day_history.missed_split_fields(failed)
     assert set(values.values()) == {None}
-    assert reasons == {"missed_execution_eur": "no_issued_plan"}
+    assert reasons == {
+        "missed_execution_eur": "no_issued_plan",
+        "missed_forecast_eur": "no_issued_plan",
+    }
     _, reasons = day_history.missed_split_fields({"split": "unavailable"})
-    assert reasons == {"missed_execution_eur": "not_computed"}
+    assert reasons == {
+        "missed_execution_eur": "not_computed",
+        "missed_forecast_eur": "not_computed",
+    }
     assert day_history.missed_split_fields(None) == (
-        {"missed_execution_eur": None, "missed_planning_eur": None},
+        {
+            "missed_execution_eur": None,
+            "missed_planning_eur": None,
+            "missed_forecast_eur": None,
+        },
         {},
     )
 
@@ -832,3 +846,13 @@ def test_baseline_gap_identity_collects_wear_stored_and_load_basis():
     assert row.baseline_gap_eur == pytest.approx(
         load_basis - no_battery + wear - stored
     )
+
+
+def test_missed_forecast_eur_roundtrip_and_old_row_decodes_none() -> None:
+    row = day_history.decode_row({"date": "2027-01-05", "missed_forecast_eur": 0.125})
+    assert row is not None and row.missed_forecast_eur == 0.125
+    again = day_history.decode_row(day_history.encode_row(row))
+    assert again is not None and again.missed_forecast_eur == 0.125
+    old = day_history.decode_row({"date": "2027-01-04", "missed_planning_eur": 0.2})
+    assert old is not None and old.missed_forecast_eur is None
+    assert "missed_forecast_eur" not in day_history.AGGREGATE_EXTRA_FIELDS
