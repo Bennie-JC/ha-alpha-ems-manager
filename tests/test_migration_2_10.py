@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH as KEY,
 )
 from custom_components.alpha_ems_manager.const import (
+    CONF_EV_CONTROL_STAGE,
     DOMAIN,
     LEGACY_UNTOUCHED_WEAR_DEFAULT,
 )
@@ -32,7 +33,7 @@ def _entry(hass, options):
 async def test_untouched_default_is_dropped_and_backed_up(hass: HomeAssistant) -> None:
     entry = _entry(hass, {KEY: LEGACY_UNTOUCHED_WEAR_DEFAULT, "other": 1})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 11
+    assert entry.minor_version == 12
     assert KEY not in entry.options
     assert entry.options["other"] == 1
     assert entry.options["migration_backup"]["dropped"] == [
@@ -45,7 +46,7 @@ async def test_untouched_default_is_dropped_and_backed_up(hass: HomeAssistant) -
 async def test_other_stored_values_survive(hass: HomeAssistant, value) -> None:
     entry = _entry(hass, {KEY: value})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 11
+    assert entry.minor_version == 12
     assert entry.options[KEY] == value
     assert "migration_backup" not in entry.options
 
@@ -66,7 +67,8 @@ async def test_the_step_is_idempotent(hass: HomeAssistant) -> None:
     _migrate_2_9_to_2_10(hass, entry)
     assert dict(entry.options) == first
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == first
+    # The later 2.11 -> 2.12 step only adds ``ev_control_stage``.
+    assert dict(entry.options) == {**first, CONF_EV_CONTROL_STAGE: "shadow"}
 
 
 def _resolution(options):
