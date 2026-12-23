@@ -438,7 +438,15 @@ def test_gate_status_maps_override_and_missing():
     assert status("override", "missing") == "missing"
     assert status("confirmed", "announced") == "announced"
     assert status("confirmed", reasons=("unconfirmed_supplier_profile:x",)) == (
-        "assumed"
+        "missing"
+    )
+    assert (
+        status(
+            "confirmed",
+            "announced",
+            reasons=("unconfirmed_supplier_profile:purchase_markup",),
+        )
+        == "missing"
     )
     assert status("confirmed", reasons=("unconfirmed_supplier_profile",)) == "missing"
 
