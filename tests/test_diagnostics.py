@@ -107,6 +107,7 @@ async def test_diagnostics_report_every_documented_section(
         "advice",
         # Bounded forecast bias correction per quantity (load, pv).
         "bias_correction",
+        "bias_evidence",
         "load_forecast_alignment",
         # Seven-day double-counting verdict for the LP load series (#3658).
         "load_double_count_check",
@@ -785,6 +786,30 @@ async def test_load_components_block_reports_every_state(
     assert block["heating"]["forecast_kwh_next_24h"] == 4.8
     assert block["boiler"]["bias"] == 1.0
     assert "entity" not in json.dumps(block)
+
+
+async def test_bias_evidence_block_is_exposed_and_never_applied(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The passive flex evidence appears next to bias_correction (#3659)."""
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    coordinator.bias_evidence_rows = [
+        {"day": "2027-01-05", "eligible": True, "forecast_share": 0.8, "bias_pct": 3.0}
+    ]
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: {"sensor.synthetic_boiler": "boiler"}},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["bias_evidence"]
+    assert block["route"] == "flex"
+    assert block["evidence_days"] == 1
+    assert block["required_days"] == 5
+    assert block["applied"] is False
+    assert block["days"][0]["day"] == "2027-01-05"
 
 
 async def test_bias_correction_load_reason_follows_flex_role_options(

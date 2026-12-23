@@ -292,6 +292,52 @@ def forecast_day_eligible(regret: Any) -> bool:
     return mine / total >= BIAS_MIN_FORECAST_SHARE
 
 
+#: Evidence days kept for the passive flex-route collector (most recent).
+BIAS_EVIDENCE_RETENTION = 30
+
+
+def _forecast_share(regret: Any) -> float | None:
+    """Share of the forecast component in the summed components, or None."""
+    comps = regret.get("components") if isinstance(regret, Mapping) else None
+    if not isinstance(comps, Mapping):
+        return None
+    values = []
+    for name in ("execution", "forecast", "model_threshold"):
+        cell = comps.get(name)
+        v = _finite(cell.get("value")) if isinstance(cell, Mapping) else None
+        if v is None:
+            return None
+        values.append(abs(v))
+    total = sum(values)
+    return round(values[1] / total, 4) if total > 0 else None
+
+
+def collect_flex_evidence(regret: Any, day_bias: float | None) -> dict[str, Any]:
+    """One evidence row of a closed day on the flex route (pure, never applied).
+
+    ``day_bias`` is the champion-trend bias of the day (base series, in percent,
+    forecast - actual). A day without a computed regret split, without a bias
+    figure or with a non-dominant forecast component is not eligible.
+    """
+    share = _forecast_share(regret)
+    bias = _finite(day_bias)
+    reason: str | None = None
+    if not isinstance(regret, Mapping):
+        reason = "no_regret_record"
+    elif regret.get("split") != "computed":
+        reason = "split_not_computed"
+    elif not forecast_day_eligible(regret):
+        reason = "forecast_not_dominant"
+    elif bias is None:
+        reason = "no_bias_figure"
+    return {
+        "eligible": reason is None,
+        "forecast_share": share,
+        "bias_pct": None if bias is None else round(bias, 3),
+        **({"reason": reason} if reason else {}),
+    }
+
+
 @dataclass(frozen=True)
 class BiasCorrection:
     """The correction of one quantity (pure, JSON-safe)."""

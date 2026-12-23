@@ -37,6 +37,7 @@ RUNTIME_LEARNING_KEYS = (
     "capacity_trend",
     "advice_state",
     "bias_correction",
+    "bias_evidence",
     "load_alignment",
     "reserve_raise",
     "backup_reserve",
