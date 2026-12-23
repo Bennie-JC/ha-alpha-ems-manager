@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Energy-balance monitor: a failed, non-gross check right after a house-load step (more than 150 W since the previous check) is attributed to the new `load_transition` regime. It no longer advances the consecutive-failure counter that gates the warning, and is counted in `load_transition_failures`. Sustained or gross imbalances still warn after the same three checks; the tolerance is unchanged.
+
 ## [1.0.0-beta.96]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.96.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.96.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler, and the legionella protection is unchanged.
