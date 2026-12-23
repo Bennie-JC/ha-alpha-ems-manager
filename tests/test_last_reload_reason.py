@@ -124,6 +124,23 @@ async def test_unload_names_entry_reload_ha_stop_or_keeps_the_pending_record():
     assert hass.data[LAST_RELOAD_REASON_DATA_KEY][ENTRY] == pending
 
 
+async def test_unload_persists_the_decided_reason_in_the_restart_marker():
+    """The real unload hands the decided record to the persisted writer."""
+    hass, _, saved = await _unload({})
+    saved.assert_awaited_once_with(
+        hass, ENTRY, hass.data[LAST_RELOAD_REASON_DATA_KEY][ENTRY]
+    )
+    assert saved.await_args.args[2]["reason"] == "entry_reload"
+
+    hass, _, saved = await _unload({}, stopping=True)
+    assert saved.await_args.args[2]["reason"] == "ha_stop"
+
+    pending = build_record("options_update", T0, ["a", "b"])
+    hass, _, saved = await _unload({LAST_RELOAD_REASON_DATA_KEY: {ENTRY: pending}})
+    saved.assert_awaited_once_with(hass, ENTRY, pending)
+    assert saved.await_args.args[2]["changed_keys"] == ["a", "b"]
+
+
 async def test_a_failing_record_write_never_breaks_the_unload():
     class _Broken(dict):
         def setdefault(self, *a):
