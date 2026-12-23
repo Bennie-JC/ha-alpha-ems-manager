@@ -44,11 +44,11 @@ from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.efficiency_resolve import next_last_trusted
 from ..ems.forecast.error_trend import (
+    BIAS_EVIDENCE_RETENTION,
+    BIAS_MIN_EVIDENCE_DAYS,
     LOAD_CHAMPION_ID,
     PV_CORRECTION_ID,
     BiasCorrectionState,
-    BIAS_EVIDENCE_RETENTION,
-    BIAS_MIN_EVIDENCE_DAYS,
     ErrorTrend,
     collect_flex_evidence,
     forecast_day_eligible,

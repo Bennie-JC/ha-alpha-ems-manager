@@ -23,7 +23,6 @@ from custom_components.alpha_ems_manager.ems_runner import _bias_scaled
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from tests.test_ems_load_alignment import (
     DAY,
-    TZ,
     _close,
     _prepared,
     _refresh,
