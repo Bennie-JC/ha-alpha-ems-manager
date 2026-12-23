@@ -209,6 +209,7 @@ solar + grid import + discharge  ≈  house load + charge + grid export
 | `tolerance_reason` | Why the allowance is that size |
 | `failed_samples` vs `skipped_incoherent_samples` | Many skipped = a slow source, not a fault |
 | `source_time_skew_seconds` | Near 90 seconds means one source polls far more slowly |
+| `load_transition_failures` | Failed checks right after a house-load step (more than 150 W since the previous check): meter skew, counted here and not towards the warning. A gross residual still counts. They show under `load_transition` in `failed_samples_by_regime` |
 
 **An inverted sign is unmissable:** the residual is then ten to twenty times its allowance.
 A moderate overshoot points more at different measurement boundaries in your installation

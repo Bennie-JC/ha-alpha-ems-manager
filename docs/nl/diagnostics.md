@@ -209,6 +209,7 @@ zon + netinkoop + ontlading  ≈  huisverbruik + lading + teruglevering
 | `tolerance_reason` | Waarom de toegestane marge zo groot is |
 | `failed_samples` vs `skipped_incoherent_samples` | Veel overgeslagen = een trage bron, geen fout |
 | `source_time_skew_seconds` | Zit dit tegen de 90 seconden aan, dan polt één bron veel langzamer |
+| `load_transition_failures` | Mislukte controles vlak na een sprong in het huisverbruik (meer dan 150 W sinds de vorige controle): meterverschil, hier geteld en niet meegeteld voor de waarschuwing. Een grof verschil telt wel mee. Ze staan onder `load_transition` in `failed_samples_by_regime` |
 
 **Een omgekeerd teken valt meteen op:** het verschil is dan tien tot twintig keer de
 toegestane marge. Een matige overschrijding wijst eerder op verschillende meetgrenzen in

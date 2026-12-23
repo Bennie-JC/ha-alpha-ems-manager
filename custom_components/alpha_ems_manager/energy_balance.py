@@ -59,11 +59,13 @@ from .const import (
     BALANCE_CONVERSION_LOSS_FRACTION,
     BALANCE_GROSS_FAULT_FLOOR_W,
     BALANCE_GROSS_FAULT_MULTIPLE,
+    BALANCE_LOAD_STEP_W,
     BALANCE_MAX_SOURCE_AGE_SECONDS,
     BALANCE_MAX_SOURCE_SKEW_SECONDS,
     BALANCE_METERING_TOLERANCE,
     BALANCE_MODE_ACTIVE_W,
     BALANCE_REGIME_COMMAND_TRANSITION,
+    BALANCE_REGIME_LOAD_TRANSITION,
     BALANCE_REGIME_STEADY_STATE,
     BALANCE_SUSTAINED_FAILURES,
     BALANCE_TRANSITION_SECONDS,
@@ -484,6 +486,9 @@ class BalanceSample:
     #: How far the setpoint moved at that write, signed, in kW. ``None`` for the
     #: same reason.
     setpoint_delta_kw_since_previous: float | None = None
+    #: How far the house load moved since the previous sample, signed, in watts.
+    #: ``None`` when there is no previous reading.
+    house_load_delta_w_since_previous: float | None = None
 
     @property
     def regime(self) -> str:
@@ -502,7 +507,15 @@ class BalanceSample:
         dispatch deadband. The second clause catches the sample immediately after
         a large step even if the write is already outside the window, and the
         first catches the settling that follows a small one.
+
+        A house-load step larger than ``BALANCE_LOAD_STEP_W`` is checked first
+        and wins over both: the grid meter and the inverter register refresh a
+        few seconds apart, so the step leaves a skew residual whatever the
+        battery did.
         """
+        load_delta = self.house_load_delta_w_since_previous
+        if load_delta is not None and abs(load_delta) > BALANCE_LOAD_STEP_W:
+            return BALANCE_REGIME_LOAD_TRANSITION
         elapsed = self.seconds_since_dispatch_write
         if elapsed is not None and elapsed <= BALANCE_TRANSITION_SECONDS:
             return BALANCE_REGIME_COMMAND_TRANSITION
@@ -575,6 +588,11 @@ class BalanceSample:
                 if self.setpoint_delta_kw_since_previous is None
                 else round(self.setpoint_delta_kw_since_previous, 3)
             ),
+            "house_load_delta_w_since_previous": (
+                None
+                if self.house_load_delta_w_since_previous is None
+                else round(self.house_load_delta_w_since_previous, 1)
+            ),
         }
         if self.flows is not None:
             payload["flows_w"] = {
@@ -616,6 +634,7 @@ def evaluate_balance(
     *,
     seconds_since_dispatch_write: float | None = None,
     setpoint_delta_kw_since_previous: float | None = None,
+    house_load_delta_w_since_previous: float | None = None,
 ) -> BalanceSample | None:
     """Evaluate the balance identity, or return ``None`` if it cannot be.
 
@@ -700,6 +719,7 @@ def evaluate_balance(
         coherence=coherence,
         seconds_since_dispatch_write=seconds_since_dispatch_write,
         setpoint_delta_kw_since_previous=setpoint_delta_kw_since_previous,
+        house_load_delta_w_since_previous=house_load_delta_w_since_previous,
     )
 
 
@@ -795,6 +815,9 @@ class BalanceMonitor:
     #: up the overall rate can be read apart. beta.34.
     passed_by_regime: dict[str, int] = field(default_factory=dict)
     failed_by_regime: dict[str, int] = field(default_factory=dict)
+    #: Failed samples taken right after a house-load step. Non-gross ones do not
+    #: advance ``consecutive_failures``; they are counted here instead.
+    load_transition_failures: int = 0
     #: Eligible failures per AC-power band, and the overshoot accumulated in each.
     failed_by_power_band: dict[str, int] = field(default_factory=dict)
     excess_sum_by_power_band: dict[str, float] = field(default_factory=dict)
@@ -909,6 +932,13 @@ class BalanceMonitor:
                 or sample.excess_w > self.worst_excess_sample.excess_w
             ):
                 self.worst_excess_sample = sample
+            if sample.regime == BALANCE_REGIME_LOAD_TRANSITION:
+                self.load_transition_failures += 1
+                if not sample.gross_fault_suspected:
+                    # Meter skew after a load step: like a skipped sample, it
+                    # neither advances nor resets the debounce counter. A gross
+                    # residual still counts, so it is never hidden by a step.
+                    return outcome
             self.consecutive_failures += 1
             self.worst_consecutive_failures = max(
                 self.worst_consecutive_failures, self.consecutive_failures
@@ -978,6 +1008,7 @@ class BalanceMonitor:
             # beta.34. The two populations, and the rate over the quiet one. The
             # overall rate above is unchanged and stays the comparable series.
             "failed_samples_by_regime": dict(self.failed_by_regime),
+            "load_transition_failures": self.load_transition_failures,
             "passed_samples_by_regime": dict(self.passed_by_regime),
             "pass_rate_steady_state": (
                 None
@@ -987,7 +1018,9 @@ class BalanceMonitor:
             "regime_basis": (
                 "command_transition when the battery setpoint was written within "
                 f"{BALANCE_TRANSITION_SECONDS:.0f}s or moved by more than "
-                f"{DISPATCH_POWER_DEADBAND_KW:.2f} kW; steady_state otherwise"
+                f"{DISPATCH_POWER_DEADBAND_KW:.2f} kW; load_transition when the "
+                f"house load moved by more than {BALANCE_LOAD_STEP_W:.0f} W since "
+                "the previous sample (checked first); steady_state otherwise"
             ),
             # Residual shape. Reporting only: nothing here gates control, and
             # the reason it does not is worth stating plainly. Where house load

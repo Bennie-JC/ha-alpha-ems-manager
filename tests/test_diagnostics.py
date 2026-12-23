@@ -443,6 +443,7 @@ async def test_energy_balance_diagnostics_expose_the_robustness_counters(
         "pass_rate_basis",
         "consecutive_failures",
         "worst_consecutive_failures",
+        "load_transition_failures",
         "sustained_failure_threshold",
         "max_allowed_skew_seconds",
         "max_allowed_age_seconds",
@@ -511,6 +512,30 @@ async def test_the_reported_mode_cannot_contradict_the_last_sample(
         assert balance["last_sample"] is None
     else:
         assert balance["active_balance_mode"] == balance["last_sample"]["mode"]
+
+
+async def test_the_load_step_delta_is_pinned_in_the_sample_payloads(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """``house_load_delta_w_since_previous`` rides on both sample dicts."""
+    from custom_components.alpha_ems_manager.energy_balance import evaluate_balance
+    from custom_components.alpha_ems_manager.normalization import PowerFlows
+
+    coordinator = setup_integration.runtime_data
+    sample = evaluate_balance(
+        PowerFlows(1000.0, 0.0, 0.0, 0.0, 600.0, 0.0),
+        house_load_delta_w_since_previous=400.0,
+    )
+    assert sample is not None and not sample.within_tolerance
+    coordinator.last_balance = sample
+    coordinator.balance.record(sample)
+
+    balance = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "energy_balance"
+    ]
+    assert balance["last_sample"]["house_load_delta_w_since_previous"] == 400.0
+    assert balance["last_failed_sample"]["house_load_delta_w_since_previous"] == 400.0
+    assert balance["load_transition_failures"] == 1
 
 
 async def test_learned_days_agrees_with_the_learning_days_data(
