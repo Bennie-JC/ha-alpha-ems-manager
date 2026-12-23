@@ -106,6 +106,30 @@ never an estimate.
 The block is read-only and changes no setting; it never touches the inverter's own 10 %
 discharge cutoff or the reserve.
 
+## Performance windows (diagnostics)
+
+`performance_windows` reports four KPIs over the 7, 14 and 30 closed days before today,
+read from the stored finance day rows (no new storage; today is never included). Per window:
+`days_requested`, `days_with_data` (days kept), `excluded_days` and `kpis`, each KPI with
+`value`, `n_days`, `status` (`known`|`unknown`) and `reason`.
+
+- **Equal assumptions.** The reference day is the newest day of the window with
+  `wear_rate_eur_per_dc_kwh`, `stored_value_rate_eur_kwh` and `efficiency_source` all present.
+  A day that differs from it in any of the three, or lacks one, is excluded and counted in
+  `excluded_days`. The reserve is not stored in the row and is not compared.
+- **Minimum.** Fewer than 3 usable days gives `unknown`, a null `value` and a reason
+  (`insufficient_days`, `insufficient_days_with_value`, `no_rows_in_window`,
+  `no_reference_day`). A missing field is never counted as zero.
+- `regret_eur_per_day`: mean of `missed_eur`. `execution_regret_eur_per_day`: mean of
+  `missed_execution_eur`.
+- `net_saving_after_wear_eur`: sum of `net_result_eur` (already after wear) over the days where
+  `wear_eur` is also known.
+- `recurring_cause`: the cause codes flagged by `recurring_faults` with the window as its
+  parameter (default stays 7 days); `n_days` excludes days with an unknown cause.
+
+The block is read-only: it writes nothing and never touches the inverter's own 10 % discharge
+cutoff or the reserve.
+
 ## Forecast-error records (storage only)
 
 The champion error trend keeps, per day and per week, the sum of the actual kWh

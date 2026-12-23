@@ -31,9 +31,11 @@ def _date(day: FinanceDay) -> date | None:
         return None
 
 
-def _block(reason: str | None, **extra: Any) -> dict[str, Any]:
+def _block(
+    reason: str | None, window_days: int = RECURRING_WINDOW_DAYS, **extra: Any
+) -> dict[str, Any]:
     block: dict[str, Any] = {
-        "window_days": RECURRING_WINDOW_DAYS,
+        "window_days": window_days,
         "min_days": RECURRING_MIN_DAYS,
         "days_in_window": 0,
         "days_unknown": 0,
@@ -45,11 +47,14 @@ def _block(reason: str | None, **extra: Any) -> dict[str, Any]:
 
 
 def recurring_faults(
-    days: Iterable[FinanceDay], reference: date | None = None
+    days: Iterable[FinanceDay],
+    reference: date | None = None,
+    window_days: int = RECURRING_WINDOW_DAYS,
 ) -> dict[str, Any]:
     """Per cause: days with it, mean EUR per day, annualised EUR and the flag.
 
     ``reference`` defaults to the newest sealed day; later rows are ignored.
+    ``window_days`` defaults to 7 (``RECURRING_WINDOW_DAYS``).
     """
     dated: dict[date, FinanceDay] = {}
     for d in days:
@@ -57,9 +62,9 @@ def recurring_faults(
         if parsed is not None and (reference is None or parsed <= reference):
             dated[parsed] = d
     if not dated:
-        return _block("no sealed finance days stored yet")
+        return _block("no sealed finance days stored yet", window_days)
     newest = max(dated)
-    start = newest - timedelta(days=RECURRING_WINDOW_DAYS - 1)
+    start = newest - timedelta(days=window_days - 1)
     window = [v for k, v in sorted(dated.items()) if k >= start]
     unknown = sum(
         1 for d in window if not d.fault_causes and d.reasons.get("fault_causes")
@@ -84,6 +89,7 @@ def recurring_faults(
         )
     return _block(
         None if causes else "no fault cause in the window",
+        window_days,
         days_in_window=len(window),
         days_unknown=unknown,
         causes=causes,
