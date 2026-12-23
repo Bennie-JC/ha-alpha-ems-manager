@@ -1094,6 +1094,7 @@
         "learning_in_progress": "The system is still learning this value, so it is not available yet.",
         "plan_not_available": "There is no current plan to take this value from.",
         "not_planned": "Nothing is planned for this period.",
+        "ev_shadow_only": "EV charging is only planned in shadow mode, so the live plan holds no EV need. See the EV charge plan sensor.",
         "invalid_options": "The boiler planning options are invalid, so the boiler is not planned.",
         "no_temperature_signal": "There is no usable boiler temperature reading, so the boiler is not planned.",
         "legionella_unreachable": "The boiler cannot reach the legionella temperature within the planning horizon, so the boiler is not planned.",

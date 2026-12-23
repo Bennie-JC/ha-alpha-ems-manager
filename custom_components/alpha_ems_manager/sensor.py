@@ -107,12 +107,14 @@ from .const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
     DECISION_MODEL_SELF_CONSUME,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
+    DEFAULT_EV_CONTROL_STAGE,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
@@ -125,6 +127,7 @@ from .const import (
     ECONOMIC_CHARGE_SOURCE_MIXED,
     ECONOMIC_CHARGE_SOURCE_NONE,
     ECONOMIC_EUR_PRECISION,
+    EV_CONTROL_STAGE_SHADOW,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_STATE_ARMED,
@@ -221,6 +224,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .data_provider.measured import measured_load_today
+from .data_provider.reasons import REASON_EV_SHADOW_ONLY, REASON_NOT_PLANNED
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
@@ -293,6 +297,7 @@ from .sensor_provider import (
     payback_reading,
     realised_savings,
     realised_savings_attributes,
+    reason_payload,
     sealed_wear_rate_range,
     unavailable_reason,
     unconfirmed_components,
@@ -4074,9 +4079,34 @@ def _component_reason(
     key = _COMPONENT_REASON_KEYS.get(component or "")
     if key is None:
         return attrs
-    return _with_value_reason(
+    attrs = _with_value_reason(
         coordinator, key, attrs, _expectation_field(field, component)
     )
+    if component == "ev" and attrs.get("unavailable_reason") == REASON_NOT_PLANNED:
+        _mark_ev_shadow_only(coordinator, attrs)
+    return attrs
+
+
+def _mark_ev_shadow_only(
+    coordinator: AlphaEmsCoordinator, attrs: dict[str, Any]
+) -> None:
+    """Say ``ev_shadow_only`` while EV is planned in the shadow stage only.
+
+    Runs only after the reason is ``not_planned`` (EV configured, no live
+    value). The state stays unknown; the shadow total is an attribute.
+    """
+    try:
+        stage = ev_options(coordinator).get(
+            CONF_EV_CONTROL_STAGE, DEFAULT_EV_CONTROL_STAGE
+        )
+        view = _ev_view(coordinator)
+        total = None if view is None else view.total_kwh
+    except Exception:  # an attribute never breaks the sensor
+        return
+    if stage != EV_CONTROL_STAGE_SHADOW or total is None:
+        return
+    _write_reason(attrs, reason_payload(REASON_EV_SHADOW_ONLY))
+    attrs["shadow_planned_kwh"] = _round(total)
 
 
 def _boiler_legionella_in_horizon(coordinator: AlphaEmsCoordinator) -> bool:
