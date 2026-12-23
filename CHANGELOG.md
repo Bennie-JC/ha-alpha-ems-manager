@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.96]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.96.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.96.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler, and the legionella protection is unchanged.
+
+### Financial hold fixes
+
+- The financial reserve hold survives a night charge and the 12 h raise limit until the valuable discharge; the raise is refreshed after the limit. (#3587, #3592)
+- While the LP does not steer, the effective battery state is reported instead of `hold` (next action, reason, explanation). (#3557, #3565)
+- Fix for the hold sequence of #3558. (#3558, #3566)
+- `quarter_history` gains `steering` and `battery_held`, and books `native` instead of `hold` for quarters the LP did not steer. (#3559, #3560, #3575)
+- Replay regression test: the 22-12 financial hold sequence through the real handover call site. (#3526, #3577)
+- Diagnostics flag quarters where the SoC falls while the plan says hold and no hold was written. (#3527, #3600)
+
+### EV shadow (nothing is sent to the charger or the car)
+
+- Hard EV shadow gate: no charger or car service call can be sent by default. (#3512, #3522)
+- EV connected state from a status sensor (`ev_state_entity`). (#3513, #3524)
+- EV energy registered from power, reconciled with the lifetime counter without double counting. (#3514, #3523)
+- Pin that EV is never a flex role and never subtracted twice. (#3515, #3521, #3602)
+- Unified EV permit key: `permit_ev`, with `ev_control_enabled` as legacy fallback. (#3516, #3528)
+- Stale parked-car SoC tolerated with an explicit age, falling back to the manual need, never 0. (#3517, #3540)
+- LP-neutral shadow charge plan with expected cost. (#3518, #3550)
+- EV shadow fields in diagnostics and docs (EN/NL). (#3519, #3578)
+- Options UI, EN/NL translations and dashboard card for the EV shadow. (#3520, #3574)
+- `ev_shadow_joint_enabled` option (default off). (#3529, #3588)
+- Versioned store for learned EV charge sessions that survives upgrades. (#3530, #3539)
+- Pure `explain_destination` function with a value per kWh per alternative. (#3531, #3538)
+- Separate shadow joint problem (battery, boiler, EV, export) beside the executed LP. (#3532, #3593)
+- Pure estimator of the expected EV need for a non-daily charging pattern. (#3533, #3541)
+- Minimum charge current (6 A x 3 phases) modelled in the shadow EV, with a count of sub-minimum steps. (#3534, #3598)
+- Learned EV expectation feeds the shadow EV need; the departure SoC stays a hard minimum. (#3535, #3601)
+- Shadow joint result in diagnostics (net cost, EV kWh, per-device split). (#3536, #3596)
+- Additive decision-destination sensor fed by the shadow joint result, with a field-name doc. (#3537, #3597)
+- Extended charge session record with optional plug-in, unplug, window and SoC fields. (#3542, #3556)
+- Pure connection tracker turning charger status into plug-in and unplug windows. (#3543, #3551)
+- Measured windows attached to charge runs. (#3544, #3563)
+- Measured window in the session expectation, never assumed. (#3545, #3564)
+- Live recording of plug-in, unplug and charge sessions into the session store. (#3546, #3572)
+- EV session window evidence in diagnostics, with the learned-data fields documented. (#3547, #3589)
+
+### Boiler shadow (nothing is sent to the boiler; legionella unchanged)
+
+- Diagnostics: boiler role evidence block. (#3579, #3591)
+- Finance day rows: realised boiler energy and cost. (#3580, #3590)
+- Planner uses the measured daily demand and keeps legionella runs out of the learned value. (#3581, #3603)
+- Boiler sensors: single source of truth, resolver, double-count validation and config migration. (#3582, #3595)
+- Water temperature stored per quarter in the day store. (#3583, #3594)
+- Boiler options page: choose the energy and power sensors (EN/NL). (#3584, #3604)
+- Planner learns the heat-pump power level and never plans a normal heating quarter above it. (#3585, #3605)
+- Self-learning of heat-up rate and standing loss from the sub-meter and the stored water temperature. (#3586, #3606)
+
+### Tariffs
+
+- Frank Energie dynamic 2027 `fixed_monthly` set to 7.00 as an unconfirmed (assumed) value. (#3548, #3549, #3552, #3562)
+- Guard test: unconfirmed or missing Zonneplan and NextEnergy components are never used as reliable. (#3553, #3567)
+- Year-boundary replay with the real catalogue: tariff switch at 23:00 UTC on 31-12. (#3554, #3568)
+- A plan running over midnight across the year boundary is priced per quarter and blocked without user terms, with no SoC jump. (#3555, #3573)
+- Frank Energie dynamic 2027 feed-in is max(market + 0.01815 EUR/kWh, 50 % of the bare supply tariff). (#3569, #3570, #3571, #3576)
+
+### Tests
+
+- Pin that EV is never a flex role and never subtracted twice. (#3515)
+- Winter charge cycle replayed through the financial hold handover. (#3599)
+
 ## [1.0.0-beta.95]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.95.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.95.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. Includes the 1.0.0-beta.94.1 restart gate fix (#3456, #3502).
