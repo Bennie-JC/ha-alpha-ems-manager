@@ -63,6 +63,9 @@ class BoilerBufferLoad:
     draw_kwh_th: tuple[float, ...]
     legionella_min_c: float = 60.0
     legionella_by_step: int | None = None
+    #: Optional per-step electrical bound (kW); ``None`` = ``power_max_kw`` each
+    #: step. ``power_max_kw`` itself still drives ``is_reachable``.
+    power_max_kw_by_step: tuple[float, ...] | None = None
     cop_heating_params: CopParams = DEFAULT_COP_HEATING
     slack_penalty_eur_per_c: float = 1000.0
     name: str = "boiler_buffer"
@@ -112,6 +115,16 @@ class BoilerBufferLoad:
             raise ValueError("slack_penalty_eur_per_c must be > 0")
         if self.legionella_min_c > self.t_max_c:
             raise ValueError("legionella_min_c must be <= t_max_c")
+        by = self.power_max_kw_by_step
+        if by is not None:
+            by = tuple(by)
+            if len(by) != self.steps:
+                raise ValueError(f"power_max_kw_by_step must have {self.steps} entries")
+            for i, v in enumerate(by):
+                _finite(f"power_max_kw_by_step[{i}]", v)
+                if v < 0:
+                    raise ValueError("power_max_kw_by_step must be >= 0")
+            object.__setattr__(self, "power_max_kw_by_step", by)
         k = self.legionella_by_step
         if k is not None and (
             isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= self.steps
@@ -174,7 +187,14 @@ class BoilerBufferLoad:
         if k is not None and k <= n:
             temp[k] = (self.legionella_min_c, _INF)
             slack[k] = (0.0, 0.0)
-        return [(0.0, self.power_max_kw)] * n + temp + slack
+        by = self.power_max_kw_by_step
+        if by is None:
+            power = [(0.0, self.power_max_kw)] * n
+        else:
+            power = [
+                (0.0, by[t] if t < len(by) else self.power_max_kw) for t in range(n)
+            ]
+        return power + temp + slack
 
     def rows(self, n: int, offset: int) -> list[LoadRow]:
         rows: list[LoadRow] = []

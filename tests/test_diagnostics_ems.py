@@ -743,6 +743,7 @@ DEVICE_DEMAND_KEYS = {
     "share_sum",
     "planning_state",
     "boiler_legionella",
+    "boiler_power_levels",
     "role_sources_unmapped",
     "boiler_role",
 }
@@ -787,6 +788,36 @@ async def test_device_demand_boiler_role_block_shape_and_no_ids(
     assert "sensor.secret_boiler_power" not in repr(
         payload["learning"]["device_demand"]
     )
+
+
+async def test_device_demand_exposes_learned_boiler_power_levels(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The learned boiler levels and counts sit nested in device_demand."""
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]["boiler_power_levels"]
+    assert block == {
+        "heat_pump_kw": None,
+        "element_kw": None,
+        "heat_pump_quarters": None,
+        "element_quarters": None,
+    }
+    levels = {
+        "heat_pump_kw": 0.55,
+        "element_kw": 2.4,
+        "heat_pump_quarters": 30,
+        "element_quarters": 4,
+    }
+    state = coordinator.ems_learned
+    coordinator.ems_learned = dataclasses.replace(
+        state, extra={**state.extra, "boiler_power_levels": levels}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["learning"]["device_demand"]["boiler_power_levels"] == levels
 
 
 async def test_emergency_reserve_normal_block(

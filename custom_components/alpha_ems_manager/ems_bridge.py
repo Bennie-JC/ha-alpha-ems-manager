@@ -165,6 +165,8 @@ class BoilerInputs:
     draw_kwh_th: tuple[float, ...]
     legionella_min_c: float
     legionella_by_step: int | None
+    # Per-step electrical bound; ``None`` keeps ``power_max_kw`` on every step.
+    power_max_kw_by_step: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -1169,6 +1171,11 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
             draw_kwh_th=tuple(boiler.draw_kwh_th[:steps]),
             legionella_min_c=boiler.legionella_min_c,
             legionella_by_step=boiler.legionella_by_step,
+            power_max_kw_by_step=(
+                None
+                if boiler.power_max_kw_by_step is None
+                else tuple(boiler.power_max_kw_by_step[:steps])
+            ),
         )
     except ValueError:
         return None
