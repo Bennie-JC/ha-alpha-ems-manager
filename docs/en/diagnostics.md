@@ -248,7 +248,7 @@ computed with: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`,
 `null` when the stored day has none), `sections` (per figure an `assumptions_ref` to that block
 and its own mismatch flag), `assumptions_mismatch` with `assumptions_mismatch_fields` (a figure
 recorded another efficiency or wear than the block), `flags` (`assumptions_unrecorded` for an old
-record) and a `reason` when nothing is stored), `forecast_quality`
+record) and a `reason` when nothing is stored and a `planning_regret_drivers` block (diagnostic only, never an achievable saving; the day value is the KPI): the top 5 quarters of the day by `forecast + model_threshold` as `quarter`, `forecast_eur`, `model_threshold_eur`, `planning_eur`, plus `top_share`, `quarters_total` and `planning_total_eur`; `null` when the split is not computed), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 

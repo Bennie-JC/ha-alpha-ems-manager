@@ -249,7 +249,7 @@ zijn berekend: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`,
 `null` als de opgeslagen dag er geen heeft), `sections` (per bedrag een `assumptions_ref` naar dat
 blok en een eigen mismatch-vlag), `assumptions_mismatch` met `assumptions_mismatch_fields` (een
 bedrag legde een ander rendement of een andere slijtage vast dan het blok), `flags`
-(`assumptions_unrecorded` bij een oud record) en een `reason` als er niets is opgeslagen), `forecast_quality`
+(`assumptions_unrecorded` bij een oud record) en een `reason` als er niets is opgeslagen en een `planning_regret_drivers`-blok (alleen diagnostisch, nooit een haalbare besparing; de dagwaarde is de KPI): de top 5 kwartieren van de dag naar `forecast + model_threshold` als `quarter`, `forecast_eur`, `model_threshold_eur`, `planning_eur`, plus `top_share`, `quarters_total` en `planning_total_eur`; `null` als de split niet berekend is), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
 Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
 
