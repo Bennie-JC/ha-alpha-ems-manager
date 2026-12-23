@@ -430,6 +430,21 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 
 `annualised_eur` is the mean EUR per day with the cause times 365: an extrapolation of the window, not a measured yearly figure. A cause is `flagged` when seen on at least 2 days; no EUR threshold applies to the flag.
 
+The `regret_attribution` block shows where the daily regret euros went, for the last 7 closed days. `days` holds one entry per day with `date`, `regret_eur`, `forecast_load_eur`, `forecast_pv_eur`, `price_eur`, `non_executable_eur`, `execution_eur`, `model_eur`, `unknown_eur`, `unknown_share`, `status` (`computed` or `unavailable`) and `reason`. A category that is not computed (for example `non_executable` without a signal) and every figure of an unavailable day is `null`, never 0. `unknown_share` is `unknown_eur` over `regret_eur`. Without an evidence store or without data, `days` is empty and `regret_attribution.reason` says why.
+
+`regret_attribution.recurring` flags categories that come back, over the last 7 calendar days ending at the newest day:
+
+| Field | Meaning |
+| --- | --- |
+| `window_days` | Length of the calendar window (7). |
+| `min_days` | Days a category must be seen to be flagged (2). |
+| `days_in_window` | Days with a stored attribution in the window. |
+| `days_unknown` | Days with an unavailable attribution or an `unknown` share above 50%; they count as unknown, never as 0. |
+| `categories` | One entry per category with a positive amount: `category`, `days_with_category`, `total_eur`, `mean_eur_per_day`, `annualised_eur` and `flagged`. |
+| `reason` | Why there are no categories, or `null`. |
+
+Only `forecast_load`, `forecast_pv`, `price`, `non_executable` and `execution` can be flagged; `model` and `unknown` are reported but never flagged. `annualised_eur` is an extrapolation of the window mean times 365, not a measured yearly figure.
+
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
 `base_value` (the wear basis value, equal to `wear_basis_eur_per_dc_kwh`; `null` without a derived value),

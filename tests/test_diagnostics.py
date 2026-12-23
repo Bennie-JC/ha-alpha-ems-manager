@@ -126,6 +126,8 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        # Per-day regret attribution and recurring categories (O-0125).
+        "regret_attribution",
         # Read-only inverter register probe: hex addresses, status, raw value.
         "register_probe",
         # Managed backup reserve writer: intent and counters (disabled, no write).
@@ -4444,3 +4446,99 @@ def test_forecast_error_trend_diagnostics_days_and_basis() -> None:
     assert window["days"] == 2 and window["span_days"] == 2
     assert window["samples"] == 192
     assert "base load" in out["basis"]
+
+
+def _attribution_coord(days: dict) -> object:
+    from types import SimpleNamespace
+
+    class _Store:
+        def days(self) -> list:
+            return sorted(days)
+
+        def get_day(self, day: str) -> dict:
+            return days[day]
+
+    return SimpleNamespace(evidence_store=_Store())
+
+
+def test_diagnostics_regret_attribution_block() -> None:
+    """Last 7 days with an attribution, recurring flags, and safe empty states."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _regret_attribution_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.regret_attribution import (
+        CATEGORIES,
+        unavailable_attribution,
+    )
+
+    def section(price: float) -> dict:
+        cats = {c: {"value": 0.0} for c in CATEGORIES}
+        cats["price"] = {"value": price}
+        return {"split": "computed", "reason": None, "categories": cats, "quarters": {}}
+
+    days = {f"2026-03-{d:02d}": {"attribution": section(1.0)} for d in range(1, 10)}
+    days["2026-03-05"] = {"other": {}}
+    days["2026-03-08"] = {"attribution": unavailable_attribution("no_prices")}
+    block = _regret_attribution_block(_attribution_coord(days))
+    assert len(block["days"]) == 7
+    assert "2026-03-05" not in [r["date"] for r in block["days"]]
+    assert block["days"][-1]["date"] == "2026-03-09"
+    assert block["days"][-1]["price_eur"] == 1.0
+    unavailable = next(r for r in block["days"] if r["date"] == "2026-03-08")
+    assert unavailable["status"] == "unavailable"
+    assert unavailable["price_eur"] is None
+    assert unavailable["reason"] == "no_prices"
+    rec = block["recurring"]
+    assert rec["days_unknown"] == 1
+    assert rec["categories"][0]["category"] == "price"
+    assert rec["categories"][0]["flagged"] is True
+
+    from types import SimpleNamespace
+
+    for coord in (
+        SimpleNamespace(),
+        SimpleNamespace(evidence_store=None),
+        _attribution_coord({}),
+        SimpleNamespace(evidence_store=object()),
+    ):
+        empty = _regret_attribution_block(coord)
+        assert empty["days"] == []
+        assert empty["recurring"]["categories"] == []
+        assert empty["reason"]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_regret_attribution_fields_are_documented(lang: str) -> None:
+    from pathlib import Path
+
+    names = {
+        "regret_attribution",
+        "days",
+        "regret_attribution.recurring",
+        "reason",
+        "date",
+        "regret_eur",
+        "forecast_load_eur",
+        "forecast_pv_eur",
+        "price_eur",
+        "non_executable_eur",
+        "execution_eur",
+        "model_eur",
+        "unknown_eur",
+        "unknown_share",
+        "status",
+        "window_days",
+        "min_days",
+        "days_in_window",
+        "days_unknown",
+        "categories",
+        "category",
+        "days_with_category",
+        "total_eur",
+        "flagged",
+    }
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = sorted(n for n in names if f"`{n}`" not in text)
+    assert not missing, missing

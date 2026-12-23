@@ -101,6 +101,7 @@ from .ems.forecast.load_metric import build_load_forecast_metric
 from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
+from .ems.insight.attribution_summary import day_summary, recurring_categories
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import (
     SIDE_UNDETERMINED,
@@ -117,6 +118,7 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
+from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.return_levels import return_levels
@@ -2371,6 +2373,61 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+REGRET_ATTRIBUTION_DAYS = 7
+_ATTRIBUTION_EUR_FIELDS = (
+    "forecast_load",
+    "forecast_pv",
+    "price",
+    "non_executable",
+    "execution",
+    "model",
+    "unknown",
+)
+
+
+def _regret_attribution_block(coordinator: Any) -> dict[str, Any]:
+    """Per-day regret attribution of the last 7 closed days and recurring flags.
+
+    Read-only. Dates, numbers and reason codes only. Never raises: without an
+    evidence store or without data the lists are empty and ``reason`` says why.
+    """
+    block: dict[str, Any] = {
+        "days": [],
+        "recurring": recurring_categories([]),
+        "reason": None,
+    }
+    store = getattr(coordinator, "evidence_store", None)
+    if store is None:
+        block["reason"] = "evidence store not available"
+        return block
+    try:
+        summaries = []
+        for day in store.days():
+            section = (store.get_day(day) or {}).get(SECTION_ATTRIBUTION)
+            if section is not None:
+                summaries.append(day_summary(section, day))
+        summaries = summaries[-REGRET_ATTRIBUTION_DAYS:]
+        if not summaries:
+            block["reason"] = "no attribution stored yet"
+            return block
+        for s in summaries:
+            row: dict[str, Any] = {"date": s["date"], "regret_eur": s["regret_eur"]}
+            for cat in _ATTRIBUTION_EUR_FIELDS:
+                row[f"{cat}_eur"] = s["categories"][cat]
+            row.update(
+                unknown_share=s["unknown_share"],
+                status=s["status"],
+                reason=s["reason"],
+            )
+            block["days"].append(row)
+        block["recurring"] = recurring_categories(summaries)
+    except Exception:
+        block["days"] = []
+        block["recurring"] = recurring_categories([])
+        block["reason"] = "evidence store could not be read"
+    return block
+
+
 def _outage_work_mode_block(coordinator: Any, hass: HomeAssistant) -> dict[str, Any]:
     """Effective work-mode entity, scope, last value and whether code 2 counts."""
     try:
@@ -3541,6 +3598,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
