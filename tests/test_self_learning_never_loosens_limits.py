@@ -87,6 +87,7 @@ ALLOWED_CUTOFF_HELPERS = {
     "input_number.alphaess_helper_force_discharging_cutoff_soc",
     "input_number.alphaess_helper_force_charging_cutoff_soc",
 }
+WALL_CLOCK_KEYS = ("last_write_at", "readback_age_s")
 SEEDED_DAYS = BIAS_MIN_EVIDENCE_DAYS + 3
 
 
@@ -286,12 +287,13 @@ async def test_backup_reserve_target_written_is_identical(both) -> None:
         assert block["target_pct"] == int(EMERGENCY)
         assert block["target_source"] == "override"
         assert block["last_written_pct"] == int(EMERGENCY)
-    # The writer stamps ``last_write_at`` from the wall clock (outside the frozen
-    # refresh); every other field of the block must match.
+    # The writer stamps ``last_write_at`` and ``readback_age_s`` from the wall
+    # clock (outside the frozen refresh); every other field must match.
     block = dict(busy["diag"]["backup_reserve"])
     base = dict(quiet["diag"]["backup_reserve"])
-    block.pop("last_write_at", None)
-    base.pop("last_write_at", None)
+    for key in WALL_CLOCK_KEYS:
+        block.pop(key, None)
+        base.pop(key, None)
     assert block == base
 
 
