@@ -498,7 +498,10 @@ def test_runner_path_wires_ev_phases_to_main_and_fallback(
 ) -> None:
     from custom_components.alpha_ems_manager import ems_runner
 
-    options = {} if phases is None else {"ev_phases": phases}
+    # Only the live stage adds the EV to the LP; shadow is LP-neutral (#3550).
+    options = {"ev_control_stage": "live"}
+    if phases is not None:
+        options["ev_phases"] = phases
     base, out = _runner_problem(ems_runner, options, monkeypatch, reserve)
     for problem in (out.problem, out.fallback_problem):
         assert [x.spec.name for x in problem.loads][-1] == "ev"
@@ -511,7 +514,8 @@ def test_runner_three_phase_ev_keeps_phase_sum_within_binding_limit(
 ) -> None:
     from custom_components.alpha_ems_manager import ems_runner
 
-    _, out = _runner_problem(ems_runner, {"ev_phases": 3}, monkeypatch, "off")
+    options = {"ev_phases": 3, "ev_control_stage": "live"}
+    _, out = _runner_problem(ems_runner, options, monkeypatch, "off")
     problem = replace(out.problem, phase_limit_kw=(PHASE_LIMIT_KW,) * 3)
     plan = solve_plan(problem)
     assert plan.status == "Optimal"
