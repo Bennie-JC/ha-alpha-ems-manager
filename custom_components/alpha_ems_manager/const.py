@@ -6413,3 +6413,13 @@ FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 
 #: Key of the learned boiler power levels in ``LearnedState.extra``.
 BOILER_POWER_LEVELS_KEY = "boiler_power_levels"
+
+#: Key of the learned boiler thermal values in ``LearnedState.extra``.
+BOILER_THERMAL_KEY = "boiler_thermal"
+#: Physical bounds of the learned heat-up rate (electric kWh per K of water
+#: temperature rise in heat-pump mode) and the learned standing loss (fraction
+#: of the difference to ``BOILER_AMBIENT_C`` lost per quarter).
+BOILER_HEAT_KWH_EL_PER_K_MIN = 0.02
+BOILER_HEAT_KWH_EL_PER_K_MAX = 0.5
+BOILER_LOSS_PER_STEP_MIN = 0.0005
+BOILER_LOSS_PER_STEP_MAX = 0.02
