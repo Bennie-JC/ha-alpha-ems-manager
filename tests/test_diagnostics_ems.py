@@ -659,6 +659,29 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
     assert coordinator.data is runner_before
 
 
+async def test_diagnostics_double_count_check_uses_recorded_alignment_rows(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        double_count_verdict,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+    from tests.test_ems_load_alignment import _three_closed_days
+
+    # The helper runs its own event loop, so it goes through the executor.
+    recorded = await hass.async_add_executor_job(_three_closed_days)
+    rows = learned.load_alignment_rows(recorded)
+    coordinator = setup_integration.runtime_data
+    coordinator.load_alignment = recorded.load_alignment
+
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["load_double_count_check"]
+    assert block == double_count_verdict(rows)
+    assert block["days_valid"] == 3
+    assert block["verdict"] in {"consistent", "suspect"}
+    assert report["load_forecast_alignment"] == rows
+
+
 OUTAGE_KEYS = {
     "cycles",
     "modes_visited",

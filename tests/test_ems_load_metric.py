@@ -10,8 +10,10 @@ from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
     ErrorTrend,
 )
 from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+    DOUBLE_COUNT_TOLERANCE,
     LOAD_METRIC_MIN_DAYS,
     build_load_forecast_metric,
+    double_count_verdict,
 )
 from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
 
@@ -121,3 +123,52 @@ def test_builder_is_read_only() -> None:
     build_load_forecast_metric(trend, history, TODAY)
     assert trend.to_dict() == before
     assert history == B_ROWS
+
+
+def _rows(*ratios):
+    return [{"lp_over_actual_plus_addback": r} for r in ratios]
+
+
+def test_double_count_empty_is_unknown_with_null_ratios() -> None:
+    out = double_count_verdict([])
+    assert (out["verdict"], out["reason"]) == ("unknown", "insufficient_days")
+    assert (out["days_requested"], out["days_valid"]) == (0, 0)
+    assert out["ratio_mean"] is None and out["ratio_median"] is None
+
+
+def test_double_count_none_ratios_are_not_counted() -> None:
+    out = double_count_verdict(_rows(1.0, 1.0, None, None))
+    assert (out["days_requested"], out["days_valid"]) == (4, 2)
+    assert (out["verdict"], out["reason"]) == ("unknown", "insufficient_days")
+    assert out["ratio_median"] is None
+
+
+def test_double_count_inside_tolerance_is_consistent() -> None:
+    out = double_count_verdict(_rows(0.97, 1.02, 1.04, None))
+    assert out["verdict"] == "consistent"
+    assert out["days_valid"] == 3
+    assert out["ratio_median"] == 1.02
+    assert out["tolerance"] == {"centre": 1.0, "plus_minus": DOUBLE_COUNT_TOLERANCE}
+
+
+def test_double_count_outside_tolerance_is_suspect() -> None:
+    assert double_count_verdict(_rows(1.4, 1.5, 1.45))["verdict"] == "suspect"
+    assert double_count_verdict(_rows(0.7, 0.8, 0.75))["verdict"] == "suspect"
+
+
+def test_double_count_tolerance_edge_is_inside() -> None:
+    assert double_count_verdict(_rows(1.0, 1.04, 1.04))["verdict"] == "consistent"
+    assert double_count_verdict(_rows(1.2, 1.2, 1.2), tolerance=0.25)["verdict"] == (
+        "consistent"
+    )
+
+
+def test_double_count_one_outlier_does_not_flip_the_verdict() -> None:
+    out = double_count_verdict(_rows(1.01, 0.99, 1.0, 3.0, 1.02))
+    assert out["verdict"] == "consistent"
+    assert out["ratio_mean"] > 1.05  # the mean alone would have said suspect
+
+
+def test_double_count_ignores_junk_rows() -> None:
+    out = double_count_verdict([{"lp_over_actual_plus_addback": "x"}, {}, None])
+    assert out["days_valid"] == 0 and out["verdict"] == "unknown"

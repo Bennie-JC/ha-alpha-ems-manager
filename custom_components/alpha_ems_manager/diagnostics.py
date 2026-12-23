@@ -97,7 +97,10 @@ from .ems.forecast.load_components import (
     HEATING_TOO_FEW_DAYS,
     ComponentBias,
 )
-from .ems.forecast.load_metric import build_load_forecast_metric
+from .ems.forecast.load_metric import (
+    build_load_forecast_metric,
+    double_count_verdict,
+)
 from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
@@ -3704,7 +3707,9 @@ async def async_get_config_entry_diagnostics(
         if isinstance(bias_state, BiasCorrectionState)
         else None
     )
-    report["load_forecast_alignment"] = load_alignment_rows(coordinator)
+    alignment_rows = load_alignment_rows(coordinator)
+    report["load_forecast_alignment"] = alignment_rows
+    report["load_double_count_check"] = double_count_verdict(alignment_rows)
     history_rows = getattr(getattr(coordinator, "history", None), "days", None)
     report["load_forecast_metric"] = build_load_forecast_metric(
         getattr(coordinator, "forecast_error_trend", None),
