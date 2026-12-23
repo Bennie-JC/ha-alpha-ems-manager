@@ -211,3 +211,31 @@ def test_joint_ev_kw_and_assumptions() -> None:
     }
     empty = sj.comparison_assumptions(NS(), None)
     assert set(empty.values()) == {None}
+
+
+def test_block_has_only_numbers_and_closed_strings_no_entity_ids() -> None:
+    res = sj.ShadowJointResult(
+        status="ok",
+        joint=_fig(1.5, 6.0, 3),
+        side={
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "no_price",
+        },
+        assumptions={"charger_efficiency": 0.9},
+    )
+    block = shadow_joint_block(res)
+    strings = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                strings.append(key)
+                walk(value)
+        elif isinstance(node, str):
+            strings.append(node)
+
+    walk(block)
+    assert all("." not in s and "/" not in s for s in strings)
+    assert {"no_price", "ok"} <= set(strings)
