@@ -52,13 +52,15 @@ from custom_components.alpha_ems_manager.ems_runtime.learned import (
     BIAS_EVIDENCE_KEY,
     restore_bias_correction,
 )
+from custom_components.alpha_ems_manager.pv_forecast import PvForecast
+from custom_components.alpha_ems_manager.storage import expected_quarters_for
 from tests.phase3_decision import freeze_phase3_decision
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 from tests.test_backup_reserve_startup_path import _Reader
 from tests.test_backup_reserve_writer import FakeHub
 
 from .forecast_helpers import NORMAL, local, refresh_at
-from .test_stage_b_command_path import CAMPAIGN
+from .test_stage_b_command_path import CAMPAIGN, _dispatch_with_dry_run
 from .test_stage_b_runtime import prepared
 
 pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
@@ -72,6 +74,18 @@ BASE_OPTIONS = {
     CONF_MANAGED_BACKUP_RESERVE: True,
     "emergency_reserve_enabled": True,
     "emergency_reserve_override_percent": EMERGENCY,
+}
+TARGET_KEYS = (
+    "reserve_guard",
+    "resolved_level",
+    "target_pct",
+    "target_source",
+    "last_written_pct",
+)
+ALLOWED_CUTOFF_HELPERS = {
+    DISPATCH_CUTOFF_SOC,
+    "input_number.alphaess_helper_force_discharging_cutoff_soc",
+    "input_number.alphaess_helper_force_charging_cutoff_soc",
 }
 SEEDED_DAYS = BIAS_MIN_EVIDENCE_DAYS + 3
 
@@ -107,6 +121,24 @@ def _seed_learning_data(coord: AlphaEmsCoordinator) -> None:
         for i in range(SEEDED_DAYS, 0, -1)
     ]
     coord.runtime_store.set_section(BIAS_EVIDENCE_KEY, {"v": 1, "days": rows})
+
+
+async def _synthetic_pv(self, *, today, tz):
+    """A flat synthetic PV forecast for three days (the PV source is an input)."""
+    out = {}
+    for n in range(3):
+        day = today + timedelta(days=n)
+        count = expected_quarters_for(day, tz)
+        sun = range(count // 3, 2 * count // 3)
+        out[day] = PvForecast(
+            target_day=day,
+            tz_key=str(tz),
+            interval_count=count,
+            intervals=tuple(0.3 if i in sun else 0.0 for i in range(count)),
+            p10=tuple(0.2 if i in sun else 0.0 for i in range(count)),
+            p90=tuple(0.4 if i in sun else 0.0 for i in range(count)),
+        )
+    return out
 
 
 async def _cycle(
@@ -145,6 +177,7 @@ async def _cycle(
     with (
         patch.object(coord_mod, "HubHoldingReader", _Reader),
         patch.object(AlphaEmsCoordinator, "_start_register_probe"),
+        patch.object(AlphaEmsCoordinator, "_async_pv_forecasts", _synthetic_pv),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -163,6 +196,8 @@ async def _cycle(
                     for c in coord._pending_commands or ()
                 ]
             )
+        # Send the last planned command list through the real dispatch site.
+        await _dispatch_with_dry_run(coord, False)
         diag = await async_get_config_entry_diagnostics(hass, entry)
         series = ForecastSeries(
             local(NORMAL, 0, 0), local(NORMAL, 0, 0), 15, (1.0,), (2.0,), (3.0,)
@@ -174,7 +209,6 @@ async def _cycle(
             "learned",
             type("V", (), {"today": NORMAL, "tz": None})(),
         )
-        print("DBG", coord.ems_shadow.last_reason, coord.ems_shadow.last_failure, coord.ems_shadow.recognition_ok)
         factor = restore_bias_correction(coord).effective("load", NORMAL)[0]
     unsub()
     await hass.config_entries.async_remove(entry.entry_id)
@@ -215,23 +249,43 @@ async def test_executed_dispatch_commands_are_identical(both) -> None:
     quiet, busy = both
     assert any(quiet["executed"]), "the cycle must really build a dispatch"
     assert busy["executed"] == quiet["executed"]
-    sent = [c for c in quiet["calls"] if c[0] != "modbus"]
-    assert sent, "the cycle must really write the dispatch"
-    assert busy["calls"] == quiet["calls"]
+    sent = {c[2].get("entity_id") for c in quiet["calls"] if c[0] != "modbus"}
+    assert set(DISPATCH_KEYS) <= sent, "the dispatch must really reach the wire"
+    # Event-bus order of the concurrent helper writes is not deterministic (the
+    # write order itself is pinned in test_stage_b_command_path); the set of
+    # calls with their values must be identical.
+    assert sorted(map(repr, busy["calls"])) == sorted(map(repr, quiet["calls"]))
     planned = {entity for step in busy["executed"] for entity, _, _ in step}
     assert set(DISPATCH_KEYS) <= planned  # mode, power and duration are in it
 
 
 async def test_emergency_reserve_level_and_source_are_identical(both) -> None:
+    """The real automatic reserve (option on, override level) is the same."""
     quiet, busy = both
+    for run in both:
+        block = run["diag"]["emergency_reserve"]
+        print("emergency_reserve:", block)  # shown with -s: proves it is populated
+        assert block["enabled"] is True
+        assert block["percent"] == EMERGENCY
+        assert block["write_floor_percent"] == EMERGENCY
+        assert block["reserve_source"] == "fresh"
+        assert block["protection_floor_percent"] == 10.0  # the owner's floor
     assert busy["diag"]["emergency_reserve"] == quiet["diag"]["emergency_reserve"]
-    assert quiet["diag"]["emergency_reserve"]
 
 
 async def test_backup_reserve_target_written_is_identical(both) -> None:
+    """The write follows from the real level, and is the same with the blocks on."""
     quiet, busy = both
-    assert quiet["hub_writes"], "the writer must have corrected the register"
-    assert busy["hub_writes"] == quiet["hub_writes"]
+    expected = [(BACKUP_RESERVE_WRITE_REGISTER, int(EMERGENCY))]
+    assert quiet["hub_writes"] == expected
+    assert busy["hub_writes"] == expected
+    for run in both:
+        block = run["diag"]["backup_reserve"]
+        print("backup_reserve:", {k: block[k] for k in TARGET_KEYS})
+        assert block["resolved_level"] == EMERGENCY
+        assert block["target_pct"] == int(EMERGENCY)
+        assert block["target_source"] == "override"
+        assert block["last_written_pct"] == int(EMERGENCY)
     # The writer stamps ``last_write_at`` from the wall clock (outside the frozen
     # refresh); every other field of the block must match.
     block = dict(busy["diag"]["backup_reserve"])
@@ -250,13 +304,17 @@ async def test_inverter_floor_registers_are_never_written(both) -> None:
         modbus = [c for c in run["calls"] if c[0] == "modbus"]
         assert [c[2]["address"] for c in modbus] == [a for a, _ in run["hub_writes"]]
         assert all(c[2]["hub"] == HUB for c in modbus)
-        assert not [
-            c
+        # No direct write to a discharge-cutoff entity, by id or by domain: the
+        # only cutoff writes allowed are the dispatch helper's own (a charge or
+        # discharge command bound, not the inverter's discharge floor).
+        cutoff_writes = {
+            str(c[2].get("entity_id"))
             for c in run["calls"]
-            if "cutoff" in str(c[2].get("entity_id", "")).lower()
-            and "force" not in str(c[2].get("entity_id", "")).lower()
-            and c[2].get("entity_id") != DISPATCH_CUTOFF_SOC
-        ]
+            if c[0] in ("number", "input_number", "select")
+            and "cutoff" in str(c[2].get("entity_id")).lower()
+        }
+        assert cutoff_writes <= ALLOWED_CUTOFF_HELPERS
+        assert not [c for c in run["calls"] if c[0] == "number"]
 
 
 async def test_lp_load_bias_factor_stays_one_and_is_never_applied(both) -> None:
