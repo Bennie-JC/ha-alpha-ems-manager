@@ -68,6 +68,10 @@ from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
 from .ems_price_store import PriceStore
+from .ems_restart_marker_store import (
+    async_load_reload_reason,
+    async_save_reload_reason,
+)
 from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
@@ -559,7 +563,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     await coordinator.async_prepare()
     # Read-only: the marker is loaded before the first refresh, never written.
     coordinator.storage_marker = await async_load_marker(hass, entry.entry_id)
-    coordinator.last_reload_reason = _consume_reload_reason(hass, entry)
+    coordinator.last_reload_reason = await _consume_reload_reason(hass, entry)
     # Activation runs after setup returns; setup never waits for it. A rolled
     # back, refused, complete or verified marker is left alone, so a restart
     # never undoes a rollback. Unload cancels the task.
@@ -684,6 +688,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         """Persist learning data when Home Assistant shuts down."""
         nonlocal unsub_stop
         unsub_stop = None  # the bus removed this one-time listener itself
+        await async_save_reload_reason(
+            hass,
+            entry.entry_id,
+            build_record(REASON_HA_STOP, dt_util.utcnow()),
+        )
         await coordinator.async_shutdown_store()
 
     unsub_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
@@ -734,32 +743,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     return True
 
 
-def _record_unload_reason(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+def _record_unload_reason(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry
+) -> dict[str, Any] | None:
     """Keep a pending record, else name the unload; never breaks the unload."""
     try:
         pending = hass.data.setdefault(LAST_RELOAD_REASON_DATA_KEY, {})
-        if valid_record(pending.get(entry.entry_id)) is None:
+        record = valid_record(pending.get(entry.entry_id))
+        if record is None:
             reason = REASON_HA_STOP if hass.is_stopping else REASON_ENTRY_RELOAD
-            pending[entry.entry_id] = build_record(reason, dt_util.utcnow())
+            record = build_record(reason, dt_util.utcnow())
+            pending[entry.entry_id] = record
+        return record
     except Exception:
         _LOGGER.debug("unload reason not recorded", exc_info=True)
+        return None
 
 
-def _consume_reload_reason(
+async def _consume_reload_reason(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
-    """Pop the pending unload record; a missing or invalid one is a cold startup."""
+    """Pop the pending unload record, else the persisted one (cold).
+
+    The persisted record is cleared once read, so a later crash restart is not
+    blamed on an old stop. Nothing valid means a cold ``startup``.
+    """
     now = dt_util.utcnow()
     try:
         pending = hass.data.get(LAST_RELOAD_REASON_DATA_KEY)
         raw = pending.pop(entry.entry_id, None) if isinstance(pending, dict) else None
         record = valid_record(raw)
         if record is not None:
+            await async_save_reload_reason(hass, entry.entry_id, None)
             return build_record(
                 record["reason"], now, record["changed_keys"], START_WARM
             )
     except Exception:
         _LOGGER.debug("reload reason unreadable", exc_info=True)
+    persisted = await async_load_reload_reason(hass, entry.entry_id)
+    if persisted is not None:
+        await async_save_reload_reason(hass, entry.entry_id, None)
+        return build_record(persisted["reason"], now, persisted["changed_keys"])
     return build_record(REASON_STARTUP, now)
 
 
@@ -812,7 +836,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         hass.data.setdefault(RELOAD_TOKEN_DATA_KEY, {})[entry.entry_id] = (
             dt_util.utcnow()
         )
-        _record_unload_reason(hass, entry)
+        unload_record = _record_unload_reason(hass, entry)
+        if unload_record is not None:
+            # Persisted too, so a full HA restart can still name the cause.
+            await async_save_reload_reason(hass, entry.entry_id, unload_record)
         price_store = getattr(coordinator, "price_store", None)
         if price_store is not None:
             await price_store.async_flush()

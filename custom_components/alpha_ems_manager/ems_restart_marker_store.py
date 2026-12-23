@@ -9,8 +9,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import RESTART_MARKER_STORAGE_KEY, RESTART_MARKER_STORAGE_VERSION
+from .reload_reason import valid_record
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _carry_reload_reason(data: dict[str, Any], stored: Any) -> dict[str, Any]:
+    """Copy a dict-valued ``reload_reason`` of the stored document into ``data``."""
+    record = stored.get("reload_reason") if isinstance(stored, dict) else None
+    if isinstance(record, dict):
+        data["reload_reason"] = dict(record)
+    return data
 
 
 class RestartMarkerStore:
@@ -52,6 +61,7 @@ class RestartMarkerStore:
             data = dict(raw) if isinstance(raw, dict) else {}
             self._recovery = dict(record) if record else None
             self._merge_recovery(data)
+            _carry_reload_reason(data, raw)
             await self._store.async_save(data)
         except Exception:
             _LOGGER.debug("recovery record not saved", exc_info=True)
@@ -63,15 +73,52 @@ class RestartMarkerStore:
             data.pop("recovery", None)
         return data
 
+    async def _with_reload_reason(self, document: dict[str, Any]) -> dict[str, Any]:
+        """Merge recovery and carry the stored reload_reason into ``document``."""
+        data = self._merge_recovery(dict(document))
+        try:
+            raw = await self._store.async_load()
+        except Exception:
+            raw = None
+        return _carry_reload_reason(data, raw)
+
     async def async_save_marker(self, marker: dict[str, Any]) -> None:
         try:
-            await self._store.async_save(self._merge_recovery(dict(marker)))
+            await self._store.async_save(await self._with_reload_reason(marker))
         except Exception:
             _LOGGER.debug("restart marker not saved", exc_info=True)
 
     async def async_save_plan(self, snapshot: dict[str, Any]) -> None:
         """Write the marker keys and the plan snapshot together; never raises."""
         try:
-            await self._store.async_save(self._merge_recovery(dict(snapshot)))
+            await self._store.async_save(await self._with_reload_reason(snapshot))
         except Exception:
             _LOGGER.debug("plan snapshot not saved", exc_info=True)
+
+
+async def async_save_reload_reason(
+    hass: HomeAssistant, entry_id: str, record: dict[str, Any] | None
+) -> None:
+    """Set (or with None clear) ``reload_reason`` in the document; never raises."""
+    try:
+        store = RestartMarkerStore(hass, entry_id)
+        raw = await store._store.async_load()
+        data = dict(raw) if isinstance(raw, dict) else {}
+        if record:
+            data["reload_reason"] = dict(record)
+        else:
+            data.pop("reload_reason", None)
+        await store._store.async_save(data)
+    except Exception:
+        _LOGGER.debug("reload reason not saved", exc_info=True)
+
+
+async def async_load_reload_reason(
+    hass: HomeAssistant, entry_id: str
+) -> dict[str, Any] | None:
+    """Return the persisted, valid reload reason, or None; never raises."""
+    try:
+        raw = await RestartMarkerStore(hass, entry_id).async_load()
+        return valid_record(raw.get("reload_reason")) if isinstance(raw, dict) else None
+    except Exception:
+        return None

@@ -23,6 +23,8 @@ def test_changed_keys_are_sorted_names_over_options_and_data():
     new = ({"b": 2, "c": 9, "same": 0}, {"d": 2})
     assert changed_keys(old, new) == ["a", "b", "c", "d"]
     assert changed_keys(old, old) == []
+    # The migration backup is never exported, not even by key name.
+    assert changed_keys(({}, {}), ({"migration_backup": {"x": 1}}, {})) == []
 
 
 def test_record_never_holds_values_and_keys_only_for_options_update():
@@ -106,9 +108,7 @@ async def _unload(data, stopping=False):
             "custom_components.alpha_ems_manager.ems_runtime.device_functions."
             "clear_device_function_issues"
         ),
-        patch.object(
-            integ, "async_save_reload_reason", AsyncMock(), create=True
-        ) as saved,
+        patch.object(integ, "async_save_reload_reason", AsyncMock()) as saved,
     ):
         assert await integ.async_unload_entry(hass, entry) is True
     return hass, entry, saved
@@ -135,18 +135,22 @@ async def test_a_failing_record_write_never_breaks_the_unload():
     assert hass is not None
 
 
-def test_consume_gives_warm_with_the_unload_reason_else_cold_startup():
+async def test_consume_gives_warm_with_the_unload_reason_else_cold_startup():
     pending = build_record("options_update", T0, ["a"])
     hass = SimpleNamespace(data={LAST_RELOAD_REASON_DATA_KEY: {ENTRY: pending}})
     entry = SimpleNamespace(entry_id=ENTRY)
-    rec = integ._consume_reload_reason(hass, entry)
+    with (
+        patch.object(integ, "async_save_reload_reason", AsyncMock()),
+        patch.object(integ, "async_load_reload_reason", AsyncMock(return_value=None)),
+    ):
+        rec = await integ._consume_reload_reason(hass, entry)
     assert (rec["reason"], rec["changed_keys"], rec["start"]) == (
         "options_update",
         ["a"],
         "warm",
     )
     assert ENTRY not in hass.data[LAST_RELOAD_REASON_DATA_KEY]
-    again = integ._consume_reload_reason(hass, entry)
+    again = await integ._consume_reload_reason(hass, entry)
     assert (again["reason"], again["start"]) == ("startup", "cold")
     hass.data[LAST_RELOAD_REASON_DATA_KEY][ENTRY] = {"reason": "bogus", "at": "x"}
-    assert integ._consume_reload_reason(hass, entry)["reason"] == "startup"
+    assert (await integ._consume_reload_reason(hass, entry))["reason"] == "startup"

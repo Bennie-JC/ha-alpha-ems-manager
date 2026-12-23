@@ -15,6 +15,9 @@ REASONS: Final = frozenset(
 )
 START_WARM: Final = "warm"
 START_COLD: Final = "cold"
+#: Bookkeeping keys that are never named: the migration backup is deliberately
+#: kept out of every export (its key name included).
+_UNNAMED_KEYS: Final = frozenset({"migration_backup"})
 
 
 def changed_keys(
@@ -27,7 +30,7 @@ def changed_keys(
         for key in set(before) | set(after):
             if key not in before or key not in after or before[key] != after[key]:
                 names.add(str(key))
-    return sorted(names)
+    return sorted(names - _UNNAMED_KEYS)
 
 
 def build_record(
