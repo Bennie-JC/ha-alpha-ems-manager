@@ -422,3 +422,19 @@ def test_actual_slots_stay_bounded_by_max_days_and_missing_actual_is_none() -> N
     assert t.day_actuals("pv", "p") == [(date(2026, 3, 1), 2, 0.0, 0)]
     v = t.summary(date(2026, 3, 1))["quantities"]["pv"]["p"]["24h"]
     assert v["wape_pct"] is None
+
+
+def test_actual_sums_leave_bias_figures_and_applied_factor_unchanged() -> None:
+    """Control is untouched: the same scores with and without an actual sum."""
+
+    def run(actual):
+        t = ErrorTrend()
+        s = et.BiasCorrectionState()
+        for i in range(et.BIAS_MIN_EVIDENCE_DAYS + 3):
+            day = date(2026, 3, 1) + timedelta(days=i)
+            t.record("load", "a", day, _sc(4, actual, mae=1.0, bias=10.0))
+            s.step_day("load", day, True, t.day_bias("load", "a", day))
+        today = date(2026, 3, 1) + timedelta(days=et.BIAS_MIN_EVIDENCE_DAYS + 2)
+        return t.day_biases("load", "a"), s.diagnostics(today)
+
+    assert run(8.0) == run(None)
