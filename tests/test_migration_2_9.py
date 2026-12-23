@@ -11,7 +11,9 @@ from custom_components.alpha_ems_manager.const import (
     DOMAIN,
 )
 
+# The 2.8 -> 2.9 step also defaults the EV shadow gate to "shadow" (#3522).
 PERMITS_OFF = {
+    "ev_control_stage": "shadow",
     "permit_battery": False,
     "permit_ev": False,
     "permit_boiler": False,
@@ -37,7 +39,7 @@ def _entry(hass, *, minor=8, options=None):
 async def test_minor_8_gains_empty_value_origin(hass: HomeAssistant) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 10
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 11
     assert dict(entry.options) == {**OPTIONS, "value_origin": {}, **PERMITS_OFF}
     assert dict(entry.data) == {"name": "Home"}
 
