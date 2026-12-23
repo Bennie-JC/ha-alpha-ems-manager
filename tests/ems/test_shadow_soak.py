@@ -145,7 +145,8 @@ def _rig(runner: ems_runner.ShadowRunner | None = None):
         config=SimpleNamespace(path=lambda *parts: "/nonexistent/" + "/".join(parts)),
     )
     # entry_id None primes the bundled registry only (no .storage cache read).
-    coord.entry = SimpleNamespace(entry_id=None)
+    # A real entry carries data and options; the planner merges both (#3593).
+    coord.entry = SimpleNamespace(entry_id=None, data={}, options={})
     coord.config = CONFIG
     coord.ems_shadow = runner or ems_runner.ShadowRunner()
     return coord, service_call
