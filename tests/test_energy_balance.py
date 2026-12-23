@@ -138,6 +138,7 @@ def test_the_sample_serialises_for_diagnostics() -> None:
         # computed from exactly the three allowance terms it always was.
         "regime",
         "seconds_since_dispatch_write",
+        "house_load_delta_w_since_previous",
         "setpoint_delta_kw_since_previous",
     }
     # With no timing information attached the sample is judged on its numbers

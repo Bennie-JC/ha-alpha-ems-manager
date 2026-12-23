@@ -483,3 +483,30 @@ def test_ok_result_prices_joint_and_side_plan_on_one_basis(monkeypatch):
     assert res.assumptions["wear_eur_per_dc_kwh"] == pytest.approx(
         problem.battery.wear_eur_per_dc_kwh, abs=1e-4
     )
+
+
+def test_runner_sets_actual_from_the_last_session_and_the_counter(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    start = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
+    old = SimpleNamespace(kwh=1.0, start=start.replace(day=1), charging_min=15.0)
+    last = SimpleNamespace(kwh=7.0, start=start, charging_min=30.0, run_end=None)
+    coord.ev_sessions = [last, old]
+    coord.price_history = {start: 0.2, start.replace(minute=15): 0.4}
+    _run(coord)
+    actual = coord.ems_shadow.shadow_joint.actual
+    # no energy role and no fresh power in the fixture: the reason is reported
+    assert actual["kwh"] is None
+    assert actual["unknown_reason"] in {"no_energy_counter", "power_sensor_stale"}
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_runner_actual_without_session_is_no_session(monkeypatch):
+    _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    coord.ev_sessions = []
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.actual["unknown_reason"] == "no_session"

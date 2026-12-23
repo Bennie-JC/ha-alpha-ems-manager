@@ -539,11 +539,24 @@ BALANCE_TRANSITION_SECONDS: Final = BALANCE_MAX_SOURCE_SKEW_SECONDS
 #: boundary rather than of a command in flight.
 BALANCE_REGIME_STEADY_STATE: Final = "steady_state"
 BALANCE_REGIME_COMMAND_TRANSITION: Final = "command_transition"
+#: The house load stepped since the previous sample. The inverter's grid
+#: register (house load) and the P1 meter (grid import) refresh up to a few
+#: seconds apart, so a step leaves a short residual that is meter skew, not a
+#: fault. Checked before the command-transition rules.
+BALANCE_REGIME_LOAD_TRANSITION: Final = "load_transition"
 
 BALANCE_REGIMES: Final = (
     BALANCE_REGIME_STEADY_STATE,
     BALANCE_REGIME_COMMAND_TRANSITION,
+    BALANCE_REGIME_LOAD_TRANSITION,
 )
+
+#: House-load change between two balance samples, in watts, above which the
+#: sample is a ``load_transition``. About 3.5x the 40 W base allowance: smaller
+#: moves stay inside what the allowance plus the metering tolerance absorb, so
+#: they are not a skew risk, while steps from about 150 W up are what produce
+#: the 250-670 W transient residuals seen on the reference installation.
+BALANCE_LOAD_STEP_W: Final = 150.0
 
 #: Oldest acceptable report age for any participating source. Matches
 #: ``MAX_SAMPLE_GAP_SECONDS``: a source silent for five minutes is treated as

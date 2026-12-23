@@ -5,6 +5,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
 from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
     EvStep,
+    actual_session_charge,
     departure_at,
     merge_steps,
     weekly_ev_metrics,
@@ -96,3 +97,72 @@ def test_ring_bound_with_700_quarters():
     ring = deque(merge_steps(ring, plan), maxlen=672)
     assert len(ring) == 672
     assert ring[-1].start == T0 + 699 * Q
+
+
+class _Session:
+    def __init__(self, kwh=5.0, start=T0, charging_min=60.0, run_end=None):
+        self.kwh = kwh
+        self.start = start
+        self.charging_min = charging_min
+        self.run_end = run_end
+
+
+QPRICES = {T0 + Q * i: 0.10 + 0.01 * i for i in range(4)}
+
+
+def test_actual_counter_gives_kwh_cost_and_quarters():
+    kwh, cost, quarters, reason = actual_session_charge(
+        _Session(kwh=99.0), 6.0, "ok", QPRICES
+    )
+    assert (kwh, quarters, reason) == (6.0, 4, None)
+    assert cost == pytest.approx(6.0 * 0.115, abs=1e-4)
+
+
+def test_actual_without_counter_uses_fresh_power():
+    kwh, _, quarters, reason = actual_session_charge(_Session(), None, "ok", QPRICES)
+    assert (kwh, quarters, reason) == (5.0, 4, None)
+
+
+@pytest.mark.parametrize(
+    ("power_health", "reason"),
+    [
+        (None, "no_energy_counter"),
+        ("unavailable", "no_energy_counter"),
+        ("stale", "power_sensor_stale"),
+    ],
+)
+def test_actual_null_reasons_without_counter(power_health, reason):
+    assert actual_session_charge(_Session(), None, power_health, QPRICES) == (
+        None,
+        None,
+        None,
+        reason,
+    )
+
+
+def test_actual_counter_wins_over_stale_power():
+    assert actual_session_charge(_Session(), 3.0, "stale", None)[0] == 3.0
+
+
+@pytest.mark.parametrize("counter", [None, 4.0])
+def test_actual_no_session(counter):
+    assert actual_session_charge(None, counter, "ok", QPRICES) == (
+        None,
+        None,
+        None,
+        "no_session",
+    )
+
+
+def test_actual_missing_price_leaves_cost_null_never_zero():
+    partial = {k: v for k, v in QPRICES.items() if k != T0 + Q * 2}
+    for prices in (partial, {}, None):
+        kwh, cost, quarters, reason = actual_session_charge(
+            _Session(), 6.0, "ok", prices
+        )
+        assert (kwh, cost, quarters, reason) == (6.0, None, 4, None)
+
+
+def test_actual_quarters_fall_back_to_run_span():
+    session = _Session(charging_min=None, run_end=T0 + Q * 3)
+    assert actual_session_charge(session, 2.0, "ok", None)[2] == 3

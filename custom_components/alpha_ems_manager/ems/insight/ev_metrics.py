@@ -8,11 +8,12 @@ not applied. The ring is in memory only, so a restart loses the week.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from ..assets.ev import EvCharger
+from ..ev.const import HEALTH_OK, HEALTH_STALE
 from ..ev.plan_view import expected_cost_eur
 
 _QUARTER = timedelta(minutes=15)
@@ -168,3 +169,64 @@ def weekly_ev_metrics(
         pv_kwh=pv,
         mean_price=mean,
     )
+
+
+ACTUAL_NO_ENERGY_COUNTER = "no_energy_counter"
+ACTUAL_POWER_STALE = "power_sensor_stale"
+ACTUAL_NO_SESSION = "no_session"
+ACTUAL_JOINT_NOT_RUN = "joint_not_run"
+ACTUAL_REASONS = frozenset(
+    {
+        ACTUAL_NO_ENERGY_COUNTER,
+        ACTUAL_POWER_STALE,
+        ACTUAL_NO_SESSION,
+        ACTUAL_JOINT_NOT_RUN,
+    }
+)
+
+
+def _finite(value: object) -> float | None:
+    ok = isinstance(value, int | float) and not isinstance(value, bool)
+    return float(value) if ok and math.isfinite(value) else None  # type: ignore[arg-type]
+
+
+def actual_session_charge(
+    session: object | None,
+    counter_kwh: float | None,
+    power_health: str | None,
+    prices_by_start: Mapping[datetime, float] | None,
+) -> tuple[float | None, float | None, int | None, str | None]:
+    """``(kwh, cost_eur, quarters, reason)`` of the current or last EV session.
+
+    Pure and read-only. ``session`` is a recorded ``ChargeSession`` (``kwh`` is
+    integrated from the power sensor). ``counter_kwh`` is the fresh reading of
+    the energy-added role, ``None`` when the role is unset or unreadable;
+    ``power_health`` is the ``ems.ev.health`` value of the power sensor. kWh
+    comes from the counter first, then from fresh power. Without kWh the reason
+    is ``power_sensor_stale`` (power stale) or ``no_energy_counter``, and
+    ``no_session`` without a session; the staleness rule itself is not changed.
+    ``cost_eur`` is the kWh times the mean market price of the session quarters
+    and stays ``None`` when one of them has no price (never a guess).
+    """
+    if session is None:
+        return None, None, None, ACTUAL_NO_SESSION
+    start = getattr(session, "start", None)
+    end = getattr(session, "run_end", None)
+    minutes = _finite(getattr(session, "charging_min", None))
+    if minutes is None and isinstance(start, datetime) and isinstance(end, datetime):
+        minutes = (end - start).total_seconds() / 60.0
+    quarters = max(1, math.ceil(minutes / 15.0 - 1e-9)) if minutes else None
+    kwh = _finite(counter_kwh)
+    if kwh is None and power_health == HEALTH_OK:
+        kwh = _finite(getattr(session, "kwh", None))
+    if kwh is None or kwh < 0:
+        reason = ACTUAL_POWER_STALE if power_health == HEALTH_STALE else None
+        return None, None, None, reason or ACTUAL_NO_ENERGY_COUNTER
+    cost = None
+    if quarters and prices_by_start and isinstance(start, datetime):
+        found = [
+            _finite(prices_by_start.get(start + _QUARTER * i)) for i in range(quarters)
+        ]
+        if all(p is not None for p in found):
+            cost = round(kwh * sum(found) / quarters, 4)  # type: ignore[arg-type]
+    return round(kwh, 4), cost, quarters, None

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .ev_metrics import ACTUAL_JOINT_NOT_RUN, ACTUAL_REASONS
 from .shadow_joint import STATUS_FAILED, STATUS_OK, STATUS_SKIPPED
 
 REASON_NOT_RUN = "not_run"
@@ -49,6 +50,27 @@ def _variant(raw: Any) -> dict[str, Any]:
     return out
 
 
+def _actual(raw: Any) -> dict[str, Any]:
+    """Actual session charge; null figures carry one reason of the closed list."""
+    if not isinstance(raw, dict):
+        return {**dict.fromkeys(_FIGURES), "unknown_reason": ACTUAL_JOINT_NOT_RUN}
+    out: dict[str, Any] = {k: _num(raw.get(k)) for k in _FIGURES}
+    quarters = raw.get("quarters")
+    out["quarters"] = (
+        quarters
+        if isinstance(quarters, int) and not isinstance(quarters, bool)
+        else None
+    )
+    reason = raw.get("unknown_reason")
+    if out["kwh"] is None:
+        out["unknown_reason"] = (
+            reason if reason in ACTUAL_REASONS else (ACTUAL_JOINT_NOT_RUN)
+        )
+    else:
+        out["unknown_reason"] = None
+    return out
+
+
 def _assumptions(raw: Any) -> dict[str, float | None]:
     raw = raw if isinstance(raw, dict) else {}
     return {k: _num(raw.get(k)) for k in _ASSUMPTIONS}
@@ -57,7 +79,11 @@ def _assumptions(raw: Any) -> dict[str, float | None]:
 def shadow_joint_block(result: Any) -> dict[str, Any]:
     """Render a ``ShadowJointResult`` (or ``None``: enabled but not run yet)."""
     if result is None:
-        return {"status": STATUS_SKIPPED, "reason": REASON_NOT_RUN}
+        return {
+            "status": STATUS_SKIPPED,
+            "reason": REASON_NOT_RUN,
+            "actual": _actual(None),
+        }
     status = getattr(result, "status", None)
     reason = getattr(result, "reason", None)
     if status == STATUS_OK:
@@ -83,9 +109,14 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "joint": _variant(getattr(result, "joint", None)),
             "side": _variant(getattr(result, "side", None)),
             "assumptions": _assumptions(getattr(result, "assumptions", None)),
+            "actual": _actual(getattr(result, "actual", None)),
         }
     if status == STATUS_SKIPPED:
-        return {"status": STATUS_SKIPPED, "reason": reason}
+        return {"status": STATUS_SKIPPED, "reason": reason, "actual": _actual(None)}
     if status == STATUS_FAILED:
-        return {"status": STATUS_FAILED, "reason": reason}
-    return {"status": STATUS_FAILED, "reason": "unknown_status"}
+        return {"status": STATUS_FAILED, "reason": reason, "actual": _actual(None)}
+    return {
+        "status": STATUS_FAILED,
+        "reason": "unknown_status",
+        "actual": _actual(None),
+    }
