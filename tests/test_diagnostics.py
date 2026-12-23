@@ -4507,6 +4507,85 @@ def test_diagnostics_regret_attribution_block() -> None:
         assert empty["reason"]
 
 
+def _computed_attribution(price: float) -> dict:
+    from custom_components.alpha_ems_manager.ems.insight.regret_attribution import (
+        CATEGORIES,
+    )
+
+    cats = {c: {"value": 0.0} for c in CATEGORIES}
+    cats["price"] = {"value": price}
+    return {"split": "computed", "reason": None, "categories": cats, "quarters": {}}
+
+
+def test_diagnostics_regret_attribution_three_days_newest_last() -> None:
+    """With 3 stored days, exactly those 3 are listed and all are in the window."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _regret_attribution_block,
+    )
+
+    days = {
+        f"2026-03-{d:02d}": {"attribution": _computed_attribution(1.0)}
+        for d in (3, 1, 2)
+    }
+    block = _regret_attribution_block(_attribution_coord(days))
+    assert [r["date"] for r in block["days"]] == [
+        "2026-03-01",
+        "2026-03-02",
+        "2026-03-03",
+    ]
+    assert block["recurring"]["days_in_window"] == 3
+    assert block["reason"] is None
+
+
+@pytest.mark.parametrize(
+    "junk",
+    [
+        "junk",
+        42,
+        {"split": "computed", "categories": ["x"], "quarters": 3},
+        {"split": "computed", "categories": {"price": "NaN?"}, "quarters": {"q": 1}},
+        {"split": "computed", "categories": {"price": {"value": "x"}}},
+    ],
+)
+def test_diagnostics_regret_attribution_malformed_section_never_raises(
+    junk: object,
+) -> None:
+    """A malformed stored section gives a row, never an exception."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _regret_attribution_block,
+    )
+
+    days = {
+        "2026-03-01": {"attribution": _computed_attribution(1.0)},
+        "2026-03-02": {"attribution": junk},
+    }
+    block = _regret_attribution_block(_attribution_coord(days))
+    assert [r["date"] for r in block["days"]] == ["2026-03-01", "2026-03-02"]
+    assert block["days"][0]["status"] == "computed"
+    bad = block["days"][1]
+    assert bad["price_eur"] is None or isinstance(bad["price_eur"], float)
+
+
+async def test_diagnostics_report_builds_with_malformed_attribution(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The whole report builds and carries the block with a malformed section."""
+    coordinator = setup_integration.runtime_data
+    store = coordinator.evidence_store
+    real_days, real_get = store.days, store.get_day
+    store.days = lambda: ["2026-03-01"]  # type: ignore[method-assign]
+    store.get_day = lambda day: {"attribution": {"split": 5, "categories": []}}  # type: ignore[method-assign]
+    try:
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    finally:
+        store.days, store.get_day = real_days, real_get  # type: ignore[method-assign]
+    block = payload["regret_attribution"]
+    assert [r["date"] for r in block["days"]] == ["2026-03-01"]
+    assert block["days"][0]["status"] == "unavailable"
+    assert block["days"][0]["regret_eur"] is None
+    assert "finance_days" in payload
+
+
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_regret_attribution_fields_are_documented(lang: str) -> None:
     from pathlib import Path

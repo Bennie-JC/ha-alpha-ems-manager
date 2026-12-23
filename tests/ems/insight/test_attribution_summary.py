@@ -48,6 +48,16 @@ def test_day_summary_values_share_and_quarters() -> None:
     assert s["quarters"]["unknown"] == 1
 
 
+def test_unavailable_section_has_reason_and_no_category_values() -> None:
+    s = day_summary(unavailable_attribution("no_prices"), "2026-03-01")
+    assert s["status"] == "unavailable"
+    assert s["reason"] == "no_prices"
+    assert s["categories"] == dict.fromkeys(CATEGORIES)
+    assert s["regret_eur"] is None
+    assert s["unknown_share"] is None
+    assert not any(s["quarters"].values())
+
+
 def test_day_summary_unavailable_is_unknown_never_zero() -> None:
     for sec in (unavailable_attribution("no_prices"), None, "x"):
         s = day_summary(sec, "2026-03-01")
