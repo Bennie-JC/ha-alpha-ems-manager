@@ -2915,6 +2915,7 @@ _SECRET_NAMES = (
     "email",
     "latitude",
     "longitude",
+    "postcode",
 )
 
 
@@ -2973,6 +2974,7 @@ async def test_entry_block_redacts_secret_like_keys(
         "emergency_latitude": 52.123456,
         "emergency_longitude": 4.654321,
         "emergency_knmi_api_key": "Real-knmi",
+        "emergency_postcode": "Synthetic-PC-4471",
     }
     options = {**setup_integration.options, **flat, **real, "group": dict(nested)}
     data = {**setup_integration.data, **flat, "group": dict(nested)}
@@ -2997,12 +2999,58 @@ async def test_entry_block_redacts_secret_like_keys(
         *nested.values(),
         "Real-token",
         "Real-knmi",
+        "Synthetic-PC-4471",
         "52.123456",
         "4.654321",
     ):
         assert marker not in text
+    assert payload["options"]["emergency_postcode"] == _REDACTED
     json.dumps(payload["entry"])
     assert (dict(setup_integration.options), dict(setup_integration.data)) == before
+
+
+async def test_postcode_redacted_in_data_nested_and_unloaded(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The postcode is redacted in entry.data, one level deep and when unloaded."""
+    marker = "Synthetic-PC-4471"
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "emergency_postcode": marker,
+            "group": {"home_postcode": marker},
+        },
+        data={**setup_integration.data, "emergency_postcode": marker},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["entry"]["data"]["emergency_postcode"] == _REDACTED
+    assert payload["entry"]["options"]["group"]["home_postcode"] == _REDACTED
+    assert marker not in repr(payload)
+
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["entry"]["options"]["emergency_postcode"] == _REDACTED
+    assert marker not in repr(payload)
+
+
+def test_backup_config_block_redacts_the_postcode() -> None:
+    """The backup_config block redacts the postcode, also one level deep."""
+    from custom_components.alpha_ems_manager.diagnostics import _add_backup_config
+
+    marker = "Synthetic-PC-4471"
+    config = {
+        "emergency_postcode": marker,
+        "group": {"emergency_postcode": marker},
+        "emergency_dso": "Synthetic-DSO",
+    }
+    block: dict = {}
+    _add_backup_config(block, config)
+    assert block["backup_config"]["emergency_postcode"] == _REDACTED
+    assert block["backup_config"]["group"]["emergency_postcode"] == _REDACTED
+    assert block["backup_config"]["emergency_dso"] == "Synthetic-DSO"
+    assert marker not in repr(block)
 
 
 async def test_every_secret_like_conf_constant_is_redacted(

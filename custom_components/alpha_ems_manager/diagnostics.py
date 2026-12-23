@@ -41,6 +41,7 @@ from .const import (
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
+    CONF_EMERGENCY_POSTCODE,
     CONF_ENTSOE_TOKEN,
     CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
@@ -2176,6 +2177,7 @@ _ENTRY_REDACT_SUBSTRINGS: tuple[str, ...] = (
     "email",
     "latitude",
     "longitude",
+    "postcode",
 )
 
 #: Known secret-like keys, redacted even when the substring rule would not
@@ -2185,6 +2187,7 @@ _ENTRY_REDACT_FLOOR: frozenset[str] = frozenset(
         CONF_ENTSOE_TOKEN,
         CONF_EMERGENCY_LATITUDE,
         CONF_EMERGENCY_LONGITUDE,
+        CONF_EMERGENCY_POSTCODE,
         CONF_EMERGENCY_KNMI_API_KEY,
     }
 )
