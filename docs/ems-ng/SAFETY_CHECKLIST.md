@@ -274,7 +274,7 @@ is no middle step.
   every send and renewal (arm, sustain, tick) the floor guard
   (`mode1_floor_refusal`) reads `max(rounded_write_floor_percent, read-back
   cutoff)`; unreadable means refuse. At or below it a start arms nothing (the
-  existing floor hold takes over) and a running run is stopped and cleaned up.
+  reserve raise covers the hold) and a running run is stopped and cleaned up.
   A read-back mismatch of the mode, the PV field or the power sign after one
   retry stops the dispatch and cleans up (`_async_stop_failed_mode1`, enable
   off first, cleanup only after the stop reads back). The cutoff setting
