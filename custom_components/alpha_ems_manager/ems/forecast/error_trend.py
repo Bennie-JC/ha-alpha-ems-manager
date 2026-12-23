@@ -159,10 +159,19 @@ class ErrorTrend:
         days: Mapping[date, list[float]], today: date | None = None, span: int = 0
     ) -> dict[str, Any] | None:
         total = [0.0] * 4
+        used: list[date] = []
         for day, bucket in days.items():
             if today is None or today - timedelta(days=span) < day <= today:
                 _merge(total, bucket)
-        return _view(total)
+                used.append(day)
+        view = _view(total)
+        if view is None:
+            return None
+        # ``days`` counts the stored days behind the window; ``span_days`` is
+        # the calendar span from the first to the last of them (gaps count).
+        view["days"] = len(used)
+        view["span_days"] = (max(used) - min(used)).days + 1
+        return view
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -26,7 +26,13 @@ def test_windows_match_hand_calculation():
     t.record("load", "a", date(2026, 3, 17), fs(3.0, -10.0, n=30))
     t.record("load", "a", date(2026, 3, 1), fs(5.0, 20.0, n=10))
     s = t.summary(NOW)["quantities"]["load"]["a"]
-    assert s["24h"] == {"mae": 1.0, "bias_pct": 10.0, "n": 10}  # latest day only
+    assert s["24h"] == {
+        "mae": 1.0,
+        "bias_pct": 10.0,
+        "n": 10,
+        "days": 1,
+        "span_days": 1,
+    }  # latest day only
     # 7 d: (1*10 + 3*30) / 40 = 2.5 ; bias (10*10 - 10*30) / 40 = -5
     assert s["7d"]["mae"] == pytest.approx(2.5)
     assert s["7d"]["bias_pct"] == pytest.approx(-5.0)
@@ -100,7 +106,13 @@ def test_score_is_used_as_given_not_recomputed():
         t.record("load", "a", NOW, fs(4.25, 7.5, n=8))
     spy.assert_not_called()
     view = t.summary(NOW)["quantities"]["load"]["a"]["24h"]
-    assert view == {"mae": 4.25, "bias_pct": 7.5, "n": 8}
+    assert view == {
+        "mae": 4.25,
+        "bias_pct": 7.5,
+        "n": 8,
+        "days": 1,
+        "span_days": 1,
+    }
 
 
 def test_active_id_and_datetime_now():
@@ -323,3 +335,30 @@ def test_apply_bias_factor_scales_all_percentiles_only():
     assert out.p10 == (0.5, 0.5) and out.p50 == (1.0, 1.0) and out.p90 == (1.5, 1.5)
     assert out.start == series.start
     assert et.apply_bias_factor(series, 1.0) is series
+
+
+def _fill(days: int, gap_after: int | None = None) -> dict:
+    t = ErrorTrend()
+    for i in range(days):
+        offset = i + (3 if gap_after is not None and i >= gap_after else 0)
+        t.record("load", "a", NOW - timedelta(days=offset), fs(1.0, 5.0, n=96))
+    return t.summary(NOW)["quantities"]["load"]["a"]
+
+
+def test_two_days_report_days_2_in_both_windows():
+    s = _fill(2)
+    assert s["7d"]["days"] == 2 and s["30d"]["days"] == 2
+    assert s["7d"]["n"] == 192  # days, not quarters
+
+
+def test_ten_days_split_between_7d_and_30d():
+    s = _fill(10)
+    assert s["7d"]["days"] == 7 and s["30d"]["days"] == 10
+    assert s["7d"]["span_days"] == 7 and s["30d"]["span_days"] == 10
+
+
+def test_span_days_counts_a_gap():
+    # stored: today, today-1, then today-5, today-6 (gap of three days)
+    s = _fill(4, gap_after=2)
+    assert s["7d"]["days"] == 4
+    assert s["7d"]["span_days"] == 7

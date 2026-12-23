@@ -4417,3 +4417,28 @@ def test_current_day_report_counts_unsplit_ev_quarters() -> None:
     assert report["unsplit_ev_intervals"] == 3
     assert _current_day_report(None, day, tz, now)["unsplit_ev_intervals"] == 0
     json.dumps(report)
+
+
+def test_forecast_error_trend_diagnostics_days_and_basis() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        forecast_error_trend_diagnostics,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    trend = ErrorTrend()
+    today = dt_util.now().date()
+    for back in (0, 1):
+        trend.record(
+            "load",
+            "a",
+            today - timedelta(days=back),
+            ForecastScore(1.0, 2.0, 0.0, 0.0, 0.0, 1.0, 96),
+        )
+    out = forecast_error_trend_diagnostics(SimpleNamespace(forecast_error_trend=trend))
+    window = out["quantities"]["load"]["a"]["7d"]
+    assert window["days"] == 2 and window["span_days"] == 2
+    assert window["samples"] == 192
+    assert "base load" in out["basis"]
