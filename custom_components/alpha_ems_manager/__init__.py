@@ -64,6 +64,7 @@ from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
 from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.registry_source import async_setup_registry_update
+from .ems_decision_day_store import DecisionDayStore
 from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
@@ -642,6 +643,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     finance_day_store = FinanceDayStore(hass, entry.entry_id)
     await finance_day_store.async_load()
     coordinator.finance_day_store = finance_day_store
+    decision_day_store = DecisionDayStore(hass, entry.entry_id)
+    await decision_day_store.async_load()
+    coordinator.decision_day_store = decision_day_store
     complete_open_finance_rows(coordinator)
     try:
         from homeassistant.loader import async_get_integration
@@ -893,6 +897,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await FinanceDayStore(hass, entry.entry_id).async_remove()
+    await DecisionDayStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     # Only our record of the dashboard; the dashboard itself stays (it is the
     # user's).

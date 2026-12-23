@@ -295,6 +295,15 @@ FINANCE_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.finance_days"
 FINANCE_DAY_STORAGE_VERSION: Final = 1
 FINANCE_DAY_SAVE_DELAY: Final = 30
 FINANCE_DAY_RETENTION_DAYS: Final = 400
+DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
+DECISION_DAY_STORAGE_VERSION: Final = 1
+DECISION_DAY_SAVE_DELAY: Final = 30
+#: Rows are never dropped below this many stored days, not even for the byte cap.
+DECISION_DAY_MIN_RETENTION_DAYS: Final = 90
+DECISION_DAY_RETENTION_DAYS: Final = 120
+#: Hard cap of the serialised document and of one serialised row.
+DECISION_DAY_MAX_BYTES: Final = 262144
+DECISION_DAY_MAX_ROW_BYTES: Final = 1536
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"

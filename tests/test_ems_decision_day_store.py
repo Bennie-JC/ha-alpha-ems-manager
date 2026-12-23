@@ -1,0 +1,205 @@
+"""DecisionDayStore: retention, caps, migration, read-only, wiring."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from typing import Any
+
+import pytest
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import async_remove_entry
+from custom_components.alpha_ems_manager import ems_decision_day_store as mod
+from custom_components.alpha_ems_manager.const import (
+    DECISION_DAY_MAX_BYTES,
+    DECISION_DAY_MAX_ROW_BYTES,
+    DECISION_DAY_MIN_RETENTION_DAYS,
+    DECISION_DAY_RETENTION_DAYS,
+)
+from custom_components.alpha_ems_manager.ems_decision_day_store import DecisionDayStore
+
+ENTRY = "entry1"
+KEY = f"alpha_ems_manager.{ENTRY}.decision_days"
+START = date(2026, 1, 1)
+
+# Frozen version-1 document: must keep loading unchanged.
+FROZEN_V1: dict[str, Any] = {
+    "version": 1,
+    "minor_version": 1,
+    "key": KEY,
+    "data": {
+        "days": {
+            "2026-03-01": {"date": "2026-03-01", "cost_eur": 1.25, "mode": None},
+            "2026-03-02": {"date": "2026-03-02", "cost_eur": 0.5, "mode": "idle"},
+        }
+    },
+}
+
+
+def _day(n: int) -> str:
+    return (START + timedelta(days=n)).isoformat()
+
+
+def _row(n: int) -> dict[str, Any]:
+    return {"date": _day(n), "cost_eur": float(n), "mode": None}
+
+
+async def _restart(hass: HomeAssistant, entry: str = ENTRY) -> DecisionDayStore:
+    store = DecisionDayStore(hass, entry)
+    await store.async_load()
+    return store
+
+
+async def test_keeps_newest_120_of_130_days(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    for n in range(130):
+        assert store.put_row(_day(n), _row(n))
+    assert DECISION_DAY_RETENTION_DAYS == 120
+    assert store.days() == [_day(n) for n in range(10, 130)]
+    await store.async_flush()
+    again = await _restart(hass)
+    assert again.days() == [_day(n) for n in range(10, 130)]
+
+
+async def test_old_day_is_refused(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    assert store.put_row(_day(200), _row(200))
+    assert not store.put_row(_day(0), _row(0))
+    assert store.days() == [_day(200)]
+
+
+async def test_oversized_row_refused_and_counted(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    assert store.put_row(_day(0), _row(0))
+    before = store.rows()
+    big = {"date": _day(1), "blob": "x" * DECISION_DAY_MAX_ROW_BYTES}
+    assert not store.put_row(_day(1), big)
+    assert store.refused == 1
+    assert store.rows() == before
+    # A late fill that grows a stored row beyond the cap is refused too.
+    assert not store.put_row(_day(0), {"mode": "y" * DECISION_DAY_MAX_ROW_BYTES})
+    assert store.refused == 2
+    assert store.rows() == before
+
+
+async def test_byte_cap_drops_oldest_but_not_below_minimum(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = await _restart(hass)
+    for n in range(100):
+        assert store.put_row(_day(n), {"date": _day(n), "pad": "p" * 100})
+    cap = int(mod._size(store._data()) * 0.97)
+    monkeypatch.setattr(mod, "DECISION_DAY_MAX_BYTES", cap)
+    assert store.put_row(_day(100), {"date": _day(100), "pad": "p" * 100})
+    assert len(store.days()) < 100
+    assert len(store.days()) >= DECISION_DAY_MIN_RETENTION_DAYS
+    assert store.days()[-1] == _day(100)
+    assert mod._size(store._data()) <= cap
+    # Cap so tight that even the minimum cannot hold: the new row is refused.
+    monkeypatch.setattr(mod, "DECISION_DAY_MAX_BYTES", 1000)
+    kept = store.days()
+    assert not store.put_row(_day(101), {"date": _day(101)})
+    assert store.days() == kept
+    assert store.refused == 1
+
+
+async def test_default_document_stays_within_byte_cap(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    for n in range(150):
+        row = {"date": _day(n), "pad": "z" * (DECISION_DAY_MAX_ROW_BYTES - 60)}
+        assert store.put_row(_day(n), row)
+    await store.async_flush()
+    assert len(json.dumps(hass_storage[KEY]["data"], separators=(",", ":"))) <= (
+        DECISION_DAY_MAX_BYTES
+    )
+    assert len(store.days()) >= DECISION_DAY_MIN_RETENTION_DAYS
+
+
+async def test_frozen_v1_document_loads_unchanged(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = json.loads(json.dumps(FROZEN_V1))
+    store = await _restart(hass)
+    assert not store.read_only
+    assert store.rows() == list(FROZEN_V1["data"]["days"].values())
+
+
+async def test_older_major_version_migrates_unchanged(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    doc = json.loads(json.dumps(FROZEN_V1))
+    doc["version"] = 0
+    hass_storage[KEY] = doc
+    store = await _restart(hass)
+    assert not store.read_only
+    assert store.rows() == list(FROZEN_V1["data"]["days"].values())
+
+
+async def test_newer_major_version_is_read_only_and_untouched(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    doc = json.loads(json.dumps(FROZEN_V1))
+    doc["version"] = 7
+    hass_storage[KEY] = json.loads(json.dumps(doc))
+    store = await _restart(hass)
+    assert store.read_only and store.days() == []
+    assert not store.put_row(_day(0), _row(0))
+    await store.async_flush()
+    assert hass_storage[KEY] == doc
+
+
+async def test_unreadable_document_is_read_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"not-a-date": {}}},
+    }
+    store = await _restart(hass)
+    assert store.read_only and store.days() == []
+    hass_storage[KEY]["data"] = {"nodays": 1}
+    store = await _restart(hass)
+    assert store.read_only
+
+
+async def test_late_completion_fills_only_none_fields(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    assert store.put_row("2026-03-01", {"a": 1, "b": None, "c": 0, "d": ""})
+    assert store.put_row("2026-03-01", {"a": 99, "b": 5, "c": 7, "d": "x", "e": 3})
+    assert store.get_row("2026-03-01") == {"a": 1, "b": 5, "c": 0, "d": "", "e": 3}
+    # Nothing left to fill: accepted as a no-op.
+    assert store.put_row("2026-03-01", {"a": 2, "b": 6})
+    assert store.get_row("2026-03-01") == {"a": 1, "b": 5, "c": 0, "d": "", "e": 3}
+
+
+async def test_flush_and_restart_roundtrip(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    for n in range(5):
+        assert store.put_row(_day(n), _row(n))
+    await store.async_flush()
+    assert KEY in hass_storage
+    assert (await _restart(hass)).rows() == [_row(n) for n in range(5)]
+
+
+async def test_setup_loads_store_and_removal_deletes_document(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, hass_storage: dict
+) -> None:
+    entry_id = setup_integration.entry_id
+    key = KEY.replace(ENTRY, entry_id)
+    store = setup_integration.runtime_data.decision_day_store
+    assert isinstance(store, DecisionDayStore)
+    assert store.put_row(_day(0), _row(0))
+    assert await hass.config_entries.async_unload(entry_id)
+    assert _day(0) in hass_storage[key]["data"]["days"]
+    await async_remove_entry(hass, setup_integration)
+    assert key not in hass_storage
