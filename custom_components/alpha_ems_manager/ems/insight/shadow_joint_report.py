@@ -41,6 +41,8 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
                 else None
             ),
             "need_source": getattr(result, "need_source", None),
+            "import_limit_kw": _num(getattr(result, "import_limit_kw", None)),
+            "import_limit_source": getattr(result, "import_limit_source", None),
         }
     if status == STATUS_SKIPPED:
         return {"status": STATUS_SKIPPED, "reason": reason}

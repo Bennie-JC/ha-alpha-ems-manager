@@ -22,6 +22,15 @@ NEED_SOURCE_LEARNED = "learned"
 NEED_SOURCE_DEPARTURE = "departure"
 NEED_SOURCE_NONE = "none"
 
+#: Where the grid import limit of the shadow solve came from.
+LIMIT_SOURCE_OPTION = "option"
+LIMIT_SOURCE_UNKNOWN = "unknown"
+
+
+def limit_source(limit_kw: float | None) -> str:
+    """``option`` when the solve was given a limit, else ``unknown`` (never assumed)."""
+    return LIMIT_SOURCE_UNKNOWN if limit_kw is None else LIMIT_SOURCE_OPTION
+
 
 @dataclass(frozen=True)
 class ShadowJointResult:
@@ -44,6 +53,8 @@ class ShadowJointResult:
     dead_band_steps: int | None = None
     dead_band_kwh: float | None = None
     need_source: str | None = None
+    import_limit_kw: float | None = None
+    import_limit_source: str | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:

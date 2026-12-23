@@ -428,3 +428,35 @@ def test_executed_plan_is_identical_with_and_without_learned_data():
         for attr in ("ev_reason", "_ev_spec", "ev_plan", "ev_source"):
             assert getattr(learned.ems_shadow, attr) == getattr(plain.ems_shadow, attr)
         learned.hass.services.async_call.assert_not_called()
+
+
+def test_import_limit_option_reaches_the_solve_and_the_result(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord({**ON, "ev_grid_import_limit_kw": 7.5})
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.import_limit_kw, res.import_limit_source) == (7.5, "option")
+    assert [p.max_import_kw for p in calls if _has_ev(p)] == [7.5]
+
+
+def test_without_the_import_limit_option_the_solve_gets_none(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.import_limit_kw, res.import_limit_source) == (None, "unknown")
+    assert [p.max_import_kw for p in calls if _has_ev(p)] == [None]
+
+
+def test_discovered_connection_limit_is_not_read_by_the_solve():
+    import inspect
+
+    from custom_components.alpha_ems_manager.ems.planner import ev_inputs
+
+    assert "connection_limit_kw" not in inspect.getsource(ev_inputs)
+    assert "connection_limit_kw" not in inspect.getsource(
+        ems_runner.ShadowRunner._async_shadow_joint
+    )
+    assert "connection_limit_kw" not in inspect.getsource(
+        ems_runner.ShadowRunner._shadow_joint_spec
+    )

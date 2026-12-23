@@ -4989,7 +4989,11 @@ class ShadowRunner:
         try:
             spec, rows, limit, source = self._shadow_joint_spec(coordinator, now, base)
             if spec is None:
-                self.shadow_joint = sj.skipped(sj.REASON_NO_EV_SPEC)
+                self.shadow_joint = replace(
+                    sj.skipped(sj.REASON_NO_EV_SPEC),
+                    import_limit_kw=limit,
+                    import_limit_source=sj.limit_source(limit),
+                )
                 return
             problem = shadow_joint_problem(base, spec, rows, limit)
             plan = await coordinator.hass.async_add_executor_job(
@@ -4998,6 +5002,8 @@ class ShadowRunner:
             self.shadow_joint = replace(
                 sj.from_plan(plan, problem.step_h, spec.power_min_kw),
                 need_source=source,
+                import_limit_kw=limit,
+                import_limit_source=sj.limit_source(limit),
             )
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)

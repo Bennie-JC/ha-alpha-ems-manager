@@ -25,6 +25,8 @@ OK = sj.ShadowJointResult(
     export_kwh=4.0,
     dead_band_steps=[1, 2, 3],
     need_source="soc",
+    import_limit_kw=11.0,
+    import_limit_source="option",
 )
 
 
@@ -76,6 +78,8 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "export_kwh": 4.0,
         "dead_band_count": 3,
         "need_source": "soc",
+        "import_limit_kw": 11.0,
+        "import_limit_source": "option",
     }
     # Only the new key is added; no existing key is removed or renamed.
     assert set(payload) - set(base) == {"ev_shadow_joint"}
@@ -99,3 +103,13 @@ def test_dead_band_count_unknown_stays_none():
     block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
     assert block["dead_band_count"] is None
     assert block["need_source"] is None
+
+
+def test_unknown_import_limit_renders_null_and_unknown():
+    res = sj.ShadowJointResult(
+        status="ok", import_limit_kw=None, import_limit_source="unknown"
+    )
+    block = shadow_joint_block(res)
+    assert block["import_limit_kw"] is None
+    assert block["import_limit_source"] == "unknown"
+    json.dumps(block)
