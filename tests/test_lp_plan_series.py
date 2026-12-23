@@ -355,7 +355,9 @@ def test_next_action_reads_the_row_of_the_current_quarter(monkeypatch):
 
 def test_next_action_keeps_the_own_mode_guard_first():
     coordinator = _advice_coordinator(_plan_view([(1, 0, 0)]), own_mode=True)
-    assert sensor_module._ng_next_action_value(coordinator) == "hold"
+    # While the LP does not steer the sensor reports ``native`` (#3565); the
+    # plan row (charge here) never leaks through.
+    assert sensor_module._ng_next_action_value(coordinator) == "native"
 
 
 def test_next_action_falls_back_to_the_insight_without_a_plan_view():

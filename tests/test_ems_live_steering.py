@@ -1307,7 +1307,9 @@ def test_sensors_show_hold_and_lp_not_steering_while_recovering():
     selector = _armed(False)
     assert _gate_select(selector) == ()
     action, reason = _live_sensors(selector, CHARGING)
-    assert action.native_value == "hold"
+    # The LP does not steer, so the action is the native state (#3565), not
+    # the plan's charge; ``hold`` is kept for a reserve that holds the SoC.
+    assert action.native_value == "native"
     assert reason.native_value == "lp_not_steering"
     assert reason.extra_state_attributes["fallback_reason"] == "lp_recovering"
 
@@ -1317,7 +1319,8 @@ def test_sensors_show_hold_and_blocked_reason_when_tariff_block_ends_in_own_mode
     assert _gate_select(selector, tariffs=UNCONFIRMED) == ()
     assert selector.own_mode_active
     action, reason = _live_sensors(selector, CHARGING)
-    assert action.native_value == "hold"
+    # Own mode: the native state (#3565), never the plan's charge.
+    assert action.native_value == "native"
     assert reason.native_value == "blocked_unconfirmed_tariffs"
 
 
