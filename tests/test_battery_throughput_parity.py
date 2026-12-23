@@ -178,7 +178,8 @@ def test_cycles_and_wear_follow_throughput_and_discharge():
     # per-throughput rate). The applied rate is that base times the calendar
     # marginal factor of the rig's cycles-per-year estimate (default calendar
     # life and marginal wear floor), so it lies below the base here.
-    base = 9750.0 / (10000 * CAPACITY_KWH * 0.9)  # usable window
+    # The usable window is planned against the rounded write floor (#3627).
+    base = 9750.0 / (10000 * CAPACITY_KWH * 0.89)  # usable window
     resolution = resolved_wear_dc(rig.coord)
     assert resolution.inputs["average_eur_per_dc_kwh"] == pytest.approx(base)
     # The rig holds fewer counted days than the prior length, so the estimate is

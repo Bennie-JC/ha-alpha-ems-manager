@@ -13,6 +13,7 @@ import pytest
 
 from custom_components.alpha_ems_manager import ems_bridge, ems_runner
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
@@ -317,6 +318,8 @@ def test_unconfirmed_markup_keeps_recovery_but_blocks_arbitrage(
     problem = out.problem
     # The reserve (and its higher floor when raised) owns the recovery target.
     floor = max(lp_recovery.MIN_SOC, lp_recovery._NORMAL[reserve_state] or 0.0)
+    # The LP plans against the rounded write floor (#3627).
+    floor = rounded_cutoff_percent(round(floor * 100.0, 6)) / 100.0
     if problem.emergency_floor_frac is not None:
         # The level target is a floor: the expected load can only raise it.
         assert problem.emergency_floor_frac[0] >= floor

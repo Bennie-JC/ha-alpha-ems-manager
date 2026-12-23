@@ -128,13 +128,14 @@ async def test_managed_reserve_is_the_target_without_load_margin(monkeypatch) ->
         )
         results[name] = (coord.emergency_reserve, out)
     decision, out = results["managed"]
-    # Sensor figure, LP emergency floor and recovery floor: all the target.
+    # The sensor figure is the target; the LP emergency floor and the recovery
+    # floor are its rounded write floor (#3627).
     assert decision.current_reserve_frac == pytest.approx(0.40)
     assert out.problem.emergency_floor_frac == pytest.approx(
-        (0.40,) * len(out.problem.emergency_floor_frac)
+        (0.41,) * len(out.problem.emergency_floor_frac)
     )
     assert out.problem.recovery_floor_frac == pytest.approx(
-        (0.40,) * len(out.problem.recovery_floor_frac)
+        (0.41,) * len(out.problem.recovery_floor_frac)
     )
     # SoC 50 % is above it: no grid recovery is bought.
     assert out.problem.recovery_grid_charge_kwh == 0

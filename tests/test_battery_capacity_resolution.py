@@ -25,6 +25,7 @@ from custom_components.alpha_ems_manager.ems.discovery.profile import (
 )
 from custom_components.alpha_ems_manager.ems.forecast import battery_learn as bl
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from custom_components.alpha_ems_manager.option_suggestions import (
     suggest_battery_capacity,
@@ -228,7 +229,10 @@ def test_learned_value_outside_the_band_never_overrides_a_configured_one(state):
     )
     spec = b._battery(snap)
     assert spec.capacity_kwh == 10.0
-    assert spec.min_soc_frac == pytest.approx(RESERVE_FLOORS[state] / 100.0)
+    # The LP floor is the rounded write floor of the physical floor (#3627).
+    assert spec.min_soc_frac == pytest.approx(
+        rounded_cutoff_percent(RESERVE_FLOORS[state]) / 100.0
+    )
 
 
 def test_battery_spec_has_no_default_capacity():

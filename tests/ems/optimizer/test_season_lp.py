@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems.optimizer.params import (
     SEASON_MARGIN_FACTOR,
 )
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 
 T0 = datetime(2026, 1, 15, tzinfo=UTC)
 NOW = T0 + timedelta(hours=1, minutes=7)
@@ -135,7 +136,10 @@ def test_the_season_never_lowers_a_floor(factors, season, reserve_percent) -> No
     plan = solve_plan(problem)
     assert plan.status == "Optimal"
     floor_kwh = problem.battery.capacity_kwh * floor_percent / 100.0
-    assert problem.battery.min_soc_frac == pytest.approx(MIN_SOC_PERCENT / 100.0)
+    # The LP plans against the rounded write floor (#3627).
+    assert problem.battery.min_soc_frac == pytest.approx(
+        rounded_cutoff_percent(MIN_SOC_PERCENT) / 100.0
+    )
     assert min(plan.raw.soc_kwh) >= floor_kwh - 1e-6
 
 

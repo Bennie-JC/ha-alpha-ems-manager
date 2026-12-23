@@ -1,11 +1,13 @@
-"""One floor: LP input, projection, battery_plan and command floor agree.
+"""One floor: projection, battery_plan and command floor agree; the LP rounds it.
 
 Synthetic values only. A 22.8 kWh battery, a manual minimum of 15 or 20 %, an
 emergency reserve of 30 % (on, not raised) or 40 % (on, raised) and an inverter
 read-back cutoff of 15 %. On beta.71 the LP and projection used 30, the
-effective minimum and trajectory 15 and the command floor 31. All four must now
-read the same nominal floor; only the command floor adds the one rounding rule
-(``ceil(floor) + 1``, ``rounded_cutoff_percent``) and the read-back maximum.
+effective minimum and trajectory 15 and the command floor 31. The projection,
+effective minimum and trajectory read the same nominal floor. The command floor
+adds the one rounding rule (``ceil(floor) + 1``, ``rounded_cutoff_percent``) and
+the read-back maximum, and the LP is planned against that same rounded write
+floor (#3627), so it never plans a discharge the device would not deliver.
 
 The coordinator is built once per case (the real ``_build_battery_plan``, the
 real ``plan_projection`` and the real floor-hold readers) and every floor is
@@ -32,6 +34,7 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
 from custom_components.alpha_ems_manager.ems.optimizer import Problem
 from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_solve
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerInputs
+from custom_components.alpha_ems_manager.ems_bridge import _planning_floor_percent
 from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
 from custom_components.alpha_ems_manager.plan import plan_as_dict
 
@@ -121,8 +124,11 @@ def _coordinator(monkeypatch, manual: float, reserve: float | None, readback):
 
 def _lp_floor_percent(manual: float, reserve: float | None) -> float:
     """The floor the LP is given, through the runtime's own floor setters."""
+    # The bridge hands the LP the rounded write floor of the physical floor.
     battery = BatterySpec(
-        capacity_kwh=CAPACITY, min_soc_frac=manual / 100.0, max_soc_frac=0.95
+        capacity_kwh=CAPACITY,
+        min_soc_frac=_planning_floor_percent(manual) / 100.0,
+        max_soc_frac=0.95,
     )
     problem = Problem(
         steps=N,
@@ -197,7 +203,9 @@ def _read_floors(coord, plan, monkeypatch, reserve, manual):
 
 
 def _assert_one_floor(floors, expected):
-    assert floors["lp"] == pytest.approx(expected, abs=1e-6)
+    # The LP plans against the rounded write floor (ceil + 1), the one value the
+    # reserve writer can enforce; the other readers show the nominal floor.
+    assert floors["lp"] == pytest.approx(math.ceil(expected) + 1, abs=1e-6)
     assert floors["projection"] == pytest.approx(expected, abs=1e-6)
     assert floors["effective"] == pytest.approx(expected)
     assert floors["configured"] == pytest.approx(expected)

@@ -39,6 +39,8 @@ CAPACITY = 20.0
 MIN_KWH = 2.0  # 10 % of 20 kWh
 SOC_KWH = 1.0  # 5 %
 SHORTFALL = MIN_KWH - SOC_KWH
+# The LP plans against the rounded write floor: one percent of the pack higher.
+PLANNED_SHORTFALL = SHORTFALL + 0.01 * CAPACITY
 REASON = "blocked_unconfirmed_tariffs"
 
 
@@ -99,7 +101,7 @@ def test_empty_battery_unconfirmed_tariffs_yield_a_bounded_recovery_command():
     assert target["purchase_class"] == "reserve_recovery_buy"
     assert target["charge_source"] == "grid"
     assert target["purpose"] != "export"
-    assert 0.0 < target["battery_target_kwh"] <= SHORTFALL + 1e-6
+    assert 0.0 < target["battery_target_kwh"] <= PLANNED_SHORTFALL + 1e-6
     # Admission accepts it and the carried run is a grid charge.
     parsed = parse_target(target)
     assert parsed is not None and parsed.intent == EXECUTION_INTENT_GRID_CHARGE
@@ -110,11 +112,11 @@ def test_empty_battery_unconfirmed_tariffs_yield_a_bounded_recovery_command():
     assert admitted is not None
     assert admitted.intent == EXECUTION_INTENT_GRID_CHARGE
     assert admitted.rows
-    assert sum(r.battery_kwh for r in admitted.rows) <= SHORTFALL + 1e-6
+    assert sum(r.battery_kwh for r in admitted.rows) <= PLANNED_SHORTFALL + 1e-6
     for row in admitted.rows:
         assert row.grid_export_target_kwh == 0.0
         assert row.grid_export_caused_kwh == 0.0
-        assert row.grid_authorised_kwh <= SHORTFALL + 1e-6
+        assert row.grid_authorised_kwh <= PLANNED_SHORTFALL + 1e-6
 
 
 def test_battery_at_the_minimum_publishes_no_recovery():

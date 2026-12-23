@@ -396,17 +396,18 @@ def test_every_reader_gets_the_derived_value_and_capacity_source() -> None:
     system = _coordinator(OPTS, 18.0)
     got = resolved_wear_dc(system)
     assert got.source == "derived" and got.inputs["capacity_source"] == "system"
-    # Wear is derived on the usable window (10 % floor, 100 % ceiling).
+    # Wear is derived on the usable window (10 % floor planned as its rounded
+    # write floor of 11 %, 100 % ceiling).
     # No cycles estimate in the fixture: the unknown-estimate prior applies.
     factor = got.inputs["marginal_factor"]
-    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.9) * factor)
+    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.89) * factor)
     assert _configured_wear_dc(system) == got.eur_per_dc_kwh
 
     option = _coordinator(OPTS, None)  # no learned capacity
     got = resolved_wear_dc(option)
     assert got.inputs["capacity_source"] == "option"
     factor = got.inputs["marginal_factor"]
-    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 20.0 * 0.9) * factor)
+    assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 20.0 * 0.89) * factor)
     # An out-of-range learned capacity is not used.
     odd = resolved_wear_dc(_coordinator(OPTS, 2.0))
     assert odd.inputs["capacity_source"] == "option"
@@ -559,7 +560,7 @@ def test_capacity_used_is_learned_inside_range() -> None:
     assert got["nominal_capacity_kwh"] == 20.0
     assert got["learned_capacity_kwh"] == 18.0
     assert got["capacity_kwh"] == 18.0
-    assert got["used_capacity_kwh"] == pytest.approx(18.0 * 0.9)
+    assert got["used_capacity_kwh"] == pytest.approx(18.0 * 0.89)
     assert got["capacity_range_frac"] == [0.7, 1.05]
 
 
@@ -570,7 +571,7 @@ def test_capacity_falls_back_to_configured_outside_range() -> None:
         got = resolved_wear_dc(_coordinator(OPTS, learned)).inputs
         assert got["learned_capacity_kwh"] == learned
         assert got["capacity_kwh"] == got["nominal_capacity_kwh"] == 20.0
-        assert got["used_capacity_kwh"] == pytest.approx(20.0 * 0.9)
+        assert got["used_capacity_kwh"] == pytest.approx(20.0 * 0.89)
 
 
 def test_capacity_diagnostics_with_missing_learned() -> None:
@@ -579,7 +580,7 @@ def test_capacity_diagnostics_with_missing_learned() -> None:
     got = resolved_wear_dc(_coordinator(OPTS, None)).inputs
     assert got["learned_capacity_kwh"] is None
     assert got["capacity_kwh"] == got["nominal_capacity_kwh"] == 20.0
-    assert got["used_capacity_kwh"] == pytest.approx(20.0 * 0.9)
+    assert got["used_capacity_kwh"] == pytest.approx(20.0 * 0.89)
 
 
 def test_soh_reported_separately() -> None:
@@ -605,7 +606,7 @@ def test_wear_at_nominal_capacity_independent_of_fade() -> None:
     assert faded.inputs["nominal_floor_binding"] is False
     # value is unchanged by the new inputs
     factor = faded.inputs["marginal_factor"]
-    assert faded.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.9) * factor)
+    assert faded.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0 * 0.89) * factor)
 
 
 def test_nominal_wear_respects_floor() -> None:
