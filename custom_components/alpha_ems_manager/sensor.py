@@ -702,6 +702,33 @@ def _shadow_joint_ok(coordinator: AlphaEmsCoordinator) -> Any:
     return result
 
 
+def _boiler_heat_cost_eur_per_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Boiler alternative value: unsteered heat cost per kWh of the newest day.
+
+    ``boiler_flat_cost_eur / boiler_kwh`` of the most recent finance day row
+    with ``boiler_kwh > 0`` and both fields set (the day's mean import price,
+    efficiency 1 for an electric element). ``None`` when boiler planning is
+    off, there is no store or no qualifying row; never 0 or negative.
+    """
+    if not getattr(getattr(coordinator, "config", None), "has_boiler_plan", False):
+        return None
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        return None
+    for row in reversed(list(store.rows())):
+        kwh = row.get("boiler_kwh")
+        cost = row.get("boiler_flat_cost_eur")
+        if isinstance(kwh, bool) or isinstance(cost, bool):
+            continue
+        if not isinstance(kwh, (int, float)) or not isinstance(cost, (int, float)):
+            continue
+        if not (math.isfinite(kwh) and math.isfinite(cost)) or kwh <= 0:
+            continue
+        value = cost / kwh
+        return value if math.isfinite(value) and value > 0 else None
+    return None
+
+
 def _destination_explanation(
     coordinator: AlphaEmsCoordinator,
 ) -> DestinationExplanation | None:
@@ -713,8 +740,7 @@ def _destination_explanation(
         import_price=_import_price_value(coordinator),
         round_trip_efficiency=None if efficiency is None else efficiency / 100.0,
         battery_wear_eur_per_kwh=_applied_wear_rate_now(coordinator),
-        # No boiler heat cost is published yet: the boiler stays unavailable.
-        boiler_heat_cost_eur_per_kwh=None,
+        boiler_heat_cost_eur_per_kwh=_boiler_heat_cost_eur_per_kwh(coordinator),
     )
 
 
