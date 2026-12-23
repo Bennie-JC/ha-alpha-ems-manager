@@ -281,7 +281,7 @@ execution target is created for it. *Economic Action* keeps showing `idle` for s
 quarter, because natural inverter self-consumption is not an economic execution.
 
 **About the next campaign:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur` (gross value of the action window), `net_value_eur`, `net_value_basis`, `reason`.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is the AC energy taken from the grid (charge) or sent to the grid (export) over the action's own planned quarters, hold quarters excluded; `expected_value_eur` is that energy at the gross import price (a negative cost) or export price; `battery_kwh_dc` is the DC energy change of the battery over the same quarters; `energy_basis` explains this.
 
 **About the measurement boundary:** `objective_boundary` — `battery` for a purchase,
 `meter` for a sale — and `objective_boundary_rule`, which explains that every published

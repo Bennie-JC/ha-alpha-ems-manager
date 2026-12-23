@@ -1735,3 +1735,100 @@ def test_plan_series_sensor_limits_discharge_rows_at_the_executed_floor(
     assert rows[1]["battery_kw"] == pytest.approx(-0.4, abs=2e-3)
     assert [(r["action"], r["battery_kw"]) for r in rows[2:]] == [("hold", 0.0)] * 3
     assert sensor_module._lp_plan_series_value(coord) == 5
+
+
+# --- next_planned_action energy over the action's own quarters (#3630) -------
+
+
+def _own_quarters_view():
+    """Charge in 8 and 10 with a hold in 9, load and PV, losses, one export."""
+    steps = [_sc_step(i) for i in range(16)]
+    steps[8] = _sc_step(8, charge=1.0, imp=1.6, grid_charge=1.2)
+    steps[9] = _sc_step(9, imp=0.3)
+    steps[10] = _sc_step(10, charge=0.8, imp=1.1, grid_charge=0.9)
+    steps[12] = _sc_step(12, discharge=1.5, exp=1.2)
+    soc = {8: 3.9, 9: 3.9, 10: 4.6, 11: 4.6, 12: 3.2}
+    prev = 3.0
+    for i in range(16):
+        prev = soc.get(i, prev)
+        steps[i].soc_kwh = prev
+    view = _custom_view(steps)
+    return LpPlanView(
+        **{
+            **{f: getattr(view, f) for f in view.__dataclass_fields__},
+            "import_price": tuple(0.20 + 0.01 * i for i in range(16)),
+            "export_price": tuple(0.05 + 0.01 * i for i in range(16)),
+            "pv_kwh": (0.4,) * 16,
+            "load_kwh": (0.5,) * 16,
+        }
+    )
+
+
+def _charge_target(first, quarters, kwh=16.6):
+    start = ANCHOR + timedelta(hours=0.25 * first)
+    return {
+        **lp_charge_target(start, start + timedelta(minutes=15 * quarters), kwh),
+        "battery_target_kwh": kwh,
+    }
+
+
+def test_charge_energy_and_value_come_from_the_action_quarters():
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    view = _own_quarters_view()
+    target = _charge_target(8, 3)
+    snapshot = dict(target)
+    attrs = _attrs(view, target)
+    steps = view.plan.steps
+    grid = [s.grid_charge_kwh for s in steps[8:11] if s.grid_charge_kwh > 0]
+    assert attrs["planned_kwh"] == round(sum(grid), 2) == 2.1
+    assert attrs["expected_value_eur"] == round(
+        -sum(view.import_price[i] * steps[i].grid_charge_kwh for i in (8, 10)), 4
+    )
+    assert attrs["net_value_eur"] == attrs["expected_value_eur"]
+    # DC change: (3.9-3.0) + (4.6-3.9); losses make it differ from the AC energy.
+    assert attrs["battery_kwh_dc"] == 1.6 < attrs["planned_kwh"]
+    assert attrs["energy_basis"]
+    # import_kw includes house load, so it is not the charge energy (AC-1/AC-6).
+    rows = lp_series_rows(view, None)
+    assert rows[8]["battery_kw"] * 0.25 == pytest.approx(steps[8].charge_ac_kwh)
+    assert rows[8]["import_kw"] * 0.25 != pytest.approx(steps[8].grid_charge_kwh)
+    assert target == snapshot  # the control target is not mutated (AC-5)
+    assert target["battery_target_kwh"] == 16.6
+
+
+def test_export_energy_value_and_net_come_from_the_action_quarters():
+    view = _own_quarters_view()
+    attrs = _attrs(view, _export_target(11, 3))
+    steps = view.plan.steps
+    assert attrs["planned_kwh"] == 1.2
+    assert attrs["expected_value_eur"] == round(view.export_price[12] * 1.2, 4)
+    cost = sensor_module._export_import_cost(view, 11, 14)
+    assert attrs["net_value_eur"] == round(attrs["expected_value_eur"] - cost, 4)
+    # DC out of the battery: 4.6 -> 3.2.
+    assert attrs["battery_kwh_dc"] == 1.4
+    assert steps[12].export_kwh == 1.2 and attrs["energy_basis"]
+
+
+def test_action_without_a_matching_quarter_keeps_the_old_values():
+    view = _own_quarters_view()
+    attrs = _attrs(view, _charge_target(13, 1, 5.0))
+    assert attrs["planned_kwh"] == 5.0
+    assert "battery_kwh_dc" not in attrs and "energy_basis" not in attrs
+
+
+def test_idle_and_discharge_paths_keep_their_keys():
+    coord = fake_coordinator(source="lp", view=_own_quarters_view(), targets=[])
+    idle = sensor_module._lp_next_action(coord, coord.lp_plan_view())[1]
+    assert set(idle) == {
+        "starts_at",
+        "ends_at",
+        "planned_kwh",
+        "price_eur_kwh",
+        "expected_value_eur",
+        "net_value_eur",
+        "reason",
+    }
+    stretch = _sc_coord(_sc_view([0.1, 0, 0]))
+    attrs = sensor_module._next_planned_action_attributes(stretch)
+    assert "energy_basis" not in attrs and "battery_kwh_dc" not in attrs
