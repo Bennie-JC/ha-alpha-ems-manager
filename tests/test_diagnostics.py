@@ -754,6 +754,35 @@ async def test_load_components_block_reports_every_state(
     assert "entity" not in json.dumps(block)
 
 
+async def test_bias_correction_load_reason_follows_flex_role_options(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A mapped boiler turns the load reason into flex_basis_not_supported."""
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        BiasCorrectionState,
+    )
+
+    setup_integration.runtime_data.bias_correction = BiasCorrectionState()
+
+    async def _bias(roles: dict[str, str]) -> dict[str, Any]:
+        with patch.object(
+            diagnostics_module,
+            "entry_options",
+            return_value={const.CONF_DEVICE_ROLES: roles},
+        ):
+            payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+        return payload["bias_correction"]
+
+    mapped = await _bias({"sensor.synthetic_boiler": "boiler"})
+    assert mapped["load"]["reason"] == "flex_basis_not_supported"
+    assert mapped["load"]["applied_factor"] == 1.0
+    assert mapped["pv"]["reason"] == "below_minimum_evidence"
+    unmapped = await _bias({})
+    assert unmapped["load"]["reason"] == "below_minimum_evidence"
+
+
 @pytest.mark.parametrize(
     ("roles", "reason", "boiler", "expected"),
     [

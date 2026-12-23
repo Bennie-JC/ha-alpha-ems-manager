@@ -322,9 +322,18 @@ class BiasCorrection:
             pending_days=0,
         )
 
-    def effective(self, today: date) -> tuple[float, str, str]:
-        """``(factor, source, reason)`` that applies on ``today``."""
+    def effective(
+        self, today: date, *, flex_basis: bool = False
+    ) -> tuple[float, str, str]:
+        """``(factor, source, reason)`` that applies on ``today``.
+
+        ``flex_basis`` (diagnostics only) says a classified flex role keeps the
+        load route trend-only, so evidence cannot accumulate; the below-minimum
+        reason is then reported as ``flex_basis_not_supported``.
+        """
         if self.evidence_days < BIAS_MIN_EVIDENCE_DAYS or self.evidence_day is None:
+            if flex_basis:
+                return 1.0, BIAS_INSUFFICIENT, "flex_basis_not_supported"
             return 1.0, BIAS_INSUFFICIENT, "below_minimum_evidence"
         age = (today - date.fromisoformat(self.evidence_day)).days
         if age > BIAS_TTL_DAYS:
@@ -402,10 +411,12 @@ class BiasCorrectionState:
     def effective(self, quantity: str, today: date) -> tuple[float, str, str]:
         return self.items[quantity].effective(today)
 
-    def diagnostics(self, today: date) -> dict[str, Any]:
+    def diagnostics(self, today: date, *, flex_load: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for q, item in self.items.items():
-            factor, source, reason = item.effective(today)
+            factor, source, reason = item.effective(
+                today, flex_basis=flex_load and q == "load"
+            )
             out[q] = {
                 "applied_factor": factor,
                 "source": source,

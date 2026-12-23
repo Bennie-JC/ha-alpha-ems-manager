@@ -3618,7 +3618,12 @@ async def async_get_config_entry_diagnostics(
     )
     bias_state = getattr(coordinator, "bias_correction", None)
     report["bias_correction"] = (
-        bias_state.diagnostics(dt_util.utcnow().date())
+        bias_state.diagnostics(
+            dt_util.utcnow().date(),
+            flex_load=bool(
+                flex_roles(resolve_device_roles(entry_options(coordinator)))
+            ),
+        )
         if isinstance(bias_state, BiasCorrectionState)
         else None
     )

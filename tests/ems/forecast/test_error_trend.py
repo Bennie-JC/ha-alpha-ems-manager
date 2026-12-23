@@ -209,6 +209,28 @@ def test_below_minimum_evidence_nothing_applies():
     )
 
 
+def test_flex_basis_reports_its_own_reason_only_below_minimum_evidence():
+    s = et.BiasCorrectionState()
+    item = _run(s, "load", 10.0, et.BIAS_MIN_EVIDENCE_DAYS - 1)
+    day = date(2026, 3, 10)
+    assert item.effective(day, flex_basis=True) == (
+        1.0,
+        et.BIAS_INSUFFICIENT,
+        "flex_basis_not_supported",
+    )
+    assert item.effective(day) == (1.0, et.BIAS_INSUFFICIENT, "below_minimum_evidence")
+    # Enough evidence: the flag changes nothing.
+    full = _run(et.BiasCorrectionState(), "load", 10.0, et.BIAS_MIN_EVIDENCE_DAYS + 3)
+    assert full.effective(day, flex_basis=True) == full.effective(day)
+    # Only the load item receives the flag in diagnostics; the apply path never does.
+    out = s.diagnostics(day, flex_load=True)
+    assert out["load"]["reason"] == "flex_basis_not_supported"
+    assert out["load"]["applied_factor"] == 1.0
+    assert out["pv"]["reason"] == "below_minimum_evidence"
+    assert s.diagnostics(day)["load"]["reason"] == "below_minimum_evidence"
+    assert s.effective("load", day)[2] == "below_minimum_evidence"
+
+
 def test_each_quantity_moves_by_its_own_signed_bounded_step():
     s = et.BiasCorrectionState()
     n = et.BIAS_MIN_EVIDENCE_DAYS + 3
