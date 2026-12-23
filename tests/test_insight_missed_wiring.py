@@ -930,3 +930,105 @@ def test_a_failing_attribution_build_is_swallowed(
     assert "attribution" not in days
     assert "regret" in days and "findings" in days and "evaluation" in days
     assert "Attribution for" in caplog.text
+
+
+# --- decision rows (O-0125 part 5) ---
+
+
+def _decision_store() -> Any:
+    from custom_components.alpha_ems_manager.ems_decision_day_store import (
+        DecisionDayStore,
+    )
+
+    store = DecisionDayStore.__new__(DecisionDayStore)
+    store._days = {}
+    store._dirty = False
+    store._read_only = False
+    store._refused = 0
+    store._store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+    return store
+
+
+def _decision_coord() -> Any:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    coord.decision_day_store = _decision_store()
+    return coord
+
+
+def test_day_close_writes_one_decision_row_with_the_stored_sources() -> None:
+    coord = _decision_coord()
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    assert row is not None and row["date"] == DAY.isoformat()
+    assert row["regret_categories"] is not None
+    assert row["missed_eur"] is not None
+    assert row["regime"] is not None
+
+
+def test_a_missing_source_leaves_the_field_none_with_a_reason() -> None:
+    coord = _decision_coord()
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    for name in ("load_forecast_bias_pct", "pv_forecast_wape_pct"):
+        assert row[name] is None
+        assert row["reasons"][name] == "no_source"
+    assert row["minutes_below_reserve"] is None
+
+
+def test_closing_a_day_twice_keeps_one_row_and_filled_fields() -> None:
+    coord = _decision_coord()
+    _run(coord)
+    store = coord.decision_day_store
+    first = store.get_row(DAY.isoformat())
+    store._days[DAY.isoformat()]["cycles"] = 7.5
+    _run(coord)
+    assert store.days() == [DAY.isoformat()]
+    assert store.get_row(DAY.isoformat())["cycles"] == 7.5
+    assert store.get_row(DAY.isoformat())["missed_eur"] == first["missed_eur"]
+
+
+def test_late_completion_fills_only_none_fields() -> None:
+    coord = _decision_coord()
+    missed_mod.write_decision_row(coord, DAY)
+    store = coord.decision_day_store
+    assert store.get_row(DAY.isoformat())["missed_eur"] is None
+    _run(coord)
+    assert store.get_row(DAY.isoformat())["missed_eur"] is not None
+    assert missed_mod.complete_open_finance_rows(coord) == 0
+    store._days[DAY.isoformat()]["missed_eur"] = None
+    missed_mod.complete_open_finance_rows(coord)
+    assert store.get_row(DAY.isoformat())["missed_eur"] is not None
+
+
+def test_a_failing_decision_row_build_is_logged_and_close_still_completes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coord = _decision_coord()
+    with (
+        patch.object(missed_mod, "build_decision_row", side_effect=RuntimeError("x")),
+        caplog.at_level(logging.WARNING),
+    ):
+        _run(coord)
+    assert coord.decision_day_store.days() == []
+    assert "Decision row" in caplog.text
+    assert coord.finance_day_store.get_row(DAY.isoformat())["missed_eur"] is not None
+
+
+def test_the_close_path_writes_the_row_mutation_check() -> None:
+    coord = _decision_coord()
+    with patch.object(missed_mod, "write_decision_row") as write:
+        _run(coord)
+    write.assert_called_once()
+    assert write.call_args.args[1] == DAY
+
+
+def test_130_closed_days_keep_the_newest_120_and_diagnostics_show_90() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _decision_days_block
+
+    coord = _decision_coord()
+    for i in range(130):
+        missed_mod.write_decision_row(coord, DAY + timedelta(days=i))
+    block = _decision_days_block(coord)
+    assert block["rows_stored"] == 120
+    assert len(block["rows"]) == 90
+    assert block["rows"][-1]["date"] == (DAY + timedelta(days=129)).isoformat()

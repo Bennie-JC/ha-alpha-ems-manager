@@ -34,6 +34,7 @@ from ..ems.insight.day_history import (
     missed_split_fields,
     rolling_missed,
 )
+from ..ems.insight.decision_row import build_decision_row
 from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.insight.regret_attribution import SECTION_ATTRIBUTION, build_attribution
@@ -63,6 +64,8 @@ from ..ems_insight_inputs import (
     build_missed_problem,
     count_covered_quarters,
 )
+from ..metrics import window_from_summaries
+from ..pv_forecast import pv_error_metrics
 from ..storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -324,6 +327,67 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
         return False
 
 
+def _decision_external(coord: Any, day: date) -> dict[str, Any]:
+    """Bias, WAPE and regime of ``day`` from the stored forecast history."""
+    out: dict[str, Any] = {"regime": _regime_of(day)}
+    history = getattr(coord, "history", None)
+    if history is None:
+        return out
+    try:
+        summary = getattr(history.row(day), "summary", None)
+        if isinstance(summary, dict) and not summary.get("fg"):
+            window = window_from_summaries([summary])
+            if window.actual_kwh and window.actual_kwh > 0:
+                out["load_forecast_bias_pct"] = round(
+                    100.0
+                    * (window.predicted_kwh - window.actual_kwh)
+                    / window.actual_kwh,
+                    2,
+                )
+            out["load_forecast_wape_pct"] = window.wape_percent
+    except Exception:
+        _LOGGER.debug("Load forecast error of %s not read", day, exc_info=True)
+    try:
+        metrics = pv_error_metrics(
+            history.latest_pv_snapshot(day), history.pv_outcome(day)
+        )
+        if metrics.get("comparable"):
+            actual = metrics.get("actual_kwh")
+            if actual and actual > 0:
+                out["pv_forecast_bias_pct"] = round(
+                    100.0 * metrics["signed_error_kwh"] / actual, 2
+                )
+            out["pv_forecast_wape_pct"] = metrics.get("wape_percent")
+    except Exception:
+        _LOGGER.debug("PV forecast error of %s not read", day, exc_info=True)
+    return out
+
+
+def write_decision_row(coord: Any, day: date | str) -> bool:
+    """Build the decision row of ``day`` and merge it into the store (never raises).
+
+    A stored row keeps its filled fields; only ``None`` fields are completed, so
+    this is also the late-completion path.
+    """
+    try:
+        store = getattr(coord, "decision_day_store", None)
+        if store is None:
+            return False
+        local = day if isinstance(day, date) else date.fromisoformat(str(day))
+        iso = local.isoformat()
+        evidence = getattr(coord, "evidence_store", None)
+        sections = (evidence.get_day(iso) if evidence is not None else None) or {}
+        finance = getattr(coord, "finance_day_store", None)
+        finance_row = finance.get_row(iso) if finance is not None else None
+        row = build_decision_row(
+            iso, sections, finance_row, _decision_external(coord, local)
+        )
+        return bool(store.put_row(iso, row))
+    except Exception:
+        _LOGGER.warning("Decision row of %s not written", day, exc_info=True)
+        return False
+
+
 def complete_open_finance_rows(coord: Any) -> int:
     """Complete every sealed finance row with open evaluation figures (never raises)."""
     done = 0
@@ -336,6 +400,7 @@ def complete_open_finance_rows(coord: Any) -> int:
                 row.get(name) is None for name, _key in EVALUATION_FIELDS
             ) and complete_finance_row(coord, str(row.get("date") or "")):
                 done += 1
+            write_decision_row(coord, str(row.get("date") or ""))
     except Exception:
         _LOGGER.debug("Open finance rows not completed", exc_info=True)
     return done
@@ -498,6 +563,14 @@ def _regret_record(
 
 
 async def async_close_day(coord: Any, day: date, tz: Any) -> None:
+    """Close ``day`` and write its compact decision row (the row never raises)."""
+    try:
+        await _async_close_day(coord, day, tz)
+    finally:
+        write_decision_row(coord, day)
+
+
+async def _async_close_day(coord: Any, day: date, tz: Any) -> None:
     """Compute and store the reports of one closed day; never raises."""
     try:
         record = coord.store.days.get(day)
