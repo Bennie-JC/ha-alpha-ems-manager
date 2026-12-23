@@ -180,7 +180,8 @@ def test_a_charge_beyond_the_shortfall_is_refused_under_the_block():
 def test_the_coordinator_live_targets_hook_publishes_the_recovery_target():
     """Call-site test: ``live_targets`` hands the measured SoC to the selector."""
     coord = _coord()
-    coord.entry = SimpleNamespace(options={CONF_STEERING: STEERING_EMS_LP})
+    # A real entry carries data next to options; the planner merges both (#3593).
+    coord.entry = SimpleNamespace(data={}, options={CONF_STEERING: STEERING_EMS_LP})
     coord.ems_live = ems_runner.LiveSelector()
     coord._restart_armed = True  # the restart gate is tested on its own
     coord.ems_fallback_notices = ems_runner.FallbackNotices()
