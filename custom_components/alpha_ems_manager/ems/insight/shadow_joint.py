@@ -61,6 +61,9 @@ class ShadowJointResult:
     joint: dict[str, Any] | None = None
     side: dict[str, Any] | None = None
     assumptions: dict[str, float | None] | None = None
+    #: Actual charge of the current or last session (``cost_eur``, ``kwh``,
+    #: ``quarters``, ``unknown_reason``); set by the runner.
+    actual: dict[str, Any] | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:

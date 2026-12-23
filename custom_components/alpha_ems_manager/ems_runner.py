@@ -234,6 +234,7 @@ from .ems.insight.decision_text import (
 from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
+    actual_session_charge,
     merge_steps,
     price_plan_kw,
     shadow_side_plan,
@@ -5006,10 +5007,39 @@ class ShadowRunner:
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
+                actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)
+
+    @staticmethod
+    def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:
+        """Actual charge of the last recorded session; read-only, never raises."""
+        try:
+            sessions = [
+                s
+                for s in getattr(coordinator, "ev_sessions", None) or []
+                if isinstance(getattr(s, "start", None), datetime)
+            ]
+            session = max(sessions, key=lambda s: s.start, default=None)
+            state = read_ev_state(coordinator.hass, ev_options(coordinator), now)
+            history = getattr(coordinator, "price_history", None)
+            kwh, cost, quarters, reason = actual_session_charge(
+                session,
+                getattr(state, "energy_kwh", None),
+                getattr(state, "power_health", None),
+                history if isinstance(history, Mapping) else None,
+            )
+            return {
+                "kwh": kwh,
+                "cost_eur": cost,
+                "quarters": quarters,
+                "unknown_reason": reason,
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
 
     @staticmethod
     def _shadow_comparison(plan: Any, problem: Any, spec: Any) -> dict[str, Any]:
