@@ -27,6 +27,8 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    CONF_BOILER_ENERGY_ENTITY,
+    CONF_BOILER_POWER_ENTITY,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_EMERGENCY_WINTER_END_MONTH,
     CONF_EMERGENCY_WINTER_START_MONTH,
@@ -42,7 +44,11 @@ from .test_config_flow import open_options
 
 #: The audited intersection of each page's schema with the optional entity keys.
 PAGE_OPTIONAL_KEYS: dict[str, tuple[str, ...]] = {
-    "boiler": (CONF_BOILER_TEMPERATURE_ENTITY,),
+    "boiler": (
+        CONF_BOILER_TEMPERATURE_ENTITY,
+        CONF_BOILER_ENERGY_ENTITY,
+        CONF_BOILER_POWER_ENTITY,
+    ),
     "airco": (
         CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
         CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
@@ -61,6 +67,8 @@ PAGE_OPTIONAL_KEYS: dict[str, tuple[str, ...]] = {
 
 STORED: dict[str, Any] = {
     CONF_BOILER_TEMPERATURE_ENTITY: "sensor.test_boiler_temp",
+    CONF_BOILER_ENERGY_ENTITY: "sensor.test_boiler_kwh",
+    CONF_BOILER_POWER_ENTITY: "sensor.test_boiler_w",
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY: "sensor.test_outdoor",
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: "sensor.test_indoor",
     CONF_WEATHER_ENTITY: "weather.test_primary",

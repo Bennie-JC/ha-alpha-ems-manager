@@ -119,6 +119,14 @@
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
       "invalid_energy_entity": "This must be an energy sensor measured in Wh or kWh.",
+      "boiler_power_equals_other_role_power": "This power sensor is already used by another device on the energy page. Choose the boiler's own power sensor.",
+      "boiler_power_equals_house_load": "This is the house-load sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_grid": "This is the grid power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_pv": "This is the solar power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_battery": "This is the battery power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_power_equals_ev": "This is the EV power sensor, so the boiler would be counted twice. Choose the boiler's own power sensor.",
+      "boiler_energy_has_other_role": "This energy sensor has another function on the energy page. Choose the boiler's own energy sensor.",
+      "boiler_power_not_power_sensor": "This must be a power sensor measured in W or kW.",
       "invalid_percentage_entity": "This must be a percentage sensor measured in %.",
       "entity_not_numeric": "That entity does not report a number, so it cannot be used as a measurement.",
       "pv_entity_required": "You marked this system as having solar panels, so a PV production sensor is required.",
@@ -536,7 +544,7 @@
       },
       "energy": {
         "title": "Energy dashboard",
-        "description": "Classify the devices of your Home Assistant energy dashboard, in the order of the fields below:\n{devices}\n\nWithout an energy dashboard configuration nothing is saved.\n\n{origins}",
+        "description": "Classify the devices of your energy dashboard, in field order:\n{devices}\n\nNothing is saved without an energy dashboard. The boiler row is read-only once the Boiler page has sensors.\n\n{origins}",
         "data": {
           "energy_prefill_sources": "Fill empty sources from energy dashboard",
           "device_role": "Function of device with the same number",
@@ -905,24 +913,32 @@
       },
       "boiler": {
         "title": "Boiler",
-        "description": "Boiler planning inputs and temperatures. Nothing is sent to the boiler from this page.\n\n{origins}",
+        "description": "Boiler planning inputs, temperatures and the boiler sensors. The sensors are only read; nothing is sent to the boiler from this page.\n\n{origins}",
         "data": {
           "boiler_planning_enabled": "Plan the boiler (shadow)",
           "boiler_power_max_kw": "Boiler maximum electrical power",
           "boiler_volume_l": "Boiler volume",
           "boiler_temperature_entity": "Boiler temperature entity",
+          "boiler_energy_entity": "Boiler energy sensor",
+          "boiler_power_entity": "Boiler power sensor",
           "boiler_t_min_c": "Boiler minimum temperature",
           "boiler_t_max_c": "Boiler maximum temperature",
-          "clear_boiler_temperature_entity": "Clear: Boiler temperature entity"
+          "clear_boiler_temperature_entity": "Clear: Boiler temperature entity",
+          "clear_boiler_energy_entity": "Clear: Boiler energy sensor",
+          "clear_boiler_power_entity": "Clear: Boiler power sensor"
         },
         "data_description": {
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
           "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned.",
+          "boiler_energy_entity": "Optional energy sensor (kWh) of the boiler sub-meter. Read only. Empty: use the energy page boiler row.",
+          "boiler_power_entity": "Optional power sensor (W/kW) of the boiler. Read only; not the house, grid, solar, battery or EV sensor.",
           "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
           "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum.",
-          "clear_boiler_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
+          "clear_boiler_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_boiler_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_boiler_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "airco": {

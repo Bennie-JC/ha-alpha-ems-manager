@@ -75,6 +75,8 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "boiler_power_max_kw",
         "boiler_volume_l",
         "boiler_temperature_entity",
+        "boiler_energy_entity",
+        "boiler_power_entity",
         "boiler_t_min_c",
         "boiler_t_max_c",
     ),

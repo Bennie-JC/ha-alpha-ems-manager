@@ -28,6 +28,7 @@ from typing import Any, ClassVar, Final
 
 import voluptuous as vol
 from homeassistant.components.diagnostics import REDACTED
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -41,6 +42,7 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
 from . import _RETIRED_OPTION_KEYS_2_9
+from .boiler_sources import BOILER_ROLE, ERR_ENERGY_OTHER_ROLE, validate_boiler_sources
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_SIGN_OPTIONS,
@@ -79,9 +81,11 @@ from .const import (
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BATTERY_WEAR_BASIS,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_ENERGY_ENTITY,
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_POWER_ENTITY,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_T_MAX_C,
     CONF_BOILER_T_MIN_C,
@@ -797,6 +801,24 @@ def _control_schema(
                 selector.EntitySelectorConfig(domain=Platform.SENSOR)
             ),
             vol.Optional(
+                CONF_BOILER_ENERGY_ENTITY,
+                description={"suggested_value": current(CONF_BOILER_ENERGY_ENTITY)},
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain=Platform.SENSOR,
+                    device_class=SensorDeviceClass.ENERGY,
+                )
+            ),
+            vol.Optional(
+                CONF_BOILER_POWER_ENTITY,
+                description={"suggested_value": current(CONF_BOILER_POWER_ENTITY)},
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain=Platform.SENSOR,
+                    device_class=SensorDeviceClass.POWER,
+                )
+            ),
+            vol.Optional(
                 CONF_WEATHER_ENTITY,
                 description={"suggested_value": current(CONF_WEATHER_ENTITY)},
             ): selector.EntitySelector(
@@ -817,6 +839,8 @@ _AIRCO_OPTIONAL_ENTITY_KEYS = (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_BOILER_ENERGY_ENTITY,
+    CONF_BOILER_POWER_ENTITY,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -2724,6 +2748,8 @@ _HEATING_KEYS: tuple[str, ...] = (
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_VOLUME_L,
     CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_BOILER_ENERGY_ENTITY,
+    CONF_BOILER_POWER_ENTITY,
     CONF_BOILER_DEVICE,
 )
 #: Write targets (the devices the EMS commands). They live only on the advanced
@@ -2751,11 +2777,33 @@ _AIRCO_PAGE_KEYS: tuple[str, ...] = (
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
 )
+
+
+def _boiler_row_stats(options: Mapping[str, Any], roles: Mapping[str, Any]) -> set[str]:
+    """Statistic ids of the boiler row, once a boiler sensor key is set.
+
+    Empty while neither new key is set, so the energy page keeps writing the
+    boiler row for entries that never used the boiler page.
+    """
+    energy = options.get(CONF_BOILER_ENERGY_ENTITY)
+    power = options.get(CONF_BOILER_POWER_ENTITY)
+    if not (isinstance(energy, str) and energy) and not (
+        isinstance(power, str) and power
+    ):
+        return set()
+    rows = {stat for stat, role in roles.items() if role == BOILER_ROLE}
+    if isinstance(energy, str) and energy:
+        rows.add(energy)
+    return rows
+
+
 _BOILER_PAGE_KEYS: tuple[str, ...] = (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_VOLUME_L,
     CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_BOILER_ENERGY_ENTITY,
+    CONF_BOILER_POWER_ENTITY,
 )
 #: Pages offered behind the single advanced menu entry.
 ADVANCED_MENU_STEPS: tuple[str, ...] = (
@@ -4128,7 +4176,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if user_input is not None:
             errors = _validate_preferences({"heating"}, user_input)
             if not errors:
-                return self._save_merged(user_input, schema)
+                merged = self._merge_saved_page(user_input, schema)
+                for code in validate_boiler_sources(merged, self.hass):
+                    errors.setdefault(
+                        CONF_BOILER_ENERGY_ENTITY
+                        if code == ERR_ENERGY_OTHER_ROLE
+                        else CONF_BOILER_POWER_ENTITY,
+                        code,
+                    )
+            if not errors:
+                return self.async_create_entry(title="", data=merged)
         return self.async_show_form(
             step_id="boiler",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
@@ -4215,6 +4272,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     def _save_merged(
         self, user_input: dict[str, Any], schema: vol.Schema
     ) -> ConfigFlowResult:
+        """Merge a page into the options and save them."""
+        return self.async_create_entry(
+            title="", data=self._merge_saved_page(user_input, schema)
+        )
+
+    def _merge_saved_page(
+        self, user_input: dict[str, Any], schema: vol.Schema
+    ) -> dict[str, Any]:
         """Merge a page into the options; absent keeps the stored value.
 
         An optional entity is cleared only through its ``clear_<key>`` checkbox
@@ -4241,7 +4306,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             page_keys=page_keys,
             clearable=clearable,
         )
-        return self.async_create_entry(title="", data=merged)
+        return merged
 
     def _is_usable_power(self, entity_id: str) -> bool:
         """Return whether ``entity_id`` is a real power sensor, not a kWh counter."""
@@ -4553,7 +4618,11 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             stored_power = entry.options.get(CONF_DEVICE_POWER_ENTITIES)
             device_power = dict(stored_power) if isinstance(stored_power, dict) else {}
             changed: list[str] = []
+            boiler_rows = _boiler_row_stats(entry.options, stored)
             for index, device in enumerate(devices):
+                if device.stat_consumption in boiler_rows:
+                    # The boiler page owns this row; nothing is written here.
+                    continue
                 role = user_input.get(f"device_{index}")
                 if role in DEVICE_ROLES:
                     # The form showed the stored role (``base`` by default).
