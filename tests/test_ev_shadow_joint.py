@@ -92,12 +92,39 @@ def test_guards_skip_with_reason(monkeypatch):
     res = coord.ems_shadow.shadow_joint
     assert (res.status, res.reason) == ("skipped", "recognition_not_ok")
     assert res.ev_kwh is None and res.net_cost_eur is None
-    coord, _ = _coord(ON)
+    assert not [p for p in calls if _has_ev(p)]
+
+
+def test_joint_solve_runs_while_the_extended_dispatch_gate_is_open(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, solved = _coord(ON)
     coord.ems_shadow.extended_dispatch_open = True
     _run(coord)
     res = coord.ems_shadow.shadow_joint
-    assert (res.status, res.reason) == ("skipped", "extended_dispatch_open")
-    assert not [p for p in calls if _has_ev(p)]
+    assert (res.status, res.reason) == ("ok", None)
+    assert res.ev_kwh > 0 and res.net_cost_eur is not None
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1
+    # reserve floor, inverter limits and battery stay those of the EV-free base
+    executed = solved[-1]
+    assert joint[0].battery == executed.battery
+    assert joint[0].inverter == executed.inverter
+    assert joint[0].max_export_kw == executed.max_export_kw
+    assert not any(_has_ev(p) for p in solved)
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_gate_open_executed_run_is_identical_with_option_on_and_off():
+    off, solved_off = _coord(OPTS)
+    on, solved_on = _coord(ON)
+    for c in (off, on):
+        c.ems_shadow.extended_dispatch_open = True
+    _run(off)
+    _run(on)
+    assert solved_on == solved_off
+    assert on.ems_shadow.shadow_evidence == off.ems_shadow.shadow_evidence
+    assert on.ems_shadow.shadow_joint.status == "ok"
+    on.hass.services.async_call.assert_not_called()
 
 
 def test_solver_exception_fails_the_shadow_only(monkeypatch):
