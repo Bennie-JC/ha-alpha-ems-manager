@@ -2399,7 +2399,11 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
                 )
                 if d is not None
             ]
-    return build_performance_windows(decoded, dt_util.now().date())
+    return build_performance_windows(
+        decoded,
+        dt_util.now().date(),
+        trend=getattr(coordinator, "forecast_error_trend", None),
+    )
 
 
 def _decision_days_block(coordinator: Any) -> dict[str, Any]:

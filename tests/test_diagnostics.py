@@ -4613,14 +4613,47 @@ async def test_diagnostics_report_carries_the_performance_windows(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """The real report builder emits the performance windows block."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        LOAD_CHAMPION_ID,
+        ErrorTrend,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    trend = ErrorTrend()
+    for age in (1, 2, 3):
+        trend.record(
+            "load",
+            LOAD_CHAMPION_ID,
+            dt_util.now().date() - timedelta(days=age),
+            ForecastScore(
+                mae_kwh=1.0,
+                bias_pct=7.0,
+                pinball_p10=0.0,
+                pinball_p50=0.0,
+                pinball_p90=0.0,
+                coverage_p10_p90=0.0,
+                n=4,
+                actual_kwh=8.0,
+            ),
+        )
+    setup_integration.runtime_data.forecast_error_trend = trend
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["performance_windows"]
+    assert block["7"]["kpis"]["load_bias_pct"]["value"] == 7.0
+    assert block["7"]["kpis"]["load_wape_pct"]["value"] == 50.0
     assert set(block) == {"7", "14", "30"}
     for window in block.values():
         assert {"days_requested", "days_with_data", "excluded_days", "kpis"} <= set(
             window
         )
-        assert len(window["kpis"]) == 4
+        assert len(window["kpis"]) == 10
+        assert window["kpis"]["plan_execution_deviation"]["reason"] == (
+            "not_recorded_per_day"
+        )
 
 
 def test_diagnostics_regret_attribution_block() -> None:

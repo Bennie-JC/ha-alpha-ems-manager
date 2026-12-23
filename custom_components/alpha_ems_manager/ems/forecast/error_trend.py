@@ -172,6 +172,34 @@ class ErrorTrend:
             else []
         )
 
+    def day_errors(
+        self, quantity: str, forecaster_id: str
+    ) -> list[tuple[date, int, float, float | None, float, int]]:
+        """Read-only ``(day, n, abs_error_sum, bias_pct, actual_kwh, actual_n)``.
+
+        Oldest first, one tuple per stored day; ``bias_pct`` is None without a
+        bias figure and ``actual_n`` is 0 for a day stored before the sum was
+        kept. Nothing is stored or changed.
+        """
+        entry = self._data.get(quantity, {}).get(forecaster_id)
+        out: list[tuple[date, int, float, float | None, float, int]] = []
+        for key in sorted(entry["days"]) if entry else ():
+            b = entry["days"][key]
+            if b[_N] <= 0:
+                continue
+            bias = b[_BIAS] / b[_BN] if b[_BN] > 0 else None
+            out.append(
+                (
+                    date.fromisoformat(key),
+                    int(b[_N]),
+                    b[_ABS],
+                    bias,
+                    b[_ACT],
+                    int(b[_AN]),
+                )
+            )
+        return out
+
     def summary(self, now: date | datetime) -> dict[str, Any]:
         """Per quantity and forecaster: 24 h, 7 d, 30 d and weekly values.
 

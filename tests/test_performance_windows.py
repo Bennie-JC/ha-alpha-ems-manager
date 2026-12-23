@@ -8,6 +8,12 @@ from types import SimpleNamespace
 from custom_components.alpha_ems_manager.diagnostics import (
     _performance_windows_block,
 )
+from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+    LOAD_CHAMPION_ID,
+    PV_CORRECTION_ID,
+    ErrorTrend,
+)
+from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
 from custom_components.alpha_ems_manager.ems.insight.day_history import (
     FinanceDay,
     encode_row,
@@ -17,6 +23,20 @@ from custom_components.alpha_ems_manager.ems.insight.performance_windows import 
 )
 
 TODAY = date(2026, 6, 20)
+FINANCE = {
+    "regret_eur_per_day",
+    "net_saving_after_wear_eur",
+    "execution_regret_eur_per_day",
+    "recurring_cause",
+}
+NEW = {
+    "load_bias_pct",
+    "load_wape_pct",
+    "pv_bias_pct",
+    "pv_wape_pct",
+    "forecast_regret_share",
+    "plan_execution_deviation",
+}
 
 
 def _row(age: int, **kw) -> FinanceDay:
@@ -50,10 +70,11 @@ def test_partial_history_only_short_window_known() -> None:
     out = build_performance_windows(_rows(2), TODAY)
     for size in ("7", "14", "30"):
         assert out[size]["days_with_data"] == 2
-        for k in out[size]["kpis"].values():
+        for name, k in out[size]["kpis"].items():
             assert k["status"] == "unknown"
             assert k["value"] is None
-            assert k["reason"] == "insufficient_days"
+            if name in FINANCE:
+                assert k["reason"] == "insufficient_days"
 
 
 def test_values_match_hand_computation() -> None:
@@ -165,3 +186,221 @@ def test_diagnostics_block_without_store_is_unknown() -> None:
     block = _performance_windows_block(SimpleNamespace())
     assert block["30"]["days_with_data"] == 0
     assert block["30"]["kpis"]["regret_eur_per_day"]["status"] == "unknown"
+
+
+def _score(n, mae, bias, actual) -> ForecastScore:
+    return ForecastScore(
+        mae_kwh=mae,
+        bias_pct=bias,
+        pinball_p10=0.0,
+        pinball_p50=0.0,
+        pinball_p90=0.0,
+        coverage_p10_p90=0.0,
+        n=n,
+        actual_kwh=actual,
+    )
+
+
+def _trend(
+    specs: dict[int, tuple[int, float, float | None, float | None]],
+    quantity: str = "load",
+    fid: str = LOAD_CHAMPION_ID,
+    trend: ErrorTrend | None = None,
+) -> ErrorTrend:
+    """``age -> (n, mae, bias_pct, actual_kwh)`` recorded as closed days."""
+    trend = trend or ErrorTrend()
+    for age, (n, mae, bias, actual) in specs.items():
+        trend.record(
+            quantity,
+            fid,
+            TODAY - timedelta(days=age),
+            _score(n, mae, bias, actual),
+        )
+    return trend
+
+
+def test_all_windows_carry_the_new_kpis_with_four_fields() -> None:
+    out = build_performance_windows(
+        _rows(30), TODAY, trend=_trend({1: (4, 1.0, 5.0, 8.0)})
+    )
+    for w in out.values():
+        assert set(w["kpis"]) >= NEW
+        for name in NEW:
+            assert set(w["kpis"][name]) == {"value", "n_days", "status", "reason"}
+
+
+def test_forecast_error_values_match_hand_computation_14_and_30_days() -> None:
+    # days 8..12 are older than the 7-day window; non-default made-up numbers
+    specs = {
+        1: (10, 0.5, 10.0, 20.0),  # abs 5, actual 20
+        2: (20, 0.25, -4.0, 40.0),  # abs 5, actual 40
+        3: (10, 1.0, 6.0, 10.0),  # abs 10, actual 10
+        9: (10, 2.0, 20.0, 50.0),  # abs 20, actual 50
+        10: (10, 1.0, 0.0, 30.0),  # abs 10, actual 30
+        20: (30, 0.5, 2.0, 60.0),  # abs 15, actual 60 (30 day only)
+    }
+    out = build_performance_windows(_rows(30), TODAY, trend=_trend(specs))
+    k7, k14, k30 = (out[s]["kpis"] for s in ("7", "14", "30"))
+    # 7 days: ages 1-3: bias (10*10 + 20*-4 + 10*6) / 40 = 2.0; wape 100*20/70
+    assert k7["load_bias_pct"]["value"] == 2.0 and k7["load_bias_pct"]["n_days"] == 3
+    assert k7["load_wape_pct"]["value"] == round(100 * 20 / 70, 4)
+    # 14 days: + ages 9, 10: (80 + 200 + 0) / 60 ... computed below
+    assert k14["load_bias_pct"]["value"] == round((100 - 80 + 60 + 200 + 0) / 60, 4)
+    assert k14["load_bias_pct"]["n_days"] == 5
+    assert k14["load_wape_pct"]["value"] == round(100 * 50 / 150, 4)
+    assert k30["load_bias_pct"]["value"] == round(
+        (100 - 80 + 60 + 200 + 0 + 60) / 90, 4
+    )
+    assert k30["load_wape_pct"]["value"] == round(100 * 65 / 210, 4)
+    assert k30["load_wape_pct"]["n_days"] == 6
+    # pv has no trend rows
+    assert k30["pv_bias_pct"]["reason"] == "not_recorded"
+
+
+def test_pv_uses_its_own_champion() -> None:
+    trend = _trend(
+        {1: (4, 1.0, 3.0, 8.0), 2: (4, 1.0, 3.0, 8.0), 3: (4, 1.0, 3.0, 8.0)},
+        "pv",
+        PV_CORRECTION_ID,
+    )
+    k = build_performance_windows([], TODAY, trend=trend)["7"]["kpis"]
+    assert k["pv_bias_pct"]["value"] == 3.0
+    assert k["pv_wape_pct"]["value"] == round(100 * 12 / 24, 4)
+    assert k["load_bias_pct"]["status"] == "unknown"
+
+
+def test_forecast_error_kpis_ignore_finance_assumptions_and_today() -> None:
+    trend = _trend(dict.fromkeys((0, 1, 2, 3), (4, 1.0, 2.0, 8.0)))
+    k = build_performance_windows([], TODAY, trend=trend)["7"]["kpis"]
+    assert k["load_bias_pct"]["n_days"] == 3  # today (age 0) not counted
+    assert k["load_bias_pct"]["status"] == "known"
+    assert k["regret_eur_per_day"]["status"] == "unknown"
+
+
+def test_wape_unknown_for_zero_actual_old_shape_and_mixed() -> None:
+    zero = _trend(dict.fromkeys((1, 2, 3), (4, 1.0, 2.0, 0.0)))
+    k = build_performance_windows([], TODAY, trend=zero)["7"]["kpis"]
+    assert k["load_wape_pct"]["value"] is None
+    assert k["load_wape_pct"]["reason"] == "zero_actual"
+    assert k["load_bias_pct"]["status"] == "known"
+    # old shape: 4-slot buckets load with no actual sum
+    trend = _trend(dict.fromkeys((1, 2, 3), (4, 1.0, 2.0, 8.0)))
+    old = ErrorTrend()
+    raw = trend.to_dict()
+    for e in raw["data"]["load"].values():
+        for kind in ("days", "weeks"):
+            e[kind] = {key: b[:4] for key, b in e[kind].items()}
+    old = ErrorTrend.from_dict(raw)
+    k = build_performance_windows([], TODAY, trend=old)["7"]["kpis"]
+    assert k["load_wape_pct"]["status"] == "unknown"
+    assert k["load_wape_pct"]["value"] is None
+    assert k["load_wape_pct"]["reason"] == "not_recorded"
+    assert k["load_bias_pct"]["status"] == "known"
+    # partial actuals inside one day: mixed
+    mixed = _trend(dict.fromkeys((1, 2, 3), (4, 1.0, 2.0, 8.0)))
+    mixed.record(
+        "load",
+        LOAD_CHAMPION_ID,
+        TODAY - timedelta(days=4),
+        _score(4, 1.0, 2.0, None),
+    )
+    mixed.record(
+        "load",
+        LOAD_CHAMPION_ID,
+        TODAY - timedelta(days=4),
+        _score(4, 1.0, 2.0, 8.0),
+    )
+    k = build_performance_windows([], TODAY, trend=mixed)["7"]["kpis"]
+    assert k["load_wape_pct"]["reason"] == "mixed_actuals"
+    assert k["load_wape_pct"]["value"] is None
+
+
+def test_too_few_trend_days_is_unknown_not_zero() -> None:
+    trend = _trend({1: (4, 1.0, 2.0, 8.0), 2: (4, 1.0, 2.0, 8.0)})
+    k = build_performance_windows([], TODAY, trend=trend)["7"]["kpis"]
+    for name in ("load_bias_pct", "load_wape_pct"):
+        assert k[name]["value"] is None
+        assert k[name]["reason"] == "insufficient_days"
+        assert k[name]["n_days"] == 2
+
+
+def test_without_trend_forecast_error_kpis_are_unknown() -> None:
+    k = build_performance_windows(_rows(10), TODAY)["7"]["kpis"]
+    assert k["load_bias_pct"]["reason"] == "not_recorded"
+    trend = _trend(dict.fromkeys((1, 2, 3), (4, 1.0, 2.0, 8.0)))
+    k = build_performance_windows(_rows(10), TODAY, trend=trend)["7"]["kpis"]
+    assert k["load_bias_pct"]["status"] == "known"
+
+
+def test_forecast_regret_share_hand_computed_and_filters_rows() -> None:
+    rows = [
+        _row(9, missed_eur=4.0, missed_forecast_eur=1.0),
+        _row(10, missed_eur=6.0, missed_forecast_eur=1.5),
+        _row(11, missed_eur=2.0, missed_forecast_eur=0.5),
+        _row(12, missed_eur=100.0, missed_forecast_eur=None),  # not counted
+    ]
+    out = build_performance_windows(rows, TODAY)
+    share = out["14"]["kpis"]["forecast_regret_share"]
+    assert share["value"] == round(3.0 / 12.0, 4)
+    assert share["n_days"] == 3 and share["status"] == "known"
+    assert out["7"]["kpis"]["forecast_regret_share"]["status"] == "unknown"
+
+
+def test_forecast_regret_share_needs_enough_counted_days() -> None:
+    rows = [
+        _row(1, missed_eur=4.0, missed_forecast_eur=1.0),
+        _row(2, missed_eur=4.0, missed_forecast_eur=1.0),
+        _row(3, missed_eur=4.0, missed_forecast_eur=None),
+    ]
+    share = build_performance_windows(rows, TODAY)["7"]["kpis"]["forecast_regret_share"]
+    assert share["value"] is None
+    assert share["reason"] == "insufficient_days" and share["n_days"] == 2
+    none = build_performance_windows(_rows(5), TODAY)["7"]["kpis"]
+    assert none["forecast_regret_share"]["reason"] == "not_recorded"
+    zero = [_row(a, missed_eur=0.0, missed_forecast_eur=0.0) for a in (1, 2, 3)]
+    z = build_performance_windows(zero, TODAY)["7"]["kpis"]["forecast_regret_share"]
+    assert z["value"] is None and z["reason"] == "zero_regret"
+
+
+def test_forecast_regret_share_follows_the_equal_assumption_filter() -> None:
+    rows = [_row(a, missed_eur=2.0, missed_forecast_eur=1.0) for a in (1, 2, 3)]
+    rows.append(
+        _row(4, wear_rate_eur_per_dc_kwh=0.9, missed_eur=50.0, missed_forecast_eur=50.0)
+    )
+    share = build_performance_windows(rows, TODAY)["7"]["kpis"]["forecast_regret_share"]
+    assert share["value"] == 0.5 and share["n_days"] == 3
+
+
+def test_plan_execution_deviation_is_never_recorded() -> None:
+    out = build_performance_windows(
+        _rows(30), TODAY, trend=_trend({1: (4, 1.0, 2.0, 8.0)})
+    )
+    for w in out.values():
+        k = w["kpis"]["plan_execution_deviation"]
+        assert k["status"] == "unknown" and k["value"] is None
+        assert k["reason"] == "not_recorded_per_day"
+
+
+def test_trend_input_is_read_only() -> None:
+    trend = _trend(dict.fromkeys((1, 2, 3), (4, 1.0, 2.0, 8.0)))
+    before = trend.to_dict()
+    build_performance_windows(_rows(5), TODAY, trend=trend)
+    assert trend.to_dict() == before
+
+
+def test_diagnostics_block_passes_the_coordinator_trend() -> None:
+    from homeassistant.util import dt as dt_util
+
+    today = dt_util.now().date()
+    trend = ErrorTrend()
+    for a in (1, 2, 3):
+        trend.record(
+            "load",
+            LOAD_CHAMPION_ID,
+            today - timedelta(days=a),
+            _score(4, 1.0, 7.0, 8.0),
+        )
+    coord = SimpleNamespace(forecast_error_trend=trend)
+    k = _performance_windows_block(coord)["7"]["kpis"]
+    assert k["load_bias_pct"]["value"] == 7.0
+    assert k["load_wape_pct"]["value"] == 50.0
