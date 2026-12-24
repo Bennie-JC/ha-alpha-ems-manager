@@ -231,7 +231,9 @@ from .ems.insight.decision_text import (
     MAX_STATE_CHARS,
     explain_decision,
     explain_held_at_reserve,
+    multiday_tradeoff_line,
     with_holding_benefit,
+    with_multiday_tradeoff,
 )
 from .ems.insight.ev_metrics import (
     EvStep,
@@ -3761,6 +3763,28 @@ class ShadowRunner:
                     text_en=with_holding_benefit(explanation.text_en, value, "en"),
                     text_nl=with_holding_benefit(explanation.text_nl, value, "nl"),
                 )
+        if action is Action.HOLD:
+            base = dt_util.utcnow() if now is None else now
+            dates = [
+                dt_util.as_local(base + timedelta(hours=STEP_H * i)).date()
+                for i in range(len(outcome.plan.steps))
+            ]
+            kw = {
+                "wear_eur_per_ac_kwh": problem.battery.wear_eur_per_dc_kwh / eta,
+                "efficiency": eta,
+            }
+            args = (outcome.plan.steps, problem.import_price, dates)
+            explanation = replace(
+                explanation,
+                text_en=with_multiday_tradeoff(
+                    explanation.text_en,
+                    multiday_tradeoff_line(*args, lang="en", **kw),
+                ),
+                text_nl=with_multiday_tradeoff(
+                    explanation.text_nl,
+                    multiday_tradeoff_line(*args, lang="nl", **kw),
+                ),
+            )
         coordinator.decision_explanation = explanation
 
     def feed_net_return(self, coordinator: Any, now: datetime, view: Any) -> None:
