@@ -633,6 +633,32 @@ def _learned_heat_pump_kw(coordinator: Any) -> float | None:
     return float(value) if math.isfinite(value) and value > 0 else None
 
 
+def _learned_element_peak_kw(coordinator: Any) -> float | None:
+    """Measured element peak (kW) of the boiler, ``None`` when unknown."""
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_POWER_LEVELS_KEY) if isinstance(extra, dict) else None
+    value = entry.get("element_peak_kw") if isinstance(entry, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def boiler_effective_power_kw(coordinator: Any, power: float) -> float:
+    """``min(configured maximum, measured element peak)`` for planning.
+
+    The measured peak counts only when it is above the learned heat-pump level
+    (a peak at heat-pump level means the element was never seen). The option
+    itself is never changed.
+    """
+    peak = _learned_element_peak_kw(coordinator)
+    if peak is None or peak >= power:
+        return power
+    hp_kw = _learned_heat_pump_kw(coordinator)
+    if hp_kw is not None and peak <= hp_kw:
+        return power
+    return peak
+
+
 def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | None]:
     """Learned ``(heat_kwh_el_per_k, loss_per_step)``, each ``None`` when unknown.
 
@@ -763,31 +789,44 @@ def _boiler_build(
     check_draw = (draw + [base_draw] * BOILER_LEGIONELLA_CHECK_STEPS)[
         :BOILER_LEGIONELLA_CHECK_STEPS
     ]
-    reachable = earliest_reachable_step(
-        start_temp_c=start,
-        target_c=BOILER_LEGIONELLA_MIN_C,
-        step_hours=STEP_H,
-        power_max_kw=power,
-        volume_l=volume,
-        loss_per_step=BOILER_LOSS_PER_STEP,
-        t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
-        draw_kwh_th=check_draw,
-    )
+    configured_power = power
+    power = boiler_effective_power_kw(coordinator, configured_power)
+
+    def _reachable(power_kw: float) -> int | None:
+        return earliest_reachable_step(
+            start_temp_c=start,
+            target_c=BOILER_LEGIONELLA_MIN_C,
+            step_hours=STEP_H,
+            power_max_kw=power_kw,
+            volume_l=volume,
+            loss_per_step=BOILER_LOSS_PER_STEP,
+            t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
+            draw_kwh_th=check_draw,
+        )
+
+    reachable = _reachable(power)
+    if reachable is None and power != configured_power:
+        # The measured peak must never switch planning off: fall back.
+        power = configured_power
+        reachable = _reachable(power)
     if reachable is None:
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
     by_step = legionella_by_step(
         _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
     )
     # Legionella steps (the due day and every step up to the deadline, which
-    # the hard target needs at full power) keep the configured maximum; every
-    # other step is bounded by the learned heat-pump level.
+    # the hard target needs at full power) keep the effective maximum (the
+    # configured one, or the lower measured element peak); every other step is
+    # bounded by the learned heat-pump level.
     hp_kw = _learned_heat_pump_kw(coordinator)
     by_power = (
         None
-        if hp_kw is None
+        if hp_kw is None and power == configured_power
         else tuple(
             power
             if i in due_steps or (by_step is not None and i < by_step)
+            else power
+            if hp_kw is None
             else min(power, hp_kw)
             for i in range(horizon_steps)
         )

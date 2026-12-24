@@ -38,6 +38,7 @@ from .const import (
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BOILER_POWER_MAX_KW,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
@@ -48,6 +49,7 @@ from .const import (
     DECISION_DAY_MAX_BYTES,
     DECISION_DAY_MIN_RETENTION_DAYS,
     DECISION_DAY_RETENTION_DAYS,
+    DEFAULT_BOILER_POWER_MAX_KW,
     FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -1748,15 +1750,29 @@ def _measurement_source_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return report
 
 
-def _boiler_power_levels_report(state: Any) -> dict[str, Any]:
-    """Learned boiler heat-pump and element level (kW) with quarter counts."""
+def _configured_boiler_power_kw(options: Any) -> float | None:
+    """Configured boiler maximum (kW), ``None`` when missing or invalid."""
+    value = options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def _boiler_power_levels_report(
+    state: Any, configured_kw: float | None = None
+) -> dict[str, Any]:
+    """Learned boiler heat-pump and element level (kW) with quarter counts.
+
+    With ``configured_kw`` it adds the configured maximum against the measured
+    element peak and a text advice line (the setting is never changed).
+    """
     raw = (
         state.extra.get("boiler_power_levels")
         if isinstance(state, LearnedState)
         else None
     )
     raw = raw if isinstance(raw, dict) else {}
-    return {
+    report = {
         key: raw.get(key)
         for key in (
             "heat_pump_kw",
@@ -1766,6 +1782,32 @@ def _boiler_power_levels_report(state: Any) -> dict[str, Any]:
             "element_peak_kw",
         )
     }
+    if configured_kw is not None:
+        peak = report["element_peak_kw"]
+        measured = (
+            float(peak)
+            if isinstance(peak, (int, float))
+            and not isinstance(peak, bool)
+            and math.isfinite(peak)
+            and peak > 0
+            else None
+        )
+        report["configured_max_kw"] = configured_kw
+        report["measured_max_kw"] = measured
+        if measured is not None and measured < configured_kw:
+            report["advice"] = (
+                f"The measured element peak ({measured:g} kW) is below the "
+                f"configured maximum ({configured_kw:g} kW): planning uses the "
+                "measured value; consider lowering the setting."
+            )
+        elif measured is not None:
+            report["advice"] = (
+                f"The configured maximum ({configured_kw:g} kW) is at or below "
+                f"the measured element peak ({measured:g} kW): the setting is used."
+            )
+        else:
+            report["advice"] = "No measured element peak yet: the setting is used."
+    return report
 
 
 def _boiler_thermal_report(state: Any) -> dict[str, Any]:
@@ -1863,7 +1905,9 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "boiler_legionella": boiler_legionella_report(
             coordinator, entry_options(coordinator)
         ),
-        "boiler_power_levels": _boiler_power_levels_report(state),
+        "boiler_power_levels": _boiler_power_levels_report(
+            state, _configured_boiler_power_kw(entry_options(coordinator))
+        ),
         "boiler_thermal": _boiler_thermal_report(state),
         "boiler_heatup_bands": _boiler_heatup_bands_report(state),
         "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
