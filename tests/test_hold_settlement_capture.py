@@ -5,18 +5,28 @@ from __future__ import annotations
 import copy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_mod
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.alphaess_device import (
+    BACKUP_RESERVE_WRITE_REGISTER,
+)
 from custom_components.alpha_ems_manager.ems.insight.explain import Action
 from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
 from custom_components.alpha_ems_manager.ems_decision_day_store import DecisionDayStore
+from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
 
 from .ems.insight.test_decision_runner import _hold_setup
+from .test_backup_reserve_startup_path import setup  # noqa: F401
+from .test_financial_reserve_handover import (
+    _NOW,
+    _charge_view,
+    _real_step_setup,
+)
 
 T0 = datetime(2026, 12, 20, 22, 0, tzinfo=UTC)
 T1 = T0 + timedelta(minutes=15)
@@ -124,28 +134,49 @@ async def test_a_failing_store_never_reaches_the_caller(monkeypatch) -> None:
     assert coord.decision_explanation is not None
 
 
-async def test_steering_is_identical_with_and_without_the_feature(
-    hass: HomeAssistant, monkeypatch
+@pytest.mark.parametrize("feature", [True, False], ids=["with-hold-log", "without"])
+async def test_real_step_sends_and_plans_are_identical_with_and_without_the_feature(
+    setup,  # noqa: F811
+    hass: HomeAssistant,
+    monkeypatch,
+    feature,
 ) -> None:
-    def run(enabled: bool):
-        if not enabled:
-            monkeypatch.setattr(ShadowRunner, "_track_hold", lambda *a, **k: None)
-        runner, coord, inputs, outcome = _rig(monkeypatch, None)
-        sends: list[Any] = []
-        coord.hass.services.async_call = lambda *a, **k: sends.append((a, k))
-        coord.send_command = lambda *a, **k: sends.append(("send", a, k))
-        coord.decision_day_store = DecisionDayStore(hass, f"s{enabled}")
-        plans = []
-        for action, now in ((Action.HOLD, T0), (Action.DISCHARGE, T1)):
-            _round(runner, coord, inputs, outcome, action, now)
-            plans.append(copy.deepcopy(outcome.plan))
-        return sends, coord.decision_explanation, plans
+    """AC-5: a HOLD then DISCHARGE runner round beside the real reserve writer.
 
-    on = run(True)
-    monkeypatch.undo()
-    off = run(False)
-    assert on[0] == off[0] == []
-    assert on[1] == off[1] and on[2] == off[2]
+    The writer sends a real raise through the fake modbus service; the recorded
+    sequence is non-empty and equal with and without the hold log.
+    """
+    s = setup
+    # One-quarter hold plan: lift the #3384 minimum as the other real-step tests do.
+    monkeypatch.setattr(coordinator_mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, 15.0)
+    store = DecisionDayStore(hass, f"ac5{feature}")
+    await store.async_load()
+    runner, _stub, inputs, outcome = _rig(monkeypatch, store)
+    s.coord.priced_quarters = lambda: [(T0, "m", 0.2, 0.10), (T1, "m", 0.2, 0.30)]
+    s.coord.decision_day_store = store
+    s.coord.holding_benefit = {"benefit_eur": 0.37}
+    if not feature:
+        monkeypatch.setattr(ShadowRunner, "_track_hold", lambda *a, **k: None)
+
+    plans = []
+    for action, now in ((Action.HOLD, T0), (Action.DISCHARGE, T1)):
+        _round(runner, s.coord, inputs, outcome, action, now)
+        plans.append(copy.deepcopy(outcome.plan))
+        if action is Action.HOLD:  # the writer reacts to the held quarter
+            await s.coord._async_backup_reserve_step(_NOW)
+
+    # One raise to floor(96.4) = 96, identical in both runs and not empty.
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+    assert s.service_calls == [
+        {"hub": "alpha_hub", "slave": 1, "address": 2128, "value": [96]}
+    ]
+    assert lp_series_rows(view, None, True)[0]["action"] == "hold"
+    # Same plan rows as the fixed input of each round, with and without the log.
+    assert [p.steps[0].discharge_ac_kwh for p in plans] == [0.0, 1.0]
+    assert (store.get_row(DAY) is not None) is feature
 
 
 # --- mutation checks: each call site on its own turns a named test red -------
