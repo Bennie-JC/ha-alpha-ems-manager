@@ -3233,6 +3233,7 @@ class ShadowRunner:
     )
     _ev_power_cap_source: str | None = None
     _ev_power_cap_w: float | None = None
+    _ev_window_source: str = "none"
     #: Option key that decided the connected state of the last cycle, else ``None``.
     _ev_connected_source: str | None = None
     #: Charger-versus-plug disagreement timer (in memory only).
@@ -4517,6 +4518,7 @@ class ShadowRunner:
                 "soc_age_source": self._ev_soc_age_source,
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
+                "window_source": self._ev_window_source,
                 "connected_source": self._ev_connected_source,
                 "connection_mismatch_s": self._ev_mismatch_s,
                 "source_disagreement": self._ev_source_disagreement,
@@ -4976,6 +4978,7 @@ class ShadowRunner:
         self._ev_side = None
         self._ev_power_cap_source = ev.power_cap_source
         self._ev_power_cap_w = ev.power_cap_w
+        self._ev_window_source = ev.window_source
         self.ev_reason = ev.reason
         self.ev_source = ev.source
         self._ev_spec = ev.spec
