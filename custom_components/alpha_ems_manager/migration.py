@@ -8,7 +8,9 @@ The mapping is pure: it never touches Home Assistant, ``data`` or any store.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict
 from typing import Any
 
 from .config_keymap import RENAMED_KEYS
@@ -26,6 +28,7 @@ from .const import (
     CONF_PERMIT_BOILER,
     CONF_PERMIT_EV,
     CONF_PERMIT_PV_CURTAIL,
+    CONF_ROOMS,
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
     CONTROL_MODE_OPTIONS,
@@ -33,6 +36,10 @@ from .const import (
     CONTROL_MODE_TRIAL,
     DEFAULT_EV_CONTROL_STAGE,
 )
+from .ems.execution.airco_devices import read_airco_devices
+from .ems.execution.rooms import read_rooms
+
+_LOGGER = logging.getLogger(__name__)
 
 #: Option key written by the 2.5 -> 2.6 step before it changes anything.
 MIGRATION_BACKUP_KEY = "migration_backup"
@@ -112,6 +119,73 @@ def map_airco_devices(options: Mapping[str, Any]) -> dict[str, Any]:
     single = options.get(CONF_AIRCO_DEVICE)
     if isinstance(single, str) and single.strip():
         new_options.setdefault(CONF_AIRCO_DEVICES, [single.strip()])
+    return new_options
+
+
+def pick_climate_entity(value: str, entries: Iterable[tuple[str, bool]]) -> str | None:
+    """Pick the climate entity id for a device id from its registry entries.
+
+    ``entries`` holds ``(entity_id, disabled)`` pairs of the device. The first
+    enabled ``climate.*`` entity by entity id wins; one warning names the count
+    when there are several. ``None`` when no enabled climate entity exists.
+    """
+    climates = sorted(
+        entity_id
+        for entity_id, disabled in entries
+        if entity_id.startswith("climate.") and not disabled
+    )
+    if not climates:
+        return None
+    if len(climates) > 1:
+        _LOGGER.warning(
+            "Airco device %s has %d climate entities; room linked to %s",
+            value,
+            len(climates),
+            climates[0],
+        )
+    return climates[0]
+
+
+def map_rooms(
+    options: Mapping[str, Any],
+    resolve: Callable[[str], str | None] | None = None,
+) -> dict[str, Any]:
+    """Return ``options`` with one shadow room per airco unit.
+
+    Only when no ``rooms`` option exists and an airco unit is configured. A
+    stored value that already looks like ``climate.x`` is kept; any other value
+    (a device id) goes through ``resolve``. An unresolvable value is kept as is
+    and logged once. The old airco and sensor keys are never touched, and an
+    existing ``rooms`` option is never changed, so the call is idempotent.
+    """
+    new_options = dict(options)
+    if CONF_ROOMS in options:
+        return new_options
+    devices = [d.strip() for d in read_airco_devices(options) if d.strip()]
+    if not devices:
+        return new_options
+    resolved: list[str] = []
+    for value in devices:
+        entity = value
+        if not value.startswith("climate."):
+            found = None
+            if resolve is not None:
+                try:
+                    found = resolve(value)
+                except Exception:
+                    found = None
+            if found:
+                entity = found
+            else:
+                _LOGGER.warning(
+                    "Airco device %s has no climate entity; room keeps the raw value",
+                    value,
+                )
+        resolved.append(entity)
+    rooms = read_rooms({**options, CONF_AIRCO_DEVICES: resolved})
+    new_options[CONF_ROOMS] = [
+        {k: v for k, v in asdict(room).items() if v is not None} for room in rooms
+    ]
     return new_options
 
 

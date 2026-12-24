@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
@@ -114,6 +115,8 @@ from .migration import (
     map_control_mode,
     map_ev_control_stage,
     map_permit_options,
+    map_rooms,
+    pick_climate_entity,
 )
 from .reload_reason import (
     REASON_ENTRY_RELOAD,
@@ -462,6 +465,21 @@ _RETIRED_OPTION_KEYS_2_9: tuple[str, ...] = (
 )
 
 
+def _device_climate_resolver(hass: HomeAssistant) -> Callable[[str], str | None]:
+    """Return a resolver from a device id to a climate entity id (registry)."""
+    registry = er.async_get(hass)
+
+    def resolve(device_id: str) -> str | None:
+        entries = er.async_entries_for_device(
+            registry, device_id, include_disabled_entities=True
+        )
+        return pick_climate_entity(
+            device_id, [(e.entity_id, e.disabled_by is not None) for e in entries]
+        )
+
+    return resolve
+
+
 def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
     """Add an empty ``value_origin`` and apply the retirement tables.
 
@@ -476,6 +494,7 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     options = map_permit_options(options)
     options = map_ev_control_stage(options)
     options = map_airco_devices(options)
+    options = map_rooms(options, _device_climate_resolver(hass))
     present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
     if present:
         dropped = [
