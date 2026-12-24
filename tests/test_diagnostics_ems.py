@@ -879,13 +879,16 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "learning"
     ]["device_demand"]["boiler_power_levels"]
-    assert block == {
+    assert {k: v for k, v in block.items() if k != "advice"} == {
         "heat_pump_kw": None,
         "element_kw": None,
         "heat_pump_quarters": None,
         "element_quarters": None,
         "element_peak_kw": None,
+        "configured_max_kw": block["configured_max_kw"],
+        "measured_max_kw": None,
     }
+    assert isinstance(block["configured_max_kw"], float)
     levels = {
         "heat_pump_kw": 0.55,
         "element_kw": 2.4,
@@ -898,7 +901,11 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
         state, extra={**state.extra, "boiler_power_levels": levels}
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert payload["learning"]["device_demand"]["boiler_power_levels"] == levels
+    got = payload["learning"]["device_demand"]["boiler_power_levels"]
+    assert {k: got[k] for k in levels} == levels
+    assert got["measured_max_kw"] == 2.9
+    assert got["configured_max_kw"] == block["configured_max_kw"]
+    assert "2.9" in got["advice"]
 
 
 async def test_device_demand_exposes_learned_boiler_thermal(
