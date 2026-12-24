@@ -628,7 +628,20 @@ async def test_15h_plan_lost_after_the_stored_end_is_logged(
 _SHADOW_DAY = _ANCHOR.replace(day=20, hour=6)  # early: no midnight roll in the run
 
 
-async def _last_slot_run(s, emergency, used_slots, shadow, monkeypatch):
+class _WithHoldValueWorthy:
+    """The real config with the hold-value option set."""
+
+    def __init__(self, inner, flag: bool) -> None:
+        self._inner = inner
+        self.hold_value_worthy = flag
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+async def _last_slot_run(
+    s, emergency, used_slots, shadow, monkeypatch, hold_value_worthy=False
+):
     """Quarters of a plan with a hold the live rule does not call worthy.
 
     No charge row, no ``protects`` and no plan benefit, so the live ``worthy`` is
@@ -642,6 +655,8 @@ async def _last_slot_run(s, emergency, used_slots, shadow, monkeypatch):
             "would_be_worthy",
             lambda *a, **k: {"worthy": None, "would_be_worthy": None, "reason": "off"},
         )
+    # The fixture's config is a (possibly wrapped) frozen dataclass: wrap it.
+    s.coord.config = _WithHoldValueWorthy(s.coord.config, hold_value_worthy)
     anchor = _SHADOW_DAY
     view = _replay_view(anchor, charge_quarters=())
     _real_step_setup(s, view, [60.4], emergency)
@@ -711,6 +726,55 @@ async def test_shadow_worthy_leaves_the_recorded_writes_unchanged(
     )
     assert writes == writes_off
     assert handovers == handovers_off
+
+
+@pytest.mark.parametrize("used_slots", [0, 2])
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_option_off_matches_the_default_run(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    used_slots,
+) -> None:
+    """AC-2, AC-4: an explicit False equals the default, shadow on or off."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    base = await _last_slot_run(s, emergency, used_slots, True, monkeypatch)
+    assert any(r["would_be_worthy"] is True for r in base[2])
+    again = await _last_slot_run(
+        s, emergency, used_slots, True, monkeypatch, hold_value_worthy=False
+    )
+    assert again == base
+    assert (used_slots == 2) is not bool(base[0])
+
+
+@pytest.mark.parametrize("used_slots", [2, 99])
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_option_on_lets_a_valued_hold_take_the_last_slot(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    used_slots,
+) -> None:
+    """AC-3, AC-4, AC-6: on, the last slot is taken; a spent budget is not."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    writes, handovers, records = await _last_slot_run(
+        s, emergency, used_slots, True, monkeypatch, hold_value_worthy=True
+    )
+    # The shadow record keeps running, with the live rule as ``worthy``.
+    assert any(r["worthy"] is False and r["would_be_worthy"] is True for r in records)
+    assert {a for a, _ in writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+    real = s.coord.backup_reserve._real
+    if used_slots == 2:
+        # The off run refuses this case (see the shadow test above).
+        assert len(writes) == 1
+        assert any("financial_target" in h for h in handovers)
+        assert real.financial_today == 3  # exactly the one last slot
+    else:
+        # The option never lifts a spent daily budget.
+        assert writes == []
+        assert real.financial_today == 99
 
 
 async def test_record_holds_live_and_shadow_worthy_with_a_reason(
