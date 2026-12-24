@@ -171,6 +171,7 @@ from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import (
     _planner_power_limits,
     airco_planning_state,
+    boiler_draw_profile_summary,
     boiler_legionella_report,
     boiler_planning_state,
     ev_options,
@@ -945,6 +946,7 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "planned_kwh": summary.get("planned_kwh") if planned else None,
         "solver_status": summary.get("solver_status"),
         "settlement_7d": _boiler_settlement_7d(coordinator),
+        "draw_profile": boiler_draw_profile_summary(),
     }
 
 
