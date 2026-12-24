@@ -625,53 +625,92 @@ async def test_15h_plan_lost_after_the_stored_end_is_logged(
     assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
 
 
-def _reset_for_second_run(s) -> list[tuple[int, int]]:
-    """Take the recorded writes and put the coordinator back to a clean start."""
-    writes = list(s.hub.writes)
-    s.hub.writes.clear()
-    s.service_calls.clear() if hasattr(s, "service_calls") else None
+_SHADOW_DAY = _ANCHOR.replace(day=20, hour=6)  # early: no midnight roll in the run
+
+
+async def _last_slot_run(s, emergency, used_slots, shadow, monkeypatch):
+    """Quarters of a plan with a hold the live rule does not call worthy.
+
+    No charge row, no ``protects`` and no plan benefit, so the live ``worthy`` is
+    False; the hold value of 0.5 EUR over many quarters makes the shadow True.
+    ``used_slots`` financial writes are already spent today: from the last plan
+    slot on, the live rule refuses the raise.
+    """
+    if not shadow:
+        monkeypatch.setattr(
+            mod,
+            "would_be_worthy",
+            lambda *a, **k: {"worthy": None, "would_be_worthy": None, "reason": "off"},
+        )
+    anchor = _SHADOW_DAY
+    view = _replay_view(anchor, charge_quarters=())
+    _real_step_setup(s, view, [60.4], emergency)
+    _clean_writer(s, emergency)
+    writer = s.coord.backup_reserve
+    writer._real.day = anchor.date().isoformat()
+    writer._real.financial_today = used_slots
     s.coord._financial_anchor = None
     s.coord._financial_last = None
-    return writes
+    s.hub.writes.clear()
+    s.coord.holding_benefit = {"benefit_eur": 0.5}
+    handovers: list[dict] = []
+    s.coord.__dict__.pop("_financial_reserve_handover", None)  # a former wrapper
+    real_handover = s.coord._financial_reserve_handover
+
+    def recording_handover(now):
+        out = real_handover(now)
+        handovers.append(dict(out))
+        return out
+
+    s.coord._financial_reserve_handover = recording_handover
+    actions = [r["action"] for r in lp_series_rows(view, None, True)]
+    records = []
+    for i in range(_FIRST_DISCHARGE):
+        now = anchor + timedelta(minutes=15 * i + 1)
+        s.coord.decision_explanation = SimpleNamespace(
+            action=actions[i], benefit_eur=None
+        )
+        with freeze_time(now):
+            await s.coord._async_backup_reserve_step(now)
+        records.append(writer.snapshot()["would_be_worthy"])
+    return list(s.hub.writes), handovers, records
 
 
+@pytest.mark.parametrize("used_slots", [0, 2])
 @pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
 async def test_shadow_worthy_leaves_the_recorded_writes_unchanged(
     setup,  # noqa: F811
     monkeypatch,
     emergency,
+    used_slots,
 ) -> None:
-    """Same writes and plan with and without the shadow evaluation (AC-2, AC-4).
+    """Same handover and writes with and without the shadow (AC-2, AC-4).
 
     The three emergency-reserve states: off (None), on and not raised (20) and
-    on and raised (40, the higher floor wins). The hold value is known and above
-    the threshold, so the shadow evaluation really runs a different branch.
+    on and raised (40, the higher floor wins). The case is one where the live
+    ``worthy`` is False and the shadow is True. With ``used_slots`` 0 the raise
+    is written anyway (the write list is not empty); with 2 the live last-slot
+    gate refuses it, and a shadow that leaked into the gate would allow it.
     """
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
     s = setup
-    s.coord.holding_benefit = {"benefit_eur": 0.5}
-    plan_before = lp_series_rows(_replay_view(), None, True)
-    await _replay(s, emergency, until_discharge=True)
-    shadow_snapshot = s.coord.backup_reserve.snapshot()["would_be_worthy"]
-    writes_with = _reset_for_second_run(s)
-    assert writes_with, "the sequence must contain writes to compare"
-    assert shadow_snapshot["would_be_worthy"] is not None
+    writes, handovers, records = await _last_slot_run(
+        s, emergency, used_slots, True, monkeypatch
+    )
+    assert any(
+        r["worthy"] is False and r["would_be_worthy"] is True for r in records
+    ), "the case must make the shadow differ from the live rule"
+    refused = used_slots == 2
+    assert bool(writes) is not refused
+    assert any("financial_target" in h for h in handovers) is not refused
 
-    monkeypatch.setattr(
-        mod,
-        "would_be_worthy",
-        lambda *a, **k: {"worthy": None, "would_be_worthy": None, "reason": "off"},
+    monkeypatch.undo()
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    writes_off, handovers_off, _ = await _last_slot_run(
+        s, emergency, used_slots, False, monkeypatch
     )
-    # A day later: the daily counters of the first run do not carry over.
-    await _replay(
-        s,
-        emergency,
-        until_discharge=True,
-        anchor=_ANCHOR + timedelta(days=2),
-    )
-    writes_without = _reset_for_second_run(s)
-    assert writes_with == writes_without
-    assert lp_series_rows(_replay_view(), None, True) == plan_before
+    assert writes == writes_off
+    assert handovers == handovers_off
 
 
 async def test_record_holds_live_and_shadow_worthy_with_a_reason(
