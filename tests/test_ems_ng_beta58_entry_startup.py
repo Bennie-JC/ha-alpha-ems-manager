@@ -92,11 +92,10 @@ BETA58_OPTION_KEYS = [
 NOT_CONF_KEYS: frozenset[str] = frozenset({"control_horizon_minutes"})
 
 #: The options the migration chain adds to this entry: ``steering`` (2.1 -> 2.2)
-#: and the own engine plus the Frank supplier profile (2.3 -> 2.4).
+#: and the Frank supplier profile (2.3 -> 2.4).
 MINOR2_NEW_OPTIONS = {
     "steering": "ems_lp",
-    # 2.3 -> 2.4 (the beta.58 entry links an FQP entry): own engine on, Frank profile.
-    "own_price_source_enabled": True,
+    # 2.3 -> 2.4 (the beta.58 entry links an FQP entry): the Frank profile.
     "supplier_id": "frank-energie",
     "contract_id": "dynamic",
 }
