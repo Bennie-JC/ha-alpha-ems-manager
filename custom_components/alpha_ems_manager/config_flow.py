@@ -130,6 +130,7 @@ from .const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
+    CONF_EV_PLUG_ENTITY,
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
@@ -356,6 +357,8 @@ from .ems.ev.const import (
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_TARGET_SOC,
+    CONF_EV_WINDOW_END,
+    CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
     DEFAULT_EV_CHARGE_LIMIT,
     DEFAULT_EV_MIN_SOC,
@@ -1060,6 +1063,8 @@ _EV_VEHICLE_KEYS = (
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_PHASES,
     *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_WINDOW_START,
+    CONF_EV_WINDOW_END,
     CONF_EV_MANUAL_KWH,
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
@@ -1071,6 +1076,8 @@ _EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
 _EV_CLEARABLE = (
     CONF_EV_POWER_ENTITY,
     *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_WINDOW_START,
+    CONF_EV_WINDOW_END,
     CONF_EV_MANUAL_KWH,
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
@@ -1155,7 +1162,11 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             **dict(
                 [
                     optional(key, selector.TimeSelector())
-                    for key in EV_DEPARTURE_DAY_KEYS
+                    for key in (
+                        *EV_DEPARTURE_DAY_KEYS,
+                        CONF_EV_WINDOW_START,
+                        CONF_EV_WINDOW_END,
+                    )
                 ]
                 + [
                     optional(
@@ -1261,6 +1272,7 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_SOC_AGE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(CONF_EV_PLUG_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
                     ),

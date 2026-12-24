@@ -218,3 +218,74 @@ def test_charge_now_is_independent_of_charging_now():
         OPTS, EvState(True, charge_now=True, charging_now=True), NOW
     ).spec
     assert a == b
+
+
+WIN = {**OPTS, "ev_window_start": "22:00:00", "ev_window_end": "06:00:00"}
+
+
+def _allowed(spec):
+    return [spec._charging_allowed(t) for t in range(spec.steps)]
+
+
+def test_window_steps_outside_have_zero_power_bound():
+    now = datetime(2027, 1, 5, 8, 0, tzinfo=TZ)
+    opts = {
+        **OPTS,
+        "ev_departure_time": "23:00:00",
+        "ev_window_start": "20:00:00",
+        "ev_window_end": "22:00:00",
+    }
+    r = ev_spec_from_state(opts, EvState(True), now)
+    assert r.window_source == "option"
+    bounds = r.spec.bounds(r.spec.steps)
+    for t in range(r.spec.steps):
+        local = (
+            now.astimezone(ev_inputs.UTC) + t * ev_inputs.timedelta(minutes=15)
+        ).astimezone(TZ)
+        inside = time(20) <= local.time() < time(22) and local.date() == now.date()
+        assert (bounds[t][1] > 0) == inside, t
+    assert sum(1 for b in bounds if b[1] > 0) == 8
+
+
+def test_window_past_midnight():
+    now = datetime(2027, 1, 5, 21, 0, tzinfo=TZ)
+    opts = {**WIN, "ev_departure_time": "07:00:00"}
+    r = ev_spec_from_state(opts, EvState(True), now)
+    allowed = _allowed(r.spec)
+    # 21:00-22:00 outside, 22:00-06:00 inside (32 steps), 06:00-07:00 outside.
+    assert allowed[:4] == [False] * 4
+    assert allowed[4:36] == [True] * 32
+    assert not any(allowed[36:])
+
+
+def test_window_on_dst_change_day_uses_local_wall_time():
+    # 2027-03-28: clocks go 02:00 -> 03:00; the 22:00-06:00 night has 7 real hours.
+    now = datetime(2027, 3, 27, 22, 0, tzinfo=TZ)
+    opts = {**WIN, "ev_departure_time": "08:00:00"}
+    r = ev_spec_from_state(opts, EvState(True), now)
+    assert sum(_allowed(r.spec)) == 28
+    # Autumn change (2027-10-31): 25-hour day, 9 real hours inside the window.
+    now = datetime(2027, 10, 30, 22, 0, tzinfo=TZ)
+    r = ev_spec_from_state(opts, EvState(True), now)
+    assert sum(_allowed(r.spec)) == 36
+
+
+def test_window_unset_or_single_bound_changes_nothing():
+    base = ev_spec_from_state(OPTS, EvState(True), NOW)
+    assert base.window_source == "none"
+    for extra in (
+        {"ev_window_start": "22:00:00"},
+        {"ev_window_end": "06:00:00"},
+        {"ev_window_start": "06:00:00", "ev_window_end": "06:00:00"},
+        {"ev_window_start": "junk", "ev_window_end": "06:00:00"},
+    ):
+        r = ev_spec_from_state({**OPTS, **extra}, EvState(True), NOW)
+        assert r.window_source == "none"
+        assert r.spec == base.spec
+
+
+def test_window_with_too_little_room_is_capped():
+    now = datetime(2027, 1, 5, 8, 0, tzinfo=TZ)
+    opts = {**OPTS, "ev_window_start": "12:00:00", "ev_window_end": "12:30:00"}
+    r = ev_spec_from_state(opts, EvState(True), now)
+    assert r.reason == "capped" and r.window_source == "option"

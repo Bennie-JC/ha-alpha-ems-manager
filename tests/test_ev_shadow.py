@@ -29,7 +29,10 @@ _SHADOW_FIELDS = (
     "soc_age_source",
     "power_cap_source",
     "power_cap_w",
+    "window_source",
     "connected_source",
+    "connection_mismatch_s",
+    "source_disagreement",
     "expected_cost_eur",
     "registered_kwh_today",
     "counter_delta_kwh_today",
@@ -139,6 +142,8 @@ async def test_diagnostics_block_only_when_planning_on(
     assert block["soc_age_min"] is None
     assert block["soc_age_source"] is None
     assert block["connected_source"] is None
+    assert block["connection_mismatch_s"] is None
+    assert block["source_disagreement"] is None
     assert block["expected_cost_eur"] is None
     assert block["counter_delta_kwh_today"] is None
     json.dumps(payload["ev_shadow"])
@@ -374,3 +379,69 @@ def test_runner_round_reports_last_changed_without_the_age_entity(monkeypatch):
     block = _age_diag(coord)
     assert block["soc_age_source"] == "last_changed"
     assert block["soc_age_min"] == 2.0
+
+
+def _plug_coord(monkeypatch, plug_word, with_option=True):
+    coord = _session_coord(monkeypatch, 6.0)
+    if with_option:
+        coord.entry.options["ev_plug_entity"] = "sensor.plug"
+    real = coord.hass.states.get.side_effect
+    plug = SimpleNamespace(state=plug_word, attributes={}, last_changed=NOW)
+    coord.hass.states.get.side_effect = lambda e: (
+        plug if e == "sensor.plug" else real(e)
+    )
+    return coord
+
+
+def test_runner_round_reports_plug_disagreement_time(monkeypatch):
+    coord = _plug_coord(monkeypatch, "off")
+    _run(coord)
+    assert _age_diag(coord)["connection_mismatch_s"] == 0.0
+    _run(coord, NOW + timedelta(seconds=77))
+    block = _age_diag(coord)
+    assert block["connection_mismatch_s"] == 77.0
+    assert block["source_disagreement"] is True
+    assert coord.ems_shadow._ev_spec is not None  # connected stayed True
+
+
+def test_runner_round_plug_agreement_or_unknown_resets(monkeypatch):
+    coord = _plug_coord(monkeypatch, "off")
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=60))
+    for word in ("on", "banana"):
+        coord = _plug_coord(monkeypatch, "off")
+        _run(coord)
+        _run(coord, NOW + timedelta(seconds=60))
+        coord.hass.states.get.side_effect = (
+            lambda e, w=word, r=coord.hass.states.get.side_effect: (
+                SimpleNamespace(state=w, attributes={}, last_changed=NOW)
+                if e == "sensor.plug"
+                else r(e)
+            )
+        )
+        _run(coord, NOW + timedelta(seconds=90))
+        block = _age_diag(coord)
+        assert block["connection_mismatch_s"] == 0.0
+        assert block["source_disagreement"] is False
+
+
+def test_runner_round_without_plug_option_reports_none(monkeypatch):
+    coord = _plug_coord(monkeypatch, "off", with_option=False)
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=77))
+    block = _age_diag(coord)
+    assert block["connection_mismatch_s"] is None
+    assert block["source_disagreement"] is None
+
+
+def test_window_source_reaches_the_diagnostics_block_through_a_runner_round(
+    monkeypatch,
+):
+    _fixed_side_plan(monkeypatch, 3.0)
+    windowed = {**OPTS, "ev_window_start": "22:00:00", "ev_window_end": "06:00:00"}
+    coord = _coord(options=windowed)
+    _run(coord)
+    assert coord.ems_shadow.ev_shadow_diagnostics(coord)["window_source"] == "option"
+    coord = _coord()
+    _run(coord)
+    assert coord.ems_shadow.ev_shadow_diagnostics(coord)["window_source"] == "none"
