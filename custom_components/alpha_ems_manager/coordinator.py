@@ -899,7 +899,7 @@ from .frank_source import (
 from .frank_source import discover as discover_frank
 from .history_store import ForecastHistoryStore
 from .log_throttle import ThrottledLogger as _ThrottledLogger
-from .net_return import DAY_FLOW_FIELDS
+from .net_return import DAY_FLOW_FIELDS, discharge_saving_parts
 from .normalization import (
     PowerFlows,
     describe_power_problem,
@@ -1243,6 +1243,21 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
             ),
             "price_revaluation_eur": revaluation,
             **{name: getattr(sealed, name, None) for name in DAY_FLOW_FIELDS},
+            **dict(
+                zip(
+                    (
+                        "discharge_value_eur",
+                        "discharge_wear_eur",
+                        "discharge_saving_eur",
+                    ),
+                    discharge_saving_parts(
+                        getattr(sealed, "discharge_value_eur", None),
+                        getattr(sealed, "discharge_dc_kwh", None),
+                        getattr(sealed, "wear_rate_eur_per_dc_kwh", None),
+                    ),
+                    strict=True,
+                )
+            ),
         }
     return None
 
@@ -18127,6 +18142,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             wear = throughput = wear_rate = cpy_known = None
             cash_saving = stored_value = net_result = None
             soc_start = soc_end = value_rate = revaluation = None
+            discharge = dict.fromkeys(
+                ("discharge_value_eur", "discharge_wear_eur", "discharge_saving_eur")
+            )
             if sealed_values is not None:
                 wear = sealed_values["wear_eur"]
                 throughput = sealed_values["throughput_dc_kwh"]
@@ -18139,6 +18157,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_end = sealed_values["soc_end_kwh"]
                 value_rate = sealed_values["stored_value_rate_eur_kwh"]
                 revaluation = sealed_values["price_revaluation_eur"]
+                discharge = {name: sealed_values[name] for name in discharge}
             loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             flows = {
                 **{name: (sealed_values or {}).get(name) for name in DAY_FLOW_FIELDS},
@@ -18183,6 +18202,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
                 flows=flows,
+                **discharge,
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.

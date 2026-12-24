@@ -69,6 +69,13 @@ FLOW_FIELDS = (
     "ev_kwh",
     "conversion_loss_kwh",
 )
+#: Information-only discharge figures; stored on the row, never summed or
+#: required. Like the flows they name a reason only on a row sealed with flows.
+DISCHARGE_FIELDS = (
+    "discharge_value_eur",
+    "discharge_wear_eur",
+    "discharge_saving_eur",
+)
 #: Idle-day residuals (EUR and kWh); stored on the row, never summed or required.
 IDLE_RESIDUAL_FIELDS = ("idle_residual_eur", "idle_residual_kwh")
 #: Information and check fields of the row. They are not part of
@@ -107,6 +114,11 @@ EXTRA_FIELDS = (
     # Revaluation of the opening stock at today's rate vs the previous day's:
     # soc_start_kwh * (rate - previous day's rate). Information only.
     "price_revaluation_eur",
+    # Value of the DC discharge at the import prices it displaced, the wear on
+    # that discharge (positive cost) and their difference. Information only:
+    # in no sum and no part of ``net_result_eur`` (the same wear is already
+    # inside it once; never add these to it).
+    *DISCHARGE_FIELDS,
     # No-battery net cash on the house load minus the same on the AC load.
     # Information only, in no sum.
     "load_basis_offset_eur",
@@ -175,6 +187,7 @@ _NO_REASON_EXTRAS = (
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    *DISCHARGE_FIELDS,
     *FLOW_FIELDS,
 )
 REASON_MISSING = "missing"
@@ -284,6 +297,11 @@ class FinanceDay:
     boiler_kwh: float | None = None
     boiler_cost_eur: float | None = None
     boiler_flat_cost_eur: float | None = None
+    #: Value of the DC discharge at the import prices it displaced, its wear
+    #: (positive cost) and value minus wear. Information only, in no sum.
+    discharge_value_eur: float | None = None
+    discharge_wear_eur: float | None = None
+    discharge_saving_eur: float | None = None
     #: Measured flows of the day (kWh): grid import and export, house load, PV,
     #: EV, battery charge and discharge on the DC side, and the modelled
     #: conversion loss. ``None`` (with a reason) when not measured: never 0.
@@ -632,6 +650,9 @@ def build_day_row(
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
     flows: Mapping[str, float | None] | None = None,
+    discharge_value_eur: float | None = None,
+    discharge_wear_eur: float | None = None,
+    discharge_saving_eur: float | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -647,6 +668,10 @@ def build_day_row(
     conversion loss; ``sum_check`` runs on them with the row's wear.
     ``flows`` carries the measured day flows named in ``FLOW_FIELDS``; when given,
     an open one gets the reason ``no_input``.
+    ``discharge_value_eur``, ``discharge_wear_eur`` and ``discharge_saving_eur``
+    (value minus wear) are information only: in no sum, and not to be added to
+    ``net_result_eur``, which already carries that wear. ``None`` with the reason
+    ``no_input`` when unknown, never 0.
     ``fault_causes`` (see ``fault_causes_from_sections``) is kept as the known
     codes with finite values; ``fault_causes_reason`` is recorded when empty.
     """
@@ -690,6 +715,9 @@ def build_day_row(
         "boiler_kwh": _finite(boiler_kwh),
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),
+        "discharge_value_eur": _finite(discharge_value_eur),
+        "discharge_wear_eur": _finite(discharge_wear_eur),
+        "discharge_saving_eur": _finite(discharge_saving_eur),
         **{name: _finite((flows or {}).get(name)) for name in FLOW_FIELDS},
     }
     if (
@@ -720,7 +748,7 @@ def build_day_row(
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED
     if flows is not None:
         # A row sealed with flow sources names the open ones; an old row has none.
-        for name in (*FLOW_FIELDS, "boiler_kwh"):
+        for name in (*FLOW_FIELDS, *DISCHARGE_FIELDS, "boiler_kwh"):
             if extras[name] is None:
                 reasons[name] = REASON_NO_INPUT
 

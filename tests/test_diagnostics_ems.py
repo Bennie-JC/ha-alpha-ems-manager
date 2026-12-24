@@ -1717,3 +1717,32 @@ async def test_diagnostics_show_the_lp_charge_ceiling_table_is_active(
         segments = block["lp_ceiling_envelope_segments"]
         assert segments == views[name].ceiling_envelope_segments
         assert (segments > 0) is active
+
+
+async def test_diagnostics_finance_rows_show_the_discharge_fields(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    coordinator = setup_integration.runtime_data
+    row = day_history.encode_row(
+        day_history.build_day_row(
+            "2026-06-01",
+            "1.0.0",
+            None,
+            None,
+            "",
+            None,
+            0.4,
+            0.5,
+            discharge_value_eur=1.5,
+            discharge_wear_eur=0.4,
+            discharge_saving_eur=1.1,
+        )
+    )
+    assert coordinator.finance_day_store.put_row("2026-06-01", row)
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    shown = report["finance_days"]["rows"][-1]
+    assert shown["discharge_value_eur"] == 1.5
+    assert shown["discharge_wear_eur"] == 0.4
+    assert shown["discharge_saving_eur"] == 1.1

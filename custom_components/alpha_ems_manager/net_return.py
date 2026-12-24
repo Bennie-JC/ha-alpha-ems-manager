@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -88,6 +88,42 @@ DAY_FLOW_FIELDS = (
     "charge_dc_kwh",
     "discharge_dc_kwh",
 )
+
+
+def discharge_value_eur(
+    flows: Sequence[StepFlow], prices: Sequence[tuple[float, float]]
+) -> float | None:
+    """Value of the DC energy discharged, at each step's import price (EUR).
+
+    The prices are those ``net_return`` uses for the same steps. ``None`` when
+    there are no steps, the lengths differ or any step has no measured discharge:
+    a partial sum is never a value. Information only; the wear rate and the
+    efficiency are not applied here.
+    """
+    if not flows or len(flows) != len(prices):
+        return None
+    if any(f.discharge_dc_kwh is None for f in flows):
+        return None
+    return math.fsum(
+        f.discharge_dc_kwh * p[0] for f, p in zip(flows, prices, strict=True)
+    )
+
+
+def discharge_saving_parts(
+    value_eur: float | None,
+    discharge_dc_kwh: float | None,
+    wear_eur_per_dc_kwh: float | None,
+) -> tuple[float | None, float | None, float | None]:
+    """``(value, wear, saving)`` of the discharge; wear is a positive cost.
+
+    Wear is the sealed wear rate times the discharged DC kWh (``net_return``'s
+    wear basis); saving is value minus wear. Any unknown input gives ``None``
+    for the wear and the saving, never 0.
+    """
+    if value_eur is None or discharge_dc_kwh is None or wear_eur_per_dc_kwh is None:
+        return value_eur, None, None
+    wear = wear_eur_per_dc_kwh * discharge_dc_kwh
+    return value_eur, wear, value_eur - wear
 
 
 def day_flow_sums(
@@ -192,6 +228,9 @@ class SealedDay:
     # ``"p1"`` when the no-battery baseline of every step of the day was priced
     # on the P1 meter basis; ``None`` for a day sealed before that change.
     baseline_meter_basis: str | None = None
+    # Value of the day's DC discharge at the import prices of its steps (EUR);
+    # information only, ``None`` for an older document or a day with a gap.
+    discharge_value_eur: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -220,6 +259,8 @@ class SealedDay:
                 extra[name] = getattr(self, name)
         if self.baseline_meter_basis is not None:
             extra["baseline_meter_basis"] = self.baseline_meter_basis
+        if self.discharge_value_eur is not None:
+            extra["discharge_value_eur"] = self.discharge_value_eur
         return {
             **extra,
             "date": self.date,
@@ -293,6 +334,9 @@ class SealedDay:
         basis = data.get("baseline_meter_basis")
         if basis is not None and not isinstance(basis, str):
             raise ValueError("sealed day baseline meter basis is not valid")
+        dv = data.get("discharge_value_eur")
+        if dv is not None and not _finite(dv):
+            raise ValueError("sealed day discharge value is not finite")
         return cls(
             day,
             *numbers[:5],
@@ -308,6 +352,7 @@ class SealedDay:
             *soc_fields,
             *flow_fields,
             basis,
+            None if dv is None else float(dv),
         )
 
 
@@ -767,6 +812,14 @@ class NetReturnAccumulator:
                 if f.start.astimezone(tz).strftime("%Y-%m-%d") == key
             ]
             sums = day_flow_sums(day_steps, missing)
+            day_prices = [
+                pr
+                for f, pr in zip(self._flows, self._prices, strict=True)
+                if f.start.astimezone(tz).strftime("%Y-%m-%d") == key
+            ]
+            discharge_value = (
+                discharge_value_eur(day_steps, day_prices) if missing <= 0 else None
+            )
             basis = (
                 BASELINE_BASIS_P1
                 if day_steps and all(f.baseline_load_kwh is not None for f in day_steps)
@@ -795,6 +848,7 @@ class NetReturnAccumulator:
                     stored_value,
                     **sums,
                     baseline_meter_basis=basis,
+                    discharge_value_eur=discharge_value,
                 )
             )
         if new:
