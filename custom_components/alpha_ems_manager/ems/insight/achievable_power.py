@@ -12,11 +12,16 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ..forecast.power_learn import (
+    HIGH_SOC_MAX_STEP_KW,
+    MAX_STEP_KW,
     MIN_QUARTERS,
     BandEntry,
     all_band_keys,
     band_key,
+    charge_band_starts,
     effective_limit,
+    is_high_soc_charge_key,
+    migrate_band_key,
     observe,
     status,
 )
@@ -36,6 +41,8 @@ NOT_APPLICABLE = "not applicable"
 AUTO_LIMIT_MIN_CONFIRMATIONS = 3
 #: ... and lowering the configured power by at most this share (relative).
 AUTO_LIMIT_MAX_REDUCTION_REL = 0.5
+#: Deeper reduction allowed for the charge bands at or above 90 % SoC (taper).
+HIGH_SOC_AUTO_LIMIT_MAX_REDUCTION_REL = 0.8
 #: An automatic limit lapses after this long; it is then retested, never kept.
 AUTO_LIMIT_TTL = timedelta(days=5)
 
@@ -64,6 +71,7 @@ class LearnedLimit:
     status: str
     confirmations: int
     configured_kw: float | None
+    max_reduction_rel: float = AUTO_LIMIT_MAX_REDUCTION_REL
 
 
 @dataclass
@@ -118,7 +126,7 @@ def auto_limit_allowed(
     configured = limit.configured_kw
     capped = False
     if configured is not None and configured > 0:
-        floor = configured * (1.0 - AUTO_LIMIT_MAX_REDUCTION_REL)
+        floor = configured * (1.0 - limit.max_reduction_rel)
         if value < floor:
             value, capped = floor, True
     return AutoDecision(value, capped, None, kept)
@@ -209,6 +217,9 @@ class AchievablePowerState:
                 status(entry, now),
                 entry.confirmations,
                 configured,
+                HIGH_SOC_AUTO_LIMIT_MAX_REDUCTION_REL
+                if is_high_soc_charge_key(key)
+                else AUTO_LIMIT_MAX_REDUCTION_REL,
             ),
             old,
             now,
@@ -267,6 +278,29 @@ class AchievablePowerState:
         }
         return charge, discharge
 
+    def charge_ceiling_table(
+        self, configured_kw: float | None, now: datetime | None = None
+    ) -> tuple[tuple[float, float], ...]:
+        """Guard-approved charge ceilings as ``(band_start_percent, kw)``.
+
+        Same ``_auto_limit`` path as ``apply_limits``; ``last_applied`` is not
+        touched. Each value is ``min(configured, learned)`` times
+        ``1 - CHARGE_POWER_MARGIN_FRACTION`` (as ``_margin_charge``). Bands
+        without an approved limit are left out; empty without any.
+        """
+        if configured_kw is None:
+            return ()
+        now = now or datetime.now(UTC)
+        rows: list[tuple[float, float]] = []
+        for start in charge_band_starts():
+            value, _info = self._auto_limit("charge", start, configured_kw, now)
+            if value is None:
+                continue
+            ceiling = effective_power_limits(configured_kw, value)
+            if ceiling is not None:
+                rows.append((start, ceiling * (1.0 - CHARGE_POWER_MARGIN_FRACTION)))
+        return tuple(rows)
+
     def record_quarter(
         self,
         soc_percent: float | None,
@@ -291,7 +325,12 @@ class AchievablePowerState:
         sign = 1.0 if direction == "charge" else -1.0
         entry = self.bands.setdefault(key, BandEntry())
         return observe(
-            entry, abs(commanded_kw), measured_kw * sign, float(configured), now
+            entry,
+            abs(commanded_kw),
+            measured_kw * sign,
+            float(configured),
+            now,
+            HIGH_SOC_MAX_STEP_KW if is_high_soc_charge_key(key) else MAX_STEP_KW,
         )
 
     def limit_kw(
@@ -326,11 +365,16 @@ class AchievablePowerState:
         bands = raw.get("bands") if isinstance(raw, dict) else None
         if not isinstance(bands, dict):
             return state
+        # Stale keys (older band edges) map to the band holding their lower edge;
+        # a key that exists in the current layout always wins.
         valid = set(all_band_keys())
-        for key, value in bands.items():
-            entry = BandEntry.from_dict(value) if key in valid else None
+        for key, value in sorted(bands.items(), key=lambda kv: kv[0] not in valid):
+            new_key = migrate_band_key(key)
+            if new_key is None or (new_key in state.bands and new_key != key):
+                continue
+            entry = BandEntry.from_dict(value)
             if entry is not None:
-                state.bands[key] = entry
+                state.bands[new_key] = entry
         auto = raw.get("auto")
         if not isinstance(auto, dict):
             # Written before the guard existed: what is stored now counts as
@@ -338,14 +382,21 @@ class AchievablePowerState:
             for key, entry in state.bands.items():
                 state.guards[key] = AutoGuard(None, entry.confirmations)
             return state
-        for key, value in auto.items():
-            guard = _guard_from_dict(value) if key in valid else None
+        for key, value in sorted(auto.items(), key=lambda kv: kv[0] not in valid):
+            new_key = migrate_band_key(key)
+            if new_key is None or (new_key in state.guards and new_key != key):
+                continue
+            guard = _guard_from_dict(value)
             if guard is not None:
-                state.guards[key] = guard
+                state.guards[new_key] = guard
         return state
 
-    def diagnostics(self, now: datetime | None = None) -> dict[str, Any]:
-        """Per band ``limit_kw``, ``status``, ``confirmations``; no other data."""
+    def diagnostics(
+        self,
+        now: datetime | None = None,
+        configured_charge_kw: float | None = None,
+    ) -> dict[str, Any]:
+        """Per band ``limit_kw``, ``status``, ``confirmations`` and the ceilings."""
         now = now or datetime.now(UTC)
         out: dict[str, Any] = {}
         for key in all_band_keys():
@@ -369,7 +420,15 @@ class AchievablePowerState:
             "discharge": {"source": NOT_COMPUTED, "reason": NO_PLAN_YET},
             "bms_limit": NOT_APPLICABLE,
         }
-        return {"min_quarters": MIN_QUARTERS, "bands": out, "applied_by": applied}
+        table = self.charge_ceiling_table(configured_charge_kw, now)
+        return {
+            "min_quarters": MIN_QUARTERS,
+            "bands": out,
+            "applied_by": applied,
+            "charge_ceiling_bands": [
+                {"band_start_percent": s, "kw": kw} for s, kw in table
+            ],
+        }
 
 
 def modelled_cost_effect(

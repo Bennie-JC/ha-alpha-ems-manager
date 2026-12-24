@@ -642,3 +642,70 @@ def test_unreadable_soc_falls_back_to_configured_margin(monkeypatch):
     assert coord._planner_charge_limit_kw(None) == pytest.approx(
         PLAN_CONFIGURED_KW * KEEP
     )
+
+
+# --- start-of-quarter SoC and the charge ceiling table -----------------------
+
+
+def _learn(soc_start, soc_close=97.6):
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    state = AchievablePowerState()
+    coord = SimpleNamespace(
+        achievable_power=state,
+        runtime_store=SimpleNamespace(set_section=lambda *_: None),
+        config=SimpleNamespace(battery_max_charge_kw=9.5, battery_max_discharge_kw=9.5),
+        read_soc_percent=lambda: soc_close,
+    )
+    trace = QuarterTrace(
+        NOW,
+        1.5,
+        0.8,
+        10,
+        commanded_battery_kw=9.5,
+        measured_battery_kw=3.2,
+        soc_start_pct=soc_start,
+        soc_end_pct=soc_close,
+    )
+    ems_runner.ShadowRunner._learn_achievable_power(coord, trace, NOW)
+    return state
+
+
+def test_closed_quarter_is_banded_by_its_start_soc():
+    state = _learn(93.6)
+    assert list(state.bands) == ["charge_90_94"]
+    assert len(state.bands["charge_90_94"].samples) == 1
+
+
+def test_close_soc_is_only_the_fallback_for_a_missing_start_soc():
+    assert list(_learn(None).bands) == ["charge_97_100"]
+
+
+def test_snapshot_carries_the_charge_ceiling_table():
+    state = AchievablePowerState()
+    state.bands[band_key("charge", 95.0)] = BandEntry(
+        limit_kw=2.5, confirmations=3, last_evidence=EVIDENCE
+    )
+    coord = _coord(state)
+    snap, _ = _problem(coord)
+    assert snap.battery_charge_ceiling_bands == ((94.0, pytest.approx(2.5 * KEEP)),)
+    # The scalar bound follows the current SoC band (50 %), not the table.
+    assert snap.battery_max_charge_kw == pytest.approx(5.0 * KEEP)
+
+
+def test_snapshot_ceiling_table_is_empty_without_state_or_on_error():
+    coord = _coord(AchievablePowerState())
+    assert _problem(coord)[0].battery_charge_ceiling_bands == ()
+    coord.achievable_power = None
+    assert _problem(coord)[0].battery_charge_ceiling_bands == ()
+
+    class Broken(AchievablePowerState):
+        def charge_ceiling_table(self, *_a, **_k):
+            raise RuntimeError("boom")
+
+    coord.achievable_power = Broken()
+    snap, _ = _problem(coord)
+    assert snap.battery_charge_ceiling_bands == ()
+    assert snap.battery_max_charge_kw == pytest.approx(5.0 * KEEP)

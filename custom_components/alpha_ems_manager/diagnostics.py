@@ -3842,7 +3842,14 @@ async def async_get_config_entry_diagnostics(
     report["ems_runtime_store"] = runtime_store_diagnostics(coordinator)
     power_state = getattr(coordinator, "achievable_power", None)
     report["achievable_power"] = (
-        None if power_state is None else power_state.diagnostics(dt_util.utcnow())
+        None
+        if power_state is None
+        else power_state.diagnostics(
+            dt_util.utcnow(),
+            getattr(
+                getattr(coordinator, "config", None), "battery_max_charge_kw", None
+            ),
+        )
     )
     report["charge_ceiling"] = _charge_ceiling_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
