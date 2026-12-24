@@ -212,7 +212,9 @@ def test_suspended_confirmed_outage_still_stops_the_ev(monkeypatch):
         ev_write, boiler = _suspended_run(monkeypatch, state)
         ev_write.assert_awaited_once()
         assert ev_write.await_args.args[1].on is False
-        boiler.assert_not_awaited()
+        # Suspended: the boiler gets the TTL fallback only, never an intent.
+        boiler.assert_awaited_once()
+        assert boiler.await_args.kwargs["fallback_only"] is True
 
 
 def test_suspended_without_outage_block_makes_no_ev_write(monkeypatch):
