@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager.diagnostics import (
     _performance_windows_block,
 )
@@ -590,3 +592,99 @@ def test_diagnostics_block_carries_settled_holds_from_decision_store() -> None:
     coord = SimpleNamespace(decision_day_store=SimpleNamespace(rows=lambda: rows))
     sh = _performance_windows_block(coord)["7"]["settled_holds"]
     assert sh["value"] == {"count": 3, "total_eur": 1.5}
+
+
+# --- EV session planned-versus-actual windows (#3772) ---------------------
+
+from datetime import datetime as _dt  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.ev.sessions import (  # noqa: E402
+    ChargeSession,
+)
+from custom_components.alpha_ems_manager.ems.insight.performance_windows import (  # noqa: E402
+    ev_session_kpis,
+)
+
+
+def _ev(day: date, plan: bool = True, kwh: float = 60.0) -> ChargeSession:
+    start = _dt(day.year, day.month, day.day, 23, 0)
+    p = (
+        {
+            "kwh": 62.0,
+            "max_kw": 11.0,
+            "cost_eur": 12.0,
+            "kwh_per_pct": 1.0,
+            "start": start.isoformat(),
+        }
+        if plan
+        else None
+    )
+    return ChargeSession(
+        start,
+        start.weekday(),
+        23,
+        kwh,
+        10.0,
+        "winter",
+        plug_in=None,
+        run_end=start,
+        charging_min=360.0,
+        soc_plug_in=20.0,
+        soc_unplug=80.0,
+        power_max_kw=10.0,
+        plan=p,
+    )
+
+
+def test_ev_sessions_placed_by_start_date_in_closed_days_only() -> None:
+    sessions = [
+        _ev(TODAY),  # today: excluded
+        _ev(TODAY - timedelta(days=1)),
+        _ev(TODAY - timedelta(days=7)),  # first closed day of the 7 window
+        _ev(TODAY - timedelta(days=8)),  # size + 1: excluded from 7
+    ]
+    w7 = ev_session_kpis(sessions, TODAY, 7, {})
+    w14 = ev_session_kpis(sessions, TODAY, 14, {})
+    assert w7["sessions"] == 2
+    assert w14["sessions"] == 3
+
+
+def test_ev_sessions_unknown_reasons() -> None:
+    none = ev_session_kpis([], TODAY, 7, {})
+    assert {k["reason"] for k in none["kpis"].values()} == {"no_sessions_in_window"}
+    noplan = ev_session_kpis(
+        [_ev(TODAY - timedelta(days=d), plan=False) for d in (1, 2, 3)], TODAY, 7, {}
+    )
+    assert noplan["with_plan"] == 0
+    assert {k["reason"] for k in noplan["kpis"].values()} == {"no_plan_in_window"}
+    few = ev_session_kpis(
+        [_ev(TODAY - timedelta(days=d)) for d in (1, 2)], TODAY, 7, {}
+    )
+    k = few["kpis"]["kwh_delta_mean"]
+    assert (k["status"], k["value"], k["reason"], k["n_days"]) == (
+        "unknown",
+        None,
+        "insufficient_sessions",
+        2,
+    )
+
+
+def test_ev_sessions_known_with_three_compared() -> None:
+    sessions = [
+        _ev(TODAY - timedelta(days=d), kwh=k) for d, k in ((1, 60), (2, 61), (3, 62))
+    ]
+    kpis = ev_session_kpis(sessions, TODAY, 7, {})["kpis"]
+    assert kpis["kwh_delta_mean"]["value"] == pytest.approx(-1.0)
+    assert kpis["kwh_per_pct_delta_mean"]["value"] == pytest.approx(0.0167, abs=1e-3)
+    assert kpis["kwh_per_pct_delta_mean"]["status"] == "known"
+    assert kpis["cost_eur_delta_mean"]["status"] == "unknown"
+
+
+def test_build_windows_carries_ev_sessions_next_to_kpis() -> None:
+    out = build_performance_windows([], TODAY)
+    for w in out.values():
+        assert len(w["kpis"]) == 10
+        assert w["ev_sessions"]["sessions"] == 0
+    sessions = [_ev(TODAY - timedelta(days=d)) for d in (1, 2, 3)]
+    out = build_performance_windows([], TODAY, ev_sessions=sessions, prices={})
+    assert out["7"]["ev_sessions"]["kpis"]["kwh_delta_mean"]["status"] == "known"

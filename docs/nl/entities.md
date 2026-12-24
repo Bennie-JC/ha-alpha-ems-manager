@@ -346,7 +346,7 @@ Deze drie sensoren tonen wat het EV-plan doet. Ze zijn onbekend zolang EV-planni
 `sensor.alpha_ems_ev_charge_plan` — tijdstip
 
 Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `next_kwh`
-(netenergie van dat blok) en `planned_total_kwh` (netenergie van het plan tot vertrek). Zolang de lader `charging` meldt, is `next_start` leeg en toont `running_since` sinds wanneer de sessie loopt.
+(netenergie van dat blok) en `planned_total_kwh` (netenergie van het plan tot vertrek). Zolang de lader `charging` meldt, is `next_start` leeg en toont `running_since` sinds wanneer de sessie loopt. `last_session` vergelijkt de nieuwste geregistreerde EV-sessie met het plan (alleen weergave): `session_start` plus per grootheid (`kwh`, `avg_kw`, `max_kw`, `start`, `end`, `duration_min`, `cost_eur`, `kwh_per_pct`) `planned`, `actual` en `delta` (werkelijk min gepland). Een sessie zonder plan of zonder werkelijke waarde heeft `delta` `null` met een `reason`, nooit 0; `last_session` is `null` zonder sessie. De 7/14/30-dagenvensters van `performance_windows` tonen de gemiddelden per venster als `ev_sessions` (zie de diagnostiekpagina).
 
 `sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
 

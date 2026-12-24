@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+
+import pytest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1865,3 +1867,44 @@ def test_hold_settlements_is_read_only() -> None:
             raise AssertionError(name)
 
     _hold_settlements_block(SimpleNamespace(decision_day_store=Store()))
+
+
+async def test_diagnostics_windows_carry_ev_session_kpis(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.ev.sessions import ChargeSession
+
+    today = dt_util.now().date()
+    sessions = []
+    for days_ago, kwh in ((1, 60.0), (2, 60.0), (3, 60.0)):
+        day = today - timedelta(days=days_ago)
+        start = datetime(day.year, day.month, day.day, 23, 0)
+        sessions.append(
+            ChargeSession(
+                start,
+                start.weekday(),
+                23,
+                kwh,
+                10.0,
+                "winter",
+                plug_in=None,
+                run_end=start,
+                charging_min=360.0,
+                soc_plug_in=20.0,
+                soc_unplug=80.0,
+                power_max_kw=10.0,
+                plan={"kwh": 62.0, "kwh_per_pct": 1.2, "start": start.isoformat()},
+            )
+        )
+    setup_integration.runtime_data.ev_sessions = sessions
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["performance_windows"]["7"]["ev_sessions"]
+    assert block["sessions"] == 3
+    kpi = block["kpis"]["kwh_per_pct_delta_mean"]
+    assert kpi["status"] == "known"
+    assert kpi["value"] == pytest.approx(-0.2)
+    assert kpi["n_days"] == 3

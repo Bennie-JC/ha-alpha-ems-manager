@@ -34,9 +34,12 @@ window with unsettled cycles keeps the count and gives the yield figures
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
+from homeassistant.util import dt as dt_util
+
+from ..ev.plan_compare import compare_session, session_actual_cost
 from ..forecast.error_trend import LOAD_CHAMPION_ID, PV_CORRECTION_ID, ErrorTrend
 from .day_history import FinanceDay
 from .hold_settlement import decode_settlement
@@ -67,6 +70,16 @@ FORECAST_KPIS = (
 _CHAMPIONS = (("load", LOAD_CHAMPION_ID), ("pv", PV_CORRECTION_ID))
 
 RecurringFn = Callable[..., dict[str, Any]]
+
+#: KPI name -> (``compare_session`` metric, key of its value). Means of the
+#: delta (actual minus planned) over the compared sessions of a window.
+EV_SESSION_KPIS = {
+    "kwh_delta_mean": ("kwh", "delta"),
+    "max_kw_delta_mean": ("max_kw", "delta"),
+    "cost_eur_delta_mean": ("cost_eur", "delta"),
+    "kwh_per_pct_delta_mean": ("kwh_per_pct", "delta"),
+    "kwh_per_pct_delta_pct_mean": ("kwh_per_pct", "delta_pct"),
+}
 
 
 def _kpi(value: Any, n_days: int, reason: str | None) -> dict[str, Any]:
@@ -379,14 +392,75 @@ def _finance_window(
     return block
 
 
+def _local_date(value: Any) -> date | None:
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is not None:
+        value = dt_util.as_local(value)
+    return value.date()
+
+
+def ev_session_kpis(
+    sessions: Iterable[Any] | None,
+    today: date,
+    size: int,
+    prices: Mapping[datetime, float] | None,
+) -> dict[str, Any]:
+    """Planned-versus-actual means of the EV sessions that started in a window.
+
+    A session belongs to the window by the local date of ``session.start``
+    within the closed days ``today - size .. today - 1``. A KPI is the mean of
+    the delta over the sessions where it is known; with fewer than
+    ``PERFORMANCE_MIN_DAYS`` such sessions it is ``unknown`` (``n_days`` counts
+    the compared sessions). Pure and read-only; never raises.
+    """
+    first = today - timedelta(days=size)
+    last = today - timedelta(days=1)
+    in_window: list[Any] = []
+    for session in sessions or ():
+        day = _local_date(getattr(session, "start", None))
+        if day is not None and first <= day <= last:
+            in_window.append(session)
+    with_plan = [s for s in in_window if getattr(s, "plan", None)]
+    values: dict[str, list[float]] = {name: [] for name in EV_SESSION_KPIS}
+    for session in with_plan:
+        try:
+            cost, basis = session_actual_cost(session, prices)
+            cmp = compare_session(session, actual_cost_eur=cost, cost_basis=basis)
+        except Exception:
+            continue
+        for name, (metric, key) in EV_SESSION_KPIS.items():
+            value = cmp.get(metric, {}).get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                values[name].append(float(value))
+    if not in_window:
+        reason = "no_sessions_in_window"
+    elif not with_plan:
+        reason = "no_plan_in_window"
+    else:
+        reason = "insufficient_sessions"
+    kpis: dict[str, Any] = {}
+    for name, found in values.items():
+        if len(found) < PERFORMANCE_MIN_DAYS:
+            kpis[name] = _unknown(reason, len(found))
+        else:
+            kpis[name] = _kpi(round(sum(found) / len(found), 4), len(found), None)
+    return {"sessions": len(in_window), "with_plan": len(with_plan), "kpis": kpis}
+
+
 def build_performance_windows(
     finance_days: Iterable[FinanceDay],
     today: date,
     recurring_fn: RecurringFn = recurring_faults,
     trend: ErrorTrend | None = None,
     decision_rows: Iterable[Mapping[str, Any]] = (),
+    ev_sessions: Iterable[Any] | None = None,
+    prices: Mapping[datetime, float] | None = None,
 ) -> dict[str, Any]:
     """Per window 7/14/30: coverage, exclusions, the ten KPIs and settled holds.
+
+    ``ev_sessions`` and ``prices`` feed the sibling ``ev_sessions`` block of
+    each window (see ``ev_session_kpis``); it is never part of ``kpis``.
 
     ``decision_rows`` are the stored decision rows (dicts with ``date`` and
     ``holds``); without them ``settled_holds`` is ``unknown``.
@@ -402,9 +476,12 @@ def build_performance_windows(
             continue
     decision_rows = list(decision_rows or ())
     hold_days = _hold_days(decision_rows)
-    return {
-        str(size): _window(
+    sessions = list(ev_sessions or ())
+    out: dict[str, Any] = {}
+    for size in PERFORMANCE_WINDOWS:
+        block = _window(
             rows, today, size, recurring_fn, trend, hold_days, decision_rows
         )
-        for size in PERFORMANCE_WINDOWS
-    }
+        block["ev_sessions"] = ev_session_kpis(sessions, today, size, prices)
+        out[str(size)] = block
+    return out

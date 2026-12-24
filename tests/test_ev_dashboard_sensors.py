@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.ems.ev.plan_view import build_view
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
@@ -92,3 +94,52 @@ def test_charge_plan_exposes_running_since_only_while_charging():
         build_view([0.0, 8.0], START, 0.25, 2, 0.9, 40.0, 0.4, "waiting")
     )
     assert sensor_module._ev_charge_plan_attributes(idle)["running_since"] is None
+
+
+def _session(plan, kwh=61.53, day=23):
+    from custom_components.alpha_ems_manager.ems.ev.sessions import ChargeSession
+
+    start = datetime(2026, 12, day, 23, 0)
+    return ChargeSession(
+        start,
+        2,
+        23,
+        kwh,
+        10.6,
+        "winter",
+        plug_in=None,
+        run_end=start,
+        charging_min=370.0,
+        soc_plug_in=20.0,
+        soc_unplug=83.0,
+        power_max_kw=10.6,
+        plan=plan,
+    )
+
+
+def test_last_session_planned_actual_delta_with_and_without_view():
+    plan = {"kwh": 62.0, "kwh_per_pct": 1.056, "max_kw": 11.0, "cost_eur": 12.5}
+    for view in (None, build_view([0.0, 8.0], START, 0.25, 2, 0.9, 40.0, 0.4, "x")):
+        coord = _coordinator(view)
+        coord.ev_sessions = [_session(plan), _session(None, day=22)]
+        coord.price_history = {}
+        last = sensor_module._ev_charge_plan_attributes(coord)["last_session"]
+        pct = last["kwh_per_pct"]
+        assert pct["planned"] == 1.056
+        assert pct["actual"] == pytest.approx(0.9767, abs=1e-3)
+        assert pct["delta"] == pytest.approx(-0.079, abs=1e-3)
+        assert last["session_start"] == "2026-12-23T23:00:00"
+        assert last["cost_eur"]["delta"] is None
+        assert last["cost_eur"]["reason"]
+
+
+def test_last_session_without_plan_is_none_delta_with_reason_and_no_session_none():
+    coord = _coordinator(None)
+    assert sensor_module._ev_charge_plan_attributes(coord)["last_session"] is None
+    coord.ev_sessions = [_session(None)]
+    coord.price_history = {}
+    last = sensor_module._ev_charge_plan_attributes(coord)["last_session"]
+    assert last["kwh"]["delta"] is None
+    assert last["kwh"]["reason"] == "no_plan"
+    coord.ev_sessions = object()  # broken input never raises
+    assert sensor_module._ev_charge_plan_attributes(coord)["last_session"] is None

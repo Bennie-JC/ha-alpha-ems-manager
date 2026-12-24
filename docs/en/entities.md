@@ -358,7 +358,7 @@ These three sensors show what the EV plan does. They are unknown while EV planni
 `sensor.alpha_ems_ev_charge_plan` — timestamp
 
 When the next planned charge block starts. **Attributes:** `next_start`, `next_kwh` (grid
-energy of that block) and `planned_total_kwh` (grid energy of the plan until departure). While the charger reports `charging`, `next_start` is empty and `running_since` shows since when the session runs.
+energy of that block) and `planned_total_kwh` (grid energy of the plan until departure). While the charger reports `charging`, `next_start` is empty and `running_since` shows since when the session runs. `last_session` compares the newest recorded EV session with its plan (display only): `session_start` plus, per metric (`kwh`, `avg_kw`, `max_kw`, `start`, `end`, `duration_min`, `cost_eur`, `kwh_per_pct`), `planned`, `actual` and `delta` (actual minus planned). A session without a plan or without an actual value has `delta` `null` with a `reason`, never 0; `last_session` is `null` without any session. The 7/14/30-day windows of `performance_windows` carry the means per window as `ev_sessions` (see the diagnostics page).
 
 `sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
 
