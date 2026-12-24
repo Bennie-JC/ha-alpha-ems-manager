@@ -681,6 +681,13 @@ from .ems.insight.battery_flow_meter import (
 from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
+from .ems.insight.cycle_detection import (
+    CycleState,
+    carry_to_dict,
+    cycle_to_dict,
+    settle_detected_cycle,
+)
+from .ems.insight.cycle_detection import feed as feed_cycle
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
 from .ems.insight.day_history import (
     build_day_row,
@@ -1189,6 +1196,28 @@ def _day_battery_standby(sections: Any) -> tuple[float | None, float | None]:
     if kwh is None:
         return None, None
     return kwh, eur
+
+
+def _cycle_fields_for_day(coordinator: Any, iso: str) -> dict[str, Any] | None:
+    """The charge-cycle row fields of day ``iso``; ``None`` without a detector."""
+    by_day = getattr(coordinator, "_cycles_by_day", None)
+    if getattr(coordinator, "battery_flow_meter", None) is None or by_day is None:
+        return None
+    cycles = by_day.get(iso, [])
+    charged = [c["charged_kwh"] for c in cycles]
+    yields = [c["net_yield_eur"] for c in cycles]
+    return {
+        "cycle_count": len(cycles),
+        "cycle_charged_kwh": (
+            None if any(v is None for v in charged) else round(sum(charged), 4)
+        ),
+        "cycle_discharged_kwh": round(sum(c["discharged_kwh"] for c in cycles), 4),
+        "cycle_net_yield_eur": (
+            None if not cycles or any(v is None for v in yields) else sum(yields)
+        ),
+        "cycle_details": [dict(c) for c in cycles],
+        "cycle_carry": carry_to_dict(coordinator._cycle_state),
+    }
 
 
 def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
@@ -3095,6 +3124,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.battery_flow_meter: BatteryFlowMeter | None = None
         #: Unfiltered twin of ``battery_flow_meter`` (no noise floor): evidence only.
         self.raw_battery_flow_meter: BatteryFlowMeter | None = None
+        #: Charge-cycle detector state (pure, see ``cycle_detection``) and the
+        #: settled cycles per local end day; fed from ``_sample``, stored in the
+        #: finance day row at the seal. Shadow only: nothing reads them to plan.
+        self._cycle_state = CycleState()
+        self._cycles_by_day: dict[str, list[dict[str, Any]]] = {}
         self._log = _ThrottledLogger()
         self.last_balance: BalanceSample | None = None
         #: The Stage-A execution targets this refresh published. Read by the
@@ -12713,6 +12747,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.raw_battery_flow_meter.add_sample(moment, raw_power)
         if self.battery_flow_meter is not None:
             self.battery_flow_meter.add_sample(moment, power)
+            self._feed_cycle_detector(moment, power)
 
         if self._battery_charge_accumulator is not None:
             # Charging only: a charge target is measured against energy that went
@@ -18308,6 +18343,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_seal_gap_days = gap_days[-7:]
         return sealed
 
+    def _feed_cycle_detector(self, moment: datetime, power: float | None) -> None:
+        """Feed the cycle detector with the sample ``_sample`` already took."""
+        try:
+            self._cycle_state, closed = feed_cycle(self._cycle_state, moment, power)
+            for cycle in closed:
+                net_yield, reason = settle_detected_cycle(cycle)
+                end = dt_util.as_local(datetime.fromisoformat(cycle.end))
+                self._cycles_by_day.setdefault(end.date().isoformat(), []).append(
+                    cycle_to_dict(cycle, net_yield, reason)
+                )
+            for old in sorted(self._cycles_by_day)[:-400]:
+                del self._cycles_by_day[old]
+        except Exception as err:  # never let accounting break the sample
+            _LOGGER.debug("Cycle detection skipped a sample: %s", err)
+
     def _seal_finance_row(self, day: date, record: Any, limits: Any) -> None:
         """Seal the finance row of one just-sealed day. Never raises.
 
@@ -18397,6 +18447,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
                 flows=flows,
+                cycle_fields=_cycle_fields_for_day(self, iso),
                 **discharge,
             )
             store.put_row(iso, encode_row(row))

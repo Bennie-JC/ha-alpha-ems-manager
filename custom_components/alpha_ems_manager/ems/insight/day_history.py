@@ -78,6 +78,15 @@ DISCHARGE_FIELDS = (
 )
 #: Idle-day residuals (EUR and kWh); stored on the row, never summed or required.
 IDLE_RESIDUAL_FIELDS = ("idle_residual_eur", "idle_residual_kwh")
+#: Charge-cycle fields of a day row (additive; ``None`` on rows older than them).
+CYCLE_FIELDS = (
+    "cycle_count",
+    "cycle_charged_kwh",
+    "cycle_discharged_kwh",
+    "cycle_net_yield_eur",
+    "cycle_details",
+    "cycle_carry",
+)
 #: Information and check fields of the row. They are not part of
 #: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
 #: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
@@ -158,12 +167,19 @@ EXTRA_FIELDS = (
     *FLOW_FIELDS,
     # Idle-day measurement (see ``idle_residual``); information only.
     *IDLE_RESIDUAL_FIELDS,
+    # Settled charge cycles that ended on the day (see ``cycle_detection``):
+    # count, measured kWh, summed net yield and one dict per cycle, plus the
+    # cycle still open at the day end. ``None`` (never 0) on an old row or
+    # when no detector ran; the net yield is ``None`` when any cycle's is.
+    *CYCLE_FIELDS,
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
-DICT_EXTRA_FIELDS = ("shadow_missed",)
+DICT_EXTRA_FIELDS = ("shadow_missed", "cycle_carry")
+#: Extra fields that hold a list of small dicts.
+LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
 TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff")
-COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters")
+COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters", "cycle_count")
 #: Tolerance of the sum check, in EUR.
 SUM_CHECK_TOLERANCE_EUR = 0.01
 SUM_CHECK_OK = "ok"
@@ -189,6 +205,7 @@ _NO_REASON_EXTRAS = (
     "boiler_flat_cost_eur",
     *DISCHARGE_FIELDS,
     *FLOW_FIELDS,
+    *CYCLE_FIELDS,
 )
 REASON_MISSING = "missing"
 
@@ -316,6 +333,15 @@ class FinanceDay:
     #: Idle-day residual (``idle_residual``): EUR and kWh, ``None`` with a reason.
     idle_residual_eur: float | None = None
     idle_residual_kwh: float | None = None
+    #: Charge cycles that ended on the day: count, measured charged/discharged
+    #: kWh, summed net yield (``None`` when any cycle is unsettled), one dict per
+    #: cycle and the cycle still open at the day end. ``None`` on an old row.
+    cycle_count: int | None = None
+    cycle_charged_kwh: float | None = None
+    cycle_discharged_kwh: float | None = None
+    cycle_net_yield_eur: float | None = None
+    cycle_details: list[dict[str, Any]] | None = None
+    cycle_carry: dict[str, Any] | None = None
     #: Execution cost per fault cause (EUR); empty when none or unavailable.
     fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -650,6 +676,7 @@ def build_day_row(
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
     flows: Mapping[str, float | None] | None = None,
+    cycle_fields: Mapping[str, Any] | None = None,
     discharge_value_eur: float | None = None,
     discharge_wear_eur: float | None = None,
     discharge_saving_eur: float | None = None,
@@ -773,6 +800,9 @@ def build_day_row(
         if idle_reason and (flows is not None or idle_reason != REASON_NO_INPUT):
             reasons[name] = idle_reason
 
+    for name in CYCLE_FIELDS:
+        extras[name] = (cycle_fields or {}).get(name)
+
     causes = _clean_causes(fault_causes)
     if not causes and fault_causes_reason:
         reasons["fault_causes"] = fault_causes_reason
@@ -828,6 +858,12 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
             extras[name] = raw if isinstance(raw, str) else None
         elif name in DICT_EXTRA_FIELDS:
             extras[name] = dict(raw) if isinstance(raw, Mapping) else None
+        elif name in LIST_EXTRA_FIELDS:
+            extras[name] = (
+                [dict(x) for x in raw if isinstance(x, Mapping)]
+                if isinstance(raw, list)
+                else None
+            )
         elif name in COUNT_EXTRA_FIELDS:
             count = _finite(raw)
             extras[name] = None if count is None else int(count)

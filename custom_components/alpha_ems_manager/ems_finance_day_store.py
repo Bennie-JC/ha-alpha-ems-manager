@@ -30,11 +30,13 @@ from .const import (
     FINANCE_DAY_STORAGE_VERSION,
 )
 from .ems.insight.day_history import (
+    CYCLE_FIELDS,
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
     EXTRA_FIELDS,
     FLOW_FIELDS,
     IDLE_RESIDUAL_FIELDS,
+    LIST_EXTRA_FIELDS,
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
@@ -68,6 +70,7 @@ WEAR_COMPLETION_FIELDS = (
 #: Every field that may differ between the sealed row and a completed row.
 _LATE_FIELDS = (
     "shadow_missed",
+    *CYCLE_FIELDS,
     *SPLIT_FIELDS,
     *WEAR_COMPLETION_FIELDS,
     "sum_check",
@@ -100,6 +103,15 @@ class _FinanceBackend(Store[dict[str, Any]]):
     ) -> dict[str, Any]:
         if old_major_version > FINANCE_DAY_STORAGE_VERSION:
             raise ValueError(f"finance store version {old_major_version} is newer")
+        if old_major_version < 2:
+            # Version 2 adds the charge-cycle fields: old rows carry ``None``
+            # (unknown), never 0.
+            days = old_data.get("days") if isinstance(old_data, dict) else None
+            if isinstance(days, dict):
+                for row in days.values():
+                    if isinstance(row, dict):
+                        for name in CYCLE_FIELDS:
+                            row.setdefault(name, None)
         return old_data
 
 
@@ -274,7 +286,11 @@ class FinanceDayStore:
             value = fields.get(name)
             if row.get(name) is not None or value is None or isinstance(value, bool):
                 continue
-            if name in DICT_EXTRA_FIELDS:
+            if name in LIST_EXTRA_FIELDS:
+                if not isinstance(value, list) or not value:
+                    continue
+                value = copy.deepcopy(value)
+            elif name in DICT_EXTRA_FIELDS:
                 if not isinstance(value, Mapping) or not value:
                     continue
                 value = copy.deepcopy(dict(value))
