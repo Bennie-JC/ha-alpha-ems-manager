@@ -38,6 +38,7 @@ REASON_NO_EFFICIENCY: Final = "no_efficiency"
 REASON_NO_STANDBY: Final = "no_standby"
 REASON_NO_WEAR: Final = "no_wear"
 REASON_INVENTORY_EMPTY: Final = "inventory_empty"
+REASON_INVENTORY_SHORT: Final = "inventory_short"
 REASON_INCOMPLETE: Final = "incomplete_components"
 
 
@@ -100,16 +101,26 @@ def settle_cycle(
     if kwh_ok:
         res = draw(state, discharged_dc_kwh)
         after = res.state
-        cost, cost_reason = res.cost_eur, res.reason
-        missed, missed_reason = res.missed_export_eur, res.reason
-        if res.cost_eur is not None and res.reason is not None:
+        short = after.shortfall_kwh - state.shortfall_kwh > 1e-9
+        # ``res.reason`` can belong to the missed export value (unknown PV
+        # price) while the cost is known, so key the cost off ``cost_eur``.
+        if res.cost_eur is None:
             cost, cost_reason = None, res.reason or REASON_INVENTORY_EMPTY
-        if res.missed_export_eur is None:
-            missed_reason = state.missed_export_unknown_reason or res.reason
-        elif res.reason is None:
-            missed_reason = None
+        elif short:
+            # The discharge exceeds the stock: the cost covers fewer kWh.
+            cost, cost_reason = None, REASON_INVENTORY_SHORT
         else:
-            missed, missed_reason = None, res.reason
+            cost, cost_reason = res.cost_eur, None
+        if res.missed_export_eur is None:
+            missed_reason = (
+                state.missed_export_unknown_reason
+                or res.reason
+                or REASON_INVENTORY_EMPTY
+            )
+        elif short:
+            missed, missed_reason = None, REASON_INVENTORY_SHORT
+        else:
+            missed, missed_reason = res.missed_export_eur, None
 
     # Conversion loss: gross value minus the delivered (efficiency-adjusted) value.
     gross: float | None = None
@@ -146,8 +157,10 @@ def settle_cycle(
             sb_reason = REASON_NO_DISCHARGE_KWH
         else:
             sres = standby_loss(after, sb_kwh)
-            if sres.cost_eur is None or sres.reason is not None:
-                sb_reason = sres.reason
+            if sres.cost_eur is None:
+                sb_reason = sres.reason or REASON_INVENTORY_EMPTY
+            elif sres.state.shortfall_kwh - after.shortfall_kwh > 1e-9:
+                sb_reason = REASON_INVENTORY_SHORT
             else:
                 sb_eur = sres.cost_eur
                 after = sres.state

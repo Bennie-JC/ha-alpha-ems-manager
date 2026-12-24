@@ -128,3 +128,27 @@ def test_module_imports_no_coordinator_ha_store_or_writer():
     banned = ("homeassistant", "coordinator", "store", "writer", "ems_runner")
     for name in _imports(Path(cs.__file__)):
         assert not any(b in name for b in banned), name
+
+
+def test_unknown_pv_export_price_keeps_purchase_cost_known():
+    state = add_pv(add_grid(BucketState(), 6.0, 0.20), 4.0, None)
+    r = _settle(state)
+    assert r.purchase_cost_eur == pytest.approx(0.60)
+    assert r.purchase_cost_reason is None
+    assert r.missed_export_eur is None and r.missed_export_reason
+    assert r.net_yield_eur is not None
+
+
+def test_discharge_above_stock_is_unknown_not_understated():
+    state = add_grid(BucketState(), 2.0, 0.20)
+    r = _settle(state, discharged_dc_kwh=5.0)
+    assert r.purchase_cost_eur is None
+    assert r.purchase_cost_reason == cs.REASON_INVENTORY_SHORT
+    assert r.net_yield_eur is None
+    assert r.net_yield_reason is not None
+
+
+def test_discharge_equal_to_stock_is_not_short():
+    r = _settle(add_grid(BucketState(), 5.0, 0.20), standby_kw=0.0)
+    assert r.purchase_cost_eur == pytest.approx(1.0)
+    assert r.net_yield_eur is not None
