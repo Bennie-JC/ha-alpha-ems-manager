@@ -473,3 +473,50 @@ async def test_booking_without_ownership_adds_one_no_ownership_record(
     assert len(found) == 1
     assert found[0]["reason"] == "no_ownership"
     assert found[0]["quarter_start"] == quarter.quarter_start.isoformat()
+
+
+async def _book_without_ownership(coordinator, intent: str):
+    coordinator._campaign_id = "c1"
+    base = (
+        coordinator._campaign_realized_kwh,
+        coordinator._campaign_quarters_admitted,
+    )
+    quarter = quarter_at(10, 45, intent=intent, battery=2.0, authorised=2.0)
+    object.__setattr__(quarter, "campaign_id", "c1")
+    coordinator.store.execution_record = None
+    coordinator._accrue_campaign_progress(quarter, 0.5)
+    skips = [
+        r["reason"]
+        for r in coordinator.dispatch_gap_report
+        if r["kind"] == "booking_skip"
+    ]
+    gaps = [
+        r for r in coordinator.dispatch_gap_report if r["kind"] == "charge_not_started"
+    ]
+    return (
+        coordinator._campaign_realized_kwh - base[0],
+        coordinator._campaign_quarters_admitted - base[1],
+        skips,
+        gaps,
+    )
+
+
+@pytest.mark.parametrize(("intent", "records"), [("net_export", 0), ("grid_charge", 1)])
+async def test_no_ownership_charge_record_only_for_grid_charge(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    intent: str,
+    records: int,
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    realised, admitted, skips, gaps = await _book_without_ownership(coordinator, intent)
+    assert len(gaps) == records
+    if records:
+        assert gaps[0]["reason"] == "no_ownership"
+    # Booking is identical for both intents.
+    assert realised == 0.5
+    assert admitted == 1
+    assert skips == [BOOKING_SKIP_NO_OWNERSHIP]
