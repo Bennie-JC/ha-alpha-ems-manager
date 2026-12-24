@@ -65,11 +65,10 @@ def _by_source(items):
     return {x.sample.source: x.sample for x in items}
 
 
-def test_wear_uses_dc_energy_for_dp_and_lp() -> None:
+def test_wear_uses_dc_energy_for_lp() -> None:
     inp = _inp(soc_value_eur_per_kwh=0.0, load_kwh=0.0)
     s = _sum(dis=0.9, soc=4.0)
-    out = _by_source(committed_steps(inp, dp=s, lp=s, sequence=1))
-    assert out["dp"].net_eur == pytest.approx(-0.02 * 1.0)
+    out = _by_source(committed_steps(inp, lp=s, sequence=1))
     assert out["lp"].net_eur == pytest.approx(-0.02 * 1.0)
 
 
@@ -107,9 +106,7 @@ def test_wear_is_consistent_across_lp_committed_and_net_return() -> None:
         export_price_eur_kwh=0.0,
     )
     s = _sum(dis=0.9, soc=5.0 - 1.0)
-    committed_wear = -_by_source(committed_steps(inp, dp=s, lp=None, sequence=1))[
-        "dp"
-    ].net_eur
+    committed_wear = -_by_source(committed_steps(inp, lp=s, sequence=1))["lp"].net_eur
 
     flow = StepFlow(T0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, discharge_dc_kwh=1.0)
     nr_wear = -net_return([flow], [(0.0, 0.0)], wear_dc, 3.0, 0.0).wear_eur
@@ -123,15 +120,15 @@ def test_wear_is_consistent_across_lp_committed_and_net_return() -> None:
 def test_soc_adjustment_against_baseline() -> None:
     inp = _inp(load_kwh=0.0)  # baseline: no flow, soc_end == soc_start == 5
     s = _sum(soc=6.0)
-    out = _by_source(committed_steps(inp, dp=s, lp=None, sequence=1))
-    assert out["dp"].net_eur == pytest.approx(0.2)
+    out = _by_source(committed_steps(inp, lp=s, sequence=1))
+    assert out["lp"].net_eur == pytest.approx(0.2)
     assert out["baseline"].net_eur == pytest.approx(0.0)
-    assert set(out) == {"baseline", "dp"}
+    assert set(out) == {"baseline", "lp"}
 
 
 def test_empty_soc_raises() -> None:
     with pytest.raises(ValueError, match="soc_kwh"):
-        committed_steps(_inp(), dp=None, lp=_sum(soc_list=()), sequence=1)
+        committed_steps(_inp(), lp=_sum(soc_list=()), sequence=1)
 
 
 def test_dedupe_highest_sequence_independent_of_order() -> None:
@@ -211,6 +208,6 @@ def test_boiler_step_baseline_equals_lp_step_net_cost():
     i = _inp(load_kwh=0.2, flex_load_kwh=0.5, soc_min_kwh=5.0)
     out = {
         s.sample.source: s.sample
-        for s in committed_steps(i, dp=None, lp=_sum(imp=0.7, soc=5.0), sequence=1)
+        for s in committed_steps(i, lp=_sum(imp=0.7, soc=5.0), sequence=1)
     }
     assert out["baseline"].net_eur == pytest.approx(out["lp"].net_eur)
