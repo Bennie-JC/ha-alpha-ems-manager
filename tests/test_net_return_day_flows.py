@@ -199,3 +199,11 @@ def test_discharge_value_helper_needs_measured_discharge() -> None:
     prices = list(acc._prices)
     assert discharge_value_eur(flows, prices) == pytest.approx(0.0)
     assert discharge_value_eur(flows, prices[:-1]) is None
+
+
+def test_sealed_days_kept_is_unchanged_and_cycle_fields_stay_off_the_lp_day() -> None:
+    from custom_components.alpha_ems_manager import net_return
+
+    assert net_return.SEALED_DAYS_KEPT == 400
+    day = _drive(STEPS).sealed_days()[0]
+    assert not any(k.startswith("cycle_") for k in day.to_dict())

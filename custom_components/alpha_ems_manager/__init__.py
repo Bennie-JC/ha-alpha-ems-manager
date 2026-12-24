@@ -693,6 +693,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     purchase_value_store = PurchaseValueStore(hass, entry.entry_id)
     await purchase_value_store.async_load()
     coordinator.purchase_value_store = purchase_value_store
+    coordinator.restore_cycle_state()
     complete_open_finance_rows(coordinator)
     try:
         from homeassistant.loader import async_get_integration

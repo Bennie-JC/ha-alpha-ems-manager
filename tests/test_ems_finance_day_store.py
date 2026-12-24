@@ -1326,3 +1326,89 @@ async def test_old_row_without_discharge_fields_decodes_as_none(
     assert decoded.discharge_value_eur is None
     assert decoded.discharge_saving_eur is None
     assert decoded.complete == day_history.decode_row(_row("2026-06-01")).complete
+
+
+_CYCLE = {
+    "cycle_count": 1,
+    "cycle_charged_kwh": 2.0,
+    "cycle_discharged_kwh": 1.5,
+    "cycle_net_yield_eur": None,
+    "cycle_details": [{"start": "s", "end": "e", "net_yield_eur": None}],
+    "cycle_carry": None,
+}
+
+
+async def test_settled_cycle_survives_restart(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    row = day_history.encode_row(
+        day_history.build_day_row(
+            "2026-06-01", "1", None, None, "", 1.0, 0.1, 0.5, None, cycle_fields=_CYCLE
+        )
+    )
+    assert store.put_row("2026-06-01", row)
+    await store.async_flush()
+    got = day_history.decode_row((await _restart(hass)).get_row("2026-06-01") or {})
+    assert got is not None
+    assert got.cycle_count == 1 and got.cycle_discharged_kwh == 1.5
+    assert got.cycle_details == _CYCLE["cycle_details"]
+
+
+async def test_previous_version_migrates_with_cycle_fields_none(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.const import FINANCE_DAY_STORAGE_VERSION
+
+    assert FINANCE_DAY_STORAGE_VERSION == 2
+    old = _row("2026-06-01")
+    for name in day_history.CYCLE_FIELDS:
+        del old[name]
+    hass_storage[KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": old}},
+    }
+    store = await _restart(hass)
+    assert not store.read_only
+    row = store.get_row("2026-06-01") or {}
+    for name in day_history.CYCLE_FIELDS:
+        assert name in row and row[name] is None
+    assert row["planned_net_cost_eur"] == old["planned_net_cost_eur"]
+
+
+async def test_sealing_a_day_keeps_its_cycle_fields(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """AC-5: the real seal writes the day's cycles into the stored row."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.ems.insight.cycle_detection import (
+        CycleState,
+    )
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    coord.battery_flow_meter = object()
+    coord._cycle_state = CycleState()
+    coord._cycles_by_day = {
+        "2026-06-01": [
+            {
+                "start": "s",
+                "end": "e",
+                "charged_kwh": 2.0,
+                "discharged_kwh": 1.5,
+                "hold_hours": 0.5,
+                "net_yield_eur": 0.12,
+                "net_yield_reason": None,
+            }
+        ]
+    }
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    await store.async_flush()
+    got = day_history.decode_row((await _restart(hass)).get_row("2026-06-01") or {})
+    assert got is not None
+    assert got.cycle_count == 1
+    assert got.cycle_discharged_kwh == 1.5
+    assert got.cycle_net_yield_eur == 0.12
+    assert got.cycle_details[0]["charged_kwh"] == 2.0

@@ -1226,3 +1226,45 @@ def test_build_day_row_carries_the_idle_residual() -> None:
     old = decode_row(legacy)
     assert old is not None and old.idle_residual_eur is None
     assert old.complete == row.complete
+
+
+def test_cycle_fields_round_trip_and_old_rows_decode_to_none() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        CYCLE_FIELDS,
+    )
+
+    details = [{"start": "a", "end": "b", "net_yield_eur": None}]
+    row = day_history.build_day_row(
+        "2026-06-01",
+        "1",
+        None,
+        None,
+        "",
+        None,
+        None,
+        None,
+        None,
+        cycle_fields={
+            "cycle_count": 1,
+            "cycle_charged_kwh": 2.0,
+            "cycle_discharged_kwh": 1.5,
+            "cycle_net_yield_eur": None,
+            "cycle_details": details,
+            "cycle_carry": {"phase": "charge"},
+        },
+    )
+    back = day_history.decode_row(day_history.encode_row(row))
+    assert back is not None
+    assert back.cycle_count == 1 and back.cycle_details == details
+    assert back.cycle_net_yield_eur is None
+    assert back.cycle_carry == {"phase": "charge"}
+    # An old row without the fields decodes every one as None, never 0.
+    old = {"date": "2026-05-01"}
+    decoded = day_history.decode_row(old)
+    assert decoded is not None
+    for name in CYCLE_FIELDS:
+        assert getattr(decoded, name) is None
+        assert name not in decoded.reasons
+    # A row built without cycle input also keeps None.
+    plain = day_history.build_day_row("2026-06-02", "1", None, None, "", 1, 1, 1, None)
+    assert all(getattr(plain, name) is None for name in CYCLE_FIELDS)

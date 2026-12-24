@@ -30,11 +30,13 @@ from .const import (
     FINANCE_DAY_STORAGE_VERSION,
 )
 from .ems.insight.day_history import (
+    CYCLE_FIELDS,
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
     EXTRA_FIELDS,
     FLOW_FIELDS,
     IDLE_RESIDUAL_FIELDS,
+    LIST_EXTRA_FIELDS,
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
@@ -68,6 +70,7 @@ WEAR_COMPLETION_FIELDS = (
 #: Every field that may differ between the sealed row and a completed row.
 _LATE_FIELDS = (
     "shadow_missed",
+    *CYCLE_FIELDS,
     *SPLIT_FIELDS,
     *WEAR_COMPLETION_FIELDS,
     "sum_check",
@@ -100,6 +103,15 @@ class _FinanceBackend(Store[dict[str, Any]]):
     ) -> dict[str, Any]:
         if old_major_version > FINANCE_DAY_STORAGE_VERSION:
             raise ValueError(f"finance store version {old_major_version} is newer")
+        if old_major_version < 2:
+            # Version 2 adds the charge-cycle fields: old rows carry ``None``
+            # (unknown), never 0.
+            days = old_data.get("days") if isinstance(old_data, dict) else None
+            if isinstance(days, dict):
+                for row in days.values():
+                    if isinstance(row, dict):
+                        for name in CYCLE_FIELDS:
+                            row.setdefault(name, None)
         return old_data
 
 
@@ -117,6 +129,24 @@ class FinanceDayStore:
         self._dirty = False
         self._read_only = False
         self._ignored = 0
+        self._cycle_doc: dict[str, Any] | None = None
+
+    @property
+    def cycle_doc(self) -> dict[str, Any] | None:
+        """The stored cycle detector state (``carry`` and ``by_day``), or None."""
+        return None if self._cycle_doc is None else copy.deepcopy(self._cycle_doc)
+
+    def set_cycle_doc(self, doc: Mapping[str, Any]) -> bool:
+        """Keep the cycle detector state for the next start; False when refused."""
+        if self._read_only:
+            return False
+        new = copy.deepcopy(dict(doc))
+        if new == self._cycle_doc:
+            return True
+        self._cycle_doc = new
+        self._dirty = True
+        self.schedule_save()
+        return True
 
     @property
     def read_only(self) -> bool:
@@ -131,6 +161,7 @@ class FinanceDayStore:
     async def async_load(self) -> None:
         """Load the document; an unreadable or newer one leaves the store read-only."""
         self._days = {}
+        self._cycle_doc = None
         self._dirty = False
         self._read_only = False
         try:
@@ -156,6 +187,16 @@ class FinanceDayStore:
             )
             return
         self._days = {k: dict(v) for k, v in days.items()}
+        # Additive document key; anything unusable is ignored, never fatal.
+        cycles = raw.get("cycles")
+        by_day = cycles.get("by_day") if isinstance(cycles, dict) else None
+        if isinstance(by_day, dict) and all(
+            isinstance(k, str)
+            and isinstance(v, list)
+            and all(isinstance(x, dict) for x in v)
+            for k, v in by_day.items()
+        ):
+            self._cycle_doc = copy.deepcopy(cycles)
 
     def days(self) -> list[str]:
         """Return every stored day, oldest first."""
@@ -274,7 +315,11 @@ class FinanceDayStore:
             value = fields.get(name)
             if row.get(name) is not None or value is None or isinstance(value, bool):
                 continue
-            if name in DICT_EXTRA_FIELDS:
+            if name in LIST_EXTRA_FIELDS:
+                if not isinstance(value, list) or not value:
+                    continue
+                value = copy.deepcopy(value)
+            elif name in DICT_EXTRA_FIELDS:
                 if not isinstance(value, Mapping) or not value:
                     continue
                 value = copy.deepcopy(dict(value))
@@ -476,7 +521,10 @@ class FinanceDayStore:
             self._store.async_delay_save(self._data, FINANCE_DAY_SAVE_DELAY)
 
     def _data(self) -> dict[str, Any]:
-        return {"days": self._days}
+        data: dict[str, Any] = {"days": self._days}
+        if self._cycle_doc is not None:
+            data["cycles"] = self._cycle_doc
+        return data
 
     async def async_flush(self) -> None:
         """Write pending rows immediately (stop and unload)."""
