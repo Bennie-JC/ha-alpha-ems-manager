@@ -702,8 +702,8 @@ carries: `import_cross_check` and `export_cross_check` (`agrees`, `disagrees` or
 compared) and `cross_check_compared` (number of values compared: 0, 1 or 2).
 
 `price.source_in_use` names the source the EMS really uses, taken from the per-day
-`price.leading_source` map: `own` (own archive), `frank` (supplier), `unavailable`,
-`mixed` (days differ) or `none` (no day recorded). When no supplier entry is selected
+`price.leading_source` map: `own` (own archive) or `unavailable` (the own archive cannot price the day;
+the EMS never falls back to a supplier forecast), `mixed` (days differ) or `none` (no day recorded). When no supplier entry is selected
 (`capability` reads `frank_entry_not_selected`), the cross-check stays `not_run` with
 `cross_check_reason` `no_supplier_source`. That is expected when `source_in_use` is `own`:
 the prices come from the own archive and there is no live supplier figure to compare.
