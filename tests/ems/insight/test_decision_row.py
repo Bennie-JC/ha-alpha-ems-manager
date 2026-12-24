@@ -178,3 +178,11 @@ def test_round_trip_and_unknown_field_dropped() -> None:
     assert dr.decode_row({**row, "extra": 1}) == row
     assert dr.decode_row("nope") is None
     assert tuple(dr.decode_row({})) == dr.FIELDS
+
+
+def test_hold_leak_quarter_counts_as_deviation() -> None:
+    sections = _sections()
+    base = dr.build_decision_row("2026-03-02", sections, FINANCE, EXTERNAL)
+    sections["execution"]["quarters"]["01:15"] = _q(0.0, -0.2, "hold_leak")
+    row = dr.build_decision_row("2026-03-02", sections, FINANCE, EXTERNAL)
+    assert row["deviation_quarters"] == base["deviation_quarters"] + 1 == 2
