@@ -3912,7 +3912,6 @@ class ShadowRunner:
         )
         new = committed_steps(
             committed,
-            dp=None,
             lp=window_summary(summary_from_plan(lp_plan), k, 1),
             sequence=self._sequence + 1,
         )

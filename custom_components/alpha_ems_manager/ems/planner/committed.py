@@ -136,23 +136,18 @@ def _plan_step(name: str, s: PlanSummary) -> _Step:
 def committed_steps(
     inputs: CommittedInputs,
     *,
-    dp: PlanSummary | None,
     lp: PlanSummary | None,
     sequence: int,
 ) -> list[SequencedSample]:
-    """Committed-step samples: always ``baseline``, plus ``dp`` and ``lp``."""
-    steps = {
-        name: _plan_step(name, s)
-        for name, s in (("dp", dp), ("lp", lp))
-        if s is not None
-    }
+    """Committed-step samples: always ``baseline``, plus ``lp``."""
     base = baseline_committed(inputs)
     out = [
         SequencedSample(sequence, _sample("baseline", inputs, base, base.soc_end_kwh))
     ]
-    for name, step in steps.items():
+    if lp is not None:
+        step = _plan_step("lp", lp)
         out.append(
-            SequencedSample(sequence, _sample(name, inputs, step, base.soc_end_kwh))
+            SequencedSample(sequence, _sample("lp", inputs, step, base.soc_end_kwh))
         )
     return out
 
