@@ -33,6 +33,7 @@ _SHADOW_FIELDS = (
     "expected_cost_eur",
     "registered_kwh_today",
     "counter_delta_kwh_today",
+    "counter_delta_reason",
 )
 
 
@@ -161,6 +162,7 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
             ev_counter_reconciliation=lambda: {
                 "registered_kwh_today": 2.0,
                 "counter_delta_kwh_today": None,
+                "counter_delta_reason": "energy_entity_unset",
             },
         )
     )
@@ -172,6 +174,7 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     assert block["expected_cost_eur"] == 1.25
     assert block["registered_kwh_today"] == 2.0
     assert block["counter_delta_kwh_today"] is None
+    assert block["counter_delta_reason"] == "energy_entity_unset"
     json.dumps(block)
 
 
