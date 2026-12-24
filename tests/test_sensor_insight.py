@@ -685,6 +685,7 @@ def test_decision_explanation_follows_the_ha_language(language, word) -> None:
         "reserve_level",
         "level_source",
         "held_at_reserve",
+        "purchase_value",
     }
     assert attrs["held_at_reserve"] is False
     assert attrs["recovery_mode"] is None
