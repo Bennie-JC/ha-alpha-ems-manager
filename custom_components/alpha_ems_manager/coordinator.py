@@ -4112,11 +4112,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or not self.config.control_execution_enabled
             or self._outage_gate_open()
         ):
+            # A restored hold waits through the gate: no target, but the SoC
+            # when known, so the writer can judge the stored end (never a write
+            # from here).
+            _gw = getattr(self, "backup_reserve", None)
+            gated: dict[str, Any] = {}
+            if _gw is not None and getattr(_gw, "has_restored_hold", False):
+                _gsoc = self._read_soc_percent()
+                if _gsoc is not None:
+                    gated = {"soc_pct": _gsoc}
             if _keep_restored_anchor(self, now):
-                return {}
+                return gated
             self._financial_anchor = None
             self._financial_last = None
-            return {}
+            return gated
         rows = lp_series_rows(
             self.lp_plan_view(),
             None,

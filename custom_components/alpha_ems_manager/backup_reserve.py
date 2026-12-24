@@ -243,6 +243,13 @@ def target_level(reserve_pct: float | None, cutoff_pct: float | None) -> int | N
 #: Last resort for releasing a raise without any known emergency level (the
 #: lower, normal-season default); the coordinator hands over the season value.
 FALLBACK_EMERGENCY_PCT = 30.0
+#: State of a restored financial hold (``restored_hold_state``).
+RESTORED_NONE = "none"
+RESTORED_WAITING = "waiting"
+RESTORED_KEPT = "kept"
+RESTORED_ENDED = "ended"
+DECISION_RESTORED_WAITING = "restored_hold_waiting"
+
 #: How a stored raise was treated at start (``last_start_path``).
 START_EXPIRED: Final = "expired_at_start"
 START_KEPT: Final = "kept_at_start"
@@ -433,6 +440,8 @@ class BackupReserveWriter:
         #: ``expired_at_start`` or ``kept_at_start``; runtime only, re-derived
         #: at every start.
         self.last_start_path: str | None = None
+        #: State of a restored hold: none / waiting / kept / ended.
+        self.restored_hold_state: str = RESTORED_NONE
         #: The raise as handed over (target percent, end as UTC epoch seconds);
         #: persisted, so a restart can enforce its end.
         self._fin_target: float | None = None
@@ -628,6 +637,15 @@ class BackupReserveWriter:
             self._fin_raised
             or self._fin_level is not None
             or self._restored_target is not None
+        )
+
+    @property
+    def has_restored_hold(self) -> bool:
+        """Whether a restored hold is stored and not yet ended."""
+        return (
+            self._fin_raised
+            and self._restored_target is not None
+            and self._restored_until_utc is not None
         )
 
     def drop_financial(self, now_utc: float | None = None) -> None:
@@ -974,6 +992,24 @@ class BackupReserveWriter:
         self.release_enabled = release_enabled
         self.armed, self.reason = self._arming(option_on, hub_set)
         self.last_decision_reason = DECISION_NONE
+        # A restored hold waits while the SoC is unknown: nothing is decided,
+        # written or booked, and the restored fields stay untouched.
+        restored_pending = (
+            self._fin_raised
+            and financial_target is None
+            and self._restored_target is not None
+            and self._restored_until_utc is not None
+        )
+        if restored_pending and not (
+            isinstance(soc_pct, int | float)
+            and not isinstance(soc_pct, bool)
+            and math.isfinite(soc_pct)
+        ):
+            self.restored_hold_state = RESTORED_WAITING
+            self.last_decision_reason = DECISION_RESTORED_WAITING
+            self.intended_write_pct = None
+            self.pending_pct = None
+            return
         emergency = target_level(reserve_pct, cutoff_pct)
         if emergency is None and self._fin_raised:
             # No emergency level resolved, but a raise is in force: it ends at
@@ -996,6 +1032,11 @@ class BackupReserveWriter:
         fin = self._financial_level(
             now, emergency, financial_target, financial_until, soc_pct, now_iso
         )
+        if restored_pending or self.restored_hold_state in (
+            RESTORED_WAITING,
+            RESTORED_KEPT,
+        ):
+            self.restored_hold_state = RESTORED_KEPT if fin is not None else RESTORED_ENDED
         self._emergency_level = emergency
         self.target_pct = (
             emergency if fin is None else effective_reserve(emergency, fin, fin)
@@ -1670,6 +1711,7 @@ class BackupReserveWriter:
             "release_failed_at": self.release_failed_at,
             "last_unload_path": self.last_unload_path,
             "last_start_path": self.last_start_path,
+            "restored_hold_state": self.restored_hold_state,
             "release_withheld": (
                 None if self.release_withheld is None else dict(self.release_withheld)
             ),
