@@ -266,8 +266,8 @@ baseline); meng ze niet.
 | `cost_without_battery_eur` | niveau | AC-load | puur contant | contante kosten |
 | `actual_net_cost_eur` | delta | evaluatiepad | inclusief slijtage en verandering opgeslagen waarde | negatief van een nettoopbrengst |
 | `plain_self_consumption_cost_eur` | delta | evaluatiepad | gesimuleerde gewone eigenverbruik | negatief van een nettoopbrengst |
-| `cash_saving_eur` | delta | huisload | besparing ten opzichte van de nettoopbrengstbaseline | opbrengst |
-| `delta_basis_gap_eur` | delta | huisload tegenover evaluatiepad | `cash_saving_eur + actual_net_cost_eur` | opbrengst |
+| `cash_saving_eur` | delta | P1-meter (dagen met `baseline_meter_basis` = `p1`); huisload voor eerdere dagen | besparing ten opzichte van de nettoopbrengstbaseline | opbrengst |
+| `delta_basis_gap_eur` | delta | P1-ledger tegenover evaluatiepad op omvormerbasis; bevat het verschil tussen de meterbases | `cash_saving_eur + actual_net_cost_eur` | opbrengst |
 | `baseline_gap_eur` (legacy) | gemengd: delta min niveau | huisload en AC-load | alleen op rijen van vóór `delta_basis_gap_eur`; nieuwe rijen hebben geen waarde | opbrengst |
 | `net_result_eur` | delta | verzegelde LP-dag | besparing + exportwinst - slijtage + opgeslagen waarde | opbrengst |
 
@@ -289,6 +289,8 @@ omzettingsverlies valt weg, het wordt dus niet dubbel afgetrokken. Rijen van vó
 `delta_basis_gap_eur` houden hun opgeslagen `baseline_gap_eur` (legacy, een gemengd
 niveau-en-delta-getal) en gebruiken `(cost_without_battery_eur - actual_net_cost_eur) +
 baseline_gap_eur` voor de eerste twee termen.
+
+`cash_saving_eur` en `net_result_eur` zijn herbaseerd, niet geherdefinieerd: dagen die zijn verzegeld met `baseline_meter_basis` = `p1` prijzen de baseline zonder batterij op de P1-meter (`pv + import - export + ontlading - lading`) in plaats van op de huisload van de omvormer. Eerdere dagen houden hun opgeslagen waarden.
 
 Twee verschillen worden door **geen** veld vastgelegd: het verschil tussen de
 `saving_vs_baseline_eur` van het rapport (gesimuleerde baseline

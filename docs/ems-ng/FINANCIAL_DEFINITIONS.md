@@ -58,10 +58,10 @@ Level or delta, and load basis, of the day-row finance fields:
 | `cost_without_battery_eur` | level (cash cost of the window) | AC load |
 | `actual_net_cost_eur` | delta (negative of the evaluation-path net return) | evaluation path |
 | `plain_self_consumption_cost_eur` | delta (negative of a simulated net return) | evaluation path |
-| `cash_saving_eur`, `gross_cash_saving_eur` | delta (a saving against the baseline) | house load (house load minus PV) |
+| `cash_saving_eur`, `gross_cash_saving_eur` | delta (a saving against the baseline) | P1 meter (days with `baseline_meter_basis` = `p1`); house load (house load minus PV) for earlier days |
 | `net_result_eur`, `stored_value_eur` | delta (a return) | sealed LP day |
 | `wear_eur`, `conversion_loss_eur` | delta (positive cost) | battery DC / inverter |
-| `delta_basis_gap_eur` | delta | house load against evaluation path |
+| `delta_basis_gap_eur` | delta | P1 ledger against inverter-basis evaluation path; carries the meter-basis difference |
 | `baseline_gap_eur` (legacy) | mixed (delta minus level) | house load and AC load |
 | `day_path_gap_eur` | delta (a return) | sealed LP day against evaluation path |
 
@@ -77,7 +77,12 @@ keep their stored legacy `baseline_gap_eur = cash_saving_eur -
 (`cost_without_battery_eur`, an AC-load cash level) from a delta and so read far from
 zero (about -9 EUR on a day whose true gap was about -0.27 EUR). New rows write
 `baseline_gap_eur` as `None`; old rows decode `delta_basis_gap_eur` as `None`.
-`cash_saving_eur` and `net_result_eur` are not redefined.
+`cash_saving_eur` and `net_result_eur` are re-based, not redefined: for days sealed with
+`baseline_meter_basis` = `p1` the no-battery baseline load of each step is
+`pv + import - export + discharge - charge` on the P1 (billing) meter instead of the
+inverter `house_load`, so the meter difference no longer shows up as a battery loss. The
+evaluation path stays on the inverter basis, so for those days `delta_basis_gap_eur`
+also carries the meter-basis difference. Earlier sealed days are not rewritten.
 Load-basis offset: `load_basis_offset_eur` is the no-battery net cash of the day on the
 house load minus the same on the AC load (house load less the modelled conversion loss),
 the two zero-lines behind `cash_saving_eur` and `cost_without_battery_eur`. Per quarter

@@ -351,3 +351,71 @@ def test_soc_gain_and_loss_use_the_same_capped_figure(slope, gain):
     assert down.soc_adjust_eur == pytest.approx(-gain)
     _check(up)
     _check(down)
+
+
+def _p1_step(load, pv, imp, exp, baseline=None):
+    return StepFlow(
+        datetime(2027, 1, 5, 10, 0, tzinfo=UTC),
+        0.25,
+        load,
+        pv,
+        imp,
+        exp,
+        0.0,
+        2.0,
+        discharge_dc_kwh=0.0,
+        baseline_load_kwh=baseline,
+    )
+
+
+def test_baseline_idle_battery_p1_import_nets_to_zero_whatever_house_load_says():
+    # AC-1: idle battery, P1 import 1.0 kWh; the inverter house_load disagrees.
+    price = (0.30, 0.05)
+    for house_load in (0.7, 1.0, 1.4):
+        step = _p1_step(house_load, 0.0, 1.0, 0.0, baseline=0.0 + 1.0 - 0.0)
+        imp, exp = baseline_step(step, price)
+        assert (imp, exp) == (1.0, 0.0)
+        result = net_return([step], [price], 0.0, 2.0, 0.0)
+        assert result.import_saving_eur == pytest.approx(0.0, abs=1e-12)
+        assert result.export_gain_eur == pytest.approx(0.0, abs=1e-12)
+
+
+def test_baseline_battery_charging_from_grid_has_no_baseline_import():
+    # AC-2: chg 0.5, imp 0.5 -> baseline load 0.
+    price = (0.30, 0.05)
+    step = _p1_step(0.1, 0.0, 0.5, 0.0, baseline=0.0 + 0.5 - 0.0 + 0.0 - 0.5)
+    assert baseline_step(step, price) == (0.0, 0.0)
+    result = net_return([step], [price], 0.0, 2.0, 0.0)
+    assert result.import_saving_eur == pytest.approx(-0.5 * 0.30)
+
+
+def test_baseline_battery_discharge_covering_the_load():
+    # AC-3: dis 0.4, imp 0 -> baseline import 0.4.
+    price = (0.30, 0.05)
+    step = _p1_step(0.1, 0.0, 0.0, 0.0, baseline=0.0 + 0.0 - 0.0 + 0.4 - 0.0)
+    assert baseline_step(step, price) == (0.4, 0.0)
+    result = net_return([step], [price], 0.0, 2.0, 0.0)
+    assert result.import_saving_eur == pytest.approx(0.4 * 0.30)
+
+
+def test_baseline_without_baseline_load_uses_load_kwh_as_before():
+    # AC-4: legacy path.
+    price = (0.30, 0.05)
+    step = _p1_step(1.2, 0.5, 0.0, 0.0)
+    assert step.baseline_load_kwh is None
+    assert baseline_step(step, price) == (pytest.approx(0.7), 0.0)
+    surplus = _p1_step(0.2, 0.5, 0.0, 0.0)
+    assert baseline_step(surplus, price) == (0.0, pytest.approx(0.3))
+
+
+def test_step_flow_round_trips_baseline_load_and_reads_legacy_dicts():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        step_flow_from_dict,
+        step_flow_to_dict,
+    )
+
+    step = _p1_step(1.0, 0.0, 1.0, 0.0, baseline=0.9)
+    assert step_flow_from_dict(step_flow_to_dict(step)) == step
+    legacy = step_flow_to_dict(_p1_step(1.0, 0.0, 1.0, 0.0))
+    assert "baseline_load_kwh" not in legacy
+    assert step_flow_from_dict(legacy).baseline_load_kwh is None

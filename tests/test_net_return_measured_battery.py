@@ -255,3 +255,48 @@ def test_euro_import_and_export_unchanged_by_measurement(pattern):
         (f.load_kwh, f.pv_kwh, f.grid_import_kwh, f.grid_export_kwh)
         for f in without._flows
     ]
+
+
+def _p1_flows(house_load, imp, chg=0.0, dis=0.0):
+    return PowerFlows(
+        house_load_w=house_load,
+        pv_w=0.0,
+        battery_charge_w=chg,
+        battery_discharge_w=dis,
+        grid_import_w=imp,
+        grid_export_w=0.0,
+    )
+
+
+def test_ledger_baseline_is_on_the_p1_meter_not_the_inverter_house_load():
+    # AC-1/AC-6 at the real call site: house_load is 800 W below the P1 import,
+    # the battery is idle. Booked on P1, the import saving is exactly zero.
+    acc = NetReturnAccumulator()
+    for i in range(5):
+        _add(acc, T0 + timedelta(minutes=15 * i), _p1_flows(200.0, 1000.0))
+    assert acc._flows
+    for f in acc._flows:
+        assert f.baseline_load_kwh == pytest.approx(f.grid_import_kwh)
+        assert f.load_kwh == pytest.approx(200.0 / 1000.0 * f.dt_h)
+    net = sum(
+        (b - f.grid_import_kwh) * p[0]
+        for f, p, b in zip(
+            acc._flows,
+            acc._prices,
+            (f.baseline_load_kwh for f in acc._flows),
+            strict=True,
+        )
+    )
+    assert net == pytest.approx(0.0, abs=1e-12)
+
+
+def test_ledger_baseline_uses_raw_ac_battery_power_not_the_measured_remainder():
+    acc = NetReturnAccumulator()
+    _add(acc, T0, _p1_flows(500.0, 500.0))
+    q = T0 + timedelta(minutes=15)
+    measured = _lookup(**{T0.isoformat(): MeasuredQuarter(0.9, 0.0, 1.0)})
+    _add(acc, q, _p1_flows(500.0, 1000.0, chg=500.0), measured)
+    last = acc._flows[-1]
+    # raw: import 0.25 kWh - charge 0.125 kWh at 1000/500 W over 15 min
+    assert last.baseline_load_kwh == pytest.approx(0.25 - 0.125)
+    assert last.load_kwh == pytest.approx(0.125)

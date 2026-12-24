@@ -256,8 +256,8 @@ level (a cash amount) or a delta (a saving or return against a baseline); do not
 | `cost_without_battery_eur` | level | AC load | pure cash | cash cost |
 | `actual_net_cost_eur` | delta | evaluation path | wear and stored-value change included | negative of a net return |
 | `plain_self_consumption_cost_eur` | delta | evaluation path | simulated plain self-consumption | negative of a net return |
-| `cash_saving_eur` | delta | house load | saving against the net-return baseline | return |
-| `delta_basis_gap_eur` | delta | house load against evaluation path | `cash_saving_eur + actual_net_cost_eur` | return |
+| `cash_saving_eur` | delta | P1 meter (days with `baseline_meter_basis` = `p1`); house load for earlier days | saving against the net-return baseline | return |
+| `delta_basis_gap_eur` | delta | P1 ledger against inverter-basis evaluation path; carries the meter-basis difference | `cash_saving_eur + actual_net_cost_eur` | return |
 | `baseline_gap_eur` (legacy) | mixed: delta minus level | house load and AC load | only on rows sealed before `delta_basis_gap_eur`; new rows hold none | return |
 | `net_result_eur` | delta | sealed LP day | savings + export gain - wear + stored value | return |
 
@@ -279,6 +279,8 @@ conversion loss cancels, so it is not subtracted twice. Rows sealed before
 `delta_basis_gap_eur` existed keep their stored `baseline_gap_eur` (legacy, a mixed
 level-and-delta figure) and use `(cost_without_battery_eur - actual_net_cost_eur) +
 baseline_gap_eur` for the first two terms.
+
+`cash_saving_eur` and `net_result_eur` are re-based, not redefined: days sealed with `baseline_meter_basis` = `p1` price the no-battery baseline on the P1 meter (`pv + import - export + discharge - charge`) instead of the inverter house load. Earlier days keep their stored values.
 
 Two differences are **not** captured by any field: the difference between the report's
 `saving_vs_baseline_eur` (simulated `plain_self_consumption_cost_eur` baseline) and the

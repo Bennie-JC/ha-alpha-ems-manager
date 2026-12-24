@@ -719,6 +719,20 @@ def test_delta_basis_gap_equal_and_unequal_deltas():
     assert decode_row(encode_row(row)) == row
 
 
+def test_delta_basis_gap_carries_a_known_meter_offset():
+    day = date(2026, 3, 1)
+    same = _row(day, **_extras(cash_saving_eur=1.0))
+    # The same day with a P1-basis cash saving higher by a meter offset against
+    # the unchanged inverter-basis evaluation path: the gap moves by the offset.
+    offset = 0.25
+    p1 = _row(day, **_extras(cash_saving_eur=1.0 + offset))
+    assert p1.delta_basis_gap_eur == pytest.approx(same.delta_basis_gap_eur + offset)
+    assert p1.delta_basis_gap_eur == pytest.approx(
+        p1.cash_saving_eur + p1.actual_net_cost_eur
+    )
+    assert not hasattr(p1, "baseline_meter_basis")
+
+
 def test_delta_basis_gap_none_when_any_input_missing():
     day = date(2026, 3, 1)
     assert _row(day, **_extras(cash_saving_eur=None)).delta_basis_gap_eur is None

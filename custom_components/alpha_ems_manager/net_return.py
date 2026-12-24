@@ -189,6 +189,9 @@ class SealedDay:
     pv_kwh: float | None = None
     charge_dc_kwh: float | None = None
     discharge_dc_kwh: float | None = None
+    # ``"p1"`` when the no-battery baseline of every step of the day was priced
+    # on the P1 meter basis; ``None`` for a day sealed before that change.
+    baseline_meter_basis: str | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -215,6 +218,8 @@ class SealedDay:
         for name in DAY_FLOW_FIELDS:
             if getattr(self, name) is not None:
                 extra[name] = getattr(self, name)
+        if self.baseline_meter_basis is not None:
+            extra["baseline_meter_basis"] = self.baseline_meter_basis
         return {
             **extra,
             "date": self.date,
@@ -285,6 +290,9 @@ class SealedDay:
             if raw is not None and (not _finite(raw) or raw < 0):
                 raise ValueError(f"sealed day {name} is not valid")
             flow_fields.append(None if raw is None else float(raw))
+        basis = data.get("baseline_meter_basis")
+        if basis is not None and not isinstance(basis, str):
+            raise ValueError("sealed day baseline meter basis is not valid")
         return cls(
             day,
             *numbers[:5],
@@ -299,8 +307,12 @@ class SealedDay:
             None if wear_inputs is None else dict(wear_inputs),
             *soc_fields,
             *flow_fields,
+            basis,
         )
 
+
+#: ``SealedDay.baseline_meter_basis`` of a day priced on the P1 meter.
+BASELINE_BASIS_P1 = "p1"
 
 #: Days of per-quarter flows kept for the campaign trade result.
 LEDGER_DAYS = 7
@@ -749,13 +761,16 @@ class NetReturnAccumulator:
             net = self._with_gap(period.net, [key], wear) or period.net
             gap = self._gap_tally.get(key, {})
             base = baseline.get(key)
-            sums = day_flow_sums(
-                (
-                    f
-                    for f in self._flows
-                    if f.start.astimezone(tz).strftime("%Y-%m-%d") == key
-                ),
-                missing,
+            day_steps = [
+                f
+                for f in self._flows
+                if f.start.astimezone(tz).strftime("%Y-%m-%d") == key
+            ]
+            sums = day_flow_sums(day_steps, missing)
+            basis = (
+                BASELINE_BASIS_P1
+                if day_steps and all(f.baseline_load_kwh is not None for f in day_steps)
+                else None
             )
             new.append(
                 SealedDay(
@@ -779,6 +794,7 @@ class NetReturnAccumulator:
                     soc_after,
                     stored_value,
                     **sums,
+                    baseline_meter_basis=basis,
                 )
             )
         if new:
@@ -899,6 +915,9 @@ class NetReturnAccumulator:
                         continue
                     seg_h = (seg_end - seg_start).total_seconds() / 3600.0
                     load, pv, imp, exp, chg, dis = (v / 1000.0 * seg_h for v in values)
+                    # Baseline on the P1 meter: raw AC battery flow, not the
+                    # measured-remainder DC values below.
+                    baseline_load = pv + imp - exp + dis - chg
                     throughput = battery_throughput_dc_kwh(chg, dis)
                     remainder = self._measured_remainder(
                         measured_battery, seg_start, seg_end
@@ -916,6 +935,7 @@ class NetReturnAccumulator:
                             throughput,
                             soc_kwh,
                             discharge_dc_kwh=dis,
+                            baseline_load_kwh=baseline_load,
                         )
                     )
                     self._prices.append(seg_price)
