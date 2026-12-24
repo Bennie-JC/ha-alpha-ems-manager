@@ -70,6 +70,7 @@ from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
 from .ems_price_store import PriceStore
+from .ems_purchase_value_store import PurchaseValueStore
 from .ems_restart_marker_store import (
     RestartMarkerStore,
     async_load_reload_reason,
@@ -160,6 +161,17 @@ async def _async_activate_in_background(
     except Exception as err:
         _LOGGER.warning("Storage marker refresh failed: %s", err)
     _converge_sealed_cursor(coordinator)
+
+
+async def _flush_purchase_value(coordinator: AlphaEmsCoordinator) -> None:
+    """Write the purchase-value inventory; never raises."""
+    store = getattr(coordinator, "purchase_value_store", None)
+    if store is None:
+        return
+    try:
+        await store.async_flush()
+    except Exception:
+        _LOGGER.exception("Purchase value store could not be flushed to disk")
 
 
 def _converge_sealed_cursor(coordinator: AlphaEmsCoordinator) -> None:
@@ -678,6 +690,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     decision_day_store = DecisionDayStore(hass, entry.entry_id)
     await decision_day_store.async_load()
     coordinator.decision_day_store = decision_day_store
+    purchase_value_store = PurchaseValueStore(hass, entry.entry_id)
+    await purchase_value_store.async_load()
+    coordinator.purchase_value_store = purchase_value_store
     complete_open_finance_rows(coordinator)
     try:
         from homeassistant.loader import async_get_integration
@@ -740,6 +755,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
             build_record(REASON_HA_STOP, dt_util.utcnow()),
         )
         await coordinator.async_shutdown_store()
+        await _flush_purchase_value(coordinator)
 
     unsub_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
 
@@ -877,6 +893,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         flow_store = getattr(coordinator, "net_return_store", None)
         if flow_store is not None:
             await flow_store.async_flush()
+        await _flush_purchase_value(coordinator)
         # In-memory only: lets the next setup of this entry tell an in-process
         # reload from a boot (a process restart loses it, so a boot stays cold).
         hass.data.setdefault(RELOAD_TOKEN_DATA_KEY, {})[entry.entry_id] = (
@@ -930,6 +947,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await FinanceDayStore(hass, entry.entry_id).async_remove()
     await DecisionDayStore(hass, entry.entry_id).async_remove()
+    await PurchaseValueStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()

@@ -40,6 +40,7 @@ STORE_MODULES = {
     "ems_quarter_store.py",
     "ems_decision_day_store.py",
     "ems_finance_day_store.py",
+    "ems_purchase_value_store.py",
     "ems_runtime_store.py",
     "ems_restart_marker_store.py",
     "dashboard_sync.py",

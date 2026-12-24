@@ -3202,6 +3202,11 @@ class ShadowRunner:
     net_totals: tuple[float | None, float | None] = (None, None)
     #: True once the missing-SoC-source warning was logged (one per run).
     soc_source_warned: bool = False
+    #: Purchase-value feed: per quarter ``[charge_kwh, grid_charge_kwh]`` estimate,
+    #: the last sample moment and the first quarter seen by this run.
+    _pv_acc: dict[datetime, list[float]] = field(default_factory=dict, init=False)
+    _pv_last_sample: datetime | None = field(default=None, init=False)
+    _pv_first_quarter: datetime | None = field(default=None, init=False)
     #: Emergency reserve sources and floors; inert while the feature is off.
     _emergency: EmergencyReserveRuntime = field(
         default_factory=EmergencyReserveRuntime, init=False
@@ -4006,6 +4011,7 @@ class ShadowRunner:
                 )
             if store is not None:
                 store.schedule_save(self.net_return.to_dict(now, view.tz))
+            self._feed_purchase_value(coordinator, now, flows, quarter_prices, meter)
         except Exception:
             _LOGGER.debug("Net-return accounting failed", exc_info=True)
             self.net_totals = (None, None)
@@ -4018,6 +4024,103 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Net-return insight update failed", exc_info=True)
+
+    def _feed_purchase_value(
+        self,
+        coordinator: Any,
+        now: datetime,
+        flows: Any,
+        quarter_prices: dict[datetime, tuple[float, float]],
+        meter: Any,
+    ) -> None:
+        """Book the closed quarters into the purchase-value inventory (display only).
+
+        Read-only on the plan: uses the metered DC charge and discharge of the
+        quarter and the quarter prices of ``feed_net_return``. Never raises.
+        """
+        try:
+            store = getattr(coordinator, "purchase_value_store", None)
+            if store is None or not isinstance(meter, BatteryFlowMeter):
+                return
+            current = _quarter_floor(now)
+            self._accrue_grid_charge(now, flows)
+            if self._pv_first_quarter is None:
+                self._pv_first_quarter = current
+            soc_kwh = _measured_soc_kwh(coordinator)
+            capacity = getattr(
+                getattr(coordinator, "config", None), "battery_capacity_kwh", None
+            )
+            if not store.verify_soc(soc_kwh, capacity):
+                return
+            step = timedelta(minutes=15)
+            last = store.last_quarter
+            newest = current - step
+            start = (
+                newest
+                if last is None
+                else datetime.fromisoformat(last).astimezone(UTC) + step
+            )
+            quarter = max(start, newest - 4 * step)
+            while quarter <= newest:
+                key = quarter.astimezone(UTC).isoformat()
+                measured = meter.closed_quarter(quarter.astimezone(UTC))
+                if measured is None:
+                    # Quarters before this run started cannot be metered; the
+                    # SoC comparison covers that gap. Later ones lose flow data.
+                    if quarter >= self._pv_first_quarter:
+                        store.mark_unknown(key, "unknown_flow")
+                else:
+                    charged, share = self._take_grid_share(quarter, measured)
+                    prices = quarter_prices.get(quarter)
+                    store.feed_quarter(
+                        key,
+                        charged if measured.coverage > 0 else None,
+                        measured.discharge_kwh,
+                        None if prices is None else prices[0],
+                        None if prices is None else prices[1],
+                        share,
+                        soc_kwh,
+                    )
+                quarter += step
+        except Exception:
+            _LOGGER.debug("Purchase value feed failed", exc_info=True)
+
+    def _accrue_grid_charge(self, now: datetime, flows: Any) -> None:
+        """Estimate per quarter how much of the charge came from the grid.
+
+        The same attribution as the grid-charge ceiling: production surplus
+        first, the grid second. An estimate, not a meter reading.
+        """
+        last, self._pv_last_sample = self._pv_last_sample, now
+        if last is None or not timedelta(0) < now - last <= timedelta(minutes=15):
+            return
+        charge_w = getattr(flows, "battery_charge_w", None)
+        if charge_w is None or not _finite(charge_w):
+            return
+        pv_w = getattr(flows, "pv_w", None)
+        house_w = getattr(flows, "house_load_w", None)
+        surplus_w = (
+            max(0.0, float(pv_w) - float(house_w))
+            if pv_w is not None and house_w is not None
+            else 0.0
+        )
+        hours = (now - last).total_seconds() / 3600.0
+        acc = self._pv_acc.setdefault(_quarter_floor(last), [0.0, 0.0])
+        acc[0] += max(0.0, float(charge_w)) * hours / 1000.0
+        acc[1] += max(0.0, float(charge_w) - surplus_w) * hours / 1000.0
+        for old in [
+            q for q in self._pv_acc if q < _quarter_floor(now) - timedelta(hours=2)
+        ]:
+            del self._pv_acc[old]
+
+    def _take_grid_share(self, quarter: datetime, measured: Any) -> tuple[float, float]:
+        """The metered charge and the grid share (0..1) of that quarter."""
+        acc = self._pv_acc.pop(quarter, None)
+        charge = float(measured.charge_kwh)
+        if acc is None or acc[0] <= 0:
+            # No estimate: value at the import price (the conservative side).
+            return charge, 1.0
+        return charge, min(1.0, max(0.0, acc[1] / acc[0]))
 
     @staticmethod
     def _quarter_prices(coordinator: Any) -> dict[datetime, tuple[float, float]]:

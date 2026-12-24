@@ -290,6 +290,7 @@ from .ems_plan_view import (
     iso_utc,
     lp_series_rows,
 )
+from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import ev_options
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import candidate_version, last_applied
@@ -737,6 +738,7 @@ def _ng_decision_explanation_attributes(
     decision = _quarter_decision(coordinator)
     return {
         **gate_attrs,
+        "purchase_value": purchase_value_view(coordinator),
         **_lp_row_attributes(coordinator),
         "action": found.action,
         "benefit_eur": found.benefit_eur,

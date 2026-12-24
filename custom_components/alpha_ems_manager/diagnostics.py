@@ -163,6 +163,7 @@ from .ems_bridge import (
 from .ems_history import base_quarter_kwh, flex_roles
 from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
+from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import (
     _planner_power_limits,
     airco_planning_state,
@@ -2537,6 +2538,14 @@ def _decision_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _purchase_value_block(coordinator: Any) -> dict[str, Any]:
+    """The battery purchase-value inventory (sunk cost, display only).
+
+    Read-only and never raises: unknown figures are ``None`` with a ``reason``.
+    """
+    return purchase_value_view(coordinator)
+
+
 REGRET_ATTRIBUTION_DAYS = 7
 _ATTRIBUTION_EUR_FIELDS = (
     "forecast_load",
@@ -3797,6 +3806,7 @@ async def async_get_config_entry_diagnostics(
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
+    report["purchase_value"] = _purchase_value_block(coordinator)
     report["performance_windows"] = _performance_windows_block(coordinator)
     report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
