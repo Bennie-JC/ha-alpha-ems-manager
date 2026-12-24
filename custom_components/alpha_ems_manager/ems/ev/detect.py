@@ -25,6 +25,9 @@ _KEY_POWER = "ev_power_entity"
 _EV_TOKENS = ("ev", "car", "vehicle", "charger", "wallbox", "charging", "charge")
 _SOC_TOKENS = ("soc", "state_of_charge", "battery_level", "battery")
 _PLUG_TOKENS = ("plug", "cable", "connected")
+# A lifetime counter survives a session; a per-session counter resets.
+_LIFETIME_TOKENS = ("total", "lifetime")
+_SESSION_TOKENS = ("session", "added", "charged")
 _STATE_TOKENS = ("status", "state", "charging")
 
 
@@ -58,7 +61,16 @@ def _score(domain: str, attrs: dict[str, Any], tokens: list[str]) -> dict[str, i
         if unit in ("W", "kW") or dc == "power":
             scores[_KEY_POWER] = (2 if dc == "power" else 0) + 2
         if unit in ("kWh", "Wh") or dc == "energy":
-            scores[CONF_EV_ENERGY_ADDED_ENTITY] = (2 if dc == "energy" else 0) + 2
+            bonus = 0
+            if attrs.get("state_class") == "total_increasing" or _has(
+                tokens, _LIFETIME_TOKENS
+            ):
+                bonus += 2
+            if _has(tokens, _SESSION_TOKENS):
+                bonus -= 2
+            scores[CONF_EV_ENERGY_ADDED_ENTITY] = (
+                (2 if dc == "energy" else 0) + 2 + bonus
+            )
         if dc in ("", "enum") and unit == "" and _has(tokens, _STATE_TOKENS):
             scores[CONF_EV_STATE_ENTITY] = 2
     return scores

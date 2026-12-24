@@ -262,15 +262,18 @@ async def test_replay_fails_without_the_keep_through_charge_decision(
         await _replay(setup, 20.0)
 
 
-async def test_replay_fails_without_keep_through_charge(
+async def test_replay_survives_without_keep_through_charge_when_no_write_needed(
     setup,  # noqa: F811
     monkeypatch,
 ) -> None:
-    """Mutation (a): the charge-following keep reverted spends the slots."""
+    """A reverted charge keep spends the slots; the hold survives (#3797)."""
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
     monkeypatch.setattr(mod, "charge_before_discharge", lambda *a, **k: False)
-    with pytest.raises(AssertionError):
-        await _replay(setup, 20.0, until_discharge=True)
+    out = await _replay(setup, 20.0, until_discharge=True)
+    # #3797: the spent slots no longer release the hold, because the 12 h
+    # refresh needs no write; it stays inside the budget and is still refreshed.
+    assert out["refresh_at"] == [48]
+    assert out["max_fin"] <= FINANCIAL_MAX_WRITES_PER_DAY
 
 
 async def test_replay_fails_without_refresh_at_the_cap(
@@ -392,7 +395,12 @@ _RESTART_MINUTES = (
 )  # 5 h, just before and after 12 h
 
 
-async def _replay_15h(s, restart_minutes: tuple[int, ...] = ()) -> dict:
+async def _replay_15h(
+    s,
+    restart_minutes: tuple[int, ...] = (),
+    spent_budget: bool = False,
+    level_change_at: int | None = None,
+) -> dict:
     """Replay the 15 h hold on a frozen clock, restarting at the given minutes.
 
     A restart builds a fresh writer from the stored runtime section and restores
@@ -408,6 +416,7 @@ async def _replay_15h(s, restart_minutes: tuple[int, ...] = ()) -> dict:
     restarts: list[int] = []
     write_steps: list[int] = []
     end_steps: list[int] = []
+    hold_states: dict[int, tuple[float | None, float | None]] = {}
     for i in range(_HOLD_STEPS):
         now = _ANCHOR + timedelta(minutes=15 * i + 1)
         with freeze_time(now):
@@ -425,12 +434,20 @@ async def _replay_15h(s, restart_minutes: tuple[int, ...] = ()) -> dict:
             s.coord.decision_explanation = SimpleNamespace(
                 action=actions[i], benefit_eur=_PLAN_BENEFIT_EUR
             )
+            if spent_budget and s.coord.backup_reserve.financial_raised_level:
+                # The raise is in place and the daily financial budget is used.
+                s.coord.backup_reserve._real.financial_today = 3
+            if level_change_at == i:
+                # The plan level moved away from the raised level: a write.
+                s.coord.backup_reserve._fin_level += 15
             writes_before = len(s.hub.writes)
             ends_before = s.coord.backup_reserve.snapshot()[
                 "writes_today_financial_end"
             ]
             await s.coord._async_backup_reserve_step(now)
         write_steps += [i] * (len(s.hub.writes) - writes_before)
+        w = s.coord.backup_reserve
+        hold_states[i] = (w._fin_target, w._fin_until_utc)
         if (
             s.coord.backup_reserve.snapshot()["writes_today_financial_end"]
             > ends_before
@@ -444,6 +461,7 @@ async def _replay_15h(s, restart_minutes: tuple[int, ...] = ()) -> dict:
         "write_steps": write_steps,
         "end_steps": end_steps,
         "restarts": restarts,
+        "hold_states": hold_states,
     }
 
 
@@ -486,3 +504,62 @@ async def test_15h_hold_with_restarts_matches_the_no_restart_baseline(
     assert out["end_steps"] == [_FIRST_DISCHARGE]  # none before the discharge
     assert out["writes"] == base_writes
     _assert_15h_invariants(s, out)
+
+
+_REFRESH_STEP = 48  # 16:01Z, 12 h after the hold started at 04:01Z
+
+
+def _assert_hold_kept_through_refresh(out: dict) -> None:
+    """The writer's hold stays active in every round after the refresh."""
+    from datetime import datetime as _dt
+
+    for i in range(_REFRESH_STEP, _FIRST_DISCHARGE):
+        now = _ANCHOR + timedelta(minutes=15 * i + 1)
+        target, until_utc = out["hold_states"][i]
+        assert target is not None, i
+        assert until_utc is not None and until_utc > now.timestamp(), i
+        # AC-4: never more than 12 h ahead, so the 1047 check keeps it valid.
+        assert until_utc - now.timestamp() <= mod.FINANCIAL_MAX_RAISE_S, i
+        assert _dt.fromtimestamp(until_utc, UTC) > now
+
+
+async def test_15h_spent_budget_refresh_without_write_keeps_the_hold(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1, AC-4, AC-5: a spent budget does not release a no-write refresh."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, spent_budget=True)
+    assert out["end_steps"] == [_FIRST_DISCHARGE]
+    assert not [st for st in out["write_steps"] if 1 <= st < _FIRST_DISCHARGE]
+    assert len(s.hub.writes) == 2  # one raise, one end at the discharge
+    _assert_hold_kept_through_refresh(out)
+    assert {a for a, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_spent_budget_with_restarts_keeps_the_hold(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2: the same result with restarts at 5 h and around 12 h."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, _RESTART_MINUTES, spent_budget=True)
+    assert len(out["restarts"]) == 3
+    assert out["end_steps"] == [_FIRST_DISCHARGE]
+    assert len(s.hub.writes) == 2
+    _assert_hold_kept_through_refresh(out)
+    assert {a for a, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_spent_budget_refresh_needing_a_write_ends_the_hold(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-3: a refresh that needs a write stays bound to the spent budget."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, spent_budget=True, level_change_at=_REFRESH_STEP)
+    assert out["hold_states"][_REFRESH_STEP][0] is None  # hold dropped
+    assert s.coord._financial_anchor is None
