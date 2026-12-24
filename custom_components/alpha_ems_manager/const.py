@@ -1320,6 +1320,22 @@ CONF_AIRCO_DEVICE: Final = "airco_device"
 CONF_AIRCO_DEVICES: Final = "airco_devices"
 DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 
+#: Climate rooms: a list of dicts (see ``ems/execution/rooms.py``). Empty means
+#: the airco units come from ``airco_devices`` (one synthetic room per unit).
+CONF_ROOMS: Final = "rooms"
+ROOM_STAGE_OFF: Final = "off"
+ROOM_STAGE_SHADOW: Final = "shadow"
+ROOM_STAGE_ACTIVE: Final = "active"
+ROOM_STAGES: Final = (ROOM_STAGE_OFF, ROOM_STAGE_SHADOW, ROOM_STAGE_ACTIVE)
+DEFAULT_ROOM_STAGE: Final = ROOM_STAGE_SHADOW
+ROOM_MODE_HEAT: Final = "heat"
+ROOM_MODE_COOL: Final = "cool"
+ROOM_MODE_AUTO: Final = "auto"
+ROOM_MODES: Final = (ROOM_MODE_AUTO, ROOM_MODE_HEAT, ROOM_MODE_COOL)
+DEFAULT_ROOM_MODE: Final = ROOM_MODE_AUTO
+DEFAULT_ROOM_COMFORT_C: Final = 21.0
+DEFAULT_ROOM_AWAY_C: Final = 17.0
+
 #: Optional weather entities (``weather`` domain): the primary forecast source
 #: and a second one. Nothing reads them yet. The maximum forecast ages are fixed
 #: constants (hours), not options.
