@@ -168,6 +168,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "pv_power_entity",
         "pv_source_override",
         "registry_remote_update",
+        "rooms",
         "schedule_charge_start",
         "schedule_charge_stop",
         "schedule_discharge_start",
