@@ -308,9 +308,9 @@ def _spec_spy(monkeypatch):
     specs = []
     real = ems_runner.shadow_joint_problem
 
-    def spy(base, spec, rows, limit):
+    def spy(base, spec, rows, limit, *rest):
         specs.append(spec)
-        return real(base, spec, rows, limit)
+        return real(base, spec, rows, limit, *rest)
 
     monkeypatch.setattr(ems_runner, "shadow_joint_problem", spy)
     return specs
@@ -611,3 +611,122 @@ def test_runner_reports_peak_sum_and_hint(monkeypatch):
     res = coord.ems_shadow.shadow_joint
     assert res.import_limit_source == "option" and res.import_limit_hint is None
     assert isinstance(res.quarters_above_limit, int)
+
+
+def test_phase_limit_from_amps_is_amps_times_voltage_for_three_phases():
+    assert ems_bridge.phase_limit_from_amps(25) == pytest.approx((5.75,) * 3)
+    assert ems_bridge.phase_limit_from_amps("16.0") == pytest.approx((3.68,) * 3)
+    for bad in (None, "", 0, -3, True, float("nan"), "abc"):
+        assert ems_bridge.phase_limit_from_amps(bad) is None
+
+
+def test_shadow_joint_problem_carries_the_phase_limit_only_when_given():
+    from .test_shadow_evidence import _snap
+
+    base = ems_bridge.build_problem_inputs(_snap()).inputs.problem
+    ev = EvCharger(
+        steps=base.steps,
+        plugged_in=True,
+        departure_step=base.steps,
+        required_kwh=2.0,
+        power_min_kw=1.4,
+        power_max_kw=4.0,
+    )
+    limit = ems_bridge.phase_limit_from_amps(25)
+    assert ems_bridge.shadow_joint_problem(base, ev, (0,), None).phase_limit_kw is None
+    out = ems_bridge.shadow_joint_problem(base, ev, (0,), None, limit)
+    assert out.phase_limit_kw == pytest.approx((5.75, 5.75, 5.75))
+    # boiler and airco load_phases stay None (explicit assumption)
+    assert all(name == "ev" for name in (out.load_phases or {}))
+    assert base.phase_limit_kw is None
+
+
+def test_runner_passes_the_connection_option_to_the_joint_problem_only(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, solved = _coord({**ON, "grid_connection_a_per_phase": 25})
+    _run(coord)
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1
+    assert joint[0].phase_limit_kw == pytest.approx((5.75, 5.75, 5.75))
+    assert all(p.phase_limit_kw is None for p in calls if not _has_ev(p))
+    assert all(p.phase_limit_kw is None for p in solved)
+    assert coord.ems_shadow.shadow_joint.status == "ok"
+    assert isinstance(coord.ems_shadow.shadow_joint.phase_limit_binding_quarters, int)
+
+
+def test_unset_connection_option_leaves_plan_and_limit_unchanged(monkeypatch):
+    calls = _spy(monkeypatch)
+    ref, solved_ref = _coord(ON)
+    _run(ref)
+    coord, solved = _coord({**ON, "grid_connection_a_per_phase": None})
+    _run(coord)
+    joint = [p for p in calls if _has_ev(p)]
+    assert [p.phase_limit_kw for p in joint] == [None, None]
+    assert solved == solved_ref
+    assert coord.ems_shadow.shadow_joint == ref.ems_shadow.shadow_joint
+    assert coord.ems_shadow.shadow_joint.phase_limit_binding_quarters is None
+
+
+def test_executed_run_is_identical_with_the_connection_option_set():
+    off, solved_off = _coord(ON)
+    on, solved_on = _coord({**ON, "grid_connection_a_per_phase": 25})
+    _run(off)
+    _run(on)
+    assert solved_on == solved_off
+    assert on.ems_shadow.shadow_evidence == off.ems_shadow.shadow_evidence
+    on.hass.services.async_call.assert_not_called()
+
+
+def test_a_low_connection_value_caps_the_shadow_ev_plan(monkeypatch):
+    calls = _spy(monkeypatch)
+    free, _ = _coord(ON)
+    _run(free)
+    capped, _ = _coord({**ON, "grid_connection_a_per_phase": 8})  # 1.84 kW
+    _run(capped)
+    problem = [p for p in calls if _has_ev(p)][-1]
+    assert problem.phase_limit_kw == pytest.approx((1.84,) * 3)
+    res = capped.ems_shadow.shadow_joint
+    assert res.status == "ok"
+    assert res.ev_kwh <= free.ems_shadow.shadow_joint.ev_kwh + 1e-6
+    assert res.phase_limit_binding_quarters >= 1
+
+
+def _binding_fixture(loads, limits, load_kwh, load_phases=None, base=None):
+    from types import SimpleNamespace as NS
+
+    n = len(load_kwh)
+    plan = NS(steps=[NS()] * n, loads=loads)
+    problem = NS(
+        step_h=0.25,
+        load_kwh=load_kwh,
+        phase_limit_kw=limits,
+        load_phases=load_phases,
+        phase_base_kw=base,
+    )
+    return plan, problem
+
+
+def test_phase_limit_binding_counts_quarters_where_a_phase_row_is_tight():
+    # house 1 kW; ev 4.75 binds a 5.75 limit in q0 only; q1 is loose
+    plan, problem = _binding_fixture(
+        {"ev": (4.75, 2.0, 0.0)}, (5.75,) * 3, (0.25, 0.25, 0.25)
+    )
+    out = sj.phase_limit_binding(plan, problem)
+    assert out == {"phase_limit_binding_quarters": 1}
+
+
+def test_phase_limit_binding_is_none_without_a_limit_and_ignores_house_only():
+    plan, problem = _binding_fixture({"ev": (1.0,)}, None, (0.25,))
+    assert sj.phase_limit_binding(plan, problem) == {
+        "phase_limit_binding_quarters": None
+    }
+    # house load alone above the limit, no flexible load drawing: not binding
+    plan, problem = _binding_fixture({"ev": (0.0,)}, (1.0,) * 3, (1.0,))
+    assert sj.phase_limit_binding(plan, problem) == {"phase_limit_binding_quarters": 0}
+
+
+def test_phase_limit_binding_splits_a_load_over_its_phases():
+    plan, problem = _binding_fixture(
+        {"ev": (6.0,)}, (3.0, 3.0, 3.0), (0.0,), load_phases={"ev": (0, 1)}
+    )
+    assert sj.phase_limit_binding(plan, problem) == {"phase_limit_binding_quarters": 1}

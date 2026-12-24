@@ -3264,6 +3264,11 @@ ROI_UNAVAILABLE_REASONS: Final = (
 CONF_GRID_CHARGE_BUDGET_KWH: Final = "grid_charge_budget_kwh"
 #: Optional site export limit, in kW at the meter. Empty means no limit.
 CONF_MAX_EXPORT_KW: Final = "max_export_kw"
+#: Optional grid connection value per phase, in A (three phases). Empty means no
+#: per-phase limit. Only the shadow joint solve reads it; the executed LP never does.
+CONF_GRID_CONNECTION_A_PER_PHASE: Final = "grid_connection_a_per_phase"
+#: Assumed phase voltage that turns the connection value into a kW limit.
+GRID_PHASE_VOLTAGE_V: Final = 230.0
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0

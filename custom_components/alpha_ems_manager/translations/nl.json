@@ -295,6 +295,7 @@
         "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.\n\n{origins}",
         "data": {
           "max_export_kw": "Exportlimiet van de woning (kW)",
+          "grid_connection_a_per_phase": "Aansluitwaarde per fase (A)",
           "allow_grid_charging": "Inkopen vanaf het net toestaan",
           "allow_battery_export": "Verkopen uit de accu toestaan",
           "battery_investment_eur": "Investering batterij (bruto)",
@@ -311,6 +312,7 @@
           "pv_investment_eur": "Investering zonnepanelen",
           "heat_pump_investment_eur": "Investering warmtepomp of airco",
           "clear_max_export_kw": "Wissen: Exportlimiet van de woning (kW)",
+          "clear_grid_connection_a_per_phase": "Wissen: Aansluitwaarde per fase (A)",
           "clear_battery_investment_eur": "Wissen: Investering batterij (bruto)",
           "clear_battery_subsidy_eur": "Wissen: Ontvangen subsidie",
           "clear_other_one_time_credit_eur": "Wissen: Overige eenmalige vergoeding",
@@ -321,6 +323,7 @@
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
+          "grid_connection_a_per_phase": "Optioneel. Hoofdzekering per fase in A (230 V aangenomen). Alleen schaduwplan en diagnostiek. Leeg: geen limiet.",
           "allow_grid_charging": "Laat het plan in goedkope uren netenergie inkopen voor de accu. Standaard uit. Eigen zon vraagt geen toestemming.",
           "allow_battery_export": "Laat het plan opgeslagen energie aan het net verkopen. Standaard uit. Alleen bij een prijs boven de waarde voor je huis.",
           "battery_investment_eur": "Kosten van de batterij in euro voor subsidie. Optioneel. Voedt de slijtagekosten, niet direct de aansturing.",
@@ -337,6 +340,7 @@
           "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "clear_max_export_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_connection_a_per_phase": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_subsidy_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_other_one_time_credit_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",

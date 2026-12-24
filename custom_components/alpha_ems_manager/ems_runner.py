@@ -79,6 +79,7 @@ from .const import (
     CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
@@ -407,6 +408,7 @@ from .ems_bridge import (
     ev_phase_indices,
     evidence_days_for,
     holding_benefit_report,
+    phase_limit_from_amps,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
     shadow_joint_problem,
@@ -5744,7 +5746,10 @@ class ShadowRunner:
                     import_limit_source=sj.limit_source(limit),
                 )
                 return
-            problem = shadow_joint_problem(base, spec, rows, limit)
+            phase_limit = phase_limit_from_amps(
+                ev_options(coordinator).get(CONF_GRID_CONNECTION_A_PER_PHASE)
+            )
+            problem = shadow_joint_problem(base, spec, rows, limit, phase_limit)
             plan = await coordinator.hass.async_add_executor_job(
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
@@ -5755,6 +5760,7 @@ class ShadowRunner:
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
                 **self._shadow_peak_sum(plan, problem, limit),
+                **self._shadow_phase_binding(plan, problem),
                 actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
@@ -5789,6 +5795,15 @@ class ShadowRunner:
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_phase_binding(plan: Any, problem: Any) -> dict[str, Any]:
+        """Quarters with a binding phase row; diagnostics only, never raises."""
+        try:
+            return sj.phase_limit_binding(plan, problem)
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow phase binding failed", exc_info=True)
             return {}
 
     @staticmethod
