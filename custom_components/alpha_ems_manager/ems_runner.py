@@ -73,6 +73,7 @@ from .const import (
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_STAGE,
     CONF_EV_LIMIT_READBACK_ENTITY,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
@@ -89,6 +90,7 @@ from .const import (
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
     DEFAULT_EV_CONTROL_STAGE,
+    DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
@@ -5224,6 +5226,20 @@ class ShadowRunner:
             return None
         return float(statistics.median(samples))
 
+    def _ev_limit_lowered_by_ems(self, options: Mapping[str, Any]) -> bool:
+        """The last limit the EMS wrote is below the configured maximum current.
+
+        Read from the write state, which is restored after a restart.
+        """
+        written = self.ev_write.last_written
+        if written is None:
+            return False
+        try:
+            max_a = float(options.get(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A))
+        except (TypeError, ValueError):
+            return False
+        return min(written) < max_a
+
     def _observe_plug(self, state: Any, options: Any, now: datetime) -> None:
         """Compare the charger and the car plug state; informational only."""
         charger = state.connected if state is not None else None
@@ -5265,10 +5281,18 @@ class ShadowRunner:
                     record(now, state.connected, healthy_power, healthy_soc)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
+                lowered = self._ev_limit_lowered_by_ems(options)
+                if lowered:
+                    # Our own lower limit shapes the measured power: forget it so
+                    # the median is measured afresh once the limit is raised.
+                    self._ev_power_samples.clear()
                 state = replace(
                     state,
                     charge_now=bool(getattr(coordinator, "ev_charge_now", False)),
-                    power_median_kw=self._ev_power_median(state, options),
+                    limit_lowered_by_ems=lowered,
+                    power_median_kw=(
+                        None if lowered else self._ev_power_median(state, options)
+                    ),
                     delivered_kwh=self._ev_energy.update(
                         now,
                         state.running_since if state.charging_now else None,

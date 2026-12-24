@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.easee_write import EvWriteState
 from custom_components.alpha_ems_manager.ems.ev.const import EV_POWER_SAMPLES
 from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
     EvState,
@@ -141,3 +142,97 @@ def test_runner_median_feeds_plan_and_diagnostics(monkeypatch):
     assert block["power_cap_w"] == 9000.0
     assert runner._ev_spec.power_max_kw == pytest.approx(9.0)
     coord.hass.services.async_call.assert_not_called()
+
+
+def test_helper_flag_false_is_unchanged():
+    assert effective_power_max_w(11000.0, 1400.0, 9.86, False) == (9860.0, "measured")
+
+
+def test_helper_flag_true_uses_option():
+    assert effective_power_max_w(11000.0, 1400.0, 5.0, True) == (11000.0, "option")
+
+
+def test_spec_limit_lowered_by_ems_uses_option():
+    state = EvState(True, power_median_kw=5.0, limit_lowered_by_ems=True)
+    r = ev_spec_from_state(OPTS, state, NOW)
+    assert r.spec.power_max_kw == pytest.approx(11.0)
+    assert (r.power_cap_source, r.power_cap_w) == ("option", 11000.0)
+
+
+class _SeqRunner(_Runner):
+    _ev_limit_lowered_by_ems = ems_runner.ShadowRunner._ev_limit_lowered_by_ems
+
+    def __init__(self):
+        super().__init__()
+        self.ev_write = EvWriteState()
+
+    def step(self, kw):
+        """One planning pass as ``_with_ev`` does it: flag, buffer, median, cap."""
+        lowered = self._ev_limit_lowered_by_ems(OPTS)
+        if lowered:
+            self._ev_power_samples.clear()
+        median = None if lowered else self._ev_power_median(_state(kw), OPTS)
+        return effective_power_max_w(11000.0, 1400.0, median, lowered)
+
+
+def test_sequence_lower_raise_charge_recovers_full_power():
+    r = _SeqRunner()
+    r.ev_write.last_written = (16.0, 16.0, 16.0)
+    for _ in range(EV_POWER_SAMPLES):
+        cap = r.step(9.0)
+    assert cap == (9000.0, "measured")
+    # The EMS lowers the limit: the car draws less, but the cap must not follow.
+    r.ev_write.last_written = (8.0, 8.0, 8.0)
+    for _ in range(EV_POWER_SAMPLES + 2):
+        assert r.step(5.5) == (11000.0, "option")
+    assert len(r._ev_power_samples) == 0
+    # The EMS raises the limit again and the car charges at its full power.
+    r.ev_write.last_written = (16.0, 16.0, 16.0)
+    seen = [r.step(11.0) for _ in range(EV_POWER_SAMPLES)]
+    assert seen[-1] == (11000.0, "option")
+    assert all(s == (11000.0, "option") for s in seen)
+
+
+def test_flag_survives_restart_via_restored_write_state():
+    old = EvWriteState(
+        last_written=(8.0, 8.0, 8.0),
+        written_at=NOW,
+    )
+    r = _SeqRunner()
+    assert r.ev_write.restore(old.snapshot(), NOW)
+    assert r._ev_limit_lowered_by_ems(OPTS) is True
+    assert r.step(5.0) == (11000.0, "option")
+
+
+def test_flag_false_without_write_or_at_maximum():
+    r = _SeqRunner()
+    assert r._ev_limit_lowered_by_ems(OPTS) is False
+    r.ev_write.last_written = (16.0, 16.0, 16.0)
+    assert r._ev_limit_lowered_by_ems(OPTS) is False
+    assert r._ev_limit_lowered_by_ems({"ev_max_current_a": 10.0}) is False
+
+
+def test_runner_call_site_ignores_median_after_ems_lowered_limit(monkeypatch):
+    import asyncio
+
+    from .. import test_ev_shadow as t
+
+    real = ems_runner.read_ev_state
+
+    def fake(hass, options, now):
+        return replace(
+            real(hass, options, now), connected=True, power_kw=5.0, power_health="ok"
+        )
+
+    monkeypatch.setattr(ems_runner, "read_ev_state", fake)
+    t._fixed_side_plan(monkeypatch, 3.0)
+    opts = {**t.OPTS, "ev_power_min_w": 1400.0, "ev_power_max_w": 11000.0}
+    coord = t._coord(options=opts)
+    runner = coord.ems_shadow
+    runner.ev_write.last_written = (8.0, 8.0, 8.0)
+    for _ in range(EV_POWER_SAMPLES + 1):
+        asyncio.run(runner.async_run(coord, t.NOW, t._view()))
+    block = runner.ev_shadow_diagnostics(coord)
+    assert block["power_cap_source"] == "option"
+    assert block["power_cap_w"] == 11000.0
+    assert len(runner._ev_power_samples) == 0
