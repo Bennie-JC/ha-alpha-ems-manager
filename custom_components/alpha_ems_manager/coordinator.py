@@ -2912,6 +2912,19 @@ def _quarter_bookkeeping(coord: Any, now: datetime) -> None:
         step("run_health", lambda: run_health(coord))  # hourly
 
 
+def _stored_hold_benefit(writer: Any) -> float | None:
+    """The persisted last hold benefit, the fallback when none is live."""
+    stored = getattr(writer, "last_hold_benefit", None)
+    value = stored.get("benefit_eur") if isinstance(stored, dict) else None
+    if (
+        isinstance(value, float | int)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    ):
+        return float(value)
+    return None
+
+
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Learns household load and publishes derived forecasts."""
 
@@ -4002,8 +4015,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or writer.mismatch != before_mismatch
             or anchor_iso != stored_anchor
             or getattr(writer, "skips_unsaved", False) is True
+            or getattr(writer, "hold_benefit_unsaved", False) is True
         ):
             writer.skips_unsaved = False
+            writer.hold_benefit_unsaved = False
             self._persist_backup_reserve_section(writer)
 
     def _persist_backup_reserve_section(self, writer: Any) -> None:
@@ -4189,7 +4204,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 until.isoformat(),
                 now.date().isoformat(),
-                benefit_eur=plan_benefit if isinstance(plan_benefit, float) else None,
+                benefit_eur=(
+                    plan_benefit
+                    if isinstance(plan_benefit, float)
+                    else _stored_hold_benefit(writer)
+                ),
             )
             self._financial_anchor = None
             self._financial_last = None
@@ -4208,13 +4227,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
                 skip = "hold_too_short"
             if skip is not None:
+                loss_eur = (
+                    benefit
+                    if isinstance(benefit, float)
+                    else _stored_hold_benefit(writer)
+                )
                 note_hold = getattr(writer, "note_hold_skip", None)
                 if note_hold is not None:
                     note_hold(
                         skip,
                         until.isoformat(),
                         now.date().isoformat(),
-                        benefit_eur=benefit if isinstance(benefit, float) else None,
+                        benefit_eur=loss_eur,
                     )
                 note_skip = getattr(self, "_note_reserve_decision", None)
                 if note_skip is not None:
@@ -4223,7 +4247,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         value=float(target),
                         source="financial_plan",
                         reason=skip,
-                        benefit_eur=benefit if isinstance(benefit, float) else None,
+                        benefit_eur=loss_eur,
                         at=now.isoformat(),
                     )
                 self._financial_anchor = None
@@ -4277,6 +4301,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and math.isfinite(held_value)
             ):
                 handover_benefit = float(held_value)
+        note_benefit = getattr(writer, "note_hold_benefit", None)
+        if note_benefit is not None and handover_benefit is not None:
+            note_benefit(target, handover_benefit, now.isoformat())
         if note is not None and (previous is None or previous[0] != target):
             note(
                 "financial_decision",

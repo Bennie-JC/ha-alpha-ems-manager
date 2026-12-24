@@ -1456,6 +1456,8 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "hold_skips": {},
         "unprotected_holds": [],
     }
+    # #3806: the last hold benefit sits next to it, not inside it.
+    assert guard["last_hold_benefit"] is None
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(

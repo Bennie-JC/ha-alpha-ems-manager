@@ -3087,6 +3087,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
             "hold_skips": {},
             "unprotected_holds": [],
         },
+        "last_hold_benefit": None,
         "financial_target": None,
         "financial_target_capped": None,
         "financial_until": None,
