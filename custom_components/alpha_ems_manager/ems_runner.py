@@ -460,7 +460,7 @@ from .shadow_evidence import (
     judge_shadow_plan,
 )
 from .shadow_value import shadow_value_estimate
-from .storage import day_type_of, interval_start_utc
+from .storage import day_type_of, index_for_start_utc, interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
 from .year_stats import async_read_year_points
@@ -3400,6 +3400,53 @@ class ShadowRunner:
             return ()
         return (SEASON,)
 
+    def _persist_boiler_plan(
+        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+    ) -> None:
+        """Store the planned boiler kWh of the quarters that have not started.
+
+        Today and tomorrow, per civil day, in the learning store; never raises.
+        Nothing is stored without a boiler row in the plan (the LP only adds one
+        for an active boiler).
+        """
+        try:
+            loads = getattr(getattr(outcome, "plan", None), "loads", None)
+            if (
+                outcome.status != STATUS_OK
+                or not isinstance(loads, Mapping)
+                or "boiler_buffer" not in loads
+                or not len(loads["boiler_buffer"])
+            ):
+                return
+            step_h = float(inputs.problem.step_h)
+            per_step = max(1, round(step_h * 4))
+            anchor = _quarter_floor(now).astimezone(UTC)
+            tz = dt_util.get_default_time_zone()
+            by_day: dict[date, dict[int, float]] = {}
+            for k, value in enumerate(loads["boiler_buffer"]):
+                kwh = float(value) * step_h / per_step
+                for sub in range(per_step):
+                    start = anchor + timedelta(minutes=15 * (k * per_step + sub))
+                    if start <= anchor:
+                        continue  # the running quarter has started: frozen
+                    day = start.astimezone(tz).date()
+                    index = index_for_start_utc(day, start, tz)
+                    by_day.setdefault(day, {})[index] = kwh
+            today = now.astimezone(tz).date()
+            planned_at = dt_util.utcnow().isoformat()
+            for day, planned in by_day.items():
+                if day > today + timedelta(days=1):
+                    continue
+                first_open = max(
+                    0,
+                    index_for_start_utc(day, anchor + timedelta(minutes=15), tz),
+                )
+                coordinator.store.note_boiler_plan(
+                    day, tz, planned, first_open, planned_at
+                )
+        except Exception:
+            _LOGGER.debug("Boiler plan persistence failed", exc_info=True)
+
     def _note_boiler_plan(self, now: datetime, inputs: Any, outcome: Any) -> None:
         """Keep a small summary of the boiler row of this solve; never raises."""
         summary: dict[str, Any] = {
@@ -3611,6 +3658,7 @@ class ShadowRunner:
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
             self._note_boiler_plan(now, inputs, outcome)
+            self._persist_boiler_plan(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK:
             self._solved_season = season
         await self._emergency.async_finish(coordinator, inputs, outcome)

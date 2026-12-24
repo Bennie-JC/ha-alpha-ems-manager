@@ -163,3 +163,13 @@ is in no sum and does not change whether a row is complete.
 
 These records are information only. Nothing feeds back into dispatch, the bias
 correction, the 10 % floor or the reserve.
+
+## Planned boiler energy (storage only)
+
+After each solve whose plan holds a boiler row, the day record of today and of
+tomorrow stores the planned boiler kWh per quarter (`boiler_planned_kwh`, with
+`boiler_planned_at`). The latest plan wins for a quarter until it has started;
+from then on its value is frozen. Days of 92 and 100 quarters keep a list of
+that length. A day without a boiler plan stores nothing, and a record written
+before this field existed loads with the field empty. It is information only,
+kept for a later planned versus measured comparison: nothing reads it back.
