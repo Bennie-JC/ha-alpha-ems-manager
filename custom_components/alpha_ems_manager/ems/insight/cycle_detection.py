@@ -245,24 +245,33 @@ def cycle_to_dict(cycle: Cycle, net_yield_eur: float | None, reason: str | None)
     }
 
 
-#: Reason of a cycle settled while the inventory is not tracked yet.
+#: Reason of a cycle whose bucket inventory was not captured at discharge start.
 REASON_INVENTORY_NOT_TRACKED: Final = "inventory_not_tracked"
 
 
-def settle_detected_cycle(cycle: Cycle) -> tuple[float | None, str | None]:
+def settle_detected_cycle(
+    cycle: Cycle,
+    buckets: BucketState | None,
+    discharge_price_eur_kwh: float | None,
+    round_trip_efficiency_percent: float | None,
+    standby_kw: float | None,
+    wear_eur_per_dc_kwh: float | None,
+) -> tuple[float | None, str | None]:
     """Net yield (EUR) of a closed cycle and its reason when unknown.
 
-    The live bucket inventory is not wired to the coordinator yet, so the
-    inventory is unknown and the net yield is ``None`` with a reason (never 0);
-    the measured kWh and hold time still go to ``settle_cycle``.
+    ``buckets`` is the inventory as it stood when the discharge began (the
+    caller captures it then; ``settle_cycle`` draws from it without changing
+    it). ``None`` means it was not captured: the yield is ``None`` with a
+    reason, never 0. Every other missing input is handled by ``settle_cycle``.
     """
+    state = buckets or BucketState(unknown_reason=REASON_INVENTORY_NOT_TRACKED)
     result = settle_cycle(
-        BucketState(unknown_reason=REASON_INVENTORY_NOT_TRACKED),
+        state,
         cycle.discharged_kwh,
-        None,
-        None,
-        None,
+        discharge_price_eur_kwh,
+        round_trip_efficiency_percent,
+        standby_kw,
         cycle.hold_hours,
-        None,
+        wear_eur_per_dc_kwh,
     )
     return result.net_yield_eur, result.net_yield_reason

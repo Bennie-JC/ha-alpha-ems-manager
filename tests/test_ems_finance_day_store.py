@@ -1376,33 +1376,39 @@ async def test_previous_version_migrates_with_cycle_fields_none(
     assert row["planned_net_cost_eur"] == old["planned_net_cost_eur"]
 
 
-def test_coordinator_feeds_detector_and_books_cycle_on_its_end_day() -> None:
-    from datetime import UTC, datetime
-    from datetime import timedelta as td
-
-    from custom_components.alpha_ems_manager import coordinator as coord_mod
+async def test_sealing_a_day_keeps_its_cycle_fields(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """AC-5: the real seal writes the day's cycles into the stored row."""
+    from custom_components.alpha_ems_manager import coordinator as mod
     from custom_components.alpha_ems_manager.ems.insight.cycle_detection import (
         CycleState,
     )
 
-    fake = SimpleNamespace(
-        _cycle_state=CycleState(),
-        _cycles_by_day={},
-        battery_flow_meter=object(),
-    )
-    feed = AlphaEmsCoordinator._feed_cycle_detector.__get__(fake)
-    t0 = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
-    plan = [(2000, 0, 55), (0, 60, 85), (-1000, 90, 145), (0, 150, 200)]
-    for power, first, last in plan:
-        for m in range(first, last + 1, 5):
-            feed(t0 + td(minutes=m), power)
-    fields = coord_mod._cycle_fields_for_day(fake, "2026-06-01")
-    assert fields is not None and fields["cycle_count"] == 1
-    assert fields["cycle_charged_kwh"] > 1.5
-    # Inventory is not tracked yet: the settled yield is None, never 0.
-    assert fields["cycle_net_yield_eur"] is None
-    assert fields["cycle_details"][0]["net_yield_reason"]
-    other = coord_mod._cycle_fields_for_day(fake, "2026-06-02")
-    assert other is not None and other["cycle_count"] == 0
-    fake.battery_flow_meter = None
-    assert coord_mod._cycle_fields_for_day(fake, "2026-06-01") is None
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    coord.battery_flow_meter = object()
+    coord._cycle_state = CycleState()
+    coord._cycles_by_day = {
+        "2026-06-01": [
+            {
+                "start": "s",
+                "end": "e",
+                "charged_kwh": 2.0,
+                "discharged_kwh": 1.5,
+                "hold_hours": 0.5,
+                "net_yield_eur": 0.12,
+                "net_yield_reason": None,
+            }
+        ]
+    }
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    await store.async_flush()
+    got = day_history.decode_row((await _restart(hass)).get_row("2026-06-01") or {})
+    assert got is not None
+    assert got.cycle_count == 1
+    assert got.cycle_discharged_kwh == 1.5
+    assert got.cycle_net_yield_eur == 0.12
+    assert got.cycle_details[0]["charged_kwh"] == 2.0

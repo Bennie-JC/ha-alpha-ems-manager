@@ -450,6 +450,7 @@ from .const import (
     METER_COUNTER_UNAVAILABLE,
     MIN_CONTROLLABLE_QUARTER_KWH,
     MIN_EXECUTABLE_QUARTER_KWH,
+    MIN_LEARNED_STANDBY_CONFIDENCE,
     MIN_QUARTER_COVERAGE,
     OUTCOME_CANCELED,
     OUTCOME_FAILED,
@@ -683,6 +684,7 @@ from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.cycle_detection import (
     CycleState,
+    carry_from_dict,
     carry_to_dict,
     cycle_to_dict,
     settle_detected_cycle,
@@ -3129,6 +3131,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: finance day row at the seal. Shadow only: nothing reads them to plan.
         self._cycle_state = CycleState()
         self._cycles_by_day: dict[str, list[dict[str, Any]]] = {}
+        #: Bucket inventory captured when the open cycle's discharge began.
+        self._cycle_buckets: Any = None
+        self._cycle_saved_at: datetime | None = None
         self._log = _ThrottledLogger()
         self.last_balance: BalanceSample | None = None
         #: The Stage-A execution targets this refresh published. Read by the
@@ -5045,6 +5050,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.evidence_store.async_flush()
         except Exception:
             _LOGGER.exception("Evidence store could not be flushed to disk")
+        try:
+            self._persist_cycle_state()
+        except Exception:
+            _LOGGER.debug("Cycle state could not be persisted", exc_info=True)
         finance_store = getattr(self, "finance_day_store", None)
         if finance_store is not None:
             try:
@@ -18344,19 +18353,104 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return sealed
 
     def _feed_cycle_detector(self, moment: datetime, power: float | None) -> None:
-        """Feed the cycle detector with the sample ``_sample`` already took."""
+        """Feed the cycle detector with the sample ``_sample`` already took.
+
+        Shadow only: the settled cycles reach the finance day row, nothing
+        that plans or writes reads them.
+        """
         try:
+            before = self._cycle_state.phase
             self._cycle_state, closed = feed_cycle(self._cycle_state, moment, power)
             for cycle in closed:
-                net_yield, reason = settle_detected_cycle(cycle)
+                net_yield, reason = self._settle_cycle(cycle)
                 end = dt_util.as_local(datetime.fromisoformat(cycle.end))
                 self._cycles_by_day.setdefault(end.date().isoformat(), []).append(
                     cycle_to_dict(cycle, net_yield, reason)
                 )
+                self._cycle_buckets = None
+            if self._cycle_state.phase == "discharge" and (
+                before != "discharge" or closed
+            ):
+                if self._cycle_buckets is None:
+                    self._cycle_buckets = self._capture_buckets()
+            elif self._cycle_state.phase is None:
+                self._cycle_buckets = None
             for old in sorted(self._cycles_by_day)[:-400]:
                 del self._cycles_by_day[old]
+            if closed or (
+                self._cycle_saved_at is None
+                or (moment - self._cycle_saved_at).total_seconds() >= 300
+            ):
+                self._persist_cycle_state(moment)
         except Exception as err:  # never let accounting break the sample
             _LOGGER.debug("Cycle detection skipped a sample: %s", err)
+
+    def _capture_buckets(self) -> Any:
+        """The bucket inventory now, or None when it is unknown or unverified."""
+        store = getattr(self, "purchase_value_store", None)
+        if store is None or store.read_only or not store.verified:
+            return None
+        return store.buckets
+
+    def _settle_cycle(self, cycle: Any) -> tuple[float | None, str | None]:
+        """Settle one closed cycle with the inputs known at its end."""
+        assumptions = settlement_assumptions(self)
+        price = None
+        try:
+            price = self.current_prices(datetime.fromisoformat(cycle.end))[0]
+        except Exception:
+            price = None
+        learned = getattr(self, "learned_battery", None)
+        conf = getattr(learned, "confidence", None)
+        standby_w = getattr(learned, "standby_w", None)
+        standby_kw = None
+        if (
+            isinstance(conf, Mapping)
+            and isinstance(conf.get("standby_w"), (int, float))
+            and conf["standby_w"] >= MIN_LEARNED_STANDBY_CONFIDENCE
+            and isinstance(standby_w, (int, float))
+            and standby_w >= 0
+        ):
+            standby_kw = float(standby_w) / 1000.0
+        return settle_detected_cycle(
+            cycle,
+            self._cycle_buckets,
+            price,
+            assumptions.get("round_trip_percent"),
+            standby_kw,
+            assumptions.get("wear_eur_per_dc_kwh"),
+        )
+
+    def _persist_cycle_state(self, moment: datetime | None = None) -> None:
+        """Hand the detector state to the finance store (saved with its delay)."""
+        store = getattr(self, "finance_day_store", None)
+        if store is None:
+            return
+        self._cycle_saved_at = moment or dt_util.utcnow()
+        store.set_cycle_doc(
+            {
+                "carry": carry_to_dict(self._cycle_state),
+                "by_day": {d: list(v) for d, v in self._cycles_by_day.items()},
+            }
+        )
+
+    def restore_cycle_state(self) -> None:
+        """Adopt the stored detector state at setup (open cycle, closed cycles).
+
+        The bucket snapshot of an open discharge is not stored: such a cycle
+        settles with ``inventory_not_tracked``. Never raises.
+        """
+        store = getattr(self, "finance_day_store", None)
+        doc = None if store is None else store.cycle_doc
+        if not doc:
+            return
+        try:
+            self._cycle_state = carry_from_dict(doc.get("carry"))
+            self._cycles_by_day = {
+                d: [dict(x) for x in v] for d, v in doc.get("by_day", {}).items()
+            }
+        except Exception as err:
+            _LOGGER.debug("Cycle state could not be restored: %s", err)
 
     def _seal_finance_row(self, day: date, record: Any, limits: Any) -> None:
         """Seal the finance row of one just-sealed day. Never raises.

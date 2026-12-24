@@ -129,6 +129,24 @@ class FinanceDayStore:
         self._dirty = False
         self._read_only = False
         self._ignored = 0
+        self._cycle_doc: dict[str, Any] | None = None
+
+    @property
+    def cycle_doc(self) -> dict[str, Any] | None:
+        """The stored cycle detector state (``carry`` and ``by_day``), or None."""
+        return None if self._cycle_doc is None else copy.deepcopy(self._cycle_doc)
+
+    def set_cycle_doc(self, doc: Mapping[str, Any]) -> bool:
+        """Keep the cycle detector state for the next start; False when refused."""
+        if self._read_only:
+            return False
+        new = copy.deepcopy(dict(doc))
+        if new == self._cycle_doc:
+            return True
+        self._cycle_doc = new
+        self._dirty = True
+        self.schedule_save()
+        return True
 
     @property
     def read_only(self) -> bool:
@@ -143,6 +161,7 @@ class FinanceDayStore:
     async def async_load(self) -> None:
         """Load the document; an unreadable or newer one leaves the store read-only."""
         self._days = {}
+        self._cycle_doc = None
         self._dirty = False
         self._read_only = False
         try:
@@ -168,6 +187,16 @@ class FinanceDayStore:
             )
             return
         self._days = {k: dict(v) for k, v in days.items()}
+        # Additive document key; anything unusable is ignored, never fatal.
+        cycles = raw.get("cycles")
+        by_day = cycles.get("by_day") if isinstance(cycles, dict) else None
+        if isinstance(by_day, dict) and all(
+            isinstance(k, str)
+            and isinstance(v, list)
+            and all(isinstance(x, dict) for x in v)
+            for k, v in by_day.items()
+        ):
+            self._cycle_doc = copy.deepcopy(cycles)
 
     def days(self) -> list[str]:
         """Return every stored day, oldest first."""
@@ -492,7 +521,10 @@ class FinanceDayStore:
             self._store.async_delay_save(self._data, FINANCE_DAY_SAVE_DELAY)
 
     def _data(self) -> dict[str, Any]:
-        return {"days": self._days}
+        data: dict[str, Any] = {"days": self._days}
+        if self._cycle_doc is not None:
+            data["cycles"] = self._cycle_doc
+        return data
 
     async def async_flush(self) -> None:
         """Write pending rows immediately (stop and unload)."""
