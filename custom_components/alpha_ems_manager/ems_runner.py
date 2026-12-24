@@ -4126,6 +4126,17 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("Reserve raise update failed", exc_info=True)
 
+    @staticmethod
+    def _raw_flow(coordinator: Any, slot_start: Any) -> tuple[float, float] | None:
+        """Unfloored (charge, discharge) kWh of a quarter; None below coverage."""
+        meter = getattr(coordinator, "raw_battery_flow_meter", None)
+        if not isinstance(meter, BatteryFlowMeter):
+            return None
+        measured = meter.closed_quarter(slot_start)
+        if measured is None or measured.coverage < MIN_QUARTER_COVERAGE:
+            return None
+        return measured.charge_kwh, measured.discharge_kwh
+
     def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
         """Store the plan and execution of a closed quarter (never raises).
 
@@ -4146,12 +4157,13 @@ class ShadowRunner:
                 execution["outage"] = True
             basis = getattr(coordinator, "meter_basis_for", None)
             meter_basis = basis(trace.slot_start) if callable(basis) else (None, None)
+            raw_flow = self._raw_flow(coordinator, trace.slot_start)
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
                 (SECTION_EXECUTION, execution),
                 (
                     SECTION_QUARTER_HISTORY,
-                    history_entry(trace, capacity_kwh, meter_basis),
+                    history_entry(trace, capacity_kwh, meter_basis, raw_flow),
                 ),
             )
             for section, entry in entries:

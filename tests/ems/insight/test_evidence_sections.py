@@ -233,6 +233,9 @@ HISTORY_FIELDS = {
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
     "meter_basis_reason",
+    "raw_battery_charge_kwh",
+    "raw_battery_discharge_kwh",
+    "raw_battery_command",
 }
 
 
@@ -565,3 +568,39 @@ def test_no_trace_row_carries_none_for_the_meter_basis() -> None:
     assert row["meter_basis_diff_kwh"] is None
     assert row["meter_basis_diff_eur"] is None
     assert row["meter_basis_reason"] == "no_trace"
+
+
+def test_raw_flow_fields_carry_unfloored_energy_and_none_without_it() -> None:
+    row = history_entry(_trace(command_written=True), raw_flow=(0.0125, 0.0))
+    assert row["raw_battery_charge_kwh"] == 0.0125
+    assert row["raw_battery_discharge_kwh"] == 0.0
+    assert row["raw_battery_command"] is True
+    # Low coverage / no meter: None, never 0.
+    row = history_entry(_trace(command_written=True), raw_flow=None)
+    assert row["raw_battery_charge_kwh"] is None
+    assert row["raw_battery_discharge_kwh"] is None
+    assert row["raw_battery_command"] is None
+    gap = no_trace_history_entry(T0)
+    assert gap["raw_battery_charge_kwh"] is None
+    assert gap["raw_battery_command"] is None
+
+
+@pytest.mark.parametrize(
+    ("action", "planned", "written", "expected"),
+    [
+        ("charge", 0.5, True, True),
+        ("discharge", -0.3, True, True),
+        ("hold", 0.0, False, False),
+        ("hold", 0.5, True, False),
+        ("native", 0.5, True, False),
+        ("self_consume", 0.001, True, False),
+        ("self_consume", 0.0, False, False),
+        ("charge", 0.5, False, False),
+    ],
+)
+def test_raw_battery_command_flag(action, planned, written, expected) -> None:
+    trace = _trace(
+        planned_action=action, planned_battery_kwh=planned, command_written=written
+    )
+    row = history_entry(trace, raw_flow=(0.0, 0.0))
+    assert row["raw_battery_command"] is expected
