@@ -285,3 +285,29 @@ def test_minutes_to_90_only_when_soc_crosses() -> None:
     assert minutes_to_soc(samples, []) is None
     assert minutes_to_soc([], [at(0, 50), at(2, 91)]) is None
     assert minutes_to_soc(samples, [at(-5, 50), at(2, 91)]) is None  # before run
+
+
+def test_fold_sessions_stores_kwh_per_interval_and_round_trips() -> None:
+    q = timedelta(minutes=15)
+    samples = [(T0 + q * i, k) for i, k in enumerate((0.5, 1.5, 1.0, 2.0, 0.0))]
+    (session,) = fold_sessions(samples, q)
+    assert session.quarter_kwh == (0.5, 1.5, 1.0, 2.0)
+    (back,) = sessions_from_payload(sessions_to_payload([session]))
+    assert back.quarter_kwh == session.quarter_kwh
+    assert session.to_dict()["quarter_kwh"] == [0.5, 1.5, 1.0, 2.0]
+
+
+def test_fold_sessions_skips_list_for_overlong_run() -> None:
+    q = timedelta(minutes=15)
+    samples = [(T0 + q * i, 1.0) for i in range(98)] + [(T0 + q * 200, 0.0)]
+    (session,) = fold_sessions(samples, q)
+    assert session.quarter_kwh is None
+    assert "quarter_kwh" not in session.to_dict()
+
+
+def test_legacy_and_invalid_quarter_kwh_load_as_none() -> None:
+    (legacy,) = sessions_from_payload({"sessions": [_BASE]})
+    assert legacy.quarter_kwh is None
+    for bad in ("x", [1.0, -1.0], [1.0, "a"], [], [True]):
+        (s,) = sessions_from_payload([{**_BASE, "quarter_kwh": bad}])
+        assert s.quarter_kwh is None
