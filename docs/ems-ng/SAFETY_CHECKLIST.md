@@ -313,6 +313,8 @@ is no middle step.
   `tests/test_pv_only_charge_dispatch.py` and `tests/test_dispatch_surface.py`.
   No write site was added (`tests/test_ems_write_sites.py`).
 
+- **Restart during a financial hold.** A stored, still valid backup reserve raise is kept to its stored end through a restart, also while the first plan round has no rows (the writer gets the live SoC only, no new target; the 12 h cap and the 0x0850 writer limits still apply). Without a SoC, during an outage or with control off, the raise ends as before. Verified by `tests/test_backup_reserve_startup_path.py`.
+
 ## 5. Privacy guards
 
 - No household data in the repository, raw or derived; the repository is public.
