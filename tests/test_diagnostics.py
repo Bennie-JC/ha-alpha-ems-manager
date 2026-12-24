@@ -4264,12 +4264,53 @@ def test_diagnostics_finance_days_rows() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
     }
+    assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     json.dumps(block)
+
+
+def test_diagnostics_finance_days_shows_the_sealed_baseline_meter_basis() -> None:
+    """A day sealed through the real accumulator shows ``p1``; an old day None."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+    from custom_components.alpha_ems_manager.net_return import (
+        NetReturnAccumulator,
+        SealedDay,
+    )
+
+    acc = NetReturnAccumulator()
+    start = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    flows = SimpleNamespace(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=1000.0,
+        grid_export_w=0.0,
+    )
+    for i in range(8):
+        acc.add(start + timedelta(minutes=15 * i), flows, 5.0, (0.3, 0.1), UTC, 0.0)
+    acc._seal_finished_days(
+        datetime(2027, 1, 6, 0, 5, tzinfo=UTC), UTC, 0.0, (0.3, 0.1)
+    )
+    old = SealedDay("2027-01-01", 0.5, 0.25, -0.0625, 0.125, 0.8125, 96, 0.0, True)
+    acc._sealed_days = acc._merge_sealed(acc._sealed_days, [old])
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        ems_shadow=SimpleNamespace(net_return=acc),
+    )
+    block = _finance_days_block(coord)
+    assert block["baseline_meter_basis_by_day"] == {
+        "2027-01-01": None,
+        "2027-01-05": "p1",
+    }
 
 
 def test_diagnostics_finance_days_recurring_faults() -> None:
@@ -4340,6 +4381,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
     }
@@ -4461,6 +4503,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
     }
