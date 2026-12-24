@@ -647,6 +647,23 @@ async def test_complete_wear_fields_recompute_uses_both_routes(
     assert row["reasons"]["sum_check"] == "sum_check_failed"
 
 
+async def test_complete_wear_fields_recompute_new_row_route_two(
+    hass: HomeAssistant,
+) -> None:
+    store, _ = await _wear_store(hass)
+    row = store._days[WEAR_DAY]
+    row.update(
+        actual_net_cost_eur=8.0,
+        baseline_gap_eur=None,
+        delta_basis_gap_eur=2.0 + 8.0 + 5.0,  # cash_saving 2.0 once completed
+    )
+    assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["sum_check"] == "failed"
+    assert row["sum_check_diff_eur"] == pytest.approx(5.0)
+
+
 async def test_put_row_of_the_sealed_row_is_a_noop_after_completion(
     hass: HomeAssistant,
 ) -> None:
@@ -912,26 +929,49 @@ async def test_seal_row_price_revaluation_none_without_previous_rate(
         assert store.get_row(iso)["price_revaluation_eur"] is None, iso
 
 
-async def test_complete_wear_fields_fills_baseline_gap(hass: HomeAssistant) -> None:
-    """The gap is derived once cash_saving_eur arrives; a legacy row stays None."""
+async def test_complete_wear_fields_fills_delta_basis_gap(
+    hass: HomeAssistant,
+) -> None:
+    """The gap is derived once cash_saving_eur arrives; the legacy field stays."""
     store = await _restart(hass)
     sealed = _sealed_row()
     sealed["actual_net_cost_eur"] = 2.0
     sealed["cost_without_battery_eur"] = 4.5
+    assert sealed["delta_basis_gap_eur"] is None
     assert sealed["baseline_gap_eur"] is None
     assert store.put_row(WEAR_DAY, sealed)
     assert store.complete_wear_fields(WEAR_DAY, WEAR_VALUES) is True
     row = store.get_row(WEAR_DAY)
     assert row is not None
-    # cash 2.0 - (4.5 - 2.0) = -0.5
-    assert row["baseline_gap_eur"] == pytest.approx(-0.5)
+    # cash 2.0 + actual 2.0 = 4.0; the legacy field is never written again
+    assert row["delta_basis_gap_eur"] == pytest.approx(4.0)
+    assert row["baseline_gap_eur"] is None
+    # No inputs on that row: the gap stays unknown.
     legacy = _sealed_row()
+    legacy.pop("delta_basis_gap_eur")
     legacy.pop("baseline_gap_eur")
     other = "2026-06-02"
     assert store.put_row(other, legacy)
     assert store.complete_wear_fields(other, WEAR_VALUES) is True
-    # No baselines on that row: the gap stays unknown.
+    assert store.get_row(other).get("delta_basis_gap_eur") is None
     assert store.get_row(other).get("baseline_gap_eur") is None
+
+
+async def test_complete_wear_fields_keeps_a_stored_legacy_baseline_gap(
+    hass: HomeAssistant,
+) -> None:
+    """A row that holds the legacy gap keeps it and does not gain the new one."""
+    store = await _restart(hass)
+    sealed = _sealed_row()
+    sealed["actual_net_cost_eur"] = 2.0
+    sealed["cost_without_battery_eur"] = 4.5
+    sealed["baseline_gap_eur"] = -9.27
+    assert store.put_row(WEAR_DAY, sealed)
+    store.complete_wear_fields(WEAR_DAY, WEAR_VALUES)
+    row = store.get_row(WEAR_DAY)
+    assert row is not None
+    assert row["baseline_gap_eur"] == -9.27
+    assert row["delta_basis_gap_eur"] is None
 
 
 async def test_legacy_row_without_boiler_fields_is_untouched(
