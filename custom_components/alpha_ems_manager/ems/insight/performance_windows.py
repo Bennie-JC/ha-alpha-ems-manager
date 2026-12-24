@@ -15,16 +15,24 @@ The forecast-error KPIs (load and PV bias and WAPE) read the champion error
 trend over the same closed days and do not depend on the finance assumptions.
 ``forecast_regret_share`` uses the equal-assumption rows. A day without an
 actual sum (old shape) or a row without ``missed_forecast_eur`` is not counted.
+
+``settled_holds`` (per window, next to ``kpis``) sums the settled hold decisions
+of the stored decision rows: ``count`` and ``total_eur`` (sum of
+``settlement_eur``). Only holds with a settlement value count, only days that
+carry one are used (never read as 0 EUR), and with fewer than
+``PERFORMANCE_MIN_DAYS`` such days the value is ``None`` with a reason. This
+block does not depend on the finance assumptions.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
 from ..forecast.error_trend import LOAD_CHAMPION_ID, PV_CORRECTION_ID, ErrorTrend
 from .day_history import FinanceDay
+from .hold_settlement import decode_settlement
 from .recurring_faults import recurring_faults
 
 PERFORMANCE_WINDOWS = (7, 14, 30)
@@ -139,7 +147,58 @@ def _regret_share(days: list[FinanceDay]) -> dict[str, Any]:
     return _kpi(round(sum(f for f, _ in pairs) / total, 4), len(pairs), None)
 
 
+def _settled_holds(
+    hold_days: dict[date, list[float]], first: date, last: date
+) -> dict[str, Any]:
+    """Count and total settled value of the holds on days within the window."""
+    values = [v for d, vs in hold_days.items() if first <= d <= last for v in vs]
+    n_days = sum(1 for d, vs in hold_days.items() if first <= d <= last and vs)
+    if n_days == 0:
+        return _unknown("not_recorded")
+    if n_days < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days", n_days)
+    return _kpi(
+        {"count": len(values), "total_eur": round(sum(values), 4)}, n_days, None
+    )
+
+
+def _hold_days(decision_rows: Iterable[Mapping[str, Any]]) -> dict[date, list[float]]:
+    """Per day the settlement values of the settled holds (unsettled ones skipped)."""
+    out: dict[date, list[float]] = {}
+    for row in decision_rows:
+        try:
+            day = date.fromisoformat(row["date"])
+            holds = row.get("holds")
+            if not isinstance(holds, (list, tuple)):
+                continue
+            values = []
+            for raw in holds:
+                settled = decode_settlement(raw)
+                if settled is not None and settled.settlement_eur is not None:
+                    values.append(settled.settlement_eur)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+        if values:
+            out[day] = values
+    return out
+
+
 def _window(
+    rows: dict[date, FinanceDay],
+    today: date,
+    size: int,
+    recurring_fn: RecurringFn,
+    trend: ErrorTrend | None = None,
+    hold_days: dict[date, list[float]] | None = None,
+) -> dict[str, Any]:
+    block = _finance_window(rows, today, size, recurring_fn, trend)
+    last = today - timedelta(days=1)
+    first = today - timedelta(days=size)
+    block["settled_holds"] = _settled_holds(hold_days or {}, first, last)
+    return block
+
+
+def _finance_window(
     rows: dict[date, FinanceDay],
     today: date,
     size: int,
@@ -218,8 +277,12 @@ def build_performance_windows(
     today: date,
     recurring_fn: RecurringFn = recurring_faults,
     trend: ErrorTrend | None = None,
+    decision_rows: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Per window 7/14/30: coverage, exclusions and the ten KPIs.
+    """Per window 7/14/30: coverage, exclusions, the ten KPIs and settled holds.
+
+    ``decision_rows`` are the stored decision rows (dicts with ``date`` and
+    ``holds``); without them ``settled_holds`` is ``unknown``.
 
     ``trend`` is the champion error trend (read-only); without it the
     forecast-error KPIs are ``unknown`` with reason ``not_recorded``.
@@ -230,7 +293,8 @@ def build_performance_windows(
             rows[date.fromisoformat(d.date)] = d
         except (TypeError, ValueError, AttributeError):
             continue
+    hold_days = _hold_days(decision_rows)
     return {
-        str(size): _window(rows, today, size, recurring_fn, trend)
+        str(size): _window(rows, today, size, recurring_fn, trend, hold_days)
         for size in PERFORMANCE_WINDOWS
     }
