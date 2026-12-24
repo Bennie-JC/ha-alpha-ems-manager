@@ -551,6 +551,39 @@ def test_fault_causes_signed_sum_per_code() -> None:
     assert reason == ""
 
 
+def test_fault_causes_books_hold_leak_with_sign_and_skips_missing_value() -> None:
+    sections = _sections(
+        {"10:00": "hold_leak", "10:15": "hold_leak", "10:30": "hold_leak"},
+        {"10:00": 0.125, "10:15": -0.025, "10:30": None},
+    )
+    causes, reason = day_history.fault_causes_from_sections(sections)
+    assert causes == {"hold_leak": 0.1}
+    assert reason == ""
+    no_value = _sections({"10:00": "hold_leak"}, {"10:00": None})
+    assert day_history.fault_causes_from_sections(no_value) == ({}, "")
+
+
+def test_hold_leak_is_a_fault_cause_and_old_rows_without_it_load() -> None:
+    assert "hold_leak" in day_history.FAULT_CAUSES
+    data = day_history.encode_row(
+        day_history.build_day_row(
+            "2026-06-03",
+            "1",
+            None,
+            None,
+            "",
+            1.0,
+            0.1,
+            0.5,
+            fault_causes={"not_executed": 0.5, "hold_leak": 0.08},
+        )
+    )
+    assert data["fault_causes"] == {"not_executed": 0.5, "hold_leak": 0.08}
+    data["fault_causes"] = {"not_executed": 0.5}
+    old = day_history.decode_row(data)
+    assert old is not None and old.fault_causes == {"not_executed": 0.5}
+
+
 def test_fault_causes_empty_cases() -> None:
     assert day_history.fault_causes_from_sections(_sections({"10:00": None}, {})) == (
         {},
