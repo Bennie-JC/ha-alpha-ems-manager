@@ -101,3 +101,26 @@ async def test_sensor_and_canonical_power_keep_the_raw_value(
     coordinator._sample(start)
     assert hass.states.get(BATTERY_POWER).state == "-118"
     assert coordinator._canonical_battery_power_w() == pytest.approx(118.0)
+
+
+async def test_raw_meter_counts_below_floor_power_filtered_stays_zero(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    """AC-1/AC-2/AC-4: 50 W charge and a 1 kW discharge minute, through _sample."""
+    coordinator, meter, start = await _start(hass, config_data, frank, monkeypatch)
+    raw = coordinator.raw_battery_flow_meter
+    assert raw is not None
+    _feed(hass, coordinator, start, [-50] * 3 + [0], step_min=5)
+    charge, _ = _totals(raw, start, 1)
+    assert charge == pytest.approx(0.0125, abs=1e-6)
+    assert _totals(meter, start, 1) == (0.0, 0.0)
+
+    later = start + timedelta(hours=1)
+    readings = [(0, 0), (1, 1000), (2, 0), (15, 0)]
+    for minute, watts in readings:
+        set_sensor(hass, BATTERY_POWER, watts, "W", "power")
+        coordinator._sample(later + timedelta(minutes=minute))
+    _, raw_dis = _totals(raw, later, 1)
+    _, dis = _totals(meter, later, 1)
+    assert raw_dis == pytest.approx(1.0 / 60, abs=1e-6)
+    assert dis == pytest.approx(raw_dis)

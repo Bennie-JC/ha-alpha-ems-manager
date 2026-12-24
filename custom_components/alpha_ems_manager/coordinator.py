@@ -2886,6 +2886,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: question and is not what a charge target is measured against.
         self._battery_charge_accumulator: QuarterAccumulator | None = None
         self.battery_flow_meter: BatteryFlowMeter | None = None
+        #: Unfiltered twin of ``battery_flow_meter`` (no noise floor): evidence only.
+        self.raw_battery_flow_meter: BatteryFlowMeter | None = None
         self._log = _ThrottledLogger()
         self.last_balance: BalanceSample | None = None
         #: The Stage-A execution targets this refresh published. Read by the
@@ -4333,6 +4335,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Day-scoped measurement of charge and discharge per quarter, fed from
         # every ``_sample``. Deliberately not reset with the execution run.
         self.battery_flow_meter = (
+            BatteryFlowMeter(tz) if self.config.battery_power_entity else None
+        )
+        self.raw_battery_flow_meter = (
             BatteryFlowMeter(tz) if self.config.battery_power_entity else None
         )
 
@@ -12400,9 +12405,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             # One noise floor for both accounting feeds; steering, the reserve
             # guards and the power sensor keep reading the raw value.
-            power = floor_battery_power_noise(
-                self._canonical_battery_power_w(), BATTERY_POWER_NOISE_FLOOR_W
-            )
+            raw_power = self._canonical_battery_power_w()
+            power = floor_battery_power_noise(raw_power, BATTERY_POWER_NOISE_FLOOR_W)
+            if self.raw_battery_flow_meter is not None:
+                # Evidence only: the energy below the floor, never netted into
+                # the accounting above.
+                self.raw_battery_flow_meter.add_sample(moment, raw_power)
         if self.battery_flow_meter is not None:
             self.battery_flow_meter.add_sample(moment, power)
 

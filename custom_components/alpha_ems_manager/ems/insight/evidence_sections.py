@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .meter_basis import meter_basis_eur
-from .plan_execution import QuarterTrace
+from .plan_execution import ACTION_HOLD, ACTION_NATIVE, QuarterTrace
 from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 
 SECTION_PLANS = "plans"
@@ -35,6 +35,24 @@ SOC_MISMATCH_FLOOR_KWH = 0.3
 #: Share of the SoC-implied energy that is tolerated on top: AC (measured)
 #: energy differs from DC (SoC) energy by the conversion loss.
 SOC_MISMATCH_FRACTION = 0.35
+
+
+#: A planned battery energy below this (kWh) is not an EMS command: a
+#: ``self_consume`` quarter that planned (almost) nothing.
+RAW_COMMAND_EPSILON_KWH = 0.005
+
+
+def raw_command_flag(trace: QuarterTrace) -> bool:
+    """True when the quarter had an EMS battery command.
+
+    ``hold``, ``native`` and a planned-but-unexecuted ``self_consume`` (planned
+    battery energy below ``RAW_COMMAND_EPSILON_KWH``) are no command.
+    """
+    if trace.planned_action in (ACTION_HOLD, ACTION_NATIVE):
+        return False
+    if abs(trace.planned_battery_kwh) < RAW_COMMAND_EPSILON_KWH:
+        return False
+    return trace.command_written is True
 
 
 def _is_number(value: Any) -> bool:
@@ -144,6 +162,7 @@ def history_entry(
     trace: QuarterTrace,
     capacity_kwh: float | None = None,
     meter_basis: tuple[float | None, str | None] = (None, None),
+    raw_flow: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """The ``quarter_history`` row: plain numbers, strings, bools or None.
 
@@ -159,6 +178,9 @@ def history_entry(
     the plan step's hold value per kWh (None when unknown).
     ``meter_basis`` is ``(kwh, reason)`` of P1 net import minus the alt grid
     source's net import; ``meter_basis_diff_eur`` is that kWh times the price.
+    ``raw_flow`` is ``(charge_kwh, discharge_kwh)`` integrated without the noise
+    floor, None without enough coverage; ``raw_battery_command`` says the quarter
+    had an EMS battery command.
     """
     planned = trace.planned_battery_kwh
     soc_delta, soc_mismatch = soc_cross_check(
@@ -197,6 +219,9 @@ def history_entry(
         "meter_basis_diff_kwh": meter_basis[0],
         "meter_basis_diff_eur": meter_basis_eur(meter_basis[0], trace.price),
         "meter_basis_reason": meter_basis[1],
+        "raw_battery_charge_kwh": None if raw_flow is None else raw_flow[0],
+        "raw_battery_discharge_kwh": None if raw_flow is None else raw_flow[1],
+        "raw_battery_command": None if raw_flow is None else raw_command_flag(trace),
     }
 
 
@@ -246,6 +271,9 @@ def no_trace_history_entry(
         "meter_basis_diff_kwh": None,
         "meter_basis_diff_eur": None,
         "meter_basis_reason": NO_TRACE_REASON,
+        "raw_battery_charge_kwh": None,
+        "raw_battery_discharge_kwh": None,
+        "raw_battery_command": None,
     }
 
 
