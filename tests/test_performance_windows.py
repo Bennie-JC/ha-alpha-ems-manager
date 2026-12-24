@@ -404,3 +404,85 @@ def test_diagnostics_block_passes_the_coordinator_trend() -> None:
     k = _performance_windows_block(coord)["7"]["kpis"]
     assert k["load_bias_pct"]["value"] == 7.0
     assert k["load_wape_pct"]["value"] == 50.0
+
+
+def _hold(eur: float | None, reason: str | None = None) -> dict:
+    return {
+        "schema": 1,
+        "start_quarter": "q1",
+        "end_quarter": "q2",
+        "soc_start_pct": 50.0,
+        "soc_end_pct": 40.0,
+        "hold_kwh": 1.0,
+        "realised_eur": None if eur is None else 1.0,
+        "counterfactual_eur": None if eur is None else 0.5,
+        "settlement_eur": eur,
+        "reason": reason,
+    }
+
+
+def _drow(age: int, holds, today: date = TODAY) -> dict:
+    return {"date": (today - timedelta(days=age)).isoformat(), "holds": holds}
+
+
+def test_settled_holds_sum_per_window() -> None:
+    rows = [
+        _drow(1, [_hold(0.25), _hold(0.5)]),
+        _drow(2, [_hold(-0.125)]),
+        _drow(3, [_hold(1.0)]),
+        _drow(10, [_hold(2.0)]),
+        _drow(20, [_hold(4.0), _hold(8.0)]),
+        _drow(40, [_hold(100.0)]),
+    ]
+    out = build_performance_windows([], TODAY, decision_rows=rows)
+    w7, w14, w30 = (out[s]["settled_holds"] for s in ("7", "14", "30"))
+    assert w7["status"] == "known" and w7["reason"] is None and w7["n_days"] == 3
+    assert w7["value"] == {"count": 4, "total_eur": 1.625}
+    assert w14["value"] == {"count": 5, "total_eur": 3.625}
+    assert w14["n_days"] == 4
+    assert w30["value"] == {"count": 7, "total_eur": 15.625}
+
+
+def test_settled_holds_unknown_with_too_few_days_never_zero() -> None:
+    rows = [_drow(1, [_hold(1.0)]), _drow(2, [_hold(2.0)])]
+    sh = build_performance_windows([], TODAY, decision_rows=rows)["7"]["settled_holds"]
+    assert sh["value"] is None and sh["status"] == "unknown"
+    assert sh["reason"] == "insufficient_days" and sh["n_days"] == 2
+    none = build_performance_windows([], TODAY)["7"]["settled_holds"]
+    assert none["value"] is None and none["reason"] == "not_recorded"
+
+
+def test_days_without_settled_data_are_not_zero_euro() -> None:
+    rows = [
+        _drow(1, [_hold(1.0)]),
+        _drow(2, None),
+        _drow(3, [_hold(None, "no_soc")]),
+        _drow(4, [_hold(2.0)]),
+        _drow(5, []),
+        _drow(6, [_hold(3.0)]),
+        {"date": "garbage", "holds": [_hold(9.0)]},
+        {"holds": [_hold(9.0)]},
+    ]
+    sh = build_performance_windows([], TODAY, decision_rows=rows)["7"]["settled_holds"]
+    assert sh["n_days"] == 3
+    assert sh["value"] == {"count": 3, "total_eur": 6.0}
+
+
+def test_finance_kpis_unchanged_by_decision_rows() -> None:
+    plain = build_performance_windows(_rows(5), TODAY)
+    with_holds = build_performance_windows(
+        _rows(5), TODAY, decision_rows=[_drow(1, [_hold(1.0)])]
+    )
+    for size in ("7", "14", "30"):
+        assert plain[size]["kpis"] == with_holds[size]["kpis"]
+        assert set(plain[size]["kpis"]) == FINANCE | NEW
+
+
+def test_diagnostics_block_carries_settled_holds_from_decision_store() -> None:
+    from homeassistant.util import dt as dt_util
+
+    today = dt_util.now().date()
+    rows = [_drow(a, [_hold(0.5)], today) for a in range(1, 4)]
+    coord = SimpleNamespace(decision_day_store=SimpleNamespace(rows=lambda: rows))
+    sh = _performance_windows_block(coord)["7"]["settled_holds"]
+    assert sh["value"] == {"count": 3, "total_eur": 1.5}

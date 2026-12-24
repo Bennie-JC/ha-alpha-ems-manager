@@ -472,6 +472,9 @@ class BackupReserveWriter:
         #: The raise being handled came from storage (source ``restore``).
         self._write_from_restore = False
         self._restored_until_utc: float | None = None
+        #: Plan-less renewals of the restored hold (0 or 1, persisted); reset when
+        #: the hold ends, is released or is refreshed by a plan (#3798).
+        self._fin_renewals = 0
         #: The target when a change is held back by a rule (written when allowed).
         self.pending_pct: int | None = None
         self.intended_write_pct: int | None = None
@@ -525,6 +528,7 @@ class BackupReserveWriter:
             "mismatch_level": self._mismatch_level,
             "financial_target": self._fin_target,
             "financial_until": self._financial_until_iso(),
+            "financial_renewals": self._fin_renewals,
             "last_emergency": self._last_emergency,
         }
 
@@ -621,6 +625,7 @@ class BackupReserveWriter:
         self._fin_until_utc = None
         self._restored_target = None
         self._restored_until_utc = None
+        self._fin_renewals = 0
 
     def _restore_financial(self, raw: dict[str, Any], now_utc: float | None) -> None:
         """Keep a stored raise only while it is valid; else intend the emergency level.
@@ -667,6 +672,14 @@ class BackupReserveWriter:
         )
         self._restored_target = float(target)
         self._restored_until_utc = until_utc
+        renewals = raw.get("financial_renewals")
+        self._fin_renewals = (
+            1
+            if isinstance(renewals, int)
+            and not isinstance(renewals, bool)
+            and renewals >= 1
+            else 0
+        )
         self._fin_target = float(target)
         self._fin_until_utc = until_utc
         # Seed the held level so the first kept step neither writes a spurious
@@ -694,6 +707,37 @@ class BackupReserveWriter:
         if not 0 < left <= FINANCIAL_MAX_RAISE_S:
             return None
         return self._restored_target, self._restored_until_utc
+
+    def renew_restored_hold(
+        self, now_utc: float, anchor_utc: float | None = None
+    ) -> bool:
+        """Renew a restored hold once, when its stored end is reached (#3798).
+
+        Plan-less rounds only; reads stored fields, never a plan. A hold has at
+        most two windows without a plan: the original one (at most 12 h after
+        its anchor) and ONE renewal that runs 12 h from the stored end, so never
+        more than 24 h after the original anchor. Needs the restored target,
+        a held level equal to the level last written, and an end that is
+        reached but not older than one window. Writes nothing.
+        """
+        if (
+            self._restored_target is None
+            or self._restored_until_utc is None
+            or self._fin_renewals >= 1
+            or self._fin_level is None
+            or self._fin_level != self._real.last_level
+            or now_utc < self._restored_until_utc
+        ):
+            return False
+        new_until = self._restored_until_utc + FINANCIAL_MAX_RAISE_S
+        if anchor_utc is not None:
+            new_until = min(new_until, anchor_utc + 2 * FINANCIAL_MAX_RAISE_S)
+        if not 0 < new_until - now_utc <= FINANCIAL_MAX_RAISE_S:
+            return False
+        self._restored_until_utc = new_until
+        self._fin_until_utc = new_until
+        self._fin_renewals = 1
+        return True
 
     @staticmethod
     def _restore_write_log(raw: Any) -> list[dict[str, Any]]:
@@ -1056,6 +1100,7 @@ class BackupReserveWriter:
         if target is not None:
             self._restored_target = None
             self._restored_until_utc = None
+            self._fin_renewals = 0
         elif self._restored_target is not None and now_utc is not None:
             left = (self._restored_until_utc or 0.0) - now_utc
             if 0 < left <= FINANCIAL_MAX_RAISE_S:
@@ -1073,6 +1118,7 @@ class BackupReserveWriter:
         )
         self._fin_capped = False
         if not active:
+            self._fin_renewals = 0
             self._remember_released(now_utc)
             self._fin_level = None
             self._fin_at = None

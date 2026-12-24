@@ -823,6 +823,8 @@ CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
 #: Optional sensor with the age of the car's own data (timestamp or number).
 CONF_EV_SOC_AGE_ENTITY: Final = "ev_soc_age_entity"
+#: Optional sensor with the car's own plug state (informational comparison only).
+CONF_EV_PLUG_ENTITY: Final = "ev_plug_entity"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False

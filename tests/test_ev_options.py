@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
+    CONF_EV_PLUG_ENTITY,
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
@@ -45,6 +46,7 @@ from custom_components.alpha_ems_manager.ems.ev.const import (
 )
 
 NEW_ENTITY_KEYS = {
+    CONF_EV_PLUG_ENTITY,
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,

@@ -2490,10 +2490,16 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
                 )
                 if d is not None
             ]
+    decision_rows: list[Any] = []
+    decision_store = getattr(coordinator, "decision_day_store", None)
+    if decision_store is not None:
+        with contextlib.suppress(Exception):
+            decision_rows = list(decision_store.rows())
     return build_performance_windows(
         decoded,
         dt_util.now().date(),
         trend=getattr(coordinator, "forecast_error_trend", None),
+        decision_rows=decision_rows,
     )
 
 
