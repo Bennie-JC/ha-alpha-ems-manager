@@ -5,6 +5,12 @@ read through the recorder's executor and stored through ``PriceStore.put_day``
 (source ``backfill_recorder``, resolution ``hour``). Nothing is written to Home
 Assistant or a device. The run is bounded (``BACKFILL_MAX_DAYS_PER_RUN`` days,
 ``BACKFILL_MAX_ATTEMPTS`` reads) and a complete stored day is never replaced.
+
+The Frank current-price sensor is the consumer price the cross-check compares
+with the all-in import price, so it is not a market price. Storing its means as
+market prices would add markup, energy tax and VAT twice. The coordinator
+therefore withholds that sensor (``REASON_SUPPLIER_SERIES_NOT_MARKET``) until a
+market-priced source is available.
 """
 
 from __future__ import annotations
@@ -31,6 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PRICE_DAY_SOURCE_BACKFILL = "backfill_recorder"
 REASON_NO_HISTORY = "source_has_no_history"
+REASON_SUPPLIER_SERIES_NOT_MARKET = "supplier_series_not_market"
 REASON_NO_RECORDER = "recorder_unavailable"
 REASON_READ_FAILED = "read_failed"
 REASON_STORE_READ_ONLY = "store_read_only"
@@ -88,11 +95,13 @@ class PriceBackfill:
         store: PriceStore,
         entity_id: Callable[[], str | None],
         *,
+        blocked_reason: Callable[[], str | None] = lambda: None,
         now: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._hass = hass
         self._store = store
         self._entity_id = entity_id
+        self._blocked_reason = blocked_reason
         self._now = now
         self.backfilled_days = 0
         self.last_run: datetime | None = None
@@ -115,6 +124,10 @@ class PriceBackfill:
         store = self._store
         if store.read_only:
             self.reason = REASON_STORE_READ_ONLY
+            return 0
+        blocked = self._blocked_reason()
+        if blocked:
+            self.reason = blocked
             return 0
         entity = self._entity_id()
         if not entity:
