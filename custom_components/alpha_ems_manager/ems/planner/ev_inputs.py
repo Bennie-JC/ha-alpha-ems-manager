@@ -109,6 +109,8 @@ class EvInputs:
     #: Which maximum the plan uses (``option`` or ``measured``) and its watts.
     power_cap_source: str | None = None
     power_cap_w: float | None = None
+    #: ``option`` when a charger window restricted the plan, else ``none``.
+    window_source: str = ev_c.WINDOW_SOURCE_NONE
 
 
 def effective_power_max_w(
@@ -167,6 +169,35 @@ def departure_step(
     first = now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % step
     delta = local.astimezone(UTC) - first
     return max(0, min(steps, math.ceil(delta / step)))
+
+
+def window_mask(
+    now: datetime,
+    options: Mapping[str, Any],
+    steps: int,
+    step: timedelta,
+) -> tuple[bool, ...] | None:
+    """Per-step charger-window mask, or ``None`` unless both bounds are valid.
+
+    Each step is judged by the local wall time of its start (resolved from UTC,
+    so a DST change day shifts nothing but the real elapsed time). A window past
+    midnight (start after end) is allowed; equal bounds are no window.
+    """
+    start = _departure_time(options.get(ev_c.CONF_EV_WINDOW_START))
+    end = _departure_time(options.get(ev_c.CONF_EV_WINDOW_END))
+    if start is None or end is None or start == end or now.tzinfo is None:
+        return None
+    now_utc = now.astimezone(UTC)
+    first = now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % step
+    mask = []
+    for i in range(steps):
+        local = (first + i * step).astimezone(now.tzinfo).time().replace(tzinfo=None)
+        start_t, end_t = start.replace(tzinfo=None), end.replace(tzinfo=None)
+        if start_t < end_t:
+            mask.append(start_t <= local < end_t)
+        else:
+            mask.append(local >= start_t or local < end_t)
+    return tuple(mask)
 
 
 def import_limit_kw(options: Mapping[str, Any]) -> float | None:
@@ -310,6 +341,10 @@ def ev_spec_from_state(
     if by_limit:
         required = deliverable
         min_kwh = min(min_kwh, deliverable)
+    mask = window_mask(now, options, steps, timedelta(hours=step_hours))
+    window_source = (
+        ev_c.WINDOW_SOURCE_OPTION if mask is not None else ev_c.WINDOW_SOURCE_NONE
+    )
     try:
         spec = EvCharger(
             steps=steps,
@@ -327,6 +362,7 @@ def ev_spec_from_state(
                 if soft_mode and not charge_now
                 else 0.0
             ),
+            window_mask=mask,
         )
     except ValueError:
         return EvInputs(None, REASON_STATE_UNKNOWN, source, cap_source, p_max)
@@ -340,4 +376,4 @@ def ev_spec_from_state(
         reason = REASON_CAPPED
     else:
         reason = None
-    return EvInputs(spec, reason, source, cap_source, p_max)
+    return EvInputs(spec, reason, source, cap_source, p_max, window_source)
