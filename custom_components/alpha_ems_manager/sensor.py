@@ -98,8 +98,6 @@ from .const import (
     BATTERY_OWNER_OPTIONS,
     BATTERY_SOC_PRECISION,
     BOILER_HEAT_UP_REASON_LEGIONELLA,
-    CAMPAIGN_BOUNDARY_BATTERY,
-    CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_BOILER_DEVICE,
@@ -124,8 +122,6 @@ from .const import (
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ACTION_OPTIONS,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
-    ECONOMIC_CHARGE_SOURCE_MIXED,
-    ECONOMIC_CHARGE_SOURCE_NONE,
     ECONOMIC_EUR_PRECISION,
     EV_CONTROL_STAGE_SHADOW,
     EXECUTION_INTENT_GRID_CHARGE,
@@ -138,7 +134,6 @@ from .const import (
     EXPORT_BASIS_SUPPLIER_FEED_IN,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
-    MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
     NAME,
     NG_ACTION_OPTIONS,
     NG_FALLBACK_REASON_OPTIONS,
@@ -222,7 +217,7 @@ from .const import (
     SYSTEM_STATUS_OPTIONS,
     canonical_reserve_reason,
 )
-from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
+from .coordinator import AlphaEmsCoordinator
 from .data_provider.measured import measured_load_today
 from .data_provider.reasons import (
     REASON_DESTINATION_EXPLANATION_MISSING,
@@ -2552,153 +2547,6 @@ def _mirror_attributes(
         }
 
     return attributes
-
-
-def _upcoming_campaigns(
-    coordinator: AlphaEmsCoordinator,
-) -> list[dict[str, Any]]:
-    """Return the planned campaigns ahead, as stable public semantics. beta.43.
-
-    **Built from the published execution targets, and deliberately not from the
-    optimiser's own structures.** Those carry horizon indices, a run state and a
-    label that churns as house load moves beneath one physical discharge; a
-    dashboard consuming them would be consuming implementation. The targets carry
-    absolute instants, a campaign identity anchored on the campaign's *end* so it
-    survives twenty refreshes, and the executability verdict already frozen onto
-    each row.
-
-    One entry per campaign, because that is the thing a trading log records: a
-    campaign is one decision, whatever number of rows and ``serve_load`` gaps it
-    is executed through.
-    """
-    grouped: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for target in coordinator.execution_targets:
-        campaign_id = target.get("campaign_id")
-        if not isinstance(campaign_id, str):
-            continue
-        intent = target.get("intent")
-        if intent not in (EXECUTION_INTENT_NET_EXPORT, EXECUTION_INTENT_GRID_CHARGE):
-            # ``serve_load`` carries the identity across a gap and commands nothing.
-            # It belongs to the campaign, and it is not an action to announce.
-            continue
-        entry = grouped.get(campaign_id)
-        if entry is None:
-            entry = {
-                "campaign_id": campaign_id,
-                "purpose": target.get("purpose"),
-                "starts_at": None,
-                "ends_at": None,
-                "objective_kwh": 0.0,
-                "objective_boundary": (
-                    CAMPAIGN_BOUNDARY_METER
-                    if intent == EXECUTION_INTENT_NET_EXPORT
-                    else CAMPAIGN_BOUNDARY_BATTERY
-                ),
-                "expected_value_eur": 0.0,
-                "net_value_eur": 0.0,
-                "will_execute": False,
-                "skip_reason": None,
-                # **What the campaign buys, beside what it moves. beta.55.**
-                #
-                # ``objective_kwh`` above is battery-side and includes free
-                # production: absorption is transparent to a charge run, so a
-                # campaign's span and its objective both cover the whole solar day.
-                # These say how much of it is actually bought, how much arrives free,
-                # and how many separate stretches of buying there are -- the count,
-                # so "one block" is distinguishable from "the first of five" without
-                # publishing an array.
-                #
-                # Campaign-wide on purpose. ``next_grid_purchase_at`` on
-                # ``Next Planned Action`` answers the other question, about one block.
-                "grid_purchase_kwh": 0.0,
-                "production_charge_kwh": None,
-                "grid_purchase_blocks": None,
-                "charge_source": None,
-            }
-            grouped[campaign_id] = entry
-            order.append(campaign_id)
-        start = target.get("window_start")
-        end = target.get("window_end")
-        if isinstance(start, str) and (
-            entry["starts_at"] is None or start < entry["starts_at"]
-        ):
-            entry["starts_at"] = start
-        if isinstance(end, str) and (
-            entry["ends_at"] is None or end > entry["ends_at"]
-        ):
-            entry["ends_at"] = end
-        value = target.get("expected_value_eur")
-        if isinstance(value, (int, float)):
-            entry["expected_value_eur"] += float(value)
-        net_value = target.get("net_value_eur")
-        if isinstance(net_value, (int, float)):
-            entry["net_value_eur"] += float(net_value)
-        export = intent == EXECUTION_INTENT_NET_EXPORT
-        if not export:
-            # The grid share is already frozen on every row, as the import the charge
-            # was predicted to cause. Summing it is the purchase; the remainder of the
-            # objective is production. No new arithmetic and no second source.
-            entry["grid_purchase_kwh"] += sum(
-                float(row.get("grid_authorised_kwh") or 0.0)
-                for row in target.get("quarter_schedule") or ()
-                if row.get("not_executable") is None
-            )
-            # **Combined from the per-run verdicts rather than recomputed.** Each
-            # target already carries ``charge_source`` from the exact marginal import;
-            # a campaign whose runs disagree is mixed by definition, which is the same
-            # answer recomputing the thresholds here would give and one fewer copy of
-            # the rule.
-            source = target.get("charge_source")
-            if isinstance(source, str) and source != ECONOMIC_CHARGE_SOURCE_NONE:
-                current = entry["charge_source"]
-                entry["charge_source"] = (
-                    source
-                    if current is None or current == source
-                    else ECONOMIC_CHARGE_SOURCE_MIXED
-                )
-        for row in target.get("quarter_schedule") or ():
-            refusal = row.get("not_executable")
-            if refusal is not None:
-                # The first refusal is kept, and only while nothing is armable:
-                # a campaign with one skipped row and four good ones executes.
-                if entry["skip_reason"] is None:
-                    entry["skip_reason"] = refusal
-                continue
-            entry["will_execute"] = True
-            key = "grid_export_target_kwh" if export else "battery_kwh"
-            entry["objective_kwh"] += float(row.get(key) or 0.0)
-    upcoming: list[dict[str, Any]] = []
-    for campaign_id in order:
-        entry = grouped[campaign_id]
-        if entry["will_execute"]:
-            entry["skip_reason"] = None
-        entry["objective_kwh"] = _round(entry["objective_kwh"], BATTERY_KWH_PRECISION)
-        if entry["objective_boundary"] == CAMPAIGN_BOUNDARY_BATTERY:
-            purchase = _round(entry["grid_purchase_kwh"], BATTERY_KWH_PRECISION) or 0.0
-            entry["grid_purchase_kwh"] = purchase
-            # Floored at zero: the two are rounded independently, and a rounding
-            # artefact must not publish a negative amount of free production.
-            entry["production_charge_kwh"] = _round(
-                max(0.0, (entry["objective_kwh"] or 0.0) - purchase),
-                BATTERY_KWH_PRECISION,
-            )
-            entry["grid_purchase_blocks"] = len(
-                grid_purchase_blocks(
-                    coordinator.execution_targets, campaign_id=campaign_id
-                )
-            )
-        else:
-            # An export campaign buys nothing, and saying ``0.0`` would invite the
-            # reading that it might have. Absent is the honest answer.
-            entry["grid_purchase_kwh"] = None
-        entry["expected_value_eur"] = _round(
-            entry["expected_value_eur"], ECONOMIC_EUR_PRECISION
-        )
-        entry["net_value_eur"] = _round(entry["net_value_eur"], ECONOMIC_EUR_PRECISION)
-        upcoming.append(entry)
-    upcoming.sort(key=lambda item: item["starts_at"] or "")
-    return upcoming[:MAX_UPCOMING_CAMPAIGNS_PUBLISHED]
 
 
 def _economic_activity(
