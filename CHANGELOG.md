@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Unreleased] - 1.0.0-beta.97.1 (hotfix line)
+
+- Hotfix line opened from main.
+
 ## [1.0.0-beta.97]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.97.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.97.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler, and the legionella protection is unchanged. The self-learning additions only measure and run in shadow: they never change the reserve, the write floor or the dispatch.
