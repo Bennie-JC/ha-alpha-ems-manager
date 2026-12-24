@@ -679,6 +679,11 @@ from .ems.insight.day_history import (
     encode_row,
     fault_causes_from_sections,
 )
+from .ems.insight.meter_basis import (
+    REASON_LOW_COVERAGE,
+    REASON_NO_ALT_SOURCE,
+    meter_basis_diff,
+)
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
     check_campaign,
@@ -1218,9 +1223,15 @@ _PRICE_REFRESH_COOLDOWN_S = 10.0
 #: mis-reading it would be worth a day.
 _OPEN_INTEGRATION_VERSION = 1
 
+#: Closed quarters of meter-basis difference kept for the evidence writer.
+_METER_BASIS_KEEP = 8
+
 #: The accumulators whose partial integral is carried across a graceful stop, and
 #: the key each is stored under. beta.50. See ``_capture_open_integration`` for why
-#: it is all five and why the battery-charge accumulator is not among them.
+#: it is all five and why the battery-charge accumulator is not among them. The
+#: alt-grid pair (``_alt_import_accumulator`` / ``_alt_export_accumulator``, the
+#: meter-basis measurement) is intentionally excluded: a restart inside a quarter
+#: gives that quarter ``low_coverage``, never a wrong value.
 _OPEN_INTEGRATION_SLOTS: tuple[tuple[str, str], ...] = (
     ("house", "_accumulator"),
     ("ev", "_ev_accumulator"),
@@ -2850,6 +2861,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: reason about it again -- the same rule ``PowerFlows`` exists to enforce.
         self._grid_import_accumulator: QuarterAccumulator | None = None
         self._grid_export_accumulator: QuarterAccumulator | None = None
+        # Meter-basis measurement: a second grid source (alt entity) integrated
+        # next to P1. Not in _OPEN_INTEGRATION_SLOTS on purpose.
+        self._alt_import_accumulator: QuarterAccumulator | None = None
+        self._alt_export_accumulator: QuarterAccumulator | None = None
+        #: Closed quarters' (P1 - alt) net import, keyed by quarter start (UTC).
+        self._meter_basis_diffs: dict[datetime, tuple[float | None, str | None]] = {}
         #: Sub-meter energy per classified device role (EMS-NG, additive evidence).
         self._role_entities: dict[str, tuple[str, ...]] = {}
         #: Role statistics skipped at setup: no power mapping and a non-power state.
@@ -4284,6 +4301,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._grid_export_accumulator = (
             QuarterAccumulator(tz, sanitizer=sanitize_load_w)
             if self.config.grid_power_entity
+            else None
+        )
+        self._alt_import_accumulator = (
+            QuarterAccumulator(tz, sanitizer=sanitize_load_w)
+            if self.config.grid_power_alt_entity
+            else None
+        )
+        self._alt_export_accumulator = (
+            QuarterAccumulator(tz, sanitizer=sanitize_load_w)
+            if self.config.grid_power_alt_entity
             else None
         )
         self._role_entities = role_entities(ev_options(self), self.hass)
@@ -12359,6 +12386,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 moment, None if flows is None else flows.grid_export_w
             )
 
+        self._sample_meter_basis(moment, grid_import_results, grid_export_results)
+
         role_results = sample_roles(
             self.hass, self._role_accumulators, self._role_entities, moment
         )
@@ -12400,6 +12429,42 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             grid_export_results,
             role_results,
         )
+
+    def _sample_meter_basis(
+        self,
+        moment: datetime,
+        p1_import: list[QuarterResult],
+        p1_export: list[QuarterResult],
+    ) -> None:
+        """Feed the alt grid source and pair closed quarters with P1 by start."""
+        alt_in = self._alt_import_accumulator
+        alt_out = self._alt_export_accumulator
+        alt_entity = self.config.grid_power_alt_entity
+        if alt_in is None or alt_out is None or not alt_entity:
+            return
+        flows = self.read_flows(grid_entity=alt_entity)
+        alt_import = alt_in.add_sample(
+            moment, None if flows is None else flows.grid_import_w
+        )
+        alt_export = alt_out.add_sample(
+            moment, None if flows is None else flows.grid_export_w
+        )
+        by_start = [
+            {r.start_utc: r for r in results}
+            for results in (p1_import, p1_export, alt_import, alt_export)
+        ]
+        for start in sorted(set().union(*by_start)):
+            self._meter_basis_diffs[start] = meter_basis_diff(
+                *(group.get(start) for group in by_start)
+            )
+        for old in sorted(self._meter_basis_diffs)[:-_METER_BASIS_KEEP]:
+            del self._meter_basis_diffs[old]
+
+    def meter_basis_for(self, slot_start: datetime) -> tuple[float | None, str | None]:
+        """``(kwh, reason)`` of a closed quarter; never 0 for a missing one."""
+        if not self.config.grid_power_alt_entity:
+            return None, REASON_NO_ALT_SOURCE
+        return self._meter_basis_diffs.get(slot_start, (None, REASON_LOW_COVERAGE))
 
     @callback
     def _reconcile_ev_counter(
