@@ -5,12 +5,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-
-import pytest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
