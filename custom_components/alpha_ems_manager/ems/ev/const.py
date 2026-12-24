@@ -122,3 +122,11 @@ IMPORT_LIMIT_MARGIN: Final = 0.9
 
 #: Cycles of measured car power the median cap of the shadow plan looks back over.
 EV_POWER_SAMPLES: Final = 5
+
+#: Why ``counter_delta_kwh_today`` is ``None`` (diagnostics only, no notification).
+COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET: Final = "energy_entity_unset"
+COUNTER_DELTA_REASON_NO_READING_TODAY: Final = "no_reading_today"
+COUNTER_DELTA_REASONS: Final = (
+    COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
+    COUNTER_DELTA_REASON_NO_READING_TODAY,
+)

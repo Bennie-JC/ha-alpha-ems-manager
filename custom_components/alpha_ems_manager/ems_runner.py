@@ -4437,6 +4437,7 @@ class ShadowRunner:
                 "expected_cost_eur": getattr(view, "expected_cost_eur", None),
                 "registered_kwh_today": recon.get("registered_kwh_today"),
                 "counter_delta_kwh_today": recon.get("counter_delta_kwh_today"),
+                "counter_delta_reason": recon.get("counter_delta_reason"),
             }
         )
         return block
