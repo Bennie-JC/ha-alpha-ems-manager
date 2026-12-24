@@ -258,6 +258,7 @@ level (a cash amount) or a delta (a saving or return against a baseline); do not
 | `plain_self_consumption_cost_eur` | delta | evaluation path | simulated plain self-consumption | negative of a net return |
 | `cash_saving_eur` | delta | P1 meter (days with `baseline_meter_basis` = `p1`); house load for earlier days | saving against the net-return baseline | return |
 | `delta_basis_gap_eur` | delta | P1 ledger against inverter-basis evaluation path; carries the meter-basis difference | `cash_saving_eur + actual_net_cost_eur` | return |
+| `battery_standby_kwh` / `battery_standby_eur` | information | raw battery energy in quarters without an EMS command | net charge minus discharge (kWh) and its EUR at each quarter's import price; positive = cost, like `conversion_loss_eur`; already inside `cash_saving_eur`, shown and never subtracted again; none without raw values (EUR also none when a quarter has no price) | kWh / EUR |
 | `meter_basis_diff_kwh` / `meter_basis_diff_eur` | information | P1 meter minus inverter grid register | day sum of the quarter differences (kWh, priced EUR); information only, in no sum; explains `delta_basis_gap_eur` on days sealed on the P1 basis; none without quarter values | kWh / EUR |
 | `baseline_gap_eur` (legacy) | mixed: delta minus level | house load and AC load | only on rows sealed before `delta_basis_gap_eur`; new rows hold none | return |
 | `net_result_eur` | delta | sealed LP day | savings + export gain - wear + stored value | return |

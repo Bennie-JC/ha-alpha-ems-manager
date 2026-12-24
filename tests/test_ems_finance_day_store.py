@@ -79,6 +79,26 @@ async def test_meter_basis_diff_survives_restart_and_completes_once(
     assert "meter_basis_diff_eur" in _LATE_FIELDS
 
 
+async def test_battery_standby_survives_restart_and_is_a_late_field(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager.ems_finance_day_store import _LATE_FIELDS
+
+    store = await _restart(hass)
+    row = {
+        **_row("2026-06-01", 1),
+        "battery_standby_kwh": 0.02,
+        "battery_standby_eur": 0.006,
+    }
+    assert store.put_row("2026-06-01", row)
+    await store.async_flush()
+    got = (await _restart(hass)).get_row("2026-06-01")
+    assert got["battery_standby_kwh"] == 0.02
+    assert got["battery_standby_eur"] == 0.006
+    assert "battery_standby_kwh" in _LATE_FIELDS
+    assert "battery_standby_eur" in _LATE_FIELDS
+
+
 async def test_finance_rows_survive_schema_upgrade(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:

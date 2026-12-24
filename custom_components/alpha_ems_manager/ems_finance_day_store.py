@@ -74,6 +74,8 @@ _LATE_FIELDS = (
     "load_basis_offset_eur",
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
+    "battery_standby_kwh",
+    "battery_standby_eur",
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",

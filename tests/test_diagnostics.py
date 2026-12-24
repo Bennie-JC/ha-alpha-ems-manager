@@ -3804,6 +3804,8 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "fault_causes",
             "meter_basis_diff_kwh",
             "meter_basis_diff_eur",
+            "battery_standby_kwh",
+            "battery_standby_eur",
         )
     )
     names.update(FAULT_CAUSES)
@@ -4377,6 +4379,25 @@ def test_diagnostics_finance_days_shows_the_meter_basis_diff() -> None:
     assert rows[0]["meter_basis_diff_kwh"] == 0.96
     assert rows[0]["meter_basis_diff_eur"] == 0.24
     assert rows[1].get("meter_basis_diff_kwh") is None
+
+
+def test_diagnostics_finance_days_shows_the_battery_standby() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_FINANCE_ROWS[0],
+        "battery_standby_kwh": 0.02,
+        "battery_standby_eur": 0.006,
+    }
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore([row, _FINANCE_ROWS[1]])
+    )
+    rows = _finance_days_block(coord)["rows"]
+    assert rows[0]["battery_standby_kwh"] == 0.02
+    assert rows[0]["battery_standby_eur"] == 0.006
+    assert rows[1].get("battery_standby_kwh") is None
 
 
 def test_diagnostics_finance_days_shows_the_sealed_baseline_meter_basis() -> None:

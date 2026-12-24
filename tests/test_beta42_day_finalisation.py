@@ -1187,6 +1187,118 @@ def test_day_meter_basis_diff_tolerates_bad_sections() -> None:
     assert _day_meter_basis_diff(nan) == (None, None)
 
 
+def _quarter_standby(coordinator, iso, entries):
+    """Put ``entries`` (charge, discharge, command, price) as quarters of ``iso``."""
+    quarters = {
+        f"{iso}T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00": {
+            "raw_battery_charge_kwh": charge,
+            "raw_battery_discharge_kwh": discharge,
+            "raw_battery_command": command,
+            "price": price,
+        }
+        for i, (charge, discharge, command, price) in enumerate(entries)
+    }
+    store = coordinator.evidence_store
+    real = store.get_day
+
+    def get_day(day):
+        if day == iso:
+            return {**(real(day) or {}), "quarter_history": {"quarters": quarters}}
+        return real(day)
+
+    store.get_day = get_day
+
+
+async def _seal_with_standby(sealable, entries):
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    _quarter_standby(coordinator, iso, entries)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    return coordinator.finance_day_store.get_row(iso)
+
+
+async def test_sealed_row_carries_the_battery_standby(sealable) -> None:
+    """AC-1/AC-3/AC-6: 0.43 charge, 0.41 discharge at 0.30 give 0.02 / +0.006."""
+    row = await _seal_with_standby(
+        sealable,
+        [
+            (0.43, 0.0, False, 0.30),
+            (0.0, 0.41, False, 0.30),
+            # A quarter with an EMS command contributes nothing.
+            (5.0, 0.0, True, 0.30),
+            # No raw flow: not counted.
+            (None, None, None, 0.30),
+        ],
+    )
+    assert row["battery_standby_kwh"] == pytest.approx(0.02)
+    assert row["battery_standby_eur"] == pytest.approx(0.006)
+    # Same values as test_sealed_row_carries_the_load_basis_offset.
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
+    # AC-2: same sign as the conversion loss for a net-charging day.
+    assert row["conversion_loss_eur"] > 0
+    assert row["battery_standby_eur"] > 0
+
+
+async def test_sealed_row_net_discharging_standby_is_negative(sealable) -> None:
+    row = await _seal_with_standby(sealable, [(0.1, 0.4, False, 0.30)])
+    assert row["battery_standby_kwh"] == pytest.approx(-0.3)
+    assert row["battery_standby_eur"] == pytest.approx(-0.09)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [[], [(None, None, None, 0.3)] * 3, [(1.0, 0.0, True, 0.3)] * 3],
+)
+async def test_sealed_row_without_raw_values_holds_none_not_zero(
+    sealable, entries
+) -> None:
+    """AC-3/AC-4: no contributing quarter gives None, not 0."""
+    row = await _seal_with_standby(sealable, entries)
+    assert row["battery_standby_kwh"] is None
+    assert row["battery_standby_eur"] is None
+
+
+async def test_sealed_row_missing_price_blanks_only_the_eur(sealable) -> None:
+    """AC-5: one unpriced contributing quarter gives eur None, kWh stays."""
+    row = await _seal_with_standby(
+        sealable, [(0.43, 0.0, False, 0.30), (0.0, 0.41, False, None)]
+    )
+    assert row["battery_standby_kwh"] == pytest.approx(0.02)
+    assert row["battery_standby_eur"] is None
+
+
+def test_day_battery_standby_tolerates_bad_sections() -> None:
+    from custom_components.alpha_ems_manager.coordinator import _day_battery_standby
+
+    for bad in (
+        None,
+        {},
+        {"quarter_history": None},
+        {"quarter_history": {"quarters": []}},
+    ):
+        assert _day_battery_standby(bad) == (None, None)
+    nan = {
+        "quarter_history": {
+            "quarters": {
+                "a": {
+                    "raw_battery_command": False,
+                    "raw_battery_charge_kwh": float("nan"),
+                    "raw_battery_discharge_kwh": 0.0,
+                    "price": 0.3,
+                }
+            }
+        }
+    }
+    assert _day_battery_standby(nan) == (None, None)
+
+
 def test_load_basis_offset_is_the_loss_priced_per_quarter_regime(sealable) -> None:
     """Per quarter: house-load cash minus AC-load cash, by hand.
 

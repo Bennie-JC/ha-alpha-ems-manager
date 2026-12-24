@@ -97,6 +97,15 @@ the quarter's import price (quarters without a value are skipped). They are info
 no sum, not in `sum_check`, `cash_saving_eur` or `net_result_eur`. On days sealed on the P1 basis
 they explain `delta_basis_gap_eur`. `None` when no quarter of the day has a value (never 0); old
 rows decode them as `None`.
+Battery standby: `battery_standby_kwh` is the day sum of the raw battery charge minus discharge
+(signed net) of the quarters without an EMS command; `battery_standby_eur` prices each quarter's
+net at its own import price. Sign: positive = cost, the same convention as `conversion_loss_eur`
+and `wear_eur` (a net-charging standby day is positive, a net-discharging one negative). Quarters
+with an EMS command contribute nothing. It is information only: already inside the P1-basis
+`cash_saving_eur`, so it is shown and never subtracted again; in no sum, not in `sum_check` or
+`net_result_eur`. `battery_standby_kwh` is `None` (never 0) without raw values;
+`battery_standby_eur` is `None` when any contributing quarter has no price; old rows decode both
+as `None`.
 Boiler energy and cost: `boiler_kwh` is the measured boiler sub-meter energy of the day
 (sum of the boiler role quarters). `boiler_cost_eur` is REALISED: the sum of each
 quarter's kWh times that quarter's all-in import price. `boiler_flat_cost_eur` is a

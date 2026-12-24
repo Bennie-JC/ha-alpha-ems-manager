@@ -268,6 +268,7 @@ baseline); meng ze niet.
 | `plain_self_consumption_cost_eur` | delta | evaluatiepad | gesimuleerde gewone eigenverbruik | negatief van een nettoopbrengst |
 | `cash_saving_eur` | delta | P1-meter (dagen met `baseline_meter_basis` = `p1`); huisload voor eerdere dagen | besparing ten opzichte van de nettoopbrengstbaseline | opbrengst |
 | `delta_basis_gap_eur` | delta | P1-ledger tegenover evaluatiepad op omvormerbasis; bevat het verschil tussen de meterbases | `cash_saving_eur + actual_net_cost_eur` | opbrengst |
+| `battery_standby_kwh` / `battery_standby_eur` | informatie | ruwe batterij-energie in kwartieren zonder EMS-commando | netto laden min ontladen (kWh) en de EUR tegen de importprijs van elk kwartier; positief = kosten, zoals `conversion_loss_eur`; zit al in `cash_saving_eur`, getoond en nooit nogmaals afgetrokken; geen waarde zonder ruwe waarden (EUR ook geen waarde bij een kwartier zonder prijs) | kWh / EUR |
 | `meter_basis_diff_kwh` / `meter_basis_diff_eur` | informatie | P1-meter min netregister omvormer | daggetal van de kwartierverschillen (kWh, geprijsd EUR); alleen informatie, in geen enkele som; verklaart `delta_basis_gap_eur` op dagen verzegeld op P1-basis; geen waarde zonder kwartierwaarden | kWh / EUR |
 | `baseline_gap_eur` (legacy) | gemengd: delta min niveau | huisload en AC-load | alleen op rijen van vóór `delta_basis_gap_eur`; nieuwe rijen hebben geen waarde | opbrengst |
 | `net_result_eur` | delta | verzegelde LP-dag | besparing + exportwinst - slijtage + opgeslagen waarde | opbrengst |
