@@ -1378,6 +1378,9 @@ BOILER_EFFICIENT_BAND_C: Final = 55.0
 # compared (the cloud attribute can lag behind the write).
 BOILER_READBACK_GRACE_S: Final = 300.0
 BOILER_ABOVE_BAND_DEFAULT_FACTOR: Final = 0.03
+#: Minimum confidence of both learned band values before the learned above-band
+#: factor replaces the default.
+BOILER_ABOVE_BAND_MIN_CONFIDENCE: Final = 0.5
 MIN_BOILER_POWER_MAX_KW: Final = 0.5
 MAX_BOILER_POWER_MAX_KW: Final = 10.0
 MIN_BOILER_VOLUME_L: Final = 50
