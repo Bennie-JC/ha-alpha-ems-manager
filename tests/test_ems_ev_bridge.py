@@ -153,6 +153,38 @@ def test_stale_soc_without_fallback_is_visible_in_the_shadow():
     assert coord.ems_shadow.ev_plan.diagnostics()["plan_reason"] == "soc_stale"
 
 
+def test_stale_soc_fallback_through_the_runner_after_the_wait():
+    from datetime import UTC, datetime, timedelta
+
+    def cycle(coord, at):
+        asyncio.run(coord.ems_shadow.async_run(coord, at, _view()))
+
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    base = {
+        **OPTS,
+        "ev_soc_entity": "sensor.soc",
+        "ev_battery_kwh": 50.0,
+        "ev_unknown_soc_min_target": 0.5,
+        "ev_unknown_soc_wait_min": 30.0,
+    }
+    for opts, want in (
+        (base, "soc_fallback_min_target"),
+        ({k: v for k, v in base.items() if "unknown" not in k}, "soc_stale"),
+    ):
+        coord, _ = _ev_coordinator("on", opts)
+        coord.hass.states.get.side_effect = _entity_states(
+            {"binary_sensor.stub_charger": ("on", old), "sensor.soc": ("50", old)}
+        )
+        cycle(coord, NOW)  # plug-in seen: the wait starts
+        assert coord.ems_shadow.ev_reason == "soc_stale"
+        cycle(coord, NOW + timedelta(minutes=31))
+        assert coord.ems_shadow.ev_reason == want
+        diag = coord.ems_shadow.ev_plan.diagnostics()
+        assert diag["plan_reason"] == want
+        if want != "soc_stale":
+            assert diag["need_source"] == "unknown_soc_min_target"
+
+
 def _suspended_run(monkeypatch, outage_state):
     """Run one cycle with the LP suspended; return the EV write and boiler spies."""
     from unittest.mock import AsyncMock

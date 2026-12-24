@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import replace
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -289,3 +289,53 @@ def test_window_with_too_little_room_is_capped():
     opts = {**OPTS, "ev_window_start": "12:00:00", "ev_window_end": "12:30:00"}
     r = ev_spec_from_state(opts, EvState(True), now)
     assert r.reason == "capped" and r.window_source == "option"
+
+
+FALLBACK_OPTS = {
+    **SOC_OPTS,
+    "ev_unknown_soc_min_target": 0.5,
+    "ev_unknown_soc_wait_min": 30.0,
+}
+
+
+def _since(minutes):
+    return NOW - timedelta(minutes=minutes)
+
+
+def test_fallback_off_keeps_soc_stale_no_plan():
+    st = EvState(True, soc_health="stale", connected_since=_since(600))
+    r = ev_spec_from_state(SOC_OPTS, st, NOW)
+    assert (r.spec, r.reason) == (None, "soc_stale")
+
+
+def test_fallback_waits_after_plug_in():
+    st = EvState(True, soc_health="stale", connected_since=_since(10))
+    r = ev_spec_from_state(FALLBACK_OPTS, st, NOW)
+    assert (r.spec, r.reason) == (None, "soc_stale")
+    r = ev_spec_from_state(FALLBACK_OPTS, EvState(True, soc_health="stale"), NOW)
+    assert (r.spec, r.reason) == (None, "soc_stale")
+
+
+def test_fresh_soc_after_plug_in_uses_normal_plan():
+    st = EvState(True, soc=20.0, soc_health="ok", connected_since=_since(600))
+    r = ev_spec_from_state(FALLBACK_OPTS, st, NOW)
+    assert r.reason is None and r.source == "soc"
+    assert r.spec.soft_target_kwh == pytest.approx(30.0)
+
+
+@pytest.mark.parametrize("health", ["stale", "unavailable"])
+def test_fallback_plans_towards_minimum_target_after_wait(health):
+    st = EvState(True, soc_health=health, connected_since=_since(31))
+    r = ev_spec_from_state(FALLBACK_OPTS, st, NOW)
+    assert r.reason == "soc_fallback_min_target"
+    assert r.source == "unknown_soc_min_target"
+    assert r.spec.soft_target_kwh == pytest.approx(25.0)  # 0.5 * 50 kWh
+
+
+def test_fallback_never_exceeds_target_soc_and_skips_implausible():
+    opts = {**FALLBACK_OPTS, "ev_unknown_soc_min_target": 0.95}
+    st = EvState(True, soc_health="stale", connected_since=_since(60))
+    r = ev_spec_from_state(opts, st, NOW)
+    assert r.spec.soft_target_kwh == pytest.approx(40.0)  # target 0.8 * 50
+    st = EvState(True, soc_health="implausible", connected_since=_since(60))
+    assert ev_spec_from_state(FALLBACK_OPTS, st, NOW).reason == "soc_implausible"

@@ -492,6 +492,8 @@
           "ev_manual_km": "Manual distance need",
           "ev_kwh_per_100km": "Consumption",
           "ev_grid_import_limit_kw": "Grid import limit",
+          "ev_unknown_soc_min_target": "Minimum target when SoC unknown",
+          "ev_unknown_soc_wait_min": "Fresh-SoC wait after plug-in",
           "clear_ev_power_entity": "Clear: EV charger power (optional)",
           "clear_ev_departure_mon": "Clear: Departure Monday",
           "clear_ev_departure_tue": "Clear: Departure Tuesday",
@@ -505,7 +507,9 @@
           "clear_ev_manual_kwh": "Clear: Manual energy need",
           "clear_ev_manual_km": "Clear: Manual distance need",
           "clear_ev_kwh_per_100km": "Clear: Consumption",
-          "clear_ev_grid_import_limit_kw": "Clear: Grid import limit"
+          "clear_ev_grid_import_limit_kw": "Clear: Grid import limit",
+          "clear_ev_unknown_soc_min_target": "Clear: Minimum target when SoC unknown",
+          "clear_ev_unknown_soc_wait_min": "Clear: Fresh-SoC wait"
         },
         "data_description": {
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
@@ -542,6 +546,8 @@
           "ev_manual_km": "Optional. Distance to be driven, used only when no state-of-charge sensor is set. Needs the consumption.",
           "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
           "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging.",
+          "ev_unknown_soc_min_target": "Optional, off by default. Stale or missing SoC after the wait: plan up to this % of the battery (assumes empty).",
+          "ev_unknown_soc_wait_min": "Optional. Minutes after plug-in to wait for a fresh state of charge before the minimum target applies. Default 30.",
           "clear_ev_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_departure_mon": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_departure_tue": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -555,7 +561,9 @@
           "clear_ev_manual_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_manual_km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_kwh_per_100km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
-          "clear_ev_grid_import_limit_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
+          "clear_ev_grid_import_limit_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_unknown_soc_min_target": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_unknown_soc_wait_min": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "energy": {

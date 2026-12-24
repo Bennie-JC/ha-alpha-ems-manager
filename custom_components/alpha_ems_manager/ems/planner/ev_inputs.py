@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -101,6 +101,8 @@ class EvState:
     running_since: datetime | None = None
     #: Grid kWh delivered by the running session since the SoC reading.
     delivered_kwh: float = 0.0
+    #: When the car was first seen connected in this plug-in (runner), else None.
+    connected_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +242,33 @@ def _soc_fraction(
     return state.soc / 100.0, None
 
 
+def _unknown_soc_fallback_kwh(
+    options: Mapping[str, Any], state: EvState, now: datetime, soc_reason: str | None
+) -> float | None:
+    """Energy (kWh) of the minimum-target fallback, or ``None`` when not active.
+
+    Active only when the option is set, the SoC is stale or missing, the battery
+    size is known and the wait after plug-in has passed. The car is then assumed
+    empty and planned up to the minimum target (an upper bound on the need).
+    """
+    if soc_reason not in (ev_c.REASON_SOC_STALE, ev_c.REASON_SOC_UNAVAILABLE):
+        return None
+    target = _number(options.get(ev_c.CONF_EV_UNKNOWN_SOC_MIN_TARGET))
+    battery = _number(options.get(ev_c.CONF_EV_BATTERY_KWH))
+    if target is None or not 0 < target <= 1 or battery is None or battery <= 0:
+        return None
+    wait = _number(options.get(ev_c.CONF_EV_UNKNOWN_SOC_WAIT_MIN))
+    if wait is None or wait < 0:
+        wait = ev_c.DEFAULT_EV_UNKNOWN_SOC_WAIT_MIN
+    since = state.connected_since
+    if since is None or (now - since).total_seconds() < wait * 60.0:
+        return None
+    limit = _number(options.get(ev_c.CONF_EV_TARGET_SOC))
+    if limit is None:
+        limit = ev_c.DEFAULT_EV_TARGET_SOC
+    return min(target, limit) * battery
+
+
 def ev_spec_from_state(
     options: Mapping[str, Any],
     state: EvState | None,
@@ -291,9 +320,12 @@ def ev_spec_from_state(
     source: str | None = None
     per_pct: float | None = None
     min_kwh = 0.0
+    fallback_kwh: float | None = None
     if soft_mode:
         if soc is None and not manual:
-            return EvInputs(None, soc_reason or ev_c.REASON_NO_INPUT)
+            fallback_kwh = _unknown_soc_fallback_kwh(options, state, now, soc_reason)
+            if fallback_kwh is None:
+                return EvInputs(None, soc_reason or ev_c.REASON_NO_INPUT)
         need_args: dict[str, Any] = {
             "soc": soc,
             "target_soc": options.get(
@@ -309,7 +341,13 @@ def ev_spec_from_state(
             "kwh_per_100km": options.get(ev_c.CONF_EV_KWH_PER_100KM),
             "kwh_per_pct": learned_kwh_per_pct,
         }
-        need = required_energy_kwh(**need_args)
+        if fallback_kwh is not None:
+            need = replace(
+                required_energy_kwh(**{**need_args, "manual_kwh": fallback_kwh}),
+                source=ev_c.SOURCE_UNKNOWN_SOC_MIN_TARGET,
+            )
+        else:
+            need = required_energy_kwh(**need_args)
         if need.source == ev_c.SOURCE_NONE or need.reason not in (
             ev_c.REASON_OK,
             ev_c.REASON_ALREADY_AT_TARGET,
@@ -395,6 +433,8 @@ def ev_spec_from_state(
         reason = REASON_CHARGE_NOW_PARTIAL
     elif by_limit:
         reason = ev_c.REASON_CAPPED_BY_IMPORT_LIMIT
+    elif fallback_kwh is not None:
+        reason = ev_c.REASON_SOC_FALLBACK_MIN_TARGET
     elif soc_reason is not None:
         reason = soc_reason
     elif spec.infeasible_reason is not None:

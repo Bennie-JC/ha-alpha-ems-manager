@@ -359,6 +359,8 @@ from .ems.ev.const import (
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_TARGET_SOC,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+    CONF_EV_UNKNOWN_SOC_WAIT_MIN,
     CONF_EV_WINDOW_END,
     CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
@@ -1073,8 +1075,14 @@ _EV_VEHICLE_KEYS = (
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
     CONF_EV_GRID_IMPORT_LIMIT_KW,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+    CONF_EV_UNKNOWN_SOC_WAIT_MIN,
 )
-_EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
+_EV_PERCENT_KEYS = (
+    *_EV_SOC_KEYS,
+    CONF_EV_CHARGE_EFFICIENCY,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+)
 #: EV keys with a clear checkbox: the optional vehicle fields and the charger
 #: power entity. The other vehicle fields always carry a form default.
 _EV_CLEARABLE = (
@@ -1086,6 +1094,8 @@ _EV_CLEARABLE = (
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
     CONF_EV_GRID_IMPORT_LIMIT_KW,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+    CONF_EV_UNKNOWN_SOC_WAIT_MIN,
 )
 
 
@@ -1198,6 +1208,26 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                         CONF_EV_GRID_IMPORT_LIMIT_KW,
                         _number_selector(
                             minimum=0.0, maximum=100.0, step=0.1, unit="kW"
+                        ),
+                    ),
+                    (
+                        vol.Optional(
+                            CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+                            description={
+                                "suggested_value": (
+                                    pct(CONF_EV_UNKNOWN_SOC_MIN_TARGET, 0.0)
+                                    if current(CONF_EV_UNKNOWN_SOC_MIN_TARGET)
+                                    is not None
+                                    else None
+                                )
+                            },
+                        ),
+                        _number_selector(minimum=1.0, maximum=100.0, step=1, unit="%"),
+                    ),
+                    optional(
+                        CONF_EV_UNKNOWN_SOC_WAIT_MIN,
+                        _number_selector(
+                            minimum=0.0, maximum=1440.0, step=1, unit="min"
                         ),
                     ),
                 ]

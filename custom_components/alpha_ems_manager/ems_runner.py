@@ -3307,6 +3307,8 @@ class ShadowRunner:
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
+    #: First cycle of the current plug-in (``None`` while not connected).
+    _ev_connected_since: datetime | None = None
     _ev_soc_age_source: str | None = None
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
@@ -5352,8 +5354,14 @@ class ShadowRunner:
                     # Our own lower limit shapes the measured power: forget it so
                     # the median is measured afresh once the limit is raised.
                     self._ev_power_samples.clear()
+                if state.connected is True:
+                    if self._ev_connected_since is None:
+                        self._ev_connected_since = now
+                elif state.connected is False:
+                    self._ev_connected_since = None
                 state = replace(
                     state,
+                    connected_since=self._ev_connected_since,
                     charge_now=bool(getattr(coordinator, "ev_charge_now", False)),
                     limit_lowered_by_ems=lowered,
                     power_median_kw=(
