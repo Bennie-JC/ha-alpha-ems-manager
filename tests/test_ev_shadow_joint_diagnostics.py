@@ -25,7 +25,7 @@ OK = sj.ShadowJointResult(
     battery_discharge_kwh=1.5,
     export_kwh=4.0,
     dead_band_steps=[1, 2, 3],
-    need_source="soc",
+    need_source="learned_efficiency",
     import_limit_kw=11.0,
     import_limit_source="option",
 )
@@ -98,7 +98,7 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "battery_discharge_kwh": 1.5,
         "export_kwh": 4.0,
         "dead_band_count": 3,
-        "need_source": "soc",
+        "need_source": "learned_efficiency",
         "import_limit_kw": 11.0,
         "import_limit_source": "option",
         "import_limit_hint": None,

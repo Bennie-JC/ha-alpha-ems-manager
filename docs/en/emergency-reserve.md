@@ -192,7 +192,9 @@ real consumption during an outage can differ.
 
 The last daily financial raise slot is kept for a hold worth at least 0.10 euro and lasting at
 least 60 minutes (or one that protects a planned charge). A hold refused for that reason is
-counted under the `hold_last_slot_reserved` key of `hold_skips`, once per window.
+counted under the `hold_last_slot_reserved` key of `hold_skips`, once per window. A hold that
+was running before a restart and is restored from storage is not refused by this rule or by
+the minimum-benefit rule in the first plan round after the restart.
 
 ## Privacy
 
