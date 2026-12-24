@@ -630,7 +630,11 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.ev.connection import ConnectionTracker
-from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
+from .ems.ev.const import (
+    CONF_EV_ENERGY_ADDED_ENTITY,
+    COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
+    COUNTER_DELTA_REASON_NO_READING_TODAY,
+)
 from .ems.ev.sessions import (
     MIN_CHARGING_KW,
     ChargeSession,
@@ -4145,10 +4149,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # refresh raise inside the daily budget (a slot is kept back for it
             # by the charge-following keep above). Each raise still ends at
             # most FINANCIAL_MAX_RAISE_S after it is written.
+            # A refresh that needs no register write (the raise is already in
+            # place at its level) only moves the anchor and the end forward, so
+            # a spent budget does not release it; one that needs a write stays
+            # bound to the budget.
             if (
                 writer is None
                 or next_value_discharge(rows, now) is None
-                or not writer.financial_raise_allowed(True, now.timestamp())
+                or (
+                    not writer.financial_raise_allowed(True, now.timestamp())
+                    and writer.financial_target_needs_write(target, soc)
+                )
             ):
                 return {}
             anchor = self._financial_anchor = now
@@ -12765,12 +12776,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:
             _LOGGER.debug("EV session recording failed", exc_info=True)
 
-    def ev_counter_reconciliation(self) -> dict[str, float | None]:
+    def ev_counter_reconciliation(self) -> dict[str, float | str | None]:
         """Return today's integrated EV energy and the counter's delta.
 
         ``registered_kwh_today`` is the sum of accepted integrated quarters
         (``None`` without an EV power source); ``counter_delta_kwh_today`` is
         ``None`` while the counter is missing or unreadable, and never negative.
+        ``counter_delta_reason`` says why it is ``None`` (``None`` when known).
         """
         today = dt_util.now().date()
         registered = (
@@ -12778,9 +12790,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._ev_accumulator is None
             else self._ev_registered_kwh.get(today, 0.0)
         )
+        delta = self._ev_counter.delta_kwh(today)
+        reason: str | None = None
+        if delta is None:
+            reason = (
+                COUNTER_DELTA_REASON_NO_READING_TODAY
+                if self.config.ev_energy_added_entity
+                else COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET
+            )
         return {
             "registered_kwh_today": registered,
-            "counter_delta_kwh_today": self._ev_counter.delta_kwh(today),
+            "counter_delta_kwh_today": delta,
+            "counter_delta_reason": reason,
         }
 
     @callback

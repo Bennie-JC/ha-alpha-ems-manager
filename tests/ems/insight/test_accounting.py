@@ -419,3 +419,12 @@ def test_step_flow_round_trips_baseline_load_and_reads_legacy_dicts():
     legacy = step_flow_to_dict(_p1_step(1.0, 0.0, 1.0, 0.0))
     assert "baseline_load_kwh" not in legacy
     assert step_flow_from_dict(legacy).baseline_load_kwh is None
+
+
+@pytest.mark.parametrize(
+    ("price", "rt", "expected"),
+    [(0.40, 81.0, 0.36), (0.40, None, 0.40), (-0.1, 81.0, 0.0)],
+)
+def test_stored_value_pinned_for_cycle_settlement(price, rt, expected):
+    """cycle_settlement derives its delivered value from this exact figure."""
+    assert stored_value_eur_kwh(price, rt, None) == pytest.approx(expected)

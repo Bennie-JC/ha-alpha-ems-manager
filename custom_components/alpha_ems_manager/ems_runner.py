@@ -227,6 +227,7 @@ from .ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.decision_row import append_hold
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
     MAX_STATE_CHARS,
@@ -258,6 +259,7 @@ from .ems.insight.evidence_sections import (
     quarter_key,
 )
 from .ems.insight.explain import Action, holding_benefit_explanation
+from .ems.insight.hold_settlement import HoldDecision, encode_settlement, settle_hold
 from .ems.insight.plan_execution import (
     ACTION_NATIVE,
     STEERING_LP,
@@ -3764,6 +3766,73 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
 
+    #: The hold in progress (start quarter, day, SoC, DC kWh) or ``None``.
+    _hold_open: dict[str, Any] | None = None
+
+    def _track_hold(
+        self, coordinator: Any, problem: Any, action: Any, now: datetime | None
+    ) -> None:
+        """Capture, settle and store hold periods (shadow; never raises).
+
+        Read-only on the plan: copies values the round already has. A failure
+        only logs and never reaches the control path.
+        """
+        try:
+            base = dt_util.utcnow() if now is None else now
+            if action is Action.HOLD:
+                self._hold_capture(coordinator, problem, base)
+            elif self._hold_open is not None:
+                self._hold_close(coordinator, base)
+        except Exception:
+            _LOGGER.debug("Hold capture failed", exc_info=True)
+
+    def _hold_capture(self, coordinator: Any, problem: Any, now: datetime) -> None:
+        if self._hold_open is not None:
+            return
+        battery = problem.battery
+        floor_kwh = float(battery.capacity_kwh) * float(battery.min_soc_frac)
+        read_soc = getattr(coordinator, "_read_soc_percent", None)
+        self._hold_open = {
+            "start": _quarter_floor(now).isoformat(),
+            "day": dt_util.as_local(now).date().isoformat(),
+            "soc": read_soc() if callable(read_soc) else None,
+            "kwh": max(0.0, float(problem.soc0_kwh) - floor_kwh),
+            "wear": float(battery.wear_eur_per_dc_kwh),
+        }
+
+    def _hold_close(self, coordinator: Any, now: datetime) -> None:
+        opened, self._hold_open = self._hold_open, None
+        if opened is None:
+            return
+        read_soc = getattr(coordinator, "_read_soc_percent", None)
+        decision = HoldDecision(
+            start_quarter=opened["start"],
+            end_quarter=_quarter_floor(now).isoformat(),
+            soc_start_pct=opened["soc"],
+            soc_end_pct=read_soc() if callable(read_soc) else None,
+            hold_kwh=opened["kwh"],
+        )
+        prices = {
+            start.isoformat(): exp
+            for start, (_imp, exp) in self._quarter_prices(coordinator).items()
+        }
+        config = getattr(coordinator, "config", None)
+        settlement = settle_hold(
+            decision,
+            prices,
+            opened["wear"],
+            getattr(config, "battery_round_trip_efficiency_percent", None),
+        )
+        self._hold_write(coordinator, opened["day"], encode_settlement(settlement))
+
+    @staticmethod
+    def _hold_write(coordinator: Any, day: str, entry: dict[str, Any]) -> None:
+        store = getattr(coordinator, "decision_day_store", None)
+        if store is None:
+            return
+        row = store.get_row(day) or {}
+        store.put_holds(day, append_hold(row.get("holds"), entry))
+
     def _set_decision_explanation(
         self,
         coordinator: Any,
@@ -3791,6 +3860,7 @@ class ShadowRunner:
                 bool(getattr(config, "allow_grid_charging", True)),
             )[0]
             action = Action(advice_action(head.action))
+        ShadowRunner._track_hold(self, coordinator, problem, action, now)
         assessment = self.tariff_assessment or TariffAssessment(False)
         held = getattr(coordinator, "battery_held_at_floor", None)
         if action in HELD_OVERRIDE_ACTIONS and callable(held) and held() is True:
@@ -4437,6 +4507,7 @@ class ShadowRunner:
                 "expected_cost_eur": getattr(view, "expected_cost_eur", None),
                 "registered_kwh_today": recon.get("registered_kwh_today"),
                 "counter_delta_kwh_today": recon.get("counter_delta_kwh_today"),
+                "counter_delta_reason": recon.get("counter_delta_reason"),
             }
         )
         return block
