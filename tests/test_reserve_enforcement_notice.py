@@ -113,3 +113,55 @@ def test_the_coordinator_declares_the_status() -> None:
     assert (
         coord_mod.AlphaEmsCoordinator.reserve_enforcement == ReserveEnforcementStatus()
     )
+
+
+def _setup_entry(hass: HomeAssistant):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from tests.fixtures.beta59 import entry as beta59
+
+    return MockConfigEntry(
+        domain=const.DOMAIN,
+        version=2,
+        minor_version=12,
+        data={**beta59.DATA_WITH_FRANK, "house_load_entity": ""},
+        options=beta59.OPTIONS,
+    )
+
+
+async def _run_setup(hass: HomeAssistant) -> None:
+    from homeassistant.exceptions import ConfigEntryError
+
+    from custom_components.alpha_ems_manager import async_setup_entry
+
+    entry = _setup_entry(hass)
+    entry.add_to_hass(hass)
+    # Setup stops later on the empty house load source; the sweep runs first.
+    with pytest.raises(ConfigEntryError):
+        await async_setup_entry(hass, entry)
+
+
+async def test_setup_deletes_stored_reserve_enforcement_issue(
+    hass: HomeAssistant,
+) -> None:
+    ir.async_create_issue(
+        hass,
+        const.DOMAIN,
+        ISSUE,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE,
+        translation_placeholders={"reason": "an unknown fault"},
+    )
+    assert _issue(hass) is not None
+    await _run_setup(hass)
+    assert _issue(hass) is None
+
+
+async def test_setup_without_reserve_enforcement_issue_creates_none(
+    hass: HomeAssistant,
+) -> None:
+    assert _issue(hass) is None
+    await _run_setup(hass)
+    assert _issue(hass) is None
+    assert not [i for i in ir.async_get(hass).issues.values() if i.issue_id == ISSUE]
