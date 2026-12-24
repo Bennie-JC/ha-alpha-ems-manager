@@ -470,7 +470,15 @@ def _runner_problem(runner_mod, options, monkeypatch, reserve):
     monkeypatch.setattr(
         runner_mod,
         "ev_spec_from_state",
-        lambda *a, **k: SimpleNamespace(spec=ev, reason=None, source="soc"),
+        lambda *a, **k: SimpleNamespace(
+            spec=ev,
+            reason=None,
+            source="soc",
+            power_cap_source=None,
+            power_cap_w=None,
+            window_source="none",
+            need_kwh_per_pct=None,
+        ),
     )
     base = _jb_joint_base()
     cls = make_dataclass("Inp2", ["problem", "fallback_problem"], frozen=True)

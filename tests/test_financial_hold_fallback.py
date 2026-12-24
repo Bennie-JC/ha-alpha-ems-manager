@@ -37,6 +37,7 @@ def _coord(*, anchor_age=timedelta(minutes=30), end_in=timedelta(hours=1), **kw)
         control_mode=kw.get("mode", CONTROL_MODE_ACTIVE),
         config=SimpleNamespace(
             control_execution_enabled=kw.get("enabled", True),
+            hold_value_worthy=False,
             allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: kw.get("outage", False),

@@ -399,7 +399,9 @@ async def test_wildly_different_inventory_leaves_plan_and_writes_identical(
         coord = SimpleNamespace(
             control_mode=CONTROL_MODE_ACTIVE,
             config=SimpleNamespace(
-                control_execution_enabled=True, allow_grid_charging=True
+                control_execution_enabled=True,
+                hold_value_worthy=False,
+                allow_grid_charging=True,
             ),
             _outage_gate_open=lambda: False,
             lp_plan_view=lambda: view,

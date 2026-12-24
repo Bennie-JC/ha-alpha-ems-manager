@@ -63,7 +63,9 @@ def _coord(
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE if active else "shadow",
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: outage,
         lp_plan_view=lambda: view if steering else None,
@@ -149,7 +151,9 @@ def test_a_restored_anchor_is_kept_on_the_stand_in_and_never_moved(kwargs) -> No
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE if kwargs.get("active", True) else "shadow",
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: kwargs.get("outage", False),
         lp_plan_view=lambda: None,
@@ -245,7 +249,9 @@ async def test_the_shadow_does_not_change_the_recorded_writes(monkeypatch) -> No
         coord = SimpleNamespace(
             control_mode=CONTROL_MODE_ACTIVE,
             config=SimpleNamespace(
-                control_execution_enabled=True, allow_grid_charging=True
+                control_execution_enabled=True,
+                hold_value_worthy=False,
+                allow_grid_charging=True,
             ),
             _outage_gate_open=lambda: False,
             lp_plan_view=lambda: view,
@@ -310,7 +316,9 @@ def test_last_slot_is_reserved_for_a_worthy_hold(benefit, refused, monkeypatch) 
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -344,7 +352,9 @@ def test_a_spent_budget_lists_the_lost_hold_with_its_benefit(monkeypatch) -> Non
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -372,7 +382,9 @@ def _skip_coord(writer, benefit, monkeypatch, window=3600):
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -476,7 +488,9 @@ def test_a_hold_window_of_3599_seconds_is_refused_on_the_last_slot(monkeypatch) 
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -567,6 +581,7 @@ class _Handover:
             control_mode=CONTROL_MODE_ACTIVE,
             config=SimpleNamespace(
                 control_execution_enabled=True,
+                hold_value_worthy=False,
                 allow_grid_charging=True,
                 battery_capacity_kwh=capacity,
             ),
@@ -1644,7 +1659,9 @@ def test_handover_flags_from_real_lp_series_rows(
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
