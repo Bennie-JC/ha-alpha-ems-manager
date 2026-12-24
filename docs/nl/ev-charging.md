@@ -33,6 +33,7 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Minimale SoC | `ev_min_soc` | De lading die je bij vertrek altijd wilt (harde ondergrens, standaard 20 %). |
 | Doel-SoC | `ev_target_soc` | De lading die je bij vertrek graag wilt (zacht doel, standaard 80 %). |
 | Laadlimiet | `ev_charge_limit` | Hoogste SoC waar het plan naartoe mag laden (standaard 100 %). |
+| Laadvenster | `ev_window_start`, `ev_window_end` | Optionele lokale tijden. Zijn beide ingesteld, dan plant het schaduwplan laadstappen alleen binnen het venster (ook over middernacht heen). Zonder of met slechts één grens is er geen venster. De `ev_shadow`-diagnostiek toont `window_source` (`option` of `none`). Een venster met te weinig ruimte geeft de reden `capped`. |
 | Vertrektijden | `ev_departure_mon` … `ev_departure_sun` | Eén optionele tijd per weekdag. Een dag zonder tijd valt terug op `ev_departure_time`, en zonder die is er geen vertrek. |
 | Vermogenslimieten | `ev_power_min_w`, `ev_power_max_w` | Laagste en hoogste laadvermogen dat de lader accepteert. |
 | Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
@@ -147,7 +148,7 @@ het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor d
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
 zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`,
-`power_cap_source`, `power_cap_w`, `connected_source`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
+`power_cap_source`, `power_cap_w`, `window_source`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 
 ---

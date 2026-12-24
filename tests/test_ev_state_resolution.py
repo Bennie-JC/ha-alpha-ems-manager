@@ -96,3 +96,36 @@ def test_no_brand_ids_in_changed_modules():
     for mod in (ems_runner, detect):
         text = Path(mod.__file__).read_text()
         assert not brands.search(text), mod.__file__
+
+
+PLUG = "sensor.stub_car_plug"
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("on", True),
+        ("plugged_in", True),
+        ("off", False),
+        ("unplugged", False),
+        ("banana", None),
+        ("unavailable", None),
+    ],
+)
+def test_plug_words(word, expected):
+    opts = {"ev_state_entity": STATUS, "ev_plug_entity": PLUG}
+    s = read_ev_state(_hass({STATUS: "charging", PLUG: word}), opts)
+    assert s.plug_connected is expected
+
+
+def test_plug_sensor_never_changes_the_resolved_connected_state():
+    base = {"ev_state_entity": STATUS}
+    for status in ("charging", "disconnected", "error"):
+        without = read_ev_state(_hass({STATUS: status}), base)
+        for plug in ("on", "off", "banana"):
+            with_plug = read_ev_state(
+                _hass({STATUS: status, PLUG: plug}), {**base, "ev_plug_entity": PLUG}
+            )
+            assert with_plug.connected is without.connected
+            assert with_plug.connected_source == without.connected_source
+    assert without.plug_connected is None
