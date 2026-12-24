@@ -358,7 +358,7 @@ These three sensors show what the EV plan does. They are unknown while EV planni
 `sensor.alpha_ems_ev_charge_plan` — timestamp
 
 When the next planned charge block starts. **Attributes:** `next_start`, `next_kwh` (grid
-energy of that block) and `planned_total_kwh` (grid energy of the plan until departure).
+energy of that block) and `planned_total_kwh` (grid energy of the plan until departure). While the charger reports `charging`, `next_start` is empty and `running_since` shows since when the session runs.
 
 `sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
 
