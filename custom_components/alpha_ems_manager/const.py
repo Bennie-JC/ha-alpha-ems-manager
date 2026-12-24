@@ -331,7 +331,8 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: options into ``options["_retired_options"]``.
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
-CONFIG_ENTRY_MINOR_VERSION: Final = 12
+#: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
+CONFIG_ENTRY_MINOR_VERSION: Final = 13
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -1442,16 +1443,6 @@ CONTROL_STATE_OPTIONS: Final = (
 
 # --- Phase 4: configuration keys ----------------------------------------------
 
-#: **Retired in beta.33. Kept only to name the key, never to read it.**
-#:
-#: It was offered as "Command duration" and never reached the Live Dispatch
-#: duration register: see :data:`CONTROL_HORIZON_MINUTES` below for why. The
-#: constant survives so the migration tests can name the stored key without
-#: spelling the string, and so a reader grepping for it lands on this note rather
-#: than on nothing. Nothing in the runtime reads a value under this key, and
-#: nothing deletes one either -- a stored value is left exactly where the user's
-#: last save put it.
-CONF_CONTROL_HORIZON_MINUTES: Final = "control_horizon_minutes"
 #: How far below the live house load a discharge command must stay, in percent.
 CONF_CONTROL_EXPORT_MARGIN_PERCENT: Final = "control_export_margin_percent"
 #: Whether the user has enabled real execution.

@@ -585,6 +585,11 @@ addresses and coordinates are redacted: such a key keeps its name, but its value
 `**REDACTED**`. The migration backup is never included. Entity ids are shown as
 configured.
 
+The option `control_horizon_minutes` is retired (config entry minor version 2.13): nothing
+reads it, the command duration is fixed at 20 minutes. A stored value is not deleted but
+moved to `options._retired_options.control_horizon_minutes`, so it shows there in this
+block and no longer at the top level.
+
 The top-level `options` block lists the effective value of every option key: the entry
 `data` merged with the entry `options`, where an option wins over data with the same key.
 A verifier can read it without knowing the precedence. It is also present when the entry is
