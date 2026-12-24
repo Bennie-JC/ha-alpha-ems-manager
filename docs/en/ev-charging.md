@@ -39,6 +39,8 @@ page, so existing installations keep working unchanged.
 | Phases | `ev_phases` | One or three phases (default 1). |
 | Charge efficiency | `ev_charge_efficiency` | Share of grid energy that reaches the battery (default 0.9). |
 | Grid import limit | `ev_grid_import_limit_kw` | Optional ceiling for the whole house; the plan stays below it. |
+| Minimum target when SoC unknown | `ev_unknown_soc_min_target` | Optional, off by default. See below. |
+| Wait for a fresh SoC | `ev_unknown_soc_wait_min` | Minutes after plug-in before the fallback below applies (default 30). |
 
 The charger itself is controlled through up to four entities, all optional: a charge
 switch (`ev_charge_switch_entity`), a current number (`ev_current_number_entity`), a power
@@ -61,6 +63,14 @@ instead: `ev_manual_kwh` (grid-side kWh to add) or `ev_manual_km` together with
 `ev_kwh_per_100km`. The plan then uses that energy as the need. If the SoC sensor exists but
 is stale, implausible or unavailable, the plan reports it (reason `soc_stale`,
 `soc_implausible` or `soc_unavailable`) and falls back to the manual need when there is one.
+
+Without a manual need, a stale or unavailable SoC gives no plan (and so no charging in live
+mode). With `ev_unknown_soc_min_target` set, the plan first waits `ev_unknown_soc_wait_min`
+minutes after plug-in for a fresh SoC. Once the wait has passed and the SoC is still stale or
+unavailable, it plans towards that minimum target, assuming an empty battery (so it may
+charge more than needed; it never exceeds the target SoC) and needs `ev_battery_kwh`. The
+shadow diagnostics then show `plan_reason` `soc_fallback_min_target` and `need_source`
+`unknown_soc_min_target`. A fresh SoC always wins; with the option off nothing changes.
 
 ---
 

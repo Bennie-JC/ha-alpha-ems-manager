@@ -39,6 +39,8 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
 | Laadrendement | `ev_charge_efficiency` | Deel van de netenergie dat de accu bereikt (standaard 0,9). |
 | Netimportlimiet | `ev_grid_import_limit_kw` | Optioneel plafond voor het hele huis; het plan blijft eronder. |
+| Minimumdoel bij onbekend laadniveau | `ev_unknown_soc_min_target` | Optioneel, standaard uit. Zie hieronder. |
+| Wachttijd op vers laadniveau | `ev_unknown_soc_wait_min` | Minuten na aansluiten voordat de terugval hieronder geldt (standaard 30). |
 
 De lader zelf wordt bediend via maximaal vier entiteiten, allemaal optioneel: een
 laadschakelaar (`ev_charge_switch_entity`), een stroom-number (`ev_current_number_entity`),
@@ -63,6 +65,15 @@ samen met `ev_kwh_per_100km`. Het plan gebruikt die energie dan als behoefte. Be
 SoC-sensor wel maar is hij verouderd, onwaarschijnlijk of niet beschikbaar, dan meldt het
 plan dat (reden `soc_stale`, `soc_implausible` of `soc_unavailable`) en valt het terug op de
 handmatige behoefte als die er is.
+
+Zonder handmatige behoefte geeft een verouderd of niet beschikbaar laadniveau geen plan (en
+dus geen laden in live-modus). Is `ev_unknown_soc_min_target` ingesteld, dan wacht het plan
+eerst `ev_unknown_soc_wait_min` minuten na aansluiten op een vers laadniveau. Is die tijd
+voorbij en het laadniveau nog steeds verouderd of niet beschikbaar, dan plant het naar dat
+minimumdoel, uitgaand van een lege accu (het kan dus meer laden dan nodig, nooit boven het
+doel-SoC) en met `ev_battery_kwh` nodig. De schaduwdiagnose toont dan `plan_reason`
+`soc_fallback_min_target` en `need_source` `unknown_soc_min_target`. Een vers laadniveau wint
+altijd; met de optie uit verandert er niets.
 
 ---
 

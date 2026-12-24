@@ -306,6 +306,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_manual_km",
         "ev_kwh_per_100km",
         "ev_grid_import_limit_kw",
+        "ev_unknown_soc_min_target",
+        "ev_unknown_soc_wait_min",
         "clear_ev_power_entity",
         "clear_ev_departure_mon",
         "clear_ev_departure_tue",
@@ -320,6 +322,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "clear_ev_manual_km",
         "clear_ev_kwh_per_100km",
         "clear_ev_grid_import_limit_kw",
+        "clear_ev_unknown_soc_min_target",
+        "clear_ev_unknown_soc_wait_min",
     ],
     # Trading and battery economics; the supplier and tariff fields are on `supplier`.
     "economics": [

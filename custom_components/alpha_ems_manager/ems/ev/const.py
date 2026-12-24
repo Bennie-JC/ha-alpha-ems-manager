@@ -11,6 +11,12 @@ from typing import Final
 CONF_EV_SOC_ENTITY: Final = "ev_soc_entity"
 CONF_EV_BATTERY_KWH: Final = "ev_battery_kwh"
 CONF_EV_MIN_SOC: Final = "ev_min_soc"
+#: Fallback for a stale or missing SoC: plan towards this fraction of the
+#: battery once the wait has passed. Unset or 0 = off (no plan, ``soc_stale``).
+CONF_EV_UNKNOWN_SOC_MIN_TARGET: Final = "ev_unknown_soc_min_target"
+#: Minutes after plug-in the plan waits for a fresh SoC before the fallback.
+CONF_EV_UNKNOWN_SOC_WAIT_MIN: Final = "ev_unknown_soc_wait_min"
+DEFAULT_EV_UNKNOWN_SOC_WAIT_MIN: Final = 30.0
 CONF_EV_TARGET_SOC: Final = "ev_target_soc"
 CONF_EV_CHARGE_LIMIT: Final = "ev_charge_limit"
 CONF_EV_CHARGE_EFFICIENCY: Final = "ev_charge_efficiency"
@@ -112,6 +118,9 @@ CONFLICT_EXTERNAL_OVERRIDE: Final = "external_override"
 
 # Soft-target planning (ems/planner/ev_inputs.py).
 REASON_SOC_STALE: Final = "soc_stale"
+#: The plan targets the minimum target because the SoC is stale or missing.
+REASON_SOC_FALLBACK_MIN_TARGET: Final = "soc_fallback_min_target"
+SOURCE_UNKNOWN_SOC_MIN_TARGET: Final = "unknown_soc_min_target"
 REASON_SOC_IMPLAUSIBLE: Final = "soc_implausible"
 REASON_SOC_UNAVAILABLE: Final = "soc_unavailable"
 REASON_CAPPED_BY_IMPORT_LIMIT: Final = "capped_by_import_limit"

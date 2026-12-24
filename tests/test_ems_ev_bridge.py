@@ -153,11 +153,48 @@ def test_stale_soc_without_fallback_is_visible_in_the_shadow():
     assert coord.ems_shadow.ev_plan.diagnostics()["plan_reason"] == "soc_stale"
 
 
+def test_stale_soc_fallback_through_the_runner_after_the_wait():
+    from datetime import UTC, datetime, timedelta
+
+    def cycle(coord, at):
+        asyncio.run(coord.ems_shadow.async_run(coord, at, _view()))
+
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    base = {
+        **OPTS,
+        "ev_soc_entity": "sensor.soc",
+        "ev_battery_kwh": 50.0,
+        "ev_unknown_soc_min_target": 0.5,
+        "ev_unknown_soc_wait_min": 30.0,
+    }
+    for opts, want in (
+        (base, "soc_fallback_min_target"),
+        ({k: v for k, v in base.items() if "unknown" not in k}, "soc_stale"),
+    ):
+        coord, _ = _ev_coordinator("on", opts)
+        coord.hass.states.get.side_effect = _entity_states(
+            {"binary_sensor.stub_charger": ("on", old), "sensor.soc": ("50", old)}
+        )
+        cycle(coord, NOW)  # plug-in seen: the wait starts
+        assert coord.ems_shadow.ev_reason == "soc_stale"
+        cycle(coord, NOW + timedelta(minutes=31))
+        assert coord.ems_shadow.ev_reason == want
+        diag = coord.ems_shadow.ev_plan.diagnostics()
+        assert diag["plan_reason"] == want
+        if want != "soc_stale":
+            assert diag["need_source"] == "unknown_soc_min_target"
+
+
 def _suspended_run(monkeypatch, outage_state):
     """Run one cycle with the LP suspended; return the EV write and boiler spies."""
     from unittest.mock import AsyncMock
 
     coord, _ = _ev_coordinator("on", {**OPTS, "ev_control_stage": "live"})
+    # The charger exposes its limit, so the live gate's read-back is available.
+    coord.hass.states.get.return_value = SimpleNamespace(
+        state="on",
+        attributes={"current_p1": 16.0, "current_p2": 16.0, "current_p3": 16.0},
+    )
     coord.data = {"outage": {"state": outage_state}}
     coord.control_mode = "auto"
     coord.own_contexts = MagicMock()
@@ -175,7 +212,9 @@ def test_suspended_confirmed_outage_still_stops_the_ev(monkeypatch):
         ev_write, boiler = _suspended_run(monkeypatch, state)
         ev_write.assert_awaited_once()
         assert ev_write.await_args.args[1].on is False
-        boiler.assert_not_awaited()
+        # Suspended: the boiler gets the TTL fallback only, never an intent.
+        boiler.assert_awaited_once()
+        assert boiler.await_args.kwargs["fallback_only"] is True
 
 
 def test_suspended_without_outage_block_makes_no_ev_write(monkeypatch):
