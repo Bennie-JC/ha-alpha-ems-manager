@@ -147,3 +147,54 @@ def test_runner_without_solve_loop_is_no_solve_yet() -> None:
     coord = _coord(SIGNAL)
     coord.ems_shadow = None
     assert _boiler_plan_report(coord)["reason"] == "no_solve_yet"
+
+
+def _settlement(planned: float, measured: float) -> dict:
+    return {
+        "planned_kwh": planned,
+        "measured_kwh": measured,
+        "planned_eur": planned * 0.2,
+        "measured_eur": measured * 0.2,
+        "delta_kwh": measured - planned,
+        "delta_eur": (measured - planned) * 0.2,
+        "overlap_kwh": min(planned, measured),
+        "coverage": 1.0,
+        "reference": "reference_measured",
+    }
+
+
+def _with_store(coord, rows: dict):
+    days = sorted(rows)
+    coord.finance_day_store = SimpleNamespace(
+        days=lambda: days, get_row=lambda d: rows.get(d)
+    )
+    return coord
+
+
+def test_settlement_7d_averages_only_days_with_coverage() -> None:
+    rows = {
+        f"2026-12-0{i}": {"boiler_settlement": _settlement(2.0, 3.0)} for i in (1, 2)
+    }
+    rows["2026-12-03"] = {"boiler_settlement": None}
+    rows["2026-12-04"] = {}
+    coord = _with_store(_coord(SIGNAL), rows)
+    block = _boiler_plan_report(coord)["settlement_7d"]
+    assert block["days_with_coverage"] == 2
+    assert block["planned_kwh_avg"] == pytest.approx(2.0)
+    assert block["measured_kwh_avg"] == pytest.approx(3.0)
+    assert block["delta_eur_avg"] == pytest.approx(0.2)
+    assert block["overlap_kwh_avg"] == pytest.approx(2.0)
+    assert "saving" not in json.dumps(block)
+
+
+def test_settlement_7d_window_is_last_seven_days_and_none_without_data() -> None:
+    rows = {
+        f"2026-12-{i:02d}": {"boiler_settlement": _settlement(1.0 + i, 1.0)}
+        for i in range(1, 10)
+    }
+    block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    assert block["days_with_coverage"] == 7
+    assert block["planned_kwh_avg"] == pytest.approx(1.0 + 6.0)
+    empty = _boiler_plan_report(_coord(SIGNAL))["settlement_7d"]
+    assert empty["days_with_coverage"] == 0
+    assert empty["planned_kwh_avg"] is None and empty["delta_eur_avg"] is None

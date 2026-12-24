@@ -845,6 +845,69 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
     }
 
 
+BOILER_SETTLEMENT_DAYS = 7
+
+
+def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
+    """Planned against measured boiler energy and cost, last 7 stored days.
+
+    Reads the ``boiler_settlement`` of the finance day rows. Only days with
+    coverage count; the averages are over those days, never over the window.
+    PLANNED is the frozen shadow plan, MEASURED the boiler role meter, both at
+    the day's own import prices. The reference is the owner's running
+    automation: ``delta_eur_avg`` is measured minus planned and is a
+    comparison, never a saving claim. Never raises; ``None`` (not 0) without
+    a covered day.
+    """
+    out: dict[str, Any] = {
+        "window_days": BOILER_SETTLEMENT_DAYS,
+        "days_with_coverage": 0,
+        "reference": "owner_running_automation_measured",
+        "planned_kwh_avg": None,
+        "measured_kwh_avg": None,
+        "planned_eur_avg": None,
+        "measured_eur_avg": None,
+        "delta_eur_avg": None,
+        "overlap_kwh_avg": None,
+    }
+    try:
+        store = getattr(coordinator, "finance_day_store", None)
+        if store is None:
+            return out
+        days = store.days()[-BOILER_SETTLEMENT_DAYS:]
+        covered = []
+        for iso in days:
+            row = store.get_row(iso) or {}
+            item = row.get("boiler_settlement")
+            if isinstance(item, dict) and item.get("coverage") is not None:
+                covered.append(item)
+        keys = {
+            "planned_kwh_avg": "planned_kwh",
+            "measured_kwh_avg": "measured_kwh",
+            "planned_eur_avg": "planned_eur",
+            "measured_eur_avg": "measured_eur",
+            "delta_eur_avg": "delta_eur",
+            "overlap_kwh_avg": "overlap_kwh",
+        }
+        usable = [
+            c
+            for c in covered
+            if all(
+                isinstance(c.get(k), (int, float))
+                and not isinstance(c.get(k), bool)
+                and math.isfinite(c[k])
+                for k in keys.values()
+            )
+        ]
+        if usable:
+            out["days_with_coverage"] = len(usable)
+            for name, key in keys.items():
+                out[name] = round(sum(c[key] for c in usable) / len(usable), 4)
+    except Exception:
+        return out
+    return out
+
+
 def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     """Why the plan does or does not hold a boiler row. Read only, no entity ids.
 
@@ -881,6 +944,7 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "last_quarter": summary.get("last_quarter") if planned else None,
         "planned_kwh": summary.get("planned_kwh") if planned else None,
         "solver_status": summary.get("solver_status"),
+        "settlement_7d": _boiler_settlement_7d(coordinator),
     }
 
 
