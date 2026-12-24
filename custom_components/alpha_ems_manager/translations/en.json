@@ -295,6 +295,7 @@
         "description": "What Alpha EMS should consider worth doing with your battery. These settings change the plan it publishes and the figures beside it -- they do not make anything happen. This release sends no command to your inverter, so an economic plan here is a recommendation you can watch, compare against your bill and disagree with.\n\n{origins}",
         "data": {
           "max_export_kw": "Site export limit (kW)",
+          "grid_connection_a_per_phase": "Grid connection per phase (A)",
           "allow_grid_charging": "Allow buying from the grid",
           "allow_battery_export": "Allow selling from the battery",
           "battery_investment_eur": "Battery investment (gross)",
@@ -311,6 +312,7 @@
           "pv_investment_eur": "Solar panels investment",
           "heat_pump_investment_eur": "Heat pump or air conditioner investment",
           "clear_max_export_kw": "Clear: Site export limit (kW)",
+          "clear_grid_connection_a_per_phase": "Clear: Grid connection per phase (A)",
           "clear_battery_investment_eur": "Clear: Battery investment (gross)",
           "clear_battery_subsidy_eur": "Clear: Subsidy received",
           "clear_other_one_time_credit_eur": "Clear: Other one-time credit",
@@ -321,6 +323,7 @@
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
+          "grid_connection_a_per_phase": "Optional. Main fuse per phase in A (230 V assumed). Shadow joint plan and diagnostics only. Empty: no limit.",
           "allow_grid_charging": "Lets the plan buy grid energy for the battery in cheap hours. Off by default. Own solar needs no permission.",
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
           "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
@@ -337,6 +340,7 @@
           "pv_investment_eur": "What the solar panels cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "clear_max_export_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_connection_a_per_phase": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_investment_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_subsidy_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_other_one_time_credit_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",

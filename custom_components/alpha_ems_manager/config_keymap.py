@@ -146,6 +146,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "horizon_extended_enabled",
         "house_load_entity",
         "max_export_kw",
+        "grid_connection_a_per_phase",
         "minimum_trade_gain_eur",
         "name",
         "other_one_time_credit_eur",

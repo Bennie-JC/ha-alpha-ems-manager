@@ -146,6 +146,7 @@ from .const import (
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
@@ -870,6 +871,7 @@ def _page_clearable(schema: vol.Schema) -> tuple[str, ...]:
 #: Optional keys of the economics page cleared through a ``clear_<key>`` checkbox.
 _ECONOMICS_CLEARABLE: tuple[str, ...] = (
     CONF_MAX_EXPORT_KW,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
@@ -922,6 +924,7 @@ _MIN_CHARGE_NET_BENEFIT_SELECTOR = _number_selector(
 #: bounds went unenforced too (CFG-005). Both are used here.
 #: Optional site export limit at the meter, in kW. Empty means no limit.
 _MAX_EXPORT_SELECTOR = _number_selector(minimum=0, maximum=50, step=0.1, unit="kW")
+_GRID_CONNECTION_A_SELECTOR = _number_selector(minimum=1, maximum=100, step=1, unit="A")
 
 _THROUGHPUT_COST_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -1358,6 +1361,7 @@ _ECONOMICS_BOUNDS: dict[str, tuple[float, float]] = {
         MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     ),
     CONF_MAX_EXPORT_KW: (0, 50),
+    CONF_GRID_CONNECTION_A_PER_PHASE: (1, 100),
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: (
         MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
         MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -1482,6 +1486,12 @@ def _economics_schema(
                 CONF_MAX_EXPORT_KW,
                 description={"suggested_value": current(CONF_MAX_EXPORT_KW, None)},
             ): _MAX_EXPORT_SELECTOR,
+            vol.Optional(
+                CONF_GRID_CONNECTION_A_PER_PHASE,
+                description={
+                    "suggested_value": current(CONF_GRID_CONNECTION_A_PER_PHASE, None)
+                },
+            ): _GRID_CONNECTION_A_SELECTOR,
             vol.Optional(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
                 description={

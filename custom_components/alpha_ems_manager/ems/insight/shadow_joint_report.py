@@ -117,6 +117,9 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "import_limit_hint": getattr(result, "import_limit_hint", None),
             "peak_sum_max_kw": _num(getattr(result, "peak_sum_max_kw", None)),
             "quarters_above_limit": getattr(result, "quarters_above_limit", None),
+            "phase_limit_binding_quarters": getattr(
+                result, "phase_limit_binding_quarters", None
+            ),
             "joint": _variant(getattr(result, "joint", None)),
             "side": _variant(getattr(result, "side", None)),
             "assumptions": _assumptions(getattr(result, "assumptions", None)),

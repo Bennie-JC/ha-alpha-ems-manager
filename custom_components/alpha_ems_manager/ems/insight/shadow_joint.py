@@ -73,6 +73,9 @@ class ShadowJointResult:
     peak_sum_max_kw: float | None = None
     quarters_above_limit: int | None = None
     import_limit_hint: str | None = None
+    #: Quarters in which a phase row of the shadow problem binds (``None`` without
+    #: a per-phase connection value); set by the runner, never read by the live LP.
+    phase_limit_binding_quarters: int | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
@@ -181,3 +184,42 @@ def peak_sum(plan: Any, problem: Any, limit_kw: float | None) -> dict[str, Any]:
             else None
         ),
     }
+
+
+def phase_limit_binding(plan: Any, problem: Any) -> dict[str, Any]:
+    """Quarters in which a phase row of the shadow problem binds.
+
+    A phase binds when the flexible load on it plus the house load reaches the
+    phase limit while some flexible load is drawing. A load without
+    ``load_phases`` counts in full on every phase, as the LP rows do. The count is
+    ``None`` when the problem carries no phase limit.
+    """
+    limits = getattr(problem, "phase_limit_kw", None)
+    if limits is None:
+        return {"phase_limit_binding_quarters": None}
+    step_h = float(problem.step_h)
+    n = min(len(plan.steps), len(problem.load_kwh))
+    phases_of = getattr(problem, "load_phases", None) or {}
+    base_rows = getattr(problem, "phase_base_kw", None)
+    binding = 0
+    for t in range(n):
+        for p, limit in enumerate(limits):
+            house = (
+                float(problem.load_kwh[t]) / step_h
+                if base_rows is None
+                else float(base_rows[p][t])
+            )
+            flex = 0.0
+            for name, series in plan.loads.items():
+                on = phases_of.get(name)
+                if on is None:
+                    share = 1.0
+                elif p in on:
+                    share = 1.0 / len(set(on))
+                else:
+                    continue
+                flex += float(series[t]) * share if t < len(series) else 0.0
+            if flex > 1e-6 and house + flex >= float(limit) - 1e-6:
+                binding += 1
+                break
+    return {"phase_limit_binding_quarters": binding}

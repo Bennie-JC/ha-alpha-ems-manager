@@ -39,6 +39,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
+    GRID_PHASE_VOLTAGE_V,
     MIN_LEARNED_STANDBY_CONFIDENCE,
 )
 from .ems.assets.airco import AircoLoad
@@ -1143,19 +1144,44 @@ def shadow_pv_only_problem(problem: Problem) -> Problem:
     return replace(problem, pv_only_charge=(True,) * problem.steps)
 
 
+def phase_limit_from_amps(
+    amps: Any, voltage_v: float = GRID_PHASE_VOLTAGE_V
+) -> tuple[float, float, float] | None:
+    """Per-phase kW limit ``(A x V) / 1000`` for three phases; ``None`` if unset.
+
+    Empty, non-numeric, non-finite or non-positive values give ``None`` (no
+    limit, today's behaviour).
+    """
+    if amps is None or isinstance(amps, bool):
+        return None
+    try:
+        value = float(amps)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    kw = value * voltage_v / 1000.0
+    return (kw, kw, kw)
+
+
 def shadow_joint_problem(
     base: Problem,
     ev_spec: Any,
     phases: tuple[int, ...] | None = None,
     max_import_kw: float | None = None,
+    phase_limit_kw: Sequence[float] | None = None,
 ) -> Problem:
     """EV-free ``base`` (boiler already in its loads) plus the shadow EV spec.
 
     For the shadow solve only; ``base`` is not touched and the boiler load is
-    reused as the executed path built it.
+    reused as the executed path built it. ``phase_limit_kw`` fills the phase
+    rows of the shadow problem; boiler and airco ``load_phases`` stay ``None``
+    (an explicit assumption: their load counts in full on every phase).
     """
     if max_import_kw is not None:
         base = replace(base, max_import_kw=max_import_kw)
+    if phase_limit_kw is not None:
+        base = replace(base, phase_limit_kw=tuple(phase_limit_kw))
     return JointProblemBuilder(base).add_ev(ev_spec, phases=phases).build()
 
 
@@ -1265,11 +1291,13 @@ class JointDevice:
     - EV phases: the ``ev_phases`` option. 3 gives ``(0, 1, 2)``; 1 or 2 do not
       say which phase the charger sits on, so ``None`` (the load counts in full
       on every phase, the conservative choice).
-    - Boiler and airco phases: no option, so ``None``.
+    - Boiler and airco phases: no option, so ``None``. This is a deliberate
+      assumption (the load counts in full on every phase), not a gap.
     - Comfort rows are energy rows (kWh by step). No kWh source exists; the
       temperature limits are enforced inside the load modules. Always empty.
-    - Phase rows only bind when ``Problem.phase_limit_kw`` is set. No option or
-      snapshot field supplies it today: a gap that needs a separate decision.
+    - Phase rows only bind when ``Problem.phase_limit_kw`` is set. Only the
+      shadow joint solve sets it, from ``grid_connection_a_per_phase`` (see
+      ``phase_limit_from_amps``); the executed problem never carries it.
     """
 
     kind: str
