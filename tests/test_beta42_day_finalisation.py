@@ -250,7 +250,9 @@ def test_the_lifetime_total_round_trips_with_its_cursor(hass) -> None:
 
 
 @pytest.fixture
-async def sealable(hass, setup_integration, source_entities, frank, freezer):
+async def sealable(
+    hass, supplier_price_path, setup_integration, source_entities, frank, freezer
+):
     """Return a coordinator holding one complete, priceable yesterday.
 
     Yesterday's prices sit only in the forecast history, which is the state every
