@@ -466,6 +466,9 @@ class BackupReserveWriter:
         self.charge_ahead = False
         self.protects_charge = False
         self.last_slot_worthy = True
+        #: Shadow of the worthy rule with the hold value counted. An observation
+        #: only: nothing reads it back into a decision or a write.
+        self.would_be_worthy_observation: dict[str, Any] | None = None
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
@@ -1506,6 +1509,18 @@ class BackupReserveWriter:
             return None
         return math.floor(min(self._fin_target, soc))
 
+    def _would_be_worthy_block(self) -> dict[str, Any]:
+        observed = self.would_be_worthy_observation
+        if isinstance(observed, dict):
+            return dict(observed)
+        return {
+            "worthy": None,
+            "would_be_worthy": None,
+            "reason": "not_evaluated",
+            "hold_value_eur": None,
+            "steers_nothing": True,
+        }
+
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         """The ``backup_reserve`` diagnostics block (no entity ids, no secrets)."""
         ref = now if now is not None else self._now
@@ -1555,6 +1570,7 @@ class BackupReserveWriter:
             "writes_today_financial_end": self._real.financial_end_today,
             "writes_today_financial_reassert": self._real.financial_reassert_today,
             "writes_total": self._real.total,
+            "would_be_worthy": self._would_be_worthy_block(),
             "financial_hold_available": self.financial_hold_available,
             "financial_writes_remaining": self.financial_writes_remaining,
             "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
@@ -1596,6 +1612,42 @@ class BackupReserveWriter:
             "reason": self.reason,
             "time_period_flag": self.time_period_flag,
         }
+
+
+def would_be_worthy(
+    protects: bool,
+    plan_benefit: Any,
+    hold_value: Any,
+    window_seconds: float,
+) -> dict[str, Any]:
+    """The live worthy rule and the same rule with the hold value as a benefit.
+
+    Pure and shadow only. ``worthy`` is the live rule (``protects`` or the plan
+    benefit over the threshold across a long enough window); ``would_be_worthy``
+    adds the hold value as a second benefit input. ``reason`` names why the
+    shadow had no hold value (``None`` when it had one).
+    """
+    window_ok = window_seconds >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+    live = bool(protects) or (
+        isinstance(plan_benefit, float)
+        and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+        and window_ok
+    )
+    held = (
+        float(hold_value)
+        if isinstance(hold_value, (int, float)) and not isinstance(hold_value, bool)
+        else None
+    )
+    shadow = live or (
+        held is not None and held >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR and window_ok
+    )
+    return {
+        "worthy": live,
+        "would_be_worthy": shadow,
+        "reason": None if held is not None else "no_hold_value",
+        "hold_value_eur": held,
+        "steers_nothing": True,
+    }
 
 
 def reserve_holds_soc(
