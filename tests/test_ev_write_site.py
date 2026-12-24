@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 DEVICE = "synthetic-device-id"
+READBACK = "sensor.synthetic_readback"
 ALLOWED = {
     "alphaess_adapter",
     "solcast_source",
@@ -54,8 +55,11 @@ def _hass() -> MagicMock:
 
     hass.services.async_call = AsyncMock(side_effect=call)
     keys = ("current_p1", "current_p2", "current_p3")
+    # The read-back entity reports a numeric limit (A), 6 A before any write.
     hass.states.get = lambda eid: (
-        SimpleNamespace(attributes=dict(zip(keys, hass.limit, strict=True)))
+        SimpleNamespace(state=str((hass.limit or (6.0,))[0]), attributes={})
+        if eid == READBACK
+        else SimpleNamespace(attributes=dict(zip(keys, hass.limit, strict=True)))
         if hass.limit
         else None
     )
@@ -68,6 +72,7 @@ def _options(**extra):
         "ev_control_stage": "live",
         "ev_charger_device": DEVICE,
         "ev_charger_entity": "sensor.synthetic_charger",
+        "ev_limit_readback_entity": READBACK,
     }
     base.update(extra)
     return base

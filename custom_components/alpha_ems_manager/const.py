@@ -819,6 +819,8 @@ CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
 #: entry version is not bumped. Planning is **off** by default.
 CONF_EV_PLANNING_ENABLED: Final = "ev_planning_enabled"
 CONF_EV_CHARGER_ENTITY: Final = "ev_charger_entity"
+#: Optional entity the charger's present per-phase limit is read back from.
+CONF_EV_LIMIT_READBACK_ENTITY: Final = "ev_limit_readback_entity"
 CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
 #: Optional charger window in local time (both set to apply; see ems/ev/const.py).
 CONF_EV_WINDOW_START: Final = "ev_window_start"
@@ -1399,6 +1401,12 @@ BOILER_DRAW_TH_FLOOR_KWH: Final = 0.5
 BOILER_DRAW_TH_CAP_KWH: Final = 12.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
+#: Boiler temperature filter: a sample further than this from the median of the
+#: accepted samples is held back, until ``BOILER_TEMP_FILTER_SAMPLES``
+#: consecutive held-back samples agree within ``BOILER_TEMP_AGREE_K``.
+BOILER_TEMP_JUMP_K: Final = 8.0
+BOILER_TEMP_FILTER_SAMPLES: Final = 3
+BOILER_TEMP_AGREE_K: Final = 2.0
 STEERING_OPTIONS: Final = (
     STEERING_EMS_LP,
     STEERING_ALPHAESS_OWN,

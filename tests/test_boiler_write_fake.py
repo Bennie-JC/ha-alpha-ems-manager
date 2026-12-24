@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -91,3 +93,114 @@ async def test_ignored_write_and_failing_write_never_raise(hass: HomeAssistant):
     boiler.ignore_writes, boiler.fail_writes = False, True
     assert (await _write(hass, boiler, 58.0, state)).status == FAILED
     assert state.last_written_c is None
+
+
+async def test_force_restores_base_before_the_ttl(hass: HomeAssistant):
+    boiler = FakeBoiler(hass)
+    state = BoilerWriteState()
+    await _write(hass, boiler, 58.0, state)
+    boiler.calls.clear()
+    kw = {"control_mode": "active", "ownership": Decision.WRITE, "state": state}
+    kw.update(now=NOW + timedelta(seconds=5), base_c=BASE)
+    options = {"permit_boiler": True, "boiler_device": boiler.entity_id}
+    # Without force the TTL due check is unchanged: nothing is sent.
+    result = await async_write_boiler_setpoint(hass, None, options, **kw)
+    assert (result.status, boiler.calls) == ("unchanged", [])
+    result = await async_write_boiler_setpoint(hass, None, options, force=True, **kw)
+    assert result.status == WRITTEN
+    assert _setpoint(hass, boiler) == BASE
+
+
+# -- wiring: async_unload_entry (disable, reload, stop) ----------------------
+
+
+async def _unload(hass, entry, boiler, monkeypatch, *, disable, permit=True, last=58.0):
+    from unittest.mock import patch
+
+    from homeassistant.config_entries import ConfigEntryDisabler
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    coordinator = entry.runtime_data
+    options = {"permit_boiler": permit, "boiler_device": boiler.entity_id}
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
+    coordinator.control_mode = "active"
+    runner = coordinator.ems_shadow
+    runner._boiler_base_c = BASE
+    if last is not None:
+        runner.boiler_write.last_written_c = last
+        runner.boiler_write.last_written_at = datetime.now(UTC)
+    boiler.calls.clear()
+    if disable:
+        await hass.config_entries.async_set_disabled_by(
+            entry.entry_id, ConfigEntryDisabler.USER
+        )
+    else:
+        with patch.object(coordinator, "async_shutdown", AsyncMock()):
+            from custom_components.alpha_ems_manager import async_unload_entry
+
+            assert await async_unload_entry(hass, entry)
+    return coordinator
+
+
+async def test_disable_writes_the_base_setpoint_once(
+    hass: HomeAssistant, setup_integration, monkeypatch
+):
+    boiler = FakeBoiler(hass)
+    await _unload(hass, setup_integration, boiler, monkeypatch, disable=True)
+    assert [c[1] for c in boiler.calls] == ["set_temperature"]
+    assert _setpoint(hass, boiler) == BASE
+
+
+async def test_reload_and_stop_write_nothing(
+    hass: HomeAssistant, setup_integration, monkeypatch
+):
+    boiler = FakeBoiler(hass)
+    await _unload(hass, setup_integration, boiler, monkeypatch, disable=False)
+    assert boiler.calls == []
+
+
+@pytest.mark.parametrize(("permit", "last"), [(False, 58.0), (True, None)])
+async def test_disable_without_permission_or_write_sends_nothing(
+    hass: HomeAssistant, setup_integration, monkeypatch, permit, last
+):
+    boiler = FakeBoiler(hass)
+    await _unload(
+        hass,
+        setup_integration,
+        boiler,
+        monkeypatch,
+        disable=True,
+        permit=permit,
+        last=last,
+    )
+    assert boiler.calls == []
+
+
+async def test_disable_with_unavailable_boiler_still_unloads(
+    hass: HomeAssistant, setup_integration, monkeypatch
+):
+    boiler = FakeBoiler(hass)
+    boiler.manual_change(boiler.entity_id, "unavailable")
+    coordinator = await _unload(
+        hass, setup_integration, boiler, monkeypatch, disable=True
+    )
+    assert boiler.calls == []
+    assert setup_integration.state.name == "NOT_LOADED"
+    assert coordinator is not None
+
+
+async def test_disable_with_a_timed_out_write_still_unloads(
+    hass: HomeAssistant, setup_integration, monkeypatch
+):
+    from custom_components.alpha_ems_manager import boiler_write
+
+    boiler = FakeBoiler(hass)
+    monkeypatch.setattr(boiler_write, "WRITE_TIMEOUT_S", 0.01)
+
+    async def slow(call):
+        await asyncio.sleep(5)
+
+    hass.services.async_register("water_heater", "set_temperature", slow)
+    await _unload(hass, setup_integration, boiler, monkeypatch, disable=True)
+    assert setup_integration.state.name == "NOT_LOADED"

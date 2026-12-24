@@ -72,6 +72,7 @@ from .const import (
     CONF_BOILER_VOLUME_L,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_STAGE,
+    CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
@@ -197,6 +198,7 @@ from .ems.execution.translate import (
     step_has_no_battery_command,
 )
 from .ems.forecast.backtest import base_error_spread, build_days
+from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import (
     SOURCE_LEARNED,
@@ -430,6 +432,7 @@ from .ev_adapter import (
     async_write_ev,
     ev_capabilities,
     ev_phase_count,
+    ev_readback_status,
     ev_write_allowed,
 )
 from .forecast import blend_slot
@@ -694,11 +697,16 @@ def _boiler_build(
             _boiler_invalid_logged = True
             _LOGGER.info("Boiler planning is on but its options are invalid")
         return BOILER_STATE_INVALID_OPTIONS, None
-    start = _temperature(
-        coordinator,
-        options.get(CONF_BOILER_TEMPERATURE_ENTITY),
-        bounds=BOILER_TEMP_RANGE_C,
-    )
+    boiler_entity = options.get(CONF_BOILER_TEMPERATURE_ENTITY)
+    start = _temperature(coordinator, boiler_entity, bounds=BOILER_TEMP_RANGE_C)
+    if start is not None and isinstance(
+        getattr(coordinator, "boiler_temp_filter", None), BoilerTempFilter
+    ):
+        # The coordinator's single filter drops a lone false reading.
+        start = _boiler_number(
+            coordinator.filtered_boiler_temp_c(boiler_entity),
+            *BOILER_TEMP_RANGE_C,
+        )
     if start is None:
         if not _boiler_no_signal_logged:
             _boiler_no_signal_logged = True
@@ -2964,24 +2972,54 @@ def _start_advice(coordinator: Any, prices: Any) -> StartAdvice | None:
         return None
 
 
-async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
-    """The charger's present per-phase limit from its configured entity.
-
-    Reads the attributes ``current_p1..3`` of the configured charger entity; when
-    the entity exposes no such limit this returns ``None`` and the write path
-    fails closed. The read-back source awaits the owner's confirmation.
-    """
-    entity_id = ev_options(coordinator).get(CONF_EV_CHARGER_ENTITY)
-    if not isinstance(entity_id, str) or not entity_id:
-        return None
-    state = coordinator.hass.states.get(entity_id)
+def _limit_from_state(
+    state: Any, *, numeric_ok: bool
+) -> tuple[float, float, float] | None:
+    """Per-phase limit from ``current_p1..3``; a numeric state counts for all phases."""
     attrs = getattr(state, "attributes", None)
-    if not attrs:
-        return None
-    values = tuple(attrs.get(k) for k in ("current_p1", "current_p2", "current_p3"))
-    if any(v is None for v in values):
-        return None
-    return (float(values[0]), float(values[1]), float(values[2]))
+    if attrs:
+        values = tuple(attrs.get(k) for k in ("current_p1", "current_p2", "current_p3"))
+        if all(v is not None for v in values):
+            try:
+                return (float(values[0]), float(values[1]), float(values[2]))
+            except (TypeError, ValueError):
+                pass
+    if numeric_ok:
+        try:
+            amps = float(getattr(state, "state", None))
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(amps):
+            return (amps, amps, amps)
+    return None
+
+
+def _ev_limit_now(coordinator: Any) -> tuple[float, float, float] | None:
+    """The charger's present per-phase limit (A), or ``None``; never raises.
+
+    Reads the optional read-back entity first (attributes ``current_p1..3``, or
+    a numeric state in A used for all phases), then the attributes of the
+    configured charger entity.
+    """
+    options = ev_options(coordinator)
+    for key, numeric_ok in (
+        (CONF_EV_LIMIT_READBACK_ENTITY, True),
+        (CONF_EV_CHARGER_ENTITY, False),
+    ):
+        entity_id = options.get(key)
+        if not isinstance(entity_id, str) or not entity_id:
+            continue
+        limit = _limit_from_state(
+            coordinator.hass.states.get(entity_id), numeric_ok=numeric_ok
+        )
+        if limit is not None:
+            return limit
+    return None
+
+
+async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
+    """The charger's present per-phase limit; ``None`` fails the write closed."""
+    return _ev_limit_now(coordinator)
 
 
 def _outage_state_of(coordinator: Any) -> str | None:
@@ -3273,6 +3311,11 @@ class ShadowRunner:
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
     boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
     _boiler_intent: BoilerIntent | None = None
+    #: Base setpoint (``t_min_c``) seen on the last boiler cycle; None until then.
+    _boiler_base_c: float | None = None
+    #: Summary of the boiler row of the last solve (memory only); see
+    #: ``last_boiler_plan_summary``.
+    _last_boiler_plan_summary: dict[str, Any] | None = None
     #: Last-written airco setpoint, the yield window (memory only) and intent.
     airco_write: AircoWriteState = field(default_factory=AircoWriteState)
     airco_ownership: OwnershipState = field(default_factory=OwnershipState)
@@ -3296,6 +3339,7 @@ class ShadowRunner:
             self.last_solved_at = None
             self.last_plan_view = None
             self.last_solve_status = None
+            self._last_boiler_plan_summary = None
             live = getattr(coordinator, "ems_live", None)
             if live is not None:
                 live.discard_plan()
@@ -3322,6 +3366,42 @@ class ShadowRunner:
         if last is not None and now - last < RiskConfig().min_dwell:
             return ()
         return (SEASON,)
+
+    def _note_boiler_plan(self, now: datetime, inputs: Any, outcome: Any) -> None:
+        """Keep a small summary of the boiler row of this solve; never raises."""
+        summary: dict[str, Any] = {
+            "solver_status": str(outcome.status),
+            "solved_at": dt_util.utcnow().isoformat(),
+            "rows": None,
+            "first_quarter": None,
+            "last_quarter": None,
+            "planned_kwh": None,
+        }
+        try:
+            loads = getattr(getattr(outcome, "plan", None), "loads", None)
+            if outcome.status == STATUS_OK and isinstance(loads, Mapping):
+                kw = loads.get("boiler_buffer")
+                step_h = float(inputs.problem.step_h)
+                anchor = _quarter_floor(now)
+                used = [k for k, v in enumerate(kw or ()) if float(v) > 1e-9]
+                summary["rows"] = len(used)
+                if used:
+                    summary["first_quarter"] = (
+                        anchor + timedelta(hours=step_h * used[0])
+                    ).isoformat()
+                    summary["last_quarter"] = (
+                        anchor + timedelta(hours=step_h * used[-1])
+                    ).isoformat()
+                    summary["planned_kwh"] = round(
+                        sum(float(kw[k]) for k in used) * step_h, 3
+                    )
+        except Exception:
+            _LOGGER.debug("Boiler plan summary failed", exc_info=True)
+        self._last_boiler_plan_summary = summary
+
+    def last_boiler_plan_summary(self) -> dict[str, Any]:
+        """Copy of the boiler row summary of the last solve; empty before one."""
+        return dict(self._last_boiler_plan_summary or {})
 
     @property
     def last_round_at(self) -> datetime | None:
@@ -3497,6 +3577,7 @@ class ShadowRunner:
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
+            self._note_boiler_plan(now, inputs, outcome)
         if outcome.status == STATUS_OK:
             self._solved_season = season
         await self._emergency.async_finish(coordinator, inputs, outcome)
@@ -4640,6 +4721,22 @@ class ShadowRunner:
             expected_cost_eur=cost,
         )
 
+    def _ev_readback(self, coordinator: Any) -> str | None:
+        """Read-back status of the charger limit when the stage is live-eligible.
+
+        ``None`` when it does not apply (stage not live, or the generic adapter
+        verifies through its own entities).
+        """
+        try:
+            options = ev_options(coordinator)
+            if not ev_write_allowed(options):
+                return None
+            if choose_control(ev_capabilities(options)) != CONTROL_NONE:
+                return None
+            return ev_readback_status(_ev_limit_now(coordinator))
+        except Exception:
+            return None
+
     def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
         """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
 
@@ -4668,6 +4765,7 @@ class ShadowRunner:
         block.update(
             {
                 "mode": stage if isinstance(stage, str) else None,
+                "limit_readback": self._ev_readback(coordinator),
                 "write_attempts_blocked": self.write_attempts_blocked,
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
@@ -4691,7 +4789,9 @@ class ShadowRunner:
         shadow = self.ev_plan
         if shadow is None:
             return
-        if not ev_write_allowed(ev_options(coordinator)):
+        if not ev_write_allowed(
+            ev_options(coordinator), self._ev_readback(coordinator)
+        ):
             self._note_would_write(coordinator, "ev", shadow.would_write)
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self.write_attempts_blocked += 1
@@ -4806,6 +4906,7 @@ class ShadowRunner:
             if boiler is None:
                 return
             intent = self._boiler_intent_for(now, outcome, inputs)
+            self._boiler_base_c = boiler.t_min_c
             self._note_would_write(coordinator, "boiler", intent is not None)
             written_at = self.boiler_write.last_written_at
             read_c = None
@@ -4845,6 +4946,39 @@ class ShadowRunner:
         after = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
         if before != after:
             await self._persist_boiler_write(coordinator)
+
+    async def async_release_boiler_setpoint(
+        self, coordinator: Any, now: datetime
+    ) -> None:
+        """Send the base setpoint once when the EMS left a higher one; never raises.
+
+        For a disabled entry, which never runs the TTL fallback again. Same
+        gates as every boiler write; the yield window is honoured.
+        """
+        try:
+            base_c = self._boiler_base_c
+            if base_c is None or self.boiler_write.last_written_c is None:
+                return
+            decision = (
+                Decision.YIELD
+                if self.boiler_ownership.yield_until is not None
+                and now < self.boiler_ownership.yield_until
+                else Decision.WRITE
+            )
+            await async_write_boiler_setpoint(
+                coordinator.hass,
+                None,
+                ev_options(coordinator),
+                control_mode=coordinator.control_mode,
+                ownership=decision,
+                state=self.boiler_write,
+                now=now,
+                base_c=base_c,
+                violations=(),
+                force=True,
+            )
+        except Exception:
+            _LOGGER.debug("Boiler setpoint release failed", exc_info=True)
 
     def _airco_intent_for(
         self, now: datetime, outcome: Any, inputs: Any

@@ -59,6 +59,8 @@ async def test_diagnostics_report_every_documented_section(
         "storage",
         "forecast_history",
         "battery_plan",
+        # Why the expected-boiler sensor shows nothing while planning is on.
+        "boiler_plan",
         "battery_efficiency",
         "battery_capacity",
         "emergency_reserve_normal",
@@ -749,6 +751,8 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
+    "mean_forecast_kw_next_24h",
+    "base_profile",
     "heating_status",
     "heating_slope_kwh_per_k",
     "balance_temp_c",
@@ -795,7 +799,63 @@ async def test_load_components_block_reports_every_state(
     assert block["base"] == {"forecast_kwh_next_24h": 9.6, "bias": 1.0}
     assert block["heating"]["forecast_kwh_next_24h"] == 4.8
     assert block["boiler"]["bias"] == 1.0
+    # 96 counted quarters of 0.15 kWh over 24 h: 0.6 kW.
+    assert block["mean_forecast_kw_next_24h"] == 0.6
+    assert "load_bias" not in block
     assert "entity" not in json.dumps(block)
+
+
+async def test_load_components_mean_kw_and_missing_inputs(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Mean kW over four quarters; empty and missing inputs never raise."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    coordinator._ems_issued_components = {
+        t0 + timedelta(minutes=15 * i): (0.1, 0.05, 0.05) for i in range(4)
+    }
+    block = diagnostics_module._load_components_report(coordinator)
+    assert block["mean_forecast_kw_next_24h"] == 0.8
+
+    coordinator._ems_issued_components = {}
+    block = diagnostics_module._load_components_report(coordinator)
+    assert block["mean_forecast_kw_next_24h"] == 0.0
+
+    del coordinator._ems_issued_components
+    with (
+        patch.object(
+            diagnostics_module.storage_reader,
+            "learned_days",
+            side_effect=RuntimeError("boom"),
+        ),
+        patch.object(diagnostics_module, "entry_options", return_value={}),
+    ):
+        block = diagnostics_module._load_components_report(coordinator)
+    assert block["mean_forecast_kw_next_24h"] == 0.0
+    assert block["base_profile"] == {"learned_days": 0, "flex_roles_subtracted": []}
+
+
+async def test_load_components_base_profile_counts_full_days_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Only stored days with a full 96 quarters feed the base profile."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    n = diagnostics_module.SLOTS_PER_DAY
+    records = [SimpleNamespace(interval_count=n) for _ in range(3)] + [
+        SimpleNamespace(interval_count=n - 1)
+    ]
+    with patch.object(
+        diagnostics_module.storage_reader, "learned_days", return_value=records
+    ):
+        block = diagnostics_module._load_components_report(
+            setup_integration.runtime_data
+        )
+    assert block["base_profile"]["learned_days"] == 3
 
 
 async def test_bias_evidence_block_is_exposed_and_never_applied(
@@ -897,6 +957,9 @@ async def test_load_components_boiler_status_names_the_cause(
 
     assert set(block) == LOAD_COMPONENT_KEYS
     assert block["boiler_status"] == expected
+    assert block["base_profile"]["flex_roles_subtracted"] == (
+        ["boiler"] if roles else []
+    )
     assert "sensor." not in json.dumps(block)
 
 
