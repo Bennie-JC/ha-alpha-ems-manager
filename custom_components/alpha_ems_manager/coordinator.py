@@ -4112,20 +4112,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or not self.config.control_execution_enabled
             or self._outage_gate_open()
         ):
-            # A restored hold waits through the gate: no target, but the SoC
-            # when known, so the writer can judge the stored end (never a write
-            # from here).
-            _gw = getattr(self, "backup_reserve", None)
-            gated: dict[str, Any] = {}
-            if _gw is not None and getattr(_gw, "has_restored_hold", False):
-                _gsoc = self._read_soc_percent()
-                if _gsoc is not None:
-                    gated = {"soc_pct": _gsoc}
             if _keep_restored_anchor(self, now):
-                return gated
+                return {}
             self._financial_anchor = None
             self._financial_last = None
-            return gated
+            return {}
         rows = lp_series_rows(
             self.lp_plan_view(),
             None,
@@ -4409,6 +4400,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # must never keep the emergency reserve from being written.
                 _LOGGER.debug("Financial reserve handover failed", exc_info=True)
                 financial = {}
+            # A restored hold waits for the SoC in the writer: hand it the SoC
+            # when known in every branch (gated, plan-less, ended), never a
+            # target, so the writer can judge the stored end (no write here).
+            if "soc_pct" not in financial and getattr(
+                writer, "has_restored_hold", False
+            ):
+                _soc = self._read_soc_percent()
+                if _soc is not None:
+                    financial = {**financial, "soc_pct": _soc}
             await self._async_run_backup_reserve_step(writer, now, **financial)
             self._note_reserve_refusal(writer, now)
         except Exception:

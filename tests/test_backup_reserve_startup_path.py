@@ -155,20 +155,19 @@ async def test_prepare_restores_the_raise_without_any_write(setup) -> None:
     _assert_safe(setup)
 
 
-async def test_no_plan_target_without_a_soc_ends_the_raise_at_the_first_step(
-    setup,
-) -> None:
-    """No SoC (and no gate open): the raise is not kept, as before."""
+async def test_no_plan_target_without_a_soc_waits_at_the_first_step(setup) -> None:
+    """No SoC (and no gate open): the restored raise waits and writes nothing."""
     s = setup
     assert s.coord._financial_reserve_handover(NOW) == {}  # not active, no plan
     await s.coord._async_backup_reserve_step(NOW)
-    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert s.hub.writes == []
     w = s.coord.backup_reserve
-    assert w.last_return_to_emergency_at == NOW.isoformat()
-    assert w.to_dict()["financial_target"] is None
-    assert w.to_dict()["today"] == 1  # a financial_end write bypasses the budget
-    assert w.to_dict()["financial_today"] == 1  # and the financial budget too
-    assert w.to_dict()["financial_end_today"] == 1
+    assert w.snapshot()["restored_hold_state"] == "waiting"
+    assert w.last_return_to_emergency_at is None
+    assert w.to_dict()["financial_target"] == float(RAISED)
+    assert w.to_dict()["today"] == 1  # nothing spent
+    assert w.to_dict()["financial_today"] == 1
+    assert w.to_dict()["financial_end_today"] == 0
     _assert_safe(s)
 
 
@@ -214,6 +213,7 @@ async def test_a_failing_handover_still_writes_the_emergency_level(setup) -> Non
         raise RuntimeError("plan unavailable")
 
     s.coord._financial_reserve_handover = _boom
+    s.coord.backup_reserve.drop_financial()  # a raise in force, no restored hold
     await s.coord._async_backup_reserve_step(NOW)
     assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
     _assert_safe(s)
@@ -1013,6 +1013,7 @@ async def test_first_round_after_restart_never_lands_on_the_fallback(
     elif stored == "expired":
         freezer.move_to(NOW + timedelta(hours=3))
     now = dt_util.now()
+    s.coord._read_soc_percent = lambda: 90.0  # a restored hold waits without it
     s.hub.value = FALLBACK  # the read-back right after the restart
     handover = _handover(float(RAISED), 7200.0)
     s.coord._financial_reserve_handover = (
@@ -1247,7 +1248,7 @@ async def test_restored_hold_ends_at_the_stored_end(setup, freezer, anchor) -> N
 async def test_gates_keep_todays_outcome_for_a_restored_hold(
     setup, gate, anchor
 ) -> None:
-    """AC-5: the helper is not used; outcome as before (no raise kept)."""
+    """The gated handover hands over no target; the writer keeps the hold."""
     s = setup
     with _plan_less(s, soc=None if gate == "no_soc" else 90.0, anchor=anchor):
         if gate == "outage":
@@ -1257,10 +1258,11 @@ async def test_gates_keep_todays_outcome_for_a_restored_hold(
         out = s.coord._financial_reserve_handover(NOW)
         assert out == {}
         await s.coord._async_backup_reserve_step(NOW)
-    if gate == "outage":
-        assert s.hub.writes == []  # the writer never writes during an outage
-    else:
-        assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert s.hub.writes == []  # a restored hold waits, it does not end
+    w = s.coord.backup_reserve
+    assert w.financial_active
+    expected = "waiting" if gate == "no_soc" else "kept"
+    assert w.snapshot()["restored_hold_state"] == expected
     _assert_safe(s)
 
 
@@ -1320,7 +1322,9 @@ async def test_released_stored_hold_can_be_reasserted_in_reserved_slot(
     w = s.coord.backup_reserve
     ledger = w._real
     ledger.financial_today = 2  # of 3 plan slots: only the reserved slot is left
-    # The restored raise is released at the first step (no SoC, no plan).
+    # The restored raise is released (a plan released it), then ended once.
+    w.drop_financial(NOW.timestamp())
+    s.coord._read_soc_percent = lambda: 90.0
     await s.coord._async_backup_reserve_step(NOW)
     assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
     later = NOW + timedelta(minutes=20)
@@ -1501,6 +1505,13 @@ async def test_gates_still_end_the_hold_at_the_stored_end(setup, freezer, gate) 
             w._real.last_level = 40  # the register no longer holds the raise
         await _rounds(s, freezer, [1])
     assert w.to_dict()["financial_renewals"] == 0
+    if gate == "no_soc":
+        # Without a SoC the restored hold keeps waiting, past its stored end.
+        assert w.to_dict()["financial_target"] == float(RAISED)
+        assert w.snapshot()["restored_hold_state"] == "waiting"
+        assert s.hub.writes == []
+        _assert_safe(s)
+        return
     assert w.to_dict()["financial_target"] is None
     if gate == "outage":
         assert s.hub.writes == []
@@ -1517,3 +1528,86 @@ async def test_a_plan_target_resets_the_renewal_counter(setup, freezer) -> None:
     s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
     await s.coord._async_backup_reserve_step(NOW)
     assert w.to_dict()["financial_renewals"] == 0
+
+
+# --- a restored hold waits (#3887) -------------------------------------------
+
+
+def _budget(s: _Setup) -> tuple[Any, Any, Any]:
+    d = s.coord.backup_reserve.to_dict()
+    snap = s.coord.backup_reserve.snapshot()
+    return d["financial_today"], d["today"], snap["financial_writes_remaining"]
+
+
+async def test_restored_hold_waits_without_soc_and_steering(setup) -> None:
+    """AC-1/AC-5: no SoC, control not active: nothing written, budget intact."""
+    s = setup
+    w = s.coord.backup_reserve
+    before = _budget(s)
+    assert s.coord._read_soc_percent() is None
+    for _ in range(3):
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == [] and s.service_calls == []
+    assert s.hub.value == RAISED
+    assert w.snapshot()["restored_hold_state"] == "waiting"
+    assert w.snapshot()["last_decision_reason"] == "restored_hold_waiting"
+    assert _budget(s) == before
+    assert w.financial_active
+    _assert_safe(s)
+
+
+async def test_waiting_hold_is_kept_once_the_soc_and_a_plan_arrive(setup) -> None:
+    """AC-2: after the wait, a plan holding the quarter keeps it, no write."""
+    s = setup
+    w = s.coord.backup_reserve
+    await s.coord._async_backup_reserve_step(NOW)
+    assert w.snapshot()["restored_hold_state"] == "waiting"
+    _real_handover(s, None)  # control active, gate closed, SoC 90
+    s.coord.lp_plan_view = lambda: None
+    until = NOW + timedelta(hours=1, minutes=30)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: (float(RAISED), until)),
+    ):
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    assert w.snapshot()["restored_hold_state"] == "kept"
+    assert s.hub.value == RAISED
+    _assert_safe(s)
+
+
+async def test_waiting_hold_ends_once_at_the_stored_end_with_a_soc(
+    setup, freezer
+) -> None:
+    """AC-3: end passed and SoC known: exactly one financial_end."""
+    s = setup
+    w = s.coord.backup_reserve
+    later = NOW + timedelta(hours=2, minutes=1)
+    freezer.move_to(later)
+    await s.coord._async_backup_reserve_step(later)  # no SoC: still waiting
+    assert s.hub.writes == []
+    assert w.snapshot()["restored_hold_state"] == "waiting"
+    s.coord._read_soc_percent = lambda: 90.0
+    await s.coord._async_backup_reserve_step(later)
+    await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert w.snapshot()["restored_hold_state"] == "ended"
+    assert w.to_dict()["financial_end_today"] == 1
+    _assert_safe(s)
+
+
+async def test_open_outage_gate_keeps_a_restored_hold_with_a_known_soc(setup) -> None:
+    """AC-4: gate open, SoC known: the hold is kept and nothing is written."""
+    s = setup
+    w = s.coord.backup_reserve
+    _real_handover(s, None)
+    s.coord._outage_gate_open = lambda: True
+    before = _budget(s)
+    assert s.coord._financial_reserve_handover(NOW) == {}
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    assert s.hub.value == RAISED
+    assert w.snapshot()["restored_hold_state"] == "kept"
+    assert w.to_dict()["financial_end_today"] == 0
+    assert _budget(s) == before
+    _assert_safe(s)

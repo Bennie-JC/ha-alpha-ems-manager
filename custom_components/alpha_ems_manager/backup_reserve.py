@@ -1036,7 +1036,9 @@ class BackupReserveWriter:
             RESTORED_WAITING,
             RESTORED_KEPT,
         ):
-            self.restored_hold_state = RESTORED_KEPT if fin is not None else RESTORED_ENDED
+            self.restored_hold_state = (
+                RESTORED_KEPT if fin is not None else RESTORED_ENDED
+            )
         self._emergency_level = emergency
         self.target_pct = (
             emergency if fin is None else effective_reserve(emergency, fin, fin)
