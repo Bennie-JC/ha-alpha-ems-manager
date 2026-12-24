@@ -446,3 +446,62 @@ def test_read_setpoint_c_reads_only_temperature_and_never_calls():
     assert boiler_write.read_setpoint_c(hass, "water_heater.x") is None
     assert boiler_write.read_setpoint_c(hass, None) is None
     hass.services.async_call.assert_not_called()
+
+
+# --- LP suspended: fallback-only boiler write through the runner ------------
+
+
+def _suspended_cycle(runner, hass, now, *, options=OPTIONS):
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode=CONTROL_MODE_ACTIVE,
+        entry=SimpleNamespace(data={}, options=options),
+        boiler_write_store=None,
+    )
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=BASE, t_max_c=60.0))
+    # A fresh plan with boiler load must NOT be used while suspended.
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [2.0, 2.0]})
+    )
+    asyncio.run(runner._write_boiler(coord, now, inputs, outcome, fallback_only=True))
+
+
+def _runner_with_write(value=58.0):
+    runner = ems_runner.ShadowRunner()
+    runner.boiler_write.last_written_c = value
+    runner.boiler_write.last_written_at = NOW
+    return runner
+
+
+def test_suspended_ttl_passed_sends_one_base_write():
+    runner, hass = _runner_with_write(), _hass()
+    hass.states.get.return_value.attributes["temperature"] = 58.0
+    _suspended_cycle(runner, hass, NOW + timedelta(seconds=BOILER_WRITE_TTL_S))
+    hass.services.async_call.assert_awaited_once()
+    assert hass.services.async_call.await_args.args[2]["temperature"] == BASE
+    assert runner.boiler_write.last_written_c == BASE
+
+
+def test_suspended_ttl_not_passed_writes_nothing():
+    runner, hass = _runner_with_write(), _hass()
+    hass.states.get.return_value.attributes["temperature"] = 58.0
+    _suspended_cycle(runner, hass, NOW + timedelta(seconds=BOILER_WRITE_TTL_S - 60))
+    hass.services.async_call.assert_not_awaited()
+
+
+def test_suspended_permission_off_writes_nothing():
+    runner, hass = _runner_with_write(), _hass()
+    hass.states.get.return_value.attributes["temperature"] = 58.0
+    _suspended_cycle(
+        runner,
+        hass,
+        NOW + timedelta(seconds=BOILER_WRITE_TTL_S),
+        options={**OPTIONS, "permit_boiler": False},
+    )
+    hass.services.async_call.assert_not_awaited()
+
+
+def test_suspended_nothing_written_by_the_ems_writes_nothing():
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _suspended_cycle(runner, hass, NOW + timedelta(seconds=BOILER_WRITE_TTL_S))
+    hass.services.async_call.assert_not_awaited()

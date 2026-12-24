@@ -3681,8 +3681,12 @@ class ShadowRunner:
             # Outage blocks the EV: its off intent must also stop a charge while
             # the LP is suspended (confirmed or recovering).
             await self._write_ev(coordinator)
+        # Suspended: boiler fallback only (no intent), so the TTL path still
+        # restores the base setpoint during an outage.
+        await self._write_boiler(
+            coordinator, now, inputs, outcome, fallback_only=suspended
+        )
         if not suspended:
-            await self._write_boiler(coordinator, now, inputs, outcome)
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
@@ -4890,7 +4894,12 @@ class ShadowRunner:
         return intent
 
     async def _write_boiler(
-        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+        self,
+        coordinator: Any,
+        now: datetime,
+        inputs: Any,
+        outcome: Any,
+        fallback_only: bool = False,
     ) -> None:
         """Pass the boiler intent to the gated write path; never raises.
 
@@ -4899,15 +4908,21 @@ class ShadowRunner:
         back (after the grace time following an own write) so another writer's
         change opens a yield window; the stored write is then cleared so the
         next write after the window is not seen as unchanged.
+
+        ``fallback_only`` (LP suspended): no intent is computed or written; only
+        the TTL fallback to the base setpoint can send, through the same gates.
         """
         before = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
         try:
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
                 return
-            intent = self._boiler_intent_for(now, outcome, inputs)
+            intent = (
+                None if fallback_only else self._boiler_intent_for(now, outcome, inputs)
+            )
             self._boiler_base_c = boiler.t_min_c
-            self._note_would_write(coordinator, "boiler", intent is not None)
+            if not fallback_only:
+                self._note_would_write(coordinator, "boiler", intent is not None)
             written_at = self.boiler_write.last_written_at
             read_c = None
             if (
