@@ -290,3 +290,137 @@ def test_runner_passes_healthy_power_and_soc_to_the_recording() -> None:
         mp.undo()
     calls = [c.args for c in coord.record_ev_connection.call_args_list]
     assert calls == [(t.NOW, True, 7.0, 55.0), (t.NOW, True, None, None)]
+
+
+PLAN = {
+    "kwh": 7.75,
+    "avg_kw": 7.75,
+    "max_kw": 11.0,
+    "start": "2026-06-02T10:30:00",
+    "end": "2026-06-02T11:45:00",
+    "duration_min": 60.0,
+    "cost_eur": 1.3,
+    "kwh_per_pct": 1.1,
+    "kwh_per_pct_source": "model",
+    "plan_source": "side",
+    "unknown_reason": None,
+}
+PLAN_B = {**PLAN, "kwh": 9.0}
+
+
+async def test_note_ev_plan_first_plan_wins_and_attaches(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-1, AC-4, AC-11: one snapshot per window; pending and stored carry it."""
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    plug = start + timedelta(minutes=10)
+    conn = lambda m: 10 <= m < 130  # noqa: E731
+    set_sensor(hass, HOUSE_LOAD, "500", "W")
+    for minute in range(101):
+        set_sensor(hass, EV_POWER, str(_power(minute)), "W")
+        moment = start + timedelta(minutes=minute)
+        coordinator._sample(moment)
+        coordinator.record_ev_connection(moment, conn(minute))
+        if minute == 12:
+            coordinator.note_ev_plan(PLAN)
+        if minute == 14:
+            coordinator.note_ev_plan(PLAN_B)
+        if minute == 12:
+            assert coordinator._ev_plan_snapshots == {plug.isoformat(): PLAN}
+    assert coordinator._ev_plan_snapshots == {}  # consumed
+    (stored,) = coordinator.ev_sessions
+    (pending,) = coordinator._ev_pending
+    assert stored.plan == PLAN and pending.plan == PLAN
+    _cycles(hass, coordinator, start + timedelta(minutes=101), 40, _power_zero, _unp)
+    (stored,) = coordinator.ev_sessions
+    assert stored.unplug is not None and stored.plan == PLAN
+    assert coordinator._ev_pending == []
+    coordinator.svc.assert_not_called()
+
+
+async def test_note_ev_plan_unknown_plug_in_or_closed_window(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-2: nothing stored, nothing raised."""
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    coordinator.note_ev_plan(PLAN)  # no window at all
+    coordinator.record_ev_connection(start, True)  # tracker started connected
+    assert coordinator._ev_tracker.open_window().plug_in is None
+    coordinator.note_ev_plan(PLAN)
+    coordinator.record_ev_connection(start + timedelta(minutes=1), False)
+    coordinator.note_ev_plan(PLAN)
+    coordinator.note_ev_plan(None)
+    assert coordinator._ev_plan_snapshots == {}
+
+
+async def test_unmatched_snapshot_stays_and_is_bounded(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-5: kept without a session; evicted only by the EV_PENDING_LIMIT bound."""
+    from custom_components.alpha_ems_manager.coordinator import EV_PENDING_LIMIT
+
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    coordinator.record_ev_connection(start, False)
+    first = None
+    for i in range(EV_PENDING_LIMIT + 3):
+        plug = start + timedelta(minutes=10 * (i + 1))
+        coordinator.record_ev_connection(plug, True)
+        coordinator.note_ev_plan(PLAN)
+        first = first or plug.isoformat()
+        assert first in coordinator._ev_plan_snapshots or i >= EV_PENDING_LIMIT
+        coordinator.record_ev_connection(plug + timedelta(minutes=5), False)
+    keys = list(coordinator._ev_plan_snapshots)
+    assert len(keys) == EV_PENDING_LIMIT
+    assert first not in keys
+
+
+async def test_restart_attaches_stored_snapshot(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-7: after async_prepare a stored snapshot lands on the folded session."""
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    plug = start + timedelta(minutes=10)
+    tracker = ConnectionTracker()
+    tracker.observe(start, False)
+    tracker.observe(plug, True)
+    payload = sessions_to_payload([], tracker.snapshot(), {plug.isoformat(): PLAN})
+    coordinator._ev_plan_snapshots = {}
+    coordinator._ev_session_store.async_load = AsyncMock(return_value=payload)
+    await coordinator.async_prepare()
+    # The store drops unknown (None) values on load (sanitize_plan).
+    loaded = {k: v for k, v in PLAN.items() if v is not None}
+    assert coordinator._ev_plan_snapshots == {plug.isoformat(): loaded}
+    conn = lambda m: m >= 10  # noqa: E731
+    _cycles(hass, coordinator, start, 100, _power, conn)
+    (session,) = coordinator.ev_sessions
+    assert session.plan == loaded
+    assert coordinator._ev_plan_snapshots == {}
+
+
+def test_runner_hands_side_plan_to_coordinator_as_plan_dict(monkeypatch) -> None:
+    """The runner converts the raw side plan; the coordinator gets the dict."""
+    notes = []
+    options = {"ev_battery_kwh": 60.0, "ev_charge_efficiency": 0.9}
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
+    runner = ems_runner.ShadowRunner()
+    monkeypatch.setattr(runner, "_learned_kwh_per_pct", lambda c, o: None)
+    at = datetime(2026, 6, 2, 10, 0)
+    runner._ev_spec = SimpleNamespace(step_hours=0.25)
+    runner._ev_side = ((0.0, 4.0, 11.0), (0.3, 0.1, 0.2))
+    runner._ev_plan = (at, runner._ev_side[0])
+    coordinator = SimpleNamespace(note_ev_plan=notes.append)
+    runner._note_ev_plan_snapshot(coordinator)
+    (plan,) = notes
+    assert set(plan) == set(PLAN)
+    assert plan["start"] == (at + timedelta(minutes=15)).isoformat()
+    assert plan["kwh"] == pytest.approx(3.75)
+    assert plan["kwh_per_pct"] == pytest.approx(60.0 / 100 / 0.9)
+    assert plan["kwh_per_pct_source"] == "model"
+    monkeypatch.setattr(runner, "_learned_kwh_per_pct", lambda c, o: 1.2)
+    runner._note_ev_plan_snapshot(coordinator)
+    assert (
+        notes[1]["kwh_per_pct"] == 1.2 and notes[1]["kwh_per_pct_source"] == "learned"
+    )
+    runner._ev_side = None
+    runner._note_ev_plan_snapshot(coordinator)
+    assert len(notes) == 2

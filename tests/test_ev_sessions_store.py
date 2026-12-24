@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -348,3 +349,32 @@ def test_refold_of_same_run_keeps_plan() -> None:
     again = fold_sessions(_run(T0, [7.0] * 8 + [0.0, 0.0]), STEP)
     merged = merge_sessions([stored], again)
     assert len(merged) == 1 and merged[0].plan == _PLAN
+
+
+_SNAP = {"kwh": 7.75, "plan_source": "side", "cost_eur": None}
+
+
+async def test_plan_snapshots_round_trip(hass: HomeAssistant, hass_storage) -> None:
+    """AC-6: snapshots survive save/load; ``async_load_state`` keeps its shape."""
+    store = EvSessionStore(hass, "E")
+    assert await store.async_load_plan_snapshots() == {}
+    await store.async_save_sessions(
+        [_session(1)], {"connected": True}, {"2026-01-01T10:00:00": _SNAP}
+    )
+    other = EvSessionStore(hass, "E")
+    assert await other.async_load_plan_snapshots() == {
+        "2026-01-01T10:00:00": {"kwh": 7.75, "plan_source": "side"}
+    }
+    sessions, tracker = await other.async_load_state()
+    assert sessions == [_session(1)] and tracker == {"connected": True}
+
+
+async def test_plan_snapshots_absent_legacy_and_unreadable(
+    hass: HomeAssistant,
+) -> None:
+    store = EvSessionStore(hass, "E")
+    for raw in ({"sessions": []}, [], None, {"plan_snapshots": [1]}):
+        store.async_load = AsyncMock(return_value=raw)
+        assert await store.async_load_plan_snapshots() == {}
+    store.async_load = AsyncMock(side_effect=OSError("x"))
+    assert await store.async_load_plan_snapshots() == {}

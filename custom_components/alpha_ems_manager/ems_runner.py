@@ -139,6 +139,7 @@ from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
 from .ems.ev.limits import max_deliverable_kwh
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
+from .ems.ev.plan_compare import plan_snapshot_from_side
 from .ems.ev.plan_view import (
     EvPlanView,
     build_view,
@@ -4543,10 +4544,51 @@ class ShadowRunner:
             self.ev_plan = replace(plan, would_write=plan.intent.on or live)
             self._note_would_write(coordinator, "ev", self.ev_plan.would_write)
             self.ev_view = self._ev_plan_view(coordinator, now)
+            self._note_ev_plan_snapshot(coordinator)
         except Exception:
             _LOGGER.debug("EV shadow failed", exc_info=True)
             self.ev_plan = None
             self.ev_view = None
+
+    def _note_ev_plan_snapshot(self, coordinator: Any) -> None:
+        """Hand the shadow side plan to the coordinator as a plan dict (shadow only).
+
+        The coordinator keeps the first one per plug-in window. Never raises.
+        """
+        try:
+            spec = self._ev_spec
+            note = getattr(coordinator, "note_ev_plan", None)
+            if (
+                note is None
+                or spec is None
+                or self._ev_side is None
+                or self._ev_plan is None
+            ):
+                return
+            options = ev_options(coordinator)
+            need = self._learned_kwh_per_pct(coordinator, options)
+            source = "learned"
+            if need is None:
+                source = "model"
+                battery = options.get(ev_c.CONF_EV_BATTERY_KWH)
+                eff = options.get(ev_c.CONF_EV_CHARGE_EFFICIENCY)
+                eff = ev_c.DEFAULT_EV_CHARGE_EFFICIENCY if eff is None else eff
+                try:
+                    need = float(battery) / 100.0 / float(eff)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    need = None
+            note(
+                plan_snapshot_from_side(
+                    self._ev_side[0],
+                    self._ev_side[1],
+                    self._ev_plan[0],
+                    need,
+                    source,
+                    spec.step_hours,
+                )
+            )
+        except Exception:
+            _LOGGER.debug("EV plan snapshot failed", exc_info=True)
 
     def _ev_plan_view(self, coordinator: Any, now: datetime) -> EvPlanView | None:
         """The sensor view of this cycle's EV plan; never raises."""
