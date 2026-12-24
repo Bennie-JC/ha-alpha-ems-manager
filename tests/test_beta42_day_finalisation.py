@@ -250,7 +250,9 @@ def test_the_lifetime_total_round_trips_with_its_cursor(hass) -> None:
 
 
 @pytest.fixture
-async def sealable(hass, setup_integration, source_entities, frank, freezer):
+async def sealable(
+    hass, supplier_price_path, setup_integration, source_entities, frank, freezer
+):
     """Return a coordinator holding one complete, priceable yesterday.
 
     Yesterday's prices sit only in the forecast history, which is the state every
@@ -1435,7 +1437,12 @@ async def test_sealing_adds_boiler_fields_and_changes_no_other_field(
     assert with_boiler["boiler_flat_cost_eur"] == pytest.approx(
         0.5 * record.interval_count * mean
     )
-    boiler_keys = {"boiler_kwh", "boiler_cost_eur", "boiler_flat_cost_eur"}
+    boiler_keys = {
+        "boiler_kwh",
+        "boiler_cost_eur",
+        "boiler_flat_cost_eur",
+        "boiler_settlement",
+    }
     strip = lambda r: {  # noqa: E731
         k: (
             {rk: rv for rk, rv in v.items() if rk not in boiler_keys}
@@ -1563,3 +1570,32 @@ async def test_sealed_idle_row_without_the_lines_stays_raw(
     assert row["idle_residual_kwh"] == pytest.approx(0.18)
     assert row["reasons"]["idle_residual_eur"] == "standby_not_netted"
     assert row["reasons"]["idle_residual_kwh"] == "meter_diff_not_netted"
+
+
+async def test_sealing_settles_planned_against_measured_boiler(sealable) -> None:
+    """The real seal path calls the settlement with the day's own prices."""
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    store = coordinator.finance_day_store
+    n = record.interval_count
+    buy, _sell, _ = coordinator._prices_for_day(yesterday, n)
+
+    # No plan stored: no settlement, a measured series alone is not enough.
+    record.role_kwh["boiler"] = [0.5] * n
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    assert store.get_row(iso).get("boiler_settlement") is None
+
+    record.boiler_planned_kwh = [0.25] * n
+    record.final_benefit = None
+    store._days.pop(iso)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    got = store.get_row(iso)["boiler_settlement"]
+    assert got["reference"] == "reference_measured"
+    assert got["planned_kwh"] == pytest.approx(0.25 * n)
+    assert got["measured_kwh"] == pytest.approx(0.5 * n)
+    assert got["planned_eur"] == pytest.approx(sum(0.25 * p for p in buy))
+    assert got["measured_eur"] == pytest.approx(sum(0.5 * p for p in buy))
+    assert got["delta_eur"] == pytest.approx(sum(0.25 * p for p in buy))
+    assert got["overlap_kwh"] == pytest.approx(0.25 * n)
+    assert got["coverage"] == pytest.approx(1.0)

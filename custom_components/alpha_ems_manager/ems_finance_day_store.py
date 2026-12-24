@@ -85,6 +85,7 @@ _LATE_FIELDS = (
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    "boiler_settlement",
     *FLOW_FIELDS,
     *IDLE_RESIDUAL_FIELDS,
 )
