@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
 )
 from custom_components.alpha_ems_manager.ems.forecast import boiler_power_levels as m
 from custom_components.alpha_ems_manager.ems.forecast.boiler_power_levels import (
+    element_peak_kw,
     learn_boiler_power_levels,
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
@@ -124,6 +125,38 @@ def test_teach_excludes_legionella_window_quarters() -> None:
     plain = _coord()
     teach_boiler_power_levels(plain, [_record(series)], UTC)
     assert plain.ems_learned.extra[BOILER_POWER_LEVELS_KEY]["element_quarters"] == 8
+
+
+def test_teach_peak_comes_from_legionella_window_quarters() -> None:
+    series = [HP] * 40 + [EL, 2.9 * 0.25, EL] + [0.0] * 53
+    tracker = SimpleNamespace(
+        windows=[
+            {
+                "start": datetime(2027, 1, 4, 10, 0, tzinfo=UTC).isoformat(),
+                "end": datetime(2027, 1, 4, 11, 0, tzinfo=UTC).isoformat(),
+            }
+        ]
+    )
+    coord = _coord(tracker=tracker)
+    teach_boiler_power_levels(coord, [_record(series)], UTC)
+    got = coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]
+    assert got["element_peak_kw"] == pytest.approx(2.9)
+    assert got["element_kw"] is None and got["element_quarters"] == 0
+    assert got["heat_pump_kw"] == pytest.approx(0.55)
+    assert got["heat_pump_quarters"] == 40
+
+
+def test_teach_peak_none_without_element_quarters() -> None:
+    coord = _coord()
+    teach_boiler_power_levels(coord, [_record([HP] * 40 + [0.0] * 56)], UTC)
+    assert coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]["element_peak_kw"] is None
+
+
+def test_element_peak_is_max_with_minimum_count_one() -> None:
+    assert element_peak_kw([EL]) == pytest.approx(2.4)
+    assert element_peak_kw([EL, 3.0 * 0.25, HP, None]) == pytest.approx(3.0)
+    assert element_peak_kw([HP] * 9 + [1.2 * 0.25]) is None
+    assert element_peak_kw([]) is None
 
 
 def test_teach_without_boiler_series_writes_nothing() -> None:
