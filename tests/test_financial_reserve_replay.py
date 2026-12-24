@@ -623,3 +623,87 @@ async def test_15h_plan_lost_after_the_stored_end_is_logged(
     assert [e["reason"] for e in ends] == ["plan_lost"]
     assert ends[0]["anchor"] is not None
     assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+def _reset_for_second_run(s) -> list[tuple[int, int]]:
+    """Take the recorded writes and put the coordinator back to a clean start."""
+    writes = list(s.hub.writes)
+    s.hub.writes.clear()
+    s.service_calls.clear() if hasattr(s, "service_calls") else None
+    s.coord._financial_anchor = None
+    s.coord._financial_last = None
+    return writes
+
+
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_shadow_worthy_leaves_the_recorded_writes_unchanged(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+) -> None:
+    """Same writes and plan with and without the shadow evaluation (AC-2, AC-4).
+
+    The three emergency-reserve states: off (None), on and not raised (20) and
+    on and raised (40, the higher floor wins). The hold value is known and above
+    the threshold, so the shadow evaluation really runs a different branch.
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    s.coord.holding_benefit = {"benefit_eur": 0.5}
+    plan_before = lp_series_rows(_replay_view(), None, True)
+    await _replay(s, emergency, until_discharge=True)
+    shadow_snapshot = s.coord.backup_reserve.snapshot()["would_be_worthy"]
+    writes_with = _reset_for_second_run(s)
+    assert writes_with, "the sequence must contain writes to compare"
+    assert shadow_snapshot["would_be_worthy"] is not None
+
+    monkeypatch.setattr(
+        mod,
+        "would_be_worthy",
+        lambda *a, **k: {"worthy": None, "would_be_worthy": None, "reason": "off"},
+    )
+    # A day later: the daily counters of the first run do not carry over.
+    await _replay(
+        s,
+        emergency,
+        until_discharge=True,
+        anchor=_ANCHOR + timedelta(days=2),
+    )
+    writes_without = _reset_for_second_run(s)
+    assert writes_with == writes_without
+    assert lp_series_rows(_replay_view(), None, True) == plan_before
+
+
+async def test_record_holds_live_and_shadow_worthy_with_a_reason(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Per decision: the live ``worthy``, the shadow and the reason (AC-1)."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    s.coord.holding_benefit = None
+    await _replay(s, 20.0, until_discharge=True)
+    record = s.coord.backup_reserve.snapshot()["would_be_worthy"]
+    assert isinstance(record["worthy"], bool)
+    assert record["would_be_worthy"] is record["worthy"]
+    assert record["reason"] == "no_hold_value"
+    assert record["hold_value_eur"] is None
+    assert record["steers_nothing"] is True
+
+
+def test_would_be_worthy_helper_cases() -> None:
+    from custom_components.alpha_ems_manager.backup_reserve import would_be_worthy
+
+    hour = 3600
+    held = would_be_worthy(False, None, 0.5, hour)
+    assert (held["worthy"], held["would_be_worthy"], held["reason"]) == (
+        False,
+        True,
+        None,
+    )
+    assert would_be_worthy(False, None, 0.5, 899)["would_be_worthy"] is False
+    assert would_be_worthy(False, None, 0.05, hour)["would_be_worthy"] is False
+    none = would_be_worthy(False, None, None, hour)
+    assert none["would_be_worthy"] is False
+    assert none["reason"] == "no_hold_value"
+    assert would_be_worthy(True, None, None, 0)["worthy"] is True

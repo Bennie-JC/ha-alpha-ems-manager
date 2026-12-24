@@ -3001,6 +3001,13 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "target_pct": None,
         "target_source": None,
         "last_written_pct": None,
+        "would_be_worthy": {
+            "worthy": None,
+            "would_be_worthy": None,
+            "reason": "not_evaluated",
+            "hold_value_eur": None,
+            "steers_nothing": True,
+        },
         "pending_pct": None,
         "intended_write_pct": None,
         "readback_pct": None,

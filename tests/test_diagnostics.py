@@ -1436,6 +1436,14 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert "floor_hold" not in off["emergency_reserve"]
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
+    # #3789: the shadow worthy record sits in the guard block.
+    assert set(guard["would_be_worthy"]) == {
+        "worthy",
+        "would_be_worthy",
+        "reason",
+        "hold_value_eur",
+        "steers_nothing",
+    }
     assert not [k for k in guard if k.startswith("fallback_hold_")]
     # #3254: the daily write slots kept for restoring a released hold.
     assert guard["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES

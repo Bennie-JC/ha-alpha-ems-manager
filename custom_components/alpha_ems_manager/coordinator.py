@@ -126,6 +126,7 @@ from .backup_reserve import (
     BackupReserveWriter,
     async_write_backup_reserve,
     reserve_target_source,
+    would_be_worthy,
 )
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
@@ -4164,6 +4165,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         if writer is not None:
             writer.last_slot_worthy = worthy
+            # Observation only: reuses the hold value already computed.
+            writer.would_be_worthy_observation = would_be_worthy(
+                protects,
+                plan_benefit,
+                _held.get("benefit_eur") if isinstance(_held, dict) else None,
+                hold_window_seconds(rows, now),
+            )
         if (
             writer is not None
             and not writer.financial_raise_allowed(worthy, now.timestamp())

@@ -448,6 +448,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "writes_today_financial_end",
         "writes_today_financial_reassert",
         "writes_total",
+        "would_be_worthy",
         "financial_hold_available",
         "financial_writes_remaining",
         "financial_slots_reserved",
