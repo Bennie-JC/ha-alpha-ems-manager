@@ -549,6 +549,25 @@ def _migrate_2_11_to_2_12(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=12)
 
 
+_RETIRED_OPTION_KEYS_2_13 = ("control_horizon_minutes",)
+
+
+def _migrate_2_12_to_2_13(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Move the unread ``control_horizon_minutes`` into ``_retired_options``.
+
+    Same rules as the 2.6 step: only a present key moves, an existing entry in
+    ``_retired_options`` wins and no empty container is invented.
+    """
+    options = dict(entry.options)
+    present = [key for key in _RETIRED_OPTION_KEYS_2_13 if key in options]
+    if present:
+        retired = dict(options.get(RETIRED_OPTIONS_KEY) or {})
+        for key in present:
+            retired.setdefault(key, options.pop(key))
+        options[RETIRED_OPTIONS_KEY] = retired
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=13)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -562,6 +581,7 @@ _MINOR_STEPS = {
     (2, 9): _migrate_2_9_to_2_10,
     (2, 10): _migrate_2_10_to_2_11,
     (2, 11): _migrate_2_11_to_2_12,
+    (2, 12): _migrate_2_12_to_2_13,
 }
 
 

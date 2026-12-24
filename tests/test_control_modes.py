@@ -910,7 +910,6 @@ async def test_an_earlier_installation_gains_the_control_layer_switched_off(
     """
     from custom_components.alpha_ems_manager.const import (
         CONF_CONTROL_EXPORT_MARGIN_PERCENT,
-        CONF_CONTROL_HORIZON_MINUTES,
         CONFIG_ENTRY_VERSION,
         DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     )
@@ -940,7 +939,7 @@ async def test_an_earlier_installation_gains_the_control_layer_switched_off(
 
     # The unknown option survives, and neither control key was invented.
     assert entry.options["something_unknown"] == "keep me"
-    assert CONF_CONTROL_HORIZON_MINUTES not in entry.options
+    assert "control_horizon_minutes" not in entry.options
     assert CONF_CONTROL_EXPORT_MARGIN_PERCENT not in entry.options
 
     registry = er.async_get(hass)

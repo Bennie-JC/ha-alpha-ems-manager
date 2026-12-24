@@ -68,6 +68,8 @@ STORE_BUILDERS = {
 }
 #: Retired option keys; the 2.7 step moves them (value kept) into this container.
 RETIRED = ("ev_label", "boiler_control_confirmed")
+#: Moved by the 2.13 step; it records nothing in ``migration_backup``.
+RETIRED_2_13 = ("control_horizon_minutes",)
 
 
 def _entry(hass, *, minor=fx.MINOR_VERSION, options=None) -> MockConfigEntry:
@@ -149,11 +151,14 @@ async def test_options_kept_and_obsolete_keys_only_when_mapped(
     assert await async_migrate_entry(hass, entry) is True
     options = dict(entry.options)
     # Kept options are unchanged.
-    for key in ("control_horizon_minutes", "steering", "custom_note"):
+    for key in ("steering", "custom_note"):
         assert options[key] == fx.OPTIONS[key]
     # Retired keys leave the top level only into their recorded container,
     # with the value kept; nothing is dropped without a mapping.
     for key in RETIRED:
+        assert key not in options
+        assert options["_retired_options"][key] == fx.OPTIONS[key]
+    for key in RETIRED_2_13:
         assert key not in options
         assert options["_retired_options"][key] == fx.OPTIONS[key]
     dropped = options["migration_backup"]["dropped"]
@@ -171,7 +176,9 @@ async def test_options_kept_and_obsolete_keys_only_when_mapped(
         | set(map_permit_options({}))
         | set(map_ev_control_stage({}))
     )
-    assert set(options) - added == {k for k in fx.OPTIONS if k not in RETIRED}
+    assert set(options) - added == {
+        k for k in fx.OPTIONS if k not in RETIRED and k not in RETIRED_2_13
+    }
 
 
 async def test_key_mapping_removes_only_mapped_keys(hass: HomeAssistant) -> None:

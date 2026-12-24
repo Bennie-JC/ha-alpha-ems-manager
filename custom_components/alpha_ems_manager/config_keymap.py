@@ -76,7 +76,6 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "control_execution_enabled",
         "control_mode",
         "control_export_margin_percent",
-        "control_horizon_minutes",
         "daily_house_load_entity",
         "device_power_entities",
         "device_roles",

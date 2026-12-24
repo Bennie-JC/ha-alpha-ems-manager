@@ -589,6 +589,11 @@ Inloggegevens, e-mailadressen en coördinaten zijn geredigeerd: zo'n sleutel hou
 naam, maar de waarde staat op `**REDACTED**`. De migratieback-up zit er nooit in.
 Entiteit-id's staan er zoals ingesteld.
 
+De optie `control_horizon_minutes` is vervallen (config entry minor-versie 2.13): niets leest
+hem, de commandoduur ligt vast op 20 minuten. Een opgeslagen waarde wordt niet gewist maar
+verplaatst naar `options._retired_options.control_horizon_minutes`, en staat dus in dit blok
+onder die sleutel en niet meer op het hoogste niveau.
+
 ---
 
 ## Welke vloer gebruikt de reserve? (`emergency_reserve` vloervelden)
