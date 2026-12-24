@@ -47,7 +47,11 @@ from custom_components.alpha_ems_manager.ems.insight.accounting import net_retur
 from custom_components.alpha_ems_manager.ems.insight.daily_evaluation import (
     build_record,
 )
-from custom_components.alpha_ems_manager.ems.insight.day_history import build_day_row
+from custom_components.alpha_ems_manager.ems.insight.day_history import (
+    build_day_row,
+    decode_row,
+    encode_row,
+)
 from custom_components.alpha_ems_manager.ems.insight.missed import missed_value
 from custom_components.alpha_ems_manager.ems_insight_inputs import (
     build_day_inputs,
@@ -170,6 +174,7 @@ class Replay:
     actual_net_cost_eur: float
     net_result_eur: float
     delta_basis_gap_eur: float | None
+    day_path_gap_eur: float | None
 
 
 def _sealed_day(rows, shape):
@@ -283,6 +288,7 @@ def replay(shape: str, meter: str, eval_rate: float | None = None) -> Replay:
         actual_net_cost_eur=row.actual_net_cost_eur,
         net_result_eur=row.net_result_eur,
         delta_basis_gap_eur=row.delta_basis_gap_eur,
+        day_path_gap_eur=row.day_path_gap_eur,
     )
 
 
@@ -354,3 +360,25 @@ def test_stored_value_term_only_on_a_day_that_ends_off_its_start_soc():
         assert r.net_result_eur == pytest.approx(-r.actual_net_cost_eur, abs=1e-5)
     mixed = replay("mixed", "dc", 0.01)
     assert mixed.net_result_eur != pytest.approx(-mixed.actual_net_cost_eur, abs=0.01)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("meter", ["dc", "ac"])
+def test_day_path_gap_field_agrees_within_a_cent_after_named_terms(shape, meter):
+    r = replay(shape, meter)
+    # The row field is the named difference of the two real day results.
+    assert r.day_path_gap_eur == pytest.approx(
+        r.net_result_eur + r.actual_net_cost_eur, abs=1e-9
+    )
+    named = terms(shape, meter, r, r.sealed_rate)
+    assert r.day_path_gap_eur - sum(named.values()) == pytest.approx(0.0, abs=0.01)
+
+
+def test_day_path_gap_none_without_a_result_and_legacy_row_decodes_none():
+    row = build_day_row(
+        DAY, "test", None, None, "no_input", None, None, None, net_result_eur=1.0
+    )
+    assert row.day_path_gap_eur is None
+    legacy = encode_row(row)
+    legacy.pop("day_path_gap_eur")
+    assert decode_row(legacy).day_path_gap_eur is None

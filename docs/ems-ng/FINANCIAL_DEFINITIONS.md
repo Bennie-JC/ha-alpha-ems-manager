@@ -63,6 +63,7 @@ Level or delta, and load basis, of the day-row finance fields:
 | `wear_eur`, `conversion_loss_eur` | delta (positive cost) | battery DC / inverter |
 | `delta_basis_gap_eur` | delta | house load against evaluation path |
 | `baseline_gap_eur` (legacy) | mixed (delta minus level) | house load and AC load |
+| `day_path_gap_eur` | delta (a return) | sealed LP day against evaluation path |
 
 Sign convention: `actual_net_cost_eur` is the NEGATIVE of the evaluation-path net
 return.
@@ -172,7 +173,26 @@ shapes. Findings:
 * Rounding: the day record stores energies to whole Wh and the evaluation record to six
   decimals, which is below 0.0001 EUR a day and not a term.
 
-This section records research only; nothing in `custom_components/` changed.
+### Final state
+
+No term is a defect: the replay shows both paths agree to 0.01 EUR once the two
+deliberate terms are named. `FinanceDay.day_path_gap_eur = net_result_eur +
+actual_net_cost_eur` (`None` when either is `None`; information only, in no sum) is
+the named field that carries them. Per term:
+
+| Term | Final state |
+|---|---|
+| `cash_term` | zero by design, no field |
+| `conversion_loss_term` | zero by design, no field (`conversion_loss_eur` stays information) |
+| `price_basis_term` | zero by design, no field |
+| `wear_basis_term` | deliberate, inside `day_path_gap_eur`; zero when the meter reads DC energy |
+| `stored_value_term` | deliberate, inside `day_path_gap_eur`; zero when the day is evaluated at the sealed rate or ends at its start SoC |
+
+Like-with-like comparison: `day_path_gap_eur` minus the wear-basis and stored-value
+terms is zero within 0.01 EUR on the idle, cycling and mixed days. No reserve, floor,
+efficiency, cycle, wear tariff, stored-value rate or warranty option changed. Stored
+rows keep their values; rows written before the field decode `day_path_gap_eur` as
+`None`.
 
 The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
