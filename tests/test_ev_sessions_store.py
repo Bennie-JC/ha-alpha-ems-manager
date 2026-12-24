@@ -16,6 +16,8 @@ from custom_components.alpha_ems_manager.ems.ev.sessions import (
     MAX_SESSIONS,
     ChargeSession,
     fold_sessions,
+    minutes_to_soc,
+    power_profile,
     prune_sessions,
     season_key,
     sessions_from_payload,
@@ -215,3 +217,71 @@ def test_mixed_naive_and_aware_window_is_unknown() -> None:
     raw = {**_BASE, "plug_in": "2026-01-07T18:00:00", "unplug": "2026-01-08T06:00:00Z"}
     (session,) = sessions_from_payload([raw])
     assert session.plug_in is None and session.unplug is None
+
+
+_PROFILE = {
+    "power_avg_kw": 6.5,
+    "power_p10_kw": 4.2,
+    "power_max_kw": 7.4,
+    "minutes_to_90pct": 95.0,
+}
+
+
+def test_power_profile_round_trips_through_payload() -> None:
+    session = ChargeSession(T0, 2, 18, 5.0, 7.0, "winter", **_PROFILE)
+    (back,) = sessions_from_payload(sessions_to_payload([session]))
+    assert back == session
+    assert {k: getattr(back, k) for k in _PROFILE} == _PROFILE
+
+
+def test_payload_without_profile_keys_loads_with_none() -> None:
+    (session,) = sessions_from_payload({"sessions": [_BASE]})
+    assert all(getattr(session, k) is None for k in _PROFILE)
+    assert not set(_PROFILE) & set(session.to_dict())
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), "x", True])
+def test_invalid_profile_values_load_as_none(bad) -> None:
+    (session,) = sessions_from_payload([{**_BASE, **dict.fromkeys(_PROFILE, bad)}])
+    assert all(getattr(session, k) is None for k in _PROFILE)
+
+
+async def test_store_round_trip_keeps_profile(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    store = EvSessionStore(hass, "e1")
+    session = ChargeSession(T0, 2, 18, 5.0, 7.0, "winter", **_PROFILE)
+    await store.async_save_sessions([session])
+    await hass.async_block_till_done()
+    (back,) = await EvSessionStore(hass, "e1").async_load_sessions()
+    assert {k: getattr(back, k) for k in _PROFILE} == _PROFILE
+
+
+def _pts(*kws: float) -> list[tuple[datetime, float]]:
+    return [(T0 + timedelta(minutes=i), kw) for i, kw in enumerate(kws)]
+
+
+def test_power_profile_avg_max_and_p10() -> None:
+    out = power_profile(_pts(*range(1, 12)))  # 1..11 kW
+    assert out["power_avg_kw"] == pytest.approx(6.0)
+    assert out["power_max_kw"] == 11.0
+    assert out["power_p10_kw"] == pytest.approx(2.0)  # index 1.0 of 11 values
+    assert power_profile(_pts(2.0, 4.0))["power_p10_kw"] == pytest.approx(2.2)
+
+
+def test_power_profile_without_usable_samples_is_none() -> None:
+    assert power_profile([]) == dict.fromkeys(
+        ("power_avg_kw", "power_p10_kw", "power_max_kw")
+    )
+    assert power_profile(_pts(float("nan"), -1.0))["power_avg_kw"] is None
+
+
+def test_minutes_to_90_only_when_soc_crosses() -> None:
+    samples = _pts(7, 7, 7, 7)
+    at = lambda m, v: (T0 + timedelta(minutes=m), v)  # noqa: E731
+    assert minutes_to_soc(samples, [at(0, 50), at(2, 91)]) == 2.0
+    assert minutes_to_soc(samples, [at(0, 50), at(3, 89.9)]) is None  # never reached
+    assert minutes_to_soc(samples, [at(0, 92), at(2, 95)]) is None  # started above
+    assert minutes_to_soc(samples, []) is None
+    assert minutes_to_soc([], [at(0, 50), at(2, 91)]) is None
+    assert minutes_to_soc(samples, [at(-5, 50), at(2, 91)]) is None  # before run
