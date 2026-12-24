@@ -69,6 +69,8 @@ FLOW_FIELDS = (
     "ev_kwh",
     "conversion_loss_kwh",
 )
+#: Idle-day residuals (EUR and kWh); stored on the row, never summed or required.
+IDLE_RESIDUAL_FIELDS = ("idle_residual_eur", "idle_residual_kwh")
 #: Information and check fields of the row. They are not part of
 #: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
 #: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
@@ -132,6 +134,8 @@ EXTRA_FIELDS = (
     # battery on its DC side, and the modelled inverter conversion loss. They
     # stay out of the required set, so ``complete`` never depends on them.
     *FLOW_FIELDS,
+    # Idle-day measurement (see ``idle_residual``); information only.
+    *IDLE_RESIDUAL_FIELDS,
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
 DICT_EXTRA_FIELDS = ("shadow_missed",)
@@ -267,6 +271,9 @@ class FinanceDay:
     discharge_dc_kwh: float | None = None
     ev_kwh: float | None = None
     conversion_loss_kwh: float | None = None
+    #: Idle-day residual (``idle_residual``): EUR and kWh, ``None`` with a reason.
+    idle_residual_eur: float | None = None
+    idle_residual_kwh: float | None = None
     #: Execution cost per fault cause (EUR); empty when none or unavailable.
     fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -468,6 +475,65 @@ def delta_basis_gap(
     return cash_saving + actual_net_cost
 
 
+#: A day with battery DC throughput below this (kWh) is an idle day.
+IDLE_THROUGHPUT_KWH = 0.5
+REASON_NOT_IDLE = "not_idle_day"
+REASON_ESTIMATED_QUARTERS = "estimated_quarters"
+
+
+def idle_residual(
+    cash_saving: float | None,
+    conversion_loss_eur: float | None,
+    wear_eur: float | None,
+    import_kwh: float | None,
+    export_kwh: float | None,
+    load_kwh: float | None,
+    pv_kwh: float | None,
+    charge_dc_kwh: float | None,
+    discharge_dc_kwh: float | None,
+    conversion_loss_kwh: float | None,
+    estimated_quarters: float | None = None,
+) -> tuple[float | None, float | None, str]:
+    """Measure what an idle battery day leaves unexplained: ``(eur, kwh, reason)``.
+
+    Only on a day with DC throughput (charge + discharge) below
+    ``IDLE_THROUGHPUT_KWH``; otherwise, or when an input is ``None``, both
+    values are ``None`` with a reason code. Measurement only, no correction.
+
+    * EUR: ``|cash_saving + conversion_loss_eur + wear_eur|``. ``cash_saving`` is
+      a saving (negative = loss); the loss and wear are positive costs, so the
+      saving the battery explains is ``-(conversion_loss_eur + wear_eur)``.
+    * kWh (grid-flow identity): ``import - export - (load - pv) + ac_net_out``
+      with ``ac_net_out = discharge_dc - charge_dc - conversion_loss_kwh``. A
+      positive value is grid import that neither the house load nor the battery
+      explains.
+
+    The reason is ``""`` normally and ``estimated_quarters`` when the day has
+    estimated quarters (the figures are then less reliable).
+    """
+    inputs = (
+        cash_saving,
+        conversion_loss_eur,
+        wear_eur,
+        import_kwh,
+        export_kwh,
+        load_kwh,
+        pv_kwh,
+        charge_dc_kwh,
+        discharge_dc_kwh,
+        conversion_loss_kwh,
+    )
+    if any(_finite(v) is None for v in inputs):
+        return None, None, REASON_NO_INPUT
+    if charge_dc_kwh + discharge_dc_kwh >= IDLE_THROUGHPUT_KWH:
+        return None, None, REASON_NOT_IDLE
+    eur = abs(cash_saving + conversion_loss_eur + wear_eur)
+    ac_net_out = discharge_dc_kwh - charge_dc_kwh - conversion_loss_kwh
+    kwh = import_kwh - export_kwh - (load_kwh - pv_kwh) + ac_net_out
+    est = _finite(estimated_quarters)
+    return eur, kwh, REASON_ESTIMATED_QUARTERS if est and est > 0 else ""
+
+
 def day_path_gap(
     net_result: float | None,
     actual_net_cost: float | None,
@@ -598,6 +664,23 @@ def build_day_row(
         for name in (*FLOW_FIELDS, "boiler_kwh"):
             if extras[name] is None:
                 reasons[name] = REASON_NO_INPUT
+
+    idle_eur, idle_kwh, idle_reason = idle_residual(
+        extras["cash_saving_eur"],
+        extras["conversion_loss_eur"],
+        values["wear_eur"],
+        *(extras[name] for name in FLOW_FIELDS[:4]),
+        extras["charge_dc_kwh"],
+        extras["discharge_dc_kwh"],
+        extras["conversion_loss_kwh"],
+        (flows or {}).get("estimated_quarters"),
+    )
+    extras["idle_residual_eur"] = idle_eur
+    extras["idle_residual_kwh"] = idle_kwh
+    for name in IDLE_RESIDUAL_FIELDS:
+        # Like the flows: a row built without flow sources names no reason.
+        if idle_reason and (flows is not None or idle_reason != REASON_NO_INPUT):
+            reasons[name] = idle_reason
 
     causes = _clean_causes(fault_causes)
     if not causes and fault_causes_reason:

@@ -34,10 +34,12 @@ from .ems.insight.day_history import (
     EVALUATION_FIELDS,
     EXTRA_FIELDS,
     FLOW_FIELDS,
+    IDLE_RESIDUAL_FIELDS,
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
     delta_basis_gap,
+    idle_residual,
     sum_check,
 )
 
@@ -74,6 +76,7 @@ _LATE_FIELDS = (
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
     *FLOW_FIELDS,
+    *IDLE_RESIDUAL_FIELDS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -288,6 +291,8 @@ class FinanceDayStore:
                 if name in EXTRA_FIELDS and name not in row_reasons:
                     row_reasons[name] = str(reason)
                     changed = True
+        if self._complete_idle_residual(row):
+            changed = True
         if changed:
             self._dirty = True
             self.schedule_save()
@@ -385,9 +390,54 @@ class FinanceDayStore:
                 ):
                     row_reasons[name] = str(reason)
                     changed = True
+        if self._complete_idle_residual(row):
+            changed = True
         if changed:
             self._dirty = True
             self.schedule_save()
+        return changed
+
+    @staticmethod
+    def _complete_idle_residual(row: dict[str, Any]) -> bool:
+        """Fill the open idle-day residuals of ``row`` from its own fields once.
+
+        Needs the flow and wear fields; a day that is not idle or lacks an input
+        stays ``None`` with the reason of ``idle_residual``. Returns whether the
+        row changed.
+        """
+        if all(row.get(name) is not None for name in IDLE_RESIDUAL_FIELDS):
+            return False
+        eur, kwh, reason = idle_residual(
+            row.get("cash_saving_eur"),
+            row.get("conversion_loss_eur"),
+            row.get("wear_eur"),
+            row.get("import_kwh"),
+            row.get("export_kwh"),
+            row.get("load_kwh"),
+            row.get("pv_kwh"),
+            row.get("charge_dc_kwh"),
+            row.get("discharge_dc_kwh"),
+            row.get("conversion_loss_kwh"),
+        )
+        changed = False
+        row_reasons = row.get("reasons")
+        for name, value in zip(IDLE_RESIDUAL_FIELDS, (eur, kwh), strict=True):
+            if row.get(name) is not None:
+                continue
+            if value is not None:
+                row[name] = value
+                changed = True
+                if isinstance(row_reasons, dict):
+                    row_reasons.pop(name, None)
+                    if reason:
+                        row_reasons[name] = reason
+            elif (
+                reason != REASON_NO_INPUT
+                and isinstance(row_reasons, dict)
+                and row_reasons.get(name) != reason
+            ):
+                row_reasons[name] = reason
+                changed = True
         return changed
 
     def _cutoff(self, candidate: str | None = None) -> str:

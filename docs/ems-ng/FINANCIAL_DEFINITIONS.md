@@ -142,6 +142,26 @@ The six grid, load, PV and battery sums are sealed with the net-return day; a ro
 sealed earlier is completed from it. Rows written before these fields decode
 them as `None`.
 
+### Idle-day residual (measurement only)
+
+On a day with battery DC throughput (`charge_dc_kwh + discharge_dc_kwh`) below
+0.5 kWh (`IDLE_THROUGHPUT_KWH`), the row also stores two residuals. They measure
+what the data does not explain; they make no claim about the cause, add no
+standby or meter-offset correction and are in no sum.
+
+- `idle_residual_eur = |cash_saving_eur + conversion_loss_eur + wear_eur|`.
+  `cash_saving_eur` is a saving (negative is a loss); `conversion_loss_eur` and
+  `wear_eur` are positive costs, so the saving the battery explains is
+  `-(conversion_loss_eur + wear_eur)`.
+- `idle_residual_kwh = import - export - (load - pv) + battery_ac_net_out`, with
+  `battery_ac_net_out = discharge_dc - charge_dc - conversion_loss_kwh`. A
+  positive value is grid import that neither the house load nor the battery
+  explains.
+
+On any other day, or when an input is `None`, both are `None` with the reason
+`not_idle_day` or `no_input`. Rows written before these fields decode them as
+`None`; a row sealed without the flows is completed once they arrive.
+
 ## Evaluation path against the sealed LP day (replay split)
 
 `tests/ems/insight/test_day_paths_replay.py` feeds one synthetic day (idle, cycling
