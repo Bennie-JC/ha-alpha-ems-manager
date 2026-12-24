@@ -110,6 +110,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "ev_kwh_day_override",
         "ev_max_current_a",
         "ev_planning_enabled",
+        "ev_plug_entity",
         "ev_power_entity",
         "ev_power_max_w",
         "ev_power_min_w",

@@ -125,6 +125,7 @@ from .ems.emergency_reserve.runtime import (
 from .ems.ev import const as ev_c
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
+from .ems.ev.connection import SourceAgreement
 from .ems.ev.const import (
     CONTROL_NONE,
     DEFAULT_MAX_READING_AGE_S,
@@ -240,7 +241,7 @@ from .ems.insight.decision_text import (
 from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
-    actual_session_charge,
+    actual_session_charge_basis,
     merge_steps,
     newest_session_power_profile,
     price_plan_kw,
@@ -1140,7 +1141,16 @@ def read_ev_state(
     energy, energy_health = _read_entity(
         hass, options, "ev_energy_added_entity", "energy", now
     )
+    plug_id = options.get("ev_plug_entity")
+    plug_word = _ev_word(hass, plug_id) if plug_id else ""
     extra = {
+        "plug_connected": (
+            True
+            if plug_word in _EV_CONNECTED
+            else False
+            if plug_word in _EV_DISCONNECTED
+            else None
+        ),
         "soc": soc,
         "soc_health": soc_health,
         "soc_age_min": soc_age_min,
@@ -3225,6 +3235,10 @@ class ShadowRunner:
     _ev_power_cap_w: float | None = None
     #: Option key that decided the connected state of the last cycle, else ``None``.
     _ev_connected_source: str | None = None
+    #: Charger-versus-plug disagreement timer (in memory only).
+    _ev_agreement: SourceAgreement = field(default_factory=SourceAgreement, init=False)
+    _ev_mismatch_s: float | None = None
+    _ev_source_disagreement: bool | None = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
@@ -4504,6 +4518,8 @@ class ShadowRunner:
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
                 "connected_source": self._ev_connected_source,
+                "connection_mismatch_s": self._ev_mismatch_s,
+                "source_disagreement": self._ev_source_disagreement,
                 "expected_cost_eur": getattr(view, "expected_cost_eur", None),
                 "registered_kwh_today": recon.get("registered_kwh_today"),
                 "counter_delta_kwh_today": recon.get("counter_delta_kwh_today"),
@@ -4884,6 +4900,18 @@ class ShadowRunner:
             return None
         return float(statistics.median(samples))
 
+    def _observe_plug(self, state: Any, options: Any, now: datetime) -> None:
+        """Compare the charger and the car plug state; informational only."""
+        charger = state.connected if state is not None else None
+        plug = state.plug_connected if state is not None else None
+        seconds = self._ev_agreement.observe(now, charger, plug)
+        if not options.get("ev_plug_entity"):
+            self._ev_mismatch_s = None
+            self._ev_source_disagreement = None
+            return
+        self._ev_mismatch_s = seconds
+        self._ev_source_disagreement = seconds > 0
+
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
         try:
@@ -4928,6 +4956,7 @@ class ShadowRunner:
             self._ev_connected_source = (
                 state.connected_source if state is not None else None
             )
+            self._observe_plug(state, options, now)
             problem = inputs.problem
             ev = ev_spec_from_state(
                 options, state, now, steps=problem.steps, step_hours=problem.step_h
@@ -5292,7 +5321,7 @@ class ShadowRunner:
             session = max(sessions, key=lambda s: s.start, default=None)
             state = read_ev_state(coordinator.hass, ev_options(coordinator), now)
             history = getattr(coordinator, "price_history", None)
-            kwh, cost, quarters, reason = actual_session_charge(
+            kwh, cost, quarters, reason, basis = actual_session_charge_basis(
                 session,
                 getattr(state, "energy_kwh", None),
                 getattr(state, "power_health", None),
@@ -5303,6 +5332,7 @@ class ShadowRunner:
                 "cost_eur": cost,
                 "quarters": quarters,
                 "unknown_reason": reason,
+                "cost_basis": basis,
                 **newest_session_power_profile(sessions),
             }
         except Exception:  # a diagnostic must never stop the planning run

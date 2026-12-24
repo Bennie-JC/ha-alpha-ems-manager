@@ -2754,6 +2754,20 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     return audit
 
 
+def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
+    """Shadow hold value and the worthy rule with it; display only, steers nothing."""
+    shadow = getattr(coordinator, "hold_value_shadow", None)
+    if not isinstance(shadow, dict):
+        return {
+            "hold_value_eur_shadow": None,
+            "hold_value_reason": "not_evaluated",
+            "worthy_with_hold_value_shadow": None,
+            "worthy_real": None,
+            "steers_nothing": True,
+        }
+    return dict(shadow)
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator, apply_raise=WEAR_APPLY_RAISE)
@@ -3785,6 +3799,7 @@ async def async_get_config_entry_diagnostics(
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
+    report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
