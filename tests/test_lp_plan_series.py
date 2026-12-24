@@ -132,7 +132,7 @@ def test_recorded_attributes_fit_the_recorder_and_the_total_stays_bounded(
     full = attrs(make_view(count))
     recorded = {k: v for k, v in full.items() if k not in UNRECORDED_ATTRIBUTES}
     assert len(json.dumps(recorded, separators=(",", ":"))) < 16384
-    assert len(json.dumps(full, separators=(",", ":"))) < 100000
+    assert len(json.dumps(full, separators=(",", ":"))) < total_limit
     assert full["plan_source"] == "lp" and full["basis"] == "lp_plan"
     assert full["step_minutes"] == 15
     assert "charging" in full["battery_kw_sign"]
