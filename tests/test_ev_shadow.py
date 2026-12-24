@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -267,3 +268,74 @@ def test_en_and_nl_docs_name_the_same_shadow_fields() -> None:
         assert "`ev.shadow`" in (docs / lang / "diagnostics.md").read_text(
             encoding="utf-8"
         )
+
+
+def _charging_coord(monkeypatch, word, since):
+    _fixed_side_plan(monkeypatch, 3.0)
+    coord = _coord(state=word)
+    coord.hass.states.get.return_value = SimpleNamespace(state=word, last_changed=since)
+    return coord
+
+
+def test_charging_status_shows_running_since_and_no_next_start(monkeypatch):
+    since = NOW - timedelta(minutes=40)
+    coord = _charging_coord(monkeypatch, "charging", since)
+    _run(coord)
+    view = coord.ems_shadow.ev_view
+    assert view.next_start is None and view.reason == "charging"
+    assert view.running_since == since
+
+
+def test_other_status_words_are_not_charging(monkeypatch):
+    coord = _charging_coord(monkeypatch, "on", NOW - timedelta(minutes=40))
+    _run(coord)
+    view = coord.ems_shadow.ev_view
+    assert view.running_since is None and view.next_start is not None
+
+
+def test_manual_charge_now_does_not_mark_the_session_as_charging(monkeypatch):
+    coord = _charging_coord(monkeypatch, "on", NOW)
+    coord.ev_charge_now = True
+    _run(coord)
+    assert coord.ems_shadow.ev_view.running_since is None
+
+
+def _session_coord(monkeypatch, power_kw, soc_pct=20.0, word="charging"):
+    """A charging session with a SoC need and a measured car power."""
+    _fixed_side_plan(monkeypatch, 3.0)
+    options = {
+        **OPTS,
+        "ev_state_entity": "sensor.status",
+        "ev_soc_entity": "sensor.soc",
+        "ev_power_entity": "sensor.power",
+        "ev_battery_kwh": 50.0,
+        "ev_target_soc": 0.8,
+        "ev_min_soc": 0.3,
+        "ev_charge_efficiency": 1.0,
+    }
+    coord = _coord(options=options)
+    changed = NOW - timedelta(minutes=2)
+    states = {
+        "sensor.status": SimpleNamespace(state=word, last_changed=changed),
+        "sensor.soc": SimpleNamespace(state=str(soc_pct), last_changed=changed),
+        "sensor.power": SimpleNamespace(state=str(power_kw), last_changed=NOW),
+    }
+    coord.hass.states.get.side_effect = states.get
+    return coord
+
+
+def test_running_session_plans_only_the_energy_not_yet_delivered(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    _run(coord)
+    first = coord.ems_shadow._ev_spec.required_kwh
+    assert first == pytest.approx(30.0)  # (0.8 - 0.2) * 50, nothing delivered yet
+    _run(coord, NOW + timedelta(seconds=120))
+    # 6 kW for 120 s = 0.2 kWh delivered since the SoC reading.
+    assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(29.8)
+
+
+def test_a_session_that_is_not_charging_plans_the_full_need(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0, word="on")
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=120))
+    assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(30.0)

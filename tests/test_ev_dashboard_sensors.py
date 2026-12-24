@@ -67,3 +67,28 @@ def test_runner_view_is_none_without_a_shadow():
     runner = ShadowRunner()
     assert runner.ev_view is None
     assert runner._ev_plan_view(SimpleNamespace(), START) is None
+
+
+def test_charge_plan_exposes_running_since_only_while_charging():
+    since = datetime(2027, 1, 5, 21, 30, tzinfo=UTC)
+    view = build_view(
+        [0.0, 8.0],
+        START,
+        0.25,
+        2,
+        0.9,
+        40.0,
+        0.4,
+        "waiting",
+        charging=True,
+        running_since=since,
+    )
+    coord = _coordinator(view)
+    attrs = sensor_module._ev_charge_plan_attributes(coord)
+    assert attrs["running_since"] == since.isoformat()
+    assert attrs["next_start"] is None
+    assert sensor_module._ev_decision_reason_value(coord) == "charging"
+    idle = _coordinator(
+        build_view([0.0, 8.0], START, 0.25, 2, 0.9, 40.0, 0.4, "waiting")
+    )
+    assert sensor_module._ev_charge_plan_attributes(idle)["running_since"] is None

@@ -61,6 +61,8 @@ class EvPlanView:
     #: Expected grid cost of the plan in EUR: sum of kWh times price per quarter;
     #: ``None`` when a planned quarter has no known price.
     expected_cost_eur: float | None = None
+    #: Since when the charger reports a running session; ``None`` when not charging.
+    running_since: datetime | None = None
 
 
 def _positive(value: object) -> float | None:
@@ -136,8 +138,15 @@ def build_view(
     soc: float | None,
     reason: str | None,
     detail: str | None = None,
+    *,
+    charging: bool = False,
+    running_since: datetime | None = None,
 ) -> EvPlanView:
-    """The view for a plan series starting at ``start`` (this quarter)."""
+    """The view for a plan series starting at ``start`` (this quarter).
+
+    While the charger reports a running session there is no next start to show:
+    the reason is ``charging`` and the plan covers the remaining energy only.
+    """
     series = [max(0.0, float(v)) for v in plan_kw[: max(0, departure_step)]]
     first = next((i for i, kw in enumerate(series) if kw > 0), None)
     next_start = next_kwh = None
@@ -147,6 +156,9 @@ def build_view(
             end += 1
         next_start = start + timedelta(hours=step_hours * first)
         next_kwh = round(sum(series[first:end]) * step_hours, 3)
+    if charging:
+        next_start = next_kwh = None
+        reason = REASON_CHARGING
     return EvPlanView(
         next_start,
         next_kwh,
@@ -154,4 +166,5 @@ def build_view(
         expected_soc_percent(series, step_hours, efficiency, battery_kwh, soc),
         reason,
         detail,
+        running_since=running_since if charging else None,
     )
