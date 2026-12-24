@@ -26,10 +26,7 @@ from custom_components.alpha_ems_manager.ems.prices.quarters import (
 from custom_components.alpha_ems_manager.ems.prices.types import build_price_day
 from custom_components.alpha_ems_manager.ems_price_store import PriceStore
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
-from custom_components.alpha_ems_manager.frank_source import (
-    FrankCapability,
-    read_frank_days,
-)
+from custom_components.alpha_ems_manager.frank_source import FrankCapability
 from custom_components.alpha_ems_manager.price_forecast import (
     unavailable_price_forecast,
 )
@@ -37,6 +34,7 @@ from custom_components.alpha_ems_manager.price_watch import (
     EntityPriceAdapter,
     PriceWatch,
     read_entity_days,
+    read_store_days,
 )
 
 TODAY = date(2026, 6, 10)
@@ -573,10 +571,11 @@ class _Planned:
         self.c, self.calls = c, []
 
     async def refresh(self) -> None:
-        self.calls.append(read_frank_days(self.c.hass, _CAP)["tomorrow"])
+        self.calls.append(read_store_days(self.c.price_store))
 
 
 def _wired(hass, store=None, service=None, frank=True):
+    """Coordinator with a Frank entry configured (it must still never be watched)."""
     c = _coordinator(store, service)
     c.hass = hass
     c.entry = MagicMock()
@@ -604,31 +603,43 @@ def _publish_today(hass, price=0.2):
 
 
 @pytest.mark.asyncio
-async def test_frank_new_day_triggers_one_refresh_with_the_new_day(hass) -> None:
+async def test_frank_entry_set_creates_exactly_one_own_store_watch(hass) -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _price_watch_block
+
     _publish_today(hass)
-    c, planned = _wired(hass)
-    with patch.object(coord_mod, "discover_frank", return_value=_CAP):
+    store = PriceStore(hass, "entry_one")
+    c, planned = _wired(hass, store, _FakeService(store))
+    assert c.config.frank_entry_id == "e1"
+    discover = MagicMock(return_value=_CAP)
+    with patch.object(coord_mod, "discover_frank", discover):
         c._start_price_watch()
+    discover.assert_not_called()
+    assert len(c.price_watches) == 1
+    assert len(c._price_watch_unsubs) == 1
+    assert _price_watch_block(c)["watched_entities"] == []
+    # No state listener on any Frank entity: their changes request nothing.
     hass.states.async_set("binary_sensor.t_published", "on")
     hass.states.async_set("sensor.t_tomorrow", "0.3", {"prices": _blocks(0.3)})
+    hass.states.async_set("sensor.t_today", "0.9", {"prices": _blocks(0.9)})
+    await _settle(hass)
+    assert planned.calls == []
+    assert c.price_watches[0].diagnostics()["events_seen"] == 0
+    # A change in the own store still requests exactly one debounced refresh.
+    store.put_day(_flat_day(TOMORROW, 0.1), datetime(2026, 6, 10, tzinfo=UTC))
     await _settle(hass)
     assert len(planned.calls) == 1
-    assert planned.calls[0]["available"] is True
-    assert planned.calls[0]["blocks"][0]["market_price"] == 0.3
     c._stop_price_watch()
 
 
 @pytest.mark.asyncio
-async def test_ten_identical_updates_trigger_no_refresh(hass) -> None:
-    _publish_today(hass)
-    c, planned = _wired(hass)
-    with patch.object(coord_mod, "discover_frank", return_value=_CAP):
-        c._start_price_watch()
-    for i in range(10):
-        # Same prices, only an unrelated attribute and the state string change.
-        hass.states.async_set(
-            "sensor.t_today", f"0.{i}", {"prices": _blocks(0.2), "n": i}
-        )
+async def test_ten_identical_store_puts_trigger_no_refresh(hass) -> None:
+    store = PriceStore(hass, "entry_ten")
+    now = datetime(2026, 6, 10, tzinfo=UTC)
+    store.put_day(_flat_day(TOMORROW, 0.2), now)
+    c, planned = _wired(hass, store, _FakeService(store))
+    c._start_price_watch()
+    for _ in range(10):
+        store.put_day(_flat_day(TOMORROW, 0.2), now)
     await _settle(hass)
     assert planned.calls == []
     c._stop_price_watch()
@@ -636,16 +647,14 @@ async def test_ten_identical_updates_trigger_no_refresh(hass) -> None:
 
 @pytest.mark.asyncio
 async def test_restart_with_tomorrow_present_plans_with_it_first(hass) -> None:
-    _publish_today(hass)
-    hass.states.async_set("binary_sensor.t_published", "on")
-    hass.states.async_set("sensor.t_tomorrow", "0.3", {"prices": _blocks(0.3)})
-    c, planned = _wired(hass)
-    with patch.object(coord_mod, "discover_frank", return_value=_CAP):
-        c._start_price_watch()
+    store = PriceStore(hass, "entry_restart")
+    store.put_day(_flat_day(TOMORROW, 0.3), datetime(2026, 6, 10, tzinfo=UTC))
+    c, planned = _wired(hass, store, _FakeService(store))
+    c._start_price_watch()
     # The very first refresh already sees tomorrow, and the primed watch does
     # not report the held day as news (no second refresh).
     await planned.refresh()
-    assert planned.calls[0]["available"] is True
+    assert TOMORROW.isoformat() in planned.calls[0]
     await _settle(hass)
     assert len(planned.calls) == 1
     c._stop_price_watch()
@@ -705,9 +714,8 @@ async def test_listeners_are_removed_on_stop_and_unload_registers_it(hass) -> No
     store = PriceStore(hass, "entry_y")
     _publish_today(hass)
     c, planned = _wired(hass, store, _FakeService(store))
-    with patch.object(coord_mod, "discover_frank", return_value=_CAP):
-        c._start_price_watch()
-    assert len(c._price_watch_unsubs) == 2
+    c._start_price_watch()
+    assert len(c._price_watch_unsubs) == 1
     c._stop_price_watch()
     assert c._price_watch_unsubs == []
     hass.states.async_set("binary_sensor.t_published", "on")
@@ -740,23 +748,22 @@ async def test_start_price_watch_fills_the_list_the_diagnostics_aggregate(
         "events_seen": 0,
         "events_ignored_identical": 0,
     }
-    with patch.object(coord_mod, "discover_frank", return_value=_CAP):
-        c._start_price_watch()
-    assert len(c.price_watches) == 2
+    c._start_price_watch()
+    assert len(c.price_watches) == 1
     # One real change on the own store (an identical re-fetch fires no event).
     store.put_day(_flat_day(TOMORROW, 0.1), datetime(2026, 6, 10, tzinfo=UTC))
     await _settle(hass)
     store.put_day(_flat_day(TOMORROW, 0.1), datetime(2026, 6, 10, tzinfo=UTC))
     await _settle(hass)
-    # One identical (unrelated-state) event on the Frank source.
+    # A Frank state change is not seen by the watch.
     hass.states.async_set("sensor.t_today", "9", {"prices": _blocks(0.2)})
     await _settle(hass)
     block = _price_watch_block(c)
-    assert block["events_seen"] == 2
-    assert block["events_ignored_identical"] == 1
-    assert set(block["watched_entities"]) >= {"sensor.t_today", "sensor.t_tomorrow"}
+    assert block["events_seen"] == 1
+    assert block["events_ignored_identical"] == 0
+    assert block["watched_entities"] == []
     assert block["last_price_update_seen_at"] is not None
-    assert block["last_signature"].count(":") == 1  # one digest per watch
+    assert block["last_signature"].count(":") == 0  # one digest, one watch
     json.dumps(block)
     c._stop_price_watch()
 
@@ -793,8 +800,8 @@ def test_price_watch_block_aggregates_two_watches() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reserve", ["off", "on_not_raised", "on_raised"])
 async def test_price_event_leaves_floor_and_season_dwell_alone(hass, reserve) -> None:
-    _publish_today(hass)
-    c, planned = _wired(hass)
+    store = PriceStore(hass, "entry_floor")
+    c, planned = _wired(hass, store, _FakeService(store))
     decision = (
         None
         if reserve == "off"
@@ -811,10 +818,8 @@ async def test_price_event_leaves_floor_and_season_dwell_alone(hass, reserve) ->
     season = ShadowRunner._current_season(coordinator)
     inside_dwell = dwell_start + timedelta(minutes=5)
     before = runner._season_events(season, inside_dwell)
-    with patch.object(coord_mod, "discover_frank", return_value=_CAP):
-        c._start_price_watch()
-    hass.states.async_set("binary_sensor.t_published", "on")
-    hass.states.async_set("sensor.t_tomorrow", "0.3", {"prices": _blocks(0.3)})
+    c._start_price_watch()
+    store.put_day(_flat_day(TOMORROW, 0.3), datetime(2026, 6, 10, tzinfo=UTC))
     await _settle(hass)
     assert len(planned.calls) == 1  # the price event did refresh
     # The event neither moved the dwell clock nor the reserve decision, and a
