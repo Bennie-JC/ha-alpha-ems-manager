@@ -102,7 +102,7 @@ def _entry(entry_id: str, domain: str, title: str, **fields: Any) -> dict:
 #: Options both scenarios share, so the LP can make a plan: the integration's own
 #: price store leads (the seeded synthetic prices below, no network source) and
 #: the PV forecast comes from the synthetic Solcast stub.
-PLAN_OPTIONS = {"own_price_source_enabled": True, "use_pv_forecast": True}
+PLAN_OPTIONS = {"use_pv_forecast": True}
 #: Synthetic stand-in for the Solcast integration (two read-only actions).
 SOLCAST_STUB_SOURCE = Path(__file__).resolve().parent / "stub_solcast"
 SOLCAST_DOMAIN = "solcast_solar"

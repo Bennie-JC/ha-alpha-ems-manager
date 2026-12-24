@@ -17,7 +17,6 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONFIG_ENTRY_VERSION,
     DOMAIN,
     PRICE_STORAGE_KEY,
@@ -75,7 +74,7 @@ async def _setup(
         domain=DOMAIN,
         title="Alpha EMS",
         data=config_data,
-        options={CONF_OWN_PRICE_SOURCE_ENABLED: True},
+        options={},
         version=CONFIG_ENTRY_VERSION,
         entry_id=ENTRY_ID,
     )

@@ -151,9 +151,6 @@ async def _cycle(
         if active
         else dict(BASE_OPTIONS)
     )
-    # The cycle is priced by the supplier (Frank) path, which only answers when
-    # the own price source is off.
-    options["own_price_source_enabled"] = False
     hub = FakeHub()
     hub.value = 90  # the register holds a level the writer must correct
     _Reader.hub = hub

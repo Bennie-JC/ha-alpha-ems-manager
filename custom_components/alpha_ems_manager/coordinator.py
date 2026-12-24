@@ -250,7 +250,6 @@ from .const import (
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
@@ -332,7 +331,6 @@ from .const import (
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
-    DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
@@ -1990,9 +1988,7 @@ class SourceConfig:
     pv_power_alt_entity: str | None = None
     grid_source_override: str = SOURCE_OVERRIDE_AUTO
     pv_source_override: str = SOURCE_OVERRIDE_AUTO
-    #: Own price source (default off; read-only plumbing, no consumer yet).
-    # Deprecated and ignored: the own price service is always built.
-    own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
+    #: Own price source order (the own price service is always built).
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
     #: Secret: never log it or put it in diagnostics.
     entsoe_token: str = field(default="", repr=False)
@@ -2219,9 +2215,6 @@ class SourceConfig:
                 else None
             ),
             max_export_kw=export_limit,
-            own_price_source_enabled=bool(
-                value(CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED)
-            ),
             own_price_source_order=_price_source_order(
                 value(CONF_OWN_PRICE_SOURCE_ORDER)
             ),
@@ -4613,7 +4606,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_create_background_task(
             self.hass, self.price_backfill.async_run(), "alpha_ems_price_backfill"
         )
-        # Always built: ``own_price_source_enabled`` is a deprecated, ignored field.
+        # Always built: the own price service has no off switch.
         self.price_service = PriceService(
             self.price_store,
             PriceHttpClient(async_get_clientsession(self.hass)),

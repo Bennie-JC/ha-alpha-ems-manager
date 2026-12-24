@@ -150,7 +150,6 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "minimum_trade_gain_eur",
         "name",
         "other_one_time_credit_eur",
-        "own_price_source_enabled",
         "own_price_source_order",
         "permit_airco",
         "permit_battery",

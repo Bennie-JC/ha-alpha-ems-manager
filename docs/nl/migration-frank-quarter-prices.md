@@ -10,7 +10,7 @@ zijn voorbeelden; controleer de jouwe onder **Instellingen → Apparaten en dien
   een terugval.
 - Een bestaande beta.59-entry wordt **automatisch gemigreerd** (config-entry-versie
   tot en met 2.5; de Frank-stap is 2.3 → 2.4 en 2.4 → 2.5 ruimt alleen vervallen sensoren in het entiteitenregister op):
-  - `own_price_source_enabled` wordt `true`.
+  - De eigen prijsservice staat altijd aan; er is geen optie om hem uit te zetten.
   - Had de entry een `frank_entry_id`, dan wordt de leverancier `frank-energie` met
     contract `dynamic`.
   - Een reparatiemelding `fqp_no_longer_needed` meldt dat de oude integratie weg kan.
@@ -51,8 +51,8 @@ Kloppen de eigen prijzen niet, dan kun je tot en met stap 5 terug:
 1. Open de opties van Alpha EMS en kies je Frank Quarter Prices-instantie opnieuw in het
    Frank-veld.
 2. Zet automatiseringen en dashboards terug naar de FQP-sensoren.
-3. Zet de eigen prijsbron uit (`own_price_source_enabled` uit) als Frank de enige bron moet
-   zijn.
+3. Let op: de eigen prijsbron kun je niet uitzetten; Frank blijft een bron aan de
+   leverancierskant naast de eigen bron.
 
 Na stap 6 installeer je eerst Frank Quarter Prices opnieuw en volg je daarna het
 terugdraaien hierboven.

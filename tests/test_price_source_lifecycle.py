@@ -11,8 +11,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import async_remove_entry
 from custom_components.alpha_ems_manager.const import (
-    CONF_OWN_PRICE_SOURCE_ENABLED,
-    CONFIG_ENTRY_MINOR_VERSION,
     PRICE_STORAGE_KEY,
 )
 from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
@@ -45,58 +43,15 @@ async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await hass.async_block_till_done()
 
 
-def _with_option(entry: MockConfigEntry, on: bool) -> MockConfigEntry:
+def _with_option(entry: MockConfigEntry) -> MockConfigEntry:
     return MockConfigEntry(
         domain=entry.domain,
         title=entry.title,
         data=entry.data,
-        options={CONF_OWN_PRICE_SOURCE_ENABLED: on},
+        options={},
         version=entry.version,
         entry_id="own-price-entry",
     )
-
-
-async def test_stored_false_option_still_builds_the_service(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    source_entities: None,
-    hass_storage: dict[str, Any],
-) -> None:
-    """AC-2: a stored ``false`` is migrated away and the service is built."""
-    entry = _with_option(mock_config_entry, False)
-    await _seed(hass, entry.entry_id)
-    await _setup(hass, entry)
-    coordinator = entry.runtime_data
-    assert isinstance(coordinator.price_service, PriceService)
-    assert coordinator._own_prices_active() is True
-    assert CONF_OWN_PRICE_SOURCE_ENABLED not in entry.options
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
-    assert coordinator.price_store.days() == [DAY]
-    assert len(coordinator.priced_quarters()) > 0
-
-
-async def test_current_minor_entry_with_false_bypasses_the_migration(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    source_entities: None,
-    hass_storage: dict[str, Any],
-) -> None:
-    """AC-4: an entry already at the current minor keeps its ``false``, still on."""
-    entry = MockConfigEntry(
-        domain=mock_config_entry.domain,
-        title=mock_config_entry.title,
-        data=mock_config_entry.data,
-        options={CONF_OWN_PRICE_SOURCE_ENABLED: False},
-        version=mock_config_entry.version,
-        minor_version=CONFIG_ENTRY_MINOR_VERSION,
-        entry_id="own-price-entry",
-    )
-    await _seed(hass, entry.entry_id)
-    await _setup(hass, entry)
-    coordinator = entry.runtime_data
-    assert coordinator.config.own_price_source_enabled is False
-    assert isinstance(coordinator.price_service, PriceService)
-    assert len(coordinator.priced_quarters()) > 0
 
 
 async def test_unset_option_builds_the_service(
@@ -123,7 +78,7 @@ async def test_option_on_loads_saved_days_and_flushes_once(
     source_entities: None,
     hass_storage: dict[str, Any],
 ) -> None:
-    entry = _with_option(mock_config_entry, True)
+    entry = _with_option(mock_config_entry)
     await _seed(hass, entry.entry_id)
     await _setup(hass, entry)
     coordinator = entry.runtime_data
@@ -140,7 +95,7 @@ async def test_corrupt_store_does_not_fail_setup(
     source_entities: None,
     hass_storage: dict[str, Any],
 ) -> None:
-    entry = _with_option(mock_config_entry, True)
+    entry = _with_option(mock_config_entry)
     hass_storage[PRICE_STORAGE_KEY.format(entry_id=entry.entry_id)] = {
         "version": 1,
         "minor_version": 1,
