@@ -2972,6 +2972,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: mocks) see it; ``__init__`` assigns the real registry.
     own_contexts: OwnContextRegistry | None = None
 
+    #: Day stores attached by ``async_setup_entry``; ``None`` where a coordinator
+    #: is built without it. Declared so readers (runner, diagnostics) see them.
+    decision_day_store: Any = None
+    purchase_value_store: Any = None
+
     #: The discovery installation profile, set once by ``async_setup_entry``.
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
