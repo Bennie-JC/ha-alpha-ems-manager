@@ -4870,9 +4870,13 @@ async def test_diagnostics_report_carries_the_performance_windows(
     assert block["7"]["kpis"]["load_wape_pct"]["value"] == 50.0
     assert set(block) == {"7", "14", "30"}
     for window in block.values():
-        assert {"days_requested", "days_with_data", "excluded_days", "kpis"} <= set(
-            window
-        )
+        assert {
+            "days_requested",
+            "days_with_data",
+            "excluded_days",
+            "kpis",
+            "settled_holds",
+        } <= set(window)
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
