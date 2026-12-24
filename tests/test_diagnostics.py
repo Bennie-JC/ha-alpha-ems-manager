@@ -4896,6 +4896,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "settled_holds",
             "hold_settlement",
             "cycles",
+            "ev_sessions",
         } <= set(window)
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (

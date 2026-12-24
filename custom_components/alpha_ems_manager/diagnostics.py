@@ -2540,6 +2540,8 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
         dt_util.now().date(),
         trend=getattr(coordinator, "forecast_error_trend", None),
         decision_rows=decision_rows,
+        ev_sessions=getattr(coordinator, "ev_sessions", None),
+        prices=getattr(coordinator, "price_history", None),
     )
 
 

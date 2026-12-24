@@ -230,6 +230,7 @@ from .data_provider.reasons import (
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
+from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.decision import QuarterDecision, signed_power_kw
@@ -2187,14 +2188,41 @@ def _ev_charge_plan_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
     return None if view is None else view.next_start
 
 
+def _ev_last_session(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Planned versus actual of the newest EV session, or None; never raises."""
+    try:
+        sessions = getattr(coordinator, "ev_sessions", None) or []
+        if not sessions:
+            return None
+        session = max(sessions, key=lambda s: s.start)
+        cost, basis = session_actual_cost(
+            session, getattr(coordinator, "price_history", None)
+        )
+        cmp = compare_session(session, actual_cost_eur=cost, cost_basis=basis)
+        out: dict[str, Any] = {"session_start": session.start.isoformat()}
+        for name, metric in cmp.items():
+            entry = {k: metric.get(k) for k in ("planned", "actual", "delta")}
+            if metric.get("reason") is not None:
+                entry["reason"] = metric["reason"]
+            out[name] = entry
+        return out
+    except Exception:
+        return None
+
+
 def _ev_charge_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the next block and the plan total in kWh (grid side)."""
+    """Return the next block, the plan total in kWh (grid side), last session."""
     view = _ev_view(coordinator)
+    last_session = _ev_last_session(coordinator)
     if view is None:
         return _with_value_reason(
-            coordinator, SENSOR_EV_CHARGE_PLAN, {}, _ev_charge_plan_value
+            coordinator,
+            SENSOR_EV_CHARGE_PLAN,
+            {"last_session": last_session},
+            _ev_charge_plan_value,
         )
     attrs: dict[str, Any] = {
+        "last_session": last_session,
         "next_start": None if view.next_start is None else view.next_start.isoformat(),
         "next_kwh": view.next_kwh,
         "planned_total_kwh": view.total_kwh,
