@@ -154,3 +154,48 @@ def test_unusable_flow_value_is_refused(bad) -> None:
     }
     with pytest.raises((ValueError, TypeError)):
         SealedDay.from_dict(doc)
+
+
+def test_sealed_day_carries_discharge_value_at_the_import_price() -> None:
+    from custom_components.alpha_ems_manager.net_return import (
+        discharge_saving_parts,
+    )
+
+    day = _drive(STEPS).sealed_days()[0]
+    discharged = _expected(STEPS)["discharge_dc_kwh"]
+    assert day.discharge_value_eur == pytest.approx(discharged * PRICE[0], abs=1e-9)
+    value, wear, saving = discharge_saving_parts(
+        day.discharge_value_eur, day.discharge_dc_kwh, day.wear_rate_eur_per_dc_kwh
+    )
+    assert wear == pytest.approx(WEAR * discharged, abs=1e-9)
+    assert saving == pytest.approx(value - wear, abs=1e-9)
+    # The wear equals the wear net_return already booked (a positive cost).
+    assert wear == pytest.approx(-day.wear_eur, abs=1e-9)
+
+
+def test_discharge_value_is_none_not_zero_on_a_gap_and_round_trips() -> None:
+    from custom_components.alpha_ems_manager.net_return import (
+        discharge_saving_parts,
+    )
+
+    day = _drive(STEPS).sealed_days()[0]
+    back = SealedDay.from_dict(day.to_dict())
+    assert back.discharge_value_eur == day.discharge_value_eur
+    legacy = {k: v for k, v in day.to_dict().items() if k != "discharge_value_eur"}
+    assert SealedDay.from_dict(legacy).discharge_value_eur is None
+    assert discharge_saving_parts(None, 1.0, 0.1) == (None, None, None)
+    assert discharge_saving_parts(0.5, None, 0.1) == (0.5, None, None)
+    assert discharge_saving_parts(0.5, 1.0, None) == (0.5, None, None)
+
+
+def test_discharge_value_helper_needs_measured_discharge() -> None:
+    from custom_components.alpha_ems_manager.net_return import discharge_value_eur
+
+    assert discharge_value_eur([], []) is None
+    acc = NetReturnAccumulator()
+    _add(acc, D1, STEPS[0])
+    _add(acc, D1 + timedelta(minutes=15), STEPS[1])
+    flows = list(acc._flows)
+    prices = list(acc._prices)
+    assert discharge_value_eur(flows, prices) == pytest.approx(0.0)
+    assert discharge_value_eur(flows, prices[:-1]) is None

@@ -242,6 +242,7 @@ from .ems.insight.ev_metrics import (
     EvWeek,
     actual_session_charge,
     merge_steps,
+    newest_session_power_profile,
     price_plan_kw,
     shadow_side_plan,
     weekly_ev_metrics,
@@ -1063,6 +1064,52 @@ def _read_entity(
     return value, health
 
 
+_SOC_AGE_UNIT_MIN = {"min": 1.0, "h": 60.0, "s": 1.0 / 60.0}
+
+
+def _car_soc_age_min(
+    hass: Any, options: Mapping[str, Any], now: datetime
+) -> float | None:
+    """Age in minutes from ``ev_soc_age_entity``, or None when unset/unusable.
+
+    The state is an ISO timestamp (age = now - timestamp) or a non-negative
+    number whose unit (``unit_of_measurement``) is min, h or s (default min).
+    Unavailable, unparsable, naive or future values return None.
+    """
+    entity_id = options.get("ev_soc_age_entity")
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    raw = getattr(state, "state", None)
+    if not isinstance(raw, str) or raw.strip().lower() in (
+        "",
+        "unknown",
+        "unavailable",
+    ):
+        return None
+    raw = raw.strip()
+    try:
+        minutes = float(raw)
+    except ValueError:
+        try:
+            stamp = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        if stamp.tzinfo is None:
+            return None
+        minutes = (now - stamp).total_seconds() / 60.0
+    else:
+        unit = getattr(state, "attributes", None)
+        unit = unit.get("unit_of_measurement") if hasattr(unit, "get") else None
+        factor = _SOC_AGE_UNIT_MIN.get(str(unit).strip().lower() if unit else "min")
+        if factor is None:
+            return None
+        minutes *= factor
+    if not math.isfinite(minutes) or minutes < 0:
+        return None
+    return round(minutes, 1)
+
+
 def read_ev_state(
     hass: Any, options: Mapping[str, Any], now: datetime | None = None
 ) -> EvState:
@@ -1079,11 +1126,16 @@ def read_ev_state(
         hass, options, "ev_soc_entity", "soc", now, _soc_max_age_s(options)
     )
     soc_age_min = None
+    soc_age_source = None
     if soc is not None:
         soc_state = hass.states.get(options.get("ev_soc_entity"))
         changed = getattr(soc_state, "last_changed", None)
-        if isinstance(changed, datetime):
+        soc_age_min = _car_soc_age_min(hass, options, now)
+        if soc_age_min is not None:
+            soc_age_source = "car"
+        elif isinstance(changed, datetime):
             soc_age_min = round(max(0.0, (now - changed).total_seconds()) / 60.0, 1)
+            soc_age_source = "last_changed"
     power, power_health = _read_entity(hass, options, "ev_power_entity", "power", now)
     energy, energy_health = _read_entity(
         hass, options, "ev_energy_added_entity", "energy", now
@@ -1092,6 +1144,7 @@ def read_ev_state(
         "soc": soc,
         "soc_health": soc_health,
         "soc_age_min": soc_age_min,
+        "soc_age_source": soc_age_source,
         "power_kw": power,
         "power_health": power_health,
         "energy_kwh": energy,
@@ -3158,6 +3211,7 @@ class ShadowRunner:
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
+    _ev_soc_age_source: str | None = None
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
     _ev_running_since: datetime | None = None
@@ -4446,12 +4500,14 @@ class ShadowRunner:
                 "mode": stage if isinstance(stage, str) else None,
                 "write_attempts_blocked": self.write_attempts_blocked,
                 "soc_age_min": self._ev_soc_age_min,
+                "soc_age_source": self._ev_soc_age_source,
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
                 "connected_source": self._ev_connected_source,
                 "expected_cost_eur": getattr(view, "expected_cost_eur", None),
                 "registered_kwh_today": recon.get("registered_kwh_today"),
                 "counter_delta_kwh_today": recon.get("counter_delta_kwh_today"),
+                "counter_delta_reason": recon.get("counter_delta_reason"),
             }
         )
         return block
@@ -4847,7 +4903,13 @@ class ShadowRunner:
             if state is not None:
                 record = getattr(coordinator, "record_ev_connection", None)
                 if record is not None:
-                    record(now, state.connected)
+                    healthy_power = (
+                        state.power_kw if state.power_health == HEALTH_OK else None
+                    )
+                    healthy_soc = (
+                        state.soc if state.soc_health in (None, HEALTH_OK) else None
+                    )
+                    record(now, state.connected, healthy_power, healthy_soc)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
                 state = replace(
@@ -4891,6 +4953,11 @@ class ShadowRunner:
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
         self._ev_soc_age_min = (
             state.soc_age_min
+            if state is not None and self._ev_soc is not None
+            else None
+        )
+        self._ev_soc_age_source = (
+            state.soc_age_source
             if state is not None and self._ev_soc is not None
             else None
         )
@@ -5236,6 +5303,7 @@ class ShadowRunner:
                 "cost_eur": cost,
                 "quarters": quarters,
                 "unknown_reason": reason,
+                **newest_session_power_profile(sessions),
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)

@@ -493,7 +493,16 @@ def test_runner_sets_actual_from_the_last_session_and_the_counter(monkeypatch):
     coord, _ = _coord(ON)
     start = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
     old = SimpleNamespace(kwh=1.0, start=start.replace(day=1), charging_min=15.0)
-    last = SimpleNamespace(kwh=7.0, start=start, charging_min=30.0, run_end=None)
+    last = SimpleNamespace(
+        kwh=7.0,
+        start=start,
+        charging_min=30.0,
+        run_end=None,
+        power_avg_kw=6.5,
+        power_p10_kw=4.2,
+        power_max_kw=7.4,
+        minutes_to_90pct=95.0,
+    )
     coord.ev_sessions = [last, old]
     coord.price_history = {start: 0.2, start.replace(minute=15): 0.4}
     _run(coord)
@@ -501,6 +510,13 @@ def test_runner_sets_actual_from_the_last_session_and_the_counter(monkeypatch):
     # no energy role and no fresh power in the fixture: the reason is reported
     assert actual["kwh"] is None
     assert actual["unknown_reason"] in {"no_energy_counter", "power_sensor_stale"}
+    # the newest session's power profile reaches the actual block
+    assert (
+        actual["power_avg_kw"],
+        actual["power_p10_kw"],
+        actual["power_max_kw"],
+        actual["minutes_to_90pct"],
+    ) == (6.5, 4.2, 7.4, 95.0)
     coord.hass.services.async_call.assert_not_called()
 
 
@@ -509,7 +525,10 @@ def test_runner_actual_without_session_is_no_session(monkeypatch):
     coord, _ = _coord(ON)
     coord.ev_sessions = []
     _run(coord)
-    assert coord.ems_shadow.shadow_joint.actual["unknown_reason"] == "no_session"
+    actual = coord.ems_shadow.shadow_joint.actual
+    assert actual["unknown_reason"] == "no_session"
+    for key in ("power_avg_kw", "power_p10_kw", "power_max_kw", "minutes_to_90pct"):
+        assert actual[key] is None
 
 
 def _peak_fixture(load_kwh):
