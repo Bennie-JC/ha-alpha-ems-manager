@@ -19505,11 +19505,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today: date,
         tz: tzinfo,
     ) -> dict[date, PriceForecast]:
-        """Lead with the own store; Frank stays only as the fallback.
+        """Price from the own store only; a supplier forecast is never a fallback.
 
         A plausible own day replaces whatever the Frank path produced. A day the
-        own store cannot price (missing, incomplete, rejected) keeps the Frank
-        result, available or not.
+        own store cannot price (missing, incomplete, rejected) becomes an
+        unavailable forecast, even when the Frank path produced a usable one.
         """
         merged = dict(forecasts)
         for day in (today, today + timedelta(days=1)):
@@ -19525,12 +19525,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 merged[day] = own
                 self.price_leading_source[day] = "own"
             else:
-                current = merged.get(day)
-                self.price_leading_source[day] = (
-                    "frank"
-                    if current is not None and current.available
-                    else "unavailable"
+                # Never fall back to a supplier forecast: the day is unavailable.
+                # price_own_rejected keeps the reason for diagnostics.
+                merged[day] = unavailable_price_forecast(
+                    tz_key=str(tz),
+                    reason="own_store_cannot_price_day",
+                    target_day=day,
+                    expected_intervals=expected_quarters_for(day, tz),
                 )
+                self.price_leading_source[day] = "unavailable"
         return merged
 
     def _own_prices_active(self) -> bool:

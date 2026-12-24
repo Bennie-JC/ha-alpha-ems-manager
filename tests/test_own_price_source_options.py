@@ -38,6 +38,9 @@ async def submit(hass: HomeAssistant, entry_id: str, **fields: Any) -> dict[str,
 async def test_form_defaults(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
+    # The suite fixture stores the option off; the default needs it unstored.
+    hass.config_entries.async_update_entry(setup_integration, options={})
+    await hass.async_block_till_done()
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "advanced_menu"}
