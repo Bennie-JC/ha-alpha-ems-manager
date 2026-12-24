@@ -186,6 +186,64 @@ def peak_sum(plan: Any, problem: Any, limit_kw: float | None) -> dict[str, Any]:
     }
 
 
+#: Causes reported with ``no_shadow`` by ``executed_import_check``.
+CAUSE_OPTION_OFF = "option_off"
+CAUSE_RECOGNITION_NOT_OK = "recognition_not_ok"
+CAUSE_NO_EV_SPEC = "no_ev_spec"
+
+EXECUTED_IMPORT_NO_LIMIT = "no_limit"
+EXECUTED_IMPORT_NO_SHADOW = "no_shadow"
+EXECUTED_IMPORT_INFEASIBLE = "infeasible"
+EXECUTED_IMPORT_BINDING = "binding"
+EXECUTED_IMPORT_OK = "ok"
+
+
+def executed_import_check(
+    plan: Any,
+    problem: Any,
+    limit_kw: float | None,
+    shadow: Any,
+    cause: str | None,
+) -> dict[str, Any]:
+    """Would the import limit bind the plan that is actually executed? Read-only.
+
+    The series is ``StepPlan.import_kwh / step_h`` of the executed plan (kW per
+    quarter-step): house load and battery grid charge, in shadow mode without
+    the EV. ``binding`` therefore never means "the EV causes it". Status, first
+    match wins: ``no_limit``; ``no_shadow`` (with ``cause``; the executed numbers
+    are still given); ``infeasible`` (the shadow solve failed with the limit
+    applied; its reason is passed on as is); ``binding``; ``ok``.
+    """
+    step_h = float(problem.step_h)
+    series = [float(step.import_kwh) / step_h for step in plan.steps]
+    over = (
+        []
+        if limit_kw is None
+        else [v - limit_kw for v in series if v > limit_kw + 1e-6]
+    )
+    out: dict[str, Any] = {
+        "source": "executed_plan",
+        "series_unit": "kW per quarter-step",
+        "series": series,
+        "limit_kw": limit_kw,
+        "quarters_over": len(over),
+        "max_excess_kw": max(over) if over else 0.0,
+    }
+    if limit_kw is None:
+        out["status"] = EXECUTED_IMPORT_NO_LIMIT
+    elif shadow is None or getattr(shadow, "status", None) == STATUS_SKIPPED:
+        out["status"] = EXECUTED_IMPORT_NO_SHADOW
+        out["cause"] = cause
+    elif getattr(shadow, "status", None) == STATUS_FAILED:
+        out["status"] = EXECUTED_IMPORT_INFEASIBLE
+        out["reason"] = getattr(shadow, "reason", None)
+    elif over:
+        out["status"] = EXECUTED_IMPORT_BINDING
+    else:
+        out["status"] = EXECUTED_IMPORT_OK
+    return out
+
+
 def phase_limit_binding(plan: Any, problem: Any) -> dict[str, Any]:
     """Quarters in which a phase row of the shadow problem binds.
 

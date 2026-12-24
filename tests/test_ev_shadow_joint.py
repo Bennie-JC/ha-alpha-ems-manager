@@ -730,3 +730,201 @@ def test_phase_limit_binding_splits_a_load_over_its_phases():
         {"ev": (6.0,)}, (3.0, 3.0, 3.0), (0.0,), load_phases={"ev": (0, 1)}
     )
     assert sj.phase_limit_binding(plan, problem) == {"phase_limit_binding_quarters": 1}
+
+
+# --- executed plan vs the import limit (``executed_import``) ---------------
+
+
+def _exec_coord(options, state="on", writes=None):
+    """Runner whose executed solve returns a plan with a known import series."""
+    from .test_ems_ev_bridge import _coordinator
+
+    solved = []
+
+    def solver(problem, seconds):
+        solved.append(problem)
+        steps = tuple(
+            SimpleNamespace(import_kwh=0.25 * (i % 4), export_kwh=0.0)
+            for i in range(problem.steps)
+        )
+        return SimpleNamespace(steps=steps)
+
+    coord = _coordinator(solver, writes)
+    states = MagicMock()
+    states.get.return_value = SimpleNamespace(state=state)
+    coord.hass.states = states
+    coord.hass.services = MagicMock()
+    coord.entry = SimpleNamespace(data={}, options=options)
+    coord.ems_shadow.recognition_ok = True
+    return coord, solved
+
+
+def _series(coord):
+    plan = coord.ems_shadow.last_outcome.plan
+    return [s.import_kwh / 0.25 for s in plan.steps]  # 0, 1, 2, 3 kW repeating
+
+
+def test_executed_import_check_pure_statuses():
+    from types import SimpleNamespace as NS
+
+    plan = NS(steps=[NS(import_kwh=0.25), NS(import_kwh=1.0), NS(import_kwh=0.5)])
+    problem = NS(step_h=0.25)  # 1, 4, 2 kW
+    ok = sj.skipped("x")
+    done = sj.ShadowJointResult(status="ok")
+    out = sj.executed_import_check(plan, problem, 3.0, done, None)
+    assert out["status"] == "binding" and out["quarters_over"] == 1
+    assert out["max_excess_kw"] == pytest.approx(1.0)
+    assert out["series"] == [1.0, 4.0, 2.0]
+    assert out["series_unit"] == "kW per quarter-step"
+    assert out["source"] == "executed_plan"
+    assert sj.executed_import_check(plan, problem, 4.0, done, None)["status"] == "ok"
+    out = sj.executed_import_check(plan, problem, None, done, None)
+    assert out["status"] == "no_limit" and out["quarters_over"] == 0
+    out = sj.executed_import_check(plan, problem, 3.0, ok, "option_off")
+    assert (out["status"], out["cause"], out["quarters_over"]) == (
+        "no_shadow",
+        "option_off",
+        1,
+    )
+    assert sj.executed_import_check(plan, problem, 3.0, None, "x")["status"] == (
+        "no_shadow"
+    )
+    out = sj.executed_import_check(plan, problem, 3.0, sj.failed(ValueError()), None)
+    assert (out["status"], out["reason"]) == ("infeasible", "ValueError")
+
+
+def test_runner_executed_import_binding(monkeypatch):
+    limit = 2.5
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": limit})
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    series = _series(coord)
+    over = [v - limit for v in series if v > limit + 1e-6]
+    assert over
+    assert out["status"] == "binding"
+    assert out["quarters_over"] == len(over)
+    assert out["max_excess_kw"] == pytest.approx(max(over))
+    assert out["limit_kw"] == pytest.approx(limit)
+    assert out["series"] == pytest.approx(series)
+
+
+def test_runner_executed_import_ok_above_the_peak():
+    limit = 3.0 + 1.0
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": limit})
+    _run(coord)
+    out = coord.ems_shadow.executed_import
+    assert out["status"] == "ok"
+    assert out["quarters_over"] == 0 and out["max_excess_kw"] == 0
+
+
+def test_runner_executed_import_no_limit():
+    coord, _ = _exec_coord(ON)
+    _run(coord)
+    assert coord.ems_shadow.executed_import["status"] == "no_limit"
+
+
+def test_runner_executed_import_causes_without_shadow():
+    limit = 3.0 - 0.5
+    lim = {"ev_grid_import_limit_kw": limit}
+    off, _ = _exec_coord({**OPTS, **lim})
+    _run(off)
+    out = off.ems_shadow.executed_import
+    assert (out["status"], out["cause"]) == ("no_shadow", "option_off")
+    assert out["quarters_over"] >= 1 and out["max_excess_kw"] > 0
+    rec, _ = _exec_coord({**ON, **lim})
+    rec.ems_shadow.recognition_ok = False
+    _run(rec)
+    out = rec.ems_shadow.executed_import
+    assert (out["status"], out["cause"]) == ("no_shadow", "recognition_not_ok")
+    nospec, _ = _exec_coord({**ON, **lim}, state="off")
+    _run(nospec)
+    out = nospec.ems_shadow.executed_import
+    assert (out["status"], out["cause"]) == ("no_shadow", "no_ev_spec")
+
+
+def test_runner_executed_import_infeasible_when_the_shadow_solve_fails(monkeypatch):
+    limit = 3.0 - 0.5
+
+    def boom(problem, *, time_limit_s=None):
+        raise RuntimeError("infeasible")
+
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": limit})
+    monkeypatch.setattr(ems_runner, "solve_joint", boom)
+    _run(coord)
+    assert coord.ems_shadow.executed_import["status"] == "infeasible"
+
+
+def _capture_step_inputs(coord):
+    """Record the ``inputs`` the runner hands to ``loop.step`` (real call)."""
+    seen = []
+    real = coord.ems_shadow.loop.step
+
+    def step(now, inputs, *rest):
+        seen.append(inputs)
+        return real(now, inputs, *rest)
+
+    coord.ems_shadow.loop.step = step
+    return seen
+
+
+def _shadow_only_round(monkeypatch, limit, mutate=None):
+    """One binding round; returns (runner, step inputs, writes mock, coord)."""
+    writes = MagicMock()
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": limit}, writes=writes)
+    seen = _capture_step_inputs(coord)
+    real_build = ems_runner.build_problem_inputs
+
+    def with_fallback(snapshot):
+        # a real round only has a fallback on the extended horizon; give it one so
+        # the neutrality check compares a non-empty object
+        res = real_build(snapshot)
+        if res.inputs is None:
+            return res
+        inputs = replace(res.inputs, fallback_problem=replace(res.inputs.problem))
+        return replace(res, inputs=inputs)
+
+    monkeypatch.setattr(ems_runner, "build_problem_inputs", with_fallback)
+    if mutate is not None:
+        monkeypatch.setattr(ems_runner.ShadowRunner, "_note_executed_import", mutate)
+    _run(coord)
+    return coord, seen, writes
+
+
+def test_runner_executed_import_is_shadow_only(monkeypatch):
+    limit = 3.0 - 0.5
+    ref_coord, ref_seen, _ = _shadow_only_round(
+        monkeypatch,
+        limit,
+        lambda self, *a: setattr(self, "executed_import", None),
+    )
+    monkeypatch.undo()
+    coord, seen, writes = _shadow_only_round(monkeypatch, limit)
+    assert ref_coord.ems_shadow.executed_import is None
+    assert coord.ems_shadow.executed_import["status"] == "binding"
+    assert len(seen) == len(ref_seen) == 1
+    # dataclass equality of both named objects against the run without the diagnostic
+    assert seen[0].problem == ref_seen[0].problem
+    assert seen[0].fallback_problem is not None
+    assert seen[0].fallback_problem == ref_seen[0].fallback_problem
+    assert seen[0].problem.max_import_kw == ref_seen[0].problem.max_import_kw
+    assert seen[0].problem.max_import_kw != limit  # the limit never reaches it
+    assert getattr(seen[0].fallback_problem, "max_import_kw", None) != limit
+    # no EV was added to the executed problem and nothing was written
+    assert not _has_ev(seen[0].problem)
+    coord.hass.services.async_call.assert_not_called()
+    assert writes.mock_calls == []
+
+
+def test_shadow_only_test_goes_red_when_the_diagnostic_steers(monkeypatch):
+    """Counter-proof: a diagnostic that rewrites the inputs is caught."""
+    limit = 3.0 - 0.5
+    _, ref_seen, _ = _shadow_only_round(monkeypatch, limit)
+    monkeypatch.undo()
+
+    def leaky(self, coordinator, inputs, outcome):
+        object.__setattr__(
+            inputs, "problem", replace(inputs.problem, max_import_kw=1.0)
+        )
+
+    _, seen, _ = _shadow_only_round(monkeypatch, limit, leaky)
+    assert seen[0].problem != ref_seen[0].problem
