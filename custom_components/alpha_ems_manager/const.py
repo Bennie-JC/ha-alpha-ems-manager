@@ -1350,6 +1350,12 @@ DEFAULT_BOILER_POWER_MAX_KW: Final = 2.0
 DEFAULT_BOILER_VOLUME_L: Final = 200
 DEFAULT_BOILER_T_MIN_C: Final = 45
 DEFAULT_BOILER_T_MAX_C: Final = 60
+#: Boiler LP: heat stored above the efficient band costs extra electricity.
+#: The factor is the extra electricity share per K above the band, a default
+#: from the typical heat-pump COP loss of about 3 % per K of sink temperature;
+#: the learned value replaces it later.
+BOILER_EFFICIENT_BAND_C: Final = 55.0
+BOILER_ABOVE_BAND_DEFAULT_FACTOR: Final = 0.03
 MIN_BOILER_POWER_MAX_KW: Final = 0.5
 MAX_BOILER_POWER_MAX_KW: Final = 10.0
 MIN_BOILER_VOLUME_L: Final = 50

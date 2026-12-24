@@ -945,6 +945,11 @@ def build_and_solve(
         price = getattr(load, "costs", None)
         if price is not None:
             cost[idx[_load_key(load)]] += np.asarray(price(n), dtype=float)
+        priced = getattr(load, "price_costs", None)
+        if priced is not None:
+            cost[idx[_load_key(load)]] += np.asarray(
+                priced(n, problem.import_price), dtype=float
+            )
 
     cost[idx["recovery_slack"]] = slack_price
     for k, req in enumerate(problem.comfort):

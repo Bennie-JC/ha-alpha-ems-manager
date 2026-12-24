@@ -140,3 +140,27 @@ def test_module_is_pure():
         elif isinstance(node, ast.ImportFrom):
             mods.add(node.module or "")
     assert not any(x.startswith(("homeassistant", "highspy")) for x in mods)
+
+
+def test_above_band_columns_priced_and_omitted_up_to_legionella() -> None:
+    load = BoilerBufferLoad(
+        steps=8,
+        step_hours=0.25,
+        power_max_kw=2.0,
+        volume_l=200.0,
+        t_min_c=45.0,
+        t_max_c=65.0,
+        start_temp_c=50.0,
+        loss_per_step=0.0,
+        t_amb_c=(15.0,) * 8,
+        draw_kwh_th=(0.0,) * 8,
+        legionella_by_step=3,
+    )
+    n = 8
+    assert len(load.variables(n)) == len(load.bounds(n)) == len(load.costs(n))
+    w = load.price_costs(n, [0.2] * n)
+    assert len(w) == len(load.variables(n))
+    above = w[3 * n + 2 :]
+    assert above[:3] == [0.0, 0.0, 0.0]
+    assert all(x > 0 for x in above[3:])
+    assert [b[1] for b in load.bounds(n)[3 * n + 2 :]][:3] == [0.0] * 3
