@@ -239,6 +239,45 @@ def explain_held_at_reserve(
     )
 
 
+_REFUSED_PHRASE_EN = {
+    "precautionary_buy_blocked": (
+        "the planned top-up is too small to buy while the reserve is already met"
+    ),
+    "purchase_without_reason": "buying has no financial reason",
+}
+_REFUSED_PHRASE_NL = {
+    "precautionary_buy_blocked": (
+        "de geplande bijlading is te klein om in te kopen nu de reserve al op peil is"
+    ),
+    "purchase_without_reason": "inkopen heeft geen financiële reden",
+}
+
+
+def explain_refused_charge(
+    reason: str | None, *, tariffs_confirmed: bool = False
+) -> DecisionExplanation:
+    """Explain a planned charge that execution refused (display only).
+
+    ``reason`` is ``decision.refusal or decision.reason``; the texts use a human
+    phrase, never the raw key. An unknown reason gets a generic phrase.
+    """
+    en = _REFUSED_PHRASE_EN.get(reason or "", "the plan is not executed")
+    nl = _REFUSED_PHRASE_NL.get(reason or "", "het plan wordt niet uitgevoerd")
+    return DecisionExplanation(
+        action=Action.HOLD.value,
+        text_en=f"Now: holding. The planned charge is not executed: {en}."[
+            :MAX_STATE_CHARS
+        ],
+        text_nl=f"Nu: vasthouden. De geplande lading wordt niet uitgevoerd: {nl}."[
+            :MAX_STATE_CHARS
+        ],
+        benefit_eur=None,
+        alternative=HOLD_ALTERNATIVE,
+        tariffs_confirmed=tariffs_confirmed,
+        reasons=(),
+    )
+
+
 def explain_native_mode(reserve_held: bool | None = None) -> DecisionExplanation:
     """Explain that the inverter runs its own mode and the EMS does not steer.
 
