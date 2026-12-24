@@ -250,7 +250,7 @@ def test_the_lifetime_total_round_trips_with_its_cursor(hass) -> None:
 
 
 @pytest.fixture
-async def sealable(hass, setup_integration, source_entities, frank):
+async def sealable(hass, setup_integration, source_entities, frank, freezer):
     """Return a coordinator holding one complete, priceable yesterday.
 
     Yesterday's prices sit only in the forecast history, which is the state every
@@ -259,7 +259,13 @@ async def sealable(hass, setup_integration, source_entities, frank):
 
     from custom_components.alpha_ems_manager.price_forecast import build_price_snapshot
 
+    from .forecast_helpers import NORMAL, local
     from .test_beta33_campaign_wiring import planning_coordinator
+
+    # The plan is solved for the fixed NORMAL day, but the seal pass, the stamps
+    # and any refresh read dt_util.utcnow(): pin it inside that day so nothing in
+    # the fixture or the tests depends on the real clock or a real boundary.
+    freezer.move_to(local(NORMAL, 10, 20))
 
     coordinator = await planning_coordinator(hass, setup_integration, frank)
     plan = (coordinator.data or {}).get("battery_plan")
