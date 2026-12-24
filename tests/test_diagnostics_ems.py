@@ -882,12 +882,14 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
         "element_kw": None,
         "heat_pump_quarters": None,
         "element_quarters": None,
+        "element_peak_kw": None,
     }
     levels = {
         "heat_pump_kw": 0.55,
         "element_kw": 2.4,
         "heat_pump_quarters": 30,
         "element_quarters": 4,
+        "element_peak_kw": 2.9,
     }
     state = coordinator.ems_learned
     coordinator.ems_learned = dataclasses.replace(

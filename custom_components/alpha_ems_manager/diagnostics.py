@@ -1700,6 +1700,7 @@ def _boiler_power_levels_report(state: Any) -> dict[str, Any]:
             "element_kw",
             "heat_pump_quarters",
             "element_quarters",
+            "element_peak_kw",
         )
     }
 
