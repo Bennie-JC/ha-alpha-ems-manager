@@ -66,3 +66,25 @@ def test_own_entities_are_never_suggested():
     result = suggest_ev_entities(states, own=own)
     assert "sensor.alpha_ems_ev_charger_power" not in result.values()
     assert result == suggest_ev_entities(STATES, own=own)
+
+
+def test_lifetime_counter_beats_session_counter_with_equal_base_score() -> None:
+    states = [
+        st(
+            "sensor.charger_energy_a_session",
+            device_class="energy",
+            unit_of_measurement="kWh",
+        ),
+        st(
+            "sensor.charger_energy_b",
+            device_class="energy",
+            unit_of_measurement="kWh",
+            state_class="total_increasing",
+        ),
+    ]
+    got = suggest_ev_entities(states)
+    assert got["ev_energy_added_entity"] == "sensor.charger_energy_b"
+    assert (
+        suggest_ev_entities(states[:1])["ev_energy_added_entity"]
+        == "sensor.charger_energy_a_session"
+    )

@@ -26,12 +26,14 @@ _SHADOW_FIELDS = (
     "mode",
     "write_attempts_blocked",
     "soc_age_min",
+    "soc_age_source",
     "power_cap_source",
     "power_cap_w",
     "connected_source",
     "expected_cost_eur",
     "registered_kwh_today",
     "counter_delta_kwh_today",
+    "counter_delta_reason",
 )
 
 
@@ -135,6 +137,7 @@ async def test_diagnostics_block_only_when_planning_on(
     assert block["write_attempts_blocked"] == 0
     # Unknown values are None, never 0.
     assert block["soc_age_min"] is None
+    assert block["soc_age_source"] is None
     assert block["connected_source"] is None
     assert block["expected_cost_eur"] is None
     assert block["counter_delta_kwh_today"] is None
@@ -150,6 +153,7 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     )
     runner.write_attempts_blocked = 4
     runner._ev_soc_age_min = 12.5
+    runner._ev_soc_age_source = "car"
     runner._ev_connected_source = "ev_state_entity"
     runner.ev_view = SimpleNamespace(expected_cost_eur=1.25)
     block = runner.ev_shadow_diagnostics(
@@ -158,16 +162,19 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
             ev_counter_reconciliation=lambda: {
                 "registered_kwh_today": 2.0,
                 "counter_delta_kwh_today": None,
+                "counter_delta_reason": "energy_entity_unset",
             },
         )
     )
     assert block["mode"] == "live"
     assert block["write_attempts_blocked"] == 4
     assert block["soc_age_min"] == 12.5
+    assert block["soc_age_source"] == "car"
     assert block["connected_source"] == "ev_state_entity"
     assert block["expected_cost_eur"] == 1.25
     assert block["registered_kwh_today"] == 2.0
     assert block["counter_delta_kwh_today"] is None
+    assert block["counter_delta_reason"] == "energy_entity_unset"
     json.dumps(block)
 
 
@@ -339,3 +346,31 @@ def test_a_session_that_is_not_charging_plans_the_full_need(monkeypatch):
     _run(coord)
     _run(coord, NOW + timedelta(seconds=120))
     assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(30.0)
+
+
+def _age_diag(coord):
+    return coord.ems_shadow.ev_shadow_diagnostics(coord)
+
+
+def test_runner_round_reports_the_car_soc_age_source(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    coord.entry.options["ev_soc_age_entity"] = "sensor.age"
+    real = coord.hass.states.get.side_effect
+    age = SimpleNamespace(
+        state=(NOW - timedelta(minutes=95)).isoformat(),
+        attributes={},
+        last_changed=NOW,
+    )
+    coord.hass.states.get.side_effect = lambda e: age if e == "sensor.age" else real(e)
+    _run(coord)
+    block = _age_diag(coord)
+    assert block["soc_age_source"] == "car"
+    assert block["soc_age_min"] == 95.0
+
+
+def test_runner_round_reports_last_changed_without_the_age_entity(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    _run(coord)
+    block = _age_diag(coord)
+    assert block["soc_age_source"] == "last_changed"
+    assert block["soc_age_min"] == 2.0

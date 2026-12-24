@@ -135,6 +135,7 @@ from .const import (
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_SHADOW_JOINT_ENABLED,
+    CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -1259,6 +1260,7 @@ def _ev_schema(
                 [
                     _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(CONF_EV_SOC_AGE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
                     ),
