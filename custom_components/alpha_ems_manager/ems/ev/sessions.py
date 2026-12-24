@@ -66,6 +66,12 @@ class ChargeSession:
     charging_min: float | None = None
     soc_plug_in: float | None = None
     soc_unplug: float | None = None
+    #: Measured power profile (kW) of the run and the minutes from its first
+    #: power sample until the car's SoC reached 90 %; ``None`` when unknown.
+    power_avg_kw: float | None = None
+    power_p10_kw: float | None = None
+    power_max_kw: float | None = None
+    minutes_to_90pct: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = self._base_dict()
@@ -77,10 +83,14 @@ class ChargeSession:
             value = getattr(self, key)
             if value is not None:
                 out[key] = round(value, 1)
-        for key in ("soc_plug_in", "soc_unplug"):
+        for key in ("soc_plug_in", "soc_unplug", "minutes_to_90pct"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = round(value, 1)
+        for key in ("power_avg_kw", "power_p10_kw", "power_max_kw"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = round(value, 3)
         return out
 
     def _base_dict(self) -> dict[str, Any]:
@@ -135,6 +145,10 @@ def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
         "charging_min": _finite(raw.get("charging_min")),
         "soc_plug_in": _soc(raw.get("soc_plug_in")),
         "soc_unplug": _soc(raw.get("soc_unplug")),
+        "power_avg_kw": _finite(raw.get("power_avg_kw")),
+        "power_p10_kw": _finite(raw.get("power_p10_kw")),
+        "power_max_kw": _finite(raw.get("power_max_kw")),
+        "minutes_to_90pct": _finite(raw.get("minutes_to_90pct")),
     }
 
 
@@ -245,6 +259,55 @@ def fold_sessions(
     else:
         close()
     return out
+
+
+#: SoC (percent) the ``minutes_to_90pct`` figure waits for.
+SOC_TARGET_PCT: Final = 90.0
+
+
+def power_profile(samples: Sequence[tuple[datetime, float]]) -> dict[str, float | None]:
+    """Average, 10th-percentile and maximum of ``(time, kW)`` samples.
+
+    Pure. Samples that are not finite or negative are ignored; without any the
+    three figures are ``None``. The percentile interpolates linearly.
+    """
+    values = sorted(v for v in (_finite(kw) for _, kw in samples) if v is not None)
+    if not values:
+        return {"power_avg_kw": None, "power_p10_kw": None, "power_max_kw": None}
+    pos = 0.1 * (len(values) - 1)
+    low = int(pos)
+    high = min(low + 1, len(values) - 1)
+    p10 = values[low] + (values[high] - values[low]) * (pos - low)
+    return {
+        "power_avg_kw": sum(values) / len(values),
+        "power_p10_kw": p10,
+        "power_max_kw": values[-1],
+    }
+
+
+def minutes_to_soc(
+    samples: Sequence[tuple[datetime, float]],
+    soc_points: Iterable[tuple[datetime, float]],
+    target: float = SOC_TARGET_PCT,
+) -> float | None:
+    """Minutes from the first power sample until the SoC reached ``target``.
+
+    Only SoC points from the first power sample on count. The figure is set
+    only when a point below ``target`` is followed by one at or above it; a car
+    that already started at or above ``target`` never crossed it, so ``None``.
+    """
+    if not samples:
+        return None
+    first = min(when for when, _ in samples)
+    below = False
+    for when, soc in sorted(soc_points, key=lambda p: p[0]):
+        if when < first or _soc(soc) is None:
+            continue
+        if soc < target:
+            below = True
+        elif below:
+            return _minutes(when - first)
+    return None
 
 
 def _minutes(delta: timedelta) -> float:

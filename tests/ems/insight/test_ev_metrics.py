@@ -8,6 +8,7 @@ from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
     actual_session_charge,
     departure_at,
     merge_steps,
+    newest_session_power_profile,
     weekly_ev_metrics,
 )
 
@@ -166,3 +167,23 @@ def test_actual_missing_price_leaves_cost_null_never_zero():
 def test_actual_quarters_fall_back_to_run_span():
     session = _Session(charging_min=None, run_end=T0 + Q * 3)
     assert actual_session_charge(session, 2.0, "ok", None)[2] == 3
+
+
+def test_newest_session_profile_is_surfaced():
+    old = _Session(start=T0)
+    old.power_avg_kw, old.power_p10_kw = 1.0, 0.5
+    old.power_max_kw, old.minutes_to_90pct = 2.0, 30.0
+    new = _Session(start=T0 + timedelta(days=1))
+    new.power_avg_kw, new.power_p10_kw = 6.5, 4.2
+    new.power_max_kw, new.minutes_to_90pct = 7.4, None
+    assert newest_session_power_profile([new, old]) == {
+        "power_avg_kw": 6.5,
+        "power_p10_kw": 4.2,
+        "power_max_kw": 7.4,
+        "minutes_to_90pct": None,
+    }
+
+
+@pytest.mark.parametrize("sessions", [None, [], [object()]])
+def test_profile_without_session_is_all_none(sessions):
+    assert set(newest_session_power_profile(sessions).values()) == {None}
