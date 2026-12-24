@@ -3283,6 +3283,9 @@ class ShadowRunner:
     #: Outcome of the EV shadow joint solve (``ShadowJointResult``); ``None``
     #: while the option is off or it never ran. Memory only, never executed.
     shadow_joint: Any = None
+    #: Would the import limit bind the executed plan (``executed_import_check``
+    #: dict); ``None`` without a solved plan. Memory only, never executed.
+    executed_import: dict[str, Any] | None = None
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
@@ -3670,6 +3673,7 @@ class ShadowRunner:
             await self._async_shadow_joint(coordinator, now, shadow_base)
         else:
             self.shadow_joint = None
+        self._note_executed_import(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
                 outcome.plan,
@@ -5822,6 +5826,34 @@ class ShadowRunner:
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)
+
+    def _note_executed_import(self, coordinator: Any, inputs: Any, outcome: Any) -> None:
+        """Diagnostic: does the executed plan exceed the import limit? Never raises."""
+        self.executed_import = None
+        if outcome.status != STATUS_OK or outcome.plan is None:
+            return
+        try:
+            options = ev_options(coordinator)
+            if not options.get("ev_shadow_joint_enabled"):
+                cause = sj.CAUSE_OPTION_OFF
+            elif not self.recognition_ok:
+                cause = sj.CAUSE_RECOGNITION_NOT_OK
+            elif (
+                getattr(self.shadow_joint, "status", None) == sj.STATUS_SKIPPED
+                and getattr(self.shadow_joint, "reason", None) == sj.REASON_NO_EV_SPEC
+            ):
+                cause = sj.CAUSE_NO_EV_SPEC
+            else:
+                cause = None
+            self.executed_import = sj.executed_import_check(
+                outcome.plan,
+                inputs.problem,
+                import_limit_kw(options),
+                self.shadow_joint,
+                cause,
+            )
+        except Exception:  # a diagnostic never stops planning
+            _LOGGER.debug("executed import check failed", exc_info=True)
 
     @staticmethod
     def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:

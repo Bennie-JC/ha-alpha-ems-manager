@@ -4154,6 +4154,9 @@ async def async_get_config_entry_diagnostics(
         report["ev_shadow_joint"] = shadow_joint_block(
             getattr(ems_shadow, "shadow_joint", None)
         )
+    executed_import = getattr(ems_shadow, "executed_import", None)
+    if isinstance(executed_import, dict):
+        report["ev_executed_import"] = dict(executed_import)
     would_write = getattr(ems_shadow, "would_write", None)
     if isinstance(would_write, dict) and would_write:
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
