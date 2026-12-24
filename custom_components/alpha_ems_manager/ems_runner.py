@@ -2298,6 +2298,23 @@ def _planner_power_limits(
         return _margin_charge(charge), discharge
 
 
+def _charge_ceiling_bands(
+    coordinator: Any, cfg: Any, now: datetime
+) -> tuple[tuple[float, float], ...]:
+    """Guard-approved charge ceiling table for the snapshot (reads only).
+
+    Empty when the learner state is missing or raises.
+    """
+    state = getattr(coordinator, "achievable_power", None)
+    if state is None or not hasattr(state, "charge_ceiling_table"):
+        return ()
+    try:
+        return tuple(state.charge_ceiling_table(cfg.battery_max_charge_kw, now))
+    except Exception:
+        _LOGGER.debug("Charge ceiling table not built", exc_info=True)
+        return ()
+
+
 def _netting_baseline(cfg: Any) -> NettingBaseline | None:
     """A dated baseline only when both options are set and valid, else ``None``."""
     kwh = getattr(cfg, "netting_baseline_kwh", None)
@@ -2538,6 +2555,7 @@ def snapshot_from_refresh(
         ),
         battery_max_charge_kw=power_limits[0],
         battery_max_discharge_kw=power_limits[1],
+        battery_charge_ceiling_bands=_charge_ceiling_bands(coordinator, cfg, now),
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
         ),
@@ -3930,8 +3948,10 @@ class ShadowRunner:
             if state is None:
                 return
             config = coordinator.config
+            # Band by the SoC at quarter START; the close SoC only as fallback.
+            start_soc = getattr(trace, "soc_start_pct", None)
             changed = state.record_quarter(
-                coordinator.read_soc_percent(),
+                start_soc if start_soc is not None else coordinator.read_soc_percent(),
                 trace.commanded_battery_kw,
                 trace.measured_battery_kw,
                 getattr(config, "battery_max_charge_kw", None),

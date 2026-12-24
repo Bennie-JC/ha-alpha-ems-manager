@@ -19,6 +19,11 @@ from typing import Any
 
 #: Fixed SoC band edges in percent (lower edge inclusive).
 BAND_EDGES = (0.0, 50.0, 70.0, 80.0, 90.0, 95.0, 100.0)
+#: Charge bands are finer above 90 %: a taper starts near 94 % (discharge keeps
+#: ``BAND_EDGES``).
+CHARGE_BAND_EDGES = (0.0, 50.0, 70.0, 80.0, 90.0, 94.0, 97.0, 100.0)
+#: Charge bands whose lower edge is at or above this SoC learn deeper and faster.
+HIGH_SOC_CHARGE_FROM = 90.0
 DIRECTIONS = ("charge", "discharge")
 SAMPLE_SIZE = 48
 #: Quarters with less requested power than this say nothing about capability.
@@ -30,6 +35,8 @@ PERCENTILE = 0.9
 #: A candidate must differ this share of the configured limit to move the limit.
 HYSTERESIS = 0.05
 MAX_STEP_KW = 0.5
+#: Per-day step for the high-SoC charge bands (a taper is steep).
+HIGH_SOC_MAX_STEP_KW = 3.0
 #: The limit is lifted for retest after this long without confirming evidence.
 RETEST_AFTER = timedelta(days=7)
 #: The entry is dropped after this long without confirming evidence.
@@ -41,12 +48,17 @@ EXPIRED = "expired"
 NOT_COMPUTED = "not computed"
 
 
+def _edges(direction: str) -> tuple[float, ...]:
+    return CHARGE_BAND_EDGES if direction == "charge" else BAND_EDGES
+
+
 def band_key(direction: str, soc_percent: float) -> str | None:
-    """Key of the band holding ``soc_percent`` (``charge_90_95``), or None."""
+    """Key of the band holding ``soc_percent`` (``charge_90_94``), or None."""
     if direction not in DIRECTIONS or not 0.0 <= soc_percent <= 100.0:
         return None
-    for lo, hi in pairwise(BAND_EDGES):
-        if soc_percent < hi or hi == BAND_EDGES[-1]:
+    edges = _edges(direction)
+    for lo, hi in pairwise(edges):
+        if soc_percent < hi or hi == edges[-1]:
             return f"{direction}_{int(lo)}_{int(hi)}"
     return None
 
@@ -54,10 +66,42 @@ def band_key(direction: str, soc_percent: float) -> str | None:
 def all_band_keys() -> list[str]:
     """Every band key, in fixed order."""
     return [
-        f"{d}_{int(lo)}_{int(hi)}"
-        for d in DIRECTIONS
-        for lo, hi in pairwise(BAND_EDGES)
+        f"{d}_{int(lo)}_{int(hi)}" for d in DIRECTIONS for lo, hi in pairwise(_edges(d))
     ]
+
+
+def charge_band_starts() -> list[float]:
+    """Lower SoC edge (percent) of every charge band, ascending."""
+    return [lo for lo, _ in pairwise(CHARGE_BAND_EDGES)]
+
+
+def is_high_soc_charge_key(key: str | None) -> bool:
+    """Whether ``key`` is a charge band starting at or above 90 %."""
+    if not key or not key.startswith("charge_"):
+        return False
+    try:
+        return float(key.split("_")[1]) >= HIGH_SOC_CHARGE_FROM
+    except (IndexError, ValueError):
+        return False
+
+
+def migrate_band_key(key: Any) -> str | None:
+    """Key of a stored band in the current layout, or None.
+
+    A key that still exists stays. A stale key (band edges moved) maps to the
+    band that contains its lower edge.
+    """
+    if not isinstance(key, str):
+        return None
+    if key in all_band_keys():
+        return key
+    parts = key.split("_")
+    if len(parts) != 3:
+        return None
+    try:
+        return band_key(parts[0], float(parts[1]))
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -142,6 +186,7 @@ def observe(
     achieved_kw: float,
     configured_kw: float,
     now: datetime,
+    max_step_kw: float = MAX_STEP_KW,
 ) -> bool:
     """Feed one closed quarter (magnitudes, kW); return whether state changed."""
     now = now.astimezone(UTC)
@@ -169,7 +214,7 @@ def observe(
     if abs(candidate - current) >= HYSTERESIS * configured_kw:
         today = now.date().isoformat()
         if entry.last_step_day != today:
-            step = max(-MAX_STEP_KW, min(MAX_STEP_KW, candidate - current))
+            step = max(-max_step_kw, min(max_step_kw, candidate - current))
             new = min(max(current + step, 0.0), configured_kw)
             if entry.limit_kw is not None or new < configured_kw:
                 entry.limit_kw = round(new, 3)
