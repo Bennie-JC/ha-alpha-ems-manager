@@ -72,6 +72,9 @@ class ChargeSession:
     power_p10_kw: float | None = None
     power_max_kw: float | None = None
     minutes_to_90pct: float | None = None
+    #: kWh of each consecutive interval of the run, starting at ``start``;
+    #: ``None`` for legacy sessions or runs longer than ``MAX_QUARTER_KWH``.
+    quarter_kwh: tuple[float, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = self._base_dict()
@@ -91,6 +94,8 @@ class ChargeSession:
             value = getattr(self, key)
             if value is not None:
                 out[key] = round(value, 3)
+        if self.quarter_kwh:
+            out["quarter_kwh"] = [round(k, 4) for k in self.quarter_kwh]
         return out
 
     def _base_dict(self) -> dict[str, Any]:
@@ -124,6 +129,18 @@ def _moment(value: Any) -> datetime | None:
         return None
 
 
+#: Longest run (in intervals) whose per-interval energy is stored.
+MAX_QUARTER_KWH: Final = 96
+
+
+def _quarter_kwh(value: Any) -> tuple[float, ...] | None:
+    """A stored per-interval kWh list; ``None`` unless every entry is valid."""
+    if not isinstance(value, (list, tuple)) or not 0 < len(value) <= MAX_QUARTER_KWH:
+        return None
+    out = [_finite(v) for v in value]
+    return None if any(v is None for v in out) else tuple(out)  # type: ignore[arg-type]
+
+
 def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
     """The optional window fields of a stored dict; unknown stays ``None``."""
     plug_in = _moment(raw.get("plug_in"))
@@ -149,6 +166,7 @@ def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
         "power_p10_kw": _finite(raw.get("power_p10_kw")),
         "power_max_kw": _finite(raw.get("power_max_kw")),
         "minutes_to_90pct": _finite(raw.get("minutes_to_90pct")),
+        "quarter_kwh": _quarter_kwh(raw.get("quarter_kwh")),
     }
 
 
@@ -204,6 +222,22 @@ def prune_sessions(
     return ordered[-limit:] if limit > 0 else []
 
 
+def _run_quarter_kwh(
+    run: Sequence[tuple[datetime, float]], interval: timedelta
+) -> tuple[float, ...] | None:
+    """kWh per consecutive interval from the run start (a gap is 0 kWh)."""
+    if not run or interval.total_seconds() <= 0:
+        return None
+    first = run[0][0]
+    slots: dict[int, float] = {}
+    for moment, kwh in run:
+        slots[round((moment - first) / interval)] = kwh
+    count = max(slots) + 1
+    if count > MAX_QUARTER_KWH:
+        return None
+    return tuple(slots.get(i, 0.0) for i in range(count))
+
+
 def fold_sessions(
     samples: Sequence[tuple[datetime, float]],
     interval: timedelta,
@@ -240,6 +274,7 @@ def fold_sessions(
                     season_key(start),
                     run_end=run[-1][0] + interval,
                     charging_min=len(run) * interval.total_seconds() / 60.0,
+                    quarter_kwh=_run_quarter_kwh(run, interval),
                 )
             )
         run.clear()

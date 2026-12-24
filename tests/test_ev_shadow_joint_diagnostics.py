@@ -59,6 +59,7 @@ async def test_option_on_none_is_skipped_not_run(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -77,6 +78,7 @@ async def test_option_on_skipped_carries_reason(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -124,6 +126,7 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -144,6 +147,7 @@ async def test_option_on_failed_has_no_values(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -300,12 +304,21 @@ def _ok(actual):
 
 def test_block_actual_ok_holds_kwh_cost_and_quarters() -> None:
     block = shadow_joint_block(
-        _ok({"kwh": 6.0, "cost_eur": 1.2, "quarters": 8, "unknown_reason": None})
+        _ok(
+            {
+                "kwh": 6.0,
+                "cost_eur": 1.2,
+                "quarters": 8,
+                "cost_basis": "weighted",
+                "unknown_reason": None,
+            }
+        )
     )
     assert block["actual"] == {
         "kwh": 6.0,
         "cost_eur": 1.2,
         "quarters": 8,
+        "cost_basis": "weighted",
         "unknown_reason": None,
     }
 

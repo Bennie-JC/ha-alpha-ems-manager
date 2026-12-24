@@ -239,7 +239,7 @@ from .ems.insight.decision_text import (
 from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
-    actual_session_charge,
+    actual_session_charge_basis,
     merge_steps,
     newest_session_power_profile,
     price_plan_kw,
@@ -5162,7 +5162,7 @@ class ShadowRunner:
             session = max(sessions, key=lambda s: s.start, default=None)
             state = read_ev_state(coordinator.hass, ev_options(coordinator), now)
             history = getattr(coordinator, "price_history", None)
-            kwh, cost, quarters, reason = actual_session_charge(
+            kwh, cost, quarters, reason, basis = actual_session_charge_basis(
                 session,
                 getattr(state, "energy_kwh", None),
                 getattr(state, "power_health", None),
@@ -5173,6 +5173,7 @@ class ShadowRunner:
                 "cost_eur": cost,
                 "quarters": quarters,
                 "unknown_reason": reason,
+                "cost_basis": basis,
                 **newest_session_power_profile(sessions),
             }
         except Exception:  # a diagnostic must never stop the planning run
