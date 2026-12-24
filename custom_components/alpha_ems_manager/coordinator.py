@@ -1567,8 +1567,17 @@ def _restored_hold_handover(
         return {}
     if soc is None:
         soc = coordinator._read_soc_percent()
-    if soc is None or restored_hold(now.timestamp()) is None:
+    if soc is None:
         return {}
+    if restored_hold(now.timestamp()) is None:
+        # The stored end is reached: one plan-less renewal (#3798), decided from
+        # stored fields only (target, end, anchor, held level), never a plan.
+        renew = getattr(coordinator.backup_reserve, "renew_restored_hold", None)
+        anchor = getattr(coordinator, "_financial_anchor", None)
+        if renew is None or not renew(
+            now.timestamp(), anchor.timestamp() if anchor is not None else None
+        ):
+            return {}
     return {"soc_pct": soc}
 
 

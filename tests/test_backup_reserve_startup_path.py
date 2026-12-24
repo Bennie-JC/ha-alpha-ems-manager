@@ -1222,9 +1222,10 @@ async def test_restored_hold_is_kept_through_a_plan_less_first_round(
     "anchor", [NOW - timedelta(hours=2), None], ids=["anchor", "no_anchor"]
 )
 async def test_restored_hold_ends_at_the_stored_end(setup, freezer, anchor) -> None:
-    """AC-4: the financial_end write follows at the stored end, not before."""
+    """AC-4: with the one renewal spent, financial_end follows at the stored end."""
     s = setup
     with _plan_less(s, anchor=anchor):
+        s.coord.backup_reserve._fin_renewals = 1  # a renewed hold (#3798)
         await s.coord._async_backup_reserve_step(NOW)
         assert s.hub.writes == []
         mid = NOW + timedelta(hours=1, minutes=59)
@@ -1371,3 +1372,127 @@ async def test_restart_during_a_hold_replays_the_24_12_incident(setup) -> None:
     assert w.snapshot()["last_start_path"] == "kept_at_start"
     assert w.to_dict()["financial_target"] == 99.0
     _assert_safe(s)
+
+
+# --- #3798: one plan-less renewal of the restored hold at its stored end --------
+
+END = NOW + timedelta(hours=2)  # the stored end of the default fixture
+
+
+async def _rounds(s: _Setup, freezer, minutes: list[int]) -> None:
+    for m in minutes:
+        at = END + timedelta(minutes=m)
+        freezer.move_to(at)
+        await s.coord._async_backup_reserve_step(at)
+
+
+async def test_plan_less_rounds_after_the_stored_end_renew_the_hold_once(
+    setup, freezer
+) -> None:
+    """AC-1, AC-2, AC-6: six plan-less rounds across the end write nothing."""
+    s = setup
+    w = s.coord.backup_reserve
+    with _plan_less(s, anchor=NOW - timedelta(hours=10)):
+        await _rounds(s, freezer, [-30, -15, 0, 15, 30, 45])
+        assert s.hub.writes == []
+        until = datetime.fromisoformat(w.to_dict()["financial_until"])
+        assert w.to_dict()["financial_renewals"] == 1
+        assert END < until <= END + timedelta(minutes=45) + timedelta(hours=12)
+        assert until == END + timedelta(hours=12)
+        assert w.financial_active
+        assert _saved(s)["financial_renewals"] == 1
+        # The renewed window is held to its end, then the hold ends once.
+        await _rounds(s, freezer, [12 * 60 - 1])
+        assert s.hub.writes == []
+        await _rounds(s, freezer, [12 * 60 + 1])
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert w.to_dict()["financial_renewals"] == 0
+    _assert_safe(s)
+
+
+async def test_a_second_plan_less_renewal_is_refused_after_a_restart(
+    setup, freezer
+) -> None:
+    """AC-3: two windows at most; the second end writes financial_end."""
+    s = setup
+    w = s.coord.backup_reserve
+    with _plan_less(s, anchor=NOW - timedelta(hours=10)):
+        await _rounds(s, freezer, [0, 15])
+        assert w.to_dict()["financial_renewals"] == 1
+        renewed_end = datetime.fromisoformat(w.to_dict()["financial_until"])
+        # Second restart, restored from what was persisted.
+        w.restore(
+            dict(w.to_dict()),
+            day=NOW.date().isoformat(),
+            now=time.monotonic(),
+            age_s=60.0,
+            now_utc=(END + timedelta(minutes=16)).timestamp(),
+        )
+        assert w._fin_renewals == 1
+        await _rounds(s, freezer, [12 * 60 - 1])
+        assert s.hub.writes == []
+        assert w.to_dict()["financial_renewals"] == 1
+        await _rounds(s, freezer, [12 * 60 + 1])
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert w.to_dict()["financial_end_today"] == 1
+    assert renewed_end - (NOW - timedelta(hours=10)) <= timedelta(hours=24)
+    _assert_safe(s)
+
+
+async def test_the_renewal_never_passes_24h_after_the_anchor(setup) -> None:
+    """AC-3: an anchor bounds the renewed end."""
+    s = setup
+    w = s.coord.backup_reserve
+    anchor = END - timedelta(hours=11)  # the end lies 11 h after the anchor
+    assert w.renew_restored_hold(END.timestamp(), anchor.timestamp())
+    until = datetime.fromtimestamp(w._restored_until_utc, UTC)
+    assert until == anchor + timedelta(hours=23)
+    assert not w.renew_restored_hold(END.timestamp(), anchor.timestamp())
+
+
+async def test_renewal_reads_no_plan(setup, freezer) -> None:
+    """AC-4: stored fields only; a plan lookup that raises is never reached."""
+    s = setup
+    c = s.coord
+
+    def _boom(*a: Any, **k: Any) -> Any:
+        raise AssertionError("plan accessed")
+
+    c.lp_plan_view = _boom
+    c._read_soc_percent = lambda: 90.0
+    freezer.move_to(END)
+    with patch.object(coord_mod, "lp_series_rows", _boom):
+        assert coord_mod._restored_hold_handover(c, END) == {"soc_pct": 90.0}
+    assert c.backup_reserve.to_dict()["financial_renewals"] == 1
+
+
+@pytest.mark.parametrize("gate", ["outage", "control_off", "no_soc", "no_level"])
+async def test_gates_still_end_the_hold_at_the_stored_end(setup, freezer, gate) -> None:
+    """AC-5: outage, unknown SoC, changed mode or a changed level: no renewal."""
+    s = setup
+    w = s.coord.backup_reserve
+    with _plan_less(s, soc=None if gate == "no_soc" else 90.0):
+        if gate == "outage":
+            s.coord._outage_gate_open = lambda: True
+        elif gate == "control_off":
+            s.coord.control_mode = "off"
+        elif gate == "no_level":
+            w._real.last_level = 40  # the register no longer holds the raise
+        await _rounds(s, freezer, [1])
+    assert w.to_dict()["financial_renewals"] == 0
+    assert w.to_dict()["financial_target"] is None
+    if gate == "outage":
+        assert s.hub.writes == []
+    else:
+        assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    _assert_safe(s)
+
+
+async def test_a_plan_target_resets_the_renewal_counter(setup, freezer) -> None:
+    """AC-3: a plan-backed refresh counts as a new hold."""
+    s = setup
+    w = s.coord.backup_reserve
+    w._fin_renewals = 1
+    s.coord._financial_reserve_handover = _handover(float(RAISED), 7200.0)
+    await s.coord._async_backup_reserve_step(NOW)
+    assert w.to_dict()["financial_renewals"] == 0
