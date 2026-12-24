@@ -685,6 +685,7 @@ from .ems.insight.battery_flow_meter import (
     floor_battery_power_noise,
 )
 from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
+from .ems.insight.boiler_settlement import settle_boiler_day
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.cycle_detection import (
@@ -1084,6 +1085,32 @@ def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
     except Exception as err:
         _LOGGER.debug("Boiler cost of day %s unavailable: %s", day, err)
         return None, None, None
+
+
+def _boiler_day_settlement(
+    coordinator: Any, record: Any, day: date
+) -> dict[str, Any] | None:
+    """Planned against measured boiler kWh and EUR of one day, or ``None``.
+
+    Prices come from the integration's own store (``_prices_for_day``), never a
+    supplier sensor. ``None`` without a plan, a boiler series, prices or
+    coverage. Never raises.
+    """
+    try:
+        resolved = coordinator._prices_for_day(day, record.interval_count)
+        measured = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        planned = getattr(record, "boiler_planned_kwh", None)
+        if resolved is None or measured is None or planned is None:
+            return None
+        result = settle_boiler_day(
+            planned, measured, resolved[0], record.interval_count
+        )
+        if result.coverage is None:
+            return None
+        return result.summary()
+    except Exception as err:
+        _LOGGER.debug("Boiler settlement of day %s unavailable: %s", day, err)
+        return None
 
 
 def _day_ev_kwh(record: Any) -> float | None:
@@ -18636,6 +18663,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_kwh=boiler[0],
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
+                boiler_settlement=_boiler_day_settlement(self, record, day),
                 flows=flows,
                 cycle_fields=_cycle_fields_for_day(self, iso),
                 **discharge,
