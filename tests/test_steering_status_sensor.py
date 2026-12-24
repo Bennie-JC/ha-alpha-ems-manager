@@ -323,8 +323,18 @@ def _device_coordinator(*, mode="active", written=True, ledger=None, **flags):
 def test_devices_cover_all_five_kinds_with_the_seven_attributes() -> None:
     devices = ss.status_report(_device_coordinator())["devices"]
     assert list(devices) == ["battery", "ev", "boiler", "airco_1", "airco_2", "pv"]
-    for entry in devices.values():
-        assert set(entry) == _DEVICE_KEYS
+    for key, entry in devices.items():
+        assert set(entry) - _DEVICE_KEYS == (
+            {"ownership"} if key == "boiler" else set()
+        )
+        assert set(entry) >= _DEVICE_KEYS
+
+
+def test_device_entries_keep_the_key_pin_boiler_adds_ownership() -> None:
+    devices = ss.status_report(_device_coordinator())["devices"]
+    for key, entry in devices.items():
+        expected = _DEVICE_KEYS | {"ownership"} if key == "boiler" else _DEVICE_KEYS
+        assert set(entry) == expected, key
 
 
 @pytest.mark.parametrize("mode", ["off", "shadow", "trial", "bogus"])
@@ -420,8 +430,10 @@ async def test_diagnostics_steering_block_has_the_devices_map(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     devices = payload["steering"]["devices"]
     assert {"battery", "ev", "boiler", "airco_1", "pv"} <= set(devices)
-    for entry in devices.values():
-        assert set(entry) == _DEVICE_KEYS
+    for key, entry in devices.items():
+        assert set(entry) - _DEVICE_KEYS == (
+            {"ownership"} if key == "boiler" else set()
+        )
         assert entry["mode"] != "active"
         assert entry["blocker_code"] != "none"
 
