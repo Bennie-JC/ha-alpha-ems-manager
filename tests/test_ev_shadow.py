@@ -343,3 +343,31 @@ def test_a_session_that_is_not_charging_plans_the_full_need(monkeypatch):
     _run(coord)
     _run(coord, NOW + timedelta(seconds=120))
     assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(30.0)
+
+
+def _age_diag(coord):
+    return coord.ems_shadow.ev_shadow_diagnostics(coord)
+
+
+def test_runner_round_reports_the_car_soc_age_source(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    coord.entry.options["ev_soc_age_entity"] = "sensor.age"
+    real = coord.hass.states.get.side_effect
+    age = SimpleNamespace(
+        state=(NOW - timedelta(minutes=95)).isoformat(),
+        attributes={},
+        last_changed=NOW,
+    )
+    coord.hass.states.get.side_effect = lambda e: age if e == "sensor.age" else real(e)
+    _run(coord)
+    block = _age_diag(coord)
+    assert block["soc_age_source"] == "car"
+    assert block["soc_age_min"] == 95.0
+
+
+def test_runner_round_reports_last_changed_without_the_age_entity(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    _run(coord)
+    block = _age_diag(coord)
+    assert block["soc_age_source"] == "last_changed"
+    assert block["soc_age_min"] == 2.0
