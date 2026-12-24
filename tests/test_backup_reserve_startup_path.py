@@ -1439,6 +1439,27 @@ async def test_a_second_plan_less_renewal_is_refused_after_a_restart(
     _assert_safe(s)
 
 
+async def test_a_restored_hold_that_ends_is_logged_with_its_anchor(
+    setup, freezer
+) -> None:
+    """#3799: the end of a restored hold records restored_hold_ended + anchor."""
+    s = setup
+    w = s.coord.backup_reserve
+    anchor = NOW - timedelta(hours=10)
+    with _plan_less(s, anchor=anchor):
+        await _rounds(s, freezer, [0, 15])
+        assert w.to_dict()["financial_renewals"] == 1
+        assert not [
+            d for d in s.coord._reserve_decisions if d["kind"] == "financial_hold_end"
+        ]
+        await _rounds(s, freezer, [12 * 60 + 1])
+    ends = [d for d in s.coord._reserve_decisions if d["kind"] == "financial_hold_end"]
+    assert len(ends) == 1
+    assert ends[0]["reason"] == "restored_hold_ended"
+    assert ends[0]["anchor"] == anchor.isoformat()
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+
+
 async def test_the_renewal_never_passes_24h_after_the_anchor(setup) -> None:
     """AC-3: an anchor bounds the renewed end."""
     s = setup

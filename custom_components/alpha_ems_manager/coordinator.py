@@ -1546,10 +1546,45 @@ def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
     anchor = getattr(coordinator, "_financial_anchor", None)
     if anchor is not None and now < anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S):
         return True
+    # Remember the spent anchor so a later restored-hold end can name it (#3799).
+    coordinator._financial_ended_anchor = anchor
     coordinator._financial_anchor = None
     coordinator._financial_last = None
     coordinator._financial_anchor_restored = False
     return False
+
+
+def _note_financial_hold_end(
+    coordinator: Any,
+    reason: str | None,
+    anchor: datetime | None,
+    now: datetime,
+    value: float | None = None,
+) -> None:
+    """Log why a financial hold ended or was not renewed (#3799). Evidence only.
+
+    ``reason`` is None for the planned end at the value discharge. Nothing is
+    written to the inverter and no new diagnostics key is added: the entry goes
+    into the existing reserve decision log.
+    """
+    note = getattr(coordinator, "_note_reserve_decision", None)
+    if note is None:
+        return
+    # One entry per exit: the restored-hold end and the plan-less release can
+    # fall in the same round, the first (more specific) reason stays.
+    for previous in reversed(getattr(coordinator, "_reserve_decisions", [])):
+        if previous.get("kind") == "financial_hold_end":
+            if previous.get("at") == now.isoformat():
+                return
+            break
+    note(
+        "financial_hold_end",
+        value=value,
+        source="financial_plan",
+        reason=reason,
+        at=now.isoformat(),
+        anchor=anchor.isoformat() if anchor is not None else None,
+    )
 
 
 def _restored_hold_handover(
@@ -1578,6 +1613,15 @@ def _restored_hold_handover(
         if renew is None or not renew(
             now.timestamp(), anchor.timestamp() if anchor is not None else None
         ):
+            if getattr(coordinator.backup_reserve, "_restored_target", None) is None:
+                return {}  # no restored hold ended: the caller names the exit
+            _note_financial_hold_end(
+                coordinator,
+                "restored_hold_ended",
+                anchor or getattr(coordinator, "_financial_ended_anchor", None),
+                now,
+            )
+            coordinator._financial_ended_anchor = None
             return {}
     return {"soc_pct": soc}
 
@@ -4062,6 +4106,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             writer = getattr(self, "backup_reserve", None)
             if writer is not None:
                 writer.release_withheld = None
+            ended_anchor = getattr(self, "_financial_anchor", None)
+            if ended_anchor is not None:
+                last = getattr(self, "_financial_last", None)
+                _note_financial_hold_end(
+                    self,
+                    None if rows else "plan_lost",
+                    ended_anchor,
+                    now,
+                    float(last[0]) if last is not None else None,
+                )
             self._financial_anchor = None
             self._financial_last = None
             return {}
@@ -4182,6 +4236,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     and writer.financial_target_needs_write(target, soc)
                 )
             ):
+                _note_financial_hold_end(
+                    self, "cap_refresh_refused", anchor, now, float(target)
+                )
                 return {}
             anchor = self._financial_anchor = now
             cap = anchor + timedelta(seconds=FINANCIAL_MAX_RAISE_S)
@@ -11470,6 +11527,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         benefit_eur: float | None = None,
         quarter_start: str | None = None,
         at: str | None = None,
+        anchor: str | None = None,
     ) -> None:
         """Keep one entry of the reserve decision log (#3257). Never raises.
 
@@ -11487,6 +11545,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "reason": reason,
                 "quarter_start": quarter_start,
             }
+            if anchor is not None:
+                entry["anchor"] = anchor
             for previous in reversed(self._reserve_decisions):
                 if previous.get("kind") == kind:
                     if all(
@@ -11497,6 +11557,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "benefit_eur",
                             "reason",
                             "quarter_start",
+                            "anchor",
                         )
                     ):
                         return
