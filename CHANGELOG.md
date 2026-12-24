@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.98]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.98.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.98.md). All proof is synthetic; nothing in this release is proven on the installation yet. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler. The battery purchase-value inventory and the settlements are display only. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the managed backup reserve writer.
+
+### Fixed
+
+- A financial hold restored after a restart is kept to its stored end through a plan-less round, and the last-slot, worthy-hold and minimum-benefit gates no longer refuse it. (#3777, #3819)
+- The 12 h hold refresh runs in plan-less rounds after a restart, and it proceeds when no write is needed and the daily budget is spent. (#3813, #3810)
+- `minimum_soc_forecast` has a value again: `plan_projection` uses the LP's rounded cutoff as the floor. (#3773)
+- Execution progress compares AC with AC, so `ahead_or_behind_kwh` has no false shortfall. (#3743)
+- The `charge_not_started` dispatch-gap record is written only for grid-charge quarters. (#3738)
+- `next_action`, `economic_action` and `decision_reason` show the hold when execution refused the LP charge row. (#3749)
+- Hold-leak detection uses the energy lost instead of a SoC drop above 1 point, and `recurring_faults` can name a hold leak as a fault cause. (#3752, #3753)
+- The idle residual reports only what lies above the named battery-standby and meter-difference lines. (#3746)
+- The actual EV session cost is weighted by kWh per quarter instead of the mean quarter price. (#3807)
+- The EV counter detection prefers the lifetime counter and reports why the counter delta is missing. (#3811)
+- The shadow EV plan is aware of a running charge session and its power is capped by the measured car power. (#3776, #3764)
+- The baseline gap uses a like-with-like `delta_basis_gap_eur` instead of the mixed-basis `baseline_gap_eur` (rows that already hold the legacy value stay legacy). (#3700)
+
+### Changed
+
+- The LP bounds each quarter's charge power by the SoC-dependent ceiling learned per start-of-quarter SoC band, and a SoC-band charge ceiling table is exposed. (#3742, #3745)
+- Config entry minor version 2.13: the unread `control_horizon_minutes` option key moves into `_retired_options` automatically (an existing entry there wins). (#3724)
+- The finance day store moves to storage version 2 (store migration) and its rows gain per-day energy flows, meter-basis difference, battery standby, idle residual, and realised saving at discharge including wear. The net-return "without battery" baseline is booked on the P1 meter basis. (#3722, #3727-#3730, #3734, #3737, #3803, #3821)
+- The evaluation path and the sealed LP day agree to 0.01 EUR using the replay split. (#3726)
+- The LP plan series labels its SoC basis and adds the start-of-quarter SoC per row. (#3736)
+- The diagnostics execution block overlays live lifecycle, ownership and last-send time. (#3735)
+- `decision_explanation` explains the multi-day trade-off of a hold (display only). (#3801)
+- The 12 h reserve decision log records the reason a hold longer than 12 h ends. (#3818)
+
+### Added (option)
+
+- Option "Hold value counts" (`hold_value_worthy`, advanced options, default off): when on, the hold value counts in the worthy-hold rule. With the option off the rule is unchanged. (#3827)
+- Optional EV entities and window: `ev_soc_age_entity` (the car's own data age for the SoC age), `ev_plug_entity` (compared with the charger connected status, informational) and `ev_window_start` / `ev_window_end` (restrict the shadow plan steps to the charger window). (#3804, #3814, #3816)
+
+### Diagnostics, sensors and shadow measurement
+
+- Battery purchase-value inventory with a grid bucket and an own-PV bucket, persisted in a new store with restart and rollover handling, in diagnostics and as an attribute. Display only: sunk cost, no actuator effect. (#3795, #3800, #3817, #3821)
+- Hold settlements and per-cycle settlements (charge cycle detection, purchase cost, conversion loss, standby, wear, net yield) are persisted and shown in diagnostics and in the 7/14/30-day performance windows. (#3786, #3808, #3809, #3815, #3823, #3826, #3828)
+- A shadow hold value and what the worthy-hold rule would decide with it, recorded as a shadow; it follows the live rule while the option is off. (#3812, #3822)
+- A hold that drops and cannot be restored reports an estimated loss (EUR) and a reason. (#3824)
+- EV: the shadow plan is captured once per plug-in window and attached to the folded session, planned versus actual is compared in the EV charge plan sensor and the performance windows, the grid kWh per SoC point is learned from completed sessions and feeds the shadow need, and a per-session power profile is stored. EV and boiler stay in shadow mode. (#3775, #3820, #3825, #3829, #3830)
+- Shadow `peak_sum_kw` (car + battery + house) and an import-limit hint in the joint shadow. (#3765)
+- Removed dead code: unused DP classes in `economic_snapshot.py`, the `reserve_enforcement_notice` module (its stored repair issue is swept), helpers only tests used, and the `_effective_reserve_percent` alias. (#3716, #3718-#3721, #3723, #3725)
+
+### Tests
+
+- A 15 h financial hold replay test with a restart in the middle. (#3802)
+- Integration drift repaired on the beta.98 line. (#3774)
+- Battery efficiency equality between the bridge and `battery.build_limits` / `plan.py` is pinned. (#3717)
+- Replay fixture with a per-term split of the evaluation path against the sealed LP day. (#3702)
+
 ## [1.0.0-beta.97]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.97.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.97.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler, and the legionella protection is unchanged. The self-learning additions only measure and run in shadow: they never change the reserve, the write floor or the dispatch.
