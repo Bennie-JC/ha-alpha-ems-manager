@@ -32,7 +32,7 @@ Your existing options carry over. The config entry moves from version 2.1 to
 
 ## Optional: register probe source
 
-Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.97.md`](RELEASE_NOTES_1.0.0-beta.96.md).
+Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.97.md`](RELEASE_NOTES_1.0.0-beta.97.md).
 
 The advanced options step has two optional settings for a read-only register
 probe: the name of a Home Assistant Modbus hub and the unit id (default 1).
