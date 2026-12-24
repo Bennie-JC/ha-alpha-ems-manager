@@ -2231,6 +2231,16 @@
           }
         }
       }
+    },
+    "number": {
+      "ev_target_soc": {
+        "name": "EV target state of charge"
+      }
+    },
+    "time": {
+      "ev_departure_time": {
+        "name": "EV departure time"
+      }
     }
   },
   "issues": {

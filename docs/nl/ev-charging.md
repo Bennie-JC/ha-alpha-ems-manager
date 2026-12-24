@@ -109,6 +109,16 @@ uit bij de doel-SoC of als de kabel eruit gaat, en staat na een herstart uit.
 
 ---
 
+## Doel-SoC- en vertrektijdentiteiten
+
+`number.alpha_ems_ev_target_state_of_charge` (0-100 %) en `time.alpha_ems_ev_departure_time`
+tonen en wijzigen dezelfde opties als het EV-optieformulier (`ev_target_soc` en
+`ev_departure_time`). Een wijziging via de entiteit wordt via de optie-update geschreven, dus
+het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Formulier
+en entiteiten delen één opgeslagen waarde: de laatste schrijfactie wint.
+
+---
+
 ## Samenhang met stroomstoringen
 
 Storingsbeheer gaat voor de auto. EV-laden mag alleen als de storingsstatus `normal` is. In
