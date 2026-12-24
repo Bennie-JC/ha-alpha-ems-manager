@@ -282,6 +282,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_soc_entity",
         "ev_state_entity",
         "ev_soc_age_entity",
+        "ev_plug_entity",
         "ev_energy_added_entity",
         "ev_control_stage",
         "ev_soc_max_age_min",
