@@ -115,6 +115,44 @@ for the first two terms). The report's `saving_vs_baseline_eur` is built on
 `price_revaluation_eur` is information only and not a term. A worked example is in
 `docs/en/economics.md`. The day-boundary difference is derived from docs, not verified
 in code.
+## Evaluation path against the sealed LP day (replay split)
+
+`tests/ems/insight/test_day_paths_replay.py` feeds one synthetic day (idle, cycling
+and mixed; no owner data) through both real paths with identical grid, PV, house-load,
+SoC and price series: the evaluation path (`build_day_inputs`, `missed_value`,
+`build_record`, `build_day_row`, giving `actual_net_cost_eur`) and the sealed LP day
+(`NetReturnAccumulator.add` over a day rollover, giving `net_result_eur`). Both run
+`accounting.net_return`. The difference
+`diff = net_result_eur - (-actual_net_cost_eur)` is a net-return difference (signs of a
+return; `actual_net_cost_eur` is the negative of a net return) and splits into:
+
+| Term | Sign | Formula | Status |
+|---|---|---|---|
+| `cash_term` | return | sealed (import saving + export gain) minus evaluation's | zero by design: same load, PV, grid flows and prices |
+| `conversion_loss_term` | return | none | zero by design: the loss is inside the grid flows and is never subtracted again |
+| `price_basis_term` | return | none | zero by design in the replay: both paths take the same quarter prices |
+| `wear_basis_term` | return | `-wear_rate * (sum discharge on the sealed battery meter - sum DC discharge from the SoC steps)` | deliberate basis difference when the meter reads DC energy (then zero); a defect candidate when the meter reads AC energy: the sealed wear is then too low by `wear_rate * (1 - eta) * D_dc` |
+| `stored_value_term` | return | `(soc_end - soc_start) * (sealed rate - rate used by the evaluation)` | deliberate while a day is evaluated before it is sealed (live price against sealed rate); zero once the evaluation uses the sealed rate, and zero on a day that ends at its start SoC |
+
+In the replay the named terms sum to the difference within 0.001 EUR on all three day
+shapes. Findings:
+
+* An idle day gives no difference; every term is zero.
+* On a cycling day the difference is the wear-basis term only, and only if the battery
+  meter reads AC energy. With a one-way efficiency of 0.95, a wear rate of 0.05 EUR per DC
+  kWh and one 7 kWh cycle the sealed day is 0.0175 EUR higher. The conversion loss itself
+  cancels; the hypothesis that the 22-12 difference equals the conversion loss (0.229) is
+  not supported by this split: at realistic wear rates the wear-basis term is far smaller.
+* What this replay cannot show: whether the owner's battery meter reads DC or AC energy,
+  and any gap quarter, restart or price-hole effect. The sealed path's gap tally
+  (`_with_gap`) and the evaluation's coverage skip are outside the fixture.
+  The 22-12 difference is therefore not explained by the replay and needs the basis
+  of the meter and the stored-value rate used at close time checked on the real day.
+* Rounding: the day record stores energies to whole Wh and the evaluation record to six
+  decimals, which is below 0.0001 EUR a day and not a term.
+
+This section records research only; nothing in `custom_components/` changed.
+
 The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
 Netting: under net metering the import and export prices of a step are the
