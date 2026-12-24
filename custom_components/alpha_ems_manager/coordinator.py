@@ -4034,6 +4034,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         # A valid plan was evaluated: the restored anchor has done its job.
         self._financial_anchor_restored = False
+        # A raise restored after a restart is judged as a restoration only in
+        # this first evaluated round (#3805): the gates below do not refuse it.
+        _rw = getattr(self, "backup_reserve", None)
+        restoration = False
+        if _rw is not None and hasattr(_rw, "financial_is_restoration"):
+            restoration = bool(_rw.financial_is_restoration(now.timestamp()))
+            _rw.end_restoration()
         if result is None:
             if not rows:
                 # No plan at all: a restored raise is kept to its stored end.
@@ -4107,6 +4114,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             writer is not None
             and not writer.financial_raise_allowed(worthy, now.timestamp())
             and not writer.financial_restore_available(now.timestamp())
+            and not restoration
             and writer.financial_target_needs_write(target, soc)
         ):
             # Only the last slot is withheld when the generic cap is not spent;
@@ -4128,7 +4136,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # known benefit below the hurdle or a window of a single quarter is
         # skipped. A raise already in place is never touched here.
         needs_write = getattr(writer, "financial_target_needs_write", None)
-        if needs_write is not None and needs_write(target, soc):
+        if not restoration and needs_write is not None and needs_write(target, soc):
             benefit = getattr(
                 getattr(self, "decision_explanation", None), "benefit_eur", None
             )

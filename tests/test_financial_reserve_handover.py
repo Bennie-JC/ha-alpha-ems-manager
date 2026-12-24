@@ -1926,3 +1926,120 @@ async def test_real_step_write_sequence_is_the_same_with_and_without_the_tradeof
         {"hub": "alpha_hub", "slave": 1, "address": 2128, "value": [96]}
     ]
     assert lp_series_rows(view, None, True)[0]["action"] == "hold"
+
+
+# -- a restored hold passes the last-slot and minimum-benefit gates (#3805) ---
+
+
+def _restore_hold(s, *, level=96, soc=80.0, today=2, reassert=1, benefit=None):
+    """A stored hold restored by ``from_dict`` with 3 of 4 daily writes used."""
+    _real_step_setup(s, _charge_view(), [soc], 20.0)
+    s.hub.value = level
+    s.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit)
+    raw = {
+        "day": _NOW.date().isoformat(),
+        "today": today + reassert,
+        "total": today + reassert,
+        "financial_today": today,
+        "financial_reassert_today": reassert,
+        "last_at": (_NOW - timedelta(hours=2)).isoformat(),
+        "last_level": level,
+        "financial_target": float(level),
+        "financial_until": (_NOW + timedelta(hours=1)).isoformat(),
+    }
+    writer = s.coord.backup_reserve
+    writer.restore(
+        raw,
+        day=_NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=7200.0,
+        now_utc=_NOW.timestamp(),
+    )
+    assert writer.financial_is_restoration(_NOW.timestamp()) is True
+    s.hub.writes.clear()
+    return writer
+
+
+def _skips(writer) -> dict:
+    return dict(writer._real.hold_skips_today)
+
+
+async def test_restored_hold_needing_a_write_passes_the_last_slot_gate(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1/AC-6: the SoC cap lowers the level; the restoration is not refused."""
+    s = setup
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda *a, **k: False)
+    writer = _restore_hold(s, benefit=0.05)
+    assert writer.financial_target_needs_write(96.0, 80.0) is True
+    out = s.coord._financial_reserve_handover(_NOW)
+    assert out and out["financial_target"] is not None
+    assert _skips(writer) == {}
+    assert s.coord._financial_anchor is not None
+    # The restoration ended with the first evaluated round.
+    assert writer.financial_is_restoration(_NOW.timestamp()) is False
+
+
+async def test_restored_hold_with_low_benefit_passes_the_minimum_gate(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2/AC-8: a benefit below the EUR 0.02 hurdle and a one-quarter window.
+
+    The gate's hurdle is FINANCIAL_HOLD_MIN_BENEFIT_EUR (0.02); a benefit of
+    0.05-0.10 would pass it anyway, so 0.01 is used to let the gate fire.
+    """
+    s = setup
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 2)
+    writer = _restore_hold(s, benefit=0.01, today=1, reassert=0)
+    out = s.coord._financial_reserve_handover(_NOW)
+    assert out and out["financial_target"] is not None
+    assert _skips(writer) == {}
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+    assert not {a for a, _ in s.hub.writes} & set(NEVER_WRITE_REGISTERS)
+
+
+async def test_restored_hold_at_an_unchanged_level_is_a_no_write_handover(
+    setup,  # noqa: F811
+) -> None:
+    """AC-3/AC-8: needs_write false: handed over, no write, no skip note."""
+    s = setup
+    writer = _restore_hold(s, soc=96.4, benefit=0.05)
+    assert writer.financial_target_needs_write(96.0, 96.4) is False
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes == []
+    assert _skips(writer) == {}
+    assert writer.financial_raised_level == 96
+
+
+async def test_new_hold_needing_a_write_is_still_refused_on_the_last_slot(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-4/AC-6: not restored -> hold_last_slot_reserved, then budget spent."""
+    s = setup
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda *a, **k: False)
+    writer = _restore_hold(s, benefit=0.05)
+    writer.end_restoration()
+    s.coord._financial_reserve_handover(_NOW)
+    assert _skips(writer) == {"hold_last_slot_reserved": 1}
+    writer = _restore_hold(s, benefit=0.05, today=3, reassert=1)
+    writer.end_restoration()
+    s.coord._financial_reserve_handover(_NOW)
+    assert _skips(writer).get("hold_budget_spent") == 1
+
+
+async def test_new_hold_with_low_benefit_is_still_skipped_by_the_minimum_gate(
+    setup,  # noqa: F811
+) -> None:
+    """AC-6: a later round of the same hold is judged as before."""
+    s = setup
+    writer = _restore_hold(s, benefit=0.01, today=1, reassert=0)
+    s.coord._financial_reserve_handover(_NOW)  # first round: restoration
+    assert _skips(writer) == {}
+    s.coord._financial_reserve_handover(_NOW + timedelta(minutes=1))
+    assert _skips(writer) == {"hold_below_min_benefit": 1}
