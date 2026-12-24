@@ -241,6 +241,10 @@ hebben — en die komt met geen enkele regel in de Alpha-app overeen.
 De volledige vertaaltabel, met een uitgewerkt voorbeeld, staat in
 [Economie](economics.md#vergelijken-met-de-alpha-app).
 
+### De boilertemperatuur negeert een enkele vreemde meting
+
+Alpha EMS filtert de boilertemperatuursensor. Een meting die meer dan 8 K afwijkt van de mediaan van de laatste drie geaccepteerde metingen wordt vastgehouden, zodat één valse waarde (een piek of een dip) nooit in het plan of de thermische leerder terechtkomt. Een echte niveauwijziging wordt geaccepteerd zodra drie opeenvolgende metingen binnen 2 K van elkaar liggen, bijvoorbeeld na een herstart, een legionella-opwarmstap of een sensorwissel. Een sensor die blijvend een valse waarde meldt wordt dus na drie metingen geaccepteerd; controleer dan de sensor zelf.
+
 ### Een bron is even weg
 
 Gaten worden geregistreerd als ontbrekende dekking, nooit als nul. Korte onderbrekingen

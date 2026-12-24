@@ -1399,6 +1399,12 @@ BOILER_DRAW_TH_FLOOR_KWH: Final = 0.5
 BOILER_DRAW_TH_CAP_KWH: Final = 12.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
+#: Boiler temperature filter: a sample further than this from the median of the
+#: accepted samples is held back, until ``BOILER_TEMP_FILTER_SAMPLES``
+#: consecutive held-back samples agree within ``BOILER_TEMP_AGREE_K``.
+BOILER_TEMP_JUMP_K: Final = 8.0
+BOILER_TEMP_FILTER_SAMPLES: Final = 3
+BOILER_TEMP_AGREE_K: Final = 2.0
 STEERING_OPTIONS: Final = (
     STEERING_EMS_LP,
     STEERING_ALPHAESS_OWN,
