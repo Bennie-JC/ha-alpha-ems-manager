@@ -480,6 +480,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "pending_pct",
         "reserve_guard",
         "reserve_guard_reason",
+        "last_hold_benefit",
     }
 
 
@@ -2423,3 +2424,54 @@ def test_a_spent_generic_cap_refuses_even_a_worthy_hold() -> None:
     writer = _slot_writer(3)
     assert writer.financial_raise_allowed(True, 0.0) is False
     assert _held(writer, False) == "pending_daily_cap"
+
+
+def test_hold_benefit_setter_round_trip_and_dirty_flag() -> None:
+    writer = BackupReserveWriter()
+    assert writer.snapshot()["last_hold_benefit"] is None
+    writer.note_hold_benefit(55, 1.234, "t")
+    assert writer.last_hold_benefit == {"target": 55, "benefit_eur": 1.23, "at": "t"}
+    assert writer.hold_benefit_unsaved is True
+    writer.hold_benefit_unsaved = False
+    writer.note_hold_benefit(55, 1.2301, "t2")  # same rounded value: no change
+    assert writer.hold_benefit_unsaved is False
+    writer.note_hold_benefit(56, 1.23, "t3")  # target changed
+    assert writer.hold_benefit_unsaved is True
+    assert writer.snapshot()["last_hold_benefit"]["target"] == 56
+    assert "last_hold_benefit" not in writer.snapshot()["financial_write_summary"]
+    other = BackupReserveWriter()
+    day = "2026-12-24"
+    other.restore(writer.to_dict(), day=day, now=0.0, age_s=None, now_utc=0.0)
+    assert other.last_hold_benefit == writer.last_hold_benefit
+    assert other.hold_benefit_unsaved is False
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        "x",
+        5,
+        {},
+        {"target": 55},
+        {"target": 55, "benefit_eur": float("nan")},
+        {"target": 55, "benefit_eur": float("inf")},
+        {"target": True, "benefit_eur": 1.0},
+        {"target": 55, "benefit_eur": "1"},
+        {"target": 55, "benefit_eur": True},
+    ],
+)
+def test_corrupt_stored_hold_benefit_is_ignored(bad) -> None:
+    writer = BackupReserveWriter()
+    writer.restore(
+        {"day": "2026-12-24", "last_hold_benefit": bad},
+        day="2026-12-24",
+        now=0.0,
+        age_s=None,
+        now_utc=0.0,
+    )
+    assert writer.last_hold_benefit is None
+    for target, value in [(55, float("nan")), (55, None), (55, True), (None, 1.0)]:
+        writer.note_hold_benefit(target, value)
+    assert writer.last_hold_benefit is None
+    assert writer.hold_benefit_unsaved is False

@@ -414,6 +414,10 @@ class BackupReserveWriter:
         self._unprotected_holds: list[dict[str, Any]] = []
         #: A skip was counted and not stored yet (the runner persists and clears).
         self.skips_unsaved: bool = False
+        #: Last known hold benefit: ``{target, benefit_eur, at}`` (persisted).
+        self.last_hold_benefit: dict[str, Any] | None = None
+        #: ``last_hold_benefit`` changed and is not stored yet (the runner clears).
+        self.hold_benefit_unsaved: bool = False
         self._sim = _Ledger()
         self.target_pct: int | None = None
         #: The resolved reserve percent before rounding, and where it came from.
@@ -535,6 +539,11 @@ class BackupReserveWriter:
             "financial_until": self._financial_until_iso(),
             "financial_renewals": self._fin_renewals,
             "last_emergency": self._last_emergency,
+            **(
+                {"last_hold_benefit": dict(self.last_hold_benefit)}
+                if self.last_hold_benefit is not None
+                else {}
+            ),
         }
 
     def _financial_until_iso(self) -> str | None:
@@ -864,6 +873,8 @@ class BackupReserveWriter:
                 ):
                     skips[key] = val
         self._real.hold_skips_today = skips
+        self.last_hold_benefit = self._parse_hold_benefit(raw.get("last_hold_benefit"))
+        self.hold_benefit_unsaved = False
         last = raw.get("last_at")
         self._real.last_iso = last if isinstance(last, str) else None
         if self._real.last_iso is not None and age_s is not None and age_s >= 0:
@@ -1379,6 +1390,56 @@ class BackupReserveWriter:
         self._mismatch_level = level
         self.reason = self._mismatch_reason()
 
+    @staticmethod
+    def _parse_hold_benefit(raw: Any) -> dict[str, Any] | None:
+        """A valid stored hold benefit, or None for anything corrupt."""
+        if not isinstance(raw, dict):
+            return None
+        target = raw.get("target")
+        benefit = raw.get("benefit_eur")
+        at = raw.get("at")
+        if (
+            isinstance(target, bool)
+            or not isinstance(target, (int, float))
+            or not math.isfinite(target)
+            or isinstance(benefit, bool)
+            or not isinstance(benefit, (int, float))
+            or not math.isfinite(benefit)
+        ):
+            return None
+        return {
+            "target": int(target),
+            "benefit_eur": round(float(benefit), 2),
+            "at": at if isinstance(at, str) else None,
+        }
+
+    def note_hold_benefit(
+        self, target: Any, benefit_eur: Any, at: str | None = None
+    ) -> None:
+        """Remember the benefit of the hold handed over (invalid values ignored).
+
+        Sets ``hold_benefit_unsaved`` only when the rounded benefit or the
+        target changed; the runner stores it and clears the flag.
+        """
+        new = self._parse_hold_benefit(
+            {
+                "target": target,
+                "benefit_eur": benefit_eur,
+                "at": at or datetime.now(UTC).isoformat(),
+            }
+        )
+        if new is None:
+            return
+        old = self.last_hold_benefit
+        changed = (
+            old is None
+            or old["target"] != new["target"]
+            or old["benefit_eur"] != new["benefit_eur"]
+        )
+        if changed:
+            self.last_hold_benefit = new
+            self.hold_benefit_unsaved = True
+
     def note_hold_skip(
         self,
         reason: str,
@@ -1585,6 +1646,11 @@ class BackupReserveWriter:
                     else []
                 ),
             },
+            "last_hold_benefit": (
+                dict(self.last_hold_benefit)
+                if self.last_hold_benefit is not None
+                else None
+            ),
             # Raw last handover target: can be stale (restored) or above the SoC.
             "financial_target": self._fin_target,
             # The level allowed now: floor(min(raw target, last SoC)).
