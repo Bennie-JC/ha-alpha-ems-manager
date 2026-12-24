@@ -299,7 +299,8 @@ DECISION_DAY_SAVE_DELAY: Final = 30
 
 # Battery purchase-value inventory (sunk cost, display only).
 PURCHASE_VALUE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.purchase_value"
-PURCHASE_VALUE_STORAGE_VERSION: Final = 1
+#: 2: grid bucket + PV bucket + missed export value (1: single bucket).
+PURCHASE_VALUE_STORAGE_VERSION: Final = 2
 PURCHASE_VALUE_SAVE_DELAY: Final = 30
 #: A restored SoC further from the measured one than this share of the battery
 #: capacity makes the inventory unknown (``soc_mismatch``).

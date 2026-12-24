@@ -136,8 +136,9 @@ def test_module_imports_nothing_forbidden():  # AC-5
         assert not any(f in name for f in forbidden), name
 
 
-# The pure per-cycle settlement (#3791) is the one allowed reader.
-ALLOWED_READERS = frozenset({"cycle_settlement.py"})
+# The pure per-cycle settlement (#3791) and the display-only store that
+# persists the bucket state (#3790) are the allowed readers.
+ALLOWED_READERS = frozenset({"cycle_settlement.py", "ems_purchase_value_store.py"})
 
 
 def test_no_other_module_imports_the_new_module():  # AC-6

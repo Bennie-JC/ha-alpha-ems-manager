@@ -336,7 +336,7 @@ async def test_flushed_on_ha_stop(
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
     key = KEY.replace(ENTRY, setup_integration.entry_id)
-    assert hass_storage[key]["data"]["kwh_dc"] == pytest.approx(3.0)
+    assert hass_storage[key]["data"]["grid"]["kwh_dc"] == pytest.approx(3.0)
 
 
 async def test_entry_removal_removes_the_document(
@@ -437,3 +437,131 @@ async def test_wildly_different_inventory_leaves_plan_and_writes_identical(
     assert writes_none, "the recorded write sequence must be non-empty"
     assert writes_none == writes_cheap == writes_dear
     assert plan_none == plan_cheap == plan_dear
+
+
+# --- two-bucket persistence (storage version 2) --------------------------------
+
+
+def _v2_doc(**over: Any) -> dict[str, Any]:
+    data = {
+        "grid": {
+            "kwh_dc": 3.0,
+            "value_eur": 0.9,
+            "unknown_reason": None,
+            "shortfall_kwh": 0.0,
+        },
+        "pv": {"kwh_dc": 1.5},
+        "missed_export_eur": 0.12,
+        "missed_export_unknown_reason": None,
+        "last_quarter": Q0,
+        "soc_kwh": 4.5,
+    }
+    data.update(over)
+    return {"version": 2, "minor_version": 1, "key": KEY, "data": data}
+
+
+async def test_bucket_state_round_trips_through_a_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = _v2_doc()
+    store = await _restart(hass)
+    before = store.buckets
+    assert before.grid.kwh_dc == 3.0 and before.pv_kwh_dc == 1.5
+    assert before.missed_export_eur == 0.12
+    store._mark_dirty()
+    await store.async_flush()
+    assert hass_storage[KEY]["version"] == 2
+    assert hass_storage[KEY]["data"] == _v2_doc()["data"]
+    after = (await _restart(hass)).buckets
+    assert after == before
+
+
+async def test_v1_single_bucket_migrates_to_grid_with_empty_pv(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = json.loads(json.dumps(FROZEN_V1))
+    store = await _restart(hass)
+    assert not store.read_only
+    buckets = store.buckets
+    assert buckets.grid.kwh_dc == 4.0 and buckets.grid.value_eur == 0.8
+    assert buckets.pv_kwh_dc == 0.0
+    assert buckets.missed_export_unknown_reason == "migrated_single_bucket"
+    from custom_components.alpha_ems_manager.ems.insight.battery_inventory_buckets import (  # noqa: E501
+        missed_export_value_eur,
+    )
+
+    assert missed_export_value_eur(buckets).value is None
+    assert store.last_quarter == Q0
+    # Saved back in the new shape; a second restart sees the same state.
+    store._mark_dirty()
+    await store.async_flush()
+    assert hass_storage[KEY]["version"] == 2
+    assert hass_storage[KEY]["data"]["missed_export_eur"] is None
+    assert (await _restart(hass)).buckets == buckets
+
+
+async def test_v1_unknown_state_and_shortfall_survive_the_migration(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    doc = json.loads(json.dumps(FROZEN_V1))
+    doc["data"]["unknown_reason"] = "unknown_price"
+    doc["data"]["shortfall_kwh"] = 0.25
+    hass_storage[KEY] = doc
+    store = await _restart(hass)
+    assert store.state.unknown_reason == "unknown_price"
+    assert store.state.shortfall_kwh == 0.25
+
+
+async def test_newer_than_v2_is_refused_and_untouched(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    doc = _v2_doc()
+    doc["version"] = 3
+    hass_storage[KEY] = json.loads(json.dumps(doc))
+    store = await _restart(hass)
+    assert store.read_only and store.buckets.pv_kwh_dc == 0.0
+    store.feed_quarter(Q0, 1.0, 0.0, 0.3, 0.1, 1.0, None)
+    await store.async_flush()
+    assert hass_storage[KEY] == doc
+
+
+async def test_malformed_v2_bucket_data_is_read_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = _v2_doc(pv={"kwh_dc": -1.0})
+    assert (await _restart(hass)).read_only
+    hass_storage[KEY] = _v2_doc(missed_export_eur=None)
+    assert (await _restart(hass)).read_only
+
+
+async def _rollover(
+    hass: HomeAssistant, hass_storage: dict[str, Any], start: datetime
+) -> None:
+    hass_storage[KEY] = _v2_doc(
+        last_quarter=(start - timedelta(minutes=15)).astimezone(UTC).isoformat()
+    )
+    store = await _restart(hass)
+    before = store.buckets
+    for i in range(2):
+        q = (start + timedelta(minutes=15 * i)).astimezone(UTC).isoformat()
+        assert store.feed_quarter(q, 1.0, 0.0, 0.30, 0.10, 1.0, 5.0)
+    await store.async_flush()
+    after = (await _restart(hass)).buckets
+    assert after == store.buckets
+    # Grid cost basis grew by the booked kWh at their price; nothing reset.
+    assert after.grid.kwh_dc == pytest.approx(before.grid.kwh_dc + 2.0)
+    assert after.grid.value_eur == pytest.approx(before.grid.value_eur + 0.6)
+    assert after.pv_kwh_dc == before.pv_kwh_dc == 1.5
+    assert after.missed_export_eur == before.missed_export_eur == 0.12
+
+
+async def test_day_rollover_keeps_the_buckets_and_cost_basis(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    await _rollover(hass, hass_storage, datetime(2027, 3, 10, 23, 45, tzinfo=TZ))
+
+
+async def test_month_rollover_keeps_the_buckets_and_cost_basis(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    await _rollover(hass, hass_storage, datetime(2027, 3, 31, 23, 45, tzinfo=TZ))
