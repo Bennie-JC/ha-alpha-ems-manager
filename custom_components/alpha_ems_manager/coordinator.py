@@ -4145,10 +4145,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # refresh raise inside the daily budget (a slot is kept back for it
             # by the charge-following keep above). Each raise still ends at
             # most FINANCIAL_MAX_RAISE_S after it is written.
+            # A refresh that needs no register write (the raise is already in
+            # place at its level) only moves the anchor and the end forward, so
+            # a spent budget does not release it; one that needs a write stays
+            # bound to the budget.
             if (
                 writer is None
                 or next_value_discharge(rows, now) is None
-                or not writer.financial_raise_allowed(True, now.timestamp())
+                or (
+                    not writer.financial_raise_allowed(True, now.timestamp())
+                    and writer.financial_target_needs_write(target, soc)
+                )
             ):
                 return {}
             anchor = self._financial_anchor = now
