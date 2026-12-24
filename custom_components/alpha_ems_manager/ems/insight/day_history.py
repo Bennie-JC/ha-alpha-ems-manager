@@ -110,6 +110,10 @@ EXTRA_FIELDS = (
     # No-battery net cash on the house load minus the same on the AC load.
     # Information only, in no sum.
     "load_basis_offset_eur",
+    # Day sum of the per-quarter P1 minus inverter-grid difference (kWh, priced
+    # EUR). Information only, in no sum and not in ``sum_check``.
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
     "sum_check",
     "sum_check_diff_eur",
     # Price coverage of the evaluation, written when the day is closed.
@@ -158,6 +162,8 @@ _NO_REASON_EXTRAS = (
     "stored_value_rate_eur_kwh",
     "price_revaluation_eur",
     "load_basis_offset_eur",
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
@@ -207,6 +213,11 @@ class FinanceDay:
     #: Information only, in no sum and not in ``net_result_eur``; ``None`` when
     #: either window is unavailable or the row is older than the field.
     load_basis_offset_eur: float | None = None
+    #: Day sum of the quarters' P1 minus inverter-grid net import (kWh) and its
+    #: priced value (EUR). Information only, in no sum and not in
+    #: ``net_result_eur``; ``None`` when no quarter has a value or the row is old.
+    meter_basis_diff_kwh: float | None = None
+    meter_basis_diff_eur: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
@@ -567,6 +578,8 @@ def build_day_row(
     stored_value_rate_eur_kwh: float | None = None,
     price_revaluation_eur: float | None = None,
     load_basis_offset_eur: float | None = None,
+    meter_basis_diff_kwh: float | None = None,
+    meter_basis_diff_eur: float | None = None,
     conversion_loss_eur: float | None = None,
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
@@ -628,6 +641,8 @@ def build_day_row(
         "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
         "price_revaluation_eur": _finite(price_revaluation_eur),
         "load_basis_offset_eur": _finite(load_basis_offset_eur),
+        "meter_basis_diff_kwh": _finite(meter_basis_diff_kwh),
+        "meter_basis_diff_eur": _finite(meter_basis_diff_eur),
         "boiler_kwh": _finite(boiler_kwh),
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),

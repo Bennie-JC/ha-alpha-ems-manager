@@ -72,6 +72,8 @@ _LATE_FIELDS = (
     "baseline_gap_eur",
     "delta_basis_gap_eur",
     "load_basis_offset_eur",
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",

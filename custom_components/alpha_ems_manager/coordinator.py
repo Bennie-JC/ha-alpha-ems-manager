@@ -1115,6 +1115,35 @@ def _load_basis_offset(
         return None
 
 
+def _day_meter_basis_diff(sections: Any) -> tuple[float | None, float | None]:
+    """Day sums ``(kwh, eur)`` of the quarters' ``meter_basis_diff_*``.
+
+    Reads the day's ``quarter_history`` section (the same day key as the row).
+    Each sum covers the quarters that have a finite value; ``None`` (never 0)
+    when no quarter has one. Information only; never raises.
+    """
+    quarters = None
+    history = sections.get("quarter_history") if isinstance(sections, dict) else None
+    if isinstance(history, dict):
+        quarters = history.get("quarters")
+    if not isinstance(quarters, dict):
+        return None, None
+    sums: list[float | None] = []
+    for key in ("meter_basis_diff_kwh", "meter_basis_diff_eur"):
+        total: float | None = None
+        for entry in quarters.values():
+            value = entry.get(key) if isinstance(entry, dict) else None
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                continue
+            total = value if total is None else total + value
+        sums.append(total)
+    return sums[0], sums[1]
+
+
 def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
     """Wear and return components of the day ``net_return`` sealed, or ``None``.
 
@@ -18008,6 +18037,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "conversion_loss_kwh": loss_kwh,
             }
             offset = _load_basis_offset(self, record, day, limits)
+            meter_kwh, meter_eur = _day_meter_basis_diff(sections)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
             row = build_day_row(
@@ -18033,6 +18063,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 stored_value_rate_eur_kwh=value_rate,
                 price_revaluation_eur=revaluation,
                 load_basis_offset_eur=offset,
+                meter_basis_diff_kwh=meter_kwh,
+                meter_basis_diff_eur=meter_eur,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
                 boiler_kwh=boiler[0],
