@@ -203,3 +203,58 @@ async def test_setup_loads_store_and_removal_deletes_document(
     assert _day(0) in hass_storage[key]["data"]["days"]
     await async_remove_entry(hass, setup_integration)
     assert key not in hass_storage
+
+
+def _hold(n: int) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+        encode_settlement,
+    )
+
+    decision = HoldDecision(f"q{n}", f"q{n + 1}", 50.0, 50.0, 1.0)
+    return encode_settlement(HoldSettlement(decision, 1.0, 0.5, 0.5))
+
+
+async def test_old_rows_decode_unchanged_with_holds_none(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+        decode_row,
+    )
+
+    hass_storage[KEY] = json.loads(json.dumps(FROZEN_V1))
+    store = await _restart(hass)
+    assert store.get_row("2026-03-01") == FROZEN_V1["data"]["days"]["2026-03-01"]
+    old = {"date": "2026-03-01", "schema": 1, "cycles": 2.0, "reasons": {"a": "b"}}
+    decoded = decode_row(old)
+    assert decoded["holds"] is None
+    assert {k: v for k, v in decoded.items() if k != "holds" and v is not None} == old
+
+
+async def test_settled_hold_survives_flush_and_reload(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    assert store.put_holds(_day(0), [_hold(1)])
+    assert store.put_holds(_day(0), [_hold(1), _hold(2)])
+    await store.async_flush()
+    again = await _restart(hass)
+    row = again.get_row(_day(0))
+    assert [h["start_quarter"] for h in row["holds"]] == ["q1", "q2"]
+    assert row["holds"][0]["settlement_eur"] == 0.5
+
+
+async def test_day_close_row_completes_a_holds_only_stub(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    store.put_holds(_day(0), [_hold(1)])
+    assert store.put_row(_day(0), {"date": _day(0), "cycles": 1.5, "reasons": {}})
+    row = store.get_row(_day(0))
+    assert row["cycles"] == 1.5
+    assert len(row["holds"]) == 1
+
+
+async def test_put_holds_caps_and_respects_read_only(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    store.put_holds(_day(0), [_hold(n) for n in range(30)])
+    assert len(store.get_row(_day(0))["holds"]) == 24
+    store._read_only = True
+    assert not store.put_holds(_day(1), [_hold(1)])
