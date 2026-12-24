@@ -51,16 +51,32 @@ and `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur +
 stored_value_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive
 costs; the other terms are returns. The loss is not subtracted twice (it is
 already inside `cash_saving_eur`) and `net_result_eur` is unchanged.
-Baseline gap: `baseline_gap_eur = cash_saving_eur - (cost_without_battery_eur -
-actual_net_cost_eur)`, `None` when any of the three is `None`. It mixes a cash saving
-on the house load (`cash_saving_eur`, net-return baseline of house load minus PV) with
-a row difference whose `actual_net_cost_eur` is the negative of a net return. So
-`baseline_gap_eur = (cash_saving_eur - cost_without_battery_eur) + actual_net_cost_eur`,
-and with `actual_net_cost_eur = -(cash_saving' - wear + stored)` of the evaluation
-path the gap collects the wear term, the stored-value term and the AC-versus-house-load
-difference. It is not the difference of two zero-measurements. The formula is
-unchanged: the two-route sum check uses it. `cash_saving_eur` and `net_result_eur` are
-not redefined. Old rows decode it as `None`.
+Level or delta, and load basis, of the day-row finance fields:
+
+| Field | Level or delta | Load basis |
+|---|---|---|
+| `cost_without_battery_eur` | level (cash cost of the window) | AC load |
+| `actual_net_cost_eur` | delta (negative of the evaluation-path net return) | evaluation path |
+| `plain_self_consumption_cost_eur` | delta (negative of a simulated net return) | evaluation path |
+| `cash_saving_eur`, `gross_cash_saving_eur` | delta (a saving against the baseline) | house load (house load minus PV) |
+| `net_result_eur`, `stored_value_eur` | delta (a return) | sealed LP day |
+| `wear_eur`, `conversion_loss_eur` | delta (positive cost) | battery DC / inverter |
+| `delta_basis_gap_eur` | delta | house load against evaluation path |
+| `baseline_gap_eur` (legacy) | mixed (delta minus level) | house load and AC load |
+
+Sign convention: `actual_net_cost_eur` is the NEGATIVE of the evaluation-path net
+return.
+Delta-basis gap: `delta_basis_gap_eur = cash_saving_eur + actual_net_cost_eur`, `None`
+when either is `None`. Because `actual_net_cost_eur` is the negative of the net return,
+this is `cash_saving_eur - net_return_evaluation`: both sides are deltas on the same
+basis, and no cash level is subtracted. It collects the wear term, the stored-value term
+and the house-load versus evaluation-path difference. Rows written before it existed
+keep their stored legacy `baseline_gap_eur = cash_saving_eur -
+(cost_without_battery_eur - actual_net_cost_eur)`, which subtracted a level
+(`cost_without_battery_eur`, an AC-load cash level) from a delta and so read far from
+zero (about -9 EUR on a day whose true gap was about -0.27 EUR). New rows write
+`baseline_gap_eur` as `None`; old rows decode `delta_basis_gap_eur` as `None`.
+`cash_saving_eur` and `net_result_eur` are not redefined.
 Load-basis offset: `load_basis_offset_eur` is the no-battery net cash of the day on the
 house load minus the same on the AC load (house load less the modelled conversion loss),
 the two zero-lines behind `cash_saving_eur` and `cost_without_battery_eur`. Per quarter
@@ -91,9 +107,10 @@ Sign and basis:
 `actual_net_cost_eur` and `net_result_eur` are each other's negative when both use the
 same stored-value rate and the same flows. Comparing a cash figure with a negative
 return compares two kinds of number.
-Bridge to `net_result_eur`: `net_result_eur = (cost_without_battery_eur -
-actual_net_cost_eur) + baseline_gap_eur - wear_eur + stored_value_eur` (the conversion
-loss cancels). The report's `saving_vs_baseline_eur` is built on
+Bridge to `net_result_eur`: `net_result_eur = (-actual_net_cost_eur) +
+delta_basis_gap_eur - wear_eur + stored_value_eur` (the conversion loss cancels; a
+legacy row uses `(cost_without_battery_eur - actual_net_cost_eur) + baseline_gap_eur`
+for the first two terms). The report's `saving_vs_baseline_eur` is built on
 `plain_self_consumption_cost_eur` instead, and no field captures that difference.
 `price_revaluation_eur` is information only and not a term. A worked example is in
 `docs/en/economics.md`. The day-boundary difference is derived from docs, not verified

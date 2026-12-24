@@ -36,7 +36,7 @@ from .ems.insight.day_history import (
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
-    baseline_gap,
+    delta_basis_gap,
     sum_check,
 )
 
@@ -67,6 +67,7 @@ _LATE_FIELDS = (
     "sum_check",
     "sum_check_diff_eur",
     "baseline_gap_eur",
+    "delta_basis_gap_eur",
     "load_basis_offset_eur",
     "boiler_kwh",
     "boiler_cost_eur",
@@ -327,16 +328,20 @@ class FinanceDayStore:
             ):
                 del row_reasons[name]
             changed = True
-        if row.get("baseline_gap_eur") is None:
-            gap = baseline_gap(
+        # A row that holds the legacy ``baseline_gap_eur`` stays legacy; the
+        # legacy field is never written here.
+        if (
+            row.get("delta_basis_gap_eur") is None
+            and row.get("baseline_gap_eur") is None
+        ):
+            gap = delta_basis_gap(
                 row.get("cash_saving_eur"),
-                row.get("cost_without_battery_eur"),
                 row.get("actual_net_cost_eur"),
             )
             if gap is not None:
-                row["baseline_gap_eur"] = gap
+                row["delta_basis_gap_eur"] = gap
                 if isinstance(row_reasons, dict):
-                    row_reasons.pop("baseline_gap_eur", None)
+                    row_reasons.pop("delta_basis_gap_eur", None)
                 changed = True
         if row.get("sum_check") is None:
             status, diff = sum_check(
@@ -347,6 +352,7 @@ class FinanceDayStore:
                 row.get("cost_without_battery_eur"),
                 row.get("actual_net_cost_eur"),
                 row.get("baseline_gap_eur"),
+                row.get("delta_basis_gap_eur"),
                 row.get("gross_cash_saving_eur"),
                 row.get("conversion_loss_eur"),
             )

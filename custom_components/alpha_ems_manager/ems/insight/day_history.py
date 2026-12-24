@@ -74,9 +74,13 @@ EXTRA_FIELDS = (
     "conversion_loss_eur",
     "cash_saving_eur",
     "gross_cash_saving_eur",
-    # ``cash_saving - (cost_without_battery - actual_net_cost)``: a mixed
-    # difference, not a gap between two zero-measurements (see ``baseline_gap``).
+    # Legacy mixed-basis gap ``cash_saving - (cost_without_battery -
+    # actual_net_cost)``: stored rows keep it, new rows write ``None`` (see
+    # ``baseline_gap``).
     "baseline_gap_eur",
+    # ``cash_saving + actual_net_cost``: a delta against a delta (see
+    # ``delta_basis_gap``).
+    "delta_basis_gap_eur",
     "stored_value_eur",
     "net_result_eur",
     # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
@@ -124,6 +128,7 @@ REASON_SUM_CHECK_FAILED = "sum_check_failed"
 REASON_NO_INPUT = "no_input"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
+    "baseline_gap_eur",
     "sum_check_diff_eur",
     "soc_start_kwh",
     "soc_end_kwh",
@@ -184,12 +189,20 @@ class FinanceDay:
     cash_saving_eur: float | None = None
     #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
     gross_cash_saving_eur: float | None = None
-    #: ``cash_saving_eur - (cost_without_battery_eur - actual_net_cost_eur)``
-    #: (None when unknown). It mixes a cash saving on the house load with a row
+    #: Legacy field, written by rows sealed before ``delta_basis_gap_eur``
+    #: existed; new rows hold ``None``. ``cash_saving_eur -
+    #: (cost_without_battery_eur - actual_net_cost_eur)``. It mixes a cash saving
+    #: on the house load with a row
     #: difference whose ``actual_net_cost_eur`` is the negative of a net return,
     #: so it contains the wear term, the stored-value term and the AC-versus-house-
     #: load difference. It is not the difference of two zero-measurements.
     baseline_gap_eur: float | None = None
+    #: ``cash_saving_eur + actual_net_cost_eur`` (None when unknown): both are
+    #: deltas on the same basis, ``cash_saving_eur - net_return_evaluation``,
+    #: because ``actual_net_cost_eur`` is the negative of the evaluation-path net
+    #: return. It collects the wear term, the stored-value term and the
+    #: house-load versus evaluation-path difference.
+    delta_basis_gap_eur: float | None = None
     #: Sealed LP day: value of the change in stored energy.
     stored_value_eur: float | None = None
     #: Sealed LP day total (a return, not a cost).
@@ -300,6 +313,7 @@ def sum_check(
     cost_without_battery: float | None = None,
     actual_net_cost: float | None = None,
     baseline_gap_eur: float | None = None,
+    delta_basis_gap_eur: float | None = None,
     gross_cash_saving: float | None = None,
     conversion_loss: float | None = None,
 ) -> tuple[str | None, float | None]:
@@ -308,8 +322,10 @@ def sum_check(
     ``wear`` is the positive cost. Works on the unrounded values.
 
     * Route 1: ``cash_saving - wear + stored_value`` against ``net``.
-    * Route 2: ``(cost_without_battery - actual_net_cost) + baseline_gap - wear
-      + stored_value`` against ``net``.
+    * Route 2, new row: ``(-actual_net_cost) + delta_basis_gap - wear +
+      stored_value`` against ``net``.
+    * Route 2, legacy row (no ``delta_basis_gap``): ``(cost_without_battery -
+      actual_net_cost) + baseline_gap - wear + stored_value`` against ``net``.
     * Loss leg: ``gross_cash_saving - conversion_loss`` against ``cash_saving``.
 
     The first four inputs are required: when one is unavailable the result is
@@ -323,10 +339,14 @@ def sum_check(
         return None, None
     cash, cost, stored, total = parts
     diffs = [cash - cost + stored - total]
+    delta_gap = _finite(delta_basis_gap_eur)
+    actual_cost = _finite(actual_net_cost)
     route2 = [
         _finite(v) for v in (cost_without_battery, actual_net_cost, baseline_gap_eur)
     ]
-    if all(v is not None for v in route2):
+    if delta_gap is not None and actual_cost is not None:
+        diffs.append((-actual_cost) + delta_gap - cost + stored - total)
+    elif all(v is not None for v in route2):
         without, actual, gap = route2
         diffs.append((without - actual) + gap - cost + stored - total)
     loss = [_finite(v) for v in (gross_cash_saving, conversion_loss)]
@@ -394,6 +414,22 @@ def baseline_gap(
     return cash_saving - (cost_without_battery - actual_net_cost)
 
 
+def delta_basis_gap(
+    cash_saving: float | None,
+    actual_net_cost: float | None,
+) -> float | None:
+    """``cash_saving + actual_net_cost``, else ``None``.
+
+    ``actual_net_cost_eur`` is the negative of the evaluation-path net return, so
+    the result is ``cash_saving - net_return_evaluation``: both sides are deltas
+    on the same basis (no cash level is subtracted). It collects the wear term,
+    the stored-value term and the house-load versus evaluation-path difference.
+    """
+    if cash_saving is None or actual_net_cost is None:
+        return None
+    return cash_saving + actual_net_cost
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -456,8 +492,10 @@ def build_day_row(
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
         "gross_cash_saving_eur": None,
-        "baseline_gap_eur": baseline_gap(
-            _finite(cash_saving_eur), nb, values["actual_net_cost_eur"]
+        # Legacy field: new rows never write it.
+        "baseline_gap_eur": None,
+        "delta_basis_gap_eur": delta_basis_gap(
+            _finite(cash_saving_eur), values["actual_net_cost_eur"]
         ),
         "soc_start_kwh": _finite(soc_start_kwh),
         "soc_end_kwh": _finite(soc_end_kwh),
@@ -483,6 +521,7 @@ def build_day_row(
         nb,
         values["actual_net_cost_eur"],
         extras["baseline_gap_eur"],
+        extras["delta_basis_gap_eur"],
         extras["gross_cash_saving_eur"],
         extras["conversion_loss_eur"],
     )
