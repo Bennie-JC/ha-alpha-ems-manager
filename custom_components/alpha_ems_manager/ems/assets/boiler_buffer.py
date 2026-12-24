@@ -13,7 +13,11 @@ and a band slack ``s[0..n]`` (degrees):
   the slack is priced far above any energy price through ``costs``;
 * legionella: with ``legionella_by_step`` set, ``T`` at that step has the
   lower bound ``legionella_min_c`` and gets no slack. The constructor refuses
-  a target that full power cannot reach, so the LP is never silently infeasible.
+  a target that full power cannot reach, so the LP is never silently infeasible;
+* above-band heat: a continuous ``E[t] >= T[t+1] - BOILER_EFFICIENT_BAND_C``
+  (``E >= 0``) per step is priced at ``factor * el_kwh_per_k * price[t]`` through
+  ``price_costs``, so heat stored above the efficient band must pay for its
+  lower efficiency. Steps up to the legionella deadline have no ``E`` (fixed 0).
 
 ``t_amb_c`` is the ambient temperature around the tank per step; it drives
 the standing loss and is the source temperature of the heating COP. Thermal
@@ -40,6 +44,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from ...const import BOILER_ABOVE_BAND_DEFAULT_FACTOR, BOILER_EFFICIENT_BAND_C
 from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 from .load import LoadRow, LoadSpec, _finite
 
@@ -71,6 +76,9 @@ class BoilerBufferLoad:
     #: (element runs) and the reachability check keep the old formula.
     heat_kwh_el_per_k: float | None = None
     cop_heating_params: CopParams = DEFAULT_COP_HEATING
+    #: Extra electricity share per K stored above ``efficient_band_c``; 0 = off.
+    above_band_factor: float = BOILER_ABOVE_BAND_DEFAULT_FACTOR
+    efficient_band_c: float = BOILER_EFFICIENT_BAND_C
     slack_penalty_eur_per_c: float = 1000.0
     name: str = "boiler_buffer"
     spec: LoadSpec = field(init=False)
@@ -192,18 +200,27 @@ class BoilerBufferLoad:
             return self.step_hours / self.heat_kwh_el_per_k
         return self.cop[t] * self.step_hours / self.heat_capacity_kwh_per_k
 
-    # Column layout: p_el[0..n-1], T[0..n], s[0..n].
+    # Column layout: p_el[0..n-1], T[0..n], s[0..n], E[0..n-1].
     def _temp(self, n: int, t: int) -> int:
         return n + t
 
     def _slack(self, n: int, t: int) -> int:
         return 2 * n + 1 + t
 
+    def _above(self, n: int, t: int) -> int:
+        return 3 * n + 2 + t
+
+    def _above_active(self, t: int) -> bool:
+        """``E[t]`` exists for steps after the legionella deadline only."""
+        k = self.legionella_by_step
+        return self.above_band_factor > 0 and (k is None or t + 1 > k)
+
     def variables(self, n: int) -> list[str]:
         return (
             [f"{self.name}_pel_{t}" for t in range(n)]
             + [f"{self.name}_temp_{t}" for t in range(n + 1)]
             + [f"{self.name}_slack_{t}" for t in range(n + 1)]
+            + [f"{self.name}_above_{t}" for t in range(n)]
         )
 
     def bounds(self, n: int) -> list[tuple[float, float]]:
@@ -220,7 +237,8 @@ class BoilerBufferLoad:
             power = [
                 (0.0, by[t] if t < len(by) else self.power_max_kw) for t in range(n)
             ]
-        return power + temp + slack
+        above = [(0.0, _INF if self._above_active(t) else 0.0) for t in range(n)]
+        return power + temp + slack + above
 
     def rows(self, n: int, offset: int) -> list[LoadRow]:
         rows: list[LoadRow] = []
@@ -257,11 +275,39 @@ class BoilerBufferLoad:
             cols = (offset + self._temp(n, t), offset + self._slack(n, t))
             rows.append(LoadRow(cols, (1.0, 1.0), self.t_min_c, _INF))
             rows.append(LoadRow(cols, (1.0, -1.0), -_INF, self.t_max_c))
+        for t in range(n):
+            if self._above_active(t):
+                # E[t] - T[t+1] >= -band
+                rows.append(
+                    LoadRow(
+                        (offset + self._above(n, t), offset + self._temp(n, t + 1)),
+                        (1.0, -1.0),
+                        -self.efficient_band_c,
+                        _INF,
+                    )
+                )
         return rows
 
     def costs(self, n: int) -> list[float]:
         """EUR per unit column: only the slack is priced (far above energy)."""
-        return [0.0] * (2 * n + 1) + [self.slack_penalty_eur_per_c] * (n + 1)
+        return (
+            [0.0] * (2 * n + 1) + [self.slack_penalty_eur_per_c] * (n + 1) + [0.0] * n
+        )
+
+    def price_costs(self, n: int, import_price: Sequence[float]) -> list[float]:
+        """EUR per K above the band per step: ``factor * el_kwh_per_k * price``."""
+        out = [0.0] * (3 * n + 2) + [0.0] * n
+        for t in range(n):
+            if not self._above_active(t):
+                continue
+            if self._uses_learned_rate(t):
+                el_per_k = self.heat_kwh_el_per_k
+            else:
+                el_per_k = self.heat_capacity_kwh_per_k / self.cop[t]
+            out[self._above(n, t)] = (
+                self.above_band_factor * el_per_k * max(float(import_price[t]), 0.0)
+            )
+        return out
 
     def contribution_kwh(self, solution: Sequence[float]) -> list[float]:
         """Per-step electrical energy (kWh): linear in ``p_el``."""

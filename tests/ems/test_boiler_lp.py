@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from custom_components.alpha_ems_manager.const import BOILER_EFFICIENT_BAND_C
 from custom_components.alpha_ems_manager.ems.assets import BoilerBufferLoad
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
@@ -157,3 +158,84 @@ def test_module_has_no_write_path() -> None:
     assert ast_violations(source) == []
     assert ast_violations("import homeassistant\n" + source)
     assert ast_violations(source + "\ndef set_temperature(x):\n    pass\n")
+
+
+def solve_priced(load, price, battery=BAT):
+    problem = Problem(
+        steps=N,
+        step_h=DT,
+        import_price=list(price),
+        export_price=[0.0] * N,
+        load_kwh=[0.2] * N,
+        pv_kwh=[0.0] * N,
+        battery=battery,
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=0.0,
+        loads=[load],
+    )
+    return build_and_solve(problem)
+
+
+def _draws() -> tuple[float, ...]:
+    draw = [0.0] * N
+    draw[30], draw[40] = 1.5, 1.5
+    return tuple(draw)
+
+
+def test_flat_and_near_flat_price_never_heats_above_band() -> None:
+    # Early quarters 2 % cheaper: below the 3 % above-band penalty per K.
+    for price in ([0.1] * N, [0.098] * 24 + [0.1] * 24):
+        raw = solve_priced(boiler(start_temp_c=52.0, draw_kwh_th=_draws()), price)
+        assert raw.status.lower() == "optimal"
+        _, temp, _ = split(raw)
+        assert float(temp.max()) <= BOILER_EFFICIENT_BAND_C + 1e-6
+
+
+def test_zero_factor_heats_above_band_on_near_flat_price() -> None:
+    price = [0.098] * 24 + [0.1] * 24
+    load = boiler(start_temp_c=52.0, draw_kwh_th=_draws(), above_band_factor=0.0)
+    _, temp, _ = split(solve_priced(load, price))
+    assert float(temp.max()) > BOILER_EFFICIENT_BAND_C + 0.5
+
+
+def test_large_spread_still_uses_band_above_55() -> None:
+    price = [0.05] * 24 + [0.5] * 24
+    draw = [0.0] * N
+    draw[30] = 3.0  # 13 K: needs 58 C or more before it
+    # Tiny battery: the plan cannot shift the energy through it instead.
+    tiny = BatterySpec(
+        capacity_kwh=0.1,
+        min_soc_frac=0.0,
+        max_soc_frac=1.0,
+        bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+        wear_eur_per_dc_kwh=0.02,
+    )
+    load = boiler(start_temp_c=52.0, draw_kwh_th=tuple(draw))
+    raw = solve_priced(load, price, battery=tiny)
+    assert raw.status.lower() == "optimal"
+    _, temp, _ = split(raw)
+    assert float(temp.max()) > BOILER_EFFICIENT_BAND_C + 0.5
+
+
+def test_legionella_steps_reach_60_with_default_factor() -> None:
+    load = boiler(start_temp_c=50.0, legionella_by_step=20, legionella_min_c=60.0)
+    raw = solve_priced(load, [0.1] * N)
+    assert raw.status.lower() == "optimal"
+    _, temp, slack = split(raw)
+    assert temp[20] >= 60.0 - 1e-6
+    assert float(slack.max()) <= 1e-9
+
+
+def test_model_has_no_integer_variables_and_solves_fast() -> None:
+    import time
+
+    load = boiler(start_temp_c=52.0, draw_kwh_th=_draws())
+    assert len(load.variables(N)) == len(load.bounds(N)) == len(load.costs(N))
+    started = time.perf_counter()
+    raw = solve_priced(load, [0.05] * 24 + [0.5] * 24)
+    assert time.perf_counter() - started < 10.0
+    assert raw.status.lower() == "optimal"
+    import re
+
+    src = (BOILER_SOURCE.parents[1] / "optimizer/model.py").read_text()
+    assert not re.search(r"integrality|HighsVarType\.kInteger|setIntegrality", src)
