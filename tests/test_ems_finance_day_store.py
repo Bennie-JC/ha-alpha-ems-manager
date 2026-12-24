@@ -1234,3 +1234,95 @@ async def test_flow_fields_keep_unknown_future_keys_through_save(
     await store.async_flush()
     saved = hass_storage[KEY]["data"]["days"]["2026-06-01"]
     assert saved["future_key"] == {"a": 1} and saved["import_kwh"] == 3.0
+
+
+def _discharge_coordinator(day: date, store: FinanceDayStore, **sealed_extra: Any):
+    coord = _fake_coordinator(day, store)
+    sealed = coord.ems_shadow.net_return.sealed_days()[0]
+    sealed.wear_rate_eur_per_dc_kwh = 0.1
+    sealed.discharge_dc_kwh = 4.0
+    for name, value in sealed_extra.items():
+        setattr(sealed, name, value)
+    return coord
+
+
+async def test_seal_row_writes_discharge_value_wear_and_saving(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _discharge_coordinator(day, store, discharge_value_eur=1.5)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    assert row["discharge_value_eur"] == 1.5
+    assert row["discharge_wear_eur"] == pytest.approx(0.4)
+    assert row["discharge_saving_eur"] == pytest.approx(1.1)
+    # Information only: net_result_eur and the sum check are unchanged.
+    assert row["net_result_eur"] == 1.2 and row["sum_check"] == "ok"
+
+    await store.async_flush()
+    again = await _restart(hass)
+    back = again.get_row("2026-06-01")
+    assert back["discharge_value_eur"] == 1.5
+    assert back["discharge_saving_eur"] == pytest.approx(1.1)
+    decoded = day_history.decode_row(back)
+    assert decoded.discharge_saving_eur == pytest.approx(1.1)
+
+
+async def test_seal_row_discharge_unknown_is_none_with_reason(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    AlphaEmsCoordinator._seal_finance_row(
+        _discharge_coordinator(day, store, discharge_dc_kwh=None), day, None, None
+    )
+    row = store.get_row("2026-06-01")
+    for name in ("discharge_value_eur", "discharge_wear_eur", "discharge_saving_eur"):
+        assert row[name] is None
+        assert row["reasons"][name] == "no_input"
+    # Value known, wear rate unknown: value kept, wear and saving stay open.
+    other = date(2026, 6, 2)
+    coord = _discharge_coordinator(
+        other, store, discharge_value_eur=2.0, wear_rate_eur_per_dc_kwh=None
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, other, None, None)
+    row = store.get_row("2026-06-02")
+    assert row["discharge_value_eur"] == 2.0
+    assert row["discharge_wear_eur"] is None and row["discharge_saving_eur"] is None
+
+
+async def test_discharge_fields_complete_late_once(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store, with_sources=False)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    assert store.get_row("2026-06-01")["discharge_value_eur"] is None
+    late = _discharge_coordinator(day, store, discharge_value_eur=1.5)
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(late) == 1
+    row = store.get_row("2026-06-01")
+    assert row["discharge_value_eur"] == 1.5
+    assert row["discharge_saving_eur"] == pytest.approx(1.1)
+    assert "discharge_value_eur" not in row["reasons"]
+
+
+async def test_old_row_without_discharge_fields_decodes_as_none(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    old = _row("2026-06-01")
+    for name in ("discharge_value_eur", "discharge_wear_eur", "discharge_saving_eur"):
+        old.pop(name)
+    assert store.put_row("2026-06-01", old)
+    decoded = day_history.decode_row(store.get_row("2026-06-01"))
+    assert decoded is not None
+    assert decoded.discharge_value_eur is None
+    assert decoded.discharge_saving_eur is None
+    assert decoded.complete == day_history.decode_row(_row("2026-06-01")).complete

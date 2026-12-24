@@ -86,6 +86,9 @@ class EvState:
     connected_source: str | None = None
     #: Age of the SoC reading in minutes (from ``last_changed``), else None.
     soc_age_min: float | None = None
+    #: Where ``soc_age_min`` came from: ``car`` (the age entity) or
+    #: ``last_changed`` (the SoC entity's state age), else None.
+    soc_age_source: str | None = None
     #: The charger status says the car is charging right now (not the manual
     #: ``charge_now`` request) and since when (``last_changed`` of that entity).
     charging_now: bool = False
