@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import statistics
 from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -128,6 +129,7 @@ from .ems.ev.const import (
     CONTROL_NONE,
     DEFAULT_MAX_READING_AGE_S,
     DEFAULT_PARKED_SOC_MAX_AGE_S,
+    EV_POWER_SAMPLES,
     HEALTH_OK,
     REASON_ALREADY_AT_TARGET,
 )
@@ -3138,6 +3140,12 @@ class ShadowRunner:
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
+    #: Recent measured car power (kW) of a running session; in memory only.
+    _ev_power_samples: deque = field(
+        default_factory=lambda: deque(maxlen=EV_POWER_SAMPLES), init=False
+    )
+    _ev_power_cap_source: str | None = None
+    _ev_power_cap_w: float | None = None
     #: Option key that decided the connected state of the last cycle, else ``None``.
     _ev_connected_source: str | None = None
     _ev_cycles: int = 0
@@ -4323,6 +4331,8 @@ class ShadowRunner:
                 "mode": stage if isinstance(stage, str) else None,
                 "write_attempts_blocked": self.write_attempts_blocked,
                 "soc_age_min": self._ev_soc_age_min,
+                "power_cap_source": self._ev_power_cap_source,
+                "power_cap_w": self._ev_power_cap_w,
                 "connected_source": self._ev_connected_source,
                 "expected_cost_eur": getattr(view, "expected_cost_eur", None),
                 "registered_kwh_today": recon.get("registered_kwh_today"),
@@ -4677,6 +4687,32 @@ class ShadowRunner:
             self.ev_source,
         )
 
+    def _ev_power_median(self, state: Any, options: Mapping[str, Any]) -> float | None:
+        """Median of the last ``EV_POWER_SAMPLES`` running-session powers (kW).
+
+        ``None`` until the buffer is full. The buffer is cleared when the car is
+        not connected or the power is missing, unhealthy or below the minimum.
+        """
+        samples = self._ev_power_samples
+        try:
+            p_min_w = float(options.get("ev_power_min_w"))
+            power = state.power_kw
+            usable = (
+                state.connected is not False
+                and state.power_health == HEALTH_OK
+                and power is not None
+                and power * 1000.0 >= p_min_w
+            )
+        except (TypeError, ValueError):
+            usable = False
+        if not usable:
+            samples.clear()
+            return None
+        samples.append(float(power))
+        if len(samples) < EV_POWER_SAMPLES:
+            return None
+        return float(statistics.median(samples))
+
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
         try:
@@ -4700,7 +4736,9 @@ class ShadowRunner:
                 if state.connected is False:
                     coordinator.ev_charge_now = False
                 state = replace(
-                    state, charge_now=bool(getattr(coordinator, "ev_charge_now", False))
+                    state,
+                    charge_now=bool(getattr(coordinator, "ev_charge_now", False)),
+                    power_median_kw=self._ev_power_median(state, options),
                 )
             self._ev_connected_source = (
                 state.connected_source if state is not None else None
@@ -4722,6 +4760,8 @@ class ShadowRunner:
             self._ev_side = None
             return inputs
         self._ev_side = None
+        self._ev_power_cap_source = ev.power_cap_source
+        self._ev_power_cap_w = ev.power_cap_w
         self.ev_reason = ev.reason
         self.ev_source = ev.source
         self._ev_spec = ev.spec

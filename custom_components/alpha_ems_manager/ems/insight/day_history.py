@@ -315,7 +315,12 @@ def _finite(value: Any) -> float | None:
 
 
 #: Fixed fault cause codes of ``execution_gap`` (evidence_sections).
-FAULT_CAUSES = ("not_commanded", "not_executed", "discharged_instead")
+FAULT_CAUSES = (
+    "not_commanded",
+    "not_executed",
+    "discharged_instead",
+    "hold_leak",
+)
 REASON_SPLIT_UNAVAILABLE = "split_unavailable"
 
 

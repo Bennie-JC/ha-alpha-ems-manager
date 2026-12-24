@@ -1525,6 +1525,27 @@ def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
     return False
 
 
+def _restored_hold_handover(
+    coordinator: Any, now: datetime, soc: float | None = None
+) -> dict[str, Any]:
+    """SoC-only handover that keeps a restored raise through a plan-less round.
+
+    Carries no target and no end: the writer derives both from its restored
+    values and its own caps. Empty when the SoC is unknown or the writer holds
+    no valid restored raise (#3769).
+    """
+    restored_hold = getattr(
+        getattr(coordinator, "backup_reserve", None), "restored_hold", None
+    )
+    if restored_hold is None:
+        return {}
+    if soc is None:
+        soc = coordinator._read_soc_percent()
+    if soc is None or restored_hold(now.timestamp()) is None:
+        return {}
+    return {"soc_pct": soc}
+
+
 def _financial_keep_through_fallback(
     coordinator: Any, soc: float | None, now: datetime
 ) -> dict[str, Any]:
@@ -2572,6 +2593,26 @@ def _plan_floor_energy_kwh(plan: Any, limits: Any) -> float | None:
     if reserve is None or limits is None:
         return None
     return limits.energy_for_soc(reserve.write_floor_percent)
+
+
+def _projection_floor_energy_kwh(plan: Any, lp_state: Any) -> float | None:
+    """Return the floor energy the LP plans against, for the projection.
+
+    Mirrors the LP floor of the reserve runtime: a write floor above the hard
+    minimum is planned at its rounded cutoff, capped at the maximum SoC; a
+    floor at or below the hard minimum stays unrounded. Display only.
+    ``None`` when the plan has no reserve or limits (the caller falls back).
+    """
+    limits = None if lp_state is None else lp_state.limits
+    unrounded = _plan_floor_energy_kwh(plan, limits)
+    if unrounded is None:
+        return None
+    if unrounded <= lp_state.floor_energy_kwh:
+        return unrounded
+    rounded_percent = min(
+        plan.reserve.rounded_write_floor_percent, limits.max_soc_percent
+    )
+    return max(unrounded, limits.energy_for_soc(rounded_percent))
 
 
 def plan_projection(
@@ -3926,7 +3967,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             bool(getattr(self.config, "allow_grid_charging", True)),
         )
         if not rows and _keep_restored_anchor(self, now):
-            return {}  # plan not built yet: the restored anchor waits
+            # Plan not built yet: the restored anchor waits, and the writer
+            # keeps its restored raise to the stored end when it gets the SoC.
+            return _restored_hold_handover(self, now)
         soc = self._read_soc_percent()
         if not rows:
             kept = _financial_keep_through_fallback(self, soc, now)
@@ -3950,6 +3993,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A valid plan was evaluated: the restored anchor has done its job.
         self._financial_anchor_restored = False
         if result is None:
+            if not rows:
+                # No plan at all: a restored raise is kept to its stored end.
+                restored = _restored_hold_handover(self, now, soc)
+                if restored:
+                    return restored
             kept = _financial_keep_for_charge(self, rows, soc, now)
             if kept:
                 return kept
@@ -7423,11 +7471,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             lp_state = None if plan is None else plan.state
             moment = dt_util.now() if now is None else now
             floor_energy_kwh = 0.0 if lp_state is None else lp_state.floor_energy_kwh
-            write_floor_kwh = _plan_floor_energy_kwh(
-                plan, None if lp_state is None else lp_state.limits
-            )
-            # One floor: the plan's resolved write floor, the same value the LP
-            # and battery_plan use (nominal, unrounded). The LP-state hard
+            write_floor_kwh = _projection_floor_energy_kwh(plan, lp_state)
+            # One floor: the plan's resolved write floor as the LP plans against
+            # it (its rounded cutoff, see the helper). The LP-state hard
             # minimum is only the fallback while the plan has no reserve yet;
             # the actionable target's reserve floor is no longer a second term.
             if write_floor_kwh is not None:

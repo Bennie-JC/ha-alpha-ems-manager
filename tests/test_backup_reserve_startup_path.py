@@ -4,10 +4,12 @@ Follows a persisted financial raise from ``async_prepare`` (the restore) to the
 first ``_async_backup_reserve_step`` write, on a real coordinator with a fake
 hub behind the real ``modbus.write_register`` service call. Synthetic data only.
 
-Pinned outcomes (no production change here):
+Pinned outcomes:
 
-* a restored raise with no plan target is NOT kept: the handover carries no SoC,
-  so the writer ends the raise at once and writes the emergency level
+* a restored raise in a plan-less first round (no plan rows, with or without a
+  persisted anchor) is KEPT to its stored end (#3769): the handover hands the
+  writer the live SoC only, so no write goes out; without a SoC, or during an
+  outage or with control off, the raise ends at once as before
   (``financial_end``), with the budget untouched;
 * with a plan target handed over, the raise is kept until its end;
 * nothing is written before a refresh runs, and the stored raise stays intact.
@@ -153,8 +155,10 @@ async def test_prepare_restores_the_raise_without_any_write(setup) -> None:
     _assert_safe(setup)
 
 
-async def test_no_plan_target_ends_the_raise_at_the_first_step(setup) -> None:
-    """Pinned: no handover means no SoC, so the raise is not kept."""
+async def test_no_plan_target_without_a_soc_ends_the_raise_at_the_first_step(
+    setup,
+) -> None:
+    """No SoC (and no gate open): the raise is not kept, as before."""
     s = setup
     assert s.coord._financial_reserve_handover(NOW) == {}  # not active, no plan
     await s.coord._async_backup_reserve_step(NOW)
@@ -742,7 +746,10 @@ async def test_restored_anchor_survives_the_first_round(setup, gate) -> None:
         patch.object(coord_mod, "lp_series_rows", lambda *a: []),
         _patched_target(lambda *a: (float(RAISED), NOW + timedelta(hours=2))),
     ):
-        assert s.coord._financial_reserve_handover(NOW) == {}
+        # Only the plan-less round hands the writer the SoC (#3769); the gated
+        # rounds hand over nothing, as before.
+        expected = {"soc_pct": 90.0} if gate == "empty_rows" else {}
+        assert s.coord._financial_reserve_handover(NOW) == expected
         await s.coord._async_backup_reserve_step(NOW)
     _kept(s)
 
@@ -1170,3 +1177,197 @@ async def test_reload_drops_the_pending_release_and_disable_then_remove_is_once(
     assert await hass.config_entries.async_remove(c.entry.entry_id)
     await hass.async_block_till_done()
     assert len(c.hub.writes) == 2
+
+
+# --- #3769: a restored hold survives the first plan-less round -----------------
+
+
+def _plan_less(s: _Setup, soc: float | None = 90.0, anchor: datetime | None = None):
+    """Real handover with no plan rows, optionally with a persisted anchor."""
+    c = s.coord
+    if anchor is not None:
+        c.runtime_store.set_section(
+            "backup_reserve", {**_saved(s), "financial_anchor": anchor.isoformat()}
+        )
+        coord_mod._restore_backup_reserve(c)
+    _real_handover(s, None)
+    c._read_soc_percent = lambda: soc
+    return patch.object(coord_mod, "lp_series_rows", lambda *a: [])
+
+
+@pytest.mark.parametrize(
+    "anchor", [NOW - timedelta(hours=2), None], ids=["anchor", "no_anchor"]
+)
+async def test_restored_hold_is_kept_through_a_plan_less_first_round(
+    setup, anchor
+) -> None:
+    """AC-1, AC-2, AC-3: nothing is written and the raise stays restored."""
+    s = setup
+    w = s.coord.backup_reserve
+    with _plan_less(s, anchor=anchor):
+        assert s.coord._financial_reserve_handover(NOW) == {"soc_pct": 90.0}
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == []
+    assert w.financial_active
+    assert w.snapshot()["last_start_path"] == "kept_at_start"
+    assert w.to_dict()["financial_target"] == float(RAISED)
+    assert w.to_dict()["financial_today"] == 1
+    if anchor is not None:
+        assert s.coord._financial_anchor == anchor  # never moved
+        assert s.coord._financial_anchor_restored
+    _assert_safe(s)
+
+
+@pytest.mark.parametrize(
+    "anchor", [NOW - timedelta(hours=2), None], ids=["anchor", "no_anchor"]
+)
+async def test_restored_hold_ends_at_the_stored_end(setup, freezer, anchor) -> None:
+    """AC-4: the financial_end write follows at the stored end, not before."""
+    s = setup
+    with _plan_less(s, anchor=anchor):
+        await s.coord._async_backup_reserve_step(NOW)
+        assert s.hub.writes == []
+        mid = NOW + timedelta(hours=1, minutes=59)
+        freezer.move_to(mid)
+        await s.coord._async_backup_reserve_step(mid)
+        assert s.hub.writes == []
+        later = NOW + timedelta(hours=2, minutes=1)
+        freezer.move_to(later)
+        await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    assert s.coord.backup_reserve.to_dict()["financial_end_today"] == 1
+    _assert_safe(s)
+
+
+@pytest.mark.parametrize(
+    "anchor", [NOW - timedelta(hours=2), None], ids=["anchor", "no_anchor"]
+)
+@pytest.mark.parametrize("gate", ["outage", "control_off", "no_soc"])
+async def test_gates_keep_todays_outcome_for_a_restored_hold(
+    setup, gate, anchor
+) -> None:
+    """AC-5: the helper is not used; outcome as before (no raise kept)."""
+    s = setup
+    with _plan_less(s, soc=None if gate == "no_soc" else 90.0, anchor=anchor):
+        if gate == "outage":
+            s.coord._outage_gate_open = lambda: True
+        elif gate == "control_off":
+            s.coord.control_mode = "off"
+        out = s.coord._financial_reserve_handover(NOW)
+        assert out == {}
+        await s.coord._async_backup_reserve_step(NOW)
+    if gate == "outage":
+        assert s.hub.writes == []  # the writer never writes during an outage
+    else:
+        assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    _assert_safe(s)
+
+
+@pytest.mark.parametrize(
+    ("extra", "level"),
+    [
+        ({}, RAISED),  # stored last_level valid
+        ({"last_level": None}, RAISED),  # missing: floor(target)
+        ({"last_level": "x"}, RAISED),  # invalid
+        ({"last_level": 99}, RAISED),  # above floor(target)
+        ({"last_level": 5}, RAISED),  # below the band
+        ({"last_level": 50}, 50),  # valid and not above the target
+    ],
+    ids=["valid", "none", "junk", "above", "below_band", "lower"],
+)
+async def test_restore_seeds_the_held_level(setup, extra, level) -> None:
+    """AC-6: _fin_level is a defined int after the restore."""
+    s = setup
+    w = s.coord.backup_reserve
+    w.drop_financial()  # the fixture restored once already: start from nothing
+    assert w._fin_level is None
+    w.restore(
+        _stored(NOW + timedelta(hours=2), **extra)["backup_reserve"],
+        day=NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=60.0,
+        now_utc=NOW.timestamp(),
+    )
+    assert w._fin_level == level
+    assert w.financial_raised_level == level
+
+
+async def test_no_raise_or_change_write_after_the_restore(setup) -> None:
+    """AC-6: the step after the restore writes no raise and no change."""
+    s = setup
+    with _plan_less(s, soc=95.0):
+        await s.coord._async_backup_reserve_step(NOW)
+        await s.coord._async_backup_reserve_step(NOW + timedelta(minutes=1))
+    assert s.hub.writes == []
+    assert s.coord.backup_reserve.to_dict()["financial_today"] == 1
+
+
+async def test_a_soc_below_the_restored_level_still_lowers_it(setup) -> None:
+    """AC-7: the SoC cap lowers the level through the normal write path."""
+    s = setup
+    with _plan_less(s, soc=50.0):
+        await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 50)]
+    _assert_safe(s)
+
+
+async def test_released_stored_hold_can_be_reasserted_in_reserved_slot(
+    setup, freezer
+) -> None:
+    """A restored raise, released, then wanted again: a reassert, not a new raise."""
+    s = setup
+    w = s.coord.backup_reserve
+    ledger = w._real
+    ledger.financial_today = 2  # of 3 plan slots: only the reserved slot is left
+    # The restored raise is released at the first step (no SoC, no plan).
+    await s.coord._async_backup_reserve_step(NOW)
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 20)]
+    later = NOW + timedelta(minutes=20)
+    freezer.move_to(later)
+    assert w.financial_restore_available(later.timestamp())
+    s.coord._outage_gate_open = lambda: False
+    s.coord.control_mode = coord_mod.CONTROL_MODE_ACTIVE
+    s.coord.config = _Cfg(s.coord.config)
+    s.coord.lp_plan_view = lambda: None
+    s.coord._read_soc_percent = lambda: 90.0
+    until = later + timedelta(hours=1, minutes=30)
+    with (
+        patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
+        _patched_target(lambda *a: (float(RAISED), until)),
+    ):
+        await s.coord._async_backup_reserve_step(later)
+    assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, RAISED)
+    d = w.to_dict()
+    assert d["financial_reassert_today"] == 1
+    assert d["financial_today"] == 2  # unchanged
+    assert "hold_last_slot_reserved" not in ledger.hold_skips_today
+    _assert_safe(s)
+
+
+async def test_restart_during_a_hold_replays_the_24_12_incident(setup) -> None:
+    """Budget 2 of 3 used, stored 99 % raise, first plan round skipped: kept."""
+    s = setup
+    w = s.coord.backup_reserve
+    w._real.financial_today = 2
+    stored = _stored(
+        NOW + timedelta(hours=2),
+        financial_today=2,
+        last_level=99,
+        financial_target=99.0,
+    )["backup_reserve"]
+    w.restore(
+        stored,
+        day=NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=60.0,
+        now_utc=NOW.timestamp(),
+    )
+    s.hub.value = 99
+    with _plan_less(s, soc=99.0):
+        await s.coord._async_backup_reserve_step(NOW)
+        await s.coord._async_backup_reserve_step(NOW + timedelta(minutes=5))
+    assert s.hub.writes == []
+    assert w.financial_active
+    assert w.snapshot()["last_start_path"] == "kept_at_start"
+    assert w.to_dict()["financial_target"] == 99.0
+    _assert_safe(s)

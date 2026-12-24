@@ -604,3 +604,54 @@ def test_raw_battery_command_flag(action, planned, written, expected) -> None:
     )
     row = history_entry(trace, raw_flow=(0.0, 0.0))
     assert row["raw_battery_command"] is expected
+
+
+def _hold(**kw: Any) -> QuarterTrace:
+    base = {
+        "planned_action": "hold",
+        "planned_battery_kwh": 0.0,
+        "measured_battery_kwh": -0.15,
+        "command_written": False,
+        "hold_active": False,
+        "reserve_pct": 10.0,
+        "soc_start_pct": 50.0,
+        "soc_end_pct": 48.0,
+    }
+    base.update(kw)
+    return _trace(**base)
+
+
+@pytest.mark.parametrize(
+    ("kw", "expected"),
+    [
+        ({}, "hold_leak"),
+        ({"measured_battery_kwh": -0.1}, None),
+        ({"measured_battery_kwh": -0.05}, None),
+        ({"measured_battery_kwh": 0.2}, None),
+        ({"hold_active": True}, None),
+        ({"hold_active": None}, None),
+        ({"command_written": True}, None),
+        ({"command_written": None}, None),
+        ({"reserve_pct": None}, None),
+        ({"soc_end_pct": 11.0}, None),
+        ({"planned_action": "lp"}, None),
+    ],
+)
+def test_execution_gap_hold_leak_matches_predicate(kw, expected) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        hold_leak_kwh,
+    )
+
+    trace = _hold(**kw)
+    got = execution_entry(trace)["execution_gap"]
+    assert got == expected
+    assert (got == "hold_leak") == (
+        hold_leak_kwh(trace.planned_action, trace) is not None
+    )
+
+
+def test_charge_codes_unchanged_next_to_hold_leak() -> None:
+    charge = _hold(
+        planned_action="lp", planned_battery_kwh=0.87, measured_battery_kwh=-0.15
+    )
+    assert execution_entry(charge)["execution_gap"] == "discharged_instead"

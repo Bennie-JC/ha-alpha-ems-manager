@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .meter_basis import meter_basis_eur
-from .plan_execution import ACTION_HOLD, ACTION_NATIVE, QuarterTrace
+from .plan_execution import ACTION_HOLD, ACTION_NATIVE, QuarterTrace, hold_leak_kwh
 from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 
 SECTION_PLANS = "plans"
@@ -114,7 +114,13 @@ def plan_entry(trace: QuarterTrace, committed: Iterable[Any]) -> dict[str, Any]:
 
 
 def execution_gap(trace: QuarterTrace) -> str | None:
-    """Why a planned charge was not executed, or None (executed/unknown)."""
+    """Why a planned charge was not executed, or None (executed/unknown).
+
+    A hold quarter that measurably discharged returns ``hold_leak``: exactly
+    the quarters ``plan_execution.hold_leak_kwh`` flags.
+    """
+    if hold_leak_kwh(trace.planned_action, trace) is not None:
+        return "hold_leak"
     planned = trace.planned_battery_kwh
     measured = trace.measured_battery_kwh
     if planned is None or measured is None or planned <= 0:
