@@ -1061,6 +1061,79 @@ async def test_late_completion_fills_the_flows_from_the_sealed_day(
     assert tuple(FLOWS) == mod.DAY_FLOW_FIELDS
 
 
+async def test_late_completion_adds_the_idle_residuals(
+    hass: HomeAssistant,
+) -> None:
+    """A row sealed without flows gets both residuals once the flows arrive."""
+    store = await _restart(hass)
+    assert store.put_row(
+        WEAR_DAY,
+        day_history.encode_row(
+            day_history.build_day_row(
+                WEAR_DAY,
+                "1.0.0",
+                None,
+                None,
+                "",
+                1.0,
+                0.006,
+                None,
+                cash_saving_eur=-0.30,
+                conversion_loss_eur=0.003,
+                flows={},
+            )
+        ),
+    )
+    row = store.get_row(WEAR_DAY)
+    assert row is not None and row["idle_residual_eur"] is None
+    assert row["reasons"]["idle_residual_kwh"] == "no_input"
+    flows = {
+        "import_kwh": 6.753,
+        "export_kwh": 0.0,
+        "load_kwh": 10.0,
+        "pv_kwh": 4.0,
+        "charge_dc_kwh": 0.07,
+        "discharge_dc_kwh": 0.28,
+        "conversion_loss_kwh": 0.003,
+    }
+    assert store.complete_extra_fields(WEAR_DAY, flows)
+    done = store.get_row(WEAR_DAY)
+    assert done is not None
+    assert done["idle_residual_eur"] == pytest.approx(0.291, abs=1e-6)
+    assert done["idle_residual_kwh"] == pytest.approx(0.96, abs=1e-6)
+    assert "idle_residual_kwh" not in done["reasons"]
+
+
+async def test_late_completion_leaves_a_busy_day_without_residuals(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    assert store.put_row(
+        WEAR_DAY,
+        day_history.encode_row(
+            day_history.build_day_row(
+                WEAR_DAY,
+                "1.0.0",
+                None,
+                None,
+                "",
+                1.0,
+                0.006,
+                None,
+                cash_saving_eur=-0.30,
+                conversion_loss_eur=0.003,
+                flows={},
+            )
+        ),
+    )
+    busy = {"import_kwh": 6.0, "export_kwh": 0.0, "load_kwh": 10.0, "pv_kwh": 4.0}
+    busy.update(charge_dc_kwh=2.0, discharge_dc_kwh=2.0, conversion_loss_kwh=0.1)
+    assert store.complete_extra_fields(WEAR_DAY, busy)
+    done = store.get_row(WEAR_DAY)
+    assert done is not None and done["idle_residual_eur"] is None
+    assert done["reasons"]["idle_residual_eur"] == "not_idle_day"
+
+
 async def test_flow_fields_keep_unknown_future_keys_through_save(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:

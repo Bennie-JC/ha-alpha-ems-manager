@@ -4274,6 +4274,22 @@ def test_diagnostics_finance_days_rows() -> None:
     json.dumps(block)
 
 
+def test_diagnostics_finance_days_shows_the_idle_residuals() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_FINANCE_ROWS[0],
+        "idle_residual_eur": 0.291,
+        "idle_residual_kwh": 0.96,
+    }
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore([row]))
+    shown = _finance_days_block(coord)["rows"][0]
+    assert shown["idle_residual_eur"] == 0.291
+    assert shown["idle_residual_kwh"] == 0.96
+
+
 def test_diagnostics_finance_days_shows_the_sealed_baseline_meter_basis() -> None:
     """A day sealed through the real accumulator shows ``p1``; an old day None."""
     from datetime import UTC, datetime, timedelta

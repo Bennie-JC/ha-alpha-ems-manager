@@ -950,3 +950,81 @@ def test_delta_basis_gap_from_p1_ledger_against_inverter_evaluation_path():
     )
     assert row.cash_saving_eur == pytest.approx(0.0)
     assert row.delta_basis_gap_eur == pytest.approx(0.2 * price[0])
+
+
+# --- idle-day residuals ---------------------------------------------------
+
+_IDLE_FLOWS = {
+    "import_kwh": 6.753,
+    "export_kwh": 0.0,
+    "load_kwh": 10.0,
+    "pv_kwh": 4.0,
+    "charge_dc_kwh": 0.07,
+    "discharge_dc_kwh": 0.28,
+    "conversion_loss_kwh": 0.003,
+}
+
+
+def _idle(**kw):
+    args = {
+        "cash_saving": -0.30,
+        "conversion_loss_eur": 0.003,
+        "wear_eur": 0.006,
+        **_IDLE_FLOWS,
+    }
+    args.update(kw)
+    return day_history.idle_residual(**args)
+
+
+def test_idle_residual_eur_follows_the_sign_convention() -> None:
+    eur, _kwh, reason = _idle()
+    assert eur == pytest.approx(0.291, abs=1e-6)
+    assert reason == ""
+    # Swapping the sign of the cash-saving term would give 0.309 (mutation).
+    assert _idle(cash_saving=0.30)[0] == pytest.approx(0.309, abs=1e-6)
+
+
+def test_idle_residual_kwh_is_the_constant_meter_offset() -> None:
+    """40 W over 24 h on a consistent day gives 0.96 kWh."""
+    _eur, kwh, _reason = _idle()
+    assert kwh == pytest.approx(0.96, abs=1e-6)
+    # Dropping the conversion loss from the AC net output gives 0.963 (mutation).
+    assert _idle(conversion_loss_kwh=0.0)[1] == pytest.approx(0.963, abs=1e-6)
+
+
+def test_idle_residual_is_none_on_a_busy_day_or_missing_input() -> None:
+    busy = _idle(charge_dc_kwh=0.25, discharge_dc_kwh=0.25)
+    assert busy == (None, None, "not_idle_day")
+    assert _idle(charge_dc_kwh=0.2, discharge_dc_kwh=0.29)[0] is not None
+    for name in ("cash_saving", "wear_eur", "import_kwh", "conversion_loss_kwh"):
+        assert _idle(**{name: None}) == (None, None, "no_input")
+
+
+def test_idle_residual_names_estimated_quarters() -> None:
+    assert _idle(estimated_quarters=3)[2] == "estimated_quarters"
+    assert _idle(estimated_quarters=0)[2] == ""
+
+
+def test_build_day_row_carries_the_idle_residual() -> None:
+    row = _row(
+        "2026-12-23",
+        flows=dict(_IDLE_FLOWS),
+        cash_saving_eur=-0.30,
+        conversion_loss_eur=0.003,
+        wear=0.006,
+    )
+    assert row.idle_residual_eur == pytest.approx(0.291, abs=1e-6)
+    assert row.idle_residual_kwh == pytest.approx(0.96, abs=1e-6)
+    assert "idle_residual_eur" not in NUMERIC_FIELDS
+    assert "idle_residual_eur" not in REQUIRED_FIELDS
+    decoded = decode_row(encode_row(row))
+    assert decoded is not None and decoded.idle_residual_kwh == row.idle_residual_kwh
+    busy = _row("2026-12-24", flows={**_IDLE_FLOWS, "discharge_dc_kwh": 5.0})
+    assert busy.idle_residual_eur is None and busy.idle_residual_kwh is None
+    assert busy.reasons["idle_residual_eur"] == "not_idle_day"
+    legacy = encode_row(row)
+    legacy.pop("idle_residual_eur")
+    legacy.pop("idle_residual_kwh")
+    old = decode_row(legacy)
+    assert old is not None and old.idle_residual_eur is None
+    assert old.complete == row.complete
