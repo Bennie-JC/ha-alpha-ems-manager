@@ -128,7 +128,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_export_margin_eur_per_kwh",
         "battery_hold_threshold_eur_per_kwh",
         "export_uncertainty_cap_eur_per_kwh",
-        "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
         "price_retention_days",

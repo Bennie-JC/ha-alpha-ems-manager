@@ -76,6 +76,9 @@ from .frank_capture import (
 )
 from .live_capability import assert_charge_only_capability
 
+pytestmark = pytest.mark.usefixtures("supplier_price_path")
+
+
 TOMORROW = NORMAL + timedelta(days=1)
 
 

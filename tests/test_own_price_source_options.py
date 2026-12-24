@@ -56,7 +56,7 @@ async def test_form_defaults(
     }
     assert len(moved) == 2
     assert all(k.default is vol.UNDEFINED for k in moved)
-    assert suggested[CONF_OWN_PRICE_SOURCE_ENABLED] is True
+    assert CONF_OWN_PRICE_SOURCE_ENABLED not in suggested
     assert suggested[CONF_OWN_PRICE_SOURCE_ORDER] == ["nordpool", "energycharts"]
     assert suggested[CONF_PRICE_RETENTION_DAYS] == 400
     assert suggested[CONF_ENTSOE_TOKEN] is None
@@ -87,7 +87,6 @@ async def test_valid_values_are_stored(
         hass,
         setup_integration.entry_id,
         **{
-            CONF_OWN_PRICE_SOURCE_ENABLED: True,
             CONF_OWN_PRICE_SOURCE_ORDER: ["entsoe", "nordpool"],
             CONF_ENTSOE_TOKEN: f" {FAKE_TOKEN} ",
             CONF_PRICE_RETENTION_DAYS: 0,
@@ -95,7 +94,7 @@ async def test_valid_values_are_stored(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options
-    assert opts[CONF_OWN_PRICE_SOURCE_ENABLED] is True
+    assert CONF_OWN_PRICE_SOURCE_ENABLED not in opts
     assert opts[CONF_OWN_PRICE_SOURCE_ORDER] == ["entsoe", "nordpool"]
     assert opts[CONF_ENTSOE_TOKEN] == FAKE_TOKEN
     assert opts[CONF_PRICE_RETENTION_DAYS] == 0

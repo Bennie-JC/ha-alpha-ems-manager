@@ -170,7 +170,6 @@ from .const import (
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_AIRCO,
     CONF_PERMIT_BATTERY,
@@ -264,7 +263,6 @@ from .const import (
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
-    DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
@@ -1692,13 +1690,7 @@ def _economics_schema(
                     CONF_REGISTRY_REMOTE_UPDATE, DEFAULT_REGISTRY_REMOTE_UPDATE
                 ),
             ): selector.BooleanSelector(),
-            # Own price source (default off; nothing reads these yet).
-            vol.Required(
-                CONF_OWN_PRICE_SOURCE_ENABLED,
-                default=current(
-                    CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED
-                ),
-            ): selector.BooleanSelector(),
+            # The own price source is always on: no switch is offered.
             vol.Required(
                 CONF_OWN_PRICE_SOURCE_ORDER,
                 default=list(
@@ -2858,7 +2850,6 @@ _ADVANCED_MOVED_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_ENTSOE_TOKEN,
     CONF_PRICE_RETENTION_DAYS,
