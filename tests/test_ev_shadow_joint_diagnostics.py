@@ -99,6 +99,9 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "need_source": "soc",
         "import_limit_kw": 11.0,
         "import_limit_source": "option",
+        "import_limit_hint": None,
+        "peak_sum_max_kw": None,
+        "quarters_above_limit": None,
         "joint": {
             "cost_eur": None,
             "kwh": None,
@@ -163,6 +166,22 @@ def test_unknown_import_limit_renders_null_and_unknown():
     )
     block = shadow_joint_block(res)
     assert block["import_limit_kw"] is None
+    assert block["import_limit_source"] == "unknown"
+    json.dumps(block)
+
+
+def test_peak_sum_fields_and_hint_render():
+    res = sj.ShadowJointResult(
+        status="ok",
+        import_limit_source="unknown",
+        peak_sum_max_kw=12.34567,
+        quarters_above_limit=None,
+        import_limit_hint="set_ev_grid_import_limit_kw",
+    )
+    block = shadow_joint_block(res)
+    assert block["peak_sum_max_kw"] == pytest.approx(12.3457, abs=1e-3)
+    assert block["quarters_above_limit"] is None
+    assert block["import_limit_hint"] == "set_ev_grid_import_limit_kw"
     assert block["import_limit_source"] == "unknown"
     json.dumps(block)
 
