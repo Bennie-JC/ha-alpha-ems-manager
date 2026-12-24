@@ -857,3 +857,23 @@ def test_the_start_register_sensor_is_still_only_read() -> None:
         start = source.index(builder)
         body = source[start : source.index("\ndef ", start + 1)]
         assert SENSOR_DISPATCH_START not in body, builder
+
+
+async def test_the_published_report_carries_the_instant_of_the_last_write(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """The write path publishes the last-send time as soon as the write succeeds.
+
+    The report is assembled before the write, so the field used to lag until the
+    next refresh. It must equal the instant stored in ``_last_control_write``.
+
+    *Mutation: drop the assignment after ``_last_control_write = now`` in the
+    write path and the report keeps the earlier write's instant (or ``None``).*
+    """
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+
+    written = coordinator._last_control_write
+    report = coordinator.control_report or {}
+    assert written is not None
+    assert report["last_successful_write"] == written.isoformat()
+    assert report["execution"]["last_successful_write"] == written.isoformat()

@@ -6983,6 +6983,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     @callback
+    def _live_execution_overlay(self, snapshot: Any, now: datetime) -> dict[str, Any]:
+        """Return the live fields a diagnostics reader overlays on ``execution``.
+
+        Read-only. It re-renders what the coordinator already holds (lifecycle,
+        the ownership evidence, ``_last_control_write``) and promotes nothing:
+        ``starting`` stays ``starting`` until the coordinator itself records
+        ``executing``. ``_last_control_write`` is the single source of truth for
+        the last-send time. ``last_successful_write`` means the last command
+        *sent*, not confirmed; no confirmation signal is published beside it.
+        """
+        return {
+            "lifecycle": self._lifecycle_block(),
+            "ownership": {"state": self._ownership_now(snapshot, now)},
+            "last_successful_write": (
+                None
+                if self._last_control_write is None
+                else self._last_control_write.isoformat()
+            ),
+            "live_overlay_at": now.isoformat(),
+        }
+
+    @callback
     def _open_campaign_block(self) -> dict[str, Any] | None:
         """Return the open campaign as the payload states it, or ``None``.
 
@@ -15650,6 +15672,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "enabled": self.config.dry_run,
             "dry_run_commands": self._dry_run_commands,
         }
+        # "Last command sent", not "confirmed": see ``_live_execution_overlay``.
         report["last_successful_write"] = (
             None
             if self._last_control_write is None
@@ -20588,6 +20611,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if any(step.entity_id == DISPATCH_POWER for step in commands):
                 _mark_execution_applied(report, self._pending_power_kw)
             self._last_control_write = now
+            # Same instant, published now: the report was assembled before this
+            # write, so without this the field lags until the next refresh.
+            if isinstance(report, dict):
+                report["last_successful_write"] = now.isoformat()
+                _execution = _execution_block(report)
+                if _execution is not None:
+                    _execution["last_successful_write"] = now.isoformat()
             self._last_control_power_kw = self._pending_power_kw
             if getattr(self, "_pending_starts_or_increases", False):
                 # Only an authorised start or increase arms the start cooldown;

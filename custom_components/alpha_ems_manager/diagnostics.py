@@ -3066,17 +3066,33 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
     The stored report is built once per refresh, so its device block can be
     minutes old. A pure read of Home Assistant states replaces it; if that
     fails the stored block stays, aged from its own ``read_at``. Never writes.
+
+    The ``execution`` block is overlaid the same way with the coordinator's live
+    lifecycle, ownership state and last-send time (``last_successful_write`` =
+    last command sent, not confirmed), stamped ``live_overlay_at``. A copy is
+    returned; the stored report is never mutated, and if the overlay raises the
+    stored ``execution`` block stays.
     """
     report = coordinator.control_report
     if not isinstance(report, dict) or not isinstance(report.get("device"), dict):
         return report
     now = dt_util.utcnow()
+    execution = report.get("execution")
     try:
+        snapshot = read_snapshot(hass, options=coordinator._schedule_options)
         device = {
-            **read_snapshot(hass, options=coordinator._schedule_options).as_dict(),
+            **snapshot.as_dict(),
             "read_at": now.isoformat(),
             "age_s": 0.0,
         }
+        if isinstance(execution, dict):
+            try:
+                execution = {
+                    **execution,
+                    **coordinator._live_execution_overlay(snapshot, now),
+                }
+            except Exception:
+                execution = report.get("execution")
     except Exception:
         device = dict(report["device"])
         age = None
@@ -3089,7 +3105,9 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
         except Exception:
             age = None
         device["age_s"] = age
-    return {**report, "device": device}
+    if execution is report.get("execution"):
+        return {**report, "device": device}
+    return {**report, "device": device, "execution": execution}
 
 
 #: Largest serialised pre-rebuild dashboard config shown in diagnostics (bytes).
