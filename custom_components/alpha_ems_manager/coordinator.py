@@ -764,7 +764,7 @@ from .ems_plan_view import (
     lp_plan_projection,
     lp_series_rows,
 )
-from .ems_price_backfill import PriceBackfill
+from .ems_price_backfill import REASON_SUPPLIER_SERIES_NOT_MARKET, PriceBackfill
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PRICE_DAY_SOURCE_EXTERNAL, PriceStore
@@ -4568,7 +4568,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         await self.price_store.async_load()
         self.price_backfill = PriceBackfill(
-            self.hass, self.price_store, self._backfill_entity_id
+            self.hass,
+            self.price_store,
+            self._backfill_entity_id,
+            blocked_reason=self._backfill_blocked_reason,
         )
         # Background, bounded and read only: it never blocks or fails setup.
         self.entry.async_create_background_task(
@@ -20244,11 +20247,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("price day persistence failed", exc_info=True)
 
     def _backfill_entity_id(self) -> str | None:
-        """Return the Frank current-price sensor whose statistics feed the backfill."""
-        entry_id = self.config.frank_entry_id
-        if not entry_id:
-            return None
-        return discover_frank(self.hass, entry_id).current_price_entity_id
+        """Return the entity whose statistics feed the backfill.
+
+        None today: the only candidate, the Frank current-price sensor, is a
+        consumer price (see ``_backfill_blocked_reason``), not a market price.
+        """
+        return None
+
+    def _backfill_blocked_reason(self) -> str | None:
+        """Name why a configured supplier sensor is withheld from the backfill.
+
+        The Frank current-price sensor is compared with the all-in import price
+        by the price cross-check, so its hourly means include markup, energy tax
+        and VAT. Stored as market prices they would be taxed again. Unclear
+        documentation is treated the same way: the safe side.
+        """
+        if self.config.frank_entry_id:
+            return REASON_SUPPLIER_SERIES_NOT_MARKET
+        return None
 
     def _seed_past_price_days(self, now: datetime, today: date) -> None:
         """Load the complete past days of the store into the price history.
