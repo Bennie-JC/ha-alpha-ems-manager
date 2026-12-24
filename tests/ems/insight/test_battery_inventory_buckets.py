@@ -136,8 +136,12 @@ def test_module_imports_nothing_forbidden():  # AC-5
         assert not any(f in name for f in forbidden), name
 
 
+# The pure per-cycle settlement (#3791) is the one allowed reader.
+ALLOWED_READERS = frozenset({"cycle_settlement.py"})
+
+
 def test_no_other_module_imports_the_new_module():  # AC-6
     for path in PKG.rglob("*.py"):
-        if path == MODULE:
+        if path == MODULE or path.name in ALLOWED_READERS:
             continue
         assert "battery_inventory_buckets" not in "".join(_imports(path)), path
