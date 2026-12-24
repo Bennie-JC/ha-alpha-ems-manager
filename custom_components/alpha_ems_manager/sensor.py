@@ -1386,39 +1386,6 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     return attributes
 
 
-def _lp_current_step(
-    coordinator: AlphaEmsCoordinator, *, display: bool = False
-) -> tuple[datetime, float] | None:
-    """Return (start, kW) of the LP step that contains now, or None (#532).
-
-    ``k = floor((now - anchor) / step)``, clamped to the horizon: step 0 may be
-    partly elapsed, so it is not used blindly. kW is positive when charging.
-    ``display`` reads :meth:`display_plan_view` (the plan the tariff block keeps
-    from steering) and is only for sensors that describe the plan.
-    """
-    view = coordinator.display_plan_view() if display else coordinator.lp_plan_view()
-    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
-    if view is None or not steps or view.step_h <= 0:
-        return None
-    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
-    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
-    step = steps[k]
-    kw = (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / view.step_h
-    return view.anchor + timedelta(hours=view.step_h * k), kw
-
-
-def _lp_step_attributes(
-    current: tuple[datetime, float], coordinator: AlphaEmsCoordinator
-) -> dict[str, Any]:
-    """Return the attributes both battery sensors publish under the LP (#532)."""
-    return {
-        "planned_power_kw": _round(current[1], BATTERY_KW_PRECISION),
-        "step_start": current[0].isoformat(),
-        "sign_convention": _SIGN_CONVENTION,
-        **_plan_meta(coordinator),
-    }
-
-
 def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | None:
     """Return the frozen decision of the current quarter, else ``None``."""
     found = getattr(coordinator, "current_quarter_decision", None)
@@ -2949,26 +2916,6 @@ def _economic_blocked_reason(coordinator: AlphaEmsCoordinator) -> str:
     which is where the ordering and its argument live.
     """
     return coordinator.economic_blocked_reason
-
-
-def _economic_window(coordinator: AlphaEmsCoordinator, run: Any) -> str | None:
-    """Return the planned run's local clock window as one string.
-
-    One attribute rather than two, because a start without an end says nothing
-    useful and the pair costs a slot the capability action needs more.
-    """
-    if run is None:
-        return None
-    plan = _plan(coordinator)
-    if plan is None or plan.target_day is None:
-        return None
-    tz = dt_util.get_default_time_zone()
-    count = 0 if plan.forecast is None else _today_interval_count(plan)
-    start = _economic_instant(plan.target_day, run.start_index, count, tz)
-    end = _economic_instant(plan.target_day, run.end_index + 1, count, tz)
-    if start is None or end is None:
-        return None
-    return f"{start:%H:%M}-{end:%H:%M}"
 
 
 def _today_interval_count(plan: BatteryPlan) -> int:

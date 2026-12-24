@@ -3754,18 +3754,6 @@ def quarter_intent_for(
     )
 
 
-def intent_targets_meter(intent: str) -> bool:
-    """Return whether this intent's published target is a meter figure.
-
-    Only ``net_export``. The distinction is the whole reason the contract carries
-    two fields: a charge command is a battery figure and house load must not be
-    added to it, while a net export must deliver the meter target *plus* whatever
-    the house is taking at the time. Getting this backwards is how 1.3 kW of
-    intended export becomes a 1.3 kW battery command and delivers 0.4.
-    """
-    return intent == EXECUTION_INTENT_NET_EXPORT
-
-
 def battery_power_for_export_kw(
     *, grid_target_kw: float, house_load_kw: float
 ) -> float:

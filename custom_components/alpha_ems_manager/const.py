@@ -12,8 +12,6 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Final
 
-from .register_probe import PROBE_INTERVAL_SECONDS
-
 DOMAIN: Final = "alpha_ems_manager"
 NAME: Final = "Alpha EMS Manager"
 
@@ -1573,20 +1571,11 @@ FLOOR_HOLD_RENEW_SLACK_SECONDS: Final = 5
 #: EMS is not steering). Returned by the attempt and kept for diagnosis; retry,
 #: block reasons and repair notices belong to the failure handling, not here.
 FLOOR_ENFORCE_WRITTEN: Final = "written"
-FLOOR_ENFORCE_HELD: Final = "held"
-FLOOR_ENFORCE_NOT_OWN_MODE: Final = "not_own_mode"
-FLOOR_ENFORCE_NO_FLOOR: Final = "no_floor"
 #: A floor applies but the inverter discharge cutoff cannot be read back, so no
 #: hold is written (it could land below the inverter cutoff).
 FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
-#: A running run's recorded cutoff is below the raised wanted floor and SoC is
-#: within the re-arm margin of it: the run was stopped so the hold takes over.
-FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
-#: The inverter's own backup reserve is the one guard (fresh matching read-back):
-#: the EMS writes and renews no reserve or floor hold, an own hold is released.
-FLOOR_ENFORCE_INVERTER_GUARDS: Final = "inverter_guards_reserve"
 # D-0387: no dispatch mode is proven emergency-power-safe, so an explicit LP
 # hold row never writes or renews a dispatch (it runs as self-consumption).
 FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN: Final = "financial_hold_disabled_eps_unproven"
@@ -1594,10 +1583,6 @@ FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN: Final = "financial_hold_disabled_eps_unpro
 #: is written, and a running hold or run is stopped.
 FLOOR_ENFORCE_OUTAGE: Final = "outage_active"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
-FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
-FLOOR_ENFORCE_FAILED: Final = "send_failed"
-#: Not attempted: the backoff after a failed attempt has not passed yet.
-FLOOR_ENFORCE_BACKOFF: Final = "backoff"
 
 #: Repair issue (and translation key) of a failed reserve floor enforcement.
 RESERVE_ENFORCEMENT_ISSUE_ID: Final = "reserve_enforcement_failed"
@@ -4536,7 +4521,6 @@ DEADMAN_SHORT_RETRY: Final = timedelta(hours=1)
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"
 EXECUTION_STOP_QUARTER_EXPIRED: Final = "quarter_expired"
 EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN: Final = "quarter_progress_unknown"
-EXECUTION_STOP_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
 
 #: The clamp that bound an export setpoint, in the documented order.
 DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"
@@ -6327,7 +6311,6 @@ DEFAULT_PROBE_UNIT: Final = 1
 #: Seconds between two probe rounds (advanced option, read only). The default is
 #: the single constant of the probe module.
 CONF_PROBE_INTERVAL: Final = "probe_interval"
-DEFAULT_PROBE_INTERVAL: Final = PROBE_INTERVAL_SECONDS
 PROBE_INTERVAL_MIN: Final = 60
 PROBE_INTERVAL_MAX: Final = 900
 #: Managed AlphaESS backup reserve writer. Off by default. In this release the

@@ -675,32 +675,6 @@ def _basis_map() -> dict[str, str]:
     }
 
 
-def day_partition(*, head: int, interval_count: int) -> tuple[range, int | None, range]:
-    """Return the civil day's three slices: closed, in flight, still to come.
-
-    ``head`` is the solved plan's own first interval index -- the next interval,
-    never the one in progress -- so the closed part of the day is ``[0, head-1)``,
-    the quarter in flight is ``head-1`` and what remains is ``[head, N)``.
-
-    **Defined by ``head`` and not by which intervals have data**, which is what
-    makes the three provably disjoint and provably exhaustive on a 92, 96 or
-    100-interval day alike. A partition inferred from the persisted record instead
-    would silently drop a quarter whenever a sample was missing, and it is exactly
-    that one missing quarter -- index 84 at 21:00 on 2026-09-02, in neither the
-    realised window nor the plan's remaining slice -- that this exists to close.
-
-    Clamped at both ends. ``head`` at or below zero leaves nothing closed and no
-    quarter in flight, which is the shape of the first refresh after midnight.
-    """
-    count = max(0, interval_count)
-    clamped = max(0, min(head, count))
-    return (
-        range(0, max(0, clamped - 1)),
-        clamped - 1 if clamped >= 1 else None,
-        range(clamped, count),
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class DayAccounting:
     """One civil day's economic position, as five terms that sum to a total.

@@ -1028,15 +1028,6 @@ class _PlanAuthority:
     stale_after: datetime
 
 
-#: How many horizon intervals of price and gate evidence a decision record keeps.
-#:
-#: **beta.34.** Eight quarters is two hours, which is where every gate decision
-#: that matters is made: an export is vetoed at the interval it would have
-#: happened in, and the veto that mattered on 2026-08-29 was at the head. The
-#: whole-horizon digest sits beside it, so a replay can still prove it holds the
-#: same series the decision saw. Bounded because these records are written every
-#: refresh and kept for a year.
-_RECORD_HEAD_INTERVALS = 8
 # LP target intent -> lifecycle class; any other intent stays unclassified.
 _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
     EXECUTION_INTENT_GRID_CHARGE: LIFECYCLE_CLASS_ECONOMIC_BUY,
@@ -1050,8 +1041,6 @@ _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
 DISPATCH_WRITE_FULL = "full"
 DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
-
-_OUR_DISPATCH_STATES = frozenset((OWNERSHIP_OWNED, OWNERSHIP_OWN_HOLD))
 
 
 def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
@@ -1163,11 +1152,6 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
     return None
 
 
-def _ownership_is_ours(ownership: str) -> bool:
-    """Return whether a dispatch is ours: a run of ours or our own hold."""
-    return ownership in _OUR_DISPATCH_STATES
-
-
 _DISPATCH_WRITE_REFUSED_STATES = frozenset(
     {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING, OWNERSHIP_OWN_HOLD}
 )
@@ -1186,16 +1170,6 @@ def _dispatch_write_authority(ownership: str) -> str:
     if ownership == OWNERSHIP_DEGRADED:
         return DISPATCH_WRITE_STOP_ONLY
     return DISPATCH_WRITE_FULL
-
-
-def _price_text(value: float | None) -> str:
-    """Return a price formatted for the fingerprint, ``none`` when absent."""
-    return "none" if value is None else f"{value:.6f}"
-
-
-def _rounded_price(value: float | None) -> float | None:
-    """Return a price rounded for the record, preserving ``None``."""
-    return None if value is None else round(value, 5)
 
 
 #: Seconds after each quarter boundary at which the bucket is closed. The small
@@ -1285,10 +1259,6 @@ _CONTROL_LOG = "control"
 #: silence a control warning or the other way round.
 _PV_LOG = "pv_forecast"
 _PRICE_LOG = "price_forecast"
-#: Throttle key for the economic layer. Its own, for the same reason as the
-#: five above: the optimizer is the newest thing in the refresh and a fault in
-#: it must not silence a Solcast, price, reserve or control warning.
-_ECONOMIC_LOG = "economic"
 
 #: The statement every control surface in this release repeats, because it is the
 #: single most important fact about it.
