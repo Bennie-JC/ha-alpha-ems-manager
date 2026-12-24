@@ -46,6 +46,14 @@ number (`ev_power_number_entity`) and a mode select (`ev_mode_select_entity`). A
 picks the finest control the entities allow: current, then power, then plain on/off.
 Suggestions for these entities are offered in the form; you can always change them.
 
+For a charger device (`ev_charger_device`, no generic entities) the EMS verifies each write
+by reading the charger's present per-phase limit back. `ev_limit_readback_entity` (optional,
+on the control targets page) names the entity to read it from: either attributes
+`current_p1`, `current_p2` and `current_p3` in A, or a numeric state in A that applies to all
+phases. Without it the attributes of `ev_charger_entity` are used. When neither gives a limit
+the `ev_shadow` diagnostics show `limit_readback: readback_unavailable` and the live gate
+stays closed (the stage acts as shadow); the shadow plan is still computed.
+
 ### Without a SoC sensor
 
 Not every car exposes its charge. Without `ev_soc_entity` you can give the energy you need

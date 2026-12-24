@@ -128,6 +128,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_PLUG_ENTITY,
@@ -1229,6 +1230,12 @@ def _ev_schema(
                 description={
                     "suggested_value": current(CONF_EV_CHARGER_ENTITY, None)
                     or hints.get(CONF_EV_CHARGER_ENTITY)
+                },
+            ): selector.EntitySelector(),
+            vol.Optional(
+                CONF_EV_LIMIT_READBACK_ENTITY,
+                description={
+                    "suggested_value": current(CONF_EV_LIMIT_READBACK_ENTITY, None)
                 },
             ): selector.EntitySelector(),
             vol.Required(
@@ -2766,6 +2773,7 @@ _HEATING_KEYS: tuple[str, ...] = (
 #: "Control targets" page; the stored keys are the ones used before.
 _CONTROL_TARGET_KEYS: tuple[str, ...] = (
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,

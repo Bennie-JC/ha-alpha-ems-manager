@@ -97,6 +97,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # Write targets, auto-filled from discovery; the keys are the old ones.
     "control_targets": [
         "ev_charger_entity",
+        "ev_limit_readback_entity",
         "ev_charger_device",
         "ev_charge_switch_entity",
         "ev_current_number_entity",
