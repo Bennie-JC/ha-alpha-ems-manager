@@ -244,7 +244,7 @@ strings will be corrected in a later release.
 
 When boiler control is on and permitted, Alpha EMS reads the boiler's target temperature back (the `temperature` attribute only, never the tank temperature). If it differs from what Alpha EMS last sent by more than 0.5 °C, someone else (for example the owner's own automation) changed the boiler: Alpha EMS sends nothing for the yield window and then writes its planned value again. Right after an own write the reading is ignored for 5 minutes, because the device can report the old value for a while. A missing or unavailable attribute never counts as a change. Reading sends nothing.
 
-When the integration entry is disabled and Alpha EMS had written a boiler setpoint above the base setpoint, it sends the base setpoint once as the entry unloads (best effort, 10 s limit, same permission and capability gates; a failure is only logged). A reload or a Home Assistant stop sends nothing: the normal fallback restores the base setpoint after the last write expires.
+When the integration entry is disabled and Alpha EMS had written a boiler setpoint above the base setpoint, it sends the base setpoint once as the entry unloads (best effort, 10 s limit, same permission and capability gates; a failure is only logged). A reload or a Home Assistant stop sends nothing: the normal fallback restores the base setpoint after the last write expires. Removing the entry does the same: the permission is captured at the last unload and the base setpoint is sent once at removal (a permission change between unload and removal is not seen).
 
 ## EV charging
 

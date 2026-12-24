@@ -31,8 +31,10 @@ from .airco_write import (
 from .backup_reserve import reserve_holds_soc
 from .boiler_write import (
     VERIFY_TOLERANCE_C,
+    WRITE,
     BoilerWriteState,
     async_write_boiler_setpoint,
+    boiler_write_decision,
     read_setpoint_c,
     resolve_boiler_entity,
 )
@@ -5023,6 +5025,41 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Boiler setpoint release failed", exc_info=True)
+
+    def boiler_release_record(self, coordinator: Any, now: datetime) -> dict | None:
+        """Minimal in-memory record for a later removal of the entry, or None.
+
+        Only when the EMS last wrote a setpoint above base and the usual boiler
+        gates allow a write now (permission is captured here); never raises.
+        """
+        try:
+            base_c = self._boiler_base_c
+            written_c = self.boiler_write.last_written_c
+            if base_c is None or written_c is None or written_c <= base_c:
+                return None
+            options = ev_options(coordinator)
+            decision = boiler_write_decision(
+                base_c,
+                options,
+                control_mode=coordinator.control_mode,
+                ownership=Decision.WRITE,
+            )
+            if decision.status != WRITE:
+                return None
+            entity = resolve_boiler_entity(
+                coordinator.hass, options[CONF_BOILER_DEVICE]
+            )
+            if entity is None:
+                return None
+            return {
+                "entity": entity,
+                "base_c": base_c,
+                "permitted": True,
+                "written_c": written_c,
+            }
+        except Exception:
+            _LOGGER.debug("Boiler release record failed", exc_info=True)
+            return None
 
     def _airco_intent_for(
         self, now: datetime, outcome: Any, inputs: Any
