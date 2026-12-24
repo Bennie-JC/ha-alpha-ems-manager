@@ -1372,7 +1372,8 @@ DEFAULT_BOILER_T_MAX_C: Final = 60
 #: Boiler LP: heat stored above the efficient band costs extra electricity.
 #: The factor is the extra electricity share per K above the band, a default
 #: from the typical heat-pump COP loss of about 3 % per K of sink temperature;
-#: the learned value replaces it later.
+#: a confident learned value (``high / low - 1`` of the band heat-up values)
+#: replaces it.
 BOILER_EFFICIENT_BAND_C: Final = 55.0
 # Seconds after an own boiler write during which the read-back setpoint is not
 # compared (the cloud attribute can lag behind the write).
