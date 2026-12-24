@@ -1131,51 +1131,6 @@ def arms_legacy_charge_family(steps: tuple[CommandStep, ...]) -> bool:
     )
 
 
-def plan_sustain(command: DeviceCommand) -> tuple[CommandStep, ...]:
-    """Return the steps that keep an already-armed dispatch alive.
-
-    **The dead-man refresh, and it is a different sequence from arming because it
-    has a different job.** The controller refreshes every fifteen minutes against a
-    twenty-minute dead-man, so a run continues only because each refresh re-arms
-    it. What that needs is the duration rewritten and activation re-issued; it does
-    **not** need the power rewritten, and writing a helper a value it already holds
-    is a service call that buys nothing.
-
-    The cutoff *is* re-asserted. It is an upper bound on state of charge, and if the
-    configured ceiling has moved since the run was armed, a sustain that skipped it
-    would keep charging against the old one. One call to keep a safety bound current
-    is worth making.
-
-    No marker step: ownership is established by the time a sustain is reachable, and
-    turning an already-on boolean on again says nothing. No power step, which is the
-    whole point -- see :func:`plan_commands` for the arming sequence, which writes
-    everything and is used whenever the power has materially moved.
-
-    **Activation is last here too.** Same reason as arming: it is what triggers the
-    device write, so it must observe settled values.
-    """
-    if not command.moves_battery:
-        return ()
-    family = FAMILIES[command.action]
-    return (
-        CommandStep(
-            *SERVICE_SET_VALUE,
-            family.cutoff_soc,
-            float(command.cutoff_soc_percent),
-        ),
-        CommandStep(
-            *SERVICE_SET_VALUE,
-            family.duration,
-            float(command.duration_minutes),
-        ),
-        CommandStep(
-            *(SERVICE_TURN_ON if command.device_hold_flag else SERVICE_TURN_OFF),
-            family.hold,
-        ),
-        CommandStep(*SERVICE_TURN_ON, family.activate),
-    )
-
-
 def write_refusal(command: DeviceCommand, steps: tuple[CommandStep, ...]) -> str | None:
     """Return why this command's step list must not be sent.
 
