@@ -95,6 +95,7 @@ RUNNER_PRODUCED = {
     "blocked_unconfirmed_tariffs",
     "reserve_recovery_buy",
     "precautionary_buy_blocked",
+    "purchase_without_reason",
     "reserve_source_fresh",
     "reserve_source_last_good",
     "reserve_source_fallback",

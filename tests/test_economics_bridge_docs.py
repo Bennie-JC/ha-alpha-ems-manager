@@ -49,7 +49,12 @@ def test_bridge_fields_exist_on_finance_day(page):
         )
     )
     table = "\n".join(c for _, c, _ in _rows(page))
-    assert {"baseline_gap_eur", "wear_eur", "stored_value_eur"} <= quoted
+    assert {
+        "baseline_gap_eur",
+        "delta_basis_gap_eur",
+        "wear_eur",
+        "stored_value_eur",
+    } <= quoted
     assert "conversion_loss_eur" in table and "gross_cash_saving_eur" in table
     assert quoted <= names | {
         "saving_vs_baseline_eur",

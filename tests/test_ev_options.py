@@ -22,11 +22,13 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
+    CONF_EV_PLUG_ENTITY,
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_SHADOW_JOINT_ENABLED,
+    CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONFIG_ENTRY_VERSION,
     DEFAULT_EV_PLANNING_ENABLED,
@@ -44,6 +46,8 @@ from custom_components.alpha_ems_manager.ems.ev.const import (
 )
 
 NEW_ENTITY_KEYS = {
+    CONF_EV_PLUG_ENTITY,
+    CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
@@ -260,7 +264,13 @@ async def test_vehicle_step_stores_values_and_leaves_weekdays_empty(
         )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {**_VEHICLE, "ev_departure_mon": "06:30:00", "ev_grid_import_limit_kw": 7.5},
+        {
+            **_VEHICLE,
+            "ev_departure_mon": "06:30:00",
+            "ev_grid_import_limit_kw": 7.5,
+            "ev_window_start": "22:00:00",
+            "ev_window_end": "06:00:00",
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options
@@ -269,6 +279,8 @@ async def test_vehicle_step_stores_values_and_leaves_weekdays_empty(
     assert opts["ev_departure_mon"] == "06:30:00"
     assert "ev_departure_tue" not in opts
     assert opts["ev_grid_import_limit_kw"] == 7.5
+    assert opts["ev_window_start"] == "22:00:00"
+    assert opts["ev_window_end"] == "06:00:00"
     assert CONF_EV_DEPARTURE_TIME in opts
 
 

@@ -30,13 +30,18 @@ from .const import (
     FINANCE_DAY_STORAGE_VERSION,
 )
 from .ems.insight.day_history import (
+    CYCLE_FIELDS,
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
     EXTRA_FIELDS,
+    FLOW_FIELDS,
+    IDLE_RESIDUAL_FIELDS,
+    LIST_EXTRA_FIELDS,
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
-    baseline_gap,
+    delta_basis_gap,
+    idle_residual,
     sum_check,
 )
 
@@ -57,20 +62,31 @@ WEAR_COMPLETION_FIELDS = (
     "soc_end_kwh",
     "stored_value_rate_eur_kwh",
     "price_revaluation_eur",
+    "discharge_value_eur",
+    "discharge_wear_eur",
+    "discharge_saving_eur",
 )
 
 #: Every field that may differ between the sealed row and a completed row.
 _LATE_FIELDS = (
     "shadow_missed",
+    *CYCLE_FIELDS,
     *SPLIT_FIELDS,
     *WEAR_COMPLETION_FIELDS,
     "sum_check",
     "sum_check_diff_eur",
     "baseline_gap_eur",
+    "delta_basis_gap_eur",
     "load_basis_offset_eur",
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
+    "battery_standby_kwh",
+    "battery_standby_eur",
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    *FLOW_FIELDS,
+    *IDLE_RESIDUAL_FIELDS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -87,6 +103,15 @@ class _FinanceBackend(Store[dict[str, Any]]):
     ) -> dict[str, Any]:
         if old_major_version > FINANCE_DAY_STORAGE_VERSION:
             raise ValueError(f"finance store version {old_major_version} is newer")
+        if old_major_version < 2:
+            # Version 2 adds the charge-cycle fields: old rows carry ``None``
+            # (unknown), never 0.
+            days = old_data.get("days") if isinstance(old_data, dict) else None
+            if isinstance(days, dict):
+                for row in days.values():
+                    if isinstance(row, dict):
+                        for name in CYCLE_FIELDS:
+                            row.setdefault(name, None)
         return old_data
 
 
@@ -104,6 +129,24 @@ class FinanceDayStore:
         self._dirty = False
         self._read_only = False
         self._ignored = 0
+        self._cycle_doc: dict[str, Any] | None = None
+
+    @property
+    def cycle_doc(self) -> dict[str, Any] | None:
+        """The stored cycle detector state (``carry`` and ``by_day``), or None."""
+        return None if self._cycle_doc is None else copy.deepcopy(self._cycle_doc)
+
+    def set_cycle_doc(self, doc: Mapping[str, Any]) -> bool:
+        """Keep the cycle detector state for the next start; False when refused."""
+        if self._read_only:
+            return False
+        new = copy.deepcopy(dict(doc))
+        if new == self._cycle_doc:
+            return True
+        self._cycle_doc = new
+        self._dirty = True
+        self.schedule_save()
+        return True
 
     @property
     def read_only(self) -> bool:
@@ -118,6 +161,7 @@ class FinanceDayStore:
     async def async_load(self) -> None:
         """Load the document; an unreadable or newer one leaves the store read-only."""
         self._days = {}
+        self._cycle_doc = None
         self._dirty = False
         self._read_only = False
         try:
@@ -143,6 +187,16 @@ class FinanceDayStore:
             )
             return
         self._days = {k: dict(v) for k, v in days.items()}
+        # Additive document key; anything unusable is ignored, never fatal.
+        cycles = raw.get("cycles")
+        by_day = cycles.get("by_day") if isinstance(cycles, dict) else None
+        if isinstance(by_day, dict) and all(
+            isinstance(k, str)
+            and isinstance(v, list)
+            and all(isinstance(x, dict) for x in v)
+            for k, v in by_day.items()
+        ):
+            self._cycle_doc = copy.deepcopy(cycles)
 
     def days(self) -> list[str]:
         """Return every stored day, oldest first."""
@@ -261,7 +315,11 @@ class FinanceDayStore:
             value = fields.get(name)
             if row.get(name) is not None or value is None or isinstance(value, bool):
                 continue
-            if name in DICT_EXTRA_FIELDS:
+            if name in LIST_EXTRA_FIELDS:
+                if not isinstance(value, list) or not value:
+                    continue
+                value = copy.deepcopy(value)
+            elif name in DICT_EXTRA_FIELDS:
                 if not isinstance(value, Mapping) or not value:
                     continue
                 value = copy.deepcopy(dict(value))
@@ -271,6 +329,13 @@ class FinanceDayStore:
             elif not isinstance(value, (int, float)) or not math.isfinite(value):
                 continue
             row[name] = value
+            old = row.get("reasons")
+            if (
+                name in FLOW_FIELDS
+                and isinstance(old, dict)
+                and old.get(name) == REASON_NO_INPUT
+            ):
+                del old[name]
             changed = True
         if reasons:
             row_reasons = row.setdefault("reasons", {})
@@ -278,6 +343,8 @@ class FinanceDayStore:
                 if name in EXTRA_FIELDS and name not in row_reasons:
                     row_reasons[name] = str(reason)
                     changed = True
+        if self._complete_idle_residual(row):
+            changed = True
         if changed:
             self._dirty = True
             self.schedule_save()
@@ -327,16 +394,20 @@ class FinanceDayStore:
             ):
                 del row_reasons[name]
             changed = True
-        if row.get("baseline_gap_eur") is None:
-            gap = baseline_gap(
+        # A row that holds the legacy ``baseline_gap_eur`` stays legacy; the
+        # legacy field is never written here.
+        if (
+            row.get("delta_basis_gap_eur") is None
+            and row.get("baseline_gap_eur") is None
+        ):
+            gap = delta_basis_gap(
                 row.get("cash_saving_eur"),
-                row.get("cost_without_battery_eur"),
                 row.get("actual_net_cost_eur"),
             )
             if gap is not None:
-                row["baseline_gap_eur"] = gap
+                row["delta_basis_gap_eur"] = gap
                 if isinstance(row_reasons, dict):
-                    row_reasons.pop("baseline_gap_eur", None)
+                    row_reasons.pop("delta_basis_gap_eur", None)
                 changed = True
         if row.get("sum_check") is None:
             status, diff = sum_check(
@@ -347,6 +418,7 @@ class FinanceDayStore:
                 row.get("cost_without_battery_eur"),
                 row.get("actual_net_cost_eur"),
                 row.get("baseline_gap_eur"),
+                row.get("delta_basis_gap_eur"),
                 row.get("gross_cash_saving_eur"),
                 row.get("conversion_loss_eur"),
             )
@@ -370,9 +442,61 @@ class FinanceDayStore:
                 ):
                     row_reasons[name] = str(reason)
                     changed = True
+        if self._complete_idle_residual(row):
+            changed = True
         if changed:
             self._dirty = True
             self.schedule_save()
+        return changed
+
+    @staticmethod
+    def _complete_idle_residual(row: dict[str, Any]) -> bool:
+        """Fill the open idle-day residuals of ``row`` from its own fields once.
+
+        Needs the flow and wear fields; a day that is not idle or lacks an input
+        stays ``None`` with the reason of ``idle_residual``. Returns whether the
+        row changed.
+        """
+        if all(row.get(name) is not None for name in IDLE_RESIDUAL_FIELDS):
+            return False
+        eur, kwh, eur_reason, kwh_reason = idle_residual(
+            row.get("cash_saving_eur"),
+            row.get("conversion_loss_eur"),
+            row.get("wear_eur"),
+            row.get("import_kwh"),
+            row.get("export_kwh"),
+            row.get("load_kwh"),
+            row.get("pv_kwh"),
+            row.get("charge_dc_kwh"),
+            row.get("discharge_dc_kwh"),
+            row.get("conversion_loss_kwh"),
+            battery_standby_eur=row.get("battery_standby_eur"),
+            meter_basis_diff_kwh=row.get("meter_basis_diff_kwh"),
+        )
+        changed = False
+        row_reasons = row.get("reasons")
+        for name, value, reason in zip(
+            IDLE_RESIDUAL_FIELDS,
+            (eur, kwh),
+            (eur_reason, kwh_reason),
+            strict=True,
+        ):
+            if row.get(name) is not None:
+                continue
+            if value is not None:
+                row[name] = value
+                changed = True
+                if isinstance(row_reasons, dict):
+                    row_reasons.pop(name, None)
+                    if reason:
+                        row_reasons[name] = reason
+            elif (
+                reason != REASON_NO_INPUT
+                and isinstance(row_reasons, dict)
+                and row_reasons.get(name) != reason
+            ):
+                row_reasons[name] = reason
+                changed = True
         return changed
 
     def _cutoff(self, candidate: str | None = None) -> str:
@@ -397,7 +521,10 @@ class FinanceDayStore:
             self._store.async_delay_save(self._data, FINANCE_DAY_SAVE_DELAY)
 
     def _data(self) -> dict[str, Any]:
-        return {"days": self._days}
+        data: dict[str, Any] = {"days": self._days}
+        if self._cycle_doc is not None:
+            data["cycles"] = self._cycle_doc
+        return data
 
     async def async_flush(self) -> None:
         """Write pending rows immediately (stop and unload)."""

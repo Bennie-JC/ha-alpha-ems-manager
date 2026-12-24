@@ -144,7 +144,9 @@ def _handover(monkeypatch, rows: list[dict]):
     coord = SimpleNamespace(
         control_mode=coord_mod.CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: object(),

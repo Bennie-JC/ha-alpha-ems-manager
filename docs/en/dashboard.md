@@ -47,6 +47,8 @@ entities:
 
 The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The "Emergency reserve status" card also shows the reserve guard (`inverter` or `ems_fallback`) and the dispatch mode the inverter reports. Both come from attributes of the emergency reserve reason sensor (`reserve_guard`, `dispatch_mode`) and are read-only.
 
+When the plan holds the battery today for a better price tomorrow, the decision explanation ends with one estimate line: the best price left today against tomorrow, the kWh moved and the net value after efficiency and wear. It is display only: it sends no notification and changes no setting, and it is left out when tomorrow has no better price or any input is missing.
+
 ## Boiler card
 
 The "Heating, cooling and hot water" view shows a boiler card when a boiler is set up: the boiler temperature (the temperature sensor of the boiler options) and the next legionella run. With boiler planning on, a plan card adds today and tomorrow: when the boiler heats, from-to temperature, kWh, price and the reason (sun, cheap hour or legionella run), plus the expected demand next to the energy measured so far today. Without a boiler there is no card.

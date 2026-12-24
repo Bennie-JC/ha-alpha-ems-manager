@@ -317,7 +317,7 @@ def test_accrual_refreshes_the_evidence() -> None:
     coordinator._campaign_id = LIVE_CAMPAIGN
     coordinator._quarter_progress_unknown = False
     quarter = SimpleNamespace(
-        campaign_id=LIVE_CAMPAIGN, quarter_start=NOW, quarter_end=NOW
+        campaign_id=LIVE_CAMPAIGN, quarter_start=NOW, quarter_end=NOW, intent=None
     )
     coordinator._accrue_campaign_progress(quarter, 0.56)
 

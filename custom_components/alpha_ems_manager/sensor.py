@@ -49,7 +49,7 @@ import logging
 import math
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -98,8 +98,6 @@ from .const import (
     BATTERY_OWNER_OPTIONS,
     BATTERY_SOC_PRECISION,
     BOILER_HEAT_UP_REASON_LEGIONELLA,
-    CAMPAIGN_BOUNDARY_BATTERY,
-    CAMPAIGN_BOUNDARY_METER,
     CAMPAIGN_OUTCOMES,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_BOILER_DEVICE,
@@ -124,8 +122,6 @@ from .const import (
     ECONOMIC_ACTION_MIXED_BUY,
     ECONOMIC_ACTION_OPTIONS,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
-    ECONOMIC_CHARGE_SOURCE_MIXED,
-    ECONOMIC_CHARGE_SOURCE_NONE,
     ECONOMIC_EUR_PRECISION,
     EV_CONTROL_STAGE_SHADOW,
     EXECUTION_INTENT_GRID_CHARGE,
@@ -138,7 +134,6 @@ from .const import (
     EXPORT_BASIS_SUPPLIER_FEED_IN,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
-    MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
     NAME,
     NG_ACTION_OPTIONS,
     NG_FALLBACK_REASON_OPTIONS,
@@ -220,9 +215,10 @@ from .const import (
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
+    PurchaseClass,
     canonical_reserve_reason,
 )
-from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
+from .coordinator import AlphaEmsCoordinator
 from .data_provider.measured import measured_load_today
 from .data_provider.reasons import (
     REASON_DESTINATION_EXPLANATION_MISSING,
@@ -234,6 +230,7 @@ from .data_provider.reasons import (
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
+from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.decision import QuarterDecision, signed_power_kw
@@ -256,6 +253,7 @@ from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
     DecisionExplanation,
     explain_native_mode,
+    explain_refused_charge,
 )
 from .ems.insight.destination_explainer import (
     DestinationExplanation,
@@ -293,6 +291,7 @@ from .ems_plan_view import (
     iso_utc,
     lp_series_rows,
 )
+from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import ev_options
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import candidate_version, last_applied
@@ -589,11 +588,50 @@ def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
     if row is None:
         return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
+    if _refused_charge_decision(coordinator) is not None:
+        return "hold"
     modelled = _modelled_current_action(coordinator)
     effective = modelled if modelled is not None else advice_action(row.action)
     if _held_overrides(coordinator, effective):
         return "hold"
     return effective
+
+
+def _refused_charge_decision(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[QuarterDecision, str] | None:
+    """The frozen decision and its displayed reason when execution refused a charge.
+
+    Only while the LP row of the current quarter is a charge and the decision is a
+    hold with the blocked purchase class. ``refusal`` is ``None`` for the tiny
+    top-up, so the reason is ``decision.refusal or decision.reason``. Display only.
+    """
+    if _lp_not_steering(coordinator):
+        return None
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    if row is None or row.action != ACTION_CHARGE:
+        return None
+    decision = _quarter_decision(coordinator)
+    if (
+        decision is None
+        or decision.action != "hold"
+        or decision.purchase_class is not PurchaseClass.PRECAUTIONARY_BLOCKED
+    ):
+        return None
+    return decision, str(decision.refusal or decision.reason)
+
+
+def _lp_row_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The raw LP row beside a refused charge: ``lp_row_action``, top-up in kWh."""
+    if _refused_charge_decision(coordinator) is None:
+        return {}
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    return {
+        "lp_row_action": row.action,
+        "planned_top_up_kwh": float(row.battery_kwh),
+    }
 
 
 def _held_overrides(coordinator: AlphaEmsCoordinator, action: str | None) -> bool:
@@ -610,6 +648,9 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
         return blocked
     if _lp_not_steering(coordinator):
         return "lp_not_steering"
+    refused = _refused_charge_decision(coordinator)
+    if refused is not None:
+        return refused[1] if refused[1] in REASON_KEYS else None
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
@@ -650,7 +691,21 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
     if _lp_not_steering(coordinator):
         return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
-    return found if isinstance(found, DecisionExplanation) else None
+    found = found if isinstance(found, DecisionExplanation) else None
+    refused = _refused_charge_decision(coordinator)
+    if refused is not None and found is not None:
+        # Keep the reserve facts of the stored explanation: only the text,
+        # action and money terms describe the refusal.
+        return replace(
+            explain_refused_charge(
+                refused[1], tariffs_confirmed=found.tariffs_confirmed
+            ),
+            recovery_mode=found.recovery_mode,
+            reserve_level=found.reserve_level,
+            level_source=found.level_source,
+            held_at_reserve=found.held_at_reserve,
+        )
+    return found
 
 
 def _decision_language(coordinator: AlphaEmsCoordinator) -> str:
@@ -684,6 +739,8 @@ def _ng_decision_explanation_attributes(
     decision = _quarter_decision(coordinator)
     return {
         **gate_attrs,
+        "purchase_value": purchase_value_view(coordinator),
+        **_lp_row_attributes(coordinator),
         "action": found.action,
         "benefit_eur": found.benefit_eur,
         "alternative": found.alternative,
@@ -1386,39 +1443,6 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
     return attributes
 
 
-def _lp_current_step(
-    coordinator: AlphaEmsCoordinator, *, display: bool = False
-) -> tuple[datetime, float] | None:
-    """Return (start, kW) of the LP step that contains now, or None (#532).
-
-    ``k = floor((now - anchor) / step)``, clamped to the horizon: step 0 may be
-    partly elapsed, so it is not used blindly. kW is positive when charging.
-    ``display`` reads :meth:`display_plan_view` (the plan the tariff block keeps
-    from steering) and is only for sensors that describe the plan.
-    """
-    view = coordinator.display_plan_view() if display else coordinator.lp_plan_view()
-    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
-    if view is None or not steps or view.step_h <= 0:
-        return None
-    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
-    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
-    step = steps[k]
-    kw = (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / view.step_h
-    return view.anchor + timedelta(hours=view.step_h * k), kw
-
-
-def _lp_step_attributes(
-    current: tuple[datetime, float], coordinator: AlphaEmsCoordinator
-) -> dict[str, Any]:
-    """Return the attributes both battery sensors publish under the LP (#532)."""
-    return {
-        "planned_power_kw": _round(current[1], BATTERY_KW_PRECISION),
-        "step_start": current[0].isoformat(),
-        "sign_convention": _SIGN_CONVENTION,
-        **_plan_meta(coordinator),
-    }
-
-
 def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | None:
     """Return the frozen decision of the current quarter, else ``None``."""
     found = getattr(coordinator, "current_quarter_decision", None)
@@ -1672,15 +1696,6 @@ def _financial_cap_active(coordinator: AlphaEmsCoordinator) -> bool:
     return getattr(reserve, "financial_hold_available", True) is False
 
 
-def _effective_reserve_percent(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the realised backup reserve percent, or None (display only).
-
-    The inverter's read-back (else the last written level), not the desired
-    ``backup_reserve.target_pct``: a capped financial hold must not show as hold.
-    """
-    return _realised_reserve_percent(coordinator)
-
-
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
@@ -1706,6 +1721,7 @@ def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return {
         "planned_battery_kw": None if held else _self_consume_power_kw(coordinator),
         "held_at_reserve": held,
+        **_lp_row_attributes(coordinator),
     }
 
 
@@ -1789,6 +1805,8 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     if coordinator.lp_plan_view() is not None:
         # Under the LP the DP outcome is not consulted (#534): the execution
         # view first, else the action of the current LP step.
+        if _refused_charge_decision(coordinator) is not None:
+            return ECONOMIC_ACTION_IDLE
         row_action = _lp_current_row_action(coordinator)
         view = _executing_view(coordinator)
         action = row_action
@@ -1834,6 +1852,7 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
             **meta,
         }
     view = _executing_view(coordinator)
+    refused = _refused_charge_decision(coordinator)
     return {
         "owned": bool(view.get("owned")),
         "mode": view.get("mode"),
@@ -1846,7 +1865,10 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "started_at": view.get("started_at"),
         "capability_action": None,
         **_lp_current_row_flows_kw(coordinator),
-        "execution_blocked_reason": _economic_blocked_reason(coordinator),
+        "execution_blocked_reason": (
+            _economic_blocked_reason(coordinator) if refused is None else refused[1]
+        ),
+        **_lp_row_attributes(coordinator),
         **meta,
     }
 
@@ -2166,17 +2188,47 @@ def _ev_charge_plan_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
     return None if view is None else view.next_start
 
 
+def _ev_last_session(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Planned versus actual of the newest EV session, or None; never raises."""
+    try:
+        sessions = getattr(coordinator, "ev_sessions", None) or []
+        if not sessions:
+            return None
+        session = max(sessions, key=lambda s: s.start)
+        cost, basis = session_actual_cost(
+            session, getattr(coordinator, "price_history", None)
+        )
+        cmp = compare_session(session, actual_cost_eur=cost, cost_basis=basis)
+        out: dict[str, Any] = {"session_start": session.start.isoformat()}
+        for name, metric in cmp.items():
+            entry = {k: metric.get(k) for k in ("planned", "actual", "delta")}
+            if metric.get("reason") is not None:
+                entry["reason"] = metric["reason"]
+            out[name] = entry
+        return out
+    except Exception:
+        return None
+
+
 def _ev_charge_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the next block and the plan total in kWh (grid side)."""
+    """Return the next block, the plan total in kWh (grid side), last session."""
     view = _ev_view(coordinator)
+    last_session = _ev_last_session(coordinator)
     if view is None:
         return _with_value_reason(
-            coordinator, SENSOR_EV_CHARGE_PLAN, {}, _ev_charge_plan_value
+            coordinator,
+            SENSOR_EV_CHARGE_PLAN,
+            {"last_session": last_session},
+            _ev_charge_plan_value,
         )
     attrs: dict[str, Any] = {
+        "last_session": last_session,
         "next_start": None if view.next_start is None else view.next_start.isoformat(),
         "next_kwh": view.next_kwh,
         "planned_total_kwh": view.total_kwh,
+        "running_since": (
+            None if view.running_since is None else view.running_since.isoformat()
+        ),
     }
     return _with_value_reason(
         coordinator, SENSOR_EV_CHARGE_PLAN, attrs, _ev_charge_plan_value
@@ -2294,7 +2346,9 @@ def _lp_series(
     allow_grid = bool(getattr(config, "allow_grid_charging", True))
     hold = getattr(coordinator, "hold_execution_record", None)
     max_kw = getattr(config, "battery_max_discharge_kw", None)
-    reserve = _effective_reserve_percent(coordinator)
+    # Realised reserve (read-back, then last written level, then target_pct),
+    # never the policy floor.
+    reserve = _realised_reserve_percent(coordinator)
     cap = _financial_cap_active(coordinator)
     inputs = (limits, allow_grid, hold, max_kw, floor, reserve, cap)
     try:
@@ -2345,6 +2399,7 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return {
         "quarters": _lp_series(coordinator),
         "battery_kw_sign": "positive = charging, negative = discharging",
+        "soc_basis": "end_of_quarter_dc",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
         "reserve_pct": _plan_reserve_pct(coordinator),
         **_plan_meta(coordinator),
@@ -2587,153 +2642,6 @@ def _mirror_attributes(
     return attributes
 
 
-def _upcoming_campaigns(
-    coordinator: AlphaEmsCoordinator,
-) -> list[dict[str, Any]]:
-    """Return the planned campaigns ahead, as stable public semantics. beta.43.
-
-    **Built from the published execution targets, and deliberately not from the
-    optimiser's own structures.** Those carry horizon indices, a run state and a
-    label that churns as house load moves beneath one physical discharge; a
-    dashboard consuming them would be consuming implementation. The targets carry
-    absolute instants, a campaign identity anchored on the campaign's *end* so it
-    survives twenty refreshes, and the executability verdict already frozen onto
-    each row.
-
-    One entry per campaign, because that is the thing a trading log records: a
-    campaign is one decision, whatever number of rows and ``serve_load`` gaps it
-    is executed through.
-    """
-    grouped: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    for target in coordinator.execution_targets:
-        campaign_id = target.get("campaign_id")
-        if not isinstance(campaign_id, str):
-            continue
-        intent = target.get("intent")
-        if intent not in (EXECUTION_INTENT_NET_EXPORT, EXECUTION_INTENT_GRID_CHARGE):
-            # ``serve_load`` carries the identity across a gap and commands nothing.
-            # It belongs to the campaign, and it is not an action to announce.
-            continue
-        entry = grouped.get(campaign_id)
-        if entry is None:
-            entry = {
-                "campaign_id": campaign_id,
-                "purpose": target.get("purpose"),
-                "starts_at": None,
-                "ends_at": None,
-                "objective_kwh": 0.0,
-                "objective_boundary": (
-                    CAMPAIGN_BOUNDARY_METER
-                    if intent == EXECUTION_INTENT_NET_EXPORT
-                    else CAMPAIGN_BOUNDARY_BATTERY
-                ),
-                "expected_value_eur": 0.0,
-                "net_value_eur": 0.0,
-                "will_execute": False,
-                "skip_reason": None,
-                # **What the campaign buys, beside what it moves. beta.55.**
-                #
-                # ``objective_kwh`` above is battery-side and includes free
-                # production: absorption is transparent to a charge run, so a
-                # campaign's span and its objective both cover the whole solar day.
-                # These say how much of it is actually bought, how much arrives free,
-                # and how many separate stretches of buying there are -- the count,
-                # so "one block" is distinguishable from "the first of five" without
-                # publishing an array.
-                #
-                # Campaign-wide on purpose. ``next_grid_purchase_at`` on
-                # ``Next Planned Action`` answers the other question, about one block.
-                "grid_purchase_kwh": 0.0,
-                "production_charge_kwh": None,
-                "grid_purchase_blocks": None,
-                "charge_source": None,
-            }
-            grouped[campaign_id] = entry
-            order.append(campaign_id)
-        start = target.get("window_start")
-        end = target.get("window_end")
-        if isinstance(start, str) and (
-            entry["starts_at"] is None or start < entry["starts_at"]
-        ):
-            entry["starts_at"] = start
-        if isinstance(end, str) and (
-            entry["ends_at"] is None or end > entry["ends_at"]
-        ):
-            entry["ends_at"] = end
-        value = target.get("expected_value_eur")
-        if isinstance(value, (int, float)):
-            entry["expected_value_eur"] += float(value)
-        net_value = target.get("net_value_eur")
-        if isinstance(net_value, (int, float)):
-            entry["net_value_eur"] += float(net_value)
-        export = intent == EXECUTION_INTENT_NET_EXPORT
-        if not export:
-            # The grid share is already frozen on every row, as the import the charge
-            # was predicted to cause. Summing it is the purchase; the remainder of the
-            # objective is production. No new arithmetic and no second source.
-            entry["grid_purchase_kwh"] += sum(
-                float(row.get("grid_authorised_kwh") or 0.0)
-                for row in target.get("quarter_schedule") or ()
-                if row.get("not_executable") is None
-            )
-            # **Combined from the per-run verdicts rather than recomputed.** Each
-            # target already carries ``charge_source`` from the exact marginal import;
-            # a campaign whose runs disagree is mixed by definition, which is the same
-            # answer recomputing the thresholds here would give and one fewer copy of
-            # the rule.
-            source = target.get("charge_source")
-            if isinstance(source, str) and source != ECONOMIC_CHARGE_SOURCE_NONE:
-                current = entry["charge_source"]
-                entry["charge_source"] = (
-                    source
-                    if current is None or current == source
-                    else ECONOMIC_CHARGE_SOURCE_MIXED
-                )
-        for row in target.get("quarter_schedule") or ():
-            refusal = row.get("not_executable")
-            if refusal is not None:
-                # The first refusal is kept, and only while nothing is armable:
-                # a campaign with one skipped row and four good ones executes.
-                if entry["skip_reason"] is None:
-                    entry["skip_reason"] = refusal
-                continue
-            entry["will_execute"] = True
-            key = "grid_export_target_kwh" if export else "battery_kwh"
-            entry["objective_kwh"] += float(row.get(key) or 0.0)
-    upcoming: list[dict[str, Any]] = []
-    for campaign_id in order:
-        entry = grouped[campaign_id]
-        if entry["will_execute"]:
-            entry["skip_reason"] = None
-        entry["objective_kwh"] = _round(entry["objective_kwh"], BATTERY_KWH_PRECISION)
-        if entry["objective_boundary"] == CAMPAIGN_BOUNDARY_BATTERY:
-            purchase = _round(entry["grid_purchase_kwh"], BATTERY_KWH_PRECISION) or 0.0
-            entry["grid_purchase_kwh"] = purchase
-            # Floored at zero: the two are rounded independently, and a rounding
-            # artefact must not publish a negative amount of free production.
-            entry["production_charge_kwh"] = _round(
-                max(0.0, (entry["objective_kwh"] or 0.0) - purchase),
-                BATTERY_KWH_PRECISION,
-            )
-            entry["grid_purchase_blocks"] = len(
-                grid_purchase_blocks(
-                    coordinator.execution_targets, campaign_id=campaign_id
-                )
-            )
-        else:
-            # An export campaign buys nothing, and saying ``0.0`` would invite the
-            # reading that it might have. Absent is the honest answer.
-            entry["grid_purchase_kwh"] = None
-        entry["expected_value_eur"] = _round(
-            entry["expected_value_eur"], ECONOMIC_EUR_PRECISION
-        )
-        entry["net_value_eur"] = _round(entry["net_value_eur"], ECONOMIC_EUR_PRECISION)
-        upcoming.append(entry)
-    upcoming.sort(key=lambda item: item["starts_at"] or "")
-    return upcoming[:MAX_UPCOMING_CAMPAIGNS_PUBLISHED]
-
-
 def _economic_activity(
     coordinator: AlphaEmsCoordinator, previous: ActivityState | None
 ) -> ActivityEntry | None:
@@ -2949,26 +2857,6 @@ def _economic_blocked_reason(coordinator: AlphaEmsCoordinator) -> str:
     which is where the ordering and its argument live.
     """
     return coordinator.economic_blocked_reason
-
-
-def _economic_window(coordinator: AlphaEmsCoordinator, run: Any) -> str | None:
-    """Return the planned run's local clock window as one string.
-
-    One attribute rather than two, because a start without an end says nothing
-    useful and the pair costs a slot the capability action needs more.
-    """
-    if run is None:
-        return None
-    plan = _plan(coordinator)
-    if plan is None or plan.target_day is None:
-        return None
-    tz = dt_util.get_default_time_zone()
-    count = 0 if plan.forecast is None else _today_interval_count(plan)
-    start = _economic_instant(plan.target_day, run.start_index, count, tz)
-    end = _economic_instant(plan.target_day, run.end_index + 1, count, tz)
-    if start is None or end is None:
-        return None
-    return f"{start:%H:%M}-{end:%H:%M}"
 
 
 def _today_interval_count(plan: BatteryPlan) -> int:

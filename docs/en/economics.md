@@ -248,17 +248,25 @@ Sign and basis of the cost-named fields: `actual_net_cost_eur` and
 gain - wear + stored-value change), not a cash expense; `cost_without_battery_eur` is
 pure cash on the AC load. Do not compare a cash figure with a negative return.
 
-| Field | Basis | Sign |
-|---|---|---|
-| `cost_without_battery_eur` | pure cash on the AC load | cash cost |
-| `actual_net_cost_eur` | wear and stored-value change included | negative of a net return |
-| `plain_self_consumption_cost_eur` | simulated plain self-consumption | negative of a net return |
-| `net_result_eur` | sealed day: savings + export gain - wear + stored value | return |
+`actual_net_cost_eur` is the NEGATIVE of the evaluation-path net return. Every field is a
+level (a cash amount) or a delta (a saving or return against a baseline); do not mix them.
+
+| Field | Level or delta | Load basis | Basis | Sign |
+|---|---|---|---|---|
+| `cost_without_battery_eur` | level | AC load | pure cash | cash cost |
+| `actual_net_cost_eur` | delta | evaluation path | wear and stored-value change included | negative of a net return |
+| `plain_self_consumption_cost_eur` | delta | evaluation path | simulated plain self-consumption | negative of a net return |
+| `cash_saving_eur` | delta | P1 meter (days with `baseline_meter_basis` = `p1`); house load for earlier days | saving against the net-return baseline | return |
+| `delta_basis_gap_eur` | delta | P1 ledger against inverter-basis evaluation path; carries the meter-basis difference | `cash_saving_eur + actual_net_cost_eur` | return |
+| `battery_standby_kwh` / `battery_standby_eur` | information | raw battery energy in quarters without an EMS command | net charge minus discharge (kWh) and its EUR at each quarter's import price; positive = cost, like `conversion_loss_eur`; already inside `cash_saving_eur`, shown and never subtracted again; none without raw values (EUR also none when a quarter has no price) | kWh / EUR |
+| `meter_basis_diff_kwh` / `meter_basis_diff_eur` | information | P1 meter minus inverter grid register | day sum of the quarter differences (kWh, priced EUR); information only, in no sum; explains `delta_basis_gap_eur` on days sealed on the P1 basis; none without quarter values | kWh / EUR |
+| `baseline_gap_eur` (legacy) | mixed: delta minus level | house load and AC load | only on rows sealed before `delta_basis_gap_eur`; new rows hold none | return |
+| `net_result_eur` | delta | sealed LP day | savings + export gain - wear + stored value | return |
 
 | Step | Field | Sign | Synthetic example (EUR) |
 |---|---|---|---|
-| Start: measured cost without battery minus realised cost | `cost_without_battery_eur - actual_net_cost_eur` | return | 1.20 |
-| plus the baseline gap (cash saving on the house load minus the row difference; it holds the wear, stored-value and load-basis terms) | `baseline_gap_eur` | return | +0.35 |
+| Start: realised net return of the evaluation path (the sign-reversed `actual_net_cost_eur`) | `-actual_net_cost_eur` | return | 1.20 |
+| plus the delta-basis gap (cash saving plus `actual_net_cost_eur`, both deltas; it holds the wear, stored-value and load-basis terms) | `delta_basis_gap_eur` | return | +0.35 |
 | = realised cash saving, net of the conversion loss | `cash_saving_eur` | return | 1.55 |
 | plus the conversion loss (already inside the grid flows) | `conversion_loss_eur` | positive amount | +0.10 |
 | = gross cash saving | `gross_cash_saving_eur` | return | 1.65 |
@@ -267,9 +275,14 @@ pure cash on the AC load. Do not compare a cash figure with a negative return.
 | plus the value of the stored energy | `stored_value_eur` | return | +0.45 |
 | = net result | `net_result_eur` | return | **1.70** |
 
-Short form: `net_result_eur = (cost_without_battery_eur - actual_net_cost_eur) +
-baseline_gap_eur - wear_eur + stored_value_eur` (1.20 + 0.35 - 0.30 + 0.45 = 1.70). The
-conversion loss cancels, so it is not subtracted twice.
+Short form: `net_result_eur = (-actual_net_cost_eur) +
+delta_basis_gap_eur - wear_eur + stored_value_eur` (1.20 + 0.35 - 0.30 + 0.45 = 1.70). The
+conversion loss cancels, so it is not subtracted twice. Rows sealed before
+`delta_basis_gap_eur` existed keep their stored `baseline_gap_eur` (legacy, a mixed
+level-and-delta figure) and use `(cost_without_battery_eur - actual_net_cost_eur) +
+baseline_gap_eur` for the first two terms.
+
+`cash_saving_eur` and `net_result_eur` are re-based, not redefined: days sealed with `baseline_meter_basis` = `p1` price the no-battery baseline on the P1 meter (`pv + import - export + discharge - charge`) instead of the inverter house load. Earlier days keep their stored values.
 
 Two differences are **not** captured by any field: the difference between the report's
 `saving_vs_baseline_eur` (simulated `plain_self_consumption_cost_eur` baseline) and the

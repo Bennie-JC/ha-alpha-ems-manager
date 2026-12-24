@@ -39,6 +39,13 @@ EV_DEPARTURE_DAY_KEYS: Final = (
     CONF_EV_DEPARTURE_SAT,
     CONF_EV_DEPARTURE_SUN,
 )
+# Optional charger window (local "HH:MM:SS"): the shadow plan schedules steps only
+# inside it, also when it runs past midnight. Both bounds must be set to apply.
+CONF_EV_WINDOW_START: Final = "ev_window_start"
+CONF_EV_WINDOW_END: Final = "ev_window_end"
+WINDOW_SOURCE_OPTION: Final = "option"
+WINDOW_SOURCE_NONE: Final = "none"
+SOURCE_LEARNED_EFFICIENCY: Final = "learned_efficiency"
 # Optional grid import limit in kW (consumed by later EV planning issues).
 CONF_EV_GRID_IMPORT_LIMIT_KW: Final = "ev_grid_import_limit_kw"
 # Entities of the car and the charger (all optional, no brand-specific code).
@@ -119,3 +126,26 @@ DEFAULT_EV_SHORTFALL_EUR_PER_KWH: Final = 1.0
 # the limit can still make the hard minimum infeasible; the runner then falls
 # back to its existing fallback problem.
 IMPORT_LIMIT_MARGIN: Final = 0.9
+
+#: Cycles of measured car power the median cap of the shadow plan looks back over.
+EV_POWER_SAMPLES: Final = 5
+
+#: Why ``counter_delta_kwh_today`` is ``None`` (diagnostics only, no notification).
+COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET: Final = "energy_entity_unset"
+COUNTER_DELTA_REASON_NO_READING_TODAY: Final = "no_reading_today"
+COUNTER_DELTA_REASONS: Final = (
+    COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
+    COUNTER_DELTA_REASON_NO_READING_TODAY,
+)
+
+#: Learned grid kWh per SoC point (shadow need only).
+LEARN_MIN_SESSIONS: Final = 3
+#: The median is taken over this many of the newest valid sessions.
+LEARN_WINDOW: Final = 7
+#: A session needs at least this many SoC points of gain.
+LEARN_MIN_GAIN_PCT: Final = 10
+#: Energy run and SoC window may differ this much (SoC reports every 30 min).
+LEARN_WINDOW_TOLERANCE_MIN: Final = 45
+#: Accepted median range, as factors of the configured model value.
+LEARN_RANGE_LOW: Final = 0.5
+LEARN_RANGE_HIGH: Final = 1.5

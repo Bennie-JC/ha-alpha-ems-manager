@@ -414,6 +414,10 @@ class BackupReserveWriter:
         self._unprotected_holds: list[dict[str, Any]] = []
         #: A skip was counted and not stored yet (the runner persists and clears).
         self.skips_unsaved: bool = False
+        #: Last known hold benefit: ``{target, benefit_eur, at}`` (persisted).
+        self.last_hold_benefit: dict[str, Any] | None = None
+        #: ``last_hold_benefit`` changed and is not stored yet (the runner clears).
+        self.hold_benefit_unsaved: bool = False
         self._sim = _Ledger()
         self.target_pct: int | None = None
         #: The resolved reserve percent before rounding, and where it came from.
@@ -466,12 +470,20 @@ class BackupReserveWriter:
         self.charge_ahead = False
         self.protects_charge = False
         self.last_slot_worthy = True
+        #: Shadow of the worthy rule with the hold value counted. An observation
+        #: only: nothing reads it back into a decision or a write.
+        self.would_be_worthy_observation: dict[str, Any] | None = None
         #: A raise restored from storage and still valid; held until its end
         #: unless the caller hands over a new target.
         self._restored_target: float | None = None
         #: The raise being handled came from storage (source ``restore``).
         self._write_from_restore = False
         self._restored_until_utc: float | None = None
+        #: The restored raise has not yet met a valid plan round (#3805).
+        self._restoration_open = False
+        #: Plan-less renewals of the restored hold (0 or 1, persisted); reset when
+        #: the hold ends, is released or is refreshed by a plan (#3798).
+        self._fin_renewals = 0
         #: The target when a change is held back by a rule (written when allowed).
         self.pending_pct: int | None = None
         self.intended_write_pct: int | None = None
@@ -525,7 +537,13 @@ class BackupReserveWriter:
             "mismatch_level": self._mismatch_level,
             "financial_target": self._fin_target,
             "financial_until": self._financial_until_iso(),
+            "financial_renewals": self._fin_renewals,
             "last_emergency": self._last_emergency,
+            **(
+                {"last_hold_benefit": dict(self.last_hold_benefit)}
+                if self.last_hold_benefit is not None
+                else {}
+            ),
         }
 
     def _financial_until_iso(self) -> str | None:
@@ -621,6 +639,7 @@ class BackupReserveWriter:
         self._fin_until_utc = None
         self._restored_target = None
         self._restored_until_utc = None
+        self._fin_renewals = 0
 
     def _restore_financial(self, raw: dict[str, Any], now_utc: float | None) -> None:
         """Keep a stored raise only while it is valid; else intend the emergency level.
@@ -667,8 +686,87 @@ class BackupReserveWriter:
         )
         self._restored_target = float(target)
         self._restored_until_utc = until_utc
+        self._restoration_open = True
+        renewals = raw.get("financial_renewals")
+        self._fin_renewals = (
+            1
+            if isinstance(renewals, int)
+            and not isinstance(renewals, bool)
+            and renewals >= 1
+            else 0
+        )
         self._fin_target = float(target)
         self._fin_until_utc = until_utc
+        # Seed the held level so the first kept step neither writes a spurious
+        # raise/change nor loses the released-raise memory (#3769).
+        ceiling = math.floor(target)
+        stored_level = raw.get("last_level")
+        if (
+            isinstance(stored_level, int)
+            and not isinstance(stored_level, bool)
+            and 10 <= stored_level <= 100
+            and stored_level <= ceiling
+        ):
+            self._fin_level = stored_level
+        else:
+            self._fin_level = min(100, max(10, ceiling))
+
+    def restored_hold(self, now_utc: float) -> tuple[float, float] | None:
+        """The restored raise as ``(target, until_utc)`` while valid, else None.
+
+        Read only. Valid only while ``0 < until - now <= FINANCIAL_MAX_RAISE_S``.
+        """
+        if self._restored_target is None or self._restored_until_utc is None:
+            return None
+        left = self._restored_until_utc - now_utc
+        if not 0 < left <= FINANCIAL_MAX_RAISE_S:
+            return None
+        return self._restored_target, self._restored_until_utc
+
+    def financial_is_restoration(self, now_utc: float) -> bool:
+        """Whether the raise in hand is a restoration after a restart (#3805).
+
+        Read only. True while ``restored_hold(now_utc)`` is valid and no plan
+        round has been evaluated since the restore. The status is short-lived:
+        the coordinator ends it (``end_restoration``) once the first valid plan
+        round has been judged, and it ends when the stored end passes.
+        """
+        return self._restoration_open and self.restored_hold(now_utc) is not None
+
+    def end_restoration(self) -> None:
+        """End the restoration status after the first evaluated plan round."""
+        self._restoration_open = False
+
+    def renew_restored_hold(
+        self, now_utc: float, anchor_utc: float | None = None
+    ) -> bool:
+        """Renew a restored hold once, when its stored end is reached (#3798).
+
+        Plan-less rounds only; reads stored fields, never a plan. A hold has at
+        most two windows without a plan: the original one (at most 12 h after
+        its anchor) and ONE renewal that runs 12 h from the stored end, so never
+        more than 24 h after the original anchor. Needs the restored target,
+        a held level equal to the level last written, and an end that is
+        reached but not older than one window. Writes nothing.
+        """
+        if (
+            self._restored_target is None
+            or self._restored_until_utc is None
+            or self._fin_renewals >= 1
+            or self._fin_level is None
+            or self._fin_level != self._real.last_level
+            or now_utc < self._restored_until_utc
+        ):
+            return False
+        new_until = self._restored_until_utc + FINANCIAL_MAX_RAISE_S
+        if anchor_utc is not None:
+            new_until = min(new_until, anchor_utc + 2 * FINANCIAL_MAX_RAISE_S)
+        if not 0 < new_until - now_utc <= FINANCIAL_MAX_RAISE_S:
+            return False
+        self._restored_until_utc = new_until
+        self._fin_until_utc = new_until
+        self._fin_renewals = 1
+        return True
 
     @staticmethod
     def _restore_write_log(raw: Any) -> list[dict[str, Any]]:
@@ -775,6 +873,8 @@ class BackupReserveWriter:
                 ):
                     skips[key] = val
         self._real.hold_skips_today = skips
+        self.last_hold_benefit = self._parse_hold_benefit(raw.get("last_hold_benefit"))
+        self.hold_benefit_unsaved = False
         last = raw.get("last_at")
         self._real.last_iso = last if isinstance(last, str) else None
         if self._real.last_iso is not None and age_s is not None and age_s >= 0:
@@ -1031,6 +1131,7 @@ class BackupReserveWriter:
         if target is not None:
             self._restored_target = None
             self._restored_until_utc = None
+            self._fin_renewals = 0
         elif self._restored_target is not None and now_utc is not None:
             left = (self._restored_until_utc or 0.0) - now_utc
             if 0 < left <= FINANCIAL_MAX_RAISE_S:
@@ -1048,6 +1149,7 @@ class BackupReserveWriter:
         )
         self._fin_capped = False
         if not active:
+            self._fin_renewals = 0
             self._remember_released(now_utc)
             self._fin_level = None
             self._fin_at = None
@@ -1288,6 +1390,56 @@ class BackupReserveWriter:
         self._mismatch_level = level
         self.reason = self._mismatch_reason()
 
+    @staticmethod
+    def _parse_hold_benefit(raw: Any) -> dict[str, Any] | None:
+        """A valid stored hold benefit, or None for anything corrupt."""
+        if not isinstance(raw, dict):
+            return None
+        target = raw.get("target")
+        benefit = raw.get("benefit_eur")
+        at = raw.get("at")
+        if (
+            isinstance(target, bool)
+            or not isinstance(target, (int, float))
+            or not math.isfinite(target)
+            or isinstance(benefit, bool)
+            or not isinstance(benefit, (int, float))
+            or not math.isfinite(benefit)
+        ):
+            return None
+        return {
+            "target": int(target),
+            "benefit_eur": round(float(benefit), 2),
+            "at": at if isinstance(at, str) else None,
+        }
+
+    def note_hold_benefit(
+        self, target: Any, benefit_eur: Any, at: str | None = None
+    ) -> None:
+        """Remember the benefit of the hold handed over (invalid values ignored).
+
+        Sets ``hold_benefit_unsaved`` only when the rounded benefit or the
+        target changed; the runner stores it and clears the flag.
+        """
+        new = self._parse_hold_benefit(
+            {
+                "target": target,
+                "benefit_eur": benefit_eur,
+                "at": at or datetime.now(UTC).isoformat(),
+            }
+        )
+        if new is None:
+            return
+        old = self.last_hold_benefit
+        changed = (
+            old is None
+            or old["target"] != new["target"]
+            or old["benefit_eur"] != new["benefit_eur"]
+        )
+        if changed:
+            self.last_hold_benefit = new
+            self.hold_benefit_unsaved = True
+
     def note_hold_skip(
         self,
         reason: str,
@@ -1418,6 +1570,18 @@ class BackupReserveWriter:
             return None
         return math.floor(min(self._fin_target, soc))
 
+    def _would_be_worthy_block(self) -> dict[str, Any]:
+        observed = self.would_be_worthy_observation
+        if isinstance(observed, dict):
+            return dict(observed)
+        return {
+            "worthy": None,
+            "would_be_worthy": None,
+            "reason": "not_evaluated",
+            "hold_value_eur": None,
+            "steers_nothing": True,
+        }
+
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         """The ``backup_reserve`` diagnostics block (no entity ids, no secrets)."""
         ref = now if now is not None else self._now
@@ -1467,6 +1631,7 @@ class BackupReserveWriter:
             "writes_today_financial_end": self._real.financial_end_today,
             "writes_today_financial_reassert": self._real.financial_reassert_today,
             "writes_total": self._real.total,
+            "would_be_worthy": self._would_be_worthy_block(),
             "financial_hold_available": self.financial_hold_available,
             "financial_writes_remaining": self.financial_writes_remaining,
             "financial_slots_reserved": FINANCIAL_RESTORE_RESERVED_WRITES,
@@ -1481,6 +1646,11 @@ class BackupReserveWriter:
                     else []
                 ),
             },
+            "last_hold_benefit": (
+                dict(self.last_hold_benefit)
+                if self.last_hold_benefit is not None
+                else None
+            ),
             # Raw last handover target: can be stale (restored) or above the SoC.
             "financial_target": self._fin_target,
             # The level allowed now: floor(min(raw target, last SoC)).
@@ -1508,6 +1678,42 @@ class BackupReserveWriter:
             "reason": self.reason,
             "time_period_flag": self.time_period_flag,
         }
+
+
+def would_be_worthy(
+    protects: bool,
+    plan_benefit: Any,
+    hold_value: Any,
+    window_seconds: float,
+) -> dict[str, Any]:
+    """The live worthy rule and the same rule with the hold value as a benefit.
+
+    Pure and shadow only. ``worthy`` is the live rule (``protects`` or the plan
+    benefit over the threshold across a long enough window); ``would_be_worthy``
+    adds the hold value as a second benefit input. ``reason`` names why the
+    shadow had no hold value (``None`` when it had one).
+    """
+    window_ok = window_seconds >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+    live = bool(protects) or (
+        isinstance(plan_benefit, float)
+        and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
+        and window_ok
+    )
+    held = (
+        float(hold_value)
+        if isinstance(hold_value, (int, float)) and not isinstance(hold_value, bool)
+        else None
+    )
+    shadow = live or (
+        held is not None and held >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR and window_ok
+    )
+    return {
+        "worthy": live,
+        "would_be_worthy": shadow,
+        "reason": None if held is not None else "no_hold_value",
+        "hold_value_eur": held,
+        "steers_nothing": True,
+    }
 
 
 def reserve_holds_soc(

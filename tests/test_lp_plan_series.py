@@ -93,10 +93,10 @@ def attrs(view: LpPlanView | None) -> dict:
     return description().attributes_fn(fake_coordinator(view))
 
 
-def test_a_192_step_plan_gives_192_rows_with_exactly_the_twelve_keys():
+def test_a_192_step_plan_gives_192_rows_with_exactly_the_fourteen_keys():
     rows = lp_series_rows(make_view(192), _Limits())
     assert len(rows) == 192
-    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 12 for r in rows)
+    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 14 for r in rows)
     assert datetime.fromisoformat(rows[0]["start"]) == ANCHOR
     assert rows[0]["start"].endswith("+00:00")
     assert rows[1]["start"] == "2030-01-10T00:15:00+00:00"
@@ -125,14 +125,14 @@ def test_the_entity_is_the_unrecorded_class_and_excludes_quarters():
     assert isinstance(entity, AlphaEmsUnrecordedSensor)
 
 
-@pytest.mark.parametrize(("count", "total_limit"), [(192, 60000), (384, 100000)])
+@pytest.mark.parametrize(("count", "total_limit"), [(192, 60000), (384, 120000)])
 def test_recorded_attributes_fit_the_recorder_and_the_total_stays_bounded(
     count, total_limit
 ):
     full = attrs(make_view(count))
     recorded = {k: v for k, v in full.items() if k not in UNRECORDED_ATTRIBUTES}
     assert len(json.dumps(recorded, separators=(",", ":"))) < 16384
-    assert len(json.dumps(full, separators=(",", ":"))) < 100000
+    assert len(json.dumps(full, separators=(",", ":"))) < total_limit
     assert full["plan_source"] == "lp" and full["basis"] == "lp_plan"
     assert full["step_minutes"] == 15
     assert "charging" in full["battery_kw_sign"]
@@ -1141,7 +1141,7 @@ def test_the_sensor_reserve_reads_target_pct_not_the_policy_floor(
         ),
     )
     coord.backup_reserve = SimpleNamespace(target_pct=target)
-    assert sensor_module._effective_reserve_percent(coord) == target
+    assert sensor_module._realised_reserve_percent(coord) == target
     covered = target >= 50.0
     row = sensor_module._lp_series(coord)[0]
     assert row["reason"] == ("reserve_hold" if covered else "self_consume_estimate")
@@ -1149,8 +1149,41 @@ def test_the_sensor_reserve_reads_target_pct_not_the_policy_floor(
     assert power == (None if covered else -1.6)
     # The policy floor alone (below the start soc) never covers the row.
     coord.backup_reserve = SimpleNamespace(target_pct=None)
-    assert sensor_module._effective_reserve_percent(coord) is None
+    assert sensor_module._realised_reserve_percent(coord) is None
     assert sensor_module._lp_series(coord)[0]["reason"] == "self_consume_estimate"
+
+
+@pytest.mark.parametrize(
+    ("emergency", "write_floor"), [("off", 30.0), ("on", 30.0), ("raised", 45.0)]
+)
+@pytest.mark.parametrize(
+    ("readback", "last_level", "target", "reason", "power"),
+    [
+        (60.0, 20.0, 20.0, "reserve_hold", None),  # read-back wins
+        (None, 60.0, 20.0, "reserve_hold", None),  # last written level
+        (None, None, 60.0, "reserve_hold", None),  # target_pct
+        (20.0, 60.0, 60.0, "self_consume_estimate", -1.6),  # low read-back wins
+    ],
+)
+def test_the_series_reason_reads_the_realised_reserve_in_every_reserve_state(
+    monkeypatch, emergency, write_floor, readback, last_level, target, reason, power
+):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = _modelled_coordinator(_carry_view(), _record(START0))  # starts at 50 %
+    coord.battery_plan = SimpleNamespace(
+        state=SimpleNamespace(limits=_Limits()),
+        reserve=SimpleNamespace(
+            effective_min_soc_percent=15.0,
+            rounded_write_floor_percent=write_floor,
+        ),
+    )
+    coord.backup_reserve = SimpleNamespace(
+        readback_pct=readback,
+        _real=SimpleNamespace(last_level=last_level),
+        target_pct=target,
+    )
+    assert sensor_module._lp_series(coord)[0]["reason"] == reason
+    assert sensor_module._self_consume_power_kw(coord) == power
 
 
 # --- #3102: the series is built once per distinct set of inputs ---------------
@@ -1393,7 +1426,7 @@ def test_a_new_view_or_changed_input_rebuilds_the_series_once(monkeypatch):
     coord.hold_execution_record = _record(START0)
     sensor_module._self_consume_power_kw(coord)
     assert calls["rows"] == 4
-    monkeypatch.setattr(sensor_module, "_effective_reserve_percent", lambda c: 42.0)
+    monkeypatch.setattr(sensor_module, "_realised_reserve_percent", lambda c: 42.0)
     for _ in range(2):
         sensor_module._self_consume_power_kw(coord)
     assert calls["rows"] == 5
@@ -1421,7 +1454,7 @@ def test_planned_kw_equals_the_direct_series_for_natural_quarters(
         hold_execution=coord.hold_execution_record,
         max_discharge_kw=getattr(coord.config, "battery_max_discharge_kw", None),
         executed_floor_percent=None,
-        effective_reserve_percent=sensor_module._effective_reserve_percent(coord),
+        effective_reserve_percent=sensor_module._realised_reserve_percent(coord),
         financial_cap=sensor_module._financial_cap_active(coord),
     )
     k = sensor_module._lp_current_index(view)
@@ -1448,7 +1481,7 @@ def test_planned_kw_equals_the_direct_series_for_a_modelled_hold_and_no_plan(
         hold_execution=coord.hold_execution_record,
         max_discharge_kw=3.0,
         executed_floor_percent=None,
-        effective_reserve_percent=sensor_module._effective_reserve_percent(coord),
+        effective_reserve_percent=sensor_module._realised_reserve_percent(coord),
         financial_cap=sensor_module._financial_cap_active(coord),
     )
     assert direct[0]["action"] == "self_consume"
@@ -1457,3 +1490,34 @@ def test_planned_kw_equals_the_direct_series_for_a_modelled_hold_and_no_plan(
     )
     empty = _memo_coordinator(None, None)
     assert sensor_module._self_consume_power_kw(empty) is None
+
+
+def test_soc_start_is_measured_for_row_0_and_previous_end_after_that():
+    view = make_view(16)
+    rows = lp_series_rows(view, _Limits())
+    assert rows[0]["soc_start_kwh"] == round(view.soc0_kwh, 3)
+    assert rows[0]["soc_start_pct"] == round(_Limits().soc_for_energy(view.soc0_kwh), 3)
+    for prev, row in pairwise(rows):
+        assert row["soc_start_kwh"] == prev["soc_kwh"]
+        assert row["soc_start_pct"] == prev["soc_pct"]
+
+
+def test_soc_start_pct_is_none_without_limits():
+    rows = lp_series_rows(make_view(4), None)
+    assert all(r["soc_start_pct"] is None for r in rows)
+    assert rows[0]["soc_start_kwh"] == round(make_view(4).soc0_kwh, 3)
+
+
+def test_soc_basis_attribute_is_published():
+    assert attrs(make_view(4))["soc_basis"] == "end_of_quarter_dc"
+
+
+def test_soc_start_chain_holds_for_a_hold_overlay_row():
+    view = _hold_view(0.5, 0.1)
+    rows = lp_series_rows(
+        view, _Limits(), hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    assert rows[0]["action"] == "self_consume"
+    assert rows[0]["soc_start_kwh"] == round(view.soc0_kwh, 3)
+    for prev, row in pairwise(rows):
+        assert row["soc_start_kwh"] == prev["soc_kwh"]

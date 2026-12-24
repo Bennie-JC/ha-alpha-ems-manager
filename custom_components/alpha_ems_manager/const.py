@@ -12,8 +12,6 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Final
 
-from .register_probe import PROBE_INTERVAL_SECONDS
-
 DOMAIN: Final = "alpha_ems_manager"
 NAME: Final = "Alpha EMS Manager"
 
@@ -292,18 +290,29 @@ RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
 # Finance day store: one sealed row per local day, own key and version.
 FINANCE_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.finance_days"
-FINANCE_DAY_STORAGE_VERSION: Final = 1
+FINANCE_DAY_STORAGE_VERSION: Final = 2
 FINANCE_DAY_SAVE_DELAY: Final = 30
 FINANCE_DAY_RETENTION_DAYS: Final = 400
 DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
 DECISION_DAY_STORAGE_VERSION: Final = 1
 DECISION_DAY_SAVE_DELAY: Final = 30
+
+# Battery purchase-value inventory (sunk cost, display only).
+PURCHASE_VALUE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.purchase_value"
+#: 2: grid bucket + PV bucket + missed export value (1: single bucket).
+PURCHASE_VALUE_STORAGE_VERSION: Final = 2
+PURCHASE_VALUE_SAVE_DELAY: Final = 30
+#: A restored SoC further from the measured one than this share of the battery
+#: capacity makes the inventory unknown (``soc_mismatch``).
+PURCHASE_VALUE_SOC_TOLERANCE_FRACTION: Final = 0.10
 #: Rows are never dropped below this many stored days, not even for the byte cap.
 DECISION_DAY_MIN_RETENTION_DAYS: Final = 90
 DECISION_DAY_RETENTION_DAYS: Final = 120
-#: Hard cap of the serialised document and of one serialised row.
-DECISION_DAY_MAX_BYTES: Final = 262144
-DECISION_DAY_MAX_ROW_BYTES: Final = 1536
+#: Hard cap of the serialised document and of one serialised row. The row cap
+#: leaves room for ``MAX_HOLDS_PER_DAY`` settled holds (about 250 bytes each);
+#: the document cap keeps 120 full rows.
+DECISION_DAY_MAX_BYTES: Final = 1048576
+DECISION_DAY_MAX_ROW_BYTES: Final = 8192
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
@@ -333,7 +342,8 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: options into ``options["_retired_options"]``.
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
-CONFIG_ENTRY_MINOR_VERSION: Final = 12
+#: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
+CONFIG_ENTRY_MINOR_VERSION: Final = 13
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -810,8 +820,15 @@ CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
 CONF_EV_PLANNING_ENABLED: Final = "ev_planning_enabled"
 CONF_EV_CHARGER_ENTITY: Final = "ev_charger_entity"
 CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
+#: Optional charger window in local time (both set to apply; see ems/ev/const.py).
+CONF_EV_WINDOW_START: Final = "ev_window_start"
+CONF_EV_WINDOW_END: Final = "ev_window_end"
 CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
+#: Optional sensor with the age of the car's own data (timestamp or number).
+CONF_EV_SOC_AGE_ENTITY: Final = "ev_soc_age_entity"
+#: Optional sensor with the car's own plug state (informational comparison only).
+CONF_EV_PLUG_ENTITY: Final = "ev_plug_entity"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
@@ -1453,16 +1470,6 @@ CONTROL_STATE_OPTIONS: Final = (
 
 # --- Phase 4: configuration keys ----------------------------------------------
 
-#: **Retired in beta.33. Kept only to name the key, never to read it.**
-#:
-#: It was offered as "Command duration" and never reached the Live Dispatch
-#: duration register: see :data:`CONTROL_HORIZON_MINUTES` below for why. The
-#: constant survives so the migration tests can name the stored key without
-#: spelling the string, and so a reader grepping for it lands on this note rather
-#: than on nothing. Nothing in the runtime reads a value under this key, and
-#: nothing deletes one either -- a stored value is left exactly where the user's
-#: last save put it.
-CONF_CONTROL_HORIZON_MINUTES: Final = "control_horizon_minutes"
 #: How far below the live house load a discharge command must stay, in percent.
 CONF_CONTROL_EXPORT_MARGIN_PERCENT: Final = "control_export_margin_percent"
 #: Whether the user has enabled real execution.
@@ -1582,20 +1589,11 @@ FLOOR_HOLD_RENEW_SLACK_SECONDS: Final = 5
 #: EMS is not steering). Returned by the attempt and kept for diagnosis; retry,
 #: block reasons and repair notices belong to the failure handling, not here.
 FLOOR_ENFORCE_WRITTEN: Final = "written"
-FLOOR_ENFORCE_HELD: Final = "held"
-FLOOR_ENFORCE_NOT_OWN_MODE: Final = "not_own_mode"
-FLOOR_ENFORCE_NO_FLOOR: Final = "no_floor"
 #: A floor applies but the inverter discharge cutoff cannot be read back, so no
 #: hold is written (it could land below the inverter cutoff).
 FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
-#: A running run's recorded cutoff is below the raised wanted floor and SoC is
-#: within the re-arm margin of it: the run was stopped so the hold takes over.
-FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
-#: The inverter's own backup reserve is the one guard (fresh matching read-back):
-#: the EMS writes and renews no reserve or floor hold, an own hold is released.
-FLOOR_ENFORCE_INVERTER_GUARDS: Final = "inverter_guards_reserve"
 # D-0387: no dispatch mode is proven emergency-power-safe, so an explicit LP
 # hold row never writes or renews a dispatch (it runs as self-consumption).
 FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN: Final = "financial_hold_disabled_eps_unproven"
@@ -1603,10 +1601,6 @@ FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN: Final = "financial_hold_disabled_eps_unpro
 #: is written, and a running hold or run is stopped.
 FLOOR_ENFORCE_OUTAGE: Final = "outage_active"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
-FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
-FLOOR_ENFORCE_FAILED: Final = "send_failed"
-#: Not attempted: the backoff after a failed attempt has not passed yet.
-FLOOR_ENFORCE_BACKOFF: Final = "backoff"
 
 #: Repair issue (and translation key) of a failed reserve floor enforcement.
 RESERVE_ENFORCEMENT_ISSUE_ID: Final = "reserve_enforcement_failed"
@@ -4545,7 +4539,6 @@ DEADMAN_SHORT_RETRY: Final = timedelta(hours=1)
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"
 EXECUTION_STOP_QUARTER_EXPIRED: Final = "quarter_expired"
 EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN: Final = "quarter_progress_unknown"
-EXECUTION_STOP_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
 
 #: The clamp that bound an export setpoint, in the documented order.
 DISPATCH_LIMIT_MAX_DISCHARGE: Final = "inverter_discharge"
@@ -6336,7 +6329,6 @@ DEFAULT_PROBE_UNIT: Final = 1
 #: Seconds between two probe rounds (advanced option, read only). The default is
 #: the single constant of the probe module.
 CONF_PROBE_INTERVAL: Final = "probe_interval"
-DEFAULT_PROBE_INTERVAL: Final = PROBE_INTERVAL_SECONDS
 PROBE_INTERVAL_MIN: Final = 60
 PROBE_INTERVAL_MAX: Final = 900
 #: Managed AlphaESS backup reserve writer. Off by default. In this release the
@@ -6348,6 +6340,10 @@ DEFAULT_MANAGED_BACKUP_RESERVE: Final = False
 #: guards the reserve (fresh matching read-back). On by default.
 CONF_INVERTER_GUARDS_RESERVE: Final = "inverter_guards_reserve"
 DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
+#: Let the hold value count in the worthy-hold rule, so a worthy hold may take
+#: the last raise slot. Off by default; the caps and spacing stay as they are.
+CONF_HOLD_VALUE_WORTHY: Final = "hold_value_worthy"
+DEFAULT_HOLD_VALUE_WORTHY: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

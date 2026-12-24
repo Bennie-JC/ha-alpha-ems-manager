@@ -669,41 +669,6 @@ class ForecastHistoryStore:
         row = self.days.get(day)
         return row is not None and fingerprint in row.economic_fingerprints
 
-    def add_economic_snapshot(self, snapshot: EconomicSnapshot) -> bool:
-        """Persist an economic plan, unless its inputs are already recorded.
-
-        Change-triggered by input fingerprint, like all four families before it.
-        The plan itself moves every quarter-hour -- its horizon starts at the next
-        boundary -- so a digest over the *answer* would store ninety-six documents
-        a day and break the rule that an unchanged refresh costs no I/O.
-        """
-        day = snapshot.target_day
-        if not self.writable(day):
-            return False
-        if self.has_economic_fingerprint(day, snapshot.fingerprint):
-            return False
-
-        row = self.days.setdefault(day, DayIndexRow())
-        if len(row.economic_fingerprints) >= FORECAST_MAX_SNAPSHOTS_PER_TARGET:
-            self.snapshot_cap_hits += 1
-            _LOGGER.warning(
-                "Forecast history already holds %d economic snapshots for %s, "
-                "which is the per-day ceiling, so this plan is not being "
-                "recorded. The records already kept are unaffected",
-                len(row.economic_fingerprints),
-                day.isoformat(),
-            )
-            return False
-
-        partition = self._partitions[month_key(day)]
-        partition.economic_snapshots.setdefault(day, []).append(snapshot)
-        partition.dirty = True
-
-        row.economic_fingerprints.append(snapshot.fingerprint)
-        self.months.add(month_key(day))
-        self._index_dirty = True
-        return True
-
     def reserve_snapshots(self, day: date) -> list[ReserveSnapshot]:
         """Return the reserve requirements recorded for a target day."""
         partition = self._partitions.get(month_key(day))

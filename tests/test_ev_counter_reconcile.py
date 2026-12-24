@@ -11,7 +11,10 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_mock_service,
+)
 
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.ems.energy.load_flow import quarter_base_kwh
@@ -85,6 +88,7 @@ async def test_base_is_house_minus_integrated_ev_not_counter(
     recon = _today(coordinator, start)
     assert recon["registered_kwh_today"] == pytest.approx(3.0, abs=0.1)
     assert recon["counter_delta_kwh_today"] == pytest.approx(61 * 10 / 60, abs=0.01)
+    assert recon["counter_delta_reason"] is None
 
 
 async def test_counter_reset_never_goes_negative(hass, setup_integration) -> None:
@@ -109,11 +113,13 @@ async def test_missing_counter_leaves_registered_correct(
     recon = _today(coordinator, start)
     assert recon["registered_kwh_today"] == pytest.approx(3.0, abs=0.1)
     assert recon["counter_delta_kwh_today"] is None
+    assert recon["counter_delta_reason"] == "no_reading_today"
 
     coordinator, start = await _setup(hass, setup_integration, counter=False)
     _drive(hass, coordinator, start, 61, lambda m: "7")
     recon = _today(coordinator, start)
     assert recon["counter_delta_kwh_today"] is None
+    assert recon["counter_delta_reason"] == "energy_entity_unset"
     assert recon["registered_kwh_today"] == pytest.approx(3.0, abs=0.1)
 
 
@@ -146,3 +152,13 @@ def test_tracker_ignores_invalid_and_resets_per_day() -> None:
         tracker.add_reading(day, value)
     assert tracker.delta_kwh(day) == pytest.approx(4.0)
     assert tracker.delta_kwh(date(2026, 6, 3)) is None
+
+
+async def test_reason_reconcile_calls_no_service(hass, setup_integration) -> None:
+    """AC-4: reporting the reason never notifies or calls a service."""
+    coordinator, start = await _setup(hass, setup_integration, counter=False)
+    calls = async_mock_service(hass, "persistent_notification", "create")
+    _drive(hass, coordinator, start, 5, lambda m: None)
+    recon = _today(coordinator, start)
+    assert recon["counter_delta_reason"] == "energy_entity_unset"
+    assert calls == []
