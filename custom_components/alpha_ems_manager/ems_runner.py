@@ -136,6 +136,7 @@ from .ems.ev.const import (
 )
 from .ems.ev.expectation import session_expectation
 from .ems.ev.health import assess_reading
+from .ems.ev.learn import learned_kwh_per_pct
 from .ems.ev.limits import max_deliverable_kwh
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
 from .ems.ev.plan_view import (
@@ -3234,6 +3235,7 @@ class ShadowRunner:
     _ev_power_cap_source: str | None = None
     _ev_power_cap_w: float | None = None
     _ev_window_source: str = "none"
+    _ev_need_kwh_per_pct: float | None = None
     #: Option key that decided the connected state of the last cycle, else ``None``.
     _ev_connected_source: str | None = None
     #: Charger-versus-plug disagreement timer (in memory only).
@@ -4519,6 +4521,7 @@ class ShadowRunner:
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
                 "window_source": self._ev_window_source,
+                "need_kwh_per_pct": self._ev_need_kwh_per_pct,
                 "connected_source": self._ev_connected_source,
                 "connection_mismatch_s": self._ev_mismatch_s,
                 "source_disagreement": self._ev_source_disagreement,
@@ -4922,6 +4925,7 @@ class ShadowRunner:
                 self.ev_reason = REASON_OUTAGE
                 self.ev_source = None
                 self._ev_spec = None
+                self._ev_need_kwh_per_pct = None
                 self._ev_side = None
                 return inputs
             options = ev_options(coordinator)
@@ -4963,6 +4967,18 @@ class ShadowRunner:
             ev = ev_spec_from_state(
                 options, state, now, steps=problem.steps, step_hours=problem.step_h
             )
+            if not ev_write_allowed(options):
+                # Shadow only: the learned efficiency never reaches the LP.
+                learned = self._learned_kwh_per_pct(coordinator, options)
+                if learned is not None:
+                    ev = ev_spec_from_state(
+                        options,
+                        state,
+                        now,
+                        steps=problem.steps,
+                        step_hours=problem.step_h,
+                        learned_kwh_per_pct=learned,
+                    )
             if state is not None and (
                 ev.reason == REASON_ALREADY_AT_TARGET
                 or (ev.spec is not None and ev.spec.required_kwh <= 1e-6)
@@ -4973,12 +4989,14 @@ class ShadowRunner:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
             self._ev_spec = None
+            self._ev_need_kwh_per_pct = None
             self._ev_side = None
             return inputs
         self._ev_side = None
         self._ev_power_cap_source = ev.power_cap_source
         self._ev_power_cap_w = ev.power_cap_w
         self._ev_window_source = ev.window_source
+        self._ev_need_kwh_per_pct = ev.need_kwh_per_pct
         self.ev_reason = ev.reason
         self.ev_source = ev.source
         self._ev_spec = ev.spec
@@ -5184,6 +5202,21 @@ class ShadowRunner:
         self.shadow_value = self._shadow_value(problem, plan, live_plan)
 
     @staticmethod
+    def _learned_kwh_per_pct(
+        coordinator: Any, options: Mapping[str, Any]
+    ) -> float | None:
+        """Learned grid kWh per SoC point (shadow need only); ``None`` if unknown."""
+        try:
+            eff = options.get(ev_c.CONF_EV_CHARGE_EFFICIENCY)
+            return learned_kwh_per_pct(
+                getattr(coordinator, "ev_sessions", None),
+                options.get(ev_c.CONF_EV_BATTERY_KWH),
+                ev_c.DEFAULT_EV_CHARGE_EFFICIENCY if eff is None else eff,
+            )
+        except Exception:
+            return None
+
+    @staticmethod
     def _learned_ev_kwh(coordinator: Any, now: datetime) -> float:
         """Learned EV kWh expected today from the charge sessions; 0 when unknown."""
         try:
@@ -5208,7 +5241,12 @@ class ShadowRunner:
         options = ev_options(coordinator)
         state = read_ev_state(coordinator.hass, options, now)
         ev = ev_spec_from_state(
-            options, state, now, steps=problem.steps, step_hours=problem.step_h
+            options,
+            state,
+            now,
+            steps=problem.steps,
+            step_hours=problem.step_h,
+            learned_kwh_per_pct=self._learned_kwh_per_pct(coordinator, options),
         )
         phases = ev_phase_count(options)
         rows = ev_phase_indices(phases)
@@ -5220,7 +5258,11 @@ class ShadowRunner:
         if not soc_problem and (spec is not None or ev.reason == REASON_NOT_CONNECTED):
             learned = self._learned_ev_kwh(coordinator, now)
         if spec is not None:
-            source = sj.NEED_SOURCE_DEPARTURE
+            source = (
+                ev_c.SOURCE_LEARNED_EFFICIENCY
+                if ev.source == ev_c.SOURCE_LEARNED_EFFICIENCY
+                else sj.NEED_SOURCE_DEPARTURE
+            )
             soft = spec.soft_target_kwh
             if soft is not None and learned > soft:
                 spec = replace(spec, soft_target_kwh=learned, required_kwh=learned)
