@@ -51,6 +51,7 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "ev_max_current_a",
         "ev_soc_entity",
         "ev_state_entity",
+        "ev_soc_age_entity",
         "ev_energy_added_entity",
         "ev_battery_kwh",
         "ev_min_soc",

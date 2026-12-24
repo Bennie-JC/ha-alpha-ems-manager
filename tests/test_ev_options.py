@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_SHADOW_JOINT_ENABLED,
+    CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONFIG_ENTRY_VERSION,
     DEFAULT_EV_PLANNING_ENABLED,
@@ -44,6 +45,7 @@ from custom_components.alpha_ems_manager.ems.ev.const import (
 )
 
 NEW_ENTITY_KEYS = {
+    CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
