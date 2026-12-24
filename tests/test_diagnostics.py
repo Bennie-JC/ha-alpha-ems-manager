@@ -1820,6 +1820,70 @@ async def test_control_device_keys_and_no_writes(
     assert "age_s" not in stored["device"]
 
 
+def _stale_execution_report(hass: HomeAssistant, coordinator: Any) -> dict:
+    stored = _stored_report(hass, coordinator, "2026-01-01T10:00:00+00:00")
+    stored["execution"] = {
+        "lifecycle": {"state": "starting"},
+        "ownership": {"state": "none"},
+        "last_successful_write": None,
+        "power": None,
+    }
+    return stored
+
+
+async def test_control_execution_overlays_live_lifecycle_and_ownership(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale stored execution block shows the live state; stored is untouched."""
+    coordinator = setup_integration.runtime_data
+    stored = _stale_execution_report(hass, coordinator)
+    execution_before = {**stored["execution"]}
+    coordinator.data = {**(coordinator.data or {}), "control": stored}
+    coordinator._lifecycle = "executing"
+    written = dt_util.utcnow()
+    coordinator._last_control_write = written
+    monkeypatch.setattr(
+        type(coordinator), "_ownership_now", lambda self, snapshot, now: "owned"
+    )
+
+    block = diagnostics_module._control_block(hass, coordinator)
+
+    execution = block["execution"]
+    assert execution["lifecycle"]["state"] == "executing"
+    assert execution["ownership"]["state"] == "owned"
+    assert execution["last_successful_write"] == written.isoformat()
+    assert dt_util.parse_datetime(execution["live_overlay_at"]) is not None
+    assert execution["power"] is None  # other stored keys are kept
+    # The stored report is not mutated.
+    assert coordinator.control_report is stored
+    assert stored["execution"] == execution_before
+    assert "live_overlay_at" not in stored["execution"]
+
+
+async def test_control_execution_overlay_failure_keeps_stored_block(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the overlay raises, the stored execution block is returned unchanged."""
+    coordinator = setup_integration.runtime_data
+    stored = _stale_execution_report(hass, coordinator)
+    coordinator.data = {**(coordinator.data or {}), "control": stored}
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("overlay failed")
+
+    monkeypatch.setattr(type(coordinator), "_live_execution_overlay", boom)
+
+    block = diagnostics_module._control_block(hass, coordinator)
+
+    assert block["execution"] is stored["execution"]
+    assert block["execution"]["lifecycle"]["state"] == "starting"
+    assert block["device"]["age_s"] == 0.0
+
+
 async def test_the_gate_report_stays_closed_whatever_the_allowlist_says(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
