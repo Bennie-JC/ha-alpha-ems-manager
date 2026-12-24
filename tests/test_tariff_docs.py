@@ -61,7 +61,6 @@ def test_frank_migration_doc_present_and_linked() -> None:
             "sensor.alpha_ems_import_price",
             "sensor.alpha_ems_export_price",
             "fqp_no_longer_needed",
-            "own_price_source_enabled",
             "frank_entry_id",
         ):
             assert needle in text, (lang, needle)

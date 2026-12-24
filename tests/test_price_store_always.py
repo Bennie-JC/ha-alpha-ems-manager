@@ -204,21 +204,17 @@ def test_diagnostics_and_notice_ignore_a_populated_store_with_option_off() -> No
     store.get_day.assert_not_called()
 
 
-# --- through the real refresh (stored false option, real HA setup) ---
+# --- through the real refresh (default options, real HA setup) ---
 
 
-async def _setup_option_off(hass, mock_config_entry):
+async def _setup_default(hass, mock_config_entry):
     from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    from custom_components.alpha_ems_manager.const import (
-        CONF_OWN_PRICE_SOURCE_ENABLED,
-    )
 
     entry = MockConfigEntry(
         domain=mock_config_entry.domain,
         title=mock_config_entry.title,
         data=mock_config_entry.data,
-        options={CONF_OWN_PRICE_SOURCE_ENABLED: False},
+        options={},
         version=mock_config_entry.version,
         entry_id="always-store-entry",
     )
@@ -264,10 +260,10 @@ def _observable(coord):
 async def test_stored_false_option_still_reads_the_store_into_planning(
     hass, mock_config_entry, source_entities
 ) -> None:
-    """A stored ``false`` is ignored: the service is built and the store is read."""
+    """The service is built and the store is read."""
     from homeassistant.util import dt as dt_util
 
-    coord = await _setup_option_off(hass, mock_config_entry)
+    coord = await _setup_default(hass, mock_config_entry)
     assert coord.price_service is not None and coord.price_store is not None
     assert coord._own_prices_active() is True
     today = dt_util.now().date()

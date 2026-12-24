@@ -19,7 +19,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_ENERGY_TAX_EUR_KWH,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_SUPPLIER_ID,
     CONF_TARIFF_RULES_FROM,
     DOMAIN,
@@ -99,7 +98,6 @@ async def _setup(
         title=base.title,
         data=base.data,
         options={
-            CONF_OWN_PRICE_SOURCE_ENABLED: True,
             CONF_SUPPLIER_ID: "",
             CONF_TARIFF_RULES_FROM: "2027-01-01",
             CONF_ENERGY_TAX_EUR_KWH: 0.10,

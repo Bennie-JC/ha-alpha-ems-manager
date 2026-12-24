@@ -63,7 +63,9 @@ from .forecast_helpers import NORMAL, local, refresh_at
 from .test_stage_b_command_path import CAMPAIGN, _dispatch_with_dry_run
 from .test_stage_b_runtime import prepared
 
-pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures(
+    "control_surface", "confirmed_tariffs", "supplier_price_path"
+)
 
 HUB = "alpha_hub"
 #: Synthetic, non-default level of the real emergency reserve (override option).
@@ -151,9 +153,6 @@ async def _cycle(
         if active
         else dict(BASE_OPTIONS)
     )
-    # The cycle is priced by the supplier (Frank) path, which only answers when
-    # the own price source is off.
-    options["own_price_source_enabled"] = False
     hub = FakeHub()
     hub.value = 90  # the register holds a level the writer must correct
     _Reader.hub = hub

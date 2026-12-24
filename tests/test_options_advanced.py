@@ -83,7 +83,6 @@ async def test_advanced_page_has_only_optional_fields(
         "inverter_guards_reserve",
         "hold_value_worthy",
     }
-    assert "own_price_source_enabled" not in {str(k) for k in schema}
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 
 

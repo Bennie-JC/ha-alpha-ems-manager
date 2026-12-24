@@ -42,7 +42,6 @@ from .const import (
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONFIG_ENTRY_MINOR_VERSION,
@@ -588,8 +587,8 @@ def _migrate_2_13_to_2_14(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     """
     options = dict(entry.options)
     data = dict(entry.data)
-    options.pop(CONF_OWN_PRICE_SOURCE_ENABLED, None)
-    data.pop(CONF_OWN_PRICE_SOURCE_ENABLED, None)
+    options.pop("own_price_source_enabled", None)
+    data.pop("own_price_source_enabled", None)
     hass.config_entries.async_update_entry(
         entry, data=data, options=options, minor_version=14
     )
