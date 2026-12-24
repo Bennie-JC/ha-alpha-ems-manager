@@ -42,6 +42,7 @@ async def test_diagnostics_report_every_documented_section(
     assert set(payload) == {
         "ems_shadow",
         "ev_sessions",
+        "ev_write",
         "entry",
         "options",
         "price_source",

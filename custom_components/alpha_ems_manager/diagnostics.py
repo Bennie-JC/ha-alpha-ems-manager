@@ -72,7 +72,7 @@ from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
-from .easee_write import EvWriteState
+from .easee_write import EvWriteState, easee_contract_report
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -4137,12 +4137,17 @@ async def async_get_config_entry_diagnostics(
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
     ev_write = getattr(ems_shadow, "ev_write", None)
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
+    report["ev_write"] = {
+        "contract": easee_contract_report(hass, ev_options(coordinator)),
+    }
     if last is not None:
-        report["ev_write"] = {
-            "status": last.status,
-            "detail": last.detail,
-            "restored_at": (
-                ev_write.restored_at.isoformat() if ev_write.restored_at else None
-            ),
-        }
+        report["ev_write"].update(
+            {
+                "status": last.status,
+                "detail": last.detail,
+                "restored_at": (
+                    ev_write.restored_at.isoformat() if ev_write.restored_at else None
+                ),
+            }
+        )
     return report
