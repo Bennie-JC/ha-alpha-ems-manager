@@ -142,7 +142,7 @@ def test_day_without_findings() -> None:
 def test_empty_sources_give_none_with_reason_never_zero() -> None:
     row = dr.build_decision_row("d", None, None, None)
     for name in dr.FIELDS:
-        if name in ("date", "schema", "reasons"):
+        if name in ("date", "schema", "reasons", "holds"):
             continue
         assert row[name] is None, name
         assert row["reasons"][name] in {"no_source"}, name
@@ -186,3 +186,35 @@ def test_hold_leak_quarter_counts_as_deviation() -> None:
     sections["execution"]["quarters"]["01:15"] = _q(0.0, -0.2, "hold_leak")
     row = dr.build_decision_row("2026-03-02", sections, FINANCE, EXTERNAL)
     assert row["deviation_quarters"] == base["deviation_quarters"] + 1 == 2
+
+
+# --- hold list (#3784) -----------------------------------------------------
+
+
+def _hold(n: int) -> dict:
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+        encode_settlement,
+    )
+
+    decision = HoldDecision(f"q{n}", f"q{n + 1}", 50.0, 50.0, 1.0)
+    return encode_settlement(HoldSettlement(decision, 1.0, 0.5, 0.5))
+
+
+def test_the_hold_cap_is_24_and_the_25th_drops_the_oldest() -> None:
+    assert dr.MAX_HOLDS_PER_DAY == 24
+    holds: list = []
+    for n in range(25):
+        holds = dr.append_hold(holds, _hold(n))
+    assert len(holds) == 24
+    assert [h["start_quarter"] for h in holds] == [f"q{n}" for n in range(1, 25)]
+
+
+def test_encode_row_caps_and_drops_invalid_holds() -> None:
+    raw = {"holds": [_hold(n) for n in range(30)] + ["junk", {"schema": 99}]}
+    row = dr.encode_row(raw)
+    assert len(row["holds"]) == 24
+    assert row["holds"][0]["start_quarter"] == "q6"
+    assert dr.encode_row({"holds": ["junk"]})["holds"] is None
+    assert dr.encode_row({})["holds"] is None
