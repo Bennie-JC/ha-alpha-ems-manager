@@ -988,3 +988,92 @@ async def test_legacy_row_without_boiler_fields_is_untouched(
     assert store.put_row("2026-12-01", later) is False
     assert store.get_row("2026-12-01") == before
     assert "boiler_kwh" not in store.get_row("2026-12-01")
+
+
+FLOWS = {
+    "import_kwh": 3.0,
+    "export_kwh": 1.0,
+    "load_kwh": 9.0,
+    "pv_kwh": 7.0,
+    "charge_dc_kwh": 2.0,
+    "discharge_dc_kwh": 1.5,
+}
+
+
+async def test_new_flow_fields_are_none_on_a_legacy_row(hass: HomeAssistant) -> None:
+    legacy = _row("2026-06-01")
+    for name in day_history.FLOW_FIELDS:
+        legacy.pop(name)
+    store = await _restart(hass)
+    assert store.put_row("2026-06-01", legacy)
+    decoded = day_history.decode_row(store.get_row("2026-06-01") or {})
+    assert decoded is not None
+    assert all(getattr(decoded, name) is None for name in day_history.FLOW_FIELDS)
+    fresh = day_history.decode_row(_row("2026-06-02"))
+    assert fresh is not None and fresh.complete == decoded.complete
+    assert fresh.planned_net_cost_eur == decoded.planned_net_cost_eur
+
+
+async def test_late_completion_fills_the_flows_from_the_sealed_day(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    store = await _restart(hass)
+    assert store.put_row(
+        WEAR_DAY,
+        day_history.encode_row(
+            day_history.build_day_row(
+                WEAR_DAY, "1.0.0", None, None, "", 1.0, None, None, flows={}
+            )
+        ),
+    )
+    row = store.get_row(WEAR_DAY)
+    assert row is not None and all(row[n] is None for n in FLOWS)
+    assert row["reasons"]["import_kwh"] == "no_input"
+    sealed = SimpleNamespace(
+        date=WEAR_DAY,
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=-0.4,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+        **FLOWS,
+    )
+    fake = SimpleNamespace(
+        finance_day_store=store,
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(sealed_days=lambda: (sealed,))
+        ),
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+    )
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(fake) == 1
+    done = store.get_row(WEAR_DAY)
+    assert done is not None
+    for name, value in FLOWS.items():
+        assert done[name] == value
+        assert name not in done["reasons"]
+    # ev, loss are not in the sealed day: they stay open; nothing is overwritten.
+    assert done["ev_kwh"] is None
+    store.put_row(WEAR_DAY, {**done, "import_kwh": 99.0})
+    assert store.get_row(WEAR_DAY)["import_kwh"] == 3.0
+    assert tuple(FLOWS) == mod.DAY_FLOW_FIELDS
+
+
+async def test_flow_fields_keep_unknown_future_keys_through_save(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    row = {**_row("2026-06-01"), **FLOWS, "future_key": {"a": 1}}
+    hass_storage[KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": row}},
+    }
+    store = await _restart(hass)
+    assert not store.read_only
+    store.put_row("2026-06-02", _row("2026-06-02"))
+    await store.async_flush()
+    saved = hass_storage[KEY]["data"]["days"]["2026-06-01"]
+    assert saved["future_key"] == {"a": 1} and saved["import_kwh"] == 3.0

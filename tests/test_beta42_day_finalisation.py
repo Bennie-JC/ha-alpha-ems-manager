@@ -1176,6 +1176,40 @@ async def test_sealed_row_with_a_failing_sum_check_is_still_stored(sealable) -> 
     assert row["reasons"]["sum_check"] == "sum_check_failed"
 
 
+async def test_sealing_stores_ev_boiler_and_conversion_loss_kwh(sealable) -> None:
+    """AC-2/AC-3: the real seal path writes the day's EV, boiler and loss kWh,
+    and a gap in a source gives None with a reason, never 0."""
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    store = coordinator.finance_day_store
+    limits = plan.state.limits
+    n = record.interval_count
+
+    record.ev = [0.1 + 0.01 * (i % 5) for i in range(n)]
+    record.role_kwh["boiler"] = [0.2 + 0.02 * (i % 3) for i in range(n)]
+    record.final_benefit = None
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = dict(store.get_row(iso))
+    assert row["ev_kwh"] == pytest.approx(sum(record.ev), abs=1e-9)
+    assert row["boiler_kwh"] == pytest.approx(sum(record.role_kwh["boiler"]), abs=1e-9)
+    loss = coordinator._conversion_loss(record, yesterday, limits)[0]
+    assert loss is not None and loss > 0
+    assert row["conversion_loss_kwh"] == pytest.approx(loss, abs=1e-9)
+
+    # A None quarter in the EV series, no boiler series and no loss source.
+    record.ev[3] = None
+    record.role_kwh.pop("boiler")
+    coordinator._conversion_loss = lambda *_a, **_k: (None, None)
+    record.final_benefit = None
+    store._days.pop(iso)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    gap = dict(store.get_row(iso))
+    for name in ("ev_kwh", "boiler_kwh", "conversion_loss_kwh"):
+        assert gap[name] is None, name
+        assert gap["reasons"][name], name
+
+
 async def test_sealing_adds_boiler_fields_and_changes_no_other_field(
     sealable, monkeypatch
 ) -> None:

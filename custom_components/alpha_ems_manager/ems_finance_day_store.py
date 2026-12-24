@@ -33,6 +33,7 @@ from .ems.insight.day_history import (
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
     EXTRA_FIELDS,
+    FLOW_FIELDS,
     REASON_NO_INPUT,
     REASON_SUM_CHECK_FAILED,
     SUM_CHECK_FAILED,
@@ -72,6 +73,7 @@ _LATE_FIELDS = (
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    *FLOW_FIELDS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -272,6 +274,13 @@ class FinanceDayStore:
             elif not isinstance(value, (int, float)) or not math.isfinite(value):
                 continue
             row[name] = value
+            old = row.get("reasons")
+            if (
+                name in FLOW_FIELDS
+                and isinstance(old, dict)
+                and old.get(name) == REASON_NO_INPUT
+            ):
+                del old[name]
             changed = True
         if reasons:
             row_reasons = row.setdefault("reasons", {})

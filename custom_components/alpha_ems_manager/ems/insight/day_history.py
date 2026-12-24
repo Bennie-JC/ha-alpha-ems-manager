@@ -58,6 +58,17 @@ AGGREGATE_EXTRA_FIELDS = (
     "net_result_eur",
     "conversion_loss_eur",
 )
+#: Measured day flows (kWh); stored on the row, never summed or required.
+FLOW_FIELDS = (
+    "import_kwh",
+    "export_kwh",
+    "load_kwh",
+    "pv_kwh",
+    "charge_dc_kwh",
+    "discharge_dc_kwh",
+    "ev_kwh",
+    "conversion_loss_kwh",
+)
 #: Information and check fields of the row. They are not part of
 #: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
 #: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
@@ -114,6 +125,10 @@ EXTRA_FIELDS = (
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    # Measured energy flows of the day (kWh): grid, house load, PV, EV, the
+    # battery on its DC side, and the modelled inverter conversion loss. They
+    # stay out of the required set, so ``complete`` never depends on them.
+    *FLOW_FIELDS,
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
 DICT_EXTRA_FIELDS = ("shadow_missed",)
@@ -138,6 +153,7 @@ _NO_REASON_EXTRAS = (
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    *FLOW_FIELDS,
 )
 REASON_MISSING = "missing"
 
@@ -229,6 +245,17 @@ class FinanceDay:
     boiler_kwh: float | None = None
     boiler_cost_eur: float | None = None
     boiler_flat_cost_eur: float | None = None
+    #: Measured flows of the day (kWh): grid import and export, house load, PV,
+    #: EV, battery charge and discharge on the DC side, and the modelled
+    #: conversion loss. ``None`` (with a reason) when not measured: never 0.
+    import_kwh: float | None = None
+    export_kwh: float | None = None
+    load_kwh: float | None = None
+    pv_kwh: float | None = None
+    charge_dc_kwh: float | None = None
+    discharge_dc_kwh: float | None = None
+    ev_kwh: float | None = None
+    conversion_loss_kwh: float | None = None
     #: Execution cost per fault cause (EUR); empty when none or unavailable.
     fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -456,6 +483,7 @@ def build_day_row(
     boiler_kwh: float | None = None,
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
+    flows: Mapping[str, float | None] | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -469,6 +497,8 @@ def build_day_row(
     The SoC endpoints and the stored-value rate are optional information.
     The last four are the sealed LP day's components and the information-only
     conversion loss; ``sum_check`` runs on them with the row's wear.
+    ``flows`` carries the measured day flows named in ``FLOW_FIELDS``; when given,
+    an open one gets the reason ``no_input``.
     ``fault_causes`` (see ``fault_causes_from_sections``) is kept as the known
     codes with finite values; ``fault_causes_reason`` is recorded when empty.
     """
@@ -505,6 +535,7 @@ def build_day_row(
         "boiler_kwh": _finite(boiler_kwh),
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),
+        **{name: _finite((flows or {}).get(name)) for name in FLOW_FIELDS},
     }
     if (
         extras["cash_saving_eur"] is not None
@@ -532,6 +563,11 @@ def build_day_row(
             reasons[name] = REASON_NO_INPUT
     if status == SUM_CHECK_FAILED:
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED
+    if flows is not None:
+        # A row sealed with flow sources names the open ones; an old row has none.
+        for name in (*FLOW_FIELDS, "boiler_kwh"):
+            if extras[name] is None:
+                reasons[name] = REASON_NO_INPUT
 
     causes = _clean_causes(fault_causes)
     if not causes and fault_causes_reason:

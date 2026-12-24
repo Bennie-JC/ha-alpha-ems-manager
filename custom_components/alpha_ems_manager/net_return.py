@@ -79,6 +79,45 @@ SEALED_DAYS_KEPT = 400
 SEAL_DEFER_MAX_REFRESHES = 12
 
 
+#: Optional measured day sums of a ``SealedDay`` (kWh).
+DAY_FLOW_FIELDS = (
+    "import_kwh",
+    "export_kwh",
+    "load_kwh",
+    "pv_kwh",
+    "charge_dc_kwh",
+    "discharge_dc_kwh",
+)
+
+
+def day_flow_sums(
+    flows: Iterable[StepFlow], incomplete_minutes: float
+) -> dict[str, float | None]:
+    """Measured sums of one day's steps; ``None`` for a day with a gap.
+
+    A day with unmeasured minutes, or a step without a discharge figure, gives
+    ``None`` for the affected sums: a partial sum is never reported as a day.
+    """
+    steps = list(flows)
+    if incomplete_minutes > 0 or not steps:
+        return dict.fromkeys(DAY_FLOW_FIELDS)
+    out: dict[str, float | None] = {
+        "import_kwh": sum(f.grid_import_kwh for f in steps),
+        "export_kwh": sum(f.grid_export_kwh for f in steps),
+        "load_kwh": sum(f.load_kwh for f in steps),
+        "pv_kwh": sum(f.pv_kwh for f in steps),
+        "charge_dc_kwh": None,
+        "discharge_dc_kwh": None,
+    }
+    if all(f.discharge_dc_kwh is not None for f in steps):
+        discharge = sum(f.discharge_dc_kwh for f in steps)
+        out["discharge_dc_kwh"] = discharge
+        out["charge_dc_kwh"] = max(
+            0.0, sum(f.throughput_dc_kwh for f in steps) - discharge
+        )
+    return out
+
+
 @dataclass(frozen=True)
 class SealedDay:
     """One finished local day of the LP net return, sealed in the store.
@@ -142,6 +181,14 @@ class SealedDay:
     soc_start_kwh: float | None = None
     soc_end_kwh: float | None = None
     stored_value_rate_eur_kwh: float | None = None
+    # Measured energy sums of the day (kWh), from the day's flow steps. ``None``
+    # in older documents and for a day with unmeasured minutes: never 0.
+    import_kwh: float | None = None
+    export_kwh: float | None = None
+    load_kwh: float | None = None
+    pv_kwh: float | None = None
+    charge_dc_kwh: float | None = None
+    discharge_dc_kwh: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -163,6 +210,9 @@ class SealedDay:
         if self.estimated_quarters is not None:
             extra["estimated_quarters"] = self.estimated_quarters
         for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
+            if getattr(self, name) is not None:
+                extra[name] = getattr(self, name)
+        for name in DAY_FLOW_FIELDS:
             if getattr(self, name) is not None:
                 extra[name] = getattr(self, name)
         return {
@@ -229,6 +279,12 @@ class SealedDay:
             if raw is not None and not _finite(raw):
                 raise ValueError(f"sealed day {name} is not finite")
             soc_fields.append(None if raw is None else float(raw))
+        flow_fields = []
+        for name in DAY_FLOW_FIELDS:
+            raw = data.get(name)
+            if raw is not None and (not _finite(raw) or raw < 0):
+                raise ValueError(f"sealed day {name} is not valid")
+            flow_fields.append(None if raw is None else float(raw))
         return cls(
             day,
             *numbers[:5],
@@ -242,6 +298,7 @@ class SealedDay:
             None if wear_rate is None else float(wear_rate),
             None if wear_inputs is None else dict(wear_inputs),
             *soc_fields,
+            *flow_fields,
         )
 
 
@@ -692,6 +749,14 @@ class NetReturnAccumulator:
             net = self._with_gap(period.net, [key], wear) or period.net
             gap = self._gap_tally.get(key, {})
             base = baseline.get(key)
+            sums = day_flow_sums(
+                (
+                    f
+                    for f in self._flows
+                    if f.start.astimezone(tz).strftime("%Y-%m-%d") == key
+                ),
+                missing,
+            )
             new.append(
                 SealedDay(
                     key,
@@ -713,6 +778,7 @@ class NetReturnAccumulator:
                     day_soc_start,
                     soc_after,
                     stored_value,
+                    **sums,
                 )
             )
         if new:

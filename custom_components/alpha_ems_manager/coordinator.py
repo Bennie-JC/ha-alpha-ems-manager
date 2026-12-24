@@ -894,6 +894,7 @@ from .frank_source import (
 from .frank_source import discover as discover_frank
 from .history_store import ForecastHistoryStore
 from .log_throttle import ThrottledLogger as _ThrottledLogger
+from .net_return import DAY_FLOW_FIELDS
 from .normalization import (
     PowerFlows,
     describe_power_problem,
@@ -1059,6 +1060,26 @@ def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
         return None, None, None
 
 
+def _day_ev_kwh(record: Any) -> float | None:
+    """EV kWh of one day: the sum of ``record.ev``, ``None`` if any quarter is.
+
+    A missing quarter, a non-finite value or a series shorter than the day
+    gives ``None``: a partial sum is never reported as the day.
+    """
+    series = getattr(record, "ev", None)
+    count = getattr(record, "interval_count", 0)
+    if not series or len(series) < count:
+        return None
+    total = 0.0
+    for value in series[:count]:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not math.isfinite(value):
+            return None
+        total += value
+    return total
+
+
 def _load_basis_offset(
     coordinator: Any, record: Any, day: date, limits: Any
 ) -> float | None:
@@ -1148,6 +1169,7 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
                 sealed, "stored_value_rate_eur_kwh", None
             ),
             "price_revaluation_eur": revaluation,
+            **{name: getattr(sealed, name, None) for name in DAY_FLOW_FIELDS},
         }
     return None
 
@@ -17905,7 +17927,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_end = sealed_values["soc_end_kwh"]
                 value_rate = sealed_values["stored_value_rate_eur_kwh"]
                 revaluation = sealed_values["price_revaluation_eur"]
-            _loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
+            loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
+            flows = {
+                **{name: (sealed_values or {}).get(name) for name in DAY_FLOW_FIELDS},
+                "ev_kwh": _day_ev_kwh(record),
+                "conversion_loss_kwh": loss_kwh,
+            }
             offset = _load_basis_offset(self, record, day, limits)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
@@ -17937,6 +17964,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_kwh=boiler[0],
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
+                flows=flows,
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.
@@ -17962,14 +17990,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             for iso in store.days():
                 row = store.get_row(iso)
-                if row is None or all(
-                    row.get(name) is not None for name in WEAR_COMPLETION_FIELDS
-                ):
+                if row is None:
+                    continue
+                wear_open = any(
+                    row.get(name) is None for name in WEAR_COMPLETION_FIELDS
+                )
+                flows_open = any(row.get(name) is None for name in DAY_FLOW_FIELDS)
+                if not (wear_open or flows_open):
                     continue
                 values = _sealed_day_values(self, iso)
                 if values is None:
                     continue
-                if store.complete_wear_fields(iso, values):
+                changed = wear_open and store.complete_wear_fields(iso, values)
+                if flows_open and store.complete_extra_fields(
+                    iso, {name: values.get(name) for name in DAY_FLOW_FIELDS}
+                ):
+                    changed = True
+                if changed:
                     done += 1
         except Exception as err:
             _LOGGER.warning("Finance wear completion failed: %s", err)
