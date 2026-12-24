@@ -878,8 +878,36 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
         boiler_status = f"fallback_{fallback}"
     else:
         boiler_status = BOILER_NO_FORECAST
+    mean_kw = (
+        round(sum(sum(q[:3]) for q in quarters) / (len(quarters) * 0.25), 3)
+        if quarters
+        else 0.0
+    )
+    try:
+        learned_days = len(
+            [
+                r
+                for r in storage_reader.learned_days(
+                    coordinator, before=dt_util.now().date()
+                )
+                if r.interval_count == SLOTS_PER_DAY
+            ]
+        )
+    except Exception:
+        learned_days = 0
+    try:
+        flex_names = sorted(
+            flex_roles(resolve_device_roles(entry_options(coordinator)))
+        )
+    except Exception:
+        flex_names = []
     return {
         "fallback_reason": fallback,
+        "mean_forecast_kw_next_24h": mean_kw,
+        "base_profile": {
+            "learned_days": learned_days,
+            "flex_roles_subtracted": flex_names,
+        },
         "heating_status": status if isinstance(status, str) else HEATING_TOO_FEW_DAYS,
         "heating_slope_kwh_per_k": _num(heating.get("slope_kwh_per_k")),
         "balance_temp_c": _num(heating.get("t_heat")),
