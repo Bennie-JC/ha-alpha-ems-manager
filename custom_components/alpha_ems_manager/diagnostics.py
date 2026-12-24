@@ -34,6 +34,7 @@ from .backup_reserve import (
 )
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
+    BOILER_HEATUP_BANDS_KEY,
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
     CONF_BATTERY_CAPACITY_KWH,
@@ -72,7 +73,7 @@ from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
-from .easee_write import EvWriteState
+from .easee_write import EvWriteState, easee_contract_report
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -1787,6 +1788,25 @@ def _boiler_thermal_report(state: Any) -> dict[str, Any]:
     }
 
 
+def _boiler_heatup_bands_report(state: Any) -> dict[str, Any]:
+    """Learned heat-up kWh per K for the low and high tank temperature band."""
+    raw = (
+        state.extra.get(BOILER_HEATUP_BANDS_KEY)
+        if isinstance(state, LearnedState)
+        else None
+    )
+    raw = raw if isinstance(raw, dict) else {}
+    out: dict[str, Any] = {"split_c": raw.get("split_c")}
+    for name in ("low", "high"):
+        band = raw.get(name)
+        band = band if isinstance(band, dict) else {}
+        out[name] = {
+            key: band.get(key)
+            for key in ("heat_kwh_el_per_k", "episodes", "confidence")
+        }
+    return out
+
+
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Learned daily energy per device role, with the resolved boiler and EV value.
 
@@ -1845,6 +1865,7 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         ),
         "boiler_power_levels": _boiler_power_levels_report(state),
         "boiler_thermal": _boiler_thermal_report(state),
+        "boiler_heatup_bands": _boiler_heatup_bands_report(state),
         "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
         "boiler_role": boiler_role_evidence(
             _store_records(coordinator),
@@ -3212,6 +3233,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "release_failed_at": None,
         "last_unload_path": None,
         "last_start_path": None,
+        "restored_hold_state": "none",
         "release_withheld": None,
         "mismatch": False,
         "armed": False,
@@ -4137,12 +4159,17 @@ async def async_get_config_entry_diagnostics(
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
     ev_write = getattr(ems_shadow, "ev_write", None)
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
+    report["ev_write"] = {
+        "contract": easee_contract_report(hass, ev_options(coordinator)),
+    }
     if last is not None:
-        report["ev_write"] = {
-            "status": last.status,
-            "detail": last.detail,
-            "restored_at": (
-                ev_write.restored_at.isoformat() if ev_write.restored_at else None
-            ),
-        }
+        report["ev_write"].update(
+            {
+                "status": last.status,
+                "detail": last.detail,
+                "restored_at": (
+                    ev_write.restored_at.isoformat() if ev_write.restored_at else None
+                ),
+            }
+        )
     return report

@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from homeassistant.helpers import device_registry as dr
+
 from .const import (
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_MAX_CURRENT_A,
@@ -308,3 +310,53 @@ async def async_write_ev_limit(
         state.last_written = currents
         state.written_at = now
     return _result(state, WriteResult(status, detail, data))
+
+
+def _schema_keys(entry: Any) -> set[str] | None:
+    """Field names of one service description, or None when unreadable."""
+    if isinstance(entry, dict) and isinstance(entry.get("fields"), dict):
+        return {str(k) for k in entry["fields"]}
+    schema = getattr(entry, "schema", None)
+    schema = getattr(schema, "schema", schema)
+    if isinstance(schema, dict):
+        return {str(getattr(k, "schema", k)) for k in schema}
+    return None
+
+
+def easee_contract_report(hass: Any, options: Any) -> dict[str, Any]:
+    """Read-only check of the Easee service contract and the target device.
+
+    Never calls a service, writes nothing and never raises: an internal error
+    gives ``checked: false`` with the exception type name.
+    """
+    try:
+        found = bool(hass.services.has_service("easee", "set_circuit_dynamic_limit"))
+        keys: set[str] | None = None
+        if found:
+            entry = (hass.services.async_services() or {}).get("easee", {})
+            keys = _schema_keys(entry.get("set_circuit_dynamic_limit"))
+        needed = ("device_id", *_PHASE_KEYS, "time_to_live")
+        missing = [] if keys is None else [k for k in needed if k not in keys]
+        device_id = (options or {}).get(CONF_EV_CHARGER_DEVICE)
+        device = None
+        if isinstance(device_id, str) and device_id.strip():
+            device = dr.async_get(hass).async_get(device_id.strip())
+        is_easee = None
+        if device is not None:
+            is_easee = any(i[0] == "easee" for i in (device.identifiers or ()))
+            if not is_easee:
+                entries = getattr(hass, "config_entries", None)
+                for entry_id in device.config_entries or ():
+                    cfg = entries.async_get_entry(entry_id) if entries else None
+                    if cfg is not None and cfg.domain == "easee":
+                        is_easee = True
+        return {
+            "checked": True,
+            "service_found": found,
+            "payload_keys_ok": (not missing) if found and keys is not None else None,
+            "missing_keys": missing,
+            "device_found": device is not None,
+            "device_is_easee": is_easee,
+        }
+    except Exception as err:  # diagnostics must never raise
+        return {"checked": False, "error": type(err).__name__}
