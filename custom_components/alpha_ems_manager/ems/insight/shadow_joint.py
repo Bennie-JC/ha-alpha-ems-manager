@@ -56,6 +56,10 @@ class ShadowJointResult:
     export_kwh: float | None = None
     dead_band_steps: int | None = None
     dead_band_kwh: float | None = None
+    #: Battery discharge above the house load without the EV, in EV quarters
+    #: (kWh and quarters); 0 for a plan that obeys the rule.
+    battery_to_car_kwh: float | None = None
+    battery_to_car_quarters: int | None = None
     need_source: str | None = None
     import_limit_kw: float | None = None
     import_limit_source: str | None = None
@@ -110,12 +114,37 @@ def dead_band(plan: Any, step_h: float, min_kw: float) -> tuple[int, float]:
     return steps, kwh
 
 
+def battery_to_car(plan: Any, load_kwh: Any, ev_threshold_kw: float = 1e-6):
+    """``(kWh, quarters)`` of discharge above the house load in EV quarters.
+
+    Per quarter ``max(0, discharge - house load without the EV)``, summed over
+    the quarters where the plan charges the EV.
+    """
+    ev = [i.kw for i in plan.intents.values() if getattr(i, "kind", None) == "ev"]
+    if not ev:
+        return 0.0, 0
+    kwh = 0.0
+    quarters = 0
+    for t, sp in enumerate(plan.steps):
+        if t >= len(load_kwh) or sum(col[t] for col in ev) <= ev_threshold_kw:
+            continue
+        excess = sp.discharge_ac_kwh - float(load_kwh[t])
+        if excess > 1e-6:
+            kwh += excess
+            quarters += 1
+    return kwh, quarters
+
+
 def from_plan(
-    plan: Any, step_h: float, min_kw: float | None = None
+    plan: Any,
+    step_h: float,
+    min_kw: float | None = None,
+    load_kwh: Any = None,
 ) -> ShadowJointResult:
     """Summarise a solved joint ``PlanResult``."""
     b = plan.breakdown
     steps, kwh = (None, None) if not min_kw else dead_band(plan, step_h, min_kw)
+    b2c = battery_to_car(plan, load_kwh) if load_kwh is not None else (None, None)
     return ShadowJointResult(
         STATUS_OK,
         None,
@@ -127,6 +156,8 @@ def from_plan(
         export_kwh=float(sum(s.export_kwh for s in plan.steps)),
         dead_band_steps=steps,
         dead_band_kwh=kwh,
+        battery_to_car_kwh=b2c[0],
+        battery_to_car_quarters=b2c[1],
     )
 
 

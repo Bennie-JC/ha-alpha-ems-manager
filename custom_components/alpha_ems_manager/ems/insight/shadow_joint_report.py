@@ -111,6 +111,8 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
                 if isinstance(steps, int) and not isinstance(steps, bool)
                 else None
             ),
+            "battery_to_car_kwh": _num(getattr(result, "battery_to_car_kwh", None)),
+            "battery_to_car_quarters": getattr(result, "battery_to_car_quarters", None),
             "need_source": getattr(result, "need_source", None),
             "import_limit_kw": _num(getattr(result, "import_limit_kw", None)),
             "import_limit_source": getattr(result, "import_limit_source", None),

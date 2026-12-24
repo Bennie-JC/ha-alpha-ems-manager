@@ -186,6 +186,7 @@ def test_shadow_joint_problem_adds_the_ev_and_keeps_the_base():
             loads=base.loads,
             load_phases=base.load_phases,
             max_import_kw=base.max_import_kw,
+            discharge_house_only_steps=base.discharge_house_only_steps,
         )
         == base
     )
