@@ -220,8 +220,8 @@ Notes:
   hold; a `self_consume` quarter keeps its negative value (the battery covers the house
   load).
 - **`quarters`** is a list with one entry per LP step over the full solver horizon, with
-  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price`, `action` and `reason`. `reason` is null for an executable quarter; an
+  `start`, `soc_start_pct`, `soc_start_kwh`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price`, `action` and `reason`. `soc_pct` and `soc_kwh` are the DC state at the END of the quarter (attribute `soc_basis` is `end_of_quarter_dc`); `soc_start_pct` and `soc_start_kwh` are the state at its start (the measured SoC for the first row, else the previous row's end). `reason` is null for an executable quarter; an
   export below the minimum delivery is shown as `self_consume` with reason
   `below_minimum_delivery`, because nothing is sold. It is not recorded in the
   history database.
@@ -358,7 +358,7 @@ These three sensors show what the EV plan does. They are unknown while EV planni
 `sensor.alpha_ems_ev_charge_plan` — timestamp
 
 When the next planned charge block starts. **Attributes:** `next_start`, `next_kwh` (grid
-energy of that block) and `planned_total_kwh` (grid energy of the plan until departure).
+energy of that block) and `planned_total_kwh` (grid energy of the plan until departure). While the charger reports `charging`, `next_start` is empty and `running_since` shows since when the session runs. `last_session` compares the newest recorded EV session with its plan (display only): `session_start` plus, per metric (`kwh`, `avg_kw`, `max_kw`, `start`, `end`, `duration_min`, `cost_eur`, `kwh_per_pct`), `planned`, `actual` and `delta` (actual minus planned). A session without a plan or without an actual value has `delta` `null` with a `reason`, never 0; `last_session` is `null` without any session. The 7/14/30-day windows of `performance_windows` carry the means per window as `ev_sessions` (see the diagnostics page).
 
 `sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
 
@@ -564,7 +564,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
-| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`. While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true) |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh` |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | the chosen destination of the next kWh (`battery`, `boiler`, `ev` or `export`) from the EV shadow joint solve; only created with the EV shadow joint solve option, and unknown (never 0) with `unavailable_reason` and `unavailable_reason_text` attributes unless the shadow result is `ok`. Attributes: `reason_en`, `reason_nl`, `runner_up`, a value per kWh for each alternative (the boiler value is the newest finance day's unsteered boiler cost per kWh, and `null` without boiler planning or a qualifying day) and the shadow plan totals; every field is listed in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Adds no notification |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |

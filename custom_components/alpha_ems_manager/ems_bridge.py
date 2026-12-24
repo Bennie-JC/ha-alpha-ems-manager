@@ -208,6 +208,9 @@ class BridgeSnapshot:
     max_export_kw: float | None = None
     # True while a Live net_export is known refused for a persistent reason (#2416).
     battery_export_blocked: bool = False
+    # Guard-approved charge ceilings per SoC band as (band start %, kW), margin
+    # applied; empty when none is approved. Read by the planner side only.
+    battery_charge_ceiling_bands: tuple[tuple[float, float], ...] = ()
     # Final per-quarter prices (EUR/kWh), the first one starting at prices_start.
     # When both are given they replace ``market_prices`` + ``tariff``: the
     # integration already holds the finished import and export prices.
@@ -523,6 +526,7 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
             max_discharge_kw=dis,
             bands=(EfficiencyBand(max(chg, dis), eta, eta),),
             standby_kw=standby_kw,
+            charge_ceiling_bands=snap.battery_charge_ceiling_bands,
         )
     except ValueError:
         return None

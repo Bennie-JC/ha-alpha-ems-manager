@@ -111,3 +111,29 @@ def test_inputs_are_not_mutated() -> None:
     assert out is not run
     assert sessions == [run] and run.plug_in is None and run.available_min is None
     assert out.kwh == pytest.approx(5.0)
+
+
+def test_attach_plan_snapshots_matches_plug_in_and_consumes_key() -> None:
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems.ev.sessions import (
+        ChargeSession,
+        attach_plan_snapshots,
+    )
+
+    plug = datetime(2026, 6, 2, 10, 0)
+    base = ChargeSession(plug, 0, 0, 1.0, 1.0, "w")
+    plain = replace(base, plug_in=plug)
+    planned = replace(
+        base, start=plug + timedelta(days=1), plug_in=plug, plan={"kwh": 1}
+    )
+    other = replace(
+        base, start=plug + timedelta(days=2), plug_in=plug + timedelta(days=2)
+    )
+    snaps = {plug.isoformat(): {"kwh": 9.0}, "2000-01-01T00:00:00": {"kwh": 2.0}}
+    out, rest = attach_plan_snapshots([plain, other], snaps)
+    assert out[0].plan == {"kwh": 9.0} and out[1].plan is None
+    assert rest == {"2000-01-01T00:00:00": {"kwh": 2.0}}
+    out, rest = attach_plan_snapshots([planned], snaps)
+    assert out[0].plan == {"kwh": 1}
+    assert plug.isoformat() not in rest

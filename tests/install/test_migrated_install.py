@@ -139,7 +139,8 @@ async def test_migrated_entry_gets_control_mode_off_and_nothing_else_moves(
     assert not entry.options.get("outage_automatic_control", False)
     for key, value in emergency.items():
         assert entry.options[key] == value
-    assert entry.options["control_horizon_minutes"] == 45
+    assert entry.options["_retired_options"]["control_horizon_minutes"] == 45
+    assert "control_horizon_minutes" not in entry.options
 
 
 async def test_migration_alone_raises_the_fqp_notice(hass: HomeAssistant) -> None:
@@ -193,7 +194,8 @@ async def test_upgrade_over_a_fixture_keeps_options_and_fills_sources(
 
     assert entry.state is ConfigEntryState.LOADED
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
-    assert entry.options["control_horizon_minutes"] == 45
+    assert entry.options["_retired_options"]["control_horizon_minutes"] == 45
+    assert "control_horizon_minutes" not in entry.options
     assert entry.options["pv_power_entity"] == OWN_PV
     for key, entity_id in detected.items():
         if key != "pv_power_entity":

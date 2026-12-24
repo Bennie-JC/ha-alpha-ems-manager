@@ -42,6 +42,10 @@ class StepFlow:
     # DC energy discharged in the step; the wear basis of the LP. Required by
     # ``net_return``: there is no throughput fallback.
     discharge_dc_kwh: float | None = None
+    # Load of the no-battery baseline on the P1 meter basis (AC side):
+    # ``pv + import - export + battery discharge - battery charge``. ``None``
+    # keeps the old behaviour: the baseline then uses ``load_kwh``.
+    baseline_load_kwh: float | None = None
 
 
 @dataclass(frozen=True)
@@ -70,7 +74,8 @@ class PeriodReturn:
 
 def baseline_step(flow: StepFlow, price: StepPrice) -> tuple[float, float]:
     """Return (import_kwh, export_kwh) without a battery (negative export curtails)."""
-    net = flow.load_kwh - flow.pv_kwh
+    load = flow.load_kwh if flow.baseline_load_kwh is None else flow.baseline_load_kwh
+    net = load - flow.pv_kwh
     imp = max(0.0, net)
     exp = max(0.0, -net)
     if price[1] < 0:
@@ -234,6 +239,11 @@ def step_flow_to_dict(flow: StepFlow) -> dict[str, object]:
         "throughput_dc_kwh": flow.throughput_dc_kwh,
         "soc_end_kwh": flow.soc_end_kwh,
         "discharge_dc_kwh": flow.discharge_dc_kwh,
+        **(
+            {}
+            if flow.baseline_load_kwh is None
+            else {"baseline_load_kwh": flow.baseline_load_kwh}
+        ),
     }
 
 
@@ -267,4 +277,13 @@ def step_flow_from_dict(data: object) -> StepFlow:
         if not math.isfinite(discharge):
             raise ValueError("step flow discharge_dc_kwh must be finite")
         discharge = float(discharge)
-    return StepFlow(start, *numbers, discharge_dc_kwh=discharge)
+    baseline = data.get("baseline_load_kwh")
+    if baseline is not None:
+        if isinstance(baseline, bool) or not isinstance(baseline, int | float):
+            raise TypeError("step flow baseline_load_kwh must be a number")
+        if not math.isfinite(baseline):
+            raise ValueError("step flow baseline_load_kwh must be finite")
+        baseline = float(baseline)
+    return StepFlow(
+        start, *numbers, discharge_dc_kwh=discharge, baseline_load_kwh=baseline
+    )

@@ -537,17 +537,6 @@ def marker_state(hass: HomeAssistant) -> str:
 
 
 @callback
-def marker_verified_on(hass: HomeAssistant) -> bool:
-    """Return whether the marker can be *read back* as on, right now.
-
-    The verification stage-one of the arm is gated on. Deliberately a positive
-    test: anything other than a readable, present, on marker is a failure, so a
-    new failure mode cannot pass by not being listed.
-    """
-    return marker_state(hass) == MARKER_ON
-
-
-@callback
 def _numeric_state(hass: HomeAssistant, entity_id: str) -> float | None:
     """Return an entity's state as a finite number, or ``None``."""
     return parse_numeric(_state_of(hass, entity_id))

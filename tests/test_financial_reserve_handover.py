@@ -63,7 +63,9 @@ def _coord(
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE if active else "shadow",
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: outage,
         lp_plan_view=lambda: view if steering else None,
@@ -149,7 +151,9 @@ def test_a_restored_anchor_is_kept_on_the_stand_in_and_never_moved(kwargs) -> No
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE if kwargs.get("active", True) else "shadow",
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: kwargs.get("outage", False),
         lp_plan_view=lambda: None,
@@ -234,6 +238,68 @@ async def test_spent_budget_ends_a_raise_whose_target_needs_a_new_write() -> Non
 
 
 @requires_solver
+async def test_the_shadow_does_not_change_the_recorded_writes(monkeypatch) -> None:
+    """Shadow worthy differs from the real one; the writer sees the same writes."""
+
+    def one_run(with_shadow: bool):
+        hub = FakeHub()
+        writer = _writer(hub)
+        problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+        view = build_plan_view(solve_plan(problem), problem, START)
+        coord = SimpleNamespace(
+            control_mode=CONTROL_MODE_ACTIVE,
+            config=SimpleNamespace(
+                control_execution_enabled=True,
+                hold_value_worthy=False,
+                allow_grid_charging=True,
+            ),
+            _outage_gate_open=lambda: False,
+            lp_plan_view=lambda: view,
+            _read_soc_percent=lambda: 55.5,
+            _reserve_percent_now=lambda: 20.0,
+            backup_reserve=writer,
+            decision_explanation=SimpleNamespace(benefit_eur=None),
+            holding_benefit={"benefit_eur": 0.5},
+        )
+        monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+        monkeypatch.setattr(mod, "hold_window_protects_charge", lambda r, n: False)
+        monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+        if not with_shadow:
+            monkeypatch.setattr(mod, "worthy_shadow", lambda *a, **k: None)
+        out = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)(START)
+        return hub, writer, coord, out
+
+    async def drive(hub, writer, out):
+        await writer.async_step(
+            now=time.monotonic(),
+            day="d0",
+            now_iso="2026-12-20T12:00:00+00:00",
+            option_on=True,
+            hub_set=True,
+            reserve_pct=20.0,
+            cutoff_pct=10.0,
+            outage_suspected=False,
+            financial_target=out.get("financial_target"),
+            financial_until=out.get("financial_until"),
+            soc_pct=out.get("soc_pct"),
+        )
+        return list(hub.writes)
+
+    hub_a, writer_a, coord_a, out_a = one_run(True)
+    shadow = coord_a.hold_value_shadow
+    assert shadow["worthy_with_hold_value_shadow"] is True
+    assert shadow["worthy_real"] is False
+    assert shadow["hold_value_eur_shadow"] == 0.5
+    writes_a = await drive(hub_a, writer_a, out_a)
+    hub_b, writer_b, coord_b, out_b = one_run(False)
+    assert coord_b.hold_value_shadow is None
+    writes_b = await drive(hub_b, writer_b, out_b)
+    assert writes_a
+    assert writes_a == writes_b
+    assert out_a == out_b or set(out_a) == set(out_b)
+
+
+@requires_solver
 @pytest.mark.parametrize(
     ("benefit", "refused"),
     [
@@ -250,7 +316,9 @@ def test_last_slot_is_reserved_for_a_worthy_hold(benefit, refused, monkeypatch) 
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -284,7 +352,9 @@ def test_a_spent_budget_lists_the_lost_hold_with_its_benefit(monkeypatch) -> Non
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -306,6 +376,109 @@ def test_a_spent_budget_lists_the_lost_hold_with_its_benefit(monkeypatch) -> Non
     ] == [("hold_budget_spent", 1.5)]
 
 
+def _skip_coord(writer, benefit, monkeypatch, window=3600):
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        config=SimpleNamespace(
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=benefit),
+    )
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: window)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda rows, now: False)
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    return coord, mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+
+
+def _restarted_writer(used: int, benefit=2.34):
+    """A writer restored from a stored section that holds a last hold benefit."""
+    writer = BackupReserveWriter()
+    day = START.date().isoformat()
+    raw = {"day": day, "today": used, "financial_today": used, "total": used}
+    if benefit is not None:
+        raw["last_hold_benefit"] = {"target": 55, "benefit_eur": benefit, "at": "x"}
+    writer.restore(raw, day=day, now=0.0, age_s=None, now_utc=START.timestamp())
+    return writer
+
+
+@requires_solver
+@pytest.mark.parametrize(
+    ("used", "reason"), [(2, "hold_last_slot_reserved"), (3, "hold_budget_spent")]
+)
+def test_restart_loss_uses_the_persisted_benefit(used, reason, monkeypatch) -> None:
+    # AC-2, AC-5: new needs-write hold, empty explanation, 2 or 3 plan slots used.
+    writer = _restarted_writer(used)
+    assert writer.financial_target_needs_write(55, 55.5)
+    _, run = _skip_coord(writer, None, monkeypatch)
+    assert run(START) == {}
+    entry = writer.snapshot()["financial_write_summary"]["unprotected_holds"][0]
+    assert (entry["reason"], entry["estimated_loss_eur"]) == (reason, 2.34)
+
+
+@requires_solver
+def test_restart_loss_for_a_too_short_hold_and_the_decision_log(monkeypatch) -> None:
+    # AC-6: hold_too_short with no live benefit, figure from the store.
+    writer = _restarted_writer(0)
+    coord, run = _skip_coord(writer, None, monkeypatch, window=900)
+    logged = []
+    coord._note_reserve_decision = lambda *a, **k: logged.append((a, k))
+    assert run(START) == {}
+    entry = writer.snapshot()["financial_write_summary"]["unprotected_holds"][0]
+    assert (entry["reason"], entry["estimated_loss_eur"]) == ("hold_too_short", 2.34)
+    assert logged[0][0] == ("hold_skipped",)
+    assert logged[0][1]["benefit_eur"] == 2.34
+
+
+@requires_solver
+def test_restart_below_min_benefit_reports_the_live_benefit(monkeypatch) -> None:
+    # AC-3: the live benefit wins over the stored one.
+    writer = _restarted_writer(0)
+    _, run = _skip_coord(writer, 0.01, monkeypatch)
+    assert run(START) == {}
+    entry = writer.snapshot()["financial_write_summary"]["unprotected_holds"][0]
+    assert (entry["reason"], entry["estimated_loss_eur"]) == (
+        "hold_below_min_benefit",
+        0.01,
+    )
+
+
+@requires_solver
+def test_live_benefit_beats_persisted_and_none_stays_null(monkeypatch) -> None:
+    writer = _restarted_writer(3)
+    _, run = _skip_coord(writer, 1.5, monkeypatch)
+    run(START)
+    snap = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert snap[0]["estimated_loss_eur"] == 1.5
+    writer = _restarted_writer(3, benefit=None)
+    _, run = _skip_coord(writer, None, monkeypatch)
+    run(START)
+    snap = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert snap[0]["estimated_loss_eur"] is None
+
+
+@requires_solver
+def test_a_handed_over_hold_stores_its_benefit(monkeypatch) -> None:
+    # AC-1
+    writer = BackupReserveWriter()
+    _, run = _skip_coord(writer, 1.2345, monkeypatch)
+    assert run(START)["financial_target"] == 55.0
+    assert writer.last_hold_benefit == {
+        "target": 55,
+        "benefit_eur": 1.23,
+        "at": START.isoformat(),
+    }
+    assert writer.hold_benefit_unsaved is True
+
+
 @requires_solver
 def test_a_hold_window_of_3599_seconds_is_refused_on_the_last_slot(monkeypatch) -> None:
     writer = BackupReserveWriter()
@@ -315,7 +488,9 @@ def test_a_hold_window_of_3599_seconds_is_refused_on_the_last_slot(monkeypatch) 
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -406,6 +581,7 @@ class _Handover:
             control_mode=CONTROL_MODE_ACTIVE,
             config=SimpleNamespace(
                 control_execution_enabled=True,
+                hold_value_worthy=False,
                 allow_grid_charging=True,
                 battery_capacity_kwh=capacity,
             ),
@@ -1483,7 +1659,9 @@ def test_handover_flags_from_real_lp_series_rows(
     coord = SimpleNamespace(
         control_mode=CONTROL_MODE_ACTIVE,
         config=SimpleNamespace(
-            control_execution_enabled=True, allow_grid_charging=True
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
         ),
         _outage_gate_open=lambda: False,
         lp_plan_view=lambda: view,
@@ -1761,3 +1939,272 @@ async def test_real_step_logs_a_raise_after_a_release_by_its_gap_with_benefit(
     reassert = int(kind == "financial_reassert")
     assert snap["writes_today_financial_reassert"] == reassert
     assert snap["writes_today_financial"] == 1 - reassert
+
+
+# -- the discharge fields of the finance row never steer (#3779 AC-6) ----------
+
+_SEAL_OUTCOMES: dict[bool, dict] = {}
+
+
+@pytest.mark.parametrize("with_value", [False, True])
+async def test_the_finance_seal_with_discharge_fields_leaves_the_plan_and_writes_alone(
+    setup,  # noqa: F811
+    with_value,
+) -> None:
+    """Same plan and same recorded write sequence with and without the fields.
+
+    One real round per variant: a reserve step, the real ``_seal_finance_row`` of
+    the real coordinator (the sealed day carries a discharge value or not), and a
+    second reserve step. The plan rows, the handover, the hub writes, the service
+    calls and the writer counters are recorded and compared across the variants.
+    """
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems_finance_day_store import (
+        FinanceDayStore,
+    )
+
+    s = setup
+    c = s.coord
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, 20.0)
+    c.finance_day_store = FinanceDayStore(c.hass, "entry")
+    c.integration_version = "9.9.9"
+    c._no_battery_cost = lambda r, d, lim: (None, "no_prices")
+    c._conversion_loss = lambda r, d, lim: (0.5, 0.15)
+    day = date(2026, 6, 1)
+    sealed = SimpleNamespace(
+        date=day.isoformat(),
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=-0.4,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+        wear_rate_eur_per_dc_kwh=0.1,
+        discharge_dc_kwh=4.0,
+        discharge_value_eur=1.5 if with_value else None,
+    )
+    c.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: (sealed,))
+    )
+
+    await c._async_backup_reserve_step(_NOW)
+    mod.AlphaEmsCoordinator._seal_finance_row(c, day, None, None)
+    row = c.finance_day_store.get_row(day.isoformat())
+    assert row is not None  # the real seal ran
+    assert (row["discharge_value_eur"] is not None) is with_value
+    later = _NOW + timedelta(minutes=16)
+    with freeze_time(later):
+        handover = c._financial_reserve_handover(later)
+        c._financial_reserve_handover(later)
+        await c._async_backup_reserve_step(later)
+
+    _SEAL_OUTCOMES[with_value] = {
+        "rows": lp_series_rows(view, None, True),
+        "handover": handover,
+        "writes": list(s.hub.writes),
+        "calls": list(s.service_calls),
+        "counters": _counters(s),
+        "raised": c.backup_reserve.financial_raised_level,
+    }
+    assert s.hub.writes  # the reserve really wrote, so the sequence means something
+    if len(_SEAL_OUTCOMES) == 2:
+        assert _SEAL_OUTCOMES[True] == _SEAL_OUTCOMES[False]
+
+
+@pytest.mark.parametrize("feature", [True, False], ids=["with-line", "without-line"])
+async def test_real_step_write_sequence_is_the_same_with_and_without_the_tradeoff_line(
+    setup,  # noqa: F811
+    monkeypatch,
+    feature,
+) -> None:
+    """#3782 AC-6: the display line never changes what the writer sends."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    from .ems.insight.test_decision_runner import _hold_setup
+
+    s = setup
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, 15.0)
+    runner, _, inputs, outcome, now = _hold_setup(monkeypatch)
+    if not feature:
+        monkeypatch.setattr(ems_runner, "multiday_tradeoff_line", lambda *a, **k: None)
+    s.coord.insight = SimpleNamespace(next_action=Action.HOLD)
+    s.coord.holding_benefit = {"benefit_eur": 0.37}
+    runner._set_decision_explanation(s.coord, inputs, outcome, None, now)
+    text = s.coord.decision_explanation.text_en
+    assert ("Holding for tomorrow" in text) is feature
+
+    await s.coord._async_backup_reserve_step(_NOW)
+    # identical recorded sends in both runs: one raise to floor(96.4) = 96
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+    assert s.service_calls == [
+        {"hub": "alpha_hub", "slave": 1, "address": 2128, "value": [96]}
+    ]
+    assert lp_series_rows(view, None, True)[0]["action"] == "hold"
+
+
+# -- a restored hold passes the last-slot and minimum-benefit gates (#3805) ---
+
+
+def _restore_hold(s, *, level=96, soc=80.0, today=2, reassert=1, benefit=None):
+    """A stored hold restored by ``from_dict`` with 3 of 4 daily writes used."""
+    _real_step_setup(s, _charge_view(), [soc], 20.0)
+    s.hub.value = level
+    s.coord.decision_explanation = SimpleNamespace(benefit_eur=benefit)
+    raw = {
+        "day": _NOW.date().isoformat(),
+        "today": today + reassert,
+        "total": today + reassert,
+        "financial_today": today,
+        "financial_reassert_today": reassert,
+        "last_at": (_NOW - timedelta(hours=2)).isoformat(),
+        "last_level": level,
+        "financial_target": float(level),
+        "financial_until": (_NOW + timedelta(hours=1)).isoformat(),
+    }
+    writer = s.coord.backup_reserve
+    writer.restore(
+        raw,
+        day=_NOW.date().isoformat(),
+        now=time.monotonic(),
+        age_s=7200.0,
+        now_utc=_NOW.timestamp(),
+    )
+    assert writer.financial_is_restoration(_NOW.timestamp()) is True
+    s.hub.writes.clear()
+    return writer
+
+
+def _skips(writer) -> dict:
+    return dict(writer._real.hold_skips_today)
+
+
+async def test_restored_hold_needing_a_write_passes_the_last_slot_gate(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1/AC-6: the SoC cap lowers the level; the restoration is not refused."""
+    s = setup
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda *a, **k: False)
+    writer = _restore_hold(s, benefit=0.05)
+    assert writer.financial_target_needs_write(96.0, 80.0) is True
+    out = s.coord._financial_reserve_handover(_NOW)
+    assert out and out["financial_target"] is not None
+    assert _skips(writer) == {}
+    assert s.coord._financial_anchor is not None
+    # The restoration ended with the first evaluated round.
+    assert writer.financial_is_restoration(_NOW.timestamp()) is False
+
+
+async def test_restored_hold_with_low_benefit_passes_the_minimum_gate(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2/AC-8: a benefit below the EUR 0.02 hurdle and a one-quarter window.
+
+    The gate's hurdle is FINANCIAL_HOLD_MIN_BENEFIT_EUR (0.02); a benefit of
+    0.05-0.10 would pass it anyway, so 0.01 is used to let the gate fire.
+    """
+    s = setup
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 2)
+    writer = _restore_hold(s, benefit=0.01, today=1, reassert=0)
+    out = s.coord._financial_reserve_handover(_NOW)
+    assert out and out["financial_target"] is not None
+    assert _skips(writer) == {}
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+    assert not {a for a, _ in s.hub.writes} & set(NEVER_WRITE_REGISTERS)
+
+
+async def test_restored_hold_at_an_unchanged_level_is_a_no_write_handover(
+    setup,  # noqa: F811
+) -> None:
+    """AC-3/AC-8: needs_write false: handed over, no write, no skip note."""
+    s = setup
+    writer = _restore_hold(s, soc=96.4, benefit=0.05)
+    assert writer.financial_target_needs_write(96.0, 96.4) is False
+    await s.coord._async_backup_reserve_step(_NOW)
+    assert s.hub.writes == []
+    assert _skips(writer) == {}
+    assert writer.financial_raised_level == 96
+
+
+async def test_new_hold_needing_a_write_is_still_refused_on_the_last_slot(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-4/AC-6: not restored -> hold_last_slot_reserved, then budget spent."""
+    s = setup
+    monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+    monkeypatch.setattr(mod, "hold_window_protects_charge", lambda *a, **k: False)
+    writer = _restore_hold(s, benefit=0.05)
+    writer.end_restoration()
+    s.coord._financial_reserve_handover(_NOW)
+    assert _skips(writer) == {"hold_last_slot_reserved": 1}
+    writer = _restore_hold(s, benefit=0.05, today=3, reassert=1)
+    writer.end_restoration()
+    s.coord._financial_reserve_handover(_NOW)
+    assert _skips(writer).get("hold_budget_spent") == 1
+
+
+async def test_new_hold_with_low_benefit_is_still_skipped_by_the_minimum_gate(
+    setup,  # noqa: F811
+) -> None:
+    """AC-6: a later round of the same hold is judged as before."""
+    s = setup
+    writer = _restore_hold(s, benefit=0.01, today=1, reassert=0)
+    s.coord._financial_reserve_handover(_NOW)  # first round: restoration
+    assert _skips(writer) == {}
+    s.coord._financial_reserve_handover(_NOW + timedelta(minutes=1))
+    assert _skips(writer) == {"hold_below_min_benefit": 1}
+
+
+@pytest.mark.parametrize("emergency", _EMERGENCY_STATES)
+async def test_real_step_stores_a_changed_hold_benefit_once(
+    setup,  # noqa: F811
+    emergency,
+) -> None:
+    # AC-7, AC-8: one section write per changed rounded benefit, none when equal.
+    s = setup
+    _real_step_setup(s, _charge_view(), [96.4], emergency)
+    c = s.coord
+    writer = c.backup_reserve
+    saved: list[dict] = []
+    real_set = c.runtime_store.set_section
+
+    def counting(key, value):
+        if key == "backup_reserve":
+            saved.append(value)
+        return real_set(key, value)
+
+    c.runtime_store.set_section = counting
+    c.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+    c._financial_reserve_handover(_NOW)
+    await c._async_backup_reserve_step(_NOW)  # raise write: stores benefit 1.0
+    assert writer.last_hold_benefit["benefit_eur"] == 1.0
+    assert writer.hold_benefit_unsaved is False
+    assert saved[-1]["last_hold_benefit"]["benefit_eur"] == 1.0
+
+    later = _NOW + timedelta(minutes=5)  # still the hold quarter
+    with freeze_time(later):
+        # Same rounded benefit: nothing to store.
+        c.decision_explanation = SimpleNamespace(benefit_eur=1.001)
+        n = len(saved)
+        c._financial_reserve_handover(later)
+        await c._async_backup_reserve_step(later)
+        assert len(saved) == n
+        # A changed benefit mid-hold, anchor unchanged: exactly one store.
+        c.decision_explanation = SimpleNamespace(benefit_eur=2.5)
+        c._financial_reserve_handover(later)
+        await c._async_backup_reserve_step(later)
+        assert len(saved) == n + 1
+        assert saved[-1]["last_hold_benefit"]["benefit_eur"] == 2.5
+        assert writer.hold_benefit_unsaved is False
+        c._financial_reserve_handover(later)
+        await c._async_backup_reserve_step(later)
+        assert len(saved) == n + 1

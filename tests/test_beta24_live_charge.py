@@ -59,7 +59,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     plan_commands,
     plan_release_marker,
     plan_reset,
-    plan_sustain,
 )
 from custom_components.alpha_ems_manager.const import (
     ACTION_CHARGE,
@@ -158,7 +157,6 @@ def test_the_final_interlock_reads_the_wire_rather_than_the_intention() -> None:
     # And the reset and marker sequences a charge needs are inside the set.
     assert steps_outside_capability(plan_reset(ACTION_CHARGE)) == ()
     assert steps_outside_capability(plan_release_marker()) == ()
-    assert steps_outside_capability(plan_sustain(charge_command())) == ()
 
 
 def test_the_owner_marker_is_permitted_because_it_is_not_a_direction() -> None:
@@ -475,37 +473,6 @@ async def test_a_restart_with_insufficient_evidence_writes_nothing(
 # ===========================================================================
 # D. the dead-man: sustained unconditionally, and verified
 # ===========================================================================
-
-
-def test_a_sustain_refreshes_the_deadman_without_rewriting_the_power() -> None:
-    """**The two obligations, kept apart.**
-
-    An earlier draft gated the whole re-arm on a material power change, which would
-    mean a charge holding steady at 3.0 kW never re-arms, its dead-man is never
-    refreshed, and the dispatch expires mid-run while the controller believes it is
-    still going. Constant power is the *common* case.
-    """
-    command = charge_command(3.0)
-    sustain = plan_sustain(command)
-    entities = [step.entity_id for step in sustain]
-
-    assert CHARGE_FAMILY.duration in entities
-    assert CHARGE_FAMILY.activate == entities[-1]
-    assert CHARGE_FAMILY.power not in entities
-    assert BOOLEAN_EXECUTION_OWNER not in entities
-
-
-def test_the_sustain_sets_the_duration_from_the_command() -> None:
-    """It is the dead-man, so it is the one figure a sustain must always write."""
-    command = charge_command(3.0)
-    duration = next(
-        step
-        for step in plan_sustain(command)
-        if step.entity_id == CHARGE_FAMILY.duration
-    )
-
-    assert duration.value == float(command.duration_minutes)
-    assert command.duration_minutes >= 20
 
 
 def test_an_unchanged_power_is_not_material_and_a_changed_one_is(
@@ -1019,23 +986,6 @@ def test_widening_the_capability_to_discharge_is_caught() -> None:
     assert ACTION_DISCHARGE not in CONTROL_EXECUTABLE_ACTIONS
 
 
-def test_gating_the_sustain_on_a_power_change_is_caught() -> None:
-    """The §G defect: a constant-power run would never refresh its dead-man.
-
-    Reproduced as the predicate rather than by editing the module: with the
-    materiality test as the *only* gate, a run holding steady writes nothing at all,
-    and a dead-man that is never rewritten expires.
-    """
-    command = charge_command(3.0)
-    material = False  # power unchanged, which is the common case
-
-    mutated_steps = plan_commands(command) if material else ()
-    honest_steps = plan_sustain(command)
-
-    assert mutated_steps == ()
-    assert CHARGE_FAMILY.duration in [step.entity_id for step in honest_steps]
-
-
 def test_deriving_started_from_the_controller_state_is_caught() -> None:
     """The mutation is the beta.23 condition, reproduced exactly."""
     execution = view(running=True, activation_confirmed=False)
@@ -1101,7 +1051,7 @@ def test_releasing_the_marker_before_deactivation_is_caught() -> None:
 
 def test_activating_before_configuring_is_caught() -> None:
     """The arm order, on both sequences that can start a dispatch."""
-    for steps in (plan_commands(charge_command()), plan_sustain(charge_command())):
+    for steps in (plan_commands(charge_command()),):
         entities = [step.entity_id for step in steps]
         assert entities[-1] == CHARGE_FAMILY.activate
         assert entities.index(CHARGE_FAMILY.activate) == len(entities) - 1

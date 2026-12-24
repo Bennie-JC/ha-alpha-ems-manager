@@ -25,7 +25,7 @@ OK = sj.ShadowJointResult(
     battery_discharge_kwh=1.5,
     export_kwh=4.0,
     dead_band_steps=[1, 2, 3],
-    need_source="soc",
+    need_source="learned_efficiency",
     import_limit_kw=11.0,
     import_limit_source="option",
 )
@@ -59,6 +59,7 @@ async def test_option_on_none_is_skipped_not_run(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -77,6 +78,7 @@ async def test_option_on_skipped_carries_reason(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -96,9 +98,12 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "battery_discharge_kwh": 1.5,
         "export_kwh": 4.0,
         "dead_band_count": 3,
-        "need_source": "soc",
+        "need_source": "learned_efficiency",
         "import_limit_kw": 11.0,
         "import_limit_source": "option",
+        "import_limit_hint": None,
+        "peak_sum_max_kw": None,
+        "quarters_above_limit": None,
         "joint": {
             "cost_eur": None,
             "kwh": None,
@@ -121,6 +126,7 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -141,6 +147,7 @@ async def test_option_on_failed_has_no_values(
             "cost_eur": None,
             "kwh": None,
             "quarters": None,
+            "cost_basis": None,
             "unknown_reason": "joint_not_run",
         },
     }
@@ -163,6 +170,22 @@ def test_unknown_import_limit_renders_null_and_unknown():
     )
     block = shadow_joint_block(res)
     assert block["import_limit_kw"] is None
+    assert block["import_limit_source"] == "unknown"
+    json.dumps(block)
+
+
+def test_peak_sum_fields_and_hint_render():
+    res = sj.ShadowJointResult(
+        status="ok",
+        import_limit_source="unknown",
+        peak_sum_max_kw=12.34567,
+        quarters_above_limit=None,
+        import_limit_hint="set_ev_grid_import_limit_kw",
+    )
+    block = shadow_joint_block(res)
+    assert block["peak_sum_max_kw"] == pytest.approx(12.3457, abs=1e-3)
+    assert block["quarters_above_limit"] is None
+    assert block["import_limit_hint"] == "set_ev_grid_import_limit_kw"
     assert block["import_limit_source"] == "unknown"
     json.dumps(block)
 
@@ -281,12 +304,21 @@ def _ok(actual):
 
 def test_block_actual_ok_holds_kwh_cost_and_quarters() -> None:
     block = shadow_joint_block(
-        _ok({"kwh": 6.0, "cost_eur": 1.2, "quarters": 8, "unknown_reason": None})
+        _ok(
+            {
+                "kwh": 6.0,
+                "cost_eur": 1.2,
+                "quarters": 8,
+                "cost_basis": "weighted",
+                "unknown_reason": None,
+            }
+        )
     )
     assert block["actual"] == {
         "kwh": 6.0,
         "cost_eur": 1.2,
         "quarters": 8,
+        "cost_basis": "weighted",
         "unknown_reason": None,
     }
 

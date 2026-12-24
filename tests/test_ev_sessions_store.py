@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -16,6 +18,9 @@ from custom_components.alpha_ems_manager.ems.ev.sessions import (
     MAX_SESSIONS,
     ChargeSession,
     fold_sessions,
+    merge_sessions,
+    minutes_to_soc,
+    power_profile,
     prune_sessions,
     season_key,
     sessions_from_payload,
@@ -215,3 +220,161 @@ def test_mixed_naive_and_aware_window_is_unknown() -> None:
     raw = {**_BASE, "plug_in": "2026-01-07T18:00:00", "unplug": "2026-01-08T06:00:00Z"}
     (session,) = sessions_from_payload([raw])
     assert session.plug_in is None and session.unplug is None
+
+
+_PROFILE = {
+    "power_avg_kw": 6.5,
+    "power_p10_kw": 4.2,
+    "power_max_kw": 7.4,
+    "minutes_to_90pct": 95.0,
+}
+
+
+def test_power_profile_round_trips_through_payload() -> None:
+    session = ChargeSession(T0, 2, 18, 5.0, 7.0, "winter", **_PROFILE)
+    (back,) = sessions_from_payload(sessions_to_payload([session]))
+    assert back == session
+    assert {k: getattr(back, k) for k in _PROFILE} == _PROFILE
+
+
+def test_payload_without_profile_keys_loads_with_none() -> None:
+    (session,) = sessions_from_payload({"sessions": [_BASE]})
+    assert all(getattr(session, k) is None for k in _PROFILE)
+    assert not set(_PROFILE) & set(session.to_dict())
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), "x", True])
+def test_invalid_profile_values_load_as_none(bad) -> None:
+    (session,) = sessions_from_payload([{**_BASE, **dict.fromkeys(_PROFILE, bad)}])
+    assert all(getattr(session, k) is None for k in _PROFILE)
+
+
+async def test_store_round_trip_keeps_profile(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    store = EvSessionStore(hass, "e1")
+    session = ChargeSession(T0, 2, 18, 5.0, 7.0, "winter", **_PROFILE)
+    await store.async_save_sessions([session])
+    await hass.async_block_till_done()
+    (back,) = await EvSessionStore(hass, "e1").async_load_sessions()
+    assert {k: getattr(back, k) for k in _PROFILE} == _PROFILE
+
+
+def _pts(*kws: float) -> list[tuple[datetime, float]]:
+    return [(T0 + timedelta(minutes=i), kw) for i, kw in enumerate(kws)]
+
+
+def test_power_profile_avg_max_and_p10() -> None:
+    out = power_profile(_pts(*range(1, 12)))  # 1..11 kW
+    assert out["power_avg_kw"] == pytest.approx(6.0)
+    assert out["power_max_kw"] == 11.0
+    assert out["power_p10_kw"] == pytest.approx(2.0)  # index 1.0 of 11 values
+    assert power_profile(_pts(2.0, 4.0))["power_p10_kw"] == pytest.approx(2.2)
+
+
+def test_power_profile_without_usable_samples_is_none() -> None:
+    assert power_profile([]) == dict.fromkeys(
+        ("power_avg_kw", "power_p10_kw", "power_max_kw")
+    )
+    assert power_profile(_pts(float("nan"), -1.0))["power_avg_kw"] is None
+
+
+def test_minutes_to_90_only_when_soc_crosses() -> None:
+    samples = _pts(7, 7, 7, 7)
+    at = lambda m, v: (T0 + timedelta(minutes=m), v)  # noqa: E731
+    assert minutes_to_soc(samples, [at(0, 50), at(2, 91)]) == 2.0
+    assert minutes_to_soc(samples, [at(0, 50), at(3, 89.9)]) is None  # never reached
+    assert minutes_to_soc(samples, [at(0, 92), at(2, 95)]) is None  # started above
+    assert minutes_to_soc(samples, []) is None
+    assert minutes_to_soc([], [at(0, 50), at(2, 91)]) is None
+    assert minutes_to_soc(samples, [at(-5, 50), at(2, 91)]) is None  # before run
+
+
+def test_fold_sessions_stores_kwh_per_interval_and_round_trips() -> None:
+    q = timedelta(minutes=15)
+    samples = [(T0 + q * i, k) for i, k in enumerate((0.5, 1.5, 1.0, 2.0, 0.0))]
+    (session,) = fold_sessions(samples, q)
+    assert session.quarter_kwh == (0.5, 1.5, 1.0, 2.0)
+    (back,) = sessions_from_payload(sessions_to_payload([session]))
+    assert back.quarter_kwh == session.quarter_kwh
+    assert session.to_dict()["quarter_kwh"] == [0.5, 1.5, 1.0, 2.0]
+
+
+def test_fold_sessions_skips_list_for_overlong_run() -> None:
+    q = timedelta(minutes=15)
+    samples = [(T0 + q * i, 1.0) for i in range(98)] + [(T0 + q * 200, 0.0)]
+    (session,) = fold_sessions(samples, q)
+    assert session.quarter_kwh is None
+    assert "quarter_kwh" not in session.to_dict()
+
+
+def test_legacy_and_invalid_quarter_kwh_load_as_none() -> None:
+    (legacy,) = sessions_from_payload({"sessions": [_BASE]})
+    assert legacy.quarter_kwh is None
+    for bad in ("x", [1.0, -1.0], [1.0, "a"], [], [True]):
+        (s,) = sessions_from_payload([{**_BASE, "quarter_kwh": bad}])
+        assert s.quarter_kwh is None
+
+
+_PLAN = {"kwh": 62.0, "max_kw": 11.0, "cost_eur": 12.5, "plan_source": "side"}
+
+
+def test_plan_round_trips_and_old_or_malformed_load_as_none() -> None:
+    s = replace(_session(1), plan=dict(_PLAN))
+    back = sessions_from_payload(sessions_to_payload([s]))[0]
+    assert back.plan == _PLAN
+    raw = s.to_dict()
+    assert "plan" not in _session(1).to_dict()
+    for bad in ("x", [1], {}, {"kwh": -1, "start": "nope"}, None):
+        raw["plan"] = bad
+        assert sessions_from_payload([raw])[0].plan is None
+    raw["plan"] = {"kwh": float("nan"), "max_kw": 5.0, "start": 7}
+    assert sessions_from_payload([raw])[0].plan == {"max_kw": 5.0}
+
+
+def test_merge_keeps_stored_plan_when_newer_has_none_or_another() -> None:
+    old = replace(_session(1), plan=dict(_PLAN))
+    newer = replace(_session(1), kwh=9.0)
+    merged = merge_sessions([old], [newer])
+    assert len(merged) == 1 and merged[0].kwh == 9.0 and merged[0].plan == _PLAN
+    other = replace(_session(1), kwh=9.0, plan={"kwh": 1.0})
+    assert merge_sessions([old], [other])[0].plan == _PLAN
+    assert merge_sessions([_session(1)], [other])[0].plan == {"kwh": 1.0}
+
+
+def test_refold_of_same_run_keeps_plan() -> None:
+    folded = fold_sessions(_run(T0, [7.0] * 8 + [0.0, 0.0]), STEP)
+    assert len(folded) == 1
+    stored = replace(folded[0], plan=dict(_PLAN))
+    again = fold_sessions(_run(T0, [7.0] * 8 + [0.0, 0.0]), STEP)
+    merged = merge_sessions([stored], again)
+    assert len(merged) == 1 and merged[0].plan == _PLAN
+
+
+_SNAP = {"kwh": 7.75, "plan_source": "side", "cost_eur": None}
+
+
+async def test_plan_snapshots_round_trip(hass: HomeAssistant, hass_storage) -> None:
+    """AC-6: snapshots survive save/load; ``async_load_state`` keeps its shape."""
+    store = EvSessionStore(hass, "E")
+    assert await store.async_load_plan_snapshots() == {}
+    await store.async_save_sessions(
+        [_session(1)], {"connected": True}, {"2026-01-01T10:00:00": _SNAP}
+    )
+    other = EvSessionStore(hass, "E")
+    assert await other.async_load_plan_snapshots() == {
+        "2026-01-01T10:00:00": {"kwh": 7.75, "plan_source": "side"}
+    }
+    sessions, tracker = await other.async_load_state()
+    assert sessions == [_session(1)] and tracker == {"connected": True}
+
+
+async def test_plan_snapshots_absent_legacy_and_unreadable(
+    hass: HomeAssistant,
+) -> None:
+    store = EvSessionStore(hass, "E")
+    for raw in ({"sessions": []}, [], None, {"plan_snapshots": [1]}):
+        store.async_load = AsyncMock(return_value=raw)
+        assert await store.async_load_plan_snapshots() == {}
+    store.async_load = AsyncMock(side_effect=OSError("x"))
+    assert await store.async_load_plan_snapshots() == {}

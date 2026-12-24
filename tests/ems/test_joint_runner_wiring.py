@@ -60,7 +60,15 @@ def test_ev_joins_the_same_plan_through_with_ev(monkeypatch):
             power_min_kw=0.0,
             power_max_kw=4.0,
         )
-        return SimpleNamespace(spec=ev, reason=None, source="soc")
+        return SimpleNamespace(
+            spec=ev,
+            reason=None,
+            source="soc",
+            power_cap_source=None,
+            power_cap_w=None,
+            window_source="none",
+            need_kwh_per_pct=None,
+        )
 
     # Only the live stage adds the EV to the LP; shadow is LP-neutral (#3550).
     monkeypatch.setattr(

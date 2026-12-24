@@ -48,6 +48,8 @@ entities:
 
 De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De kaart "Status noodreserve" toont ook de reservebewaking (`inverter` of `ems_fallback`) en de dispatchmodus die de omvormer meldt. Beide komen uit attributen van de redensensor van de noodreserve (`reserve_guard`, `dispatch_mode`) en zijn alleen-lezen.
 
+Als het plan de batterij vandaag vasthoudt voor een betere prijs morgen, eindigt de beslisuitleg met één schattingsregel: de beste prijs die vandaag nog rest tegenover morgen, de verschoven kWh en de nettowaarde na rendement en slijtage. Dit is alleen weergave: er gaat geen melding uit en er verandert geen instelling. De regel ontbreekt als morgen geen betere prijs heeft of een invoer ontbreekt.
+
 ## Boilerkaart
 
 De weergave "Verwarmen, koelen en warm water" toont een boilerkaart zodra er een boiler is ingesteld: de boilertemperatuur (de temperatuursensor uit de boileropties) en de volgende legionellarun. Staat boilerplanning aan, dan komt er een plankaart bij voor vandaag en morgen: wanneer de boiler verwarmt, van-tot temperatuur, kWh, prijs en de reden (zon, goedkoop uur of legionellarun), met de verwachte vraag naast de vandaag tot nu toe gemeten energie. Zonder boiler is er geen kaart.

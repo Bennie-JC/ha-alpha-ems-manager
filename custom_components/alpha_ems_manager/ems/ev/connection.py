@@ -110,6 +110,25 @@ class ConnectionTracker:
         return tracker
 
 
+class SourceAgreement:
+    """Seconds the charger and the car plug state disagree without a break.
+
+    Informational: agreement or any unknown (``None``) reading resets the timer.
+    """
+
+    def __init__(self) -> None:
+        self._since: datetime | None = None
+
+    def observe(self, now: datetime, charger: bool | None, plug: bool | None) -> float:
+        """Feed one cycle; return the seconds of continuous disagreement."""
+        if charger is None or plug is None or charger == plug:
+            self._since = None
+            return 0.0
+        if self._since is None or now < self._since:
+            self._since = now
+        return (now - self._since).total_seconds()
+
+
 def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
 

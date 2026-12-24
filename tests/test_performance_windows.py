@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager.diagnostics import (
     _performance_windows_block,
 )
@@ -404,3 +406,302 @@ def test_diagnostics_block_passes_the_coordinator_trend() -> None:
     k = _performance_windows_block(coord)["7"]["kpis"]
     assert k["load_bias_pct"]["value"] == 7.0
     assert k["load_wape_pct"]["value"] == 50.0
+
+
+def _hold(eur: float | None, reason: str | None = None) -> dict:
+    return {
+        "schema": 1,
+        "start_quarter": "q1",
+        "end_quarter": "q2",
+        "soc_start_pct": 50.0,
+        "soc_end_pct": 40.0,
+        "hold_kwh": 1.0,
+        "realised_eur": None if eur is None else 1.0,
+        "counterfactual_eur": None if eur is None else 0.5,
+        "settlement_eur": eur,
+        "reason": reason,
+    }
+
+
+def _drow(age: int, holds, today: date = TODAY) -> dict:
+    return {"date": (today - timedelta(days=age)).isoformat(), "holds": holds}
+
+
+def test_settled_holds_sum_per_window() -> None:
+    rows = [
+        _drow(1, [_hold(0.25), _hold(0.5)]),
+        _drow(2, [_hold(-0.125)]),
+        _drow(3, [_hold(1.0)]),
+        _drow(10, [_hold(2.0)]),
+        _drow(20, [_hold(4.0), _hold(8.0)]),
+        _drow(40, [_hold(100.0)]),
+    ]
+    out = build_performance_windows([], TODAY, decision_rows=rows)
+    w7, w14, w30 = (out[s]["settled_holds"] for s in ("7", "14", "30"))
+    assert w7["status"] == "known" and w7["reason"] is None and w7["n_days"] == 3
+    assert w7["value"] == {"count": 4, "total_eur": 1.625}
+    assert w14["value"] == {"count": 5, "total_eur": 3.625}
+    assert w14["n_days"] == 4
+    assert w30["value"] == {"count": 7, "total_eur": 15.625}
+
+
+def test_settled_holds_unknown_with_too_few_days_never_zero() -> None:
+    rows = [_drow(1, [_hold(1.0)]), _drow(2, [_hold(2.0)])]
+    sh = build_performance_windows([], TODAY, decision_rows=rows)["7"]["settled_holds"]
+    assert sh["value"] is None and sh["status"] == "unknown"
+    assert sh["reason"] == "insufficient_days" and sh["n_days"] == 2
+    none = build_performance_windows([], TODAY)["7"]["settled_holds"]
+    assert none["value"] is None and none["reason"] == "not_recorded"
+
+
+def test_days_without_settled_data_are_not_zero_euro() -> None:
+    rows = [
+        _drow(1, [_hold(1.0)]),
+        _drow(2, None),
+        _drow(3, [_hold(None, "no_soc")]),
+        _drow(4, [_hold(2.0)]),
+        _drow(5, []),
+        _drow(6, [_hold(3.0)]),
+        {"date": "garbage", "holds": [_hold(9.0)]},
+        {"holds": [_hold(9.0)]},
+    ]
+    sh = build_performance_windows([], TODAY, decision_rows=rows)["7"]["settled_holds"]
+    assert sh["n_days"] == 3
+    assert sh["value"] == {"count": 3, "total_eur": 6.0}
+
+
+def _real_hold(eur: float | None, reason: str | None = None) -> dict:
+    """A hold row made by the real encode function (as the capture writes it)."""
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+        encode_settlement,
+    )
+
+    decision = HoldDecision("q1", "q2", 50.0, 40.0, 1.0)
+    realised = None if eur is None else 1.0
+    counter = None if eur is None else 1.0 - eur
+    return encode_settlement(HoldSettlement(decision, realised, counter, eur, reason))
+
+
+def test_hold_kpi_in_windows() -> None:
+    rows = [
+        _drow(1, [_real_hold(1.0), _real_hold(None, "no_soc")]),
+        _drow(2, [_real_hold(3.0)]),
+        _drow(10, [_real_hold(8.0)]),
+        _drow(40, [_real_hold(100.0)]),
+    ]
+    out = build_performance_windows([], TODAY, decision_rows=rows)
+    w7 = out["7"]["hold_settlement"]
+    assert w7["status"] == "known" and w7["n_days"] == 2
+    # the unsettled hold is unknown, never a 0 in the mean
+    assert w7["value"] == {"mean_eur": 2.0, "holds": 2, "unknown": 1}
+    assert out["14"]["hold_settlement"]["value"] == {
+        "mean_eur": 4.0,
+        "holds": 3,
+        "unknown": 1,
+    }
+    assert out["30"]["hold_settlement"]["value"]["holds"] == 3
+
+
+def test_hold_kpi_empty_window_and_only_unsettled_holds() -> None:
+    empty = build_performance_windows([], TODAY)["7"]["hold_settlement"]
+    assert empty["value"] is None and empty["reason"] == "no_reference_day"
+    rows = [_drow(1, [_real_hold(None, "no_soc"), _real_hold(None, "no_wear")])]
+    kpi = build_performance_windows([], TODAY, decision_rows=rows)["7"][
+        "hold_settlement"
+    ]
+    assert kpi["value"] is None and kpi["status"] == "unknown"
+    assert kpi["reason"] == "all_holds_unsettled"
+
+
+def test_cycle_kpi_equals_the_day_row_sums() -> None:
+    rows = [
+        _row(1, cycle_count=2, cycle_net_yield_eur=1.0),
+        _row(2, cycle_count=1, cycle_net_yield_eur=0.5),
+        _row(3, cycle_count=0, cycle_net_yield_eur=0.0),
+        _row(10, cycle_count=3, cycle_net_yield_eur=1.5),
+        _row(20, cycle_count=1, cycle_net_yield_eur=-0.25),
+        _row(25, cycle_count=1, cycle_net_yield_eur=0.25),
+    ]
+    out = build_performance_windows(rows, TODAY)
+    v7 = out["7"]["cycles"]["value"]
+    assert (v7["count"], v7["total_net_yield_eur"], v7["average_net_yield_eur"]) == (
+        3,
+        1.5,
+        0.5,
+    )
+    v14 = out["14"]["cycles"]["value"]
+    assert (v14["count"], v14["total_net_yield_eur"]) == (6, 3.0)
+    assert v14["average_net_yield_eur"] == 0.5
+    v30 = out["30"]["cycles"]
+    assert v30["n_days"] == 6
+    assert v30["value"]["count"] == 8 and v30["value"]["total_net_yield_eur"] == 3.0
+    assert v30["value"]["average_net_yield_eur"] == 0.375
+
+
+def test_cycle_kpi_too_few_days_is_none_with_reason() -> None:
+    rows = [_row(1, cycle_count=2, cycle_net_yield_eur=1.0), _row(2, cycle_count=1)]
+    kpi = build_performance_windows(rows, TODAY)["7"]["cycles"]
+    assert kpi["value"] is None and kpi["reason"] == "insufficient_days"
+    old = build_performance_windows(_rows(5), TODAY)["7"]["cycles"]
+    assert old["value"] is None and old["reason"] == "not_recorded"
+
+
+def test_cycle_kpi_unsettled_yield_is_none_not_zero() -> None:
+    rows = [
+        _row(1, cycle_count=2, cycle_net_yield_eur=None),
+        _row(2, cycle_count=1, cycle_net_yield_eur=0.5),
+        _row(3, cycle_count=0, cycle_net_yield_eur=0.0),
+    ]
+    v = build_performance_windows(rows, TODAY)["7"]["cycles"]["value"]
+    assert v["count"] == 3
+    assert v["total_net_yield_eur"] is None and v["average_net_yield_eur"] is None
+    assert v["yield_reason"] == "cycles_unsettled"
+    zero = [_row(a, cycle_count=0, cycle_net_yield_eur=0.0) for a in (1, 2, 3)]
+    z = build_performance_windows(zero, TODAY)["7"]["cycles"]["value"]
+    assert z["count"] == 0 and z["average_net_yield_eur"] is None
+    assert z["yield_reason"] == "no_cycles"
+
+
+def test_existing_kpis_unchanged_by_cycle_fields() -> None:
+    plain = build_performance_windows(_rows(5), TODAY)
+    with_cycles = build_performance_windows(
+        _rows(5, cycle_count=1, cycle_net_yield_eur=0.4), TODAY
+    )
+    for size in ("7", "14", "30"):
+        assert plain[size]["kpis"] == with_cycles[size]["kpis"]
+        assert plain[size]["days_with_data"] == with_cycles[size]["days_with_data"]
+
+
+def test_finance_kpis_unchanged_by_decision_rows() -> None:
+    plain = build_performance_windows(_rows(5), TODAY)
+    with_holds = build_performance_windows(
+        _rows(5), TODAY, decision_rows=[_drow(1, [_hold(1.0)])]
+    )
+    for size in ("7", "14", "30"):
+        assert plain[size]["kpis"] == with_holds[size]["kpis"]
+        assert set(plain[size]["kpis"]) == FINANCE | NEW
+
+
+def test_diagnostics_block_carries_settled_holds_from_decision_store() -> None:
+    from homeassistant.util import dt as dt_util
+
+    today = dt_util.now().date()
+    rows = [_drow(a, [_hold(0.5)], today) for a in range(1, 4)]
+    coord = SimpleNamespace(decision_day_store=SimpleNamespace(rows=lambda: rows))
+    sh = _performance_windows_block(coord)["7"]["settled_holds"]
+    assert sh["value"] == {"count": 3, "total_eur": 1.5}
+
+
+# --- EV session planned-versus-actual windows (#3772) ---------------------
+
+from datetime import datetime as _dt  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.ev.sessions import (  # noqa: E402
+    ChargeSession,
+)
+from custom_components.alpha_ems_manager.ems.insight.performance_windows import (  # noqa: E402
+    ev_session_kpis,
+)
+
+
+def _ev(day: date, plan: bool = True, kwh: float = 60.0) -> ChargeSession:
+    start = _dt(day.year, day.month, day.day, 23, 0)
+    p = (
+        {
+            "kwh": 62.0,
+            "max_kw": 11.0,
+            "cost_eur": 12.0,
+            "kwh_per_pct": 1.0,
+            "start": start.isoformat(),
+        }
+        if plan
+        else None
+    )
+    return ChargeSession(
+        start,
+        start.weekday(),
+        23,
+        kwh,
+        10.0,
+        "winter",
+        plug_in=None,
+        run_end=start,
+        charging_min=360.0,
+        soc_plug_in=20.0,
+        soc_unplug=80.0,
+        power_max_kw=10.0,
+        plan=p,
+    )
+
+
+def test_ev_sessions_placed_by_start_date_in_closed_days_only() -> None:
+    sessions = [
+        _ev(TODAY),  # today: excluded
+        _ev(TODAY - timedelta(days=1)),
+        _ev(TODAY - timedelta(days=7)),  # first closed day of the 7 window
+        _ev(TODAY - timedelta(days=8)),  # size + 1: excluded from 7
+    ]
+    w7 = ev_session_kpis(sessions, TODAY, 7, {})
+    w14 = ev_session_kpis(sessions, TODAY, 14, {})
+    assert w7["sessions"] == 2
+    assert w14["sessions"] == 3
+
+
+def test_ev_session_start_is_dated_in_the_given_local_zone() -> None:
+    from dataclasses import replace
+    from datetime import UTC
+    from zoneinfo import ZoneInfo
+
+    # 23:30 UTC on the day before TODAY is 00:30 on TODAY in Amsterdam (summer
+    # and winter alike are one or two hours ahead): a local-day session of TODAY,
+    # which is not a closed day, while its UTC date would put it inside.
+    yesterday = TODAY - timedelta(days=1)
+    s = _ev(yesterday)
+    start = _dt(yesterday.year, yesterday.month, yesterday.day, 23, 30, tzinfo=UTC)
+    s = replace(s, start=start)
+    tz = ZoneInfo("Europe/Amsterdam")
+    assert ev_session_kpis([s], TODAY, 7, {}, tz)["sessions"] == 0
+    assert ev_session_kpis([s], TODAY, 7, {}, UTC)["sessions"] == 1
+
+
+def test_ev_sessions_unknown_reasons() -> None:
+    none = ev_session_kpis([], TODAY, 7, {})
+    assert {k["reason"] for k in none["kpis"].values()} == {"no_sessions_in_window"}
+    noplan = ev_session_kpis(
+        [_ev(TODAY - timedelta(days=d), plan=False) for d in (1, 2, 3)], TODAY, 7, {}
+    )
+    assert noplan["with_plan"] == 0
+    assert {k["reason"] for k in noplan["kpis"].values()} == {"no_plan_in_window"}
+    few = ev_session_kpis(
+        [_ev(TODAY - timedelta(days=d)) for d in (1, 2)], TODAY, 7, {}
+    )
+    k = few["kpis"]["kwh_delta_mean"]
+    assert (k["status"], k["value"], k["reason"], k["n_days"]) == (
+        "unknown",
+        None,
+        "insufficient_sessions",
+        2,
+    )
+
+
+def test_ev_sessions_known_with_three_compared() -> None:
+    sessions = [
+        _ev(TODAY - timedelta(days=d), kwh=k) for d, k in ((1, 60), (2, 61), (3, 62))
+    ]
+    kpis = ev_session_kpis(sessions, TODAY, 7, {})["kpis"]
+    assert kpis["kwh_delta_mean"]["value"] == pytest.approx(-1.0)
+    assert kpis["kwh_per_pct_delta_mean"]["value"] == pytest.approx(0.0167, abs=1e-3)
+    assert kpis["kwh_per_pct_delta_mean"]["status"] == "known"
+    assert kpis["cost_eur_delta_mean"]["status"] == "unknown"
+
+
+def test_build_windows_carries_ev_sessions_next_to_kpis() -> None:
+    out = build_performance_windows([], TODAY)
+    for w in out.values():
+        assert len(w["kpis"]) == 10
+        assert w["ev_sessions"]["sessions"] == 0
+    sessions = [_ev(TODAY - timedelta(days=d)) for d in (1, 2, 3)]
+    out = build_performance_windows([], TODAY, ev_sessions=sessions, prices={})
+    assert out["7"]["ev_sessions"]["kpis"]["kwh_delta_mean"]["status"] == "known"

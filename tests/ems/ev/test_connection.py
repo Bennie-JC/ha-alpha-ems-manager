@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from custom_components.alpha_ems_manager.ems.ev.connection import (
     ConnectionTracker,
     ConnectionWindow,
+    SourceAgreement,
 )
 
 T0 = datetime(2000, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -93,3 +94,21 @@ def test_snapshot_roundtrip_unknown_start_and_closed():
 def test_bad_snapshot_gives_fresh_tracker():
     assert ConnectionTracker.from_snapshot(None).open_window() is None
     assert ConnectionTracker.from_snapshot({"last": "junk"}).snapshot()["last"] is None
+
+
+def test_source_agreement_counts_continuous_disagreement():
+    sa = SourceAgreement()
+    assert sa.observe(T0, True, False) == 0.0
+    assert sa.observe(T0 + timedelta(seconds=77), True, False) == 77.0
+
+
+def test_source_agreement_resets_on_agreement_or_unknown():
+    sa = SourceAgreement()
+    sa.observe(T0, True, False)
+    assert sa.observe(T0 + timedelta(seconds=30), True, True) == 0.0
+    sa.observe(T0 + timedelta(seconds=40), True, False)
+    assert sa.observe(T0 + timedelta(seconds=60), True, None) == 0.0
+    assert sa.observe(T0 + timedelta(seconds=70), None, False) == 0.0
+    # A new disagreement counts from its own first cycle.
+    sa.observe(T0 + timedelta(seconds=80), False, True)
+    assert sa.observe(T0 + timedelta(seconds=90), False, True) == 10.0

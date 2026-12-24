@@ -32,6 +32,7 @@ from .const import (
 )
 from .ems.ev.sessions import (
     ChargeSession,
+    plan_snapshots_from_payload,
     sessions_from_payload,
     sessions_to_payload,
     sessions_tracker_from_payload,
@@ -348,8 +349,19 @@ class EvSessionStore(Store[dict[str, Any]]):
             return [], None
         return sessions_from_payload(raw), sessions_tracker_from_payload(raw)
 
+    async def async_load_plan_snapshots(self) -> dict[str, dict[str, Any]]:
+        """Stored EV plan snapshots by ISO ``plug_in``; ``{}`` when unreadable."""
+        try:
+            raw = await self.async_load()
+        except Exception:
+            return {}
+        return plan_snapshots_from_payload(raw)
+
     async def async_save_sessions(
-        self, sessions: list[ChargeSession], tracker: dict[str, Any] | None = None
+        self,
+        sessions: list[ChargeSession],
+        tracker: dict[str, Any] | None = None,
+        plan_snapshots: dict[str, dict[str, Any]] | None = None,
     ) -> None:
-        """Write ``sessions`` (pruned to the newest bound) and the tracker now."""
-        await self.async_save(sessions_to_payload(sessions, tracker))
+        """Write sessions (pruned to the newest bound), tracker and snapshots."""
+        await self.async_save(sessions_to_payload(sessions, tracker, plan_snapshots))

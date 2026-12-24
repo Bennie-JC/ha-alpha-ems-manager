@@ -33,7 +33,6 @@ from .backup_reserve import (
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from .const import (
-    BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
@@ -123,7 +122,8 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
-from .ems.insight.performance_windows import build_performance_windows
+from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
+from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -164,6 +164,7 @@ from .ems_bridge import (
 from .ems_history import base_quarter_kwh, flex_roles
 from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
+from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import (
     _planner_power_limits,
     airco_planning_state,
@@ -1304,12 +1305,9 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         return None
 
 
-def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the inverter's own feed-in limit, as already read for Phase 4."""
-    report = coordinator.control_report or {}
-    capability = report.get("capability") or {}
-    value = capability.get("max_feed_to_grid_percent")
-    return value if isinstance(value, (int, float)) else None
+def _ceiling_segments(view: Any) -> int:
+    value = getattr(view, "ceiling_envelope_segments", 0)
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
@@ -1330,13 +1328,10 @@ def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
         ceiling = None
     return {
         "margin_fraction": CHARGE_POWER_MARGIN_FRACTION,
+        "lp_ceiling_table_active": _ceiling_segments(view) > 0,
+        "lp_ceiling_envelope_segments": _ceiling_segments(view),
         **charge_ceiling_report(view, ceiling),
     }
-
-
-def _round_kw(value: float | None) -> float | None:
-    """Round a power for reporting, preserving ``None``."""
-    return None if value is None else round(value, BATTERY_KW_PRECISION)
 
 
 LP_INTENT_BASIS_LP = "lp"
@@ -2441,6 +2436,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "aggregates": {by: {} for by in AGGREGATE_BY},
         "reason": None,
         "seal_gap_days": [],
+        "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
         "recurring_faults": recurring_faults([]),
     }
@@ -2450,6 +2446,15 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
             block["seal_gap_days"] = list(
                 report_fn().get("gap_days_sealed_last_pass") or []
             )
+    # Meter basis of each sealed day's no-battery baseline (``p1``; ``None`` for
+    # a day sealed before the P1 basis). Not a column of the finance day row.
+    with contextlib.suppress(Exception):
+        block["baseline_meter_basis_by_day"] = {
+            d.date: getattr(d, "baseline_meter_basis", None)
+            for d in coordinator.ems_shadow.net_return.sealed_days()[
+                -FINANCE_DAY_RETENTION_DAYS:
+            ]
+        }
     store = getattr(coordinator, "finance_day_store", None)
     if store is None:
         block["reason"] = "finance day store not available"
@@ -2473,6 +2478,45 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+CYCLE_SETTLEMENTS_RECENT = 20
+
+
+def _cycle_settlements_block(coordinator: Any) -> dict[str, Any]:
+    """The most recent charge cycles of the stored finance rows (read-only).
+
+    Newest first, capped at ``CYCLE_SETTLEMENTS_RECENT``. A cycle without a
+    settled net yield shows ``None`` with its reason, never 0 EUR. Never
+    raises: a missing or unreadable store gives no cycles and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "recent_cap": CYCLE_SETTLEMENTS_RECENT,
+        "cycles_stored": 0,
+        "cycles": [],
+        "reason": None,
+    }
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        block["reason"] = "finance day store not available"
+        return block
+    cycles: list[dict[str, Any]] = []
+    try:
+        for row in store.rows()[-FINANCE_DAY_RETENTION_DAYS:]:
+            day = decode_finance_row(row)
+            if day is None or not day.cycle_details:
+                continue
+            for detail in day.cycle_details:
+                if isinstance(detail, dict):
+                    cycles.append({"date": day.date, **detail})
+    except Exception:
+        block["reason"] = "finance day store could not be read"
+        return block
+    block["cycles_stored"] = len(cycles)
+    block["cycles"] = cycles[-CYCLE_SETTLEMENTS_RECENT:][::-1]
+    if not cycles:
+        block["reason"] = "no cycles stored yet"
+    return block
+
+
 def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
     """KPIs over 7/14/30 closed days from the stored finance rows (read-only)."""
     decoded: list[Any] = []
@@ -2486,10 +2530,19 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
                 )
                 if d is not None
             ]
+    decision_rows: list[Any] = []
+    decision_store = getattr(coordinator, "decision_day_store", None)
+    if decision_store is not None:
+        with contextlib.suppress(Exception):
+            decision_rows = list(decision_store.rows())
     return build_performance_windows(
         decoded,
         dt_util.now().date(),
         trend=getattr(coordinator, "forecast_error_trend", None),
+        decision_rows=decision_rows,
+        ev_sessions=getattr(coordinator, "ev_sessions", None),
+        prices=getattr(coordinator, "price_history", None),
+        tz=dt_util.get_default_time_zone(),
     )
 
 
@@ -2532,6 +2585,69 @@ def _decision_days_block(coordinator: Any) -> dict[str, Any]:
             else "no decision days stored yet"
         )
     return block
+
+
+HOLD_SETTLEMENT_RECENT = 30
+
+
+def _hold_settlements_block(coordinator: Any) -> dict[str, Any]:
+    """The settled holds of the stored decision rows (display only, read-only).
+
+    ``mean_settlement_eur`` is over the settled holds only; holds without a
+    settlement value count in ``unknown`` and are never read as 0 EUR. Never
+    raises: a missing or unreadable store gives no figures and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "schema": HOLD_SETTLEMENT_SCHEMA,
+        "rows_stored": 0,
+        "days_with_holds": 0,
+        "holds": 0,
+        "settled": 0,
+        "unknown": 0,
+        "mean_settlement_eur": None,
+        "total_settlement_eur": None,
+        "recent": [],
+        "reason": None,
+    }
+    store = getattr(coordinator, "decision_day_store", None)
+    if store is None:
+        block["reason"] = "decision day store not available"
+        return block
+    try:
+        rows = list(store.rows())
+        block["rows_stored"] = len(rows)
+        values: list[float] = []
+        recent: list[dict[str, Any]] = []
+        for row in rows:
+            counts = hold_counts(row)
+            if counts is None:
+                continue
+            block["days_with_holds"] += 1
+            values.extend(counts[0])
+            block["unknown"] += counts[1]
+            recent.extend({"date": row["date"], **h} for h in row["holds"])
+    except Exception:
+        block["reason"] = "decision day store could not be read"
+        return block
+    block["settled"] = len(values)
+    block["holds"] = len(values) + block["unknown"]
+    block["recent"] = recent[-HOLD_SETTLEMENT_RECENT:]
+    if values:
+        block["mean_settlement_eur"] = round(sum(values) / len(values), 4)
+        block["total_settlement_eur"] = round(sum(values), 4)
+    elif block["holds"]:
+        block["reason"] = "all holds unsettled"
+    else:
+        block["reason"] = "no settled holds stored yet"
+    return block
+
+
+def _purchase_value_block(coordinator: Any) -> dict[str, Any]:
+    """The battery purchase-value inventory (sunk cost, display only).
+
+    Read-only and never raises: unknown figures are ``None`` with a ``reason``.
+    """
+    return purchase_value_view(coordinator)
 
 
 REGRET_ATTRIBUTION_DAYS = 7
@@ -2743,6 +2859,20 @@ def _wear_rate_audit(coordinator: Any, applied_now: Any) -> dict[str, Any]:
     if reasons:
         audit["reason"] = "; ".join(reasons)
     return audit
+
+
+def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
+    """Shadow hold value and the worthy rule with it; display only, steers nothing."""
+    shadow = getattr(coordinator, "hold_value_shadow", None)
+    if not isinstance(shadow, dict):
+        return {
+            "hold_value_eur_shadow": None,
+            "hold_value_reason": "not_evaluated",
+            "worthy_with_hold_value_shadow": None,
+            "worthy_real": None,
+            "steers_nothing": True,
+        }
+    return dict(shadow)
 
 
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
@@ -2969,6 +3099,13 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         "target_pct": None,
         "target_source": None,
         "last_written_pct": None,
+        "would_be_worthy": {
+            "worthy": None,
+            "would_be_worthy": None,
+            "reason": "not_evaluated",
+            "hold_value_eur": None,
+            "steers_nothing": True,
+        },
         "pending_pct": None,
         "intended_write_pct": None,
         "readback_pct": None,
@@ -2992,6 +3129,7 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
             "hold_skips": {},
             "unprotected_holds": [],
         },
+        "last_hold_benefit": None,
         "financial_target": None,
         "financial_target_capped": None,
         "financial_until": None,
@@ -3070,17 +3208,33 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
     The stored report is built once per refresh, so its device block can be
     minutes old. A pure read of Home Assistant states replaces it; if that
     fails the stored block stays, aged from its own ``read_at``. Never writes.
+
+    The ``execution`` block is overlaid the same way with the coordinator's live
+    lifecycle, ownership state and last-send time (``last_successful_write`` =
+    last command sent, not confirmed), stamped ``live_overlay_at``. A copy is
+    returned; the stored report is never mutated, and if the overlay raises the
+    stored ``execution`` block stays.
     """
     report = coordinator.control_report
     if not isinstance(report, dict) or not isinstance(report.get("device"), dict):
         return report
     now = dt_util.utcnow()
+    execution = report.get("execution")
     try:
+        snapshot = read_snapshot(hass, options=coordinator._schedule_options)
         device = {
-            **read_snapshot(hass, options=coordinator._schedule_options).as_dict(),
+            **snapshot.as_dict(),
             "read_at": now.isoformat(),
             "age_s": 0.0,
         }
+        if isinstance(execution, dict):
+            try:
+                execution = {
+                    **execution,
+                    **coordinator._live_execution_overlay(snapshot, now),
+                }
+            except Exception:
+                execution = report.get("execution")
     except Exception:
         device = dict(report["device"])
         age = None
@@ -3093,7 +3247,9 @@ def _control_block(hass: HomeAssistant, coordinator: Any) -> Any:
         except Exception:
             age = None
         device["age_s"] = age
-    return {**report, "device": device}
+    if execution is report.get("execution"):
+        return {**report, "device": device}
+    return {**report, "device": device, "execution": execution}
 
 
 #: Largest serialised pre-rebuild dashboard config shown in diagnostics (bytes).
@@ -3758,9 +3914,13 @@ async def async_get_config_entry_diagnostics(
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
+    report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["cycle_settlements"] = _cycle_settlements_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
+    report["hold_settlements"] = _hold_settlements_block(coordinator)
+    report["purchase_value"] = _purchase_value_block(coordinator)
     report["performance_windows"] = _performance_windows_block(coordinator)
     report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
@@ -3828,7 +3988,14 @@ async def async_get_config_entry_diagnostics(
     report["ems_runtime_store"] = runtime_store_diagnostics(coordinator)
     power_state = getattr(coordinator, "achievable_power", None)
     report["achievable_power"] = (
-        None if power_state is None else power_state.diagnostics(dt_util.utcnow())
+        None
+        if power_state is None
+        else power_state.diagnostics(
+            dt_util.utcnow(),
+            getattr(
+                getattr(coordinator, "config", None), "battery_max_charge_kw", None
+            ),
+        )
     )
     report["charge_ceiling"] = _charge_ceiling_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)

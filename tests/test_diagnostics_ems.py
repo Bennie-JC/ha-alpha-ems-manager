@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -205,7 +206,7 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
     assert block.pop("executed_basis") in ("dc", None)
     assert block.pop("hold_leak") == {
         "days": {},
-        "soc_drop_threshold_pct": 1.0,
+        "kwh_threshold": 0.1,
         "reserve_margin_pct": 1.0,
     }
     hold = block.pop("hold_divergence")
@@ -1495,7 +1496,13 @@ def test_achievable_power_block_has_pinned_keys() -> None:
     )
 
     block = AchievablePowerState().diagnostics()
-    assert set(block) == {"min_quarters", "bands", "applied_by"}
+    assert set(block) == {
+        "min_quarters",
+        "bands",
+        "applied_by",
+        "charge_ceiling_bands",
+    }
+    assert block["charge_ceiling_bands"] == []
     assert block["applied_by"] == {
         "charge": {"source": "not computed", "reason": "no_plan_yet"},
         "discharge": {"source": "not computed", "reason": "no_plan_yet"},
@@ -1517,8 +1524,46 @@ def test_achievable_power_block_has_pinned_keys() -> None:
     assert applied["charge"]["guard_reason"] is None
     for band in block["bands"].values():
         assert set(band) == {"limit_kw", "status", "reason", "confirmations"}
-    assert block["bands"]["charge_90_95"]["status"] == "not computed"
-    assert block["bands"]["charge_90_95"]["reason"] == "insufficient_evidence"
+    assert block["bands"]["charge_90_94"]["status"] == "not computed"
+    assert block["bands"]["charge_90_94"]["reason"] == "insufficient_evidence"
+
+
+async def test_diagnostics_show_the_charge_ceiling_table(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import UTC, timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.power_learn import (
+        BandEntry,
+        band_key,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        CHARGE_POWER_MARGIN_FRACTION,
+        AchievablePowerState,
+    )
+
+    coordinator = setup_integration.runtime_data
+    configured = coordinator.config.battery_max_charge_kw
+    assert configured
+    state = AchievablePowerState()
+    state.bands[band_key("charge", 95.0)] = BandEntry(
+        limit_kw=configured / 4,
+        confirmations=3,
+        last_evidence=dt_util.utcnow().astimezone(UTC) - timedelta(minutes=1),
+    )
+    coordinator.achievable_power = state
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "achievable_power"
+    ]
+    assert block["charge_ceiling_bands"] == [
+        {
+            "band_start_percent": 94.0,
+            "kw": configured / 4 * (1.0 - CHARGE_POWER_MARGIN_FRACTION),
+        }
+    ]
+    assert block["applied_by"]["bms_limit"] == "not applicable"
 
 
 def test_wear_exposure_block_has_pinned_keys() -> None:
@@ -1621,3 +1666,244 @@ def test_decision_row_fields_are_documented() -> None:
     inventory = (root / "LEARNED_DATA_INVENTORY.md").read_text(encoding="utf-8")
     for name in FIELDS:
         assert f"`{name}`" in inventory, name
+
+
+async def test_diagnostics_show_the_lp_charge_ceiling_table_is_active(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import (
+        Problem,
+        solve_plan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import build_plan_view
+
+    coordinator = setup_integration.runtime_data
+    table = ((0.0, 9.5), (90.0, 9.5), (94.0, 6.0), (97.0, 2.5))
+    views = {}
+    for name, bands in (("on", table), ("off", ())):
+        battery = BatterySpec(
+            capacity_kwh=20.0,
+            max_charge_kw=9.5,
+            max_discharge_kw=10.0,
+            bands=(EfficiencyBand(10.0, 0.97, 0.97),),
+            charge_ceiling_bands=bands,
+        )
+        problem = Problem(
+            steps=8,
+            step_h=0.25,
+            import_price=[0.2] * 8,
+            export_price=[0.05] * 8,
+            load_kwh=[0.2] * 8,
+            pv_kwh=[0.0] * 8,
+            battery=battery,
+            inverter=InverterSpec(max_ac_kw=20.0, curtail_supported=False),
+            soc0_kwh=10.0,
+        )
+        views[name] = build_plan_view(
+            solve_plan(problem), problem, datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
+        )
+    for name, active in (("on", True), ("off", False)):
+        monkeypatch.setattr(coordinator, "lp_plan_view", lambda n=name: views[n])
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "charge_ceiling"
+        ]
+        assert block["lp_ceiling_table_active"] is active
+        segments = block["lp_ceiling_envelope_segments"]
+        assert segments == views[name].ceiling_envelope_segments
+        assert (segments > 0) is active
+
+
+async def test_diagnostics_finance_rows_show_the_discharge_fields(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    coordinator = setup_integration.runtime_data
+    row = day_history.encode_row(
+        day_history.build_day_row(
+            "2026-06-01",
+            "1.0.0",
+            None,
+            None,
+            "",
+            None,
+            0.4,
+            0.5,
+            discharge_value_eur=1.5,
+            discharge_wear_eur=0.4,
+            discharge_saving_eur=1.1,
+        )
+    )
+    assert coordinator.finance_day_store.put_row("2026-06-01", row)
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    shown = report["finance_days"]["rows"][-1]
+    assert shown["discharge_value_eur"] == 1.5
+    assert shown["discharge_wear_eur"] == 0.4
+    assert shown["discharge_saving_eur"] == 1.1
+
+
+def test_hold_value_shadow_block_reports_shadow_and_real_decision() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _hold_value_shadow_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.hold_value_shadow import (
+        worthy_shadow,
+    )
+
+    shadow = worthy_shadow(False, 0.5, 3600, 0.10, 4, False)
+    block = _hold_value_shadow_block(SimpleNamespace(hold_value_shadow=shadow))
+    assert block["hold_value_eur_shadow"] == 0.5
+    assert block["worthy_with_hold_value_shadow"] is True
+    assert block["worthy_real"] is False
+    empty = _hold_value_shadow_block(SimpleNamespace())
+    assert empty["hold_value_eur_shadow"] is None
+    assert empty["hold_value_reason"] == "not_evaluated"
+
+
+def _hold_rows() -> list[dict]:
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+        append_hold,
+        build_decision_row,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+        encode_settlement,
+    )
+
+    def hold(eur, reason=None):
+        decision = HoldDecision("q1", "q2", 50.0, 40.0, 1.0)
+        return encode_settlement(HoldSettlement(decision, None, None, eur, reason))
+
+    first = build_decision_row("2026-12-01", {})
+    first["holds"] = append_hold(append_hold(None, hold(1.0)), hold(None, "no_soc"))
+    second = build_decision_row("2026-12-02", {})
+    second["holds"] = append_hold(None, hold(3.0))
+    return [first, second, build_decision_row("2026-12-03", {})]
+
+
+HOLD_BLOCK_KEYS = {
+    "schema",
+    "rows_stored",
+    "days_with_holds",
+    "holds",
+    "settled",
+    "unknown",
+    "mean_settlement_eur",
+    "total_settlement_eur",
+    "recent",
+    "reason",
+}
+
+
+async def test_hold_settlements_block_is_reported(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    rows = _hold_rows()
+    coordinator = setup_integration.runtime_data
+    coordinator.decision_day_store = SimpleNamespace(rows=lambda: rows)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["hold_settlements"]
+    assert set(block) == HOLD_BLOCK_KEYS
+    assert block["rows_stored"] == 3 and block["days_with_holds"] == 2
+    assert (block["holds"], block["settled"], block["unknown"]) == (3, 2, 1)
+    assert block["mean_settlement_eur"] == 2.0
+    assert block["total_settlement_eur"] == 4.0
+    assert block["reason"] is None
+    assert [h["date"] for h in block["recent"]] == ["2026-12-01"] * 2 + ["2026-12-02"]
+    for lang in ("en", "nl"):
+        text = (
+            Path(__file__).parent.parent / "docs" / lang / "diagnostics.md"
+        ).read_text(encoding="utf-8")
+        assert "`hold_settlements`" in text
+        assert [k for k in HOLD_BLOCK_KEYS if f"`{k}`" not in text] == []
+
+
+def test_hold_settlements_block_edge_states() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _hold_settlements_block
+
+    assert _hold_settlements_block(SimpleNamespace())["reason"]
+
+    def broken():
+        raise OSError
+
+    bad = _hold_settlements_block(
+        SimpleNamespace(decision_day_store=SimpleNamespace(rows=broken))
+    )
+    assert bad["reason"] and bad["mean_settlement_eur"] is None
+    empty = _hold_settlements_block(
+        SimpleNamespace(decision_day_store=SimpleNamespace(rows=lambda: []))
+    )
+    assert empty["mean_settlement_eur"] is None and empty["holds"] == 0
+    only_unknown = _hold_rows()[:1]
+    only_unknown[0]["holds"] = only_unknown[0]["holds"][1:]
+    block = _hold_settlements_block(
+        SimpleNamespace(decision_day_store=SimpleNamespace(rows=lambda: only_unknown))
+    )
+    # unsettled holds are unknown, never a 0 mean
+    assert block["mean_settlement_eur"] is None
+    assert (block["holds"], block["unknown"]) == (1, 1)
+    assert block["reason"] == "all holds unsettled"
+
+
+def test_hold_settlements_is_read_only() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _hold_settlements_block
+
+    class Store:
+        def rows(self):
+            return _hold_rows()
+
+        def __getattr__(self, name):  # any save/update call would land here
+            raise AssertionError(name)
+
+    _hold_settlements_block(SimpleNamespace(decision_day_store=Store()))
+
+
+async def test_diagnostics_windows_carry_ev_session_kpis(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.ev.sessions import ChargeSession
+
+    today = dt_util.now().date()
+    sessions = []
+    for days_ago, kwh in ((1, 60.0), (2, 60.0), (3, 60.0)):
+        day = today - timedelta(days=days_ago)
+        start = datetime(day.year, day.month, day.day, 23, 0)
+        sessions.append(
+            ChargeSession(
+                start,
+                start.weekday(),
+                23,
+                kwh,
+                10.0,
+                "winter",
+                plug_in=None,
+                run_end=start,
+                charging_min=360.0,
+                soc_plug_in=20.0,
+                soc_unplug=80.0,
+                power_max_kw=10.0,
+                plan={"kwh": 62.0, "kwh_per_pct": 1.2, "start": start.isoformat()},
+            )
+        )
+    setup_integration.runtime_data.ev_sessions = sessions
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["performance_windows"]["7"]["ev_sessions"]
+    assert block["sessions"] == 3
+    kpi = block["kpis"]["kwh_per_pct_delta_mean"]
+    assert kpi["status"] == "known"
+    assert kpi["value"] == pytest.approx(-0.2)
+    assert kpi["n_days"] == 3
