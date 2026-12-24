@@ -133,6 +133,8 @@ async def test_diagnostics_report_every_documented_section(
         "finance_days",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
+        # Battery purchase-value inventory, sunk cost, display only.
+        "purchase_value",
         # KPIs over 7/14/30 closed days from the finance rows.
         "performance_windows",
         # Per-day regret attribution and recurring categories (O-0125).

@@ -296,6 +296,14 @@ FINANCE_DAY_RETENTION_DAYS: Final = 400
 DECISION_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.decision_days"
 DECISION_DAY_STORAGE_VERSION: Final = 1
 DECISION_DAY_SAVE_DELAY: Final = 30
+
+# Battery purchase-value inventory (sunk cost, display only).
+PURCHASE_VALUE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.purchase_value"
+PURCHASE_VALUE_STORAGE_VERSION: Final = 1
+PURCHASE_VALUE_SAVE_DELAY: Final = 30
+#: A restored SoC further from the measured one than this share of the battery
+#: capacity makes the inventory unknown (``soc_mismatch``).
+PURCHASE_VALUE_SOC_TOLERANCE_FRACTION: Final = 0.10
 #: Rows are never dropped below this many stored days, not even for the byte cap.
 DECISION_DAY_MIN_RETENTION_DAYS: Final = 90
 DECISION_DAY_RETENTION_DAYS: Final = 120
