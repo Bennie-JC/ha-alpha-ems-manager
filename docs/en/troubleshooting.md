@@ -184,6 +184,10 @@ guessing. At the next quarter the plan makes a new run.
 
 ## Measurement
 
+### The boiler temperature ignores a single odd reading
+
+Alpha EMS filters the boiler temperature sensor. A reading that is more than 8 K away from the median of the last three accepted readings is held back, so one false value (a spike or a dip) never reaches the plan or the thermal learner. A real level change is accepted once three consecutive readings agree within 2 K of each other, for example after a restart, a legionella heat-up step or a sensor swap. A sensor that keeps reporting a false value is therefore accepted after three readings; check the sensor itself then.
+
 ### Energy-balance warnings
 
 *"Sustained energy-balance mismatch over N consecutive checks"* means three coherent

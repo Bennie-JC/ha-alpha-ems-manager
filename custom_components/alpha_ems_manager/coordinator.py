@@ -655,6 +655,7 @@ from .ems.execution.financial_reserve_target import (
 )
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
+from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.inverter_profiles import InverterProfile
 from .ems.forecast.load import (
@@ -2864,6 +2865,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._role_unmapped: tuple[str, ...] = ()
         #: Recognised legionella runs (restored from the runtime store).
         self.legionella_tracker = LegionellaTracker()
+        #: The one filter of the boiler temperature (sampling and planner).
+        self.boiler_temp_filter = BoilerTempFilter()
         self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
@@ -12645,9 +12648,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the configured boiler water temperature in Celsius, or ``None``.
 
         Unset entity, missing, unavailable, unknown, non-numeric or non-finite
-        state all give ``None``, never zero.
+        state all give ``None``, never zero. A lone false reading is rejected
+        by the shared filter.
         """
-        entity_id = getattr(self.config, "boiler_temperature_entity", None)
+        return self.filtered_boiler_temp_c(
+            getattr(self.config, "boiler_temperature_entity", None)
+        )
+
+    def filtered_boiler_temp_c(self, entity_id: Any) -> float | None:
+        """Read ``entity_id``, feed the shared filter, return the filtered value."""
         if not entity_id:
             return None
         state = self.hass.states.get(entity_id)
@@ -12657,7 +12666,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             value = float(state.state)
         except (TypeError, ValueError):
             return None
-        return value if math.isfinite(value) else None
+        if not math.isfinite(value):
+            return None
+        return self.boiler_temp_filter.update(
+            value, getattr(state, "last_updated", None)
+        )
 
     def _read_ev_power_w(self) -> float | None:
         """Return the current flexible-load reading in watts, or ``None``."""

@@ -123,6 +123,7 @@ from .ems.assets.boiler_legionella import (
     window_dates,
 )
 from .ems.assets.ev import EvCharger
+from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.risk import RiskConfig
 from .ems.emergency_reserve.runtime import (
@@ -683,11 +684,16 @@ def _boiler_build(
             _boiler_invalid_logged = True
             _LOGGER.info("Boiler planning is on but its options are invalid")
         return BOILER_STATE_INVALID_OPTIONS, None
-    start = _temperature(
-        coordinator,
-        options.get(CONF_BOILER_TEMPERATURE_ENTITY),
-        bounds=BOILER_TEMP_RANGE_C,
-    )
+    boiler_entity = options.get(CONF_BOILER_TEMPERATURE_ENTITY)
+    start = _temperature(coordinator, boiler_entity, bounds=BOILER_TEMP_RANGE_C)
+    if start is not None and isinstance(
+        getattr(coordinator, "boiler_temp_filter", None), BoilerTempFilter
+    ):
+        # The coordinator's single filter drops a lone false reading.
+        start = _boiler_number(
+            coordinator.filtered_boiler_temp_c(boiler_entity),
+            *BOILER_TEMP_RANGE_C,
+        )
     if start is None:
         if not _boiler_no_signal_logged:
             _boiler_no_signal_logged = True
