@@ -117,3 +117,29 @@ def test_non_hold_text_never_gets_the_line(monkeypatch) -> None:
     runner._set_decision_explanation(coord, inputs, outcome, None, now)
     assert "Holding for tomorrow" not in coord.decision_explanation.text_en
     assert "Vasthouden voor morgen" not in coord.decision_explanation.text_nl
+
+
+def test_feature_changes_only_the_text_never_the_plan_or_sends(monkeypatch) -> None:
+    """AC-6: with and without the line the plan and the send record are equal."""
+    from dataclasses import replace as dc_replace
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    runner, coord, inputs, outcome, now = _hold_setup(monkeypatch)
+    plan_before = list(outcome.plan.steps)
+    runner._set_decision_explanation(coord, inputs, outcome, None, now)
+    on = coord.decision_explanation
+    plan_on = list(outcome.plan.steps)
+    sends_on = list(coord.hass.services.mock_calls)
+
+    runner2, coord2, inputs2, outcome2, now2 = _hold_setup(monkeypatch)
+    monkeypatch.setattr(ems_runner, "multiday_tradeoff_line", lambda *a, **k: None)
+    runner2._set_decision_explanation(coord2, inputs2, outcome2, None, now2)
+    off = coord2.decision_explanation
+    assert plan_on == list(outcome2.plan.steps) == plan_before
+    assert sends_on == list(coord2.hass.services.mock_calls) == []
+    assert off.text_en != on.text_en and on.text_en.startswith(off.text_en[:40])
+    # every other field is identical; only the two texts differ
+    assert dc_replace(on, text_en="", text_nl="") == dc_replace(
+        off, text_en="", text_nl=""
+    )
