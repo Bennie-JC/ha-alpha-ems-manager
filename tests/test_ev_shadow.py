@@ -30,6 +30,7 @@ _SHADOW_FIELDS = (
     "power_cap_source",
     "power_cap_w",
     "window_source",
+    "need_kwh_per_pct",
     "connected_source",
     "connection_mismatch_s",
     "source_disagreement",
