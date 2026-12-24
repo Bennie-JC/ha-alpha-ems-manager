@@ -265,6 +265,10 @@ async def sealable(hass, setup_integration, source_entities, frank, freezer):
     # The plan is solved for the fixed NORMAL day, but the seal pass, the stamps
     # and any refresh read dt_util.utcnow(): pin it inside that day so nothing in
     # the fixture or the tests depends on the real clock or a real boundary.
+    # The set-up refresh ran without sources and queued a skip retry on the wall
+    # clock. Jumping the clock forward past it would fire it inside the fixture,
+    # and that refresh would seal the day before the test is ready for it.
+    setup_integration.runtime_data.ems_shadow.cancel_retry()
     freezer.move_to(local(NORMAL, 10, 20))
 
     coordinator = await planning_coordinator(hass, setup_integration, frank)
