@@ -1634,15 +1634,6 @@ def _financial_cap_active(coordinator: AlphaEmsCoordinator) -> bool:
     return getattr(reserve, "financial_hold_available", True) is False
 
 
-def _effective_reserve_percent(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the realised backup reserve percent, or None (display only).
-
-    The inverter's read-back (else the last written level), not the desired
-    ``backup_reserve.target_pct``: a capped financial hold must not show as hold.
-    """
-    return _realised_reserve_percent(coordinator)
-
-
 def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     """Planned (negative) discharge kW of a self_consume current quarter, else None.
 
@@ -2256,7 +2247,9 @@ def _lp_series(
     allow_grid = bool(getattr(config, "allow_grid_charging", True))
     hold = getattr(coordinator, "hold_execution_record", None)
     max_kw = getattr(config, "battery_max_discharge_kw", None)
-    reserve = _effective_reserve_percent(coordinator)
+    # Realised reserve (read-back, then last written level, then target_pct),
+    # never the policy floor.
+    reserve = _realised_reserve_percent(coordinator)
     cap = _financial_cap_active(coordinator)
     inputs = (limits, allow_grid, hold, max_kw, floor, reserve, cap)
     try:
