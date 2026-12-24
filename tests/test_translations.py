@@ -58,6 +58,7 @@ EXPECTED_OPTIONS_MENU = (
     "advanced",
     "control_targets",
     "dashboard_rebuild",
+    "rooms",
 )
 #: Pages behind the advanced menu entry rather than the top menu.
 TOP_MENU_HIDDEN = frozenset(
@@ -68,6 +69,7 @@ TOP_MENU_HIDDEN = frozenset(
         "advanced",
         "control_targets",
         "dashboard_rebuild",
+        "rooms",
     }
 )
 
@@ -80,6 +82,31 @@ EMERGENCY_CLEAR_OPTIONS = (
     "outage_devices",
     "outage_entities",
 )
+
+ROOM_FIELDS = [
+    "name",
+    "airco_entity",
+    "temperature_sensor",
+    "internal_sensor",
+    "presence_sensor",
+    "energy_meter",
+    "comfort_temperature_c",
+    "away_temperature_c",
+    "day_profile",
+    "night_profile",
+    "mode",
+    "stage",
+]
+ROOM_CLEARABLE = (
+    "temperature_sensor",
+    "internal_sensor",
+    "presence_sensor",
+    "energy_meter",
+    "day_profile",
+    "night_profile",
+)
+#: One stored room so the pick steps (edit, remove) render a form.
+SEED_ROOMS = [{"id": "test_room", "name": "Test room", "airco_entity": "climate.test"}]
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # The consent page: central mode, one permit per device, airco device list.
@@ -94,6 +121,12 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     "energy": ["energy_prefill_sources"],
     "dashboard_rebuild": ["confirm"],
+    # Climate rooms: a menu (no fields), add, pick, edit (with clear boxes), remove.
+    "rooms": [],
+    "room_add": ROOM_FIELDS,
+    "room_edit": ["room"],
+    "room_edit_details": [*ROOM_FIELDS, *(f"clear_{k}" for k in ROOM_CLEARABLE)],
+    "room_remove": ["room"],
     # Write targets, auto-filled from discovery; the keys are the old ones.
     "control_targets": [
         "ev_charger_entity",
@@ -420,6 +453,7 @@ CONFIG_ERRORS = (
 
 OPTIONS_ERRORS = (
     *CONFIG_ERRORS,
+    "room_name_required",
     "invalid_energy_entity",
     "invalid_percentage_entity",
     "pv_entity_required",
@@ -469,11 +503,53 @@ async def rendered_options_pages(
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": page}
         )
+        if result["type"] is FlowResultType.MENU:
+            pages[result["step_id"]] = []
+            await _walk_sub_menu(hass, entry_id, page, result["menu_options"], pages)
+            continue
         assert result["type"] is FlowResultType.FORM, result
         pages[result["step_id"]] = [
             str(marker) for marker in result["data_schema"].schema
         ]
     return pages
+
+
+async def _walk_sub_menu(
+    hass: HomeAssistant,
+    entry_id: str,
+    page: str,
+    sub_pages: list[str],
+    pages: dict[str, list[str]],
+) -> None:
+    """Record the form of every entry of a sub menu (the rooms page)."""
+    entry = hass.config_entries.async_get_entry(entry_id)
+    assert entry is not None
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "rooms": SEED_ROOMS}
+    )
+    for sub in sub_pages:
+        result = await hass.config_entries.options.async_init(entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "advanced_menu"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": page}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": sub}
+        )
+        assert result["type"] is FlowResultType.FORM, result
+        pages[result["step_id"]] = [
+            str(marker) for marker in result["data_schema"].schema
+        ]
+        if sub == "room_edit":
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"room": "test_room"}
+            )
+            assert result["type"] is FlowResultType.FORM, result
+            pages[result["step_id"]] = [
+                str(marker) for marker in result["data_schema"].schema
+            ]
 
 
 async def test_the_options_form_renders_the_documented_fields(

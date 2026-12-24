@@ -154,7 +154,8 @@
       "phase_voltages_incomplete": "Kies drie verschillende spanningssensoren, één per fase, of laat alle drie leeg.",
       "ev_min_soc_above_target": "Het minimale laadniveau mag niet hoger zijn dan het doel.",
       "ev_target_soc_above_limit": "Het doelniveau mag niet hoger zijn dan de laadlimiet van de auto.",
-      "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult."
+      "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult.",
+      "room_name_required": "Geef de ruimte een naam."
     },
     "step": {
       "init": {
@@ -876,7 +877,8 @@
           "advanced": "Geavanceerd: geleerd en overrides",
           "supplier_advanced": "Leverancier: wettelijke waarden",
           "control_targets": "Geavanceerd: besturingsdoelen",
-          "dashboard_rebuild": "Geavanceerd: dashboard opnieuw"
+          "dashboard_rebuild": "Geavanceerd: dashboard opnieuw",
+          "rooms": "Geavanceerd: ruimtes"
         }
       },
       "dashboard_rebuild": {
@@ -999,6 +1001,111 @@
           "clear_airco_indoor_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_weather_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_weather_fallback_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
+        }
+      },
+      "rooms": {
+        "title": "Ruimtes",
+        "description": "Beheer de klimaatruimtes: voeg een ruimte toe, wijzig er een of verwijder er een.",
+        "menu_options": {
+          "room_add": "Ruimte toevoegen",
+          "room_edit": "Ruimte wijzigen",
+          "room_remove": "Ruimte verwijderen"
+        }
+      },
+      "room_add": {
+        "title": "Ruimte toevoegen",
+        "description": "Een nieuwe ruimte start in schaduw: ze wordt gevolgd en vastgelegd, er gaat niets naar de airco.\n\n{origins}",
+        "data": {
+          "name": "Naam",
+          "airco_entity": "Airco-entiteit",
+          "temperature_sensor": "Externe temperatuursensor",
+          "internal_sensor": "Interne sensor (optioneel)",
+          "presence_sensor": "Aanwezigheidssensor",
+          "energy_meter": "Energiemeter",
+          "comfort_temperature_c": "Comforttemperatuur",
+          "away_temperature_c": "Afwezigheidstemperatuur",
+          "day_profile": "Dagprofiel",
+          "night_profile": "Nachtprofiel",
+          "mode": "Verwarmen/koelen",
+          "stage": "Fase"
+        },
+        "data_description": {
+          "name": "Getoond in lijsten en diagnostiek.",
+          "airco_entity": "De climate-entiteit van de airco in deze ruimte.",
+          "temperature_sensor": "Kamertemperatuur gemeten buiten de airco. Optioneel.",
+          "internal_sensor": "De eigen sensor van de airco, als terugval. Optioneel.",
+          "presence_sensor": "Geeft aan of er iemand in de ruimte is. Optioneel.",
+          "energy_meter": "De eigen meter van de ruimte, of een gedeelde meter. Optioneel.",
+          "comfort_temperature_c": "Streeftemperatuur als de ruimte in gebruik is.",
+          "away_temperature_c": "Streeftemperatuur als er niemand is.",
+          "day_profile": "Naam van het dagprofiel. Optioneel.",
+          "night_profile": "Naam van het nachtprofiel. Optioneel.",
+          "mode": "Verwarmen, koelen of automatisch.",
+          "stage": "Uit, schaduw (standaard) of actief. Actief vraagt nog airco-sturing toegestaan en stuurmodus actief."
+        }
+      },
+      "room_edit": {
+        "title": "Welke ruimte wijzigen?",
+        "description": "Kies de ruimte die je wilt wijzigen.\n\n{origins}",
+        "data": {
+          "room": "Ruimte"
+        },
+        "data_description": {
+          "room": "Kies de ruimte die je wilt wijzigen."
+        }
+      },
+      "room_edit_details": {
+        "title": "Ruimte wijzigen",
+        "description": "Wijzig de ruimte. Vink een wis-vak aan om een optionele koppeling te wissen.\n\n{origins}",
+        "data": {
+          "name": "Naam",
+          "airco_entity": "Airco-entiteit",
+          "temperature_sensor": "Externe temperatuursensor",
+          "internal_sensor": "Interne sensor (optioneel)",
+          "presence_sensor": "Aanwezigheidssensor",
+          "energy_meter": "Energiemeter",
+          "comfort_temperature_c": "Comforttemperatuur",
+          "away_temperature_c": "Afwezigheidstemperatuur",
+          "day_profile": "Dagprofiel",
+          "night_profile": "Nachtprofiel",
+          "mode": "Verwarmen/koelen",
+          "stage": "Fase",
+          "clear_temperature_sensor": "Wissen: Externe temperatuursensor",
+          "clear_internal_sensor": "Wissen: Interne sensor (optioneel)",
+          "clear_presence_sensor": "Wissen: Aanwezigheidssensor",
+          "clear_energy_meter": "Wissen: Energiemeter",
+          "clear_day_profile": "Wissen: Dagprofiel",
+          "clear_night_profile": "Wissen: Nachtprofiel"
+        },
+        "data_description": {
+          "name": "Getoond in lijsten en diagnostiek.",
+          "airco_entity": "De climate-entiteit van de airco in deze ruimte.",
+          "temperature_sensor": "Kamertemperatuur gemeten buiten de airco. Optioneel.",
+          "internal_sensor": "De eigen sensor van de airco, als terugval. Optioneel.",
+          "presence_sensor": "Geeft aan of er iemand in de ruimte is. Optioneel.",
+          "energy_meter": "De eigen meter van de ruimte, of een gedeelde meter. Optioneel.",
+          "comfort_temperature_c": "Streeftemperatuur als de ruimte in gebruik is.",
+          "away_temperature_c": "Streeftemperatuur als er niemand is.",
+          "day_profile": "Naam van het dagprofiel. Optioneel.",
+          "night_profile": "Naam van het nachtprofiel. Optioneel.",
+          "mode": "Verwarmen, koelen of automatisch.",
+          "stage": "Uit, schaduw (standaard) of actief. Actief vraagt nog airco-sturing toegestaan en stuurmodus actief.",
+          "clear_temperature_sensor": "Wissen: Externe temperatuursensor.",
+          "clear_internal_sensor": "Wissen: Interne sensor (optioneel).",
+          "clear_presence_sensor": "Wissen: Aanwezigheidssensor.",
+          "clear_energy_meter": "Wissen: Energiemeter.",
+          "clear_day_profile": "Wissen: Dagprofiel.",
+          "clear_night_profile": "Wissen: Nachtprofiel."
+        }
+      },
+      "room_remove": {
+        "title": "Ruimte verwijderen",
+        "description": "Kies de ruimte die je wilt verwijderen. Andere opties, ook de airco-lijst, blijven zoals ze zijn.\n\n{origins}",
+        "data": {
+          "room": "Ruimte"
+        },
+        "data_description": {
+          "room": "Kies de ruimte die je wilt verwijderen. Andere opties, ook de airco-lijst, blijven zoals ze zijn."
         }
       }
     }
@@ -1159,6 +1266,20 @@
         "off": "Uit",
         "trial": "Proef",
         "active": "Live"
+      }
+    },
+    "room_mode": {
+      "options": {
+        "auto": "Automatisch",
+        "heat": "Verwarmen",
+        "cool": "Koelen"
+      }
+    },
+    "room_stage": {
+      "options": {
+        "off": "Uit",
+        "shadow": "Schaduw (alleen vastleggen)",
+        "active": "Actief"
       }
     }
   },
