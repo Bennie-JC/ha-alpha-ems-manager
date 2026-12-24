@@ -204,7 +204,7 @@ def test_diagnostics_and_notice_ignore_a_populated_store_with_option_off() -> No
     store.get_day.assert_not_called()
 
 
-# --- through the real refresh (option off, real Home Assistant setup) ---------
+# --- through the real refresh (stored false option, real HA setup) ---
 
 
 async def _setup_option_off(hass, mock_config_entry):
@@ -261,53 +261,18 @@ def _observable(coord):
     )
 
 
-async def test_refresh_persists_external_days_with_option_off(
+async def test_stored_false_option_still_reads_the_store_into_planning(
     hass, mock_config_entry, source_entities
 ) -> None:
-    coord = await _setup_option_off(hass, mock_config_entry)
-    assert coord.price_service is None and coord.price_store is not None
-    forecasts = _external_forecasts(coord, 0.1)
-    with patch.object(coord, "_price_forecasts_safely", return_value=forecasts):
-        await coord._async_update_data()
-    for day in forecasts:
-        stored = coord.price_store.get_day(day)
-        assert stored is not None and stored.complete
-        assert stored.source == "external"
-
-
-async def test_refresh_option_off_equals_store_none(
-    hass, mock_config_entry, source_entities
-) -> None:
-    """AC-5: a populated store changes nothing the option-off refresh produces."""
+    """A stored ``false`` is ignored: the service is built and the store is read."""
     from homeassistant.util import dt as dt_util
 
     coord = await _setup_option_off(hass, mock_config_entry)
+    assert coord.price_service is not None and coord.price_store is not None
+    assert coord._own_prices_active() is True
     today = dt_util.now().date()
-    forecasts = _external_forecasts(coord, 0.1)
-
-    # Before the change: no store at all.
-    coord.price_store = None
-    with patch.object(coord, "_price_forecasts_safely", return_value=forecasts):
+    coord.price_store.put_day(_own_day(today), NOW)
+    with patch.object(coord, "_price_forecasts_safely", return_value={}):
         await coord._async_update_data()
-    before = _observable(coord)
-
-    # After: a store that holds a complete own day with other prices.
-    store = PriceStore(hass, "e-eq", 400)
-    own = _own_day(today)
-    store.put_day(own, NOW)
-    coord.price_store = store
-    coord.price_forecasts = {}
-    with (
-        patch.object(coord, "_price_forecasts_safely", return_value=forecasts),
-        patch.object(
-            AlphaEmsCoordinator, "_with_own_prices", side_effect=AssertionError
-        ) as with_own,
-    ):
-        await coord._async_update_data()
-    after = _observable(coord)
-
-    assert not with_own.called
-    assert after == before
-    assert after[0] == forecasts
-    # the own day was neither read into planning nor overwritten
-    assert store.get_day(today) is own
+    assert coord.price_forecasts[today].available
+    assert len(coord.priced_quarters()) > 0

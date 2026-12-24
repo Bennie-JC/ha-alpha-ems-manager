@@ -343,7 +343,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
 #: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 13
+CONFIG_ENTRY_MINOR_VERSION: Final = 14
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -6451,6 +6451,10 @@ FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 
 #: Key of the learned boiler power levels in ``LearnedState.extra``.
 BOILER_POWER_LEVELS_KEY = "boiler_power_levels"
+
+#: Key of the learned boiler heat-up values per temperature band in
+#: ``LearnedState.extra``.
+BOILER_HEATUP_BANDS_KEY = "boiler_heatup_bands"
 
 #: Key of the learned boiler thermal values in ``LearnedState.extra``.
 BOILER_THERMAL_KEY = "boiler_thermal"

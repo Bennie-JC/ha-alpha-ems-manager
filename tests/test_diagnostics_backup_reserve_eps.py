@@ -27,6 +27,7 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
         "release_withheld",
     ):
         assert block[key] is None
+    assert block["restored_hold_state"] == "none"
     assert block["release_failed"] is False
     assert block["raised_reserve_active"] is False
     assert block["raised_reserve_until"] is None

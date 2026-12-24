@@ -13,6 +13,7 @@ from ..const import (
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_THERMAL_B,
+    BOILER_HEATUP_BANDS_KEY,
     BOILER_POWER_LEVELS_KEY,
     BOILER_THERMAL_KEY,
 )
@@ -22,7 +23,11 @@ from ..ems.forecast.boiler_power_levels import (
     element_peak_kw,
     learn_boiler_power_levels,
 )
-from ..ems.forecast.boiler_thermal import learn_boiler_thermal
+from ..ems.forecast.boiler_thermal import (
+    BOILER_BAND_SPLIT_C,
+    fit_heat_bands,
+    learn_boiler_thermal,
+)
 from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_demand import learn_device_demand
 from ..ems.forecast.device_roles import resolve_device_roles
@@ -268,10 +273,22 @@ def teach_boiler_thermal(
         "heat_confidence": res.heat_confidence,
         "loss_confidence": res.loss_confidence,
     }
-    if state.extra.get(BOILER_THERMAL_KEY) != entry:
-        coord.ems_learned = dataclasses.replace(
-            state, extra={**state.extra, BOILER_THERMAL_KEY: entry}
-        )
+    bands = {
+        "split_c": BOILER_BAND_SPLIT_C,
+        **{
+            name: {
+                "heat_kwh_el_per_k": band.heat_kwh_el_per_k,
+                "episodes": band.episodes,
+                "confidence": band.confidence,
+            }
+            for name, band in fit_heat_bands(series, res.loss_per_step).items()
+        },
+    }
+    extra = dict(state.extra)
+    extra[BOILER_THERMAL_KEY] = entry
+    extra[BOILER_HEATUP_BANDS_KEY] = bands
+    if extra != state.extra:
+        coord.ems_learned = dataclasses.replace(state, extra=extra)
 
 
 def learn_rc(coord: Any) -> bool:

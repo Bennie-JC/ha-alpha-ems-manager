@@ -37,6 +37,9 @@ from .live_capability import assert_charge_only_capability
 from .test_control_modes import set_mode
 from .test_price_capability import TOMORROW, drive
 
+pytestmark = pytest.mark.usefixtures("supplier_price_path")
+
+
 COMPONENT_DIR = Path("custom_components/alpha_ems_manager")
 
 #: The modules that decide what the battery does. None of them may know a price.
