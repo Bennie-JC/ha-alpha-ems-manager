@@ -686,6 +686,7 @@ from .ems.insight.day_history import (
     encode_row,
     fault_causes_from_sections,
 )
+from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
     REASON_LOW_COVERAGE,
     REASON_NO_ALT_SOURCE,
@@ -3103,6 +3104,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.insight_reports: dict[str, Any] = {}
         #: ``what_if.holding`` of the last holding LP plan; ``None`` otherwise.
         self.holding_benefit: dict[str, Any] | None = None
+        # Shadow of the last-slot worthy rule with the hold value (display only).
+        self.hold_value_shadow: dict[str, Any] | None = None
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
@@ -4079,6 +4082,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             isinstance(plan_benefit, float)
             and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
             and hold_window_seconds(rows, now) >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
+        )
+        _held = getattr(self, "holding_benefit", None)
+        self.hold_value_shadow = worthy_shadow(
+            protects,
+            _held.get("benefit_eur") if isinstance(_held, dict) else None,
+            hold_window_seconds(rows, now),
+            FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+            FINANCIAL_LAST_SLOT_MIN_QUARTERS,
+            worthy,
         )
         if writer is not None:
             writer.last_slot_worthy = worthy

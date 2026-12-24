@@ -638,6 +638,10 @@ Er is één guardblok, `backup_reserve`. Het noemt de actieve guard (`reserve_gu
 - `fallback_hold_last_write_at`: ISO-tijd waarop de actieve vasthouding voor het laatst is geschreven, of `null`.
 - `fallback_hold_last_reason`: resultaat van de laatste handhavingspoging (bijvoorbeeld `written` of een blokkeerreden), of `null`.
 
+## Wat zou de laatste-slotregel zeggen met de houdwaarde? (`hold_value_shadow`-blok)
+
+Alleen schaduw: dit blok stuurt niets aan en schrijft niets. De echte laatste-slotregel van de back-upreserve laat een hold alleen door via `protects`, omdat het beslissingsvoordeel van een hold altijd leeg is. Het blok toont wat dezelfde regel had besloten als de houdwaarde (`what_if.holding.benefit_eur`) als voordeel was gebruikt. Sleutels: `hold_value_eur_shadow` (EUR, of `null` als er geen houdvoordeel beschikbaar is, nooit 0), `hold_value_reason` (`no_hold_benefit`, `not_evaluated` vóór de eerste beoordeling, anders `null`), `worthy_with_hold_value_shadow` (de schaduwbeslissing), `worthy_real` (de beslissing die de writer echt kreeg), `differs` (beide verschillen), `protects`, `window_seconds`, `min_benefit_eur`, `min_quarters` en `steers_nothing` (altijd `true`). Het blok wordt ververst telkens de financiële reserve-overdracht draait.
+
 ## Wat las de register-probe? (`register_probe`-blok)
 
 Alleen-lezen probe van de omvormerregisters (alleen Modbus-functiecode 03, nooit een schrijfactie). Eén ronde bij het opstarten, daarna hooguit één per interval (optie `probe_interval`, 60 tot 900 s, standaard 900 s; `interval_seconds` meldt de ingestelde waarde). Stel een laag interval in terwijl je omvormerinstellingen vergelijkt. Sleutels: `enabled`, `last_read_at`, `interval_seconds`, `registers` en `blocks`.

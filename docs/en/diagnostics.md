@@ -675,6 +675,10 @@ There is one guard block, `backup_reserve`. It names the active guard (`reserve_
 
 `hold_execution.quarters` lists only the hold quarters that were really written. `hold_execution.current` explains the running quarter: `quarter_start` (ISO UTC), `decision` (for example `write_hold` or `model_self_consume`) and `reason` (for example `not_owned` or `no_readback`). It is `null` when there is no hold record or the record belongs to another quarter.
 
+## What would the last-slot rule say with the hold value? (`hold_value_shadow` block)
+
+Shadow only: this block steers nothing and writes nothing. The real last-slot rule for the backup reserve passes a hold only through `protects`, because the decision benefit of a hold is always empty. The block shows what the same rule would have decided if the hold value (`what_if.holding.benefit_eur`) were used as the benefit. Keys: `hold_value_eur_shadow` (EUR, or `null` when no hold benefit is available, never 0), `hold_value_reason` (`no_hold_benefit`, `not_evaluated` before the first evaluation, else `null`), `worthy_with_hold_value_shadow` (the shadow decision), `worthy_real` (the decision the writer actually got), `differs` (the two disagree), `protects`, `window_seconds`, `min_benefit_eur`, `min_quarters` and `steers_nothing` (always `true`). The block is refreshed each time the financial reserve handover runs.
+
 ## What did the register probe read? (`register_probe` block)
 
 Read-only probe of the inverter registers (Modbus function code 03 only, never a write). One round at start-up, then at most one per interval (option `probe_interval`, 60 to 900 s, default 900 s; `interval_seconds` reports the configured value). Set a low interval while you compare inverter settings. Keys: `enabled`, `last_read_at`, `interval_seconds`, `registers` and `blocks`.

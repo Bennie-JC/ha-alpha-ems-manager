@@ -234,6 +234,66 @@ async def test_spent_budget_ends_a_raise_whose_target_needs_a_new_write() -> Non
 
 
 @requires_solver
+async def test_the_shadow_does_not_change_the_recorded_writes(monkeypatch) -> None:
+    """Shadow worthy differs from the real one; the writer sees the same writes."""
+
+    def one_run(with_shadow: bool):
+        hub = FakeHub()
+        writer = _writer(hub)
+        problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+        view = build_plan_view(solve_plan(problem), problem, START)
+        coord = SimpleNamespace(
+            control_mode=CONTROL_MODE_ACTIVE,
+            config=SimpleNamespace(
+                control_execution_enabled=True, allow_grid_charging=True
+            ),
+            _outage_gate_open=lambda: False,
+            lp_plan_view=lambda: view,
+            _read_soc_percent=lambda: 55.5,
+            _reserve_percent_now=lambda: 20.0,
+            backup_reserve=writer,
+            decision_explanation=SimpleNamespace(benefit_eur=None),
+            holding_benefit={"benefit_eur": 0.5},
+        )
+        monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+        monkeypatch.setattr(mod, "hold_window_protects_charge", lambda r, n: False)
+        monkeypatch.setattr(mod, "charge_ahead", lambda *a, **k: False)
+        if not with_shadow:
+            monkeypatch.setattr(mod, "worthy_shadow", lambda *a, **k: None)
+        out = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)(START)
+        return hub, writer, coord, out
+
+    async def drive(hub, writer, out):
+        await writer.async_step(
+            now=time.monotonic(),
+            day="d0",
+            now_iso="2026-12-20T12:00:00+00:00",
+            option_on=True,
+            hub_set=True,
+            reserve_pct=20.0,
+            cutoff_pct=10.0,
+            outage_suspected=False,
+            financial_target=out.get("financial_target"),
+            financial_until=out.get("financial_until"),
+            soc_pct=out.get("soc_pct"),
+        )
+        return list(hub.writes)
+
+    hub_a, writer_a, coord_a, out_a = one_run(True)
+    shadow = coord_a.hold_value_shadow
+    assert shadow["worthy_with_hold_value_shadow"] is True
+    assert shadow["worthy_real"] is False
+    assert shadow["hold_value_eur_shadow"] == 0.5
+    writes_a = await drive(hub_a, writer_a, out_a)
+    hub_b, writer_b, coord_b, out_b = one_run(False)
+    assert coord_b.hold_value_shadow is None
+    writes_b = await drive(hub_b, writer_b, out_b)
+    assert writes_a
+    assert writes_a == writes_b
+    assert out_a == out_b or set(out_a) == set(out_b)
+
+
+@requires_solver
 @pytest.mark.parametrize(
     ("benefit", "refused"),
     [

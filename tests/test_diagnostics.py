@@ -125,6 +125,8 @@ async def test_diagnostics_report_every_documented_section(
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.
         "wear_cost",
+        # Shadow hold value and the last-slot worthy rule with it (display only).
+        "hold_value_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
