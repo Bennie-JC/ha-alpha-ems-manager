@@ -348,9 +348,9 @@
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: the source states no VAT basis for the purchase fee and names no 2027 change; the value is the term valid since 2026-09-01. Source https://tibber.com/nl/energiecontract, quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom en €5,99 voor gas. Je betaalt verder altijd de beursprijs voor energie op het moment dat je het verbruikt, plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Retrieved 2026-12-16. incl_vat=true is the nearest schema value (the schema has no unknown).",
+          "note": "Unconfirmed: the source states no VAT basis for the purchase fee and names no 2027 change; the value is the term valid since 2026-09-01. Source https://tibber.com/nl/energiecontract, quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom en €5,99 voor gas. Je betaalt verder altijd de beursprijs voor energie op het moment dat je het verbruikt, plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Re-checked 2026-12-24 (page and https://tibber.com/nl/voorwaarden): the text is unchanged, still dated 'Per 1 september 2026' with no end date and no 2027 change, and still states no VAT basis for the purchase fee, so it stays unconfirmed and blocking. incl_vat=true is the nearest schema value (the schema has no unknown).",
           "source_url": "https://tibber.com/nl/energiecontract",
-          "source_date": "2026-12-16"
+          "source_date": "2026-12-24"
         },
         {
           "kind": "fixed_monthly",
@@ -360,9 +360,9 @@
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: the source states no VAT basis and names no 2027 change; the value is the term valid since 2026-09-01. Source https://tibber.com/nl/energiecontract, quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom en €5,99 voor gas. Je betaalt verder altijd de beursprijs voor energie op het moment dat je het verbruikt, plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Retrieved 2026-12-16. incl_vat=true is the nearest schema value.",
+          "note": "Unconfirmed: the source states no VAT basis and names no 2027 change; the value is the term valid since 2026-09-01. Source https://tibber.com/nl/energiecontract, quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom en €5,99 voor gas. Je betaalt verder altijd de beursprijs voor energie op het moment dat je het verbruikt, plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Re-checked 2026-12-24: the text is unchanged and states no VAT basis, so it stays unconfirmed (non-blocking). incl_vat=true is the nearest schema value.",
           "source_url": "https://tibber.com/nl/energiecontract",
-          "source_date": "2026-12-16"
+          "source_date": "2026-12-24"
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -372,8 +372,8 @@
           "condition": null,
           "confirmed": false,
           "source_url": "https://tibber.com/nl/energiecontract",
-          "source_date": "2026-12-19",
-          "note": "Assumed. Primary page https://tibber.com/nl/energiecontract, quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. The page names no 2027 change, so the 2026 fee is carried over. The magazine article https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling says 'Je betaalt geen kosten voor terugleveren' (conflicting statement, not adopted). feed_in_markup is unconfirmed and left out. Retrieved 2026-12-19.",
+          "source_date": "2026-12-24",
+          "note": "Assumed. Primary page https://tibber.com/nl/energiecontract, quote: 'minus de verkoopvergoeding van €0,0180 per kWh incl. btw'. The page names no 2027 change, so the 2026 fee is carried over. The magazine article https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling says 'Je betaalt geen kosten voor terugleveren' (conflicting statement, not adopted). Re-checked 2026-12-24: the same article, section 'Hoe werkt terugleveren bij Tibber vanaf 2027', adds 'Je betaalt geen kosten voor terugleveren, en de huidige verkoopvergoeding vervalt' while the contract page still states the 0,0180 fee incl. btw without an end date. Two official pages disagree for 2027, so it stays unconfirmed (blocking) until Tibber resolves it. feed_in_markup is unconfirmed and left out.",
           "status": "assumed"
         }
       ]

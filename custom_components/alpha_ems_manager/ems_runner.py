@@ -29,7 +29,13 @@ from .airco_write import (
     snapshot_airco_units,
 )
 from .backup_reserve import reserve_holds_soc
-from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
+from .boiler_write import (
+    VERIFY_TOLERANCE_C,
+    BoilerWriteState,
+    async_write_boiler_setpoint,
+    read_setpoint_c,
+    resolve_boiler_entity,
+)
 from .const import (
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
@@ -46,6 +52,7 @@ from .const import (
     BOILER_LOSS_PER_STEP_MAX,
     BOILER_LOSS_PER_STEP_MIN,
     BOILER_POWER_LEVELS_KEY,
+    BOILER_READBACK_GRACE_S,
     BOILER_SETPOINT_MAX_C,
     BOILER_TEMP_RANGE_C,
     BOILER_THERMAL_KEY,
@@ -56,6 +63,7 @@ from .const import (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_AIRCO_POWER_MAX_KW,
+    CONF_BOILER_DEVICE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_T_MAX_C,
@@ -167,7 +175,7 @@ from .ems.execution.export_limit_shadow import (
     ExportLimitShadowTally,
     export_limit_decision,
 )
-from .ems.execution.ownership import OwnershipState, decide
+from .ems.execution.ownership import Decision, OwnershipState, decide
 from .ems.execution.purchase_class import (
     PurchaseMarket,
     classify_purchase,
@@ -4787,8 +4795,10 @@ class ShadowRunner:
         """Pass the boiler intent to the gated write path; never raises.
 
         The asset trajectory is not part of the outcome, so ``check_boiler`` is
-        not run and no violations are passed. There is no boiler read-back, so
-        a yield happens only while a yield window is open.
+        not run and no violations are passed. The device ``temperature`` is read
+        back (after the grace time following an own write) so another writer's
+        change opens a yield window; the stored write is then cleared so the
+        next write after the window is not seen as unchanged.
         """
         before = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
         try:
@@ -4797,13 +4807,28 @@ class ShadowRunner:
                 return
             intent = self._boiler_intent_for(now, outcome, inputs)
             self._note_would_write(coordinator, "boiler", intent is not None)
+            written_at = self.boiler_write.last_written_at
+            read_c = None
+            if (
+                written_at is None
+                or (now - written_at).total_seconds() >= BOILER_READBACK_GRACE_S
+            ):
+                read_c = read_setpoint_c(
+                    coordinator.hass,
+                    resolve_boiler_entity(
+                        coordinator.hass,
+                        str(ev_options(coordinator).get(CONF_BOILER_DEVICE) or ""),
+                    ),
+                )
             decision, self.boiler_ownership = decide(
                 self.boiler_ownership,
                 self.boiler_write.last_written_c,
-                None,
+                read_c,
                 now,
-                tolerance=0.5,
+                tolerance=VERIFY_TOLERANCE_C,
             )
+            if decision is Decision.YIELD:
+                self.boiler_write.last_written_c = None
             await async_write_boiler_setpoint(
                 coordinator.hass,
                 None if intent is None else intent.setpoint_c,

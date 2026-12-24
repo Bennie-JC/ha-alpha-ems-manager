@@ -911,9 +911,7 @@ from .frank_source import (
     DayRead,
     FrankCapability,
     FrankOptions,
-    FrankPriceAdapter,
     read_current_prices,
-    read_frank_days,
     read_options,
     read_today,
     read_tomorrow,
@@ -20276,7 +20274,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._price_refresh_debouncer.async_call()
 
     def _start_price_watch(self) -> None:
-        """Watch every price source: Frank entities and the own price store.
+        """Watch the own price store only; Frank entities are never watched.
 
         A changed per-day signature (a new day or a correction) requests one
         debounced refresh instead of waiting for the next quarter tick. The
@@ -20288,17 +20286,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.price_watches = []
         hass = self.hass
         try:
-            if self.config.frank_entry_id:
-                capability = discover_frank(hass, self.config.frank_entry_id)
-                watch = PriceWatch(
-                    hass,
-                    partial(read_frank_days, hass, capability),
-                    self._on_price_source_change,
-                    dt_util.utcnow,
-                    FrankPriceAdapter(capability),
-                )
-                self.price_watches.append(watch)
-                unsubs.append(watch.start())
             store = self.price_store
             if self.price_service is not None and store is not None:
                 own = PriceWatch(
