@@ -1381,6 +1381,16 @@ class JointProblemBuilder:
                 *problem.comfort,
                 *(c for d in ordered for c in d.comfort),
             )
+        ev_steps = [
+            tuple(bool(a) for a in d.load.spec.allowed)
+            for d in ordered
+            if d.kind == "ev"
+        ]
+        if ev_steps:
+            n = problem.steps
+            changes["discharge_house_only_steps"] = tuple(
+                any(t < len(a) and a[t] for a in ev_steps) for t in range(n)
+            )
         return replace(problem, **changes)
 
     def solve(self, *, time_limit_s: float | None = None) -> PlanResult:

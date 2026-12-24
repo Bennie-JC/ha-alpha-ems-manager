@@ -5853,7 +5853,7 @@ class ShadowRunner:
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
             self.shadow_joint = replace(
-                sj.from_plan(plan, problem.step_h, spec.power_min_kw),
+                sj.from_plan(plan, problem.step_h, spec.power_min_kw, problem.load_kwh),
                 need_source=source,
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
