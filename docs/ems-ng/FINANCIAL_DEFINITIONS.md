@@ -51,16 +51,38 @@ and `net_result_eur = gross_cash_saving_eur - conversion_loss_eur - wear_eur +
 stored_value_eur`. `wear_eur` and `conversion_loss_eur` are stored as positive
 costs; the other terms are returns. The loss is not subtracted twice (it is
 already inside `cash_saving_eur`) and `net_result_eur` is unchanged.
-Baseline gap: `baseline_gap_eur = cash_saving_eur - (cost_without_battery_eur -
-actual_net_cost_eur)`, `None` when any of the three is `None`. It mixes a cash saving
-on the house load (`cash_saving_eur`, net-return baseline of house load minus PV) with
-a row difference whose `actual_net_cost_eur` is the negative of a net return. So
-`baseline_gap_eur = (cash_saving_eur - cost_without_battery_eur) + actual_net_cost_eur`,
-and with `actual_net_cost_eur = -(cash_saving' - wear + stored)` of the evaluation
-path the gap collects the wear term, the stored-value term and the AC-versus-house-load
-difference. It is not the difference of two zero-measurements. The formula is
-unchanged: the two-route sum check uses it. `cash_saving_eur` and `net_result_eur` are
-not redefined. Old rows decode it as `None`.
+Level or delta, and load basis, of the day-row finance fields:
+
+| Field | Level or delta | Load basis |
+|---|---|---|
+| `cost_without_battery_eur` | level (cash cost of the window) | AC load |
+| `actual_net_cost_eur` | delta (negative of the evaluation-path net return) | evaluation path |
+| `plain_self_consumption_cost_eur` | delta (negative of a simulated net return) | evaluation path |
+| `cash_saving_eur`, `gross_cash_saving_eur` | delta (a saving against the baseline) | P1 meter (days with `baseline_meter_basis` = `p1`); house load (house load minus PV) for earlier days |
+| `net_result_eur`, `stored_value_eur` | delta (a return) | sealed LP day |
+| `wear_eur`, `conversion_loss_eur` | delta (positive cost) | battery DC / inverter |
+| `delta_basis_gap_eur` | delta | P1 ledger against inverter-basis evaluation path; carries the meter-basis difference |
+| `baseline_gap_eur` (legacy) | mixed (delta minus level) | house load and AC load |
+| `day_path_gap_eur` | delta (a return) | sealed LP day against evaluation path |
+
+Sign convention: `actual_net_cost_eur` is the NEGATIVE of the evaluation-path net
+return.
+Delta-basis gap: `delta_basis_gap_eur = cash_saving_eur + actual_net_cost_eur`, `None`
+when either is `None`. Because `actual_net_cost_eur` is the negative of the net return,
+this is `cash_saving_eur - net_return_evaluation`: both sides are deltas on the same
+basis, and no cash level is subtracted. It collects the wear term, the stored-value term
+and the house-load versus evaluation-path difference. Rows written before it existed
+keep their stored legacy `baseline_gap_eur = cash_saving_eur -
+(cost_without_battery_eur - actual_net_cost_eur)`, which subtracted a level
+(`cost_without_battery_eur`, an AC-load cash level) from a delta and so read far from
+zero (about -9 EUR on a day whose true gap was about -0.27 EUR). New rows write
+`baseline_gap_eur` as `None`; old rows decode `delta_basis_gap_eur` as `None`.
+`cash_saving_eur` and `net_result_eur` are re-based, not redefined: for days sealed with
+`baseline_meter_basis` = `p1` the no-battery baseline load of each step is
+`pv + import - export + discharge - charge` on the P1 (billing) meter instead of the
+inverter `house_load`, so the meter difference no longer shows up as a battery loss. The
+evaluation path stays on the inverter basis, so for those days `delta_basis_gap_eur`
+also carries the meter-basis difference. Earlier sealed days are not rewritten.
 Load-basis offset: `load_basis_offset_eur` is the no-battery net cash of the day on the
 house load minus the same on the AC load (house load less the modelled conversion loss),
 the two zero-lines behind `cash_saving_eur` and `cost_without_battery_eur`. Per quarter
@@ -69,6 +91,21 @@ at the export price when it exports on both, and a blend when the quarter crosse
 import to export. So it is not the loss at the import price alone (`conversion_loss_eur`),
 and the loss is counted once. It is information only: in no sum, not in `NUMERIC_FIELDS`, `REQUIRED_FIELDS` or the aggregates, and no basis
 is rewritten. `None` when either window is unavailable; old rows decode it as `None`.
+Meter-basis difference: `meter_basis_diff_kwh` and `meter_basis_diff_eur` are the day sums of the
+per-quarter P1 net import minus the inverter grid-register net import and of that kWh priced at
+the quarter's import price (quarters without a value are skipped). They are information only: in
+no sum, not in `sum_check`, `cash_saving_eur` or `net_result_eur`. On days sealed on the P1 basis
+they explain `delta_basis_gap_eur`. `None` when no quarter of the day has a value (never 0); old
+rows decode them as `None`.
+Battery standby: `battery_standby_kwh` is the day sum of the raw battery charge minus discharge
+(signed net) of the quarters without an EMS command; `battery_standby_eur` prices each quarter's
+net at its own import price. Sign: positive = cost, the same convention as `conversion_loss_eur`
+and `wear_eur` (a net-charging standby day is positive, a net-discharging one negative). Quarters
+with an EMS command contribute nothing. It is information only: already inside the P1-basis
+`cash_saving_eur`, so it is shown and never subtracted again; in no sum, not in `sum_check` or
+`net_result_eur`. `battery_standby_kwh` is `None` (never 0) without raw values;
+`battery_standby_eur` is `None` when any contributing quarter has no price; old rows decode both
+as `None`.
 Boiler energy and cost: `boiler_kwh` is the measured boiler sub-meter energy of the day
 (sum of the boiler role quarters). `boiler_cost_eur` is REALISED: the sum of each
 quarter's kWh times that quarter's all-in import price. `boiler_flat_cost_eur` is a
@@ -91,13 +128,126 @@ Sign and basis:
 `actual_net_cost_eur` and `net_result_eur` are each other's negative when both use the
 same stored-value rate and the same flows. Comparing a cash figure with a negative
 return compares two kinds of number.
-Bridge to `net_result_eur`: `net_result_eur = (cost_without_battery_eur -
-actual_net_cost_eur) + baseline_gap_eur - wear_eur + stored_value_eur` (the conversion
-loss cancels). The report's `saving_vs_baseline_eur` is built on
+Bridge to `net_result_eur`: `net_result_eur = (-actual_net_cost_eur) +
+delta_basis_gap_eur - wear_eur + stored_value_eur` (the conversion loss cancels; a
+legacy row uses `(cost_without_battery_eur - actual_net_cost_eur) + baseline_gap_eur`
+for the first two terms). The report's `saving_vs_baseline_eur` is built on
 `plain_self_consumption_cost_eur` instead, and no field captures that difference.
 `price_revaluation_eur` is information only and not a term. A worked example is in
 `docs/en/economics.md`. The day-boundary difference is derived from docs, not verified
 in code.
+### Stored day flows
+
+A finance day row also stores the measured energy of the day, in kWh, for
+information only. They are in no sum and never change `complete`. Each is
+`None` (with a reason code) when its source is missing or the day had
+unmeasured minutes; a partial sum is never stored as the day.
+
+| Field | Basis |
+|---|---|
+| `import_kwh`, `export_kwh` | grid meter, sum of the day's flow steps |
+| `load_kwh` | house load (not the AC load), sum of the day's flow steps |
+| `pv_kwh` | PV production, sum of the day's flow steps |
+| `charge_dc_kwh`, `discharge_dc_kwh` | battery, DC side (throughput minus discharge, and discharge) |
+| `ev_kwh` | sum of the day's EV quarters; `None` if any quarter is missing |
+| `boiler_kwh` | sum of the boiler role quarters (existing field) |
+| `conversion_loss_kwh` | modelled inverter conversion loss of the day |
+
+The six grid, load, PV and battery sums are sealed with the net-return day; a row
+sealed earlier is completed from it. Rows written before these fields decode
+them as `None`.
+
+### Idle-day residual (measurement only)
+
+On a day with battery DC throughput (`charge_dc_kwh + discharge_dc_kwh`) below
+0.5 kWh (`IDLE_THROUGHPUT_KWH`), the row also stores two residuals. They report
+only what lies above the two named lines already on the same row,
+`battery_standby_*` and `meter_basis_diff_*`; they make no claim about the
+cause and are in no sum.
+
+- `idle_residual_eur = |cash_saving_eur + conversion_loss_eur + wear_eur +
+  battery_standby_eur|`. `cash_saving_eur` is a saving (negative is a loss);
+  `conversion_loss_eur`, `wear_eur` and `battery_standby_eur` are positive
+  costs. The standby is already inside the P1-basis `cash_saving_eur`, so it is
+  added back here. `meter_basis_diff_eur` is never applied to EUR.
+- `idle_residual_kwh = import - export - (load - pv) + battery_ac_net_out -
+  meter_basis_diff_kwh`, with
+  `battery_ac_net_out = discharge_dc - charge_dc - conversion_loss_kwh`. A
+  positive value is grid import that neither the house load, the battery nor the
+  meter offset explains. The import and export are P1 values, so the P1-minus-
+  inverter offset is subtracted once (m = 1: a negative offset raises the
+  residual). The standby is not subtracted (s = 0): it is already inside the
+  SoC-derived `charge_dc`/`discharge_dc`.
+
+A named line that is `None` is never treated as 0: the residual stays raw and
+carries a reason, `standby_not_netted` (EUR, missing `battery_standby_eur`) or
+`meter_diff_not_netted` (kWh, missing `meter_basis_diff_kwh`). That code wins
+over `estimated_quarters`, which is reported only when no line is missing. A
+missing line never turns the other field or the idle gate into `None`.
+
+On any other day, or when an input is `None`, both are `None` with the reason
+`not_idle_day` or `no_input`. Rows written before these fields decode them as
+`None`; a row sealed without the flows is completed once they arrive, using the
+two lines of that row. A row whose residuals are already non-`None` is not
+rewritten.
+
+## Evaluation path against the sealed LP day (replay split)
+
+`tests/ems/insight/test_day_paths_replay.py` feeds one synthetic day (idle, cycling
+and mixed; no owner data) through both real paths with identical grid, PV, house-load,
+SoC and price series: the evaluation path (`build_day_inputs`, `missed_value`,
+`build_record`, `build_day_row`, giving `actual_net_cost_eur`) and the sealed LP day
+(`NetReturnAccumulator.add` over a day rollover, giving `net_result_eur`). Both run
+`accounting.net_return`. The difference
+`diff = net_result_eur - (-actual_net_cost_eur)` is a net-return difference (signs of a
+return; `actual_net_cost_eur` is the negative of a net return) and splits into:
+
+| Term | Sign | Formula | Status |
+|---|---|---|---|
+| `cash_term` | return | sealed (import saving + export gain) minus evaluation's | zero by design: same load, PV, grid flows and prices |
+| `conversion_loss_term` | return | none | zero by design: the loss is inside the grid flows and is never subtracted again |
+| `price_basis_term` | return | none | zero by design in the replay: both paths take the same quarter prices |
+| `wear_basis_term` | return | `-wear_rate * (sum discharge on the sealed battery meter - sum DC discharge from the SoC steps)` | deliberate basis difference when the meter reads DC energy (then zero); a defect candidate when the meter reads AC energy: the sealed wear is then too low by `wear_rate * (1 - eta) * D_dc` |
+| `stored_value_term` | return | `(soc_end - soc_start) * (sealed rate - rate used by the evaluation)` | deliberate while a day is evaluated before it is sealed (live price against sealed rate); zero once the evaluation uses the sealed rate, and zero on a day that ends at its start SoC |
+
+In the replay the named terms sum to the difference within 0.001 EUR on all three day
+shapes. Findings:
+
+* An idle day gives no difference; every term is zero.
+* On a cycling day the difference is the wear-basis term only, and only if the battery
+  meter reads AC energy. With a one-way efficiency of 0.95, a wear rate of 0.05 EUR per DC
+  kWh and one 7 kWh cycle the sealed day is 0.0175 EUR higher. The conversion loss itself
+  cancels; the hypothesis that the 22-12 difference equals the conversion loss (0.229) is
+  not supported by this split: at realistic wear rates the wear-basis term is far smaller.
+* What this replay cannot show: whether the owner's battery meter reads DC or AC energy,
+  and any gap quarter, restart or price-hole effect. The sealed path's gap tally
+  (`_with_gap`) and the evaluation's coverage skip are outside the fixture.
+  The 22-12 difference is therefore not explained by the replay and needs the basis
+  of the meter and the stored-value rate used at close time checked on the real day.
+* Rounding: the day record stores energies to whole Wh and the evaluation record to six
+  decimals, which is below 0.0001 EUR a day and not a term.
+
+### Final state
+
+No term is a defect: the replay shows both paths agree to 0.01 EUR once the two
+deliberate terms are named. `FinanceDay.day_path_gap_eur = net_result_eur +
+actual_net_cost_eur` (`None` when either is `None`; information only, in no sum) is
+the named field that carries them. Per term:
+
+| Term | Final state |
+|---|---|
+| `cash_term` | zero by design, no field |
+| `conversion_loss_term` | zero by design, no field (`conversion_loss_eur` stays information) |
+| `price_basis_term` | zero by design, no field |
+| `wear_basis_term` | deliberate, inside `day_path_gap_eur`; zero when the meter reads DC energy |
+| `stored_value_term` | deliberate, inside `day_path_gap_eur`; zero when the day is evaluated at the sealed rate or ends at its start SoC |
+
+Like-with-like comparison: `day_path_gap_eur` minus the wear-basis and stored-value
+terms is zero within 0.01 EUR on the idle, cycling and mixed days. No reserve, floor,
+efficiency, cycle, wear tariff, stored-value rate or warranty option changed. Stored
+rows keep their values; rows written before the field decode `day_path_gap_eur` as
+`None`.
+
 The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. For `ng_net_return_today` and `ng_net_return_month` the same two attributes say that `soc_adjust_eur` is a theoretical stored-energy value, not cash.
 
 Netting: under net metering the import and export prices of a step are the

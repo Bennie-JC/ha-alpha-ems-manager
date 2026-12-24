@@ -2729,6 +2729,9 @@ class Demand:
     #: against it. ``None`` when nothing caps it.
     grid_cap_kwh: float | None = None
     grid_charged_kwh: float = 0.0
+    #: Basis ``remaining_kwh`` and ``ahead_kwh`` are stated on, see
+    #: ``DEMAND_BASIS_*``.
+    basis: str = "unconverted"
 
     @property
     def reduced(self) -> bool:
@@ -2739,6 +2742,14 @@ class Demand:
     def finished(self) -> bool:
         """Return whether there is nothing left to ask for."""
         return self.required_kw <= 0.0
+
+
+#: Realised DC energy was divided by the one-way charge efficiency, so it is
+#: compared with the (AC) target on the AC basis.
+DEMAND_BASIS_AC_FROM_DC = "ac_from_dc"
+#: Realised energy compared with the target as measured (no efficiency, or an
+#: export whose own meter objective applies).
+DEMAND_BASIS_UNCONVERTED = "unconverted"
 
 
 def rolling_power_kw(*, remaining_kwh: float, remaining_minutes: float) -> float:
@@ -2857,7 +2868,24 @@ def demand_for(
     the headroom cap on top of it. Doing it the other way round would let a
     constraint that exists to *limit* charging decide how much charging to do.
     """
-    remaining_kwh = max(0.0, target.battery_target_kwh - progress.realized_kwh)
+    # ``target.battery_target_kwh`` is AC (``translate.py``); both progress bases
+    # are battery-side DC: the accumulator integrates the battery terminal power
+    # and the SoC delta is stored pack energy. Subtracting one from the other left
+    # a permanent false shortfall of about ``1 - efficiency``. Convert the
+    # realised figure once, with the plan's own charge efficiency, so remaining,
+    # expected-by-now and ahead all share the AC basis. Exports keep their own
+    # meter objective and stay unconverted; so does a missing efficiency.
+    realized_kwh = progress.realized_kwh
+    basis = DEMAND_BASIS_UNCONVERTED
+    if (
+        target.intent != EXECUTION_INTENT_NET_EXPORT
+        and progress.available
+        and charge_efficiency is not None
+        and charge_efficiency > 0.0
+    ):
+        realized_kwh = realized_kwh / charge_efficiency
+        basis = DEMAND_BASIS_AC_FROM_DC
+    remaining_kwh = max(0.0, target.battery_target_kwh - realized_kwh)
     # Measured from the window, not from ``now``. Before the window opens the two
     # differ, and using ``now`` spread the target over window + lead -- so a
     # 4 kWh / 60-minute target reported 3.2 kW, a rate that cannot deliver it, and
@@ -2870,7 +2898,7 @@ def demand_for(
     total = max(1e-9, (target.window_end - target.window_start).total_seconds() / 60.0)
     # Positive when ahead of a straight-line delivery of the same target.
     expected_by_now = target.battery_target_kwh * min(1.0, elapsed / total)
-    ahead_kwh = progress.realized_kwh - expected_by_now
+    ahead_kwh = realized_kwh - expected_by_now
 
     rolling_kw = rolling_power_kw(
         remaining_kwh=remaining_kwh, remaining_minutes=remaining_minutes
@@ -2901,6 +2929,7 @@ def demand_for(
                 remaining_kwh=remaining_kwh,
                 remaining_minutes=remaining_minutes,
                 ahead_kwh=ahead_kwh,
+                basis=basis,
             )
     elif remaining_kwh <= TARGET_TOLERANCE_KWH:
         return Demand(
@@ -2911,6 +2940,7 @@ def demand_for(
             remaining_kwh=remaining_kwh,
             remaining_minutes=remaining_minutes,
             ahead_kwh=ahead_kwh,
+            basis=basis,
         )
 
     ceiling_kw: float | None = None
@@ -2965,6 +2995,7 @@ def demand_for(
             remaining_kwh=remaining_kwh,
             remaining_minutes=remaining_minutes,
             ahead_kwh=ahead_kwh,
+            basis=basis,
             projected_end_kwh=projected,
             grid_cap_kwh=grid_cap_kwh,
             grid_charged_kwh=bought,
@@ -2990,6 +3021,7 @@ def demand_for(
         remaining_kwh=remaining_kwh,
         remaining_minutes=remaining_minutes,
         ahead_kwh=ahead_kwh,
+        basis=basis,
         projected_end_kwh=projected,
         grid_cap_kwh=grid_cap_kwh,
         grid_charged_kwh=bought,
@@ -3754,18 +3786,6 @@ def quarter_intent_for(
     )
 
 
-def intent_targets_meter(intent: str) -> bool:
-    """Return whether this intent's published target is a meter figure.
-
-    Only ``net_export``. The distinction is the whole reason the contract carries
-    two fields: a charge command is a battery figure and house load must not be
-    added to it, while a net export must deliver the meter target *plus* whatever
-    the house is taking at the time. Getting this backwards is how 1.3 kW of
-    intended export becomes a 1.3 kW battery command and delivers 0.4.
-    """
-    return intent == EXECUTION_INTENT_NET_EXPORT
-
-
 def battery_power_for_export_kw(
     *, grid_target_kw: float, house_load_kw: float
 ) -> float:
@@ -3920,6 +3940,8 @@ def as_dict(
                 "ahead_or_behind_kwh": (
                     None if demand is None else round(demand.ahead_kwh, 3)
                 ),
+                # The basis the figure above (and the remaining energy) is on.
+                "ahead_or_behind_basis": None if demand is None else demand.basis,
             }
         ),
         "power": (

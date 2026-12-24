@@ -125,12 +125,20 @@ async def test_diagnostics_report_every_documented_section(
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.
         "wear_cost",
+        # Shadow hold value and the last-slot worthy rule with it (display only).
+        "hold_value_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        # Most recent charge cycles with their settled net yield (display only).
+        "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
+        # Settled hold decisions of the stored decision rows (display only).
+        "hold_settlements",
+        # Battery purchase-value inventory, sunk cost, display only.
+        "purchase_value",
         # KPIs over 7/14/30 closed days from the finance rows.
         "performance_windows",
         # Per-day regret attribution and recurring categories (O-0125).
@@ -1432,6 +1440,14 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert "floor_hold" not in off["emergency_reserve"]
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
+    # #3789: the shadow worthy record sits in the guard block.
+    assert set(guard["would_be_worthy"]) == {
+        "worthy",
+        "would_be_worthy",
+        "reason",
+        "hold_value_eur",
+        "steers_nothing",
+    }
     assert not [k for k in guard if k.startswith("fallback_hold_")]
     # #3254: the daily write slots kept for restoring a released hold.
     assert guard["financial_slots_reserved"] == FINANCIAL_RESTORE_RESERVED_WRITES
@@ -1442,6 +1458,8 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "hold_skips": {},
         "unprotected_holds": [],
     }
+    # #3806: the last hold benefit sits next to it, not inside it.
+    assert guard["last_hold_benefit"] is None
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
@@ -1818,6 +1836,70 @@ async def test_control_device_keys_and_no_writes(
     # The stored report is left untouched (shallow copy only).
     assert coordinator.control_report is stored
     assert "age_s" not in stored["device"]
+
+
+def _stale_execution_report(hass: HomeAssistant, coordinator: Any) -> dict:
+    stored = _stored_report(hass, coordinator, "2026-01-01T10:00:00+00:00")
+    stored["execution"] = {
+        "lifecycle": {"state": "starting"},
+        "ownership": {"state": "none"},
+        "last_successful_write": None,
+        "power": None,
+    }
+    return stored
+
+
+async def test_control_execution_overlays_live_lifecycle_and_ownership(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale stored execution block shows the live state; stored is untouched."""
+    coordinator = setup_integration.runtime_data
+    stored = _stale_execution_report(hass, coordinator)
+    execution_before = {**stored["execution"]}
+    coordinator.data = {**(coordinator.data or {}), "control": stored}
+    coordinator._lifecycle = "executing"
+    written = dt_util.utcnow()
+    coordinator._last_control_write = written
+    monkeypatch.setattr(
+        type(coordinator), "_ownership_now", lambda self, snapshot, now: "owned"
+    )
+
+    block = diagnostics_module._control_block(hass, coordinator)
+
+    execution = block["execution"]
+    assert execution["lifecycle"]["state"] == "executing"
+    assert execution["ownership"]["state"] == "owned"
+    assert execution["last_successful_write"] == written.isoformat()
+    assert dt_util.parse_datetime(execution["live_overlay_at"]) is not None
+    assert execution["power"] is None  # other stored keys are kept
+    # The stored report is not mutated.
+    assert coordinator.control_report is stored
+    assert stored["execution"] == execution_before
+    assert "live_overlay_at" not in stored["execution"]
+
+
+async def test_control_execution_overlay_failure_keeps_stored_block(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the overlay raises, the stored execution block is returned unchanged."""
+    coordinator = setup_integration.runtime_data
+    stored = _stale_execution_report(hass, coordinator)
+    coordinator.data = {**(coordinator.data or {}), "control": stored}
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("overlay failed")
+
+    monkeypatch.setattr(type(coordinator), "_live_execution_overlay", boom)
+
+    block = diagnostics_module._control_block(hass, coordinator)
+
+    assert block["execution"] is stored["execution"]
+    assert block["execution"]["lifecycle"]["state"] == "starting"
+    assert block["device"]["age_s"] == 0.0
 
 
 async def test_the_gate_report_stays_closed_whatever_the_allowlist_says(
@@ -3734,7 +3816,18 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
     names.update(
         f.name
         for f in fields(FinanceDay)
-        if f.name in ("hindsight_cost_eur", "fault_causes")
+        if f.name
+        in (
+            "hindsight_cost_eur",
+            "fault_causes",
+            "meter_basis_diff_kwh",
+            "meter_basis_diff_eur",
+            "battery_standby_kwh",
+            "battery_standby_eur",
+            "discharge_value_eur",
+            "discharge_wear_eur",
+            "discharge_saving_eur",
+        )
     )
     names.update(FAULT_CAUSES)
     text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
@@ -4264,12 +4357,107 @@ def test_diagnostics_finance_days_rows() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
     }
+    assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
     json.dumps(block)
+
+
+def test_diagnostics_finance_days_shows_the_idle_residuals() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_FINANCE_ROWS[0],
+        "idle_residual_eur": 0.291,
+        "idle_residual_kwh": 0.96,
+    }
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore([row]))
+    shown = _finance_days_block(coord)["rows"][0]
+    assert shown["idle_residual_eur"] == 0.291
+    assert shown["idle_residual_kwh"] == 0.96
+
+
+def test_diagnostics_finance_days_shows_the_meter_basis_diff() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_FINANCE_ROWS[0],
+        "meter_basis_diff_kwh": 0.96,
+        "meter_basis_diff_eur": 0.24,
+    }
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore([row, _FINANCE_ROWS[1]])
+    )
+    rows = _finance_days_block(coord)["rows"]
+    assert rows[0]["meter_basis_diff_kwh"] == 0.96
+    assert rows[0]["meter_basis_diff_eur"] == 0.24
+    assert rows[1].get("meter_basis_diff_kwh") is None
+
+
+def test_diagnostics_finance_days_shows_the_battery_standby() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_FINANCE_ROWS[0],
+        "battery_standby_kwh": 0.02,
+        "battery_standby_eur": 0.006,
+    }
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore([row, _FINANCE_ROWS[1]])
+    )
+    rows = _finance_days_block(coord)["rows"]
+    assert rows[0]["battery_standby_kwh"] == 0.02
+    assert rows[0]["battery_standby_eur"] == 0.006
+    assert rows[1].get("battery_standby_kwh") is None
+
+
+def test_diagnostics_finance_days_shows_the_sealed_baseline_meter_basis() -> None:
+    """A day sealed through the real accumulator shows ``p1``; an old day None."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+    from custom_components.alpha_ems_manager.net_return import (
+        NetReturnAccumulator,
+        SealedDay,
+    )
+
+    acc = NetReturnAccumulator()
+    start = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    flows = SimpleNamespace(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=1000.0,
+        grid_export_w=0.0,
+    )
+    for i in range(8):
+        acc.add(start + timedelta(minutes=15 * i), flows, 5.0, (0.3, 0.1), UTC, 0.0)
+    acc._seal_finished_days(
+        datetime(2027, 1, 6, 0, 5, tzinfo=UTC), UTC, 0.0, (0.3, 0.1)
+    )
+    old = SealedDay("2027-01-01", 0.5, 0.25, -0.0625, 0.125, 0.8125, 96, 0.0, True)
+    acc._sealed_days = acc._merge_sealed(acc._sealed_days, [old])
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        ems_shadow=SimpleNamespace(net_return=acc),
+    )
+    block = _finance_days_block(coord)
+    assert block["baseline_meter_basis_by_day"] == {
+        "2027-01-01": None,
+        "2027-01-05": "p1",
+    }
 
 
 def test_diagnostics_finance_days_recurring_faults() -> None:
@@ -4295,6 +4483,23 @@ def test_diagnostics_finance_days_recurring_faults() -> None:
     )
     assert empty["recurring_faults"]["causes"] == []
     assert empty["recurring_faults"]["reason"]
+
+
+def test_diagnostics_finance_days_lists_the_day_flow_fields() -> None:
+    """The stored day flows pass through the finance_days rows verbatim."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FLOW_FIELDS,
+    )
+
+    flows = {name: 1.0 + i for i, name in enumerate(FLOW_FIELDS)}
+    row = {**_finance_row("2026-12-03", "v1", 1.0), **flows}
+    block = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([row]))
+    )
+    assert {k: block["rows"][0][k] for k in FLOW_FIELDS} == flows
 
 
 def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
@@ -4323,6 +4528,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
     }
@@ -4444,6 +4650,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
     }
@@ -4681,13 +4888,68 @@ async def test_diagnostics_report_carries_the_performance_windows(
     assert block["7"]["kpis"]["load_wape_pct"]["value"] == 50.0
     assert set(block) == {"7", "14", "30"}
     for window in block.values():
-        assert {"days_requested", "days_with_data", "excluded_days", "kpis"} <= set(
-            window
-        )
+        assert {
+            "days_requested",
+            "days_with_data",
+            "excluded_days",
+            "kpis",
+            "settled_holds",
+            "hold_settlement",
+            "cycles",
+            "ev_sessions",
+        } <= set(window)
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
         )
+
+
+def test_diagnostics_cycle_settlements_block_caps_and_orders() -> None:
+    """Newest first, capped; an unsettled cycle keeps None and its reason."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        CYCLE_SETTLEMENTS_RECENT,
+        _cycle_settlements_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+        encode_row,
+    )
+
+    rows = []
+    for n in range(1, 16):
+        det = [
+            {"start": f"a{n}", "net_yield_eur": 0.5, "net_yield_reason": None},
+            {"start": f"b{n}", "net_yield_eur": None, "net_yield_reason": "no_price"},
+        ]
+        rows.append(
+            encode_row(
+                FinanceDay(
+                    date=f"2026-12-{n:02d}",
+                    cycle_count=2,
+                    cycle_net_yield_eur=None,
+                    cycle_details=det,
+                )
+            )
+        )
+    block = _cycle_settlements_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+    )
+    json.dumps(block)
+    assert block["cycles_stored"] == 30
+    assert len(block["cycles"]) == CYCLE_SETTLEMENTS_RECENT
+    assert block["cycles"][0]["start"] == "b15"
+    assert block["cycles"][0]["date"] == "2026-12-15"
+    assert block["cycles"][0]["net_yield_eur"] is None
+    assert block["cycles"][0]["net_yield_reason"] == "no_price"
+    empty = _cycle_settlements_block(SimpleNamespace(finance_day_store=None))
+    assert empty["cycles"] == [] and empty["reason"]
+    none = _cycle_settlements_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([]))
+    )
+    assert none["cycles"] == [] and none["reason"] == "no cycles stored yet"
 
 
 def test_diagnostics_regret_attribution_block() -> None:

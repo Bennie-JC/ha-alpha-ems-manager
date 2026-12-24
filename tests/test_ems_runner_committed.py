@@ -169,13 +169,13 @@ def test_only_lp_and_baseline_are_recorded_and_the_lp_step_sets_the_edge_value(
     real = committed_mod.committed_steps
 
     def spy(inputs, **kw):
-        seen.append((inputs.soc_value_eur_per_kwh, kw["dp"]))
+        seen.append((inputs.soc_value_eur_per_kwh, "dp" in kw))
         return real(inputs, **kw)
 
     monkeypatch.setattr(ems_runner, "committed_steps", spy)
     coord = _coordinator(_lp_solver)
     _run(coord, _view())
-    assert seen == [(0.05, None)]
+    assert seen == [(0.05, False)]
     assert set(_by_source(coord)) == {"lp", "baseline"}
 
 

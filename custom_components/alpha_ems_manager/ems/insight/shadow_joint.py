@@ -27,6 +27,9 @@ NEED_SOURCE_NONE = "none"
 LIMIT_SOURCE_OPTION = "option"
 LIMIT_SOURCE_UNKNOWN = "unknown"
 
+#: Hint reported when no grid import limit is set.
+LIMIT_HINT_SET_LIMIT = "set_ev_grid_import_limit_kw"
+
 
 def limit_source(limit_kw: float | None) -> str:
     """``option`` when the solve was given a limit, else ``unknown`` (never assumed)."""
@@ -64,6 +67,12 @@ class ShadowJointResult:
     #: Actual charge of the current or last session (``cost_eur``, ``kwh``,
     #: ``quarters``, ``unknown_reason``); set by the runner.
     actual: dict[str, Any] | None = None
+    #: Shadow peak of car + battery charge + house load (grid side, kW), the
+    #: quarters above the import limit (``None`` without a limit) and a hint
+    #: when no limit is set; set by the runner, never read by the executed LP.
+    peak_sum_max_kw: float | None = None
+    quarters_above_limit: int | None = None
+    import_limit_hint: str | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
@@ -143,4 +152,32 @@ def comparison_assumptions(problem: Any, efficiency: float | None) -> dict[str, 
         ),
         "stored_energy_value_eur_kwh": _num(max(slopes)) if slopes else None,
         "reserve_floor_pct": _num(max(floors) * 100.0) if floors else None,
+    }
+
+
+def peak_sum(plan: Any, problem: Any, limit_kw: float | None) -> dict[str, Any]:
+    """Shadow peak metrics: per quarter car + battery charge + house kW (grid side).
+
+    ``quarters_above_limit`` is ``None`` without a limit. Pure arithmetic on the
+    solved plan and the problem it was built from.
+    """
+    step_h = float(problem.step_h)
+    ev = joint_ev_kw(plan)
+    n = min(len(plan.steps), len(problem.load_kwh))
+    sums = [
+        (0.0 if ev is None or i >= len(ev) else ev[i])
+        + float(plan.steps[i].charge_ac_kwh) / step_h
+        + float(problem.load_kwh[i]) / step_h
+        for i in range(n)
+    ]
+    return {
+        "peak_sum_max_kw": max(sums) if sums else None,
+        "quarters_above_limit": (
+            None if limit_kw is None else sum(1 for v in sums if v > limit_kw + 1e-6)
+        ),
+        "import_limit_hint": (
+            LIMIT_HINT_SET_LIMIT
+            if limit_source(limit_kw) == LIMIT_SOURCE_UNKNOWN
+            else None
+        ),
     }

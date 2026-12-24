@@ -551,6 +551,39 @@ def test_fault_causes_signed_sum_per_code() -> None:
     assert reason == ""
 
 
+def test_fault_causes_books_hold_leak_with_sign_and_skips_missing_value() -> None:
+    sections = _sections(
+        {"10:00": "hold_leak", "10:15": "hold_leak", "10:30": "hold_leak"},
+        {"10:00": 0.125, "10:15": -0.025, "10:30": None},
+    )
+    causes, reason = day_history.fault_causes_from_sections(sections)
+    assert causes == {"hold_leak": 0.1}
+    assert reason == ""
+    no_value = _sections({"10:00": "hold_leak"}, {"10:00": None})
+    assert day_history.fault_causes_from_sections(no_value) == ({}, "")
+
+
+def test_hold_leak_is_a_fault_cause_and_old_rows_without_it_load() -> None:
+    assert "hold_leak" in day_history.FAULT_CAUSES
+    data = day_history.encode_row(
+        day_history.build_day_row(
+            "2026-06-03",
+            "1",
+            None,
+            None,
+            "",
+            1.0,
+            0.1,
+            0.5,
+            fault_causes={"not_executed": 0.5, "hold_leak": 0.08},
+        )
+    )
+    assert data["fault_causes"] == {"not_executed": 0.5, "hold_leak": 0.08}
+    data["fault_causes"] = {"not_executed": 0.5}
+    old = day_history.decode_row(data)
+    assert old is not None and old.fault_causes == {"not_executed": 0.5}
+
+
 def test_fault_causes_empty_cases() -> None:
     assert day_history.fault_causes_from_sections(_sections({"10:00": None}, {})) == (
         {},
@@ -696,7 +729,7 @@ def test_load_basis_offset_round_trips_and_changes_nothing_else():
     assert "load_basis_offset_eur" not in NUMERIC_FIELDS
     assert "load_basis_offset_eur" not in REQUIRED_FIELDS
     assert "load_basis_offset_eur" not in AGGREGATE_EXTRA_FIELDS
-    for name in ("complete", "sum_check", "baseline_gap_eur", "net_result_eur"):
+    for name in ("complete", "sum_check", "delta_basis_gap_eur", "net_result_eur"):
         assert getattr(row, name) == getattr(base, name)
     old = encode_row(row)
     del old["load_basis_offset_eur"]
@@ -705,31 +738,159 @@ def test_load_basis_offset_round_trips_and_changes_nothing_else():
     assert nan.load_basis_offset_eur is None
 
 
-def test_baseline_gap_equal_and_unequal_baselines():
-    day = date(2026, 3, 1)
-    # actual 2.0, no-battery 2.0 + 0.7 saving -> equal baselines when cash = 0.7.
-    equal = _row(day, no_battery_cost=2.7, **_extras(cash_saving_eur=0.7))
-    assert equal.baseline_gap_eur == pytest.approx(0.0, abs=1e-9)
-    unequal = _row(day, no_battery_cost=2.7, **_extras(cash_saving_eur=1.0))
-    assert unequal.baseline_gap_eur == pytest.approx(0.3)
-    # A different no-battery cost (e.g. a house-load basis) would change the gap.
-    assert unequal.baseline_gap_eur != pytest.approx(1.0 - (3.0 - 2.0))
-    assert unequal.cash_saving_eur == 1.0 and unequal.net_result_eur == 1.9
-    assert decode_row(encode_row(unequal)) == unequal
+def test_battery_standby_round_trips_and_changes_nothing_else():
+    args = (date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    base = build_day_row(*args, net_result_eur=1.2, cash_saving_eur=1.5)
+    row = build_day_row(
+        *args,
+        net_result_eur=1.2,
+        cash_saving_eur=1.5,
+        battery_standby_kwh=0.02,
+        battery_standby_eur=0.006,
+    )
+    assert base.battery_standby_kwh is None
+    assert base.battery_standby_eur is None
+    assert decode_row(encode_row(row)).battery_standby_kwh == 0.02
+    assert decode_row(encode_row(row)).battery_standby_eur == 0.006
+    for name in ("battery_standby_kwh", "battery_standby_eur"):
+        assert name in EXTRA_FIELDS
+        assert name not in NUMERIC_FIELDS
+        assert name not in REQUIRED_FIELDS
+        assert name not in AGGREGATE_EXTRA_FIELDS
+    for name in (
+        "complete",
+        "sum_check",
+        "sum_check_diff_eur",
+        "delta_basis_gap_eur",
+        "cash_saving_eur",
+        "net_result_eur",
+    ):
+        assert getattr(row, name) == getattr(base, name)
+    old = encode_row(row)
+    del old["battery_standby_kwh"]
+    del old["battery_standby_eur"]
+    legacy = decode_row(old)
+    assert legacy.battery_standby_kwh is None
+    assert legacy.battery_standby_eur is None
+    nan = build_day_row(*args, battery_standby_kwh=float("nan"))
+    assert nan.battery_standby_kwh is None
 
 
-def test_baseline_gap_none_when_any_input_missing():
+def test_meter_basis_diff_round_trips_and_changes_nothing_else():
+    args = (date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    base = build_day_row(*args, net_result_eur=1.2, cash_saving_eur=1.5)
+    row = build_day_row(
+        *args,
+        net_result_eur=1.2,
+        cash_saving_eur=1.5,
+        meter_basis_diff_kwh=0.96,
+        meter_basis_diff_eur=0.24,
+    )
+    assert base.meter_basis_diff_kwh is None
+    assert base.meter_basis_diff_eur is None
+    assert "meter_basis_diff_kwh" not in row.reasons
+    assert decode_row(encode_row(row)).meter_basis_diff_kwh == 0.96
+    assert decode_row(encode_row(row)).meter_basis_diff_eur == 0.24
+    for name in ("meter_basis_diff_kwh", "meter_basis_diff_eur"):
+        assert name in EXTRA_FIELDS
+        assert name not in NUMERIC_FIELDS
+        assert name not in REQUIRED_FIELDS
+        assert name not in AGGREGATE_EXTRA_FIELDS
+    for name in (
+        "complete",
+        "sum_check",
+        "sum_check_diff_eur",
+        "delta_basis_gap_eur",
+        "cash_saving_eur",
+        "net_result_eur",
+    ):
+        assert getattr(row, name) == getattr(base, name)
+    old = encode_row(row)
+    del old["meter_basis_diff_kwh"]
+    del old["meter_basis_diff_eur"]
+    legacy = decode_row(old)
+    assert legacy.meter_basis_diff_kwh is None
+    assert legacy.meter_basis_diff_eur is None
+    nan = build_day_row(*args, meter_basis_diff_kwh=float("nan"))
+    assert nan.meter_basis_diff_kwh is None
+
+
+def test_delta_basis_gap_equal_and_unequal_deltas():
     day = date(2026, 3, 1)
-    assert _row(day, **_extras(cash_saving_eur=None)).baseline_gap_eur is None
-    assert _row(day, no_battery_cost=None).baseline_gap_eur is None
-    assert _row(day, evaluation=_ev(realised=None)).baseline_gap_eur is None
+    # actual_net_cost 2.0 is the negative of a net return of -2.0.
+    # cash_saving 1.5 + 2.0 -> a gap of 3.5; the no-battery level plays no role.
+    row = _row(day, no_battery_cost=2.7, **_extras(cash_saving_eur=1.5))
+    assert row.delta_basis_gap_eur == pytest.approx(3.5)
+    other = _row(day, no_battery_cost=99.0, **_extras(cash_saving_eur=1.5))
+    assert other.delta_basis_gap_eur == pytest.approx(3.5)
+    zero = _row(day, **_extras(cash_saving_eur=-2.0))
+    assert zero.delta_basis_gap_eur == pytest.approx(0.0, abs=1e-9)
+    assert row.cash_saving_eur == 1.5 and row.net_result_eur == 1.9
+    assert decode_row(encode_row(row)) == row
+
+
+def test_delta_basis_gap_carries_a_known_meter_offset():
+    day = date(2026, 3, 1)
+    same = _row(day, **_extras(cash_saving_eur=1.0))
+    # The same day with a P1-basis cash saving higher by a meter offset against
+    # the unchanged inverter-basis evaluation path: the gap moves by the offset.
+    offset = 0.25
+    p1 = _row(day, **_extras(cash_saving_eur=1.0 + offset))
+    assert p1.delta_basis_gap_eur == pytest.approx(same.delta_basis_gap_eur + offset)
+    assert p1.delta_basis_gap_eur == pytest.approx(
+        p1.cash_saving_eur + p1.actual_net_cost_eur
+    )
+    assert not hasattr(p1, "baseline_meter_basis")
+
+
+def test_delta_basis_gap_none_when_any_input_missing():
+    day = date(2026, 3, 1)
+    assert _row(day, **_extras(cash_saving_eur=None)).delta_basis_gap_eur is None
+    assert _row(day, evaluation=_ev(realised=None)).delta_basis_gap_eur is None
+    # the no-battery level is not an input of the new gap
+    assert _row(day, no_battery_cost=None).delta_basis_gap_eur is not None
+
+
+def test_new_row_writes_no_legacy_baseline_gap():
+    row = _row(date(2026, 3, 1))
+    assert row.baseline_gap_eur is None
+    assert "baseline_gap_eur" not in row.reasons
+    assert decode_row(encode_row(row)).baseline_gap_eur is None
+
+
+def test_gap_22_12_like_row_is_a_few_tenths_not_nine_euro():
+    row = _row(
+        date(2026, 12, 22),
+        no_battery_cost=9.0011,
+        wear=0.128,
+        evaluation=_ev(realised=-0.037),
+        **_extras(cash_saving_eur=-0.2332),
+    )
+    assert row.delta_basis_gap_eur == pytest.approx(-0.2702, abs=1e-4)
+    assert abs(row.delta_basis_gap_eur) < 0.5
+    # the legacy formula mixes a level into the delta and reads about -9 EUR
+    legacy = day_history.baseline_gap(-0.2332, 9.0011, -0.037)
+    assert legacy == pytest.approx(-9.2713, abs=1e-4)
+
+
+def test_legacy_row_keeps_baseline_gap_and_has_no_delta_gap():
+    stored = encode_row(_row(date(2026, 3, 1)))
+    stored["baseline_gap_eur"] = 0.3
+    stored.pop("delta_basis_gap_eur")
+    decoded = decode_row(stored)
+    assert decoded is not None
+    assert decoded.baseline_gap_eur == 0.3
+    assert decoded.delta_basis_gap_eur is None
+    assert decode_row(encode_row(decoded)).baseline_gap_eur == 0.3
 
 
 def test_old_row_without_baseline_gap_decodes_as_none():
     old = encode_row(_row(date(2026, 3, 1)))
     old.pop("baseline_gap_eur")
+    old.pop("delta_basis_gap_eur")
     decoded = decode_row(old)
     assert decoded is not None and decoded.baseline_gap_eur is None
+    assert decoded.delta_basis_gap_eur is None
 
 
 _CONSISTENT = {
@@ -745,9 +906,25 @@ _CONSISTENT = {
 }
 
 
+# The same inputs as a new row: route 2 reads ``delta_basis_gap_eur`` =
+# cash_saving + actual_net_cost.
+_CONSISTENT_NEW = {
+    **{k: v for k, v in _CONSISTENT.items() if k != "baseline_gap_eur"},
+    "delta_basis_gap_eur": 2.30 + 8.00,
+}
+
+
 def test_two_route_check_consistent_row_is_ok():
     status, diff = sum_check(**_CONSISTENT)
     assert status == "ok" and diff == pytest.approx(0.0)
+
+
+def test_two_route_check_consistent_new_row_is_ok():
+    status, diff = sum_check(**_CONSISTENT_NEW)
+    assert status == "ok" and diff == pytest.approx(0.0)
+    # route 2 really runs on the new field: moving it fails with that diff
+    bad, bad_diff = sum_check(**{**_CONSISTENT_NEW, "delta_basis_gap_eur": 10.1})
+    assert bad == "failed" and bad_diff == pytest.approx(-0.20)
 
 
 @pytest.mark.parametrize(
@@ -807,7 +984,9 @@ def test_build_day_row_runs_the_loss_leg_and_route_two():
         net_result_eur=2.4,
     )
     assert row.sum_check == "ok"
-    assert row.baseline_gap_eur == pytest.approx(0.3)
+    assert row.sum_check_diff_eur == pytest.approx(0.0, abs=1e-9)
+    assert row.baseline_gap_eur is None
+    assert row.delta_basis_gap_eur == pytest.approx(10.3)
 
 
 def test_aggregate_splits_the_year_boundary():
@@ -821,31 +1000,28 @@ def test_aggregate_splits_the_year_boundary():
     assert {k: v["days"] for k, v in year.items()} == {"2026": 1, "2027": 1}
 
 
-def test_baseline_gap_identity_collects_wear_stored_and_load_basis():
-    """gap = (cash_saving - cost_without_battery) + actual_net_cost.
+def test_delta_basis_gap_identity_collects_wear_stored_and_load_basis():
+    """gap = cash_saving + actual_net_cost = cash_saving - net_return_evaluation.
 
-    ``actual_net_cost`` is the negative of a net return, so with synthetic
-    numbers the gap holds the wear term, the stored-value term and the load-basis
-    difference (not a difference of two zero-measurements).
+    ``actual_net_cost`` is the negative of a net return, so the gap holds the
+    wear term, the stored-value term and the load-basis difference, and no cash
+    level (``cost_without_battery``) enters it.
     """
     day = date(2026, 3, 1)
     cash_saving_eval, wear, stored = 1.50, 0.30, 0.45  # evaluation path
-    actual_net_cost = -(cash_saving_eval - wear + stored)  # negative return
+    net_return_eval = cash_saving_eval - wear + stored
+    actual_net_cost = -net_return_eval  # negative return
     cash_saving_row = 1.40  # house-load basis of the sealed day
-    no_battery = 3.00  # pure cash on the AC load
     row = _row(
         day,
-        no_battery_cost=no_battery,
+        no_battery_cost=3.00,
         evaluation=_ev(realised=actual_net_cost),
         **_extras(cash_saving_eur=cash_saving_row),
     )
     assert row.actual_net_cost_eur == pytest.approx(actual_net_cost)
-    expected = (cash_saving_row - no_battery) + actual_net_cost
-    assert row.baseline_gap_eur == pytest.approx(expected)
+    assert row.delta_basis_gap_eur == pytest.approx(cash_saving_row - net_return_eval)
     load_basis = cash_saving_row - cash_saving_eval
-    assert row.baseline_gap_eur == pytest.approx(
-        load_basis - no_battery + wear - stored
-    )
+    assert row.delta_basis_gap_eur == pytest.approx(load_basis + wear - stored)
 
 
 def test_missed_forecast_eur_roundtrip_and_old_row_decodes_none() -> None:
@@ -856,3 +1032,239 @@ def test_missed_forecast_eur_roundtrip_and_old_row_decodes_none() -> None:
     old = day_history.decode_row({"date": "2027-01-04", "missed_planning_eur": 0.2})
     assert old is not None and old.missed_forecast_eur is None
     assert "missed_forecast_eur" not in day_history.AGGREGATE_EXTRA_FIELDS
+
+
+def test_delta_basis_gap_from_p1_ledger_against_inverter_evaluation_path():
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        StepFlow,
+        net_return,
+    )
+
+    price = (0.30, 0.05)
+    t0 = datetime(2026, 3, 1, 10, 0, tzinfo=UTC)
+
+    def step(baseline):
+        return StepFlow(
+            t0, 0.25, 0.8, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, baseline_load_kwh=baseline
+        )
+
+    # Idle battery; the inverter house load reads 0.2 kWh below the P1 import.
+    ledger = net_return([step(1.0)], [price], 0.0, 2.0, 0.0)  # P1 basis
+    evaluation = net_return([step(None)], [price], 0.0, 2.0, 0.0)  # inverter basis
+    row = _row(
+        date(2026, 3, 1),
+        evaluation=_ev(realised=-evaluation.total_eur),
+        **_extras(cash_saving_eur=ledger.import_saving_eur + ledger.export_gain_eur),
+    )
+    assert row.cash_saving_eur == pytest.approx(0.0)
+    assert row.delta_basis_gap_eur == pytest.approx(0.2 * price[0])
+
+
+# --- idle-day residuals ---------------------------------------------------
+
+_IDLE_FLOWS = {
+    "import_kwh": 6.753,
+    "export_kwh": 0.0,
+    "load_kwh": 10.0,
+    "pv_kwh": 4.0,
+    "charge_dc_kwh": 0.07,
+    "discharge_dc_kwh": 0.28,
+    "conversion_loss_kwh": 0.003,
+}
+
+
+def _idle(**kw):
+    args = {
+        "cash_saving": -0.30,
+        "conversion_loss_eur": 0.003,
+        "wear_eur": 0.006,
+        "battery_standby_eur": 0.0,
+        "meter_basis_diff_kwh": 0.0,
+        **_IDLE_FLOWS,
+    }
+    args.update(kw)
+    return day_history.idle_residual(**args)
+
+
+def test_idle_residual_eur_follows_the_sign_convention() -> None:
+    eur, _kwh, reason, _kr = _idle()
+    assert eur == pytest.approx(0.291, abs=1e-6)
+    assert reason == ""
+    # Swapping the sign of the cash-saving term would give 0.309 (mutation).
+    assert _idle(cash_saving=0.30)[0] == pytest.approx(0.309, abs=1e-6)
+
+
+def test_idle_residual_kwh_is_the_constant_meter_offset() -> None:
+    """40 W over 24 h on a consistent day gives 0.96 kWh."""
+    _eur, kwh, _reason, _kr = _idle()
+    assert kwh == pytest.approx(0.96, abs=1e-6)
+    # Dropping the conversion loss from the AC net output gives 0.963 (mutation).
+    assert _idle(conversion_loss_kwh=0.0)[1] == pytest.approx(0.963, abs=1e-6)
+
+
+def test_idle_residual_is_none_on_a_busy_day_or_missing_input() -> None:
+    busy = _idle(charge_dc_kwh=0.25, discharge_dc_kwh=0.25)
+    assert busy == (None, None, "not_idle_day", "not_idle_day")
+    assert _idle(charge_dc_kwh=0.2, discharge_dc_kwh=0.29)[0] is not None
+    for name in ("cash_saving", "wear_eur", "import_kwh", "conversion_loss_kwh"):
+        assert _idle(**{name: None}) == (None, None, "no_input", "no_input")
+
+
+def test_idle_residual_names_estimated_quarters() -> None:
+    lines = {"battery_standby_eur": 0.0, "meter_basis_diff_kwh": 0.0}
+    assert _idle(estimated_quarters=3, **lines)[2:] == (
+        "estimated_quarters",
+        "estimated_quarters",
+    )
+    assert _idle(estimated_quarters=0, **lines)[2:] == ("", "")
+
+
+_AC = {
+    "cash_saving": -0.30,
+    "conversion_loss_eur": 0.04,
+    "wear_eur": 0.03,
+    "import_kwh": 3.0,
+    "export_kwh": 0.5,
+    "load_kwh": 3.2,
+    "pv_kwh": 1.0,
+    "charge_dc_kwh": 0.2,
+    "discharge_dc_kwh": 0.1,
+    "conversion_loss_kwh": 0.02,
+}
+
+
+def test_idle_residual_eur_nets_the_standby_once() -> None:
+    eur, _k, reason, _kr = day_history.idle_residual(**_AC, battery_standby_eur=0.12)
+    assert eur == pytest.approx(0.11)
+    assert reason == ""
+    raw = day_history.idle_residual(**_AC)
+    assert raw[0] == pytest.approx(0.23)
+    # A negative standby (net discharge) raises the residual.
+    neg = day_history.idle_residual(**_AC, battery_standby_eur=-0.12)
+    assert neg[0] == pytest.approx(0.35)
+
+
+def test_idle_residual_kwh_nets_the_meter_diff_and_ignores_the_standby() -> None:
+    kwh = day_history.idle_residual(**_AC, meter_basis_diff_kwh=0.15)[1]
+    assert kwh == pytest.approx(0.03)
+    kwh = day_history.idle_residual(**_AC, meter_basis_diff_kwh=-0.15)[1]
+    assert kwh == pytest.approx(0.33)
+    # s = 0: the standby changes neither field's kWh nor the kWh residual.
+    other = day_history.idle_residual(
+        **_AC, meter_basis_diff_kwh=0.15, battery_standby_eur=0.12
+    )
+    assert other[1] == pytest.approx(0.03)
+
+
+def test_idle_residual_missing_line_stays_raw_with_its_own_code() -> None:
+    eur, kwh, eur_reason, kwh_reason = day_history.idle_residual(
+        **_AC, meter_basis_diff_kwh=0.15
+    )
+    assert eur == pytest.approx(0.23) and eur_reason == "standby_not_netted"
+    assert kwh == pytest.approx(0.03) and kwh_reason == ""
+    eur, kwh, eur_reason, kwh_reason = day_history.idle_residual(
+        **_AC, battery_standby_eur=0.12
+    )
+    assert eur == pytest.approx(0.11) and eur_reason == ""
+    assert kwh == pytest.approx(0.18) and kwh_reason == "meter_diff_not_netted"
+
+
+def test_idle_residual_not_netted_code_wins_over_estimated_quarters() -> None:
+    both = day_history.idle_residual(**_AC, estimated_quarters=2)
+    assert both[2:] == ("standby_not_netted", "meter_diff_not_netted")
+    one = day_history.idle_residual(
+        **_AC, estimated_quarters=2, battery_standby_eur=0.12
+    )
+    assert one[2:] == ("estimated_quarters", "meter_diff_not_netted")
+
+
+def test_build_day_row_carries_the_idle_residual() -> None:
+    row = _row(
+        "2026-12-23",
+        flows=dict(_IDLE_FLOWS),
+        cash_saving_eur=-0.30,
+        conversion_loss_eur=0.003,
+        wear=0.006,
+        battery_standby_eur=0.0,
+        meter_basis_diff_kwh=0.0,
+    )
+    assert row.idle_residual_eur == pytest.approx(0.291, abs=1e-6)
+    assert row.idle_residual_kwh == pytest.approx(0.96, abs=1e-6)
+    assert "idle_residual_eur" not in row.reasons
+    unnetted = _row(
+        "2026-12-23",
+        flows=dict(_IDLE_FLOWS),
+        cash_saving_eur=-0.30,
+        conversion_loss_eur=0.003,
+        wear=0.006,
+    )
+    assert unnetted.reasons["idle_residual_eur"] == "standby_not_netted"
+    assert unnetted.reasons["idle_residual_kwh"] == "meter_diff_not_netted"
+    netted = _row(
+        "2026-12-23",
+        flows=dict(_IDLE_FLOWS),
+        cash_saving_eur=-0.30,
+        conversion_loss_eur=0.003,
+        wear=0.006,
+        battery_standby_eur=0.1,
+        meter_basis_diff_kwh=0.5,
+    )
+    assert netted.idle_residual_eur == pytest.approx(0.191, abs=1e-6)
+    assert netted.idle_residual_kwh == pytest.approx(0.46, abs=1e-6)
+    assert "idle_residual_eur" not in NUMERIC_FIELDS
+    assert "idle_residual_eur" not in REQUIRED_FIELDS
+    decoded = decode_row(encode_row(row))
+    assert decoded is not None and decoded.idle_residual_kwh == row.idle_residual_kwh
+    busy = _row("2026-12-24", flows={**_IDLE_FLOWS, "discharge_dc_kwh": 5.0})
+    assert busy.idle_residual_eur is None and busy.idle_residual_kwh is None
+    assert busy.reasons["idle_residual_eur"] == "not_idle_day"
+    legacy = encode_row(row)
+    legacy.pop("idle_residual_eur")
+    legacy.pop("idle_residual_kwh")
+    old = decode_row(legacy)
+    assert old is not None and old.idle_residual_eur is None
+    assert old.complete == row.complete
+
+
+def test_cycle_fields_round_trip_and_old_rows_decode_to_none() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        CYCLE_FIELDS,
+    )
+
+    details = [{"start": "a", "end": "b", "net_yield_eur": None}]
+    row = day_history.build_day_row(
+        "2026-06-01",
+        "1",
+        None,
+        None,
+        "",
+        None,
+        None,
+        None,
+        None,
+        cycle_fields={
+            "cycle_count": 1,
+            "cycle_charged_kwh": 2.0,
+            "cycle_discharged_kwh": 1.5,
+            "cycle_net_yield_eur": None,
+            "cycle_details": details,
+            "cycle_carry": {"phase": "charge"},
+        },
+    )
+    back = day_history.decode_row(day_history.encode_row(row))
+    assert back is not None
+    assert back.cycle_count == 1 and back.cycle_details == details
+    assert back.cycle_net_yield_eur is None
+    assert back.cycle_carry == {"phase": "charge"}
+    # An old row without the fields decodes every one as None, never 0.
+    old = {"date": "2026-05-01"}
+    decoded = day_history.decode_row(old)
+    assert decoded is not None
+    for name in CYCLE_FIELDS:
+        assert getattr(decoded, name) is None
+        assert name not in decoded.reasons
+    # A row built without cycle input also keeps None.
+    plain = day_history.build_day_row("2026-06-02", "1", None, None, "", 1, 1, 1, None)
+    assert all(getattr(plain, name) is None for name in CYCLE_FIELDS)

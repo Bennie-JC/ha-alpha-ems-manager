@@ -72,7 +72,15 @@ def _patched_runner(monkeypatch, state):
     monkeypatch.setattr(
         ems_runner,
         "ev_spec_from_state",
-        lambda *a, **k: SimpleNamespace(spec=CHARGER, reason=None, source="soc"),
+        lambda *a, **k: SimpleNamespace(
+            spec=CHARGER,
+            reason=None,
+            source="soc",
+            power_cap_source=None,
+            power_cap_w=None,
+            window_source="none",
+            need_kwh_per_pct=None,
+        ),
     )
     data = None if state is None else {"outage": {"state": state}}
     return ems_runner.ShadowRunner(), SimpleNamespace(data=data)

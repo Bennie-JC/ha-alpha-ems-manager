@@ -68,7 +68,6 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.dispatch import (
     QuarterProgress,
-    battery_rate_to_export_kw,
     decide_export,
     export_rate_to_battery_kw,
     permitted_sign,
@@ -218,52 +217,6 @@ def test_the_conversion_follows_the_canonical_identity(
     ) == pytest.approx(expected_battery_kw)
 
 
-@pytest.mark.parametrize(
-    ("house_kw", "pv_kw", "battery_kw"),
-    [
-        (0.9, 0.0, 2.2),
-        (1.0, 1.0, 2.0),
-        (0.0, 0.0, 1.0),
-        (2.0, 0.0, 3.0),
-        (3.0, 3.0, 2.5),
-    ],
-)
-def test_the_two_conversions_are_inverses(
-    house_kw: float, pv_kw: float, battery_kw: float
-) -> None:
-    """A battery-side ceiling can be expressed as the export it permits, and back.
-
-    The property that makes it safe to have both: clamps 4 and 5 live in different
-    domains and are **converted**, never compared, so a round trip must be exact.
-    """
-    as_export = battery_rate_to_export_kw(
-        house_load_kw=house_kw, pv_kw=pv_kw, battery_kw=battery_kw
-    )
-    back = export_rate_to_battery_kw(
-        house_load_kw=house_kw, pv_kw=pv_kw, export_kw=as_export
-    )
-
-    assert back == pytest.approx(battery_kw)
-
-
-def test_commanding_the_export_magnitude_directly_would_under_export() -> None:
-    """The error this whole conversion exists to prevent, with its cost.
-
-    1.3 kW of intended export beneath 0.9 kW of house load needs 2.2 kW of battery.
-    Commanding 1.3 kW instead delivers 0.4 kW at the meter -- under-exporting by
-    exactly the house load, which is the tell.
-    """
-    decision = export(house_kw=0.9, pv_kw=0.0, export_kwh=1.3 * 0.25, seconds=900.0)
-
-    assert decision.applied_kw == pytest.approx(2.2, abs=0.05)
-
-    naive_delivered = battery_rate_to_export_kw(
-        house_load_kw=0.9, pv_kw=0.0, battery_kw=1.3
-    )
-    assert naive_delivered == pytest.approx(0.4)
-    assert 1.3 - naive_delivered == pytest.approx(0.9)
-
-
 def test_the_export_setpoint_is_always_positive_or_zero() -> None:
     """Positive Mode 2, by the arithmetic rather than by a later correction."""
     for house_kw in (0.0, 1.0, 4.0):
@@ -305,9 +258,9 @@ def test_only_the_actual_meter_target_is_followed_when_idle_already_exports() ->
 
     assert decision.applied_kw == pytest.approx(1.5, abs=0.05)
     # And the meter reads the actual target, not the marginal one.
-    assert battery_rate_to_export_kw(
-        house_load_kw=house_kw, pv_kw=pv_kw, battery_kw=decision.applied_kw
-    ) == pytest.approx(actual_target_kw, abs=0.05)
+    assert decision.applied_kw - house_kw + pv_kw == pytest.approx(
+        actual_target_kw, abs=0.05
+    )
 
     # The marginal reading would have commanded nothing at all.
     assert export_rate_to_battery_kw(
@@ -322,9 +275,7 @@ def test_it_does_not_add_the_batterys_contribution_on_top() -> None:
     battery's *additional* export and reach 4.5 kW at the meter.
     """
     decision = export(house_kw=0.5, pv_kw=2.0, export_kwh=3.0 * 0.25, seconds=900.0)
-    delivered = battery_rate_to_export_kw(
-        house_load_kw=0.5, pv_kw=2.0, battery_kw=decision.applied_kw
-    )
+    delivered = decision.applied_kw - 0.5 + 2.0
 
     assert delivered == pytest.approx(3.0, abs=0.05)
     assert delivered < 4.5
@@ -424,9 +375,7 @@ def test_no_export_tick_can_exceed_the_remaining_authorised_energy() -> None:
                     grid_kwh,
                     battery_kwh,
                 )
-                delivered_export = battery_rate_to_export_kw(
-                    house_load_kw=0.0, pv_kw=0.0, battery_kw=decision.applied_kw
-                )
+                delivered_export = decision.applied_kw  # no house load, no PV
                 assert delivered_export <= meter_cap + 1e-9, (seconds, grid_kwh)
 
 

@@ -251,13 +251,6 @@ def _round_trip_raw(
     return s * s
 
 
-def _round_trip(
-    segs: list[list[QuarterSample]], standby_w: float | None, scale: float
-) -> float | None:
-    raw = _round_trip_raw(segs, standby_w, scale)
-    return None if raw is None else _clamp(raw, ROUND_TRIP_VISIBLE_RANGE)
-
-
 def _capacity(
     segs: list[list[QuarterSample]],
     configured: float,
@@ -517,11 +510,6 @@ def estimate(
         inverter_efficiency=None if visible is None else eta_i,
         rejected_reason=rejected_reason,
     )
-
-
-def _window_raw(window: list[QuarterSample]) -> float | None:
-    """Unclamped visible round trip of one window; None when evidence is thin."""
-    return _window_raw_checked(window)[0]
 
 
 def _window_raw_checked(

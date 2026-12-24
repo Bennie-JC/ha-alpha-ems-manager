@@ -250,7 +250,7 @@ def test_the_lifetime_total_round_trips_with_its_cursor(hass) -> None:
 
 
 @pytest.fixture
-async def sealable(hass, setup_integration, source_entities, frank):
+async def sealable(hass, setup_integration, source_entities, frank, freezer):
     """Return a coordinator holding one complete, priceable yesterday.
 
     Yesterday's prices sit only in the forecast history, which is the state every
@@ -259,7 +259,17 @@ async def sealable(hass, setup_integration, source_entities, frank):
 
     from custom_components.alpha_ems_manager.price_forecast import build_price_snapshot
 
+    from .forecast_helpers import NORMAL, local
     from .test_beta33_campaign_wiring import planning_coordinator
+
+    # The plan is solved for the fixed NORMAL day, but the seal pass, the stamps
+    # and any refresh read dt_util.utcnow(): pin it inside that day so nothing in
+    # the fixture or the tests depends on the real clock or a real boundary.
+    # The set-up refresh ran without sources and queued a skip retry on the wall
+    # clock. Jumping the clock forward past it would fire it inside the fixture,
+    # and that refresh would seal the day before the test is ready for it.
+    setup_integration.runtime_data.ems_shadow.cancel_retry()
+    freezer.move_to(local(NORMAL, 10, 20))
 
     coordinator = await planning_coordinator(hass, setup_integration, frank)
     plan = (coordinator.data or {}).get("battery_plan")
@@ -1111,6 +1121,194 @@ async def test_sealed_row_carries_the_load_basis_offset(sealable) -> None:
     assert "load_basis_offset_eur" not in row["reasons"]
 
 
+def _quarter_diffs(coordinator, iso, entries):
+    """Put ``entries`` (kwh, eur) as ``quarter_history`` quarters of ``iso``."""
+    quarters = {
+        f"{iso}T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00": {
+            "meter_basis_diff_kwh": kwh,
+            "meter_basis_diff_eur": eur,
+        }
+        for i, (kwh, eur) in enumerate(entries)
+    }
+    store = coordinator.evidence_store
+    real = store.get_day
+
+    def get_day(day):
+        if day == iso:
+            return {**(real(day) or {}), "quarter_history": {"quarters": quarters}}
+        return real(day)
+
+    store.get_day = get_day
+
+
+async def _seal_with_diffs(sealable, entries):
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    _quarter_diffs(coordinator, iso, entries)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    return coordinator.finance_day_store.get_row(iso)
+
+
+async def test_sealed_row_sums_the_quarter_meter_basis_diffs(sealable) -> None:
+    """AC-1/AC-3: 96 quarters of 0.01 kWh give 0.96 kWh; no result moves."""
+    row = await _seal_with_diffs(sealable, [(0.01, 0.0025)] * 96)
+    assert row["meter_basis_diff_kwh"] == pytest.approx(0.96)
+    assert row["meter_basis_diff_eur"] == pytest.approx(0.24)
+    # Same values as test_sealed_row_carries_the_load_basis_offset (no diffs).
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
+
+
+async def test_sealed_row_skips_quarters_without_a_meter_basis_diff(sealable) -> None:
+    row = await _seal_with_diffs(sealable, [(0.5, 0.1), (None, None), (-0.2, -0.04)])
+    assert row["meter_basis_diff_kwh"] == pytest.approx(0.3)
+    assert row["meter_basis_diff_eur"] == pytest.approx(0.06)
+
+
+@pytest.mark.parametrize("entries", [[], [(None, None)] * 4])
+async def test_sealed_row_without_quarter_diffs_holds_none_not_zero(
+    sealable, entries
+) -> None:
+    """AC-2: no quarter value gives None for both fields."""
+    row = await _seal_with_diffs(sealable, entries)
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_diff_eur"] is None
+
+
+def test_day_meter_basis_diff_tolerates_bad_sections() -> None:
+    from custom_components.alpha_ems_manager.coordinator import _day_meter_basis_diff
+
+    for bad in (
+        None,
+        {},
+        {"quarter_history": None},
+        {"quarter_history": {"quarters": []}},
+    ):
+        assert _day_meter_basis_diff(bad) == (None, None)
+    nan = {
+        "quarter_history": {"quarters": {"a": {"meter_basis_diff_kwh": float("nan")}}}
+    }
+    assert _day_meter_basis_diff(nan) == (None, None)
+
+
+def _quarter_standby(coordinator, iso, entries):
+    """Put ``entries`` (charge, discharge, command, price) as quarters of ``iso``."""
+    quarters = {
+        f"{iso}T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00": {
+            "raw_battery_charge_kwh": charge,
+            "raw_battery_discharge_kwh": discharge,
+            "raw_battery_command": command,
+            "price": price,
+        }
+        for i, (charge, discharge, command, price) in enumerate(entries)
+    }
+    store = coordinator.evidence_store
+    real = store.get_day
+
+    def get_day(day):
+        if day == iso:
+            return {**(real(day) or {}), "quarter_history": {"quarters": quarters}}
+        return real(day)
+
+    store.get_day = get_day
+
+
+async def _seal_with_standby(sealable, entries):
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    _quarter_standby(coordinator, iso, entries)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    return coordinator.finance_day_store.get_row(iso)
+
+
+async def test_sealed_row_carries_the_battery_standby(sealable) -> None:
+    """AC-1/AC-3/AC-6: 0.43 charge, 0.41 discharge at 0.30 give 0.02 / +0.006."""
+    row = await _seal_with_standby(
+        sealable,
+        [
+            (0.43, 0.0, False, 0.30),
+            (0.0, 0.41, False, 0.30),
+            # A quarter with an EMS command contributes nothing.
+            (5.0, 0.0, True, 0.30),
+            # No raw flow: not counted.
+            (None, None, None, 0.30),
+        ],
+    )
+    assert row["battery_standby_kwh"] == pytest.approx(0.02)
+    assert row["battery_standby_eur"] == pytest.approx(0.006)
+    # Same values as test_sealed_row_carries_the_load_basis_offset.
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
+    # AC-2: same sign as the conversion loss for a net-charging day.
+    assert row["conversion_loss_eur"] > 0
+    assert row["battery_standby_eur"] > 0
+
+
+async def test_sealed_row_net_discharging_standby_is_negative(sealable) -> None:
+    row = await _seal_with_standby(sealable, [(0.1, 0.4, False, 0.30)])
+    assert row["battery_standby_kwh"] == pytest.approx(-0.3)
+    assert row["battery_standby_eur"] == pytest.approx(-0.09)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [[], [(None, None, None, 0.3)] * 3, [(1.0, 0.0, True, 0.3)] * 3],
+)
+async def test_sealed_row_without_raw_values_holds_none_not_zero(
+    sealable, entries
+) -> None:
+    """AC-3/AC-4: no contributing quarter gives None, not 0."""
+    row = await _seal_with_standby(sealable, entries)
+    assert row["battery_standby_kwh"] is None
+    assert row["battery_standby_eur"] is None
+
+
+async def test_sealed_row_missing_price_blanks_only_the_eur(sealable) -> None:
+    """AC-5: one unpriced contributing quarter gives eur None, kWh stays."""
+    row = await _seal_with_standby(
+        sealable, [(0.43, 0.0, False, 0.30), (0.0, 0.41, False, None)]
+    )
+    assert row["battery_standby_kwh"] == pytest.approx(0.02)
+    assert row["battery_standby_eur"] is None
+
+
+def test_day_battery_standby_tolerates_bad_sections() -> None:
+    from custom_components.alpha_ems_manager.coordinator import _day_battery_standby
+
+    for bad in (
+        None,
+        {},
+        {"quarter_history": None},
+        {"quarter_history": {"quarters": []}},
+    ):
+        assert _day_battery_standby(bad) == (None, None)
+    nan = {
+        "quarter_history": {
+            "quarters": {
+                "a": {
+                    "raw_battery_command": False,
+                    "raw_battery_charge_kwh": float("nan"),
+                    "raw_battery_discharge_kwh": 0.0,
+                    "price": 0.3,
+                }
+            }
+        }
+    }
+    assert _day_battery_standby(nan) == (None, None)
+
+
 def test_load_basis_offset_is_the_loss_priced_per_quarter_regime(sealable) -> None:
     """Per quarter: house-load cash minus AC-load cash, by hand.
 
@@ -1174,6 +1372,40 @@ async def test_sealed_row_with_a_failing_sum_check_is_still_stored(sealable) -> 
     assert row["sum_check"] == "failed"
     assert row["sum_check_diff_eur"] == pytest.approx(-0.011)
     assert row["reasons"]["sum_check"] == "sum_check_failed"
+
+
+async def test_sealing_stores_ev_boiler_and_conversion_loss_kwh(sealable) -> None:
+    """AC-2/AC-3: the real seal path writes the day's EV, boiler and loss kWh,
+    and a gap in a source gives None with a reason, never 0."""
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    store = coordinator.finance_day_store
+    limits = plan.state.limits
+    n = record.interval_count
+
+    record.ev = [0.1 + 0.01 * (i % 5) for i in range(n)]
+    record.role_kwh["boiler"] = [0.2 + 0.02 * (i % 3) for i in range(n)]
+    record.final_benefit = None
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = dict(store.get_row(iso))
+    assert row["ev_kwh"] == pytest.approx(sum(record.ev), abs=1e-9)
+    assert row["boiler_kwh"] == pytest.approx(sum(record.role_kwh["boiler"]), abs=1e-9)
+    loss = coordinator._conversion_loss(record, yesterday, limits)[0]
+    assert loss is not None and loss > 0
+    assert row["conversion_loss_kwh"] == pytest.approx(loss, abs=1e-9)
+
+    # A None quarter in the EV series, no boiler series and no loss source.
+    record.ev[3] = None
+    record.role_kwh.pop("boiler")
+    coordinator._conversion_loss = lambda *_a, **_k: (None, None)
+    record.final_benefit = None
+    store._days.pop(iso)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    gap = dict(store.get_row(iso))
+    for name in ("ev_kwh", "boiler_kwh", "conversion_loss_kwh"):
+        assert gap[name] is None, name
+        assert gap["reasons"][name], name
 
 
 async def test_sealing_adds_boiler_fields_and_changes_no_other_field(
@@ -1256,3 +1488,78 @@ async def test_sealed_finance_row_counts_the_ev_once_in_the_load_basis(
     expected, reason = coordinator._no_battery_cost(plain, yesterday, limits)
     assert reason == "" and expected is not None
     assert row["cost_without_battery_eur"] == pytest.approx(expected)
+
+
+async def _seal_idle_day(sealable, monkeypatch, quarter):
+    """Seal an idle day with flows, a standby quarter and ``quarter`` extras."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(
+            iso,
+            -0.30,
+            0.0,
+            -0.03,
+            0.0,
+            -0.33,
+            96,
+            0.0,
+            True,
+            None,
+            10.0,
+            0,
+            import_kwh=3.0,
+            export_kwh=0.5,
+            load_kwh=3.2,
+            pv_kwh=1.0,
+            charge_dc_kwh=0.2,
+            discharge_dc_kwh=0.1,
+        )
+    ]
+    monkeypatch.setattr(coordinator, "_conversion_loss", lambda *a: (0.02, 0.04))
+    quarters = {f"{iso}T00:00:00+00:00": {**quarter, "price": 0.30}}
+    store = coordinator.evidence_store
+    real = store.get_day
+    store.get_day = lambda day: (
+        {**(real(day) or {}), "quarter_history": {"quarters": quarters}}
+        if day == iso
+        else real(day)
+    )
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    return coordinator.finance_day_store.get_row(iso)
+
+
+async def test_sealed_idle_row_nets_the_standby_and_the_meter_diff(
+    sealable, monkeypatch
+) -> None:
+    """AC-2/AC-3/AC-6: the real day close nets both named lines."""
+    row = await _seal_idle_day(
+        sealable,
+        monkeypatch,
+        {
+            "raw_battery_charge_kwh": 0.4,
+            "raw_battery_discharge_kwh": 0.0,
+            "raw_battery_command": False,
+            "meter_basis_diff_kwh": 0.15,
+            "meter_basis_diff_eur": 9.0,
+        },
+    )
+    assert row["battery_standby_eur"] == pytest.approx(0.12)
+    assert row["battery_standby_kwh"] == pytest.approx(0.4)
+    assert row["idle_residual_eur"] == pytest.approx(0.11)
+    assert row["idle_residual_kwh"] == pytest.approx(0.03)
+    assert "idle_residual_eur" not in row["reasons"]
+    assert "idle_residual_kwh" not in row["reasons"]
+
+
+async def test_sealed_idle_row_without_the_lines_stays_raw(
+    sealable, monkeypatch
+) -> None:
+    """AC-4/AC-6: no standby and no meter diff give raw values and the codes."""
+    row = await _seal_idle_day(sealable, monkeypatch, {})
+    assert row["idle_residual_eur"] == pytest.approx(0.23)
+    assert row["idle_residual_kwh"] == pytest.approx(0.18)
+    assert row["reasons"]["idle_residual_eur"] == "standby_not_netted"
+    assert row["reasons"]["idle_residual_kwh"] == "meter_diff_not_netted"

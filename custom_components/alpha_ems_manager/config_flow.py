@@ -130,11 +130,13 @@ from .const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
+    CONF_EV_PLUG_ENTITY,
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_SHADOW_JOINT_ENABLED,
+    CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -151,6 +153,7 @@ from .const import (
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
+    CONF_HOLD_VALUE_WORTHY,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
@@ -253,6 +256,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_INVERTER_GUARDS_RESERVE,
@@ -355,6 +359,8 @@ from .ems.ev.const import (
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_TARGET_SOC,
+    CONF_EV_WINDOW_END,
+    CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
     DEFAULT_EV_CHARGE_LIMIT,
     DEFAULT_EV_MIN_SOC,
@@ -1059,6 +1065,8 @@ _EV_VEHICLE_KEYS = (
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_PHASES,
     *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_WINDOW_START,
+    CONF_EV_WINDOW_END,
     CONF_EV_MANUAL_KWH,
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
@@ -1070,6 +1078,8 @@ _EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
 _EV_CLEARABLE = (
     CONF_EV_POWER_ENTITY,
     *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_WINDOW_START,
+    CONF_EV_WINDOW_END,
     CONF_EV_MANUAL_KWH,
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
@@ -1154,7 +1164,11 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
             **dict(
                 [
                     optional(key, selector.TimeSelector())
-                    for key in EV_DEPARTURE_DAY_KEYS
+                    for key in (
+                        *EV_DEPARTURE_DAY_KEYS,
+                        CONF_EV_WINDOW_START,
+                        CONF_EV_WINDOW_END,
+                    )
                 ]
                 + [
                     optional(
@@ -1259,6 +1273,8 @@ def _ev_schema(
                 [
                     _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(CONF_EV_SOC_AGE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(CONF_EV_PLUG_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
                     ),
@@ -4067,6 +4083,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         )
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_HOLD_VALUE_WORTHY,
+                    default=bool(
+                        current(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4119,6 +4141,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_INVERTER_GUARDS_RESERVE in user_input:
                     merged[CONF_INVERTER_GUARDS_RESERVE] = bool(
                         user_input[CONF_INVERTER_GUARDS_RESERVE]
+                    )
+                if CONF_HOLD_VALUE_WORTHY in user_input:
+                    merged[CONF_HOLD_VALUE_WORTHY] = bool(
+                        user_input[CONF_HOLD_VALUE_WORTHY]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(
