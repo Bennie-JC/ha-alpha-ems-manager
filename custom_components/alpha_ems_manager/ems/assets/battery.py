@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import logging
 import math
-from itertools import pairwise
 from dataclasses import dataclass
+from itertools import pairwise
 
 _LOGGER = logging.getLogger(__name__)
 
