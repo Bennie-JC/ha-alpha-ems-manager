@@ -1746,3 +1746,23 @@ async def test_diagnostics_finance_rows_show_the_discharge_fields(
     assert shown["discharge_value_eur"] == 1.5
     assert shown["discharge_wear_eur"] == 0.4
     assert shown["discharge_saving_eur"] == 1.1
+
+
+def test_hold_value_shadow_block_reports_shadow_and_real_decision() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _hold_value_shadow_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.hold_value_shadow import (
+        worthy_shadow,
+    )
+
+    shadow = worthy_shadow(False, 0.5, 3600, 0.10, 4, False)
+    block = _hold_value_shadow_block(SimpleNamespace(hold_value_shadow=shadow))
+    assert block["hold_value_eur_shadow"] == 0.5
+    assert block["worthy_with_hold_value_shadow"] is True
+    assert block["worthy_real"] is False
+    empty = _hold_value_shadow_block(SimpleNamespace())
+    assert empty["hold_value_eur_shadow"] is None
+    assert empty["hold_value_reason"] == "not_evaluated"
