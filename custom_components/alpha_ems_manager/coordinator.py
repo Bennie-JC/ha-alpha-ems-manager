@@ -208,6 +208,7 @@ from .const import (
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_CALENDAR_LIFE_YEARS,
     CONF_CONTRACT_ID,
@@ -222,6 +223,7 @@ from .const import (
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -316,6 +318,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     DEFAULT_BATTERY_WEAR_BASIS,
+    DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -713,6 +716,7 @@ from .ems.insight.reconcile_campaign import (
 )
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
+from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
@@ -732,6 +736,7 @@ from .ems.outage.publisher import (
     outage_detection_configured,
 )
 from .ems.outage.state import OutageState
+from .ems.planner.ev_inputs import DEFAULT_MIN_CURRENT_A, charger_power_kw
 from .ems.planner.loop import _quarter_index
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
@@ -868,6 +873,7 @@ from .energy_balance import (
     evaluate_balance,
     measure_coherence,
 )
+from .ev_adapter import ev_phase_count
 from .execution import (
     ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
@@ -1108,6 +1114,76 @@ def _boiler_day_settlement(
         return result.summary()
     except Exception as err:
         _LOGGER.debug("Boiler settlement of day %s unavailable: %s", day, err)
+        return None
+
+
+def _surplus_export_missed_day(
+    coordinator: Any, record: Any, day: date
+) -> dict[str, Any] | None:
+    """Measured export a car or boiler could have absorbed on one day, or ``None``.
+
+    Information only, in no sum and no plan. Inputs are the day's measured
+    export, the boiler plan and measured series, the EV quarters and the
+    integration's own prices. ``ev_connected`` is built from the stored EV
+    sessions (``plug_in``/``unplug``); a session without a plug-in time is
+    ignored, and without any session the quarters are ``None`` so only the
+    boiler part is reported. Never raises.
+    """
+    try:
+        count = record.interval_count
+        resolved = coordinator._prices_for_day(day, count)
+        if resolved is None:
+            return None
+        options = entry_options(coordinator)
+        tz = dt_util.get_default_time_zone()
+        midnight = utc_midnight(day, tz)
+        sessions = getattr(coordinator, "ev_sessions", None) or []
+        connected: list[bool | None] = [None] * count
+        if sessions:
+            connected = [False] * count
+            for session in sessions:
+                if session.plug_in is None:
+                    continue
+                end = session.unplug or session.run_end or session.plug_in
+                for i in range(count):
+                    q_start = midnight + timedelta(minutes=15 * i)
+                    if (
+                        session.plug_in < q_start + timedelta(minutes=15)
+                        and end > q_start
+                    ):
+                        connected[i] = True
+        try:
+            min_a = float(options.get("ev_min_current_a", DEFAULT_MIN_CURRENT_A))
+        except (TypeError, ValueError):
+            min_a = DEFAULT_MIN_CURRENT_A
+        phases = ev_phase_count(options)
+        max_a = options.get(CONF_EV_MAX_CURRENT_A)
+        max_kw = (
+            charger_power_kw(float(max_a), phases)
+            if isinstance(max_a, (int, float)) and not isinstance(max_a, bool)
+            else None
+        )
+        result = settle_surplus_export(
+            [record.grid_export_at(i) for i in range(count)],
+            getattr(record, "boiler_planned_kwh", None),
+            (getattr(record, "role_kwh", None) or {}).get("boiler"),
+            getattr(record, "ev", None),
+            connected,
+            resolved[0],
+            resolved[1],
+            count,
+            boiler_max_kw=float(
+                options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
+            ),
+            ev_min_current_a=min_a,
+            ev_phases=phases,
+            ev_max_kw=max_kw,
+        )
+        if result.coverage is None:
+            return None
+        return result.summary()
+    except Exception as err:
+        _LOGGER.debug("Surplus export of day %s unavailable: %s", day, err)
         return None
 
 
@@ -18657,6 +18733,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
                 boiler_settlement=_boiler_day_settlement(self, record, day),
+                surplus_export_missed=_surplus_export_missed_day(self, record, day),
                 flows=flows,
                 cycle_fields=_cycle_fields_for_day(self, iso),
                 **discharge,
