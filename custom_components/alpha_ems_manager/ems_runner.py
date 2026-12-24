@@ -3279,6 +3279,8 @@ class ShadowRunner:
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
     boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
     _boiler_intent: BoilerIntent | None = None
+    #: Base setpoint (``t_min_c``) seen on the last boiler cycle; None until then.
+    _boiler_base_c: float | None = None
     #: Last-written airco setpoint, the yield window (memory only) and intent.
     airco_write: AircoWriteState = field(default_factory=AircoWriteState)
     airco_ownership: OwnershipState = field(default_factory=OwnershipState)
@@ -4812,6 +4814,7 @@ class ShadowRunner:
             if boiler is None:
                 return
             intent = self._boiler_intent_for(now, outcome, inputs)
+            self._boiler_base_c = boiler.t_min_c
             self._note_would_write(coordinator, "boiler", intent is not None)
             written_at = self.boiler_write.last_written_at
             read_c = None
@@ -4851,6 +4854,39 @@ class ShadowRunner:
         after = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
         if before != after:
             await self._persist_boiler_write(coordinator)
+
+    async def async_release_boiler_setpoint(
+        self, coordinator: Any, now: datetime
+    ) -> None:
+        """Send the base setpoint once when the EMS left a higher one; never raises.
+
+        For a disabled entry, which never runs the TTL fallback again. Same
+        gates as every boiler write; the yield window is honoured.
+        """
+        try:
+            base_c = self._boiler_base_c
+            if base_c is None or self.boiler_write.last_written_c is None:
+                return
+            decision = (
+                Decision.YIELD
+                if self.boiler_ownership.yield_until is not None
+                and now < self.boiler_ownership.yield_until
+                else Decision.WRITE
+            )
+            await async_write_boiler_setpoint(
+                coordinator.hass,
+                None,
+                ev_options(coordinator),
+                control_mode=coordinator.control_mode,
+                ownership=decision,
+                state=self.boiler_write,
+                now=now,
+                base_c=base_c,
+                violations=(),
+                force=True,
+            )
+        except Exception:
+            _LOGGER.debug("Boiler setpoint release failed", exc_info=True)
 
     def _airco_intent_for(
         self, now: datetime, outcome: Any, inputs: Any

@@ -1523,6 +1523,7 @@ def _price_source_order(raw: Any) -> tuple[str, ...]:
 
 #: Bound of the best-effort return to the emergency level on unload.
 _RELEASE_FINANCIAL_TIMEOUT_S = 15.0
+_RELEASE_BOILER_TIMEOUT_S = 10.0
 
 #: Upper bound for one probe round (eleven reads of 10 s each, plus slack).
 _REGISTER_PROBE_ROUND_TIMEOUT = 150.0
@@ -4442,6 +4443,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._persist_backup_reserve_section(writer)
         return True
+
+    async def async_release_boiler_setpoint(self) -> None:
+        """Restore the base boiler setpoint when the entry is being disabled.
+
+        Called on unload only when the config entry is disabled (a reload keeps
+        the last value and the TTL path takes over). Best effort and bounded: it
+        never raises, and sends nothing unless the EMS wrote a setpoint above
+        base and the usual boiler gates allow it.
+        """
+        try:
+            async with asyncio.timeout(_RELEASE_BOILER_TIMEOUT_S):
+                await self.ems_shadow.async_release_boiler_setpoint(self, dt_util.now())
+        except Exception as err:
+            _LOGGER.warning(
+                "Boiler setpoint release failed on unload (%s)", type(err).__name__
+            )
 
     async def async_release_financial_reserve(
         self, path: str = UNLOAD_RELEASED

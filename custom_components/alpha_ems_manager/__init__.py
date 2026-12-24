@@ -861,6 +861,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         kept = False
         if entry.disabled_by is not None:
             await coordinator.async_release_financial_reserve()
+            await coordinator.async_release_boiler_setpoint()
         else:
             kept = await coordinator.async_keep_financial_reserve() is True
         # Cheap insurance. Recent cores register this themselves, but on the
