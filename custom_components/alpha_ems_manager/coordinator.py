@@ -1144,6 +1144,44 @@ def _day_meter_basis_diff(sections: Any) -> tuple[float | None, float | None]:
     return sums[0], sums[1]
 
 
+def _day_battery_standby(sections: Any) -> tuple[float | None, float | None]:
+    """Day ``(kwh, eur)`` of the raw battery energy of command-free quarters.
+
+    Reads the day's ``quarter_history`` section. Only quarters with raw charge
+    and discharge and ``raw_battery_command`` False contribute; ``kwh`` is the
+    net charge minus discharge, ``eur`` the same per quarter at its own price
+    (positive = cost). ``None`` (never 0) when no quarter contributes; ``eur``
+    is ``None`` when any contributing quarter has no price (no partial euro).
+    Information only; never raises.
+    """
+    history = sections.get("quarter_history") if isinstance(sections, dict) else None
+    quarters = history.get("quarters") if isinstance(history, dict) else None
+    if not isinstance(quarters, dict):
+        return None, None
+
+    def _num(value: Any) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value) if math.isfinite(value) else None
+
+    kwh: float | None = None
+    eur: float | None = 0.0
+    for entry in quarters.values():
+        if not isinstance(entry, dict) or entry.get("raw_battery_command") is not False:
+            continue
+        charge = _num(entry.get("raw_battery_charge_kwh"))
+        discharge = _num(entry.get("raw_battery_discharge_kwh"))
+        if charge is None or discharge is None:
+            continue
+        net = charge - discharge
+        kwh = net if kwh is None else kwh + net
+        price = _num(entry.get("price"))
+        eur = None if price is None or eur is None else eur + net * price
+    if kwh is None:
+        return None, None
+    return kwh, eur
+
+
 def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
     """Wear and return components of the day ``net_return`` sealed, or ``None``.
 
@@ -18061,6 +18099,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
             offset = _load_basis_offset(self, record, day, limits)
             meter_kwh, meter_eur = _day_meter_basis_diff(sections)
+            standby_kwh, standby_eur = _day_battery_standby(sections)
             fault_causes, fault_reason = fault_causes_from_sections(sections)
             boiler = _boiler_day_cost(self, record, day)
             row = build_day_row(
@@ -18088,6 +18127,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 load_basis_offset_eur=offset,
                 meter_basis_diff_kwh=meter_kwh,
                 meter_basis_diff_eur=meter_eur,
+                battery_standby_kwh=standby_kwh,
+                battery_standby_eur=standby_eur,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
                 boiler_kwh=boiler[0],

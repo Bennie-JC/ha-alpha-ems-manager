@@ -114,6 +114,12 @@ EXTRA_FIELDS = (
     # EUR). Information only, in no sum and not in ``sum_check``.
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
+    # Day sum of the raw battery energy of the quarters without an EMS command:
+    # signed net kWh (charge minus discharge) and its EUR at each quarter's own
+    # price (positive = cost, like ``conversion_loss_eur``). Information only:
+    # already inside the P1-basis ``cash_saving_eur``, never subtracted again.
+    "battery_standby_kwh",
+    "battery_standby_eur",
     "sum_check",
     "sum_check_diff_eur",
     # Price coverage of the evaluation, written when the day is closed.
@@ -164,6 +170,8 @@ _NO_REASON_EXTRAS = (
     "load_basis_offset_eur",
     "meter_basis_diff_kwh",
     "meter_basis_diff_eur",
+    "battery_standby_kwh",
+    "battery_standby_eur",
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
@@ -218,6 +226,11 @@ class FinanceDay:
     #: ``net_result_eur``; ``None`` when no quarter has a value or the row is old.
     meter_basis_diff_kwh: float | None = None
     meter_basis_diff_eur: float | None = None
+    #: Standby battery energy of the quarters without an EMS command: net kWh
+    #: (charge minus discharge) and EUR (positive = cost). Information only, in
+    #: no sum; ``None`` without raw values or the row is old.
+    battery_standby_kwh: float | None = None
+    battery_standby_eur: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
@@ -580,6 +593,8 @@ def build_day_row(
     load_basis_offset_eur: float | None = None,
     meter_basis_diff_kwh: float | None = None,
     meter_basis_diff_eur: float | None = None,
+    battery_standby_kwh: float | None = None,
+    battery_standby_eur: float | None = None,
     conversion_loss_eur: float | None = None,
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
@@ -643,6 +658,8 @@ def build_day_row(
         "load_basis_offset_eur": _finite(load_basis_offset_eur),
         "meter_basis_diff_kwh": _finite(meter_basis_diff_kwh),
         "meter_basis_diff_eur": _finite(meter_basis_diff_eur),
+        "battery_standby_kwh": _finite(battery_standby_kwh),
+        "battery_standby_eur": _finite(battery_standby_eur),
         "boiler_kwh": _finite(boiler_kwh),
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),

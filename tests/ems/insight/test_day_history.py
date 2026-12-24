@@ -705,6 +705,44 @@ def test_load_basis_offset_round_trips_and_changes_nothing_else():
     assert nan.load_basis_offset_eur is None
 
 
+def test_battery_standby_round_trips_and_changes_nothing_else():
+    args = (date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    base = build_day_row(*args, net_result_eur=1.2, cash_saving_eur=1.5)
+    row = build_day_row(
+        *args,
+        net_result_eur=1.2,
+        cash_saving_eur=1.5,
+        battery_standby_kwh=0.02,
+        battery_standby_eur=0.006,
+    )
+    assert base.battery_standby_kwh is None
+    assert base.battery_standby_eur is None
+    assert decode_row(encode_row(row)).battery_standby_kwh == 0.02
+    assert decode_row(encode_row(row)).battery_standby_eur == 0.006
+    for name in ("battery_standby_kwh", "battery_standby_eur"):
+        assert name in EXTRA_FIELDS
+        assert name not in NUMERIC_FIELDS
+        assert name not in REQUIRED_FIELDS
+        assert name not in AGGREGATE_EXTRA_FIELDS
+    for name in (
+        "complete",
+        "sum_check",
+        "sum_check_diff_eur",
+        "delta_basis_gap_eur",
+        "cash_saving_eur",
+        "net_result_eur",
+    ):
+        assert getattr(row, name) == getattr(base, name)
+    old = encode_row(row)
+    del old["battery_standby_kwh"]
+    del old["battery_standby_eur"]
+    legacy = decode_row(old)
+    assert legacy.battery_standby_kwh is None
+    assert legacy.battery_standby_eur is None
+    nan = build_day_row(*args, battery_standby_kwh=float("nan"))
+    assert nan.battery_standby_kwh is None
+
+
 def test_meter_basis_diff_round_trips_and_changes_nothing_else():
     args = (date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
     base = build_day_row(*args, net_result_eur=1.2, cash_saving_eur=1.5)
