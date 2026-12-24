@@ -220,8 +220,8 @@ Notes:
   hold; a `self_consume` quarter keeps its negative value (the battery covers the house
   load).
 - **`quarters`** is a list with one entry per LP step over the full solver horizon, with
-  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price`, `action` and `reason`. `reason` is null for an executable quarter; an
+  `start`, `soc_start_pct`, `soc_start_kwh`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price`, `action` and `reason`. `soc_pct` and `soc_kwh` are the DC state at the END of the quarter (attribute `soc_basis` is `end_of_quarter_dc`); `soc_start_pct` and `soc_start_kwh` are the state at its start (the measured SoC for the first row, else the previous row's end). `reason` is null for an executable quarter; an
   export below the minimum delivery is shown as `self_consume` with reason
   `below_minimum_delivery`, because nothing is sold. It is not recorded in the
   history database.

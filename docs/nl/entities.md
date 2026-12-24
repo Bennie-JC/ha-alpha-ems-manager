@@ -205,8 +205,8 @@ Toelichting:
   afgevlakt; een kwartier `self_consume` houdt zijn negatieve waarde (de batterij dekt
   het huisverbruik).
 - **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
-  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price`, `action` en `reason`. `reason` is null bij een uitvoerbaar kwartier; een
+  `start`, `soc_start_pct`, `soc_start_kwh`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price`, `action` en `reason`. `soc_pct` en `soc_kwh` zijn de DC-stand aan het EINDE van het kwartier (attribuut `soc_basis` is `end_of_quarter_dc`); `soc_start_pct` en `soc_start_kwh` zijn de stand aan het begin (de gemeten SoC voor de eerste rij, anders het einde van de vorige rij). `reason` is null bij een uitvoerbaar kwartier; een
   export onder de minimale levering staat als `self_consume` met reden
   `below_minimum_delivery`, omdat er niets wordt verkocht. De lijst wordt niet in de
   geschiedenisdatabase vastgelegd.

@@ -319,6 +319,8 @@ def lp_plan_projection(
 #: Quarter-series keys, in the published order (#530).
 LP_SERIES_KEYS: Final = (
     "start",
+    "soc_start_pct",
+    "soc_start_kwh",
     "soc_pct",
     "soc_kwh",
     "battery_kw",
@@ -392,7 +394,9 @@ def lp_series_rows(
 
     ``battery_kw`` is positive when charging and 0 for a hold quarter. House
     load, PV and both prices come from the view's series; ``action`` from
-    ``plan_to_quarter_rows``. ``soc`` is the DC state at the end of the step.
+    ``plan_to_quarter_rows``. ``soc`` is the DC state at the end of the step
+    (``soc_pct``/``soc_kwh``); ``soc_start_pct``/``soc_start_kwh`` are the
+    state at its start (the measured start for row 0, else the previous end).
     Numbers are rounded to 3 decimals
     (prices 5). An absent view gives an empty list.
 
@@ -570,6 +574,12 @@ def lp_series_rows(
         out.append(
             {
                 "start": start,
+                "soc_start_pct": (
+                    None
+                    if limits is None
+                    else round(limits.soc_for_energy(start_kwh), 3)
+                ),
+                "soc_start_kwh": round(start_kwh, 3),
                 "soc_pct": (
                     None if limits is None else round(limits.soc_for_energy(soc), 3)
                 ),

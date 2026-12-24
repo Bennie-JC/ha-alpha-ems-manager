@@ -93,10 +93,10 @@ def attrs(view: LpPlanView | None) -> dict:
     return description().attributes_fn(fake_coordinator(view))
 
 
-def test_a_192_step_plan_gives_192_rows_with_exactly_the_twelve_keys():
+def test_a_192_step_plan_gives_192_rows_with_exactly_the_fourteen_keys():
     rows = lp_series_rows(make_view(192), _Limits())
     assert len(rows) == 192
-    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 12 for r in rows)
+    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 14 for r in rows)
     assert datetime.fromisoformat(rows[0]["start"]) == ANCHOR
     assert rows[0]["start"].endswith("+00:00")
     assert rows[1]["start"] == "2030-01-10T00:15:00+00:00"
@@ -125,7 +125,7 @@ def test_the_entity_is_the_unrecorded_class_and_excludes_quarters():
     assert isinstance(entity, AlphaEmsUnrecordedSensor)
 
 
-@pytest.mark.parametrize(("count", "total_limit"), [(192, 60000), (384, 100000)])
+@pytest.mark.parametrize(("count", "total_limit"), [(192, 60000), (384, 120000)])
 def test_recorded_attributes_fit_the_recorder_and_the_total_stays_bounded(
     count, total_limit
 ):
@@ -1490,3 +1490,34 @@ def test_planned_kw_equals_the_direct_series_for_a_modelled_hold_and_no_plan(
     )
     empty = _memo_coordinator(None, None)
     assert sensor_module._self_consume_power_kw(empty) is None
+
+
+def test_soc_start_is_measured_for_row_0_and_previous_end_after_that():
+    view = make_view(16)
+    rows = lp_series_rows(view, _Limits())
+    assert rows[0]["soc_start_kwh"] == round(view.soc0_kwh, 3)
+    assert rows[0]["soc_start_pct"] == round(_Limits().soc_for_energy(view.soc0_kwh), 3)
+    for prev, row in pairwise(rows):
+        assert row["soc_start_kwh"] == prev["soc_kwh"]
+        assert row["soc_start_pct"] == prev["soc_pct"]
+
+
+def test_soc_start_pct_is_none_without_limits():
+    rows = lp_series_rows(make_view(4), None)
+    assert all(r["soc_start_pct"] is None for r in rows)
+    assert rows[0]["soc_start_kwh"] == round(make_view(4).soc0_kwh, 3)
+
+
+def test_soc_basis_attribute_is_published():
+    assert attrs(make_view(4))["soc_basis"] == "end_of_quarter_dc"
+
+
+def test_soc_start_chain_holds_for_a_hold_overlay_row():
+    view = _hold_view(0.5, 0.1)
+    rows = lp_series_rows(
+        view, _Limits(), hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    assert rows[0]["action"] == "self_consume"
+    assert rows[0]["soc_start_kwh"] == round(view.soc0_kwh, 3)
+    for prev, row in pairwise(rows):
+        assert row["soc_start_kwh"] == prev["soc_kwh"]
