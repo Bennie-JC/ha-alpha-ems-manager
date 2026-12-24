@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,8 +123,51 @@ def test_unknown_connection_reports_boiler_only() -> None:
 
 
 def test_module_is_pure() -> None:
-    text = Path(surplus_export_missed.__file__).read_text()
-    assert "homeassistant" not in text and "230" not in text
+    tree = ast.parse(Path(surplus_export_missed.__file__).read_text())
+    modules = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            modules.append(node.module or "")
+    assert modules
+    assert not any(m.split(".")[0] == "homeassistant" for m in modules)
+    assert "230" not in Path(surplus_export_missed.__file__).read_text()
+
+
+def test_issue_example_0_4_kwh_counts_at_one_phase_not_at_three() -> None:
+    export = _flat(0.0)
+    export[0] = 0.4  # 1.6 kW: above 1.38 kW (1 phase), below 4.14 kW (3 phases)
+    conn = _flat(True)
+    one = _settle(export, conn=conn, ev_phases=1)
+    three = _settle(export, conn=conn, ev_phases=3)
+    assert one.car_kwh == pytest.approx(1.38 * 0.25)
+    assert three.car_kwh == 0.0 and three.missed_kwh == 0.0
+
+
+def test_result_never_exceeds_measured_export() -> None:
+    export = [0.1 * (i % 7) for i in range(N)]
+    planned = _flat(5.0)
+    got = _settle(export, planned, conn=_flat(True), ev_max_kw=22.0)
+    assert 0 < got.missed_kwh <= sum(export) + 1e-9
+
+
+def test_negative_spread_gives_negative_eur() -> None:
+    export = _flat(1.0)
+    got = settle_surplus_export(
+        export,
+        _flat(1.0),
+        _flat(0.0),
+        _flat(0.0),
+        _flat(None),
+        _flat(0.05),  # buy below sell
+        _flat(0.30),
+        N,
+        **KW,
+    )
+    assert got.missed_kwh == pytest.approx(0.5 * N)
+    assert got.missed_eur == pytest.approx(0.5 * N * (0.05 - 0.30))
+    assert got.missed_eur < 0
 
 
 # --- finance-day helper -----------------------------------------------------
@@ -196,3 +240,50 @@ def test_row_field_round_trips_as_dict_and_is_not_required() -> None:
         date(2026, 6, 1), "1", None, 4.0, "", 1.0, 0.4, 0.5
     )
     assert bare.surplus_export_missed is None
+
+
+def test_helper_passes_charger_minimum_for_phase_count() -> None:
+    """The options reach the module: 0.4 kWh counts at 1 phase, not at 3."""
+    day = date(2026, 12, 1)
+    export = [0.0] * N
+    export[0] = 0.4
+    midnight = utc_midnight(day, dt_util.get_default_time_zone())
+    session = SimpleNamespace(
+        plug_in=midnight, unplug=midnight + timedelta(hours=1), run_end=None
+    )
+    record = _record(export, planned=[0.0] * N, boiler=[0.0] * N)
+    one = coord._surplus_export_missed_day(
+        _coordinator([session], {"ev_phases": 1}), record, day
+    )
+    three = coord._surplus_export_missed_day(
+        _coordinator([session], {"ev_phases": 3}), record, day
+    )
+    assert one["car_kwh"] == pytest.approx(1.38 * 0.25)
+    assert three["car_kwh"] == 0.0
+    raised = coord._surplus_export_missed_day(
+        _coordinator([session], {"ev_phases": 1, "ev_min_current_a": 12}),
+        record,
+        day,
+    )
+    assert raised["car_kwh"] == 0.0  # 12 A x 230 V = 2.76 kW > 1.6 kW
+
+
+def test_field_is_in_no_sum_and_does_not_change_complete() -> None:
+    args = (date(2026, 6, 1), "1", None, 4.0, "", 1.0, 0.4, 0.5)
+    bare = day_history.build_day_row(*args)
+    with_field = day_history.build_day_row(
+        *args, surplus_export_missed={"missed_kwh": 9.0, "missed_eur": 9.0}
+    )
+    assert with_field.complete == bare.complete
+    assert day_history.aggregate([with_field], "month") == day_history.aggregate(
+        [bare], "month"
+    )
+    numeric = {*day_history.NUMERIC_FIELDS, *day_history.REQUIRED_FIELDS}
+    assert "surplus_export_missed" not in numeric
+    enc, enc_bare = (
+        day_history.encode_row(with_field),
+        day_history.encode_row(bare),
+    )
+    enc.pop("surplus_export_missed")
+    enc_bare.pop("surplus_export_missed")
+    assert enc == enc_bare

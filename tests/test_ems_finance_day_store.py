@@ -1412,3 +1412,38 @@ async def test_sealing_a_day_keeps_its_cycle_fields(
     assert got.cycle_discharged_kwh == 1.5
     assert got.cycle_net_yield_eur == 0.12
     assert got.cycle_details[0]["charged_kwh"] == 2.0
+
+
+async def test_seal_row_carries_surplus_export_missed(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """The real seal call site stores the surplus-export summary on the row."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(
+        mod,
+        "settlement_assumptions",
+        lambda _c: {"efficiency_source": "learned", "wear_source": "option"},
+    )
+    day = date(2026, 6, 1)
+    n = 96
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    coord._prices_for_day = lambda d, c: ([0.30] * c, [0.05] * c, "x")
+    coord.entry = SimpleNamespace(data={}, options={"boiler_power_max_kw": 3.0})
+    coord.ev_sessions = []
+    record = SimpleNamespace(
+        interval_count=n,
+        grid_export_at=lambda i: 1.0,
+        boiler_planned_kwh=[0.4] * n,
+        role_kwh={"boiler": [0.1] * n},
+        ev=[0.0] * n,
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, day, record, None)
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    got = row["surplus_export_missed"]
+    assert got["boiler_kwh"] == pytest.approx(0.3 * n)
+    assert got["car_kwh"] == 0.0
+    assert got["missed_eur"] == pytest.approx(0.3 * n * 0.25)
+    assert row["net_result_eur"] == 1.2  # information only, no sum moved
