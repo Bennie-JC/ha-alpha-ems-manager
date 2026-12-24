@@ -382,7 +382,10 @@ def mock_config_entry(config_data: dict[str, object]) -> MockConfigEntry:
         domain=DOMAIN,
         title="Alpha EMS",
         data=config_data,
-        options={},
+        # An active own price source never falls back to a supplier (Frank)
+        # forecast, so the suites that pin the Frank path run with it off. A test
+        # that needs the own source sets ``price_service`` itself.
+        options={"own_price_source_enabled": False},
         version=CONFIG_ENTRY_VERSION,
     )
 

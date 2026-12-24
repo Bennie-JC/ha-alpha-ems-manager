@@ -148,26 +148,36 @@ def test_own_engine_leads_and_replaces_frank() -> None:
     assert c.price_leading_source == {TODAY: "own", TOMORROW: "own"}
 
 
-def test_implausible_own_day_falls_back_to_frank() -> None:
-    bad = _price_day(TODAY)
-    spiked = build_price_day(
-        TODAY,
+def _spiked_day(day: date):
+    return build_price_day(
+        day,
         "nordpool",
-        {
-            q: (50.0 if i == 3 else 0.1)
-            for i, q in enumerate(market_day_quarters(TODAY))
-        },
+        {q: (50.0 if i == 3 else 0.1) for i, q in enumerate(market_day_quarters(day))},
         [],
     )
-    assert spiked.complete and bad.complete
-    store = _FakeStore(spiked, _price_day(TOMORROW))
+
+
+def _usable_supplier_forecast(c, day: date):
+    """A usable (available) forecast standing in for a Frank result."""
+    now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
+    donor_store = _FakeStore(_price_day(day))
+    donor = _coordinator(donor_store, _FakeService(donor_store))
+    forecast = donor._with_own_prices({}, now, day, MARKET_TZ)[day]
+    assert forecast.available
+    return forecast
+
+
+def test_implausible_own_day_is_unavailable_not_frank() -> None:
+    assert _spiked_day(TODAY).complete
+    store = _FakeStore(_spiked_day(TODAY), _price_day(TOMORROW))
     c = _coordinator(store, _FakeService(store))
     now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
-    frank_today = c._with_own_prices({}, now, TODAY, MARKET_TZ)[TOMORROW]
+    frank_today = _usable_supplier_forecast(c, TODAY)
     frank = {TODAY: frank_today, TOMORROW: _frank_down(TOMORROW)}
     merged = c._with_own_prices(frank, now, TODAY, MARKET_TZ)
-    assert merged[TODAY] is frank_today
-    assert c.price_leading_source[TODAY] == "frank"
+    assert merged[TODAY] is not frank_today
+    assert not merged[TODAY].available
+    assert c.price_leading_source[TODAY] == "unavailable"
     assert c.price_own_rejected == {TODAY: "out_of_bounds"}
     assert c.price_leading_source[TOMORROW] == "own"
 
@@ -188,14 +198,45 @@ def test_rejected_own_and_no_frank_reports_unavailable_without_raising() -> None
     assert c.price_leading_source == {TODAY: "unavailable", TOMORROW: "unavailable"}
 
 
-def test_missing_or_incomplete_day_leaves_frank_in_charge() -> None:
+def test_missing_or_incomplete_day_is_unavailable_not_frank() -> None:
     store = _FakeStore(_price_day(TODAY), _price_day(TOMORROW, complete=False))
     c = _coordinator(store, _FakeService(store))
     now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
-    frank = {TODAY: _frank_down(TODAY), TOMORROW: _frank_down(TOMORROW)}
+    frank_tomorrow = _usable_supplier_forecast(c, TOMORROW)
+    frank = {TODAY: _frank_down(TODAY), TOMORROW: frank_tomorrow}
     merged = c._with_own_prices(frank, now, TODAY, MARKET_TZ)
     assert merged[TODAY].available
-    assert merged[TOMORROW] is frank[TOMORROW]
+    assert merged[TOMORROW] is not frank_tomorrow
+    assert not merged[TOMORROW].available
+    assert c.price_leading_source == {TODAY: "own", TOMORROW: "unavailable"}
+    # a missing day (not in the store at all) behaves the same
+    c2_store = _FakeStore(_price_day(TODAY))
+    c2 = _coordinator(c2_store, _FakeService(c2_store))
+    frank2 = {TODAY: _frank_down(TODAY), TOMORROW: frank_tomorrow}
+    merged2 = c2._with_own_prices(frank2, now, TODAY, MARKET_TZ)
+    assert not merged2[TOMORROW].available
+    assert "frank" not in c2.price_leading_source.values()
+
+
+@pytest.mark.asyncio
+async def test_timer_path_never_keeps_a_supplier_forecast() -> None:
+    store = _FakeStore(_spiked_day(TODAY))
+    service = _FakeService(store, add=[_price_day(TOMORROW)])
+    c = _coordinator(store, service)
+    frank_today = _usable_supplier_forecast(c, TODAY)
+    c.price_forecasts = {TODAY: frank_today, TOMORROW: _frank_down(TOMORROW)}
+    now = datetime(2026, 6, 10, 15, 0, tzinfo=UTC)
+    with (
+        patch.object(
+            coord_mod.dt_util, "get_default_time_zone", return_value=MARKET_TZ
+        ),
+        patch.object(coord_mod, "async_track_point_in_utc_time"),
+    ):
+        await c._handle_own_price_timer(now)
+    assert not c.price_forecasts[TODAY].available
+    assert c.price_forecasts[TODAY] is not frank_today
+    assert c.price_leading_source == {TODAY: "unavailable", TOMORROW: "own"}
+    assert c.price_own_rejected == {TODAY: "out_of_bounds"}
 
 
 @pytest.mark.asyncio
@@ -234,7 +275,7 @@ def test_timer_arms_only_with_a_service() -> None:
     off.entry = entry
     with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
         off._cancel_own_price_timer()
-        assert off._with_own_prices({}, when, TODAY, MARKET_TZ) == {}
+        assert not off._own_prices_active()
     track.assert_not_called()
     assert off._own_price_unsub is None
 
