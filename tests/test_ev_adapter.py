@@ -383,6 +383,7 @@ def test_runner_keeps_the_legacy_path_for_the_brand_device_option(monkeypatch):
 
     spy = AsyncMock()
     monkeypatch.setattr(ems_runner, "async_write_ev_limit", spy)
+    monkeypatch.setattr(ems_runner, "_ev_limit_now", lambda _c: (6.0, 6.0, 6.0))
     options = {
         "ev_control_enabled": True,
         "ev_control_stage": "live",

@@ -104,6 +104,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "entsoe_token",
         "ev_charger_device",
         "ev_charger_entity",
+        "ev_limit_readback_entity",
         "ev_control_enabled",
         "ev_control_stage",
         "ev_departure_time",
