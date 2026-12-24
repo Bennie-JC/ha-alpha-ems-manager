@@ -1766,3 +1766,102 @@ def test_hold_value_shadow_block_reports_shadow_and_real_decision() -> None:
     empty = _hold_value_shadow_block(SimpleNamespace())
     assert empty["hold_value_eur_shadow"] is None
     assert empty["hold_value_reason"] == "not_evaluated"
+
+
+def _hold_rows() -> list[dict]:
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+        append_hold,
+        build_decision_row,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+        encode_settlement,
+    )
+
+    def hold(eur, reason=None):
+        decision = HoldDecision("q1", "q2", 50.0, 40.0, 1.0)
+        return encode_settlement(HoldSettlement(decision, None, None, eur, reason))
+
+    first = build_decision_row("2026-12-01", {})
+    first["holds"] = append_hold(append_hold(None, hold(1.0)), hold(None, "no_soc"))
+    second = build_decision_row("2026-12-02", {})
+    second["holds"] = append_hold(None, hold(3.0))
+    return [first, second, build_decision_row("2026-12-03", {})]
+
+
+HOLD_BLOCK_KEYS = {
+    "schema",
+    "rows_stored",
+    "days_with_holds",
+    "holds",
+    "settled",
+    "unknown",
+    "mean_settlement_eur",
+    "total_settlement_eur",
+    "recent",
+    "reason",
+}
+
+
+async def test_hold_settlements_block_is_reported(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    rows = _hold_rows()
+    coordinator = setup_integration.runtime_data
+    coordinator.decision_day_store = SimpleNamespace(rows=lambda: rows)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["hold_settlements"]
+    assert set(block) == HOLD_BLOCK_KEYS
+    assert block["rows_stored"] == 3 and block["days_with_holds"] == 2
+    assert (block["holds"], block["settled"], block["unknown"]) == (3, 2, 1)
+    assert block["mean_settlement_eur"] == 2.0
+    assert block["total_settlement_eur"] == 4.0
+    assert block["reason"] is None
+    assert [h["date"] for h in block["recent"]] == ["2026-12-01"] * 2 + ["2026-12-02"]
+    for lang in ("en", "nl"):
+        text = (
+            Path(__file__).parent.parent / "docs" / lang / "diagnostics.md"
+        ).read_text(encoding="utf-8")
+        assert "`hold_settlements`" in text
+        assert [k for k in HOLD_BLOCK_KEYS if f"`{k}`" not in text] == []
+
+
+def test_hold_settlements_block_edge_states() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _hold_settlements_block
+
+    assert _hold_settlements_block(SimpleNamespace())["reason"]
+
+    def broken():
+        raise OSError
+
+    bad = _hold_settlements_block(
+        SimpleNamespace(decision_day_store=SimpleNamespace(rows=broken))
+    )
+    assert bad["reason"] and bad["mean_settlement_eur"] is None
+    empty = _hold_settlements_block(
+        SimpleNamespace(decision_day_store=SimpleNamespace(rows=lambda: []))
+    )
+    assert empty["mean_settlement_eur"] is None and empty["holds"] == 0
+    only_unknown = _hold_rows()[:1]
+    only_unknown[0]["holds"] = only_unknown[0]["holds"][1:]
+    block = _hold_settlements_block(
+        SimpleNamespace(decision_day_store=SimpleNamespace(rows=lambda: only_unknown))
+    )
+    # unsettled holds are unknown, never a 0 mean
+    assert block["mean_settlement_eur"] is None
+    assert (block["holds"], block["unknown"]) == (1, 1)
+    assert block["reason"] == "all holds unsettled"
+
+
+def test_hold_settlements_is_read_only() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _hold_settlements_block
+
+    class Store:
+        def rows(self):
+            return _hold_rows()
+
+        def __getattr__(self, name):  # any save/update call would land here
+            raise AssertionError(name)
+
+    _hold_settlements_block(SimpleNamespace(decision_day_store=Store()))
