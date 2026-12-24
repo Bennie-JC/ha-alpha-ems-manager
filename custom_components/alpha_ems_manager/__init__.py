@@ -57,6 +57,7 @@ from .const import (
     PENDING_RELEASE_DATA_KEY,
     PLATFORMS,
     RELOAD_TOKEN_DATA_KEY,
+    RESERVE_ENFORCEMENT_ISSUE_ID,
     SERVICE_TAKE_OVER,
     STEERING_EMS_LP,
 )
@@ -283,6 +284,15 @@ def _clear_fqp_notice(hass: HomeAssistant) -> None:
         DOMAIN_FRANK
     ):
         ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
+
+
+def _clear_reserve_enforcement_notice(hass: HomeAssistant) -> None:
+    """Delete the stored repair issue of the retired reserve enforcement notice.
+
+    Nothing raises that issue any more; one stored by an earlier release would
+    stay in the repairs list. Deleting an absent issue is a silent no-op.
+    """
+    ir.async_delete_issue(hass, DOMAIN, RESERVE_ENFORCEMENT_ISSUE_ID)
 
 
 def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
@@ -558,6 +568,7 @@ _MINOR_STEPS = {
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
+    _clear_reserve_enforcement_notice(hass)
     # A reload must not leave a pending release behind.
     hass.data.get(PENDING_RELEASE_DATA_KEY, {}).pop(entry.entry_id, None)
     attach_log_handler()
