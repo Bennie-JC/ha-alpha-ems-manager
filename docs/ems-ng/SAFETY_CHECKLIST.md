@@ -33,6 +33,7 @@ __init__.py::_migrate_2_8_to_2_9::async_update_entry config one-off options migr
 __init__.py::_migrate_2_9_to_2_10::async_update_entry config one-off options migration at setup; drops the old untouched wear default and records it in the backup marker, touches options only
 __init__.py::_migrate_2_10_to_2_11::async_update_entry config one-off options migration at setup; copies the boiler role's energy and power entities into the boiler sensor options with setdefault only, deletes nothing, touches options only
 __init__.py::_migrate_2_11_to_2_12::async_update_entry config one-off options migration at setup; stores ev_control_stage as shadow when absent, deletes nothing, touches options only
+__init__.py::_migrate_2_12_to_2_13::async_update_entry config one-off options migration at setup; moves the unread control_horizon_minutes into _retired_options (existing entry wins), deletes nothing else, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
