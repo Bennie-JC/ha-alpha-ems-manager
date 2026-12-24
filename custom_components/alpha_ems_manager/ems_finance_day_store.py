@@ -411,7 +411,7 @@ class FinanceDayStore:
         """
         if all(row.get(name) is not None for name in IDLE_RESIDUAL_FIELDS):
             return False
-        eur, kwh, reason = idle_residual(
+        eur, kwh, eur_reason, kwh_reason = idle_residual(
             row.get("cash_saving_eur"),
             row.get("conversion_loss_eur"),
             row.get("wear_eur"),
@@ -422,10 +422,17 @@ class FinanceDayStore:
             row.get("charge_dc_kwh"),
             row.get("discharge_dc_kwh"),
             row.get("conversion_loss_kwh"),
+            battery_standby_eur=row.get("battery_standby_eur"),
+            meter_basis_diff_kwh=row.get("meter_basis_diff_kwh"),
         )
         changed = False
         row_reasons = row.get("reasons")
-        for name, value in zip(IDLE_RESIDUAL_FIELDS, (eur, kwh), strict=True):
+        for name, value, reason in zip(
+            IDLE_RESIDUAL_FIELDS,
+            (eur, kwh),
+            (eur_reason, kwh_reason),
+            strict=True,
+        ):
             if row.get(name) is not None:
                 continue
             if value is not None:

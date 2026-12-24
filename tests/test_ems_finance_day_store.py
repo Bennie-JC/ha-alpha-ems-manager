@@ -1121,6 +1121,8 @@ async def test_late_completion_adds_the_idle_residuals(
                 None,
                 cash_saving_eur=-0.30,
                 conversion_loss_eur=0.003,
+                battery_standby_eur=0.1,
+                meter_basis_diff_kwh=0.5,
                 flows={},
             )
         ),
@@ -1140,9 +1142,50 @@ async def test_late_completion_adds_the_idle_residuals(
     assert store.complete_extra_fields(WEAR_DAY, flows)
     done = store.get_row(WEAR_DAY)
     assert done is not None
+    assert done["idle_residual_eur"] == pytest.approx(0.191, abs=1e-6)
+    assert done["idle_residual_kwh"] == pytest.approx(0.46, abs=1e-6)
+    assert "idle_residual_eur" not in done["reasons"]
+    assert "idle_residual_kwh" not in done["reasons"]
+
+
+async def test_late_completion_without_the_lines_stays_raw_with_codes(
+    hass: HomeAssistant,
+) -> None:
+    store = await _restart(hass)
+    assert store.put_row(
+        WEAR_DAY,
+        day_history.encode_row(
+            day_history.build_day_row(
+                WEAR_DAY,
+                "1.0.0",
+                None,
+                None,
+                "",
+                1.0,
+                0.006,
+                None,
+                cash_saving_eur=-0.30,
+                conversion_loss_eur=0.003,
+                flows={},
+            )
+        ),
+    )
+    flows = {
+        "import_kwh": 6.753,
+        "export_kwh": 0.0,
+        "load_kwh": 10.0,
+        "pv_kwh": 4.0,
+        "charge_dc_kwh": 0.07,
+        "discharge_dc_kwh": 0.28,
+        "conversion_loss_kwh": 0.003,
+    }
+    assert store.complete_extra_fields(WEAR_DAY, flows)
+    done = store.get_row(WEAR_DAY)
+    assert done is not None
     assert done["idle_residual_eur"] == pytest.approx(0.291, abs=1e-6)
     assert done["idle_residual_kwh"] == pytest.approx(0.96, abs=1e-6)
-    assert "idle_residual_kwh" not in done["reasons"]
+    assert done["reasons"]["idle_residual_eur"] == "standby_not_netted"
+    assert done["reasons"]["idle_residual_kwh"] == "meter_diff_not_netted"
 
 
 async def test_late_completion_leaves_a_busy_day_without_residuals(

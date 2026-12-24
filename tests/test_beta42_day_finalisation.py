@@ -1478,3 +1478,78 @@ async def test_sealed_finance_row_counts_the_ev_once_in_the_load_basis(
     expected, reason = coordinator._no_battery_cost(plain, yesterday, limits)
     assert reason == "" and expected is not None
     assert row["cost_without_battery_eur"] == pytest.approx(expected)
+
+
+async def _seal_idle_day(sealable, monkeypatch, quarter):
+    """Seal an idle day with flows, a standby quarter and ``quarter`` extras."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(
+            iso,
+            -0.30,
+            0.0,
+            -0.03,
+            0.0,
+            -0.33,
+            96,
+            0.0,
+            True,
+            None,
+            10.0,
+            0,
+            import_kwh=3.0,
+            export_kwh=0.5,
+            load_kwh=3.2,
+            pv_kwh=1.0,
+            charge_dc_kwh=0.2,
+            discharge_dc_kwh=0.1,
+        )
+    ]
+    monkeypatch.setattr(coordinator, "_conversion_loss", lambda *a: (0.02, 0.04))
+    quarters = {f"{iso}T00:00:00+00:00": {**quarter, "price": 0.30}}
+    store = coordinator.evidence_store
+    real = store.get_day
+    store.get_day = lambda day: (
+        {**(real(day) or {}), "quarter_history": {"quarters": quarters}}
+        if day == iso
+        else real(day)
+    )
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    return coordinator.finance_day_store.get_row(iso)
+
+
+async def test_sealed_idle_row_nets_the_standby_and_the_meter_diff(
+    sealable, monkeypatch
+) -> None:
+    """AC-2/AC-3/AC-6: the real day close nets both named lines."""
+    row = await _seal_idle_day(
+        sealable,
+        monkeypatch,
+        {
+            "raw_battery_charge_kwh": 0.4,
+            "raw_battery_discharge_kwh": 0.0,
+            "raw_battery_command": False,
+            "meter_basis_diff_kwh": 0.15,
+            "meter_basis_diff_eur": 9.0,
+        },
+    )
+    assert row["battery_standby_eur"] == pytest.approx(0.12)
+    assert row["battery_standby_kwh"] == pytest.approx(0.4)
+    assert row["idle_residual_eur"] == pytest.approx(0.11)
+    assert row["idle_residual_kwh"] == pytest.approx(0.03)
+    assert "idle_residual_eur" not in row["reasons"]
+    assert "idle_residual_kwh" not in row["reasons"]
+
+
+async def test_sealed_idle_row_without_the_lines_stays_raw(
+    sealable, monkeypatch
+) -> None:
+    """AC-4/AC-6: no standby and no meter diff give raw values and the codes."""
+    row = await _seal_idle_day(sealable, monkeypatch, {})
+    assert row["idle_residual_eur"] == pytest.approx(0.23)
+    assert row["idle_residual_kwh"] == pytest.approx(0.18)
+    assert row["reasons"]["idle_residual_eur"] == "standby_not_netted"
+    assert row["reasons"]["idle_residual_kwh"] == "meter_diff_not_netted"

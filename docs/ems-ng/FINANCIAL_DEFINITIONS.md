@@ -160,22 +160,36 @@ them as `None`.
 ### Idle-day residual (measurement only)
 
 On a day with battery DC throughput (`charge_dc_kwh + discharge_dc_kwh`) below
-0.5 kWh (`IDLE_THROUGHPUT_KWH`), the row also stores two residuals. They measure
-what the data does not explain; they make no claim about the cause, add no
-standby or meter-offset correction and are in no sum.
+0.5 kWh (`IDLE_THROUGHPUT_KWH`), the row also stores two residuals. They report
+only what lies above the two named lines already on the same row,
+`battery_standby_*` and `meter_basis_diff_*`; they make no claim about the
+cause and are in no sum.
 
-- `idle_residual_eur = |cash_saving_eur + conversion_loss_eur + wear_eur|`.
-  `cash_saving_eur` is a saving (negative is a loss); `conversion_loss_eur` and
-  `wear_eur` are positive costs, so the saving the battery explains is
-  `-(conversion_loss_eur + wear_eur)`.
-- `idle_residual_kwh = import - export - (load - pv) + battery_ac_net_out`, with
+- `idle_residual_eur = |cash_saving_eur + conversion_loss_eur + wear_eur +
+  battery_standby_eur|`. `cash_saving_eur` is a saving (negative is a loss);
+  `conversion_loss_eur`, `wear_eur` and `battery_standby_eur` are positive
+  costs. The standby is already inside the P1-basis `cash_saving_eur`, so it is
+  added back here. `meter_basis_diff_eur` is never applied to EUR.
+- `idle_residual_kwh = import - export - (load - pv) + battery_ac_net_out -
+  meter_basis_diff_kwh`, with
   `battery_ac_net_out = discharge_dc - charge_dc - conversion_loss_kwh`. A
-  positive value is grid import that neither the house load nor the battery
-  explains.
+  positive value is grid import that neither the house load, the battery nor the
+  meter offset explains. The import and export are P1 values, so the P1-minus-
+  inverter offset is subtracted once (m = 1: a negative offset raises the
+  residual). The standby is not subtracted (s = 0): it is already inside the
+  SoC-derived `charge_dc`/`discharge_dc`.
+
+A named line that is `None` is never treated as 0: the residual stays raw and
+carries a reason, `standby_not_netted` (EUR, missing `battery_standby_eur`) or
+`meter_diff_not_netted` (kWh, missing `meter_basis_diff_kwh`). That code wins
+over `estimated_quarters`, which is reported only when no line is missing. A
+missing line never turns the other field or the idle gate into `None`.
 
 On any other day, or when an input is `None`, both are `None` with the reason
 `not_idle_day` or `no_input`. Rows written before these fields decode them as
-`None`; a row sealed without the flows is completed once they arrive.
+`None`; a row sealed without the flows is completed once they arrive, using the
+two lines of that row. A row whose residuals are already non-`None` is not
+rewritten.
 
 ## Evaluation path against the sealed LP day (replay split)
 
