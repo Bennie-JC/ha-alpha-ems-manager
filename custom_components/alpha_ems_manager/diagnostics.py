@@ -2478,6 +2478,45 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+CYCLE_SETTLEMENTS_RECENT = 20
+
+
+def _cycle_settlements_block(coordinator: Any) -> dict[str, Any]:
+    """The most recent charge cycles of the stored finance rows (read-only).
+
+    Newest first, capped at ``CYCLE_SETTLEMENTS_RECENT``. A cycle without a
+    settled net yield shows ``None`` with its reason, never 0 EUR. Never
+    raises: a missing or unreadable store gives no cycles and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "recent_cap": CYCLE_SETTLEMENTS_RECENT,
+        "cycles_stored": 0,
+        "cycles": [],
+        "reason": None,
+    }
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        block["reason"] = "finance day store not available"
+        return block
+    cycles: list[dict[str, Any]] = []
+    try:
+        for row in store.rows()[-FINANCE_DAY_RETENTION_DAYS:]:
+            day = decode_finance_row(row)
+            if day is None or not day.cycle_details:
+                continue
+            for detail in day.cycle_details:
+                if isinstance(detail, dict):
+                    cycles.append({"date": day.date, **detail})
+    except Exception:
+        block["reason"] = "finance day store could not be read"
+        return block
+    block["cycles_stored"] = len(cycles)
+    block["cycles"] = cycles[-CYCLE_SETTLEMENTS_RECENT:][::-1]
+    if not cycles:
+        block["reason"] = "no cycles stored yet"
+    return block
+
+
 def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
     """KPIs over 7/14/30 closed days from the stored finance rows (read-only)."""
     decoded: list[Any] = []
@@ -3875,6 +3914,7 @@ async def async_get_config_entry_diagnostics(
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["cycle_settlements"] = _cycle_settlements_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
     report["hold_settlements"] = _hold_settlements_block(coordinator)
     report["purchase_value"] = _purchase_value_block(coordinator)
