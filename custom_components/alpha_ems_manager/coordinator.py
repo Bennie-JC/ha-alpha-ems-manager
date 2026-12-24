@@ -4402,6 +4402,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # must never keep the emergency reserve from being written.
                 _LOGGER.debug("Financial reserve handover failed", exc_info=True)
                 financial = {}
+            # A restored hold waits for the SoC in the writer: hand it the SoC
+            # when known in every branch (gated, plan-less, ended), never a
+            # target, so the writer can judge the stored end (no write here).
+            if "soc_pct" not in financial and getattr(
+                writer, "has_restored_hold", False
+            ):
+                _soc = self._read_soc_percent()
+                if _soc is not None:
+                    financial = {**financial, "soc_pct": _soc}
             await self._async_run_backup_reserve_step(writer, now, **financial)
             self._note_reserve_refusal(writer, now)
         except Exception:
