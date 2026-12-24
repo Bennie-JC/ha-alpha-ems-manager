@@ -170,6 +170,8 @@ class BoilerInputs:
     power_max_kw_by_step: tuple[float, ...] | None = None
     # Learned electric kWh per K in heat-pump mode; ``None`` keeps the COP formula.
     heat_kwh_el_per_k: float | None = None
+    # Learned extra electricity share per K above the band; ``None`` keeps the default.
+    above_band_factor: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1178,6 +1180,11 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
     """One ``BoilerBufferLoad``; ``None`` when inputs are missing or invalid."""
     if boiler is None or len(boiler.t_amb_c) < steps or len(boiler.draw_kwh_th) < steps:
         return None
+    extra = (
+        {}
+        if boiler.above_band_factor is None
+        else {"above_band_factor": boiler.above_band_factor}
+    )
     try:
         return BoilerBufferLoad(
             steps=steps,
@@ -1198,6 +1205,7 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
                 else tuple(boiler.power_max_kw_by_step[:steps])
             ),
             heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
+            **extra,
         )
     except ValueError:
         return None

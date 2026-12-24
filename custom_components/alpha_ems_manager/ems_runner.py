@@ -42,12 +42,14 @@ from .const import (
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_OUTDOOR_RANGE_C,
+    BOILER_ABOVE_BAND_MIN_CONFIDENCE,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
     BOILER_HEAT_KWH_EL_PER_K_MAX,
     BOILER_HEAT_KWH_EL_PER_K_MIN,
+    BOILER_HEATUP_BANDS_KEY,
     BOILER_LEGIONELLA_EXTRA_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
@@ -655,6 +657,30 @@ def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | Non
     )
 
 
+def _learned_above_band_factor(coordinator: Any) -> float | None:
+    """Learned extra electricity share per K above the band, else ``None``.
+
+    ``high / low - 1`` of the learned band heat-up values, clamped to [0, 1];
+    ``None`` unless both values exist with enough confidence.
+    """
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_HEATUP_BANDS_KEY) if isinstance(extra, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    values = []
+    for name in ("low", "high"):
+        band = entry.get(name)
+        if not isinstance(band, dict):
+            return None
+        value, conf = _num(band.get("heat_kwh_el_per_k")), _num(band.get("confidence"))
+        if value is None or value <= 0 or conf is None:
+            return None
+        if conf < BOILER_ABOVE_BAND_MIN_CONFIDENCE:
+            return None
+        values.append(value)
+    return min(1.0, max(0.0, values[1] / values[0] - 1))
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -778,6 +804,7 @@ def _boiler_build(
         legionella_by_step=by_step,
         power_max_kw_by_step=by_power,
         heat_kwh_el_per_k=learned_heat,
+        above_band_factor=_learned_above_band_factor(coordinator),
     )
 
 
