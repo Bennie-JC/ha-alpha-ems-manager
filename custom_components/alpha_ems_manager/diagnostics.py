@@ -122,7 +122,8 @@ from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
-from .ems.insight.performance_windows import build_performance_windows
+from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
+from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -2544,6 +2545,61 @@ def _decision_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+HOLD_SETTLEMENT_RECENT = 30
+
+
+def _hold_settlements_block(coordinator: Any) -> dict[str, Any]:
+    """The settled holds of the stored decision rows (display only, read-only).
+
+    ``mean_settlement_eur`` is over the settled holds only; holds without a
+    settlement value count in ``unknown`` and are never read as 0 EUR. Never
+    raises: a missing or unreadable store gives no figures and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "schema": HOLD_SETTLEMENT_SCHEMA,
+        "rows_stored": 0,
+        "days_with_holds": 0,
+        "holds": 0,
+        "settled": 0,
+        "unknown": 0,
+        "mean_settlement_eur": None,
+        "total_settlement_eur": None,
+        "recent": [],
+        "reason": None,
+    }
+    store = getattr(coordinator, "decision_day_store", None)
+    if store is None:
+        block["reason"] = "decision day store not available"
+        return block
+    try:
+        rows = list(store.rows())
+        block["rows_stored"] = len(rows)
+        values: list[float] = []
+        recent: list[dict[str, Any]] = []
+        for row in rows:
+            counts = hold_counts(row)
+            if counts is None:
+                continue
+            block["days_with_holds"] += 1
+            values.extend(counts[0])
+            block["unknown"] += counts[1]
+            recent.extend({"date": row["date"], **h} for h in row["holds"])
+    except Exception:
+        block["reason"] = "decision day store could not be read"
+        return block
+    block["settled"] = len(values)
+    block["holds"] = len(values) + block["unknown"]
+    block["recent"] = recent[-HOLD_SETTLEMENT_RECENT:]
+    if values:
+        block["mean_settlement_eur"] = round(sum(values) / len(values), 4)
+        block["total_settlement_eur"] = round(sum(values), 4)
+    elif block["holds"]:
+        block["reason"] = "all holds unsettled"
+    else:
+        block["reason"] = "no settled holds stored yet"
+    return block
+
+
 def _purchase_value_block(coordinator: Any) -> dict[str, Any]:
     """The battery purchase-value inventory (sunk cost, display only).
 
@@ -3819,6 +3875,7 @@ async def async_get_config_entry_diagnostics(
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
+    report["hold_settlements"] = _hold_settlements_block(coordinator)
     report["purchase_value"] = _purchase_value_block(coordinator)
     report["performance_windows"] = _performance_windows_block(coordinator)
     report["regret_attribution"] = _regret_attribution_block(coordinator)

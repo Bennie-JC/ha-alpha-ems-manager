@@ -133,6 +133,8 @@ async def test_diagnostics_report_every_documented_section(
         "finance_days",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
+        # Settled hold decisions of the stored decision rows (display only).
+        "hold_settlements",
         # Battery purchase-value inventory, sunk cost, display only.
         "purchase_value",
         # KPIs over 7/14/30 closed days from the finance rows.
@@ -4888,6 +4890,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "excluded_days",
             "kpis",
             "settled_holds",
+            "hold_settlement",
         } <= set(window)
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (

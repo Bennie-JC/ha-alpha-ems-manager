@@ -183,6 +183,59 @@ def _hold_days(decision_rows: Iterable[Mapping[str, Any]]) -> dict[date, list[fl
     return out
 
 
+def hold_counts(row: Mapping[str, Any]) -> tuple[list[float], int] | None:
+    """Settlement values and the unknown count of one decision row's holds.
+
+    A hold without a settlement value (unsettled, with a reason) is counted as
+    unknown, never as 0 EUR. ``None`` for an unreadable row or without holds.
+    """
+    try:
+        day_holds = row.get("holds")
+        if not isinstance(day_holds, (list, tuple)) or not day_holds:
+            return None
+        date.fromisoformat(row["date"])
+        values: list[float] = []
+        unknown = 0
+        for raw in day_holds:
+            settled = decode_settlement(raw)
+            if settled is not None and settled.settlement_eur is not None:
+                values.append(settled.settlement_eur)
+            else:
+                unknown += 1
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    return values, unknown
+
+
+def _hold_kpi(
+    decision_rows: Iterable[Mapping[str, Any]], first: date, last: date
+) -> dict[str, Any]:
+    """Mean settlement, holds counted and holds unknown within the window."""
+    values: list[float] = []
+    unknown = 0
+    n_days = 0
+    for row in decision_rows:
+        counts = hold_counts(row)
+        if counts is None or not first <= date.fromisoformat(row["date"]) <= last:
+            continue
+        n_days += 1
+        values.extend(counts[0])
+        unknown += counts[1]
+    if n_days == 0:
+        return _unknown("no_reference_day")
+    if not values:
+        return _unknown("all_holds_unsettled", n_days)
+    return _kpi(
+        {
+            "mean_eur": round(sum(values) / len(values), 4),
+            "holds": len(values),
+            "unknown": unknown,
+        },
+        n_days,
+        None,
+    )
+
+
 def _window(
     rows: dict[date, FinanceDay],
     today: date,
@@ -190,11 +243,13 @@ def _window(
     recurring_fn: RecurringFn,
     trend: ErrorTrend | None = None,
     hold_days: dict[date, list[float]] | None = None,
+    decision_rows: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     block = _finance_window(rows, today, size, recurring_fn, trend)
     last = today - timedelta(days=1)
     first = today - timedelta(days=size)
     block["settled_holds"] = _settled_holds(hold_days or {}, first, last)
+    block["hold_settlement"] = _hold_kpi(decision_rows, first, last)
     return block
 
 
@@ -293,8 +348,11 @@ def build_performance_windows(
             rows[date.fromisoformat(d.date)] = d
         except (TypeError, ValueError, AttributeError):
             continue
+    decision_rows = list(decision_rows or ())
     hold_days = _hold_days(decision_rows)
     return {
-        str(size): _window(rows, today, size, recurring_fn, trend, hold_days)
+        str(size): _window(
+            rows, today, size, recurring_fn, trend, hold_days, decision_rows
+        )
         for size in PERFORMANCE_WINDOWS
     }
