@@ -1355,6 +1355,9 @@ DEFAULT_BOILER_T_MAX_C: Final = 60
 #: from the typical heat-pump COP loss of about 3 % per K of sink temperature;
 #: the learned value replaces it later.
 BOILER_EFFICIENT_BAND_C: Final = 55.0
+# Seconds after an own boiler write during which the read-back setpoint is not
+# compared (the cloud attribute can lag behind the write).
+BOILER_READBACK_GRACE_S: Final = 300.0
 BOILER_ABOVE_BAND_DEFAULT_FACTOR: Final = 0.03
 MIN_BOILER_POWER_MAX_KW: Final = 0.5
 MAX_BOILER_POWER_MAX_KW: Final = 10.0

@@ -221,6 +221,23 @@ class BoilerActuator:
         """No-op: the base setpoint is restored by the TTL path of the caller."""
 
 
+def read_setpoint_c(hass: Any, entity_id: str | None) -> float | None:
+    """The device setpoint (``temperature`` attribute only), or None; never raises.
+
+    Unlike ``BoilerActuator.verify`` there is no fallback to
+    ``current_temperature`` (the tank temperature). Read only: no service call.
+    """
+    try:
+        if entity_id is None:
+            return None
+        state = hass.states.get(entity_id)
+        if state is None or state.state in _UNAVAILABLE:
+            return None
+        return _num(state.attributes.get("temperature"))
+    except Exception:
+        return None
+
+
 def _result(state: BoilerWriteState, result: WriteResult) -> WriteResult:
     state.last_result = result
     return result

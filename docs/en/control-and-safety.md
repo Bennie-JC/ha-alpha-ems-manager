@@ -240,6 +240,10 @@ strings will be corrected in a later release.
 
 ---
 
+## Boiler: yielding to another writer
+
+When boiler control is on and permitted, Alpha EMS reads the boiler's target temperature back (the `temperature` attribute only, never the tank temperature). If it differs from what Alpha EMS last sent by more than 0.5 °C, someone else (for example the owner's own automation) changed the boiler: Alpha EMS sends nothing for the yield window and then writes its planned value again. Right after an own write the reading is ignored for 5 minutes, because the device can report the old value for a while. A missing or unavailable attribute never counts as a change. Reading sends nothing.
+
 ## EV charging
 
 An EV charger is written through one generic adapter, behind the same gates as the other

@@ -247,6 +247,10 @@ leidend. De teksten in de interface worden in een latere release gecorrigeerd.
 
 ---
 
+## Boiler: wijken voor een andere schrijver
+
+Staat de boilerbesturing aan en is die toegestaan, dan leest Alpha EMS de ingestelde temperatuur van de boiler terug (alleen het attribuut `temperature`, nooit de tanktemperatuur). Wijkt die meer dan 0,5 °C af van wat Alpha EMS het laatst stuurde, dan heeft iemand anders (bijvoorbeeld de eigen automatisering van de eigenaar) de boiler gewijzigd: Alpha EMS stuurt dan niets tijdens het wijkvenster en schrijft daarna de geplande waarde weer. Direct na een eigen schrijfactie wordt de uitlezing 5 minuten genegeerd, omdat het apparaat een tijd de oude waarde kan melden. Een ontbrekend of niet-beschikbaar attribuut telt nooit als wijziging. Uitlezen stuurt niets.
+
 ## EV-laden
 
 Een EV-lader wordt aangestuurd via één generieke adapter, achter dezelfde poorten als de
