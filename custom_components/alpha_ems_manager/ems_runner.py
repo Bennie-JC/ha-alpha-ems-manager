@@ -143,6 +143,7 @@ from .ems.ev.plan_view import (
     decision_reason,
     expected_cost_eur,
 )
+from .ems.ev.running import RunningEnergy
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -998,6 +999,17 @@ def _ev_word(hass: Any, entity_id: Any) -> str:
     return str(getattr(state, "state", "") or "").strip().lower()
 
 
+def _ev_running(hass: Any, entity_id: Any, word: str) -> dict[str, Any]:
+    """``charging_now`` and ``running_since`` of the status entity's word."""
+    if word != "charging":
+        return {}
+    changed = getattr(hass.states.get(entity_id), "last_changed", None)
+    return {
+        "charging_now": True,
+        "running_since": changed if isinstance(changed, datetime) else None,
+    }
+
+
 def ev_options(coordinator: Any) -> dict[str, Any]:
     """The entry's data and options merged (options win); read only."""
     entry = getattr(coordinator, "entry", None)
@@ -1087,6 +1099,7 @@ def read_ev_state(
         if value in _EV_STATUS_ERROR:
             return EvState(None, **extra)
         if value in _EV_CONNECTED:
+            extra.update(_ev_running(hass, status_id, value))
             return EvState(True, connected_source="ev_state_entity", **extra)
         if value in _EV_DISCONNECTED:
             return EvState(False, connected_source="ev_state_entity", **extra)
@@ -1095,6 +1108,7 @@ def read_ev_state(
         return EvState(None, **extra)
     value = _ev_word(hass, entity_id)
     if value in _EV_CONNECTED:
+        extra.update(_ev_running(hass, entity_id, value))
         return EvState(True, connected_source="ev_charger_entity", **extra)
     if value in _EV_DISCONNECTED:
         return EvState(False, connected_source="ev_charger_entity", **extra)
@@ -3140,6 +3154,11 @@ class ShadowRunner:
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
+    #: Charger says the car is charging, and since when (shadow plan view).
+    _ev_charging: bool = False
+    _ev_running_since: datetime | None = None
+    #: Delivered energy of the running session (in memory only).
+    _ev_energy: RunningEnergy = field(default_factory=RunningEnergy, init=False)
     #: Recent measured car power (kW) of a running session; in memory only.
     _ev_power_samples: deque = field(
         default_factory=lambda: deque(maxlen=EV_POWER_SAMPLES), init=False
@@ -4296,6 +4315,8 @@ class ShadowRunner:
                 self._ev_soc,
                 reason,
                 detail,
+                charging=self._ev_charging,
+                running_since=self._ev_running_since,
             ),
             soc_age_min=self._ev_soc_age_min,
             expected_cost_eur=cost,
@@ -4739,7 +4760,15 @@ class ShadowRunner:
                     state,
                     charge_now=bool(getattr(coordinator, "ev_charge_now", False)),
                     power_median_kw=self._ev_power_median(state, options),
+                    delivered_kwh=self._ev_energy.update(
+                        now,
+                        state.running_since if state.charging_now else None,
+                        state.power_kw,
+                        state.soc_age_min,
+                    ),
                 )
+            self._ev_charging = state is not None and state.charging_now
+            self._ev_running_since = state.running_since if self._ev_charging else None
             self._ev_connected_source = (
                 state.connected_source if state is not None else None
             )

@@ -346,7 +346,7 @@ Deze drie sensoren tonen wat het EV-plan doet. Ze zijn onbekend zolang EV-planni
 `sensor.alpha_ems_ev_charge_plan` — tijdstip
 
 Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `next_kwh`
-(netenergie van dat blok) en `planned_total_kwh` (netenergie van het plan tot vertrek).
+(netenergie van dat blok) en `planned_total_kwh` (netenergie van het plan tot vertrek). Zolang de lader `charging` meldt, is `next_start` leeg en toont `running_since` sinds wanneer de sessie loopt.
 
 `sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
 

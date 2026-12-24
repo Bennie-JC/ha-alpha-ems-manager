@@ -267,3 +267,33 @@ def test_en_and_nl_docs_name_the_same_shadow_fields() -> None:
         assert "`ev.shadow`" in (docs / lang / "diagnostics.md").read_text(
             encoding="utf-8"
         )
+
+
+def _charging_coord(monkeypatch, word, since):
+    _fixed_side_plan(monkeypatch, 3.0)
+    coord = _coord(state=word)
+    coord.hass.states.get.return_value = SimpleNamespace(state=word, last_changed=since)
+    return coord
+
+
+def test_charging_status_shows_running_since_and_no_next_start(monkeypatch):
+    since = NOW - timedelta(minutes=40)
+    coord = _charging_coord(monkeypatch, "charging", since)
+    _run(coord)
+    view = coord.ems_shadow.ev_view
+    assert view.next_start is None and view.reason == "charging"
+    assert view.running_since == since
+
+
+def test_other_status_words_are_not_charging(monkeypatch):
+    coord = _charging_coord(monkeypatch, "on", NOW - timedelta(minutes=40))
+    _run(coord)
+    view = coord.ems_shadow.ev_view
+    assert view.running_since is None and view.next_start is not None
+
+
+def test_manual_charge_now_does_not_mark_the_session_as_charging(monkeypatch):
+    coord = _charging_coord(monkeypatch, "on", NOW)
+    coord.ev_charge_now = True
+    _run(coord)
+    assert coord.ems_shadow.ev_view.running_since is None
