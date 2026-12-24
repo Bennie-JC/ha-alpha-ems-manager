@@ -40,6 +40,7 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 from custom_components.alpha_ems_manager.ems_flow_store import NetReturnStore
 from custom_components.alpha_ems_manager.ems_ledger_store import LedgerStore
@@ -460,7 +461,10 @@ async def _assert_reserve_decision(
     )
     inputs = _inputs()
     min_soc_frac = inputs.problem.battery.min_soc_frac
-    assert min_soc_frac == pytest.approx(BATTERY_MIN_PERCENT / 100)
+    # The LP floor is the rounded write floor of the minimum SoC (#3627).
+    assert min_soc_frac == pytest.approx(
+        rounded_cutoff_percent(BATTERY_MIN_PERCENT) / 100
+    )
     # Off must clear a stale decision, so pre-set one. The on cases start from
     # the real initial value (None), because the runtime reads the previous risk.
     sentinel = object() if reserve == "off" else None

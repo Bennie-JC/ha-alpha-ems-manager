@@ -107,12 +107,14 @@ from .const import (
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CONTROL_STAGE,
     CONF_EV_PLANNING_ENABLED,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONTROL_MODE_ACTIVE,
     CONTROL_STATE_OPTIONS,
     DECISION_MODEL_SELF_CONSUME,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
+    DEFAULT_EV_CONTROL_STAGE,
     DOMAIN,
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_CURTAIL,
@@ -125,6 +127,7 @@ from .const import (
     ECONOMIC_CHARGE_SOURCE_MIXED,
     ECONOMIC_CHARGE_SOURCE_NONE,
     ECONOMIC_EUR_PRECISION,
+    EV_CONTROL_STAGE_SHADOW,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_STATE_ARMED,
@@ -221,6 +224,13 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .data_provider.measured import measured_load_today
+from .data_provider.reasons import (
+    REASON_DESTINATION_EXPLANATION_MISSING,
+    REASON_EV_SHADOW_ONLY,
+    REASON_NOT_PLANNED,
+    REASON_SHADOW_JOINT_FAILED,
+    REASON_SHADOW_JOINT_PENDING,
+)
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
@@ -252,7 +262,14 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
+from .ems.insight.shadow_joint import (
+    REASON_NO_EV_SPEC as SHADOW_JOINT_REASON_NO_EV_SPEC,
+)
+from .ems.insight.shadow_joint import (
+    REASON_RECOGNITION_NOT_OK as SHADOW_JOINT_REASON_RECOGNITION_NOT_OK,
+)
 from .ems.insight.shadow_joint import STATUS_OK as SHADOW_JOINT_STATUS_OK
+from .ems.insight.shadow_joint import STATUS_SKIPPED as SHADOW_JOINT_STATUS_SKIPPED
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_DEVICES,
@@ -293,6 +310,7 @@ from .sensor_provider import (
     payback_reading,
     realised_savings,
     realised_savings_attributes,
+    reason_payload,
     sealed_wear_rate_range,
     unavailable_reason,
     unconfirmed_components,
@@ -596,7 +614,14 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
     key = None if key is None else canonical_reserve_reason(key)
+    if _reason_held_at_reserve(coordinator, key):
+        return "held_at_reserve"
     return key if key in REASON_KEYS else None
+
+
+def _reason_held_at_reserve(coordinator: AlphaEmsCoordinator, key: str | None) -> bool:
+    """Display only: a discharge label while the battery sits at the reserve."""
+    return key == "discharge_high_price" and _held_overrides(coordinator, "discharge")
 
 
 def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -614,7 +639,11 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     reason = None if snapshot is None else snapshot.next_action_reason
     if reason is None:
         return {}
-    return {"binding": list(reason.binding), **dict(reason.params)}
+    attributes = {"binding": list(reason.binding), **dict(reason.params)}
+    original = canonical_reserve_reason(reason.reason_key)
+    if _reason_held_at_reserve(coordinator, original):
+        attributes["original_reason"] = original
+    return attributes
 
 
 def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
@@ -702,6 +731,33 @@ def _shadow_joint_ok(coordinator: AlphaEmsCoordinator) -> Any:
     return result
 
 
+def _boiler_heat_cost_eur_per_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Boiler alternative value: unsteered heat cost per kWh of the newest day.
+
+    ``boiler_flat_cost_eur / boiler_kwh`` of the most recent finance day row
+    with ``boiler_kwh > 0`` and both fields set (the day's mean import price,
+    efficiency 1 for an electric element). ``None`` when boiler planning is
+    off, there is no store or no qualifying row; never 0 or negative.
+    """
+    if not getattr(getattr(coordinator, "config", None), "has_boiler_plan", False):
+        return None
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        return None
+    for row in reversed(list(store.rows())):
+        kwh = row.get("boiler_kwh")
+        cost = row.get("boiler_flat_cost_eur")
+        if isinstance(kwh, bool) or isinstance(cost, bool):
+            continue
+        if not isinstance(kwh, (int, float)) or not isinstance(cost, (int, float)):
+            continue
+        if not (math.isfinite(kwh) and math.isfinite(cost)) or kwh <= 0:
+            continue
+        value = cost / kwh
+        return value if math.isfinite(value) and value > 0 else None
+    return None
+
+
 def _destination_explanation(
     coordinator: AlphaEmsCoordinator,
 ) -> DestinationExplanation | None:
@@ -713,13 +769,31 @@ def _destination_explanation(
         import_price=_import_price_value(coordinator),
         round_trip_efficiency=None if efficiency is None else efficiency / 100.0,
         battery_wear_eur_per_kwh=_applied_wear_rate_now(coordinator),
-        # No boiler heat cost is published yet: the boiler stays unavailable.
-        boiler_heat_cost_eur_per_kwh=None,
+        boiler_heat_cost_eur_per_kwh=_boiler_heat_cost_eur_per_kwh(coordinator),
     )
 
 
 def _destination_available(coordinator: AlphaEmsCoordinator) -> bool:
-    return _shadow_joint_ok(coordinator) is not None
+    """Available while the option is on: an unavailable entity shows no reason."""
+    return bool(ev_options(coordinator).get("ev_shadow_joint_enabled"))
+
+
+def _destination_reason(coordinator: AlphaEmsCoordinator) -> dict[str, str]:
+    """Why the destination sensor holds no value (call only without one)."""
+    result = getattr(getattr(coordinator, "ems_shadow", None), "shadow_joint", None)
+    status = getattr(result, "status", None)
+    if result is None:
+        code = REASON_SHADOW_JOINT_PENDING
+    elif status == SHADOW_JOINT_STATUS_OK:
+        code = REASON_DESTINATION_EXPLANATION_MISSING
+    elif status == SHADOW_JOINT_STATUS_SKIPPED and getattr(result, "reason", None) in (
+        SHADOW_JOINT_REASON_RECOGNITION_NOT_OK,
+        SHADOW_JOINT_REASON_NO_EV_SPEC,
+    ):
+        code = result.reason
+    else:
+        code = REASON_SHADOW_JOINT_FAILED
+    return reason_payload(code)
 
 
 def _destination_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -731,7 +805,9 @@ def _destination_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     found = _destination_explanation(coordinator)
     result = _shadow_joint_ok(coordinator)
     if found is None or result is None:
-        return {}
+        attrs: dict[str, Any] = {}
+        _write_reason(attrs, _destination_reason(coordinator))
+        return attrs
     per_kwh = {a.destination: a.value_eur_per_kwh for a in found.alternatives}
     return {
         "reason_en": found.reason_en,
@@ -1850,9 +1926,13 @@ def _lp_next_target(
 
 
 def _lp_next_self_consume(
-    coordinator: AlphaEmsCoordinator, view: LpPlanView
+    coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[datetime, dict[str, Any]] | None:
     """Return the earliest self_consume stretch at or after the current quarter.
+
+    While the battery is ``held`` at the floor the current quarter never counts
+    and the stretch must start at a later self_consume row that discharges: the
+    LP only plans that from a held floor when it lowered the floor for the row.
 
     Consecutive self_consume quarters merge into one start/end. Display only: it
     never creates or changes an execution target (self_consume has no command).
@@ -1869,7 +1949,23 @@ def _lp_next_self_consume(
     own = {ACTION_SELF_CONSUME}
     if _financial_cap_active(coordinator):
         own.add(ACTION_HOLD)
-    first = next((i for i in range(k, len(rows)) if rows[i].action in own), None)
+    steps = view.plan.steps
+
+    def starts_stretch(i: int) -> bool:
+        if rows[i].action not in own:
+            return False
+        if not held:
+            return True
+        return (
+            rows[i].action == ACTION_SELF_CONSUME
+            and i < len(steps)
+            and float(steps[i].discharge_ac_kwh) > 0
+        )
+
+    first = next(
+        (i for i in range(k + 1 if held else k, len(rows)) if starts_stretch(i)),
+        None,
+    )
     if first is None:
         return None
     last = first
@@ -1918,6 +2014,46 @@ def _export_import_cost(view: LpPlanView, first: int, last: int) -> float:
     return cost
 
 
+_ENERGY_BASIS = (
+    "planned_kwh is AC energy from the grid (charge) or to the grid (export) over "
+    "the action's own quarters; expected_value_eur is that energy at the gross "
+    "import or export price (a charge is a negative cost); battery_kwh_dc is the "
+    "DC energy change of the battery over the same quarters"
+)
+
+
+def _action_quarters_energy(
+    view: LpPlanView, first: int, last: int, action: str
+) -> tuple[float, float, float] | None:
+    """Return ``(ac_kwh, value_eur, dc_kwh)`` over the action's own quarters.
+
+    Charge quarters have grid charge, export quarters have export energy; hold
+    quarters inside the execution window are ignored. ``None`` when no quarter
+    of the window qualifies.
+    """
+    steps = view.plan.steps
+    limit = min(last, len(steps), len(view.import_price), len(view.export_price))
+    charge = action == ECONOMIC_ACTION_CHARGE
+    ac = value = dc = 0.0
+    found = False
+    for i in range(max(first, 0), limit):
+        row = steps[i]
+        kwh = float(row.grid_charge_kwh if charge else row.export_kwh)
+        if kwh <= 1e-9:
+            continue
+        found = True
+        prev = float(view.soc0_kwh) if i == 0 else float(steps[i - 1].soc_kwh)
+        delta = float(row.soc_kwh) - prev
+        ac += kwh
+        if charge:
+            value -= view.import_price[i] * kwh
+            dc += max(0.0, delta)
+        else:
+            value += view.export_price[i] * kwh
+            dc += max(0.0, -delta)
+    return (ac, value, dc) if found else None
+
+
 def _lp_next_action(
     coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[str, dict[str, Any]]:
@@ -1925,10 +2061,11 @@ def _lp_next_action(
 
     A command target wins; a self_consume stretch (discharge for own use) is
     reported when there is no target or when it starts earlier. While the
-    battery is ``held`` at the reserve the stretch is skipped.
+    battery is ``held`` at the reserve only a later reserve-lowering discharge
+    counts, never the current quarter.
     """
     target = _lp_next_target(coordinator, view)
-    stretch = None if held else _lp_next_self_consume(coordinator, view)
+    stretch = _lp_next_self_consume(coordinator, view, held=held)
     if stretch is not None and (
         target is None
         or stretch[0] < datetime.fromisoformat(str(target["window_start"]))
@@ -1963,17 +2100,28 @@ def _lp_next_action(
             view.export_price[index] * row.export_kwh
             - view.import_price[index] * row.import_kwh
         )
+    planned_kwh = _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION)
+    extra: dict[str, Any] = {}
+    own = _action_quarters_energy(view, first, last, action)
+    if own is not None:
+        planned_kwh = _round(own[0], BATTERY_KWH_PRECISION)
+        value = own[1]
+        extra = {
+            "energy_basis": _ENERGY_BASIS,
+            "battery_kwh_dc": _round(own[2], BATTERY_KWH_PRECISION),
+        }
     net = value
     if action == ECONOMIC_ACTION_EXPORT:
         net = value - _export_import_cost(view, first, last)
     return action, {
         "starts_at": iso_utc(start),
         "ends_at": iso_utc(end),
-        "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
+        "planned_kwh": planned_kwh,
         "price_eur_kwh": price,
         "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
         "net_value_eur": _round(net, ECONOMIC_EUR_PRECISION),
         "net_value_basis": _NET_VALUE_BASIS,
+        **extra,
         "reason": coordinator.ems_live.reason,
     }
 
@@ -3838,7 +3986,11 @@ def _trend_quantity(
 
 
 def _trend_value(quantity: str) -> Callable[[AlphaEmsCoordinator], float | None]:
-    """7-day MAE of the active forecaster, ``None`` with too little data."""
+    """MAE of the active forecaster over the 7-day window, ``None`` without data.
+
+    The window holds only the stored days inside the last 7; the ``days`` and
+    ``span_days`` attributes of the ``7d`` window say how many that are.
+    """
 
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
         active, per = _trend_quantity(coordinator, quantity)
@@ -3856,6 +4008,8 @@ def _trend_window(window: dict[str, Any] | None) -> dict[str, Any] | None:
         "mae_kwh": round(window["mae"], 3),
         "bias_pct": None if bias is None else round(bias, 1),
         "samples": window["n"],
+        "days": window.get("days"),
+        "span_days": window.get("span_days"),
     }
 
 
@@ -3959,9 +4113,34 @@ def _component_reason(
     key = _COMPONENT_REASON_KEYS.get(component or "")
     if key is None:
         return attrs
-    return _with_value_reason(
+    attrs = _with_value_reason(
         coordinator, key, attrs, _expectation_field(field, component)
     )
+    if component == "ev" and attrs.get("unavailable_reason") == REASON_NOT_PLANNED:
+        _mark_ev_shadow_only(coordinator, attrs)
+    return attrs
+
+
+def _mark_ev_shadow_only(
+    coordinator: AlphaEmsCoordinator, attrs: dict[str, Any]
+) -> None:
+    """Say ``ev_shadow_only`` while EV is planned in the shadow stage only.
+
+    Runs only after the reason is ``not_planned`` (EV configured, no live
+    value). The state stays unknown; the shadow total is an attribute.
+    """
+    try:
+        stage = ev_options(coordinator).get(
+            CONF_EV_CONTROL_STAGE, DEFAULT_EV_CONTROL_STAGE
+        )
+        view = _ev_view(coordinator)
+        total = None if view is None else view.total_kwh
+    except Exception:  # an attribute never breaks the sensor
+        return
+    if stage != EV_CONTROL_STAGE_SHADOW or total is None:
+        return
+    _write_reason(attrs, reason_payload(REASON_EV_SHADOW_ONLY))
+    attrs["shadow_planned_kwh"] = _round(total)
 
 
 def _boiler_legionella_in_horizon(coordinator: AlphaEmsCoordinator) -> bool:

@@ -146,6 +146,7 @@ from .const import (
     AUTHORITY_BASIS_ADMITTED_PLAN,
     AUTHORITY_BASIS_CARRIED_RUN,
     AUTHORITY_BASIS_NONE,
+    BALANCE_REGIME_LOAD_TRANSITION,
     BALANCE_REGIME_STEADY_STATE,
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_OWNER_EXTERNAL,
@@ -2927,6 +2928,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.reserve_raise = ReserveRaiseState()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
+        #: Why this setup ran (see reload_reason.py); display only.
+        self.last_reload_reason: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
         # quarter teach the EMS-NG load learner. Lost on restart, never guessed.
         self._ems_issued_load: dict[datetime, float] = {}
@@ -3575,6 +3578,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # no power at all, and a marker release is not a command transition.
         self._last_setpoint_write: datetime | None = None
         self._setpoint_delta_kw: float | None = None
+        #: Previous readable house-load reading, for the load-step regime.
+        self._balance_prev_house_load_w: float | None = None
         #: Control-grade coherence, carried across physical ticks.
         self._coherence: ControlCoherence | None = None
         #: The forward authorisation cap, replaced on every affirmation.
@@ -4714,6 +4719,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await finance_store.async_flush()
             except Exception:
                 _LOGGER.exception("Finance day store could not be flushed to disk")
+        decision_store = getattr(self, "decision_day_store", None)
+        if decision_store is not None:
+            try:
+                await decision_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Decision day store could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
@@ -13167,11 +13178,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elapsed = max(
                 0.0, (dt_util.utcnow() - self._last_setpoint_write).total_seconds()
             )
+        flows = self.read_flows()
+        house_now = flows.house_load_w
+        load_delta: float | None = None
+        if house_now is not None and self._balance_prev_house_load_w is not None:
+            load_delta = house_now - self._balance_prev_house_load_w
         sample = evaluate_balance(
-            self.read_flows(),
+            flows,
             self._source_coherence(),
             seconds_since_dispatch_write=elapsed,
             setpoint_delta_kw_since_previous=self._setpoint_delta_kw,
+            house_load_delta_w_since_previous=load_delta,
         )
         if sample is None:
             unreadable = self._unreadable_balance_sources()
@@ -13196,6 +13213,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._log.clear(_BALANCE_UNAVAILABLE_LOG)
             return
 
+        self._balance_prev_house_load_w = house_now
         self.last_balance = sample
         outcome = self.balance.record(sample)
 
@@ -13217,6 +13235,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._log.clear(_BALANCE_LOG_MODERATE)
             self._log.clear(_BALANCE_LOG_GROSS)
             return
+
+        if sample.regime == BALANCE_REGIME_LOAD_TRANSITION and (
+            not sample.gross_fault_suspected
+        ):
+            # Meter skew after a house-load step: counted in diagnostics, not
+            # a warning candidate: the monitor leaves its debounce counter alone,
+            # so ``should_warn`` below stays false.
+            _LOGGER.debug(
+                "Energy-balance check failed right after a house-load step "
+                "(residual %.0f W, allowance %.0f W); attributed to meter skew",
+                sample.residual_w,
+                sample.allowed_residual_w,
+            )
 
         if self.balance.should_warn():
             # Two wordings, because the two situations call for different action.

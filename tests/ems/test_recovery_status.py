@@ -23,6 +23,11 @@ from tests.ems.test_recovery_unconfirmed_e2e import (
 )
 from tests.test_ems_shadow_runner import no_registry_cache  # noqa: F401
 
+# The LP plans against the rounded write floor: one percent of the pack above
+# the configured minimum (#3627).
+FLOOR_RAISE_KWH = 0.1
+RUNNER_RAISE_KWH = 0.2  # the runner rig has a 20 kWh pack
+
 KEYS = {
     "active",
     "charge_only",
@@ -43,13 +48,13 @@ async def test_blocked_quarter_with_budget_is_active_and_charge_only():
     assert set(status) == KEYS
     assert status["active"] is True
     assert status["charge_only"] is True
-    assert status["budget_kwh"] == pytest.approx(1.0)
+    assert status["budget_kwh"] == pytest.approx(1.1)
     assert status["measured_soc_kwh"] == pytest.approx(1.0)
-    assert status["floor_kwh"] == pytest.approx(2.0)
+    assert status["floor_kwh"] == pytest.approx(2.1)
     assert status["blocked_steps"] == problem.steps
 
 
-@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.0}])
+@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.1}])
 async def test_no_permission_or_no_shortfall_is_inactive(kw):
     problem, status = await _status(**kw)
     assert status["active"] is False
@@ -63,7 +68,7 @@ async def test_unblocked_shortfall_is_active_without_a_block():
     assert set(status) == KEYS
     assert status["active"] is True
     assert status["blocked_steps"] == 0
-    assert status["budget_kwh"] == pytest.approx(1.0)
+    assert status["budget_kwh"] == pytest.approx(1.1)
 
 
 async def test_active_agrees_with_recovery_open_on_every_variant():
@@ -99,9 +104,9 @@ def test_runner_publishes_the_status_through_diagnostics():
         "remaining_budget_kwh",
     }
     assert block["active"] is True and block["charge_only"] is True
-    assert block["budget_kwh"] == pytest.approx(SHORTFALL)
+    assert block["budget_kwh"] == pytest.approx(SHORTFALL + RUNNER_RAISE_KWH)
     assert block["measured_soc_kwh"] == pytest.approx(SOC_KWH)
-    assert block["floor_kwh"] == pytest.approx(MIN_KWH)
+    assert block["floor_kwh"] == pytest.approx(MIN_KWH + RUNNER_RAISE_KWH)
     assert isinstance(block["recovery_steps"], int)
     assert block["current_reason_key"] in ("reserve_recovery_buy", None)
     assert isinstance(block["remaining_budget_kwh"], float)
@@ -121,11 +126,11 @@ async def test_runner_context_from_the_problem():
     ctx = _recovery_context(problem)
     assert ctx is not None
     assert ctx.floor_kwh == pytest.approx(status["floor_kwh"])
-    assert ctx.shortfall_kwh == pytest.approx(1.0)
+    assert ctx.shortfall_kwh == pytest.approx(1.1)
     assert ctx.soc_start_kwh == pytest.approx(1.0)
 
 
-@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.0}])
+@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.1}])
 async def test_runner_context_is_none_without_shortfall(kw):
     from custom_components.alpha_ems_manager.ems_runner import _recovery_context
 

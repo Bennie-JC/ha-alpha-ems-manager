@@ -12,12 +12,19 @@ built to preserve, because a support request that loses any of them is unreadabl
 
 from __future__ import annotations
 
-from datetime import timedelta
+import copy
+import dataclasses
+import json
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.const import (
     CONF_FRANK_ENTRY_ID,
     PRICE_CROSS_CHECK_AGREES,
@@ -26,11 +33,17 @@ from custom_components.alpha_ems_manager.const import (
     PRICE_TOMORROW_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_ENTITY_MISSING,
 )
-from custom_components.alpha_ems_manager.coordinator import SourceConfig
+from custom_components.alpha_ems_manager.coordinator import (
+    AlphaEmsCoordinator,
+    SourceConfig,
+)
 from custom_components.alpha_ems_manager.diagnostics import (
     REASON_NOT_BUILT,
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
+from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
 from .conftest import FakeFrank
 from .forecast_helpers import NORMAL, frozen, local
@@ -371,9 +384,6 @@ async def test_price_block_reports_tariff_rules(
 
 # --- the own price source block -------------------------------------------------
 
-import json  # noqa: E402
-from datetime import UTC, date, datetime  # noqa: E402
-from types import SimpleNamespace  # noqa: E402
 
 from custom_components.alpha_ems_manager.diagnostics import (  # noqa: E402
     price_source_diagnostics,
@@ -422,6 +432,7 @@ def test_the_price_source_block_lists_the_allow_listed_fields() -> None:
     )
 
     assert block["enabled"] is True
+    assert block["next_attempt"] is None  # the status carries no next attempt
     assert block["source_order"] == ["nordpool", "energycharts"]
     assert block["last_attempt"]["nordpool"] == {
         "ok": False,
@@ -455,6 +466,21 @@ def test_the_price_source_block_without_a_status_or_store() -> None:
     block = price_source_diagnostics(None, _Store(), sources=("nordpool",))
     assert block["last_attempt"] == {"nordpool": None}
     assert block["last_refresh_at"] is None
+    assert block["next_attempt"] is None
+
+
+def test_the_price_source_block_next_attempt_is_a_flat_iso_value() -> None:
+    from dataclasses import replace
+
+    when = _AT + timedelta(minutes=12)
+    block = price_source_diagnostics(
+        replace(_status(), next_attempt=when), _Store(), sources=("nordpool",)
+    )
+    assert block["next_attempt"] == "2026-12-11T13:17:00+00:00"
+    block = price_source_diagnostics(
+        replace(_status(), next_attempt=None), _Store(), sources=("nordpool",)
+    )
+    assert block["next_attempt"] is None
 
 
 async def test_the_price_source_is_disabled_without_a_service(
@@ -476,6 +502,58 @@ async def test_the_price_block_names_the_leading_source(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["price"]["leading_source"] == {"2027-03-10": "own"}
     assert payload["price"]["own_rejected"] == {"2027-03-11": "gap"}
+
+
+@pytest.mark.parametrize(
+    ("leading", "expected"),
+    [
+        ({}, "none"),
+        ({date(2027, 3, 10): "own"}, "own"),
+        ({date(2027, 3, 10): "own", date(2027, 3, 11): "own"}, "own"),
+        ({date(2027, 3, 10): "frank"}, "frank"),
+        ({date(2027, 3, 10): "unavailable"}, "unavailable"),
+        ({date(2027, 3, 10): "own", date(2027, 3, 11): "frank"}, "mixed"),
+    ],
+)
+async def test_the_price_block_names_the_source_in_use(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, leading, expected
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.price_leading_source = leading
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["price"]["source_in_use"] == expected
+
+
+async def test_source_in_use_leaves_the_cross_check_not_run_without_an_entry(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """No selected entry: the cross-check stays not_run, source_in_use is added."""
+    coordinator = setup_integration.runtime_data
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
+    await drive(coordinator, hour=9)
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        hass.config_entries.async_update_entry(
+            setup_integration,
+            data={**setup_integration.data, CONF_FRANK_ENTRY_ID: None},
+        )
+    await hass.async_block_till_done()
+    # The update reloaded the entry: carry the driven series to the new coordinator.
+    forecasts = coordinator.price_forecasts
+    coordinator = setup_integration.runtime_data
+    coordinator.price_forecasts.update(forecasts)
+    # The state of an installation without a selected entry: the coordinator
+    # records the check as not run (``capability.usable`` is false).
+    coordinator.price_forecasts[NORMAL] = coordinator._cross_check_not_run(
+        coordinator.price_forecasts[NORMAL], "no_supplier_source"
+    )
+    coordinator.price_leading_source = {NORMAL: "own"}
+
+    price = await download(hass, setup_integration)
+
+    assert price["entry_selected"] is False
+    assert price["source_in_use"] == "own"
+    assert price["provenance"]["cross_check_status"] == "not_run"
+    assert price["provenance"]["cross_check_reason"] == "no_supplier_source"
 
 
 async def test_a_configured_key_never_reaches_the_download(
@@ -563,6 +641,7 @@ def test_the_price_source_block_key_set_is_pinned() -> None:
         "source_order",
         "last_attempt",
         "last_refresh_at",
+        "next_attempt",
         "stored_days",
         "stored_range",
         "retention_days",
@@ -640,3 +719,202 @@ async def test_id_set_and_not_cleared_is_not_flagged_as_cleared(
     assert price["entry_cleared_in_options"] is False
     assert price["entry_in_data"] is True
     assert "cross_check_note" not in price
+
+
+# --- import_price_breakdown (#3687) ---
+
+_BUNDLED = (
+    Path(coordinator_module.__file__).parent
+    / "ems"
+    / "tariffs"
+    / "data"
+    / "registry.json"
+)
+_QUARTER = datetime(2026, 8, 19, 7, 0, tzinfo=UTC)  # 09:00 local
+_NOW = local(NORMAL, 9, 6)
+
+
+def _synthetic_registry(markup: float, incl_vat: bool):
+    doc = json.loads(_BUNDLED.read_text(encoding="utf-8"))
+    prof = copy.deepcopy(
+        next(
+            p
+            for p in doc["profiles"]
+            if p["supplier_id"] == "zonneplan" and p["valid_to"] is None
+        )
+    )
+    prof.update(version=1, valid_from="2026-01-01", valid_to=None)
+    prof["components"] = [
+        c for c in prof["components"] if c["kind"] == "purchase_markup"
+    ]
+    prof["components"][0].update(value=markup, incl_vat=incl_vat, confirmed=True)
+    doc["profiles"] = [prof]
+    return load_registry(doc)
+
+
+class _BreakdownStore:
+    def __init__(self) -> None:
+        day = PriceDay(
+            day=NORMAL,
+            source="invented",
+            prices=((_QUARTER, 0.05),),
+            complete=False,
+        )
+        self._day = day
+
+    def days(self) -> list[date]:
+        return [NORMAL]
+
+    def get_day(self, day: date) -> PriceDay | None:
+        return self._day if day == NORMAL else None
+
+
+def _wire(
+    coordinator: AlphaEmsCoordinator,
+    monkeypatch: pytest.MonkeyPatch,
+    markup: float,
+    incl_vat: bool,
+    supplier: bool = True,
+    priced: bool = True,
+) -> None:
+    reg = _synthetic_registry(markup, incl_vat)
+    monkeypatch.setattr(registry_notice, "_registry", lambda: reg)
+    config = dataclasses.replace(
+        coordinator.config,
+        tariff_rules_from="2026-01-01",
+        energy_tax_eur_kwh=0.09,
+        supplier_id="zonneplan" if supplier else "",
+        contract_id="dynamic" if supplier else "",
+        user_terms={
+            "confirmations": [
+                {
+                    "version": 1,
+                    "valid_from": "2026-01-01",
+                    "components": [],
+                    "conditions": [],
+                }
+            ]
+        },
+    )
+    coordinator.config = config
+    state = SimpleNamespace(
+        price_store=_BreakdownStore(), price_service=object(), config=config
+    )
+    state._own_prices_active = lambda: True
+    if priced:
+        monkeypatch.setattr(
+            coordinator,
+            "priced_quarters",
+            lambda: AlphaEmsCoordinator.priced_quarters(state),
+        )
+    else:
+        monkeypatch.setattr(coordinator, "priced_quarters", lambda: [])
+
+
+async def _breakdown(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
+    with frozen(_NOW):
+        payload = await async_get_config_entry_diagnostics(hass, entry)
+    return payload["price"]["import_price_breakdown"]
+
+
+async def test_breakdown_reproduces_the_sensor_price_for_an_incl_vat_markup(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-1 and AC-2: synthetic markup 0.0121 incl. VAT is 0.01 excl. VAT."""
+    coordinator = setup_integration.runtime_data
+    _wire(coordinator, monkeypatch, 0.0121, True)
+
+    block = await _breakdown(hass, setup_integration)
+
+    assert block["import_price"] == pytest.approx(0.1815, abs=1e-6)
+    assert block["purchase_markup_excl_vat"] == pytest.approx(0.01, abs=1e-6)
+    assert block["market"] == pytest.approx(0.05)
+    assert block["energy_tax_excl_vat"] == pytest.approx(0.09)
+    assert block["vat_rate"] == pytest.approx(0.21)
+    total = (
+        block["market"]
+        + block["purchase_markup_excl_vat"]
+        + block["energy_tax_excl_vat"]
+    ) * (1 + block["vat_rate"])
+    assert total == pytest.approx(block["import_price"], abs=1e-6)
+    sensor = next(r for r in coordinator.priced_quarters() if r[0] == _QUARTER)
+    assert block["import_price"] == pytest.approx(sensor[2], abs=1e-9)
+    assert block["reason"] is None
+
+
+@pytest.mark.parametrize(
+    ("incl_vat", "basis", "excl"),
+    [(True, "incl_vat", 0.01), (False, "excl_vat", 0.0121)],
+)
+async def test_breakdown_names_the_markup_basis(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    incl_vat: bool,
+    basis: str,
+    excl: float,
+) -> None:
+    """AC-3: the basis is the one entered; the markup shown is always excl. VAT."""
+    _wire(setup_integration.runtime_data, monkeypatch, 0.0121, incl_vat)
+
+    block = await _breakdown(hass, setup_integration)
+
+    assert block["purchase_markup_basis"] == basis
+    assert block["purchase_markup_excl_vat"] == pytest.approx(excl, abs=1e-6)
+
+
+async def test_breakdown_without_a_priced_quarter_has_a_reason(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-4: no priced current quarter -> None values, a reason, no exception."""
+    _wire(setup_integration.runtime_data, monkeypatch, 0.0121, True, priced=False)
+
+    block = await _breakdown(hass, setup_integration)
+
+    assert block["reason"] == "no_priced_current_quarter"
+    assert block["import_price"] is None
+    assert block["market"] is None
+
+
+async def test_breakdown_without_a_supplier_profile_has_a_reason(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-4: a priced quarter but no supplier profile -> reason, no markup."""
+    coordinator = setup_integration.runtime_data
+    _wire(coordinator, monkeypatch, 0.0121, True, supplier=False)
+    monkeypatch.setattr(
+        coordinator,
+        "priced_quarters",
+        lambda: [(_QUARTER, 0.05, 0.19, 0.05)],
+    )
+
+    block = await _breakdown(hass, setup_integration)
+
+    assert block["reason"] == "no_supplier_profile"
+    assert block["purchase_markup_excl_vat"] is None
+    assert block["purchase_markup_basis"] is None
+
+
+async def test_breakdown_never_raises(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-4: a failing price read still builds the diagnostics."""
+    coordinator = setup_integration.runtime_data
+
+    def boom() -> list:
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(coordinator, "priced_quarters", boom)
+
+    block = await _breakdown(hass, setup_integration)
+
+    assert block["reason"] == "error:RuntimeError"
+    assert block["import_price"] is None

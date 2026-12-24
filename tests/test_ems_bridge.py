@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import RiskLevel
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 from custom_components.alpha_ems_manager.ems.tariffs.netting_headroom import (
     NettingHeadroom,
@@ -188,7 +189,8 @@ def test_starts_are_utc_quarters_and_increasing():
 
 def test_battery_mapping():
     p = b.build_problem_inputs(_snap()).inputs.problem
-    assert p.battery.usable_kwh == pytest.approx(9.0, abs=1e-9)
+    # 10 % floor planned as its rounded write floor (11 %).
+    assert p.battery.usable_kwh == pytest.approx(8.9, abs=1e-9)
     (band,) = p.battery.bands
     assert band.eta_charge == pytest.approx(math.sqrt(0.9))
     assert band.eta_discharge == pytest.approx(0.948683, abs=1e-6)
@@ -635,7 +637,7 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
     snap = b.snapshot_from_coordinator(_coordinator_with_options({}), NOW)
     assert snap.battery_min_soc_percent == 20.0
     p = b.build_problem_inputs(snap).inputs.problem
-    assert p.battery.min_soc_frac == pytest.approx(0.2)
+    assert p.battery.min_soc_frac == pytest.approx(0.21)  # rounded write floor
 
 
 # (reserve switched on, level floor now in percent or None, expected LP floor,
@@ -667,7 +669,9 @@ def test_lp_floor_and_enforced_floor_follow_the_one_reserve_rule(
     # is the floor. The higher level floor is enforced. No cutoff read-back.
     assert snap.battery_min_soc_percent == lp_floor
     p = b.build_problem_inputs(snap).inputs.problem
-    assert p.battery.min_soc_frac == pytest.approx(lp_floor / 100.0)
+    assert p.battery.min_soc_frac == pytest.approx(
+        rounded_cutoff_percent(lp_floor) / 100.0
+    )
     assert p.emergency_floor_frac is None  # set per cycle by the runtime
     # The planner floor is the physical floor the enforcement starts from.
     assert (
@@ -1047,7 +1051,9 @@ def test_lp_through_the_bridge_plans_no_charge_above_the_margin_ceiling(floor):
     )
     p = _problem(snap)
     assert p.battery.max_charge_kw == pytest.approx(ceiling)
-    assert p.battery.min_soc_frac == pytest.approx(floor / 100.0)
+    assert p.battery.min_soc_frac == pytest.approx(
+        rounded_cutoff_percent(floor) / 100.0
+    )
     plan = solve_plan(p)
     rates = [s.charge_ac_kwh / p.step_h for s in plan.steps]
     assert max(rates) > 0.0

@@ -1094,6 +1094,12 @@
         "learning_in_progress": "The system is still learning this value, so it is not available yet.",
         "plan_not_available": "There is no current plan to take this value from.",
         "not_planned": "Nothing is planned for this period.",
+        "ev_shadow_only": "EV charging is only planned in shadow mode, so the live plan holds no EV need. See the EV charge plan sensor.",
+        "recognition_not_ok": "The shadow joint plan was skipped because the EV charging pattern is not recognised reliably yet, so there is no destination to explain.",
+        "no_ev_spec": "The shadow joint plan was skipped because no EV charger specification is known, so there is no destination to explain.",
+        "shadow_joint_failed": "The shadow joint calculation failed, so there is no destination to explain.",
+        "shadow_joint_pending": "The shadow joint calculation has not produced a result yet, so there is no destination to explain.",
+        "destination_explanation_missing": "The shadow joint result is ok, but the prices needed to explain the destination are missing.",
         "invalid_options": "The boiler planning options are invalid, so the boiler is not planned.",
         "no_temperature_signal": "There is no usable boiler temperature reading, so the boiler is not planned.",
         "legionella_unreachable": "The boiler cannot reach the legionella temperature within the planning horizon, so the boiler is not planned.",
@@ -1681,6 +1687,7 @@
           "reserve_source_last_good": "Reserve floor from the last good data",
           "reserve_source_fallback": "Reserve floor from the configured normal reserve (fallback)",
           "lp_not_steering": "Not steering: the battery runs in its own mode",
+          "held_at_reserve": "Held at the reserve: the planned discharge is not executed",
           "holding_benefit": "Holding: keeping the energy is worth more than plain self-consumption"
         }
       },

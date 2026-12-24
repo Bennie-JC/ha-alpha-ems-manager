@@ -50,6 +50,9 @@ from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
 from custom_components.alpha_ems_manager.ems.optimizer.model import (
     recovery_shortfall_kwh,
 )
+from custom_components.alpha_ems_manager.ems.reserve_model import (
+    rounded_cutoff_percent,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 
 from .integration.conftest import requires_solver
@@ -276,8 +279,12 @@ async def test_failing_source_goes_stale_then_falls_back_to_the_season_level(
     floors = out.problem.emergency_floor_frac
     assert floors == (floors[0],) * len(floors)
     assert floors[0] < storm_floors[0]
-    assert floors[0] == pytest.approx(NORMAL, abs=0.05)
-    assert decision.current_reserve_frac == floors[0]
+    # The sizing adds the (rounded) minimum SoC, then the LP floor is rounded.
+    assert floors[0] == pytest.approx(NORMAL, abs=0.1)
+    # The LP floor is the rounded write floor of the decided reserve.
+    assert floors[0] == pytest.approx(
+        rounded_cutoff_percent(round(decision.current_reserve_frac * 100.0, 6)) / 100.0
+    )
 
 
 @pytest.mark.parametrize(
@@ -471,7 +478,10 @@ async def test_outage_cutoff_written_to_the_device_is_the_physical_floor(
 
     # The same derivation the coordinator and the runner use for the floor.
     physical = rt.physical_floor_percent(manual_min_soc, ON)
-    assert physical == out.problem.battery.min_soc_frac * 100.0
+    # The LP minimum is the rounded write floor of the physical floor.
+    assert rounded_cutoff_percent(physical) == pytest.approx(
+        out.problem.battery.min_soc_frac * 100.0
+    )
     assert physical < decision.current_reserve_frac * 100.0
 
     steps = plan_commands(build_command(_intent(physical)))

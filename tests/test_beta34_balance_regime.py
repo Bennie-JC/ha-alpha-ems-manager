@@ -244,6 +244,7 @@ def _drive(store_balance, monitor, *, elapsed_s, failing):
     fake.store.balance = store_balance
     fake._last_setpoint_write = dt_util.utcnow() - timedelta(seconds=elapsed_s)
     fake._setpoint_delta_kw = 0.0
+    fake._balance_prev_house_load_w = None
     fake._source_coherence.return_value = None
     fake._log = MagicMock()
     fake.read_flows.return_value = flows(grid_import_w=2500.0) if failing else flows()

@@ -40,6 +40,7 @@ REASON_KEYS: tuple[str, ...] = (
     "reserve_source_fallback",
     "lp_not_steering",
     "holding_benefit",
+    "held_at_reserve",
 )
 
 

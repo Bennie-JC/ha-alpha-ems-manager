@@ -28,8 +28,11 @@ LOAD_CHAMPION_ID = "load_champion"
 LOAD_CHALLENGER_ID = "load_challenger"
 PV_CORRECTION_ID = "pv_correction"
 
-# Bucket layout: [samples, sum of abs error, bias_pct * samples, samples with bias]
-_N, _ABS, _BIAS, _BN = range(4)
+# Bucket layout: [samples, sum of abs error, bias_pct * samples, samples with
+# bias, sum of actual kWh, samples that carried an actual]. A stored 4-slot
+# bucket loads with the last two at zero (no WAPE for it).
+_N, _ABS, _BIAS, _BN, _ACT, _AN = range(6)
+_SLOTS = 6
 
 
 def _finite(value: Any) -> float | None:
@@ -51,7 +54,7 @@ def _week_start(key: str) -> date:
 
 
 def _merge(target: list[float], other: list[float]) -> None:
-    for i in range(4):
+    for i in range(_SLOTS):
         target[i] += other[i]
 
 
@@ -59,20 +62,28 @@ def _view(bucket: list[float]) -> dict[str, Any] | None:
     n = int(bucket[_N])
     if n <= 0:
         return None
+    full = int(bucket[_AN]) == n and bucket[_ACT] > 0
     return {
         "mae": bucket[_ABS] / n,
         "bias_pct": bucket[_BIAS] / bucket[_BN] if bucket[_BN] > 0 else None,
         "n": n,
+        # WAPE only when every sample of the bucket carried an actual.
+        "wape_pct": 100.0 * bucket[_ABS] / bucket[_ACT] if full else None,
     }
 
 
 def _clean_bucket(raw: Any) -> list[float] | None:
-    if not isinstance(raw, list) or len(raw) != 4:
+    if not isinstance(raw, list) or len(raw) not in (4, _SLOTS):
         return None
     vals = [_finite(v) for v in raw]
     if any(v is None for v in vals) or vals[_N] <= 0 or vals[_ABS] < 0:  # type: ignore[operator]
         return None
-    return [float(v) for v in vals]  # type: ignore[arg-type]
+    out = [float(v) for v in vals]  # type: ignore[arg-type]
+    if len(out) == 4:
+        return [*out, 0.0, 0.0]
+    if out[_ACT] < 0 or out[_AN] < 0 or out[_AN] > out[_N]:
+        return None
+    return out
 
 
 class ErrorTrend:
@@ -101,12 +112,17 @@ class ErrorTrend:
         bias = _finite(score.bias_pct)
         row = [float(n), mae * n, (bias * n) if bias is not None else 0.0]
         row.append(float(n) if bias is not None else 0.0)
+        actual = _finite(score.actual_kwh)
+        if actual is not None and actual >= 0:
+            row += [actual, float(n)]
+        else:
+            row += [0.0, 0.0]
         forecasters = self._data.setdefault(quantity, {})
         if forecaster_id not in forecasters and len(forecasters) >= MAX_FORECASTERS:
             return False
         entry = forecasters.setdefault(forecaster_id, {"days": {}, "weeks": {}})
-        _merge(entry["days"].setdefault(day.isoformat(), [0.0] * 4), row)
-        _merge(entry["weeks"].setdefault(_week_key(day), [0.0] * 4), row)
+        _merge(entry["days"].setdefault(day.isoformat(), [0.0] * _SLOTS), row)
+        _merge(entry["weeks"].setdefault(_week_key(day), [0.0] * _SLOTS), row)
         self._prune(entry)
         return True
 
@@ -123,6 +139,66 @@ class ErrorTrend:
         bucket = entry["days"].get(day.isoformat()) if entry else None
         view = _view(bucket) if bucket else None
         return None if view is None else view["bias_pct"]
+
+    def day_biases(
+        self, quantity: str, forecaster_id: str
+    ) -> list[tuple[date, int, float]]:
+        """Read-only ``(day, samples, bias_pct)`` per recorded day, oldest first.
+
+        Days without a bias figure are left out. Nothing is stored or changed.
+        """
+        entry = self._data.get(quantity, {}).get(forecaster_id)
+        out: list[tuple[date, int, float]] = []
+        for key in sorted(entry["days"]) if entry else ():
+            view = _view(entry["days"][key])
+            if view is not None and view["bias_pct"] is not None:
+                out.append((date.fromisoformat(key), view["n"], view["bias_pct"]))
+        return out
+
+    def day_actuals(
+        self, quantity: str, forecaster_id: str
+    ) -> list[tuple[date, int, float, int]]:
+        """Read-only ``(day, n, actual_kwh, actual_n)`` per day, oldest first.
+
+        ``actual_samples`` is 0 for a day stored before the sum was kept.
+        """
+        entry = self._data.get(quantity, {}).get(forecaster_id)
+        return (
+            [
+                (date.fromisoformat(k), int(b[_N]), b[_ACT], int(b[_AN]))
+                for k, b in sorted(entry["days"].items())
+            ]
+            if entry
+            else []
+        )
+
+    def day_errors(
+        self, quantity: str, forecaster_id: str
+    ) -> list[tuple[date, int, float, float | None, float, int]]:
+        """Read-only ``(day, n, abs_error_sum, bias_pct, actual_kwh, actual_n)``.
+
+        Oldest first, one tuple per stored day; ``bias_pct`` is None without a
+        bias figure and ``actual_n`` is 0 for a day stored before the sum was
+        kept. Nothing is stored or changed.
+        """
+        entry = self._data.get(quantity, {}).get(forecaster_id)
+        out: list[tuple[date, int, float, float | None, float, int]] = []
+        for key in sorted(entry["days"]) if entry else ():
+            b = entry["days"][key]
+            if b[_N] <= 0:
+                continue
+            bias = b[_BIAS] / b[_BN] if b[_BN] > 0 else None
+            out.append(
+                (
+                    date.fromisoformat(key),
+                    int(b[_N]),
+                    b[_ABS],
+                    bias,
+                    b[_ACT],
+                    int(b[_AN]),
+                )
+            )
+        return out
 
     def summary(self, now: date | datetime) -> dict[str, Any]:
         """Per quantity and forecaster: 24 h, 7 d, 30 d and weekly values.
@@ -158,11 +234,20 @@ class ErrorTrend:
     def _window(
         days: Mapping[date, list[float]], today: date | None = None, span: int = 0
     ) -> dict[str, Any] | None:
-        total = [0.0] * 4
+        total = [0.0] * _SLOTS
+        used: list[date] = []
         for day, bucket in days.items():
             if today is None or today - timedelta(days=span) < day <= today:
                 _merge(total, bucket)
-        return _view(total)
+                used.append(day)
+        view = _view(total)
+        if view is None:
+            return None
+        # ``days`` counts the stored days behind the window; ``span_days`` is
+        # the calendar span from the first to the last of them (gaps count).
+        view["days"] = len(used)
+        view["span_days"] = (max(used) - min(used)).days + 1
+        return view
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -268,6 +353,52 @@ def forecast_day_eligible(regret: Any) -> bool:
     return mine / total >= BIAS_MIN_FORECAST_SHARE
 
 
+#: Evidence days kept for the passive flex-route collector (most recent).
+BIAS_EVIDENCE_RETENTION = 30
+
+
+def _forecast_share(regret: Any) -> float | None:
+    """Share of the forecast component in the summed components, or None."""
+    comps = regret.get("components") if isinstance(regret, Mapping) else None
+    if not isinstance(comps, Mapping):
+        return None
+    values = []
+    for name in ("execution", "forecast", "model_threshold"):
+        cell = comps.get(name)
+        v = _finite(cell.get("value")) if isinstance(cell, Mapping) else None
+        if v is None:
+            return None
+        values.append(abs(v))
+    total = sum(values)
+    return round(values[1] / total, 4) if total > 0 else None
+
+
+def collect_flex_evidence(regret: Any, day_bias: float | None) -> dict[str, Any]:
+    """One evidence row of a closed day on the flex route (pure, never applied).
+
+    ``day_bias`` is the champion-trend bias of the day (base series, in percent,
+    forecast - actual). A day without a computed regret split, without a bias
+    figure or with a non-dominant forecast component is not eligible.
+    """
+    share = _forecast_share(regret)
+    bias = _finite(day_bias)
+    reason: str | None = None
+    if not isinstance(regret, Mapping):
+        reason = "no_regret_record"
+    elif regret.get("split") != "computed":
+        reason = "split_not_computed"
+    elif not forecast_day_eligible(regret):
+        reason = "forecast_not_dominant"
+    elif bias is None:
+        reason = "no_bias_figure"
+    return {
+        "eligible": reason is None,
+        "forecast_share": share,
+        "bias_pct": None if bias is None else round(bias, 3),
+        **({"reason": reason} if reason else {}),
+    }
+
+
 @dataclass(frozen=True)
 class BiasCorrection:
     """The correction of one quantity (pure, JSON-safe)."""
@@ -322,9 +453,18 @@ class BiasCorrection:
             pending_days=0,
         )
 
-    def effective(self, today: date) -> tuple[float, str, str]:
-        """``(factor, source, reason)`` that applies on ``today``."""
+    def effective(
+        self, today: date, *, flex_basis: bool = False
+    ) -> tuple[float, str, str]:
+        """``(factor, source, reason)`` that applies on ``today``.
+
+        ``flex_basis`` (diagnostics only) says a classified flex role keeps the
+        load route trend-only, so evidence cannot accumulate; the below-minimum
+        reason is then reported as ``flex_basis_not_supported``.
+        """
         if self.evidence_days < BIAS_MIN_EVIDENCE_DAYS or self.evidence_day is None:
+            if flex_basis:
+                return 1.0, BIAS_INSUFFICIENT, "flex_basis_not_supported"
             return 1.0, BIAS_INSUFFICIENT, "below_minimum_evidence"
         age = (today - date.fromisoformat(self.evidence_day)).days
         if age > BIAS_TTL_DAYS:
@@ -402,10 +542,12 @@ class BiasCorrectionState:
     def effective(self, quantity: str, today: date) -> tuple[float, str, str]:
         return self.items[quantity].effective(today)
 
-    def diagnostics(self, today: date) -> dict[str, Any]:
+    def diagnostics(self, today: date, *, flex_load: bool = False) -> dict[str, Any]:
         out: dict[str, Any] = {}
         for q, item in self.items.items():
-            factor, source, reason = item.effective(today)
+            factor, source, reason = item.effective(
+                today, flex_basis=flex_load and q == "load"
+            )
             out[q] = {
                 "applied_factor": factor,
                 "source": source,

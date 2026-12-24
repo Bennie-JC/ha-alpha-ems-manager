@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.margins import (
     wear_dc_from_ac_option,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 from custom_components.alpha_ems_manager.ems_runtime import missed as missed_mod
 
@@ -218,10 +219,11 @@ def test_bridge_passes_the_effective_hurdle_wear_and_switch() -> None:
 def test_bridge_defaults_add_no_hurdle_and_the_derived_default_wear() -> None:
     problem = bridge.build_problem_inputs(_snap()).inputs.problem
     assert problem.hurdle_eur_kwh == 0.0
-    # #3117: wear is derived on the usable capacity (10 kWh nominal, 9 kWh
-    # usable), not the nominal one: 9750 EUR net / (10000 cycles x 9 kWh).
+    # #3117: wear is derived on the usable capacity (10 kWh nominal, 8.9 kWh
+    # usable with the 10 % floor planned as its rounded write floor of 11 %),
+    # not the nominal one: 9750 EUR net / (10000 cycles x 8.9 kWh).
     assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(
-        9750 / (10000 * 9) * (365 / (10000 / 15))  # unknown estimate: prior
+        9750 / (10000 * 8.9) * (365 / (10000 / 15))  # unknown estimate: prior
     )
     assert problem.allow_grid_charging is True
 
@@ -405,7 +407,9 @@ def test_a_floor_at_or_above_the_ceiling_gives_no_battery_action(
 def test_a_floor_just_below_the_ceiling_still_solves() -> None:
     floor = bridge.BATTERY_MAX_SOC_PERCENT - 1.0
     result = bridge.build_problem_inputs(_snap(battery_min_soc_percent=floor))
+    # The rounded write floor would reach the ceiling: the floor stays as it is.
     assert result.inputs is not None
+    assert result.inputs.problem.battery.min_soc_frac == pytest.approx(floor / 100.0)
     plan = solve_plan(result.inputs.problem)
     lo = 10.0 * floor / 100.0
     # The measured start (5.0 kWh) is below this floor: the plan recovers to it
@@ -421,19 +425,23 @@ def test_twenty_percent_is_a_default_and_not_a_rule() -> None:
         problem = bridge.build_problem_inputs(
             _snap(battery_min_soc_percent=value)
         ).inputs.problem
-        assert problem.battery.min_soc_frac == pytest.approx(value / 100.0)
+        # The LP plans against the rounded write floor (#3627).
+        assert problem.battery.min_soc_frac == pytest.approx(
+            rounded_cutoff_percent(value) / 100.0
+        )
 
 
 def test_a_non_round_pack_gets_a_proportional_floor() -> None:
     # old: test_a_non_round_pack_gets_a_proportional_floor_too
     snap = _snap(battery_capacity_kwh=13.7, battery_min_soc_percent=12.0, soc_kwh=10.0)
     problem = bridge.build_problem_inputs(snap).inputs.problem
+    # 12 % is planned as its rounded write floor, 13 % (#3627).
     assert problem.battery.capacity_kwh * problem.battery.min_soc_frac == pytest.approx(
-        1.644
+        1.781
     )
-    plan = _drain(0.12, capacity=13.7)
-    assert min(s.soc_kwh for s in plan.steps) == pytest.approx(1.644, abs=1e-6)
-    assert _lowest_soc_frac(plan, 13.7) == pytest.approx(0.12, abs=1e-6)
+    plan = _drain(0.13, capacity=13.7)
+    assert min(s.soc_kwh for s in plan.steps) == pytest.approx(1.781, abs=1e-6)
+    assert _lowest_soc_frac(plan, 13.7) == pytest.approx(0.13, abs=1e-6)
 
 
 def test_pv_only_charge_flag_blocks_grid_charge_in_flagged_steps() -> None:

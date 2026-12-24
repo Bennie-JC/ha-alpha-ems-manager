@@ -32,6 +32,7 @@ __init__.py::_migrate_2_7_to_2_8::async_update_entry config one-off options migr
 __init__.py::_migrate_2_8_to_2_9::async_update_entry config one-off options migration at setup; adds the add-only value_origin mapping, touches options only
 __init__.py::_migrate_2_9_to_2_10::async_update_entry config one-off options migration at setup; drops the old untouched wear default and records it in the backup marker, touches options only
 __init__.py::_migrate_2_10_to_2_11::async_update_entry config one-off options migration at setup; copies the boiler role's energy and power entities into the boiler sensor options with setdefault only, deletes nothing, touches options only
+__init__.py::_migrate_2_11_to_2_12::async_update_entry config one-off options migration at setup; stores ev_control_stage as shadow when absent, deletes nothing, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
@@ -60,6 +61,8 @@ ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing 
 ems_restart_marker_store.py::RestartMarkerStore.async_save_marker::async_save storage writes the last-good-plan marker (timestamp, release, options hash, profile version; marker only) after an LP cycle; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_save_plan::async_save storage writes the last-valid-plan snapshot (compact per-quarter kWh, no owner data) next to the marker; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save storage writes the recovery start, reload count and the stamped ok streak with its time (timestamps and counters only, no plan data; a stamp younger than LP_STALE_MINUTES restores at most RECOVERY_CYCLES - 1 after a restart, the gate guards stay live); no actuator effect
+ems_restart_marker_store.py::async_save_reload_reason::async_save storage writes or clears the last unload reason record (reason text and timestamp only) in the restart marker document; no actuator effect
+ems_restart_marker_store.py::RestartMarkerStore.async_remove::async_remove storage deletes our own restart marker document on entry removal; no actuator effect
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
@@ -97,6 +100,9 @@ ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our
 ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
 ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
 ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own quarter store
+ems_decision_day_store.py::DecisionDayStore.async_flush::async_save storage writes our own compact decision rows on stop and unload; no actuator effect
+ems_decision_day_store.py::DecisionDayStore.async_remove::async_remove storage deletes our own decision day document on entry removal
+ems_decision_day_store.py::DecisionDayStore.schedule_save::async_delay_save storage delayed write of our own compact decision rows; no actuator effect
 ems_finance_day_store.py::FinanceDayStore.async_flush::async_save storage writes our own sealed daily finance rows on stop and unload; no actuator effect
 ems_finance_day_store.py::FinanceDayStore.async_remove::async_remove storage deletes our own finance day document on entry removal
 ems_finance_day_store.py::FinanceDayStore.schedule_save::async_delay_save storage delayed write of our own sealed daily finance rows
@@ -273,7 +279,7 @@ is no middle step.
   every send and renewal (arm, sustain, tick) the floor guard
   (`mode1_floor_refusal`) reads `max(rounded_write_floor_percent, read-back
   cutoff)`; unreadable means refuse. At or below it a start arms nothing (the
-  existing floor hold takes over) and a running run is stopped and cleaned up.
+  reserve raise covers the hold) and a running run is stopped and cleaned up.
   A read-back mismatch of the mode, the PV field or the power sign after one
   retry stops the dispatch and cleans up (`_async_stop_failed_mode1`, enable
   off first, cleanup only after the stop reads back). The cutoff setting

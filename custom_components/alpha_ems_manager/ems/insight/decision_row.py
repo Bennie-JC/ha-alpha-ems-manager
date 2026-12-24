@@ -1,0 +1,286 @@
+"""Compact decision row of one closed day (pure).
+
+One bounded dict per day for the decision-day store (``ems_decision_day_store``):
+a fixed key set, ``SCHEMA`` number, ``encode_row`` / ``decode_row`` and
+``build_decision_row`` that reads the stored evidence sections and the sealed
+finance row. A field without a source is ``None`` and ``reasons`` names why
+(a code of at most ``MAX_REASON_CHARS`` characters), never 0.
+
+Mapping of the order's figure names (O-0125 part 5) to row fields. The external
+bridge key list was not supplied, so these names stand until it is:
+
+* date -> ``date``; schema number -> ``schema``
+* planned / executed charge kWh -> ``planned_charge_kwh`` / ``executed_charge_kwh``
+* planned / executed discharge kWh -> ``planned_discharge_kwh`` /
+  ``executed_discharge_kwh`` (positive numbers)
+* deviation quarters -> ``deviation_quarters`` (quarters with an ``execution_gap``)
+* minutes below reserve -> ``minutes_below_reserve``
+* lowest SoC -> ``lowest_soc_pct`` (minimum ``soc_end_pct`` of ``quarter_history``)
+* missed euros -> ``missed_eur`` (finance row name); unnecessary euros ->
+  ``unnecessary_eur`` (no stored field supports it: ``None`` / ``no_source``)
+* cycles, wear, net result -> ``cycles``, ``wear_eur``, ``net_result_eur``
+* load / PV bias and WAPE -> ``load_forecast_bias_pct``, ``load_forecast_wape_pct``,
+  ``pv_forecast_bias_pct``, ``pv_forecast_wape_pct``
+* regime, tariff -> ``regime``, ``tariff``
+* signals per rule id -> ``signals`` (count of listed findings per ``reason``)
+* regret categories -> ``regret_categories`` (stored ``attribution`` totals)
+
+Sign convention of the ``execution`` section: battery kWh charge positive,
+discharge negative. A quarter without a measurement is never executed 0 kWh: it
+is left out of the executed sums and counted in ``reasons``. No efficiency, wear,
+reserve or stored-energy value is recomputed. No I/O, never raises.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from typing import Any, Final
+
+from .evidence_sections import SECTION_EXECUTION, SECTION_QUARTER_HISTORY
+from .findings import SECTION_FINDINGS
+from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
+
+SCHEMA: Final = 1
+MAX_REASON_CHARS: Final = 48
+
+REASON_NO_SOURCE: Final = "no_source"
+REASON_NO_PLAN: Final = "no_plan"
+REASON_NO_MEASUREMENT: Final = "no_measurement"
+REASON_UNMEASURED = "unmeasured_quarters"
+
+FIELDS: Final = (
+    "date",
+    "schema",
+    "planned_charge_kwh",
+    "executed_charge_kwh",
+    "planned_discharge_kwh",
+    "executed_discharge_kwh",
+    "deviation_quarters",
+    "minutes_below_reserve",
+    "lowest_soc_pct",
+    "missed_eur",
+    "unnecessary_eur",
+    "cycles",
+    "wear_eur",
+    "net_result_eur",
+    "load_forecast_bias_pct",
+    "load_forecast_wape_pct",
+    "pv_forecast_bias_pct",
+    "pv_forecast_wape_pct",
+    "regime",
+    "tariff",
+    "signals",
+    "regret_categories",
+    "reasons",
+)
+#: Fields copied from the sealed finance row (row name -> finance row name).
+_FINANCE_FIELDS: Final = {
+    "missed_eur": "missed_eur",
+    "cycles": "cycles",
+    "wear_eur": "wear_eur",
+    "net_result_eur": "net_result_eur",
+    "tariff": "tariff",
+}
+#: Fields the caller supplies from their existing sources (``external``).
+_EXTERNAL_FIELDS: Final = (
+    "minutes_below_reserve",
+    "load_forecast_bias_pct",
+    "load_forecast_wape_pct",
+    "pv_forecast_bias_pct",
+    "pv_forecast_wape_pct",
+    "regime",
+)
+_DECIMALS: Final = 6
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _reason(code: Any) -> str:
+    return str(code)[:MAX_REASON_CHARS]
+
+
+def _cell(entry: Any, key: str) -> float | None:
+    """The number of a labelled ``{"value": x}`` cell of an entry, else None."""
+    cell = entry.get(key) if isinstance(entry, Mapping) else None
+    return _num(cell.get("value")) if isinstance(cell, Mapping) else None
+
+
+def _quarters(section: Any) -> list[Mapping[str, Any]] | None:
+    rows = section.get("quarters") if isinstance(section, Mapping) else None
+    if not isinstance(rows, Mapping):
+        return None
+    return [r for r in rows.values() if isinstance(r, Mapping)]
+
+
+def _kwh(values: list[float], *, charge: bool) -> float:
+    part = [v for v in values if (v > 0 if charge else v < 0)]
+    return round(abs(math.fsum(part)), _DECIMALS)
+
+
+def _blank() -> dict[str, Any]:
+    row: dict[str, Any] = dict.fromkeys(FIELDS)
+    row["schema"] = SCHEMA
+    row["reasons"] = {}
+    return row
+
+
+def _execution_fields(row: dict[str, Any], section: Any) -> None:
+    reasons = row["reasons"]
+    quarters = _quarters(section)
+    names = (
+        "planned_charge_kwh",
+        "executed_charge_kwh",
+        "planned_discharge_kwh",
+        "executed_discharge_kwh",
+        "deviation_quarters",
+    )
+    if not quarters:
+        for name in names:
+            reasons[name] = REASON_NO_SOURCE
+        return
+    planned = [
+        v for q in quarters if (v := _cell(q, "planned_battery_kwh")) is not None
+    ]
+    measured = [
+        v for q in quarters if (v := _cell(q, "measured_battery_kwh")) is not None
+    ]
+    if planned:
+        row["planned_charge_kwh"] = _kwh(planned, charge=True)
+        row["planned_discharge_kwh"] = _kwh(planned, charge=False)
+    else:
+        reasons["planned_charge_kwh"] = reasons["planned_discharge_kwh"] = (
+            REASON_NO_PLAN
+        )
+    if measured:
+        row["executed_charge_kwh"] = _kwh(measured, charge=True)
+        row["executed_discharge_kwh"] = _kwh(measured, charge=False)
+    else:
+        reasons["executed_charge_kwh"] = reasons["executed_discharge_kwh"] = (
+            REASON_NO_MEASUREMENT
+        )
+    unmeasured = len(quarters) - len(measured)
+    if unmeasured:
+        reasons[REASON_UNMEASURED] = str(unmeasured)
+    row["deviation_quarters"] = sum(1 for q in quarters if q.get("execution_gap"))
+
+
+def _lowest_soc(row: dict[str, Any], section: Any) -> None:
+    quarters = _quarters(section)
+    socs = [v for q in quarters or () if (v := _num(q.get("soc_end_pct"))) is not None]
+    if socs:
+        row["lowest_soc_pct"] = round(min(socs), _DECIMALS)
+    else:
+        row["reasons"]["lowest_soc_pct"] = REASON_NO_SOURCE
+
+
+def _finance_fields(row: dict[str, Any], finance: Any) -> None:
+    for name, source in _FINANCE_FIELDS.items():
+        value = finance.get(source) if isinstance(finance, Mapping) else None
+        if name == "tariff":
+            value = value if isinstance(value, str) and value else None
+        else:
+            value = _num(value)
+        if value is None:
+            row["reasons"][name] = REASON_NO_SOURCE
+        else:
+            row[name] = value
+    row["reasons"]["unnecessary_eur"] = REASON_NO_SOURCE
+
+
+def _attribution(row: dict[str, Any], section: Any) -> None:
+    cats = section.get("categories") if isinstance(section, Mapping) else None
+    if (
+        not isinstance(section, Mapping)
+        or section.get("split") != SPLIT_COMPUTED
+        or not isinstance(cats, Mapping)
+    ):
+        reason = section.get("reason") if isinstance(section, Mapping) else None
+        row["reasons"]["regret_categories"] = _reason(reason or REASON_NO_SOURCE)
+        return
+    row["regret_categories"] = {
+        c: _cell(cats, c) for c in CATEGORIES
+    }  # a not-computed category stays None
+
+
+def _signals(row: dict[str, Any], section: Any) -> None:
+    if not isinstance(section, Mapping):
+        row["reasons"]["signals"] = REASON_NO_SOURCE
+        return
+    counts: dict[str, int] = {}
+    day = section.get("day")
+    found = [day] if isinstance(day, Mapping) and "regret_eur" in day else []
+    quarters = section.get("quarters")
+    if isinstance(quarters, Mapping):
+        found += [
+            f for f in quarters.values() if isinstance(f, Mapping) and "regret_eur" in f
+        ]
+    for finding in found:
+        rule = str(finding.get("reason") or "unknown")[:MAX_REASON_CHARS]
+        counts[rule] = counts.get(rule, 0) + 1
+    row["signals"] = dict(sorted(counts.items()))
+
+
+def build_decision_row(
+    day: str,
+    sections: Mapping[str, Any] | None,
+    finance_row: Mapping[str, Any] | None = None,
+    external: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The decision row of closed ``day`` (ISO date) from stored sources.
+
+    ``sections`` are the day's evidence sections by name; ``finance_row`` the
+    sealed finance row; ``external`` carries the figures that live elsewhere
+    (``minutes_below_reserve``, the four bias/WAPE percentages and ``regime``,
+    each ``None`` when unknown).
+    """
+    row = _blank()
+    row["date"] = str(day)
+    secs = sections if isinstance(sections, Mapping) else {}
+    try:
+        _execution_fields(row, secs.get(SECTION_EXECUTION))
+        _lowest_soc(row, secs.get(SECTION_QUARTER_HISTORY))
+        _finance_fields(row, finance_row)
+        _attribution(row, secs.get(SECTION_ATTRIBUTION))
+        _signals(row, secs.get(SECTION_FINDINGS))
+        ext = external if isinstance(external, Mapping) else {}
+        for name in _EXTERNAL_FIELDS:
+            value = ext.get(name)
+            value = (
+                value if name == "regime" and isinstance(value, str) else _num(value)
+            )
+            if name == "regime" and not value:
+                value = None
+            if value is None:
+                row["reasons"][name] = REASON_NO_SOURCE
+            else:
+                row[name] = value
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return encode_row(row)
+    return encode_row(row)
+
+
+def encode_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The row with the fixed key set only (missing keys ``None``), JSON-safe."""
+    out: dict[str, Any] = {name: row.get(name) for name in FIELDS}
+    out["schema"] = SCHEMA
+    reasons = row.get("reasons")
+    out["reasons"] = {
+        str(k)[:MAX_REASON_CHARS]: _reason(v)
+        for k, v in (reasons.items() if isinstance(reasons, Mapping) else ())
+    }
+    return out
+
+
+def decode_row(raw: Any) -> dict[str, Any] | None:
+    """A stored row as the fixed key set; unknown keys are dropped.
+
+    ``None`` when ``raw`` is not a mapping.
+    """
+    if not isinstance(raw, Mapping):
+        return None
+    return encode_row(raw)

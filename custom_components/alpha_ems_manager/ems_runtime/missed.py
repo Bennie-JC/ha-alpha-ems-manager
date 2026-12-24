@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -34,8 +34,10 @@ from ..ems.insight.day_history import (
     missed_split_fields,
     rolling_missed,
 )
+from ..ems.insight.decision_row import build_decision_row
 from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
+from ..ems.insight.regret_attribution import SECTION_ATTRIBUTION, build_attribution
 from ..ems.insight.regret_ladder import (
     REASON_NO_ISSUED_PLAN,
     SECTION_REGRET,
@@ -62,6 +64,8 @@ from ..ems_insight_inputs import (
     build_missed_problem,
     count_covered_quarters,
 )
+from ..metrics import window_from_summaries
+from ..pv_forecast import pv_error_metrics
 from ..storage import interval_start_utc
 
 _LOGGER = logging.getLogger(__name__)
@@ -323,6 +327,67 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
         return False
 
 
+def _decision_external(coord: Any, day: date) -> dict[str, Any]:
+    """Bias, WAPE and regime of ``day`` from the stored forecast history."""
+    out: dict[str, Any] = {"regime": _regime_of(day)}
+    history = getattr(coord, "history", None)
+    if history is None:
+        return out
+    try:
+        summary = getattr(history.row(day), "summary", None)
+        if isinstance(summary, dict) and not summary.get("fg"):
+            window = window_from_summaries([summary])
+            if window.actual_kwh and window.actual_kwh > 0:
+                out["load_forecast_bias_pct"] = round(
+                    100.0
+                    * (window.predicted_kwh - window.actual_kwh)
+                    / window.actual_kwh,
+                    2,
+                )
+            out["load_forecast_wape_pct"] = window.wape_percent
+    except Exception:
+        _LOGGER.debug("Load forecast error of %s not read", day, exc_info=True)
+    try:
+        metrics = pv_error_metrics(
+            history.latest_pv_snapshot(day), history.pv_outcome(day)
+        )
+        if metrics.get("comparable"):
+            actual = metrics.get("actual_kwh")
+            if actual and actual > 0:
+                out["pv_forecast_bias_pct"] = round(
+                    100.0 * metrics["signed_error_kwh"] / actual, 2
+                )
+            out["pv_forecast_wape_pct"] = metrics.get("wape_percent")
+    except Exception:
+        _LOGGER.debug("PV forecast error of %s not read", day, exc_info=True)
+    return out
+
+
+def write_decision_row(coord: Any, day: date | str) -> bool:
+    """Build the decision row of ``day`` and merge it into the store (never raises).
+
+    A stored row keeps its filled fields; only ``None`` fields are completed, so
+    this is also the late-completion path.
+    """
+    try:
+        store = getattr(coord, "decision_day_store", None)
+        if store is None:
+            return False
+        local = day if isinstance(day, date) else date.fromisoformat(str(day))
+        iso = local.isoformat()
+        evidence = getattr(coord, "evidence_store", None)
+        sections = (evidence.get_day(iso) if evidence is not None else None) or {}
+        finance = getattr(coord, "finance_day_store", None)
+        finance_row = finance.get_row(iso) if finance is not None else None
+        row = build_decision_row(
+            iso, sections, finance_row, _decision_external(coord, local)
+        )
+        return bool(store.put_row(iso, row))
+    except Exception:
+        _LOGGER.warning("Decision row of %s not written", day, exc_info=True)
+        return False
+
+
 def complete_open_finance_rows(coord: Any) -> int:
     """Complete every sealed finance row with open evaluation figures (never raises)."""
     done = 0
@@ -335,6 +400,7 @@ def complete_open_finance_rows(coord: Any) -> int:
                 row.get(name) is None for name, _key in EVALUATION_FIELDS
             ) and complete_finance_row(coord, str(row.get("date") or "")):
                 done += 1
+            write_decision_row(coord, str(row.get("date") or ""))
     except Exception:
         _LOGGER.debug("Open finance rows not completed", exc_info=True)
     return done
@@ -360,6 +426,80 @@ def _store_findings(coord: Any, day: date, regret: dict[str, Any]) -> None:
             )
     except Exception:
         _LOGGER.debug("Findings for %s not stored", day, exc_info=True)
+
+
+def _attribution_evidence(
+    sections: dict[str, Any] | None, actuals: Any, tz: Any
+) -> dict[str, dict[str, float]]:
+    """Per-quarter planned vs actual inputs for the attribution (never raises).
+
+    The planned side comes from the newest stored ``plan_inputs`` record issued
+    at or before the quarter whose horizon covers it, and the issued battery kWh
+    from the ``plans`` section. A quarter without them gets no key, so the
+    attribution marks its forecast share ``unknown``.
+    """
+    out: dict[str, dict[str, float]] = {}
+    sections = sections or {}
+    records = (sections.get("plan_inputs") or {}).get("records")
+    records = records if isinstance(records, list) else []
+    parsed: list[tuple[Any, dict[str, Any]]] = []
+    for rec in records:
+        try:
+            t = datetime.fromisoformat(rec["t"])
+            t = t.replace(minute=t.minute - t.minute % 15, second=0, microsecond=0)
+            if isinstance(rec.get("rows"), list):
+                parsed.append((t, rec))
+        except Exception:
+            continue
+    parsed.sort(key=lambda item: item[0])
+    plans = (sections.get("plans") or {}).get("quarters")
+    plans = plans if isinstance(plans, dict) else {}
+    for a in actuals:
+        label = a.start.astimezone(tz).strftime("%H:%M")
+        row: dict[str, float] = {
+            "load_actual_kwh": a.load_kwh,
+            "pv_actual_kwh": a.pv_kwh,
+            "price_actual": a.import_price,
+        }
+        for t, rec in reversed(parsed):
+            if t > a.start:
+                continue
+            idx = round((a.start - t).total_seconds() / 900)
+            rows = rec["rows"]
+            if 0 <= idx < len(rows) and len(rows[idx]) >= 3:
+                load, pv, price = rows[idx][:3]
+                if None not in (load, pv, price):
+                    row.update(
+                        load_planned_kwh=load, pv_planned_kwh=pv, price_planned=price
+                    )
+                    break
+        cell = (plans.get(label) or {}).get("planned_battery_kwh")
+        value = cell.get("value") if isinstance(cell, dict) else None
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            row["battery_planned_kwh"] = float(value)
+        out[label] = row
+    return out
+
+
+def _store_attribution(
+    coord: Any,
+    day: date,
+    regret: dict[str, Any],
+    actuals: Any = (),
+    tz: Any = None,
+) -> None:
+    """Replace the `attribution` section of `day` from its regret (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is None:
+            return
+        sections = store.get_day(day.isoformat())
+        evidence = _attribution_evidence(sections, actuals, tz) if actuals else None
+        store.merge_section(
+            day.isoformat(), SECTION_ATTRIBUTION, build_attribution(regret, evidence)
+        )
+    except Exception:
+        _LOGGER.debug("Attribution for %s not stored", day, exc_info=True)
 
 
 def _regret_record(
@@ -423,6 +563,14 @@ def _regret_record(
 
 
 async def async_close_day(coord: Any, day: date, tz: Any) -> None:
+    """Close ``day`` and write its compact decision row (the row never raises)."""
+    try:
+        await _async_close_day(coord, day, tz)
+    finally:
+        write_decision_row(coord, day)
+
+
+async def _async_close_day(coord: Any, day: date, tz: Any) -> None:
     """Compute and store the reports of one closed day; never raises."""
     try:
         record = coord.store.days.get(day)
@@ -471,7 +619,9 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                     reason, assumptions=settlement_assumptions(coord), **counts
                 ),
             )
-            _store_regret(coord, day, unavailable_record(reason))
+            unavailable = unavailable_record(reason)
+            _store_regret(coord, day, unavailable)
+            _store_attribution(coord, day, unavailable)
             return
         options = entry_options(coord)
         snapshot = snapshot_from_coordinator(coord, dt_util.utcnow())
@@ -481,9 +631,9 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             _store_evaluation(
                 coord, day, not_computed_record("no_battery_model", len(inputs.actuals))
             )
-            _store_regret(
-                coord, day, unavailable_record("no_battery_model", len(inputs.actuals))
-            )
+            unavailable = unavailable_record("no_battery_model", len(inputs.actuals))
+            _store_regret(coord, day, unavailable)
+            _store_attribution(coord, day, unavailable)
             return
         sealed_value, sealed_wear = _sealed_rates(coord, day)
         wear = (
@@ -579,6 +729,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             regret = unavailable_record(type(err).__name__, len(inputs.actuals))
         _store_regret(coord, day, regret)
         _store_findings(coord, day, regret)
+        _store_attribution(coord, day, regret, inputs.actuals, tz)
         complete_finance_row(coord, day)
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:

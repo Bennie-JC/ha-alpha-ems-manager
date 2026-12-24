@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -25,6 +26,8 @@ OK = sj.ShadowJointResult(
     export_kwh=4.0,
     dead_band_steps=[1, 2, 3],
     need_source="soc",
+    import_limit_kw=11.0,
+    import_limit_source="option",
 )
 
 
@@ -49,7 +52,16 @@ async def test_option_on_none_is_skipped_not_run(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     payload = await _payload(hass, setup_integration, True, None)
-    assert payload["ev_shadow_joint"] == {"status": "skipped", "reason": "not_run"}
+    assert payload["ev_shadow_joint"] == {
+        "status": "skipped",
+        "reason": "not_run",
+        "actual": {
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "joint_not_run",
+        },
+    }
 
 
 async def test_option_on_skipped_carries_reason(
@@ -58,7 +70,16 @@ async def test_option_on_skipped_carries_reason(
     payload = await _payload(
         hass, setup_integration, True, sj.skipped(sj.REASON_NO_EV_SPEC)
     )
-    assert payload["ev_shadow_joint"] == {"status": "skipped", "reason": "no_ev_spec"}
+    assert payload["ev_shadow_joint"] == {
+        "status": "skipped",
+        "reason": "no_ev_spec",
+        "actual": {
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "joint_not_run",
+        },
+    }
 
 
 async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
@@ -76,6 +97,32 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "export_kwh": 4.0,
         "dead_band_count": 3,
         "need_source": "soc",
+        "import_limit_kw": 11.0,
+        "import_limit_source": "option",
+        "joint": {
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "not_computed",
+        },
+        "side": {
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "not_computed",
+        },
+        "assumptions": {
+            "charger_efficiency": None,
+            "wear_eur_per_dc_kwh": None,
+            "stored_energy_value_eur_kwh": None,
+            "reserve_floor_pct": None,
+        },
+        "actual": {
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "joint_not_run",
+        },
     }
     # Only the new key is added; no existing key is removed or renamed.
     assert set(payload) - set(base) == {"ev_shadow_joint"}
@@ -87,7 +134,16 @@ async def test_option_on_failed_has_no_values(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     payload = await _payload(hass, setup_integration, True, sj.failed(ValueError()))
-    assert payload["ev_shadow_joint"] == {"status": "failed", "reason": "ValueError"}
+    assert payload["ev_shadow_joint"] == {
+        "status": "failed",
+        "reason": "ValueError",
+        "actual": {
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "joint_not_run",
+        },
+    }
 
 
 def test_ok_block_has_no_entity_ids_or_location():
@@ -99,3 +155,172 @@ def test_dead_band_count_unknown_stays_none():
     block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
     assert block["dead_band_count"] is None
     assert block["need_source"] is None
+
+
+def test_unknown_import_limit_renders_null_and_unknown():
+    res = sj.ShadowJointResult(
+        status="ok", import_limit_kw=None, import_limit_source="unknown"
+    )
+    block = shadow_joint_block(res)
+    assert block["import_limit_kw"] is None
+    assert block["import_limit_source"] == "unknown"
+    json.dumps(block)
+
+
+def _fig(cost, kwh, quarters):
+    return {"cost_eur": cost, "kwh": kwh, "quarters": quarters}
+
+
+def test_block_has_joint_side_and_assumptions() -> None:
+    res = sj.ShadowJointResult(
+        status="ok",
+        joint=_fig(1.5, 6.0, 3),
+        side=_fig(1.2, 6.0, 2),
+        assumptions={"charger_efficiency": 0.9, "wear_eur_per_dc_kwh": 0.02},
+    )
+    block = shadow_joint_block(res)
+    assert block["joint"] == {**_fig(1.5, 6.0, 3), "unknown_reason": None}
+    assert block["side"] == {**_fig(1.2, 6.0, 2), "unknown_reason": None}
+    assert block["assumptions"] == {
+        "charger_efficiency": 0.9,
+        "wear_eur_per_dc_kwh": 0.02,
+        "stored_energy_value_eur_kwh": None,
+        "reserve_floor_pct": None,
+    }
+
+
+def test_block_missing_comparison_is_null_with_closed_reason() -> None:
+    block = shadow_joint_block(sj.ShadowJointResult(status="ok"))
+    for key in ("joint", "side"):
+        assert block[key] == {
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "not_computed",
+        }
+    assert set(block["assumptions"].values()) == {None}
+
+
+def test_block_partial_and_unlisted_reason() -> None:
+    res = sj.ShadowJointResult(
+        status="ok",
+        joint={
+            **dict.fromkeys(("cost_eur", "kwh", "quarters")),
+            "unknown_reason": "no_price",
+        },
+        side={
+            "cost_eur": None,
+            "kwh": 2.0,
+            "quarters": 1,
+            "unknown_reason": "free text",
+        },
+    )
+    block = shadow_joint_block(res)
+    assert block["joint"]["unknown_reason"] == "no_price"
+    assert block["side"]["unknown_reason"] == "not_computed"
+    assert block["side"]["kwh"] == 2.0
+
+
+def test_joint_ev_kw_and_assumptions() -> None:
+    from types import SimpleNamespace as NS
+
+    plan = NS(
+        intents={
+            "ev": NS(kind="ev", kw=(0.0, 2.0, 4.0)),
+            "boiler": NS(kind="boiler", kw=(9.0, 9.0, 9.0)),
+        }
+    )
+    assert sj.joint_ev_kw(plan) == (0.0, 2.0, 4.0)
+    assert sj.joint_ev_kw(NS(intents={})) is None
+    problem = NS(
+        battery=NS(wear_eur_per_dc_kwh=0.03),
+        terminal=NS(slopes_eur_kwh=(0.1, 0.05)),
+        emergency_floor_frac=(0.1, 0.2),
+    )
+    assert sj.comparison_assumptions(problem, 0.9) == {
+        "charger_efficiency": 0.9,
+        "wear_eur_per_dc_kwh": 0.03,
+        "stored_energy_value_eur_kwh": 0.1,
+        "reserve_floor_pct": 20.0,
+    }
+    empty = sj.comparison_assumptions(NS(), None)
+    assert set(empty.values()) == {None}
+
+
+def test_block_has_only_numbers_and_closed_strings_no_entity_ids() -> None:
+    res = sj.ShadowJointResult(
+        status="ok",
+        joint=_fig(1.5, 6.0, 3),
+        side={
+            "cost_eur": None,
+            "kwh": None,
+            "quarters": None,
+            "unknown_reason": "no_price",
+        },
+        assumptions={"charger_efficiency": 0.9},
+    )
+    block = shadow_joint_block(res)
+    strings = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                strings.append(key)
+                walk(value)
+        elif isinstance(node, str):
+            strings.append(node)
+
+    walk(block)
+    assert all("." not in s and "/" not in s for s in strings)
+    assert {"no_price", "ok"} <= set(strings)
+
+
+def _ok(actual):
+    return sj.ShadowJointResult(status="ok", actual=actual)
+
+
+def test_block_actual_ok_holds_kwh_cost_and_quarters() -> None:
+    block = shadow_joint_block(
+        _ok({"kwh": 6.0, "cost_eur": 1.2, "quarters": 8, "unknown_reason": None})
+    )
+    assert block["actual"] == {
+        "kwh": 6.0,
+        "cost_eur": 1.2,
+        "quarters": 8,
+        "unknown_reason": None,
+    }
+
+
+def test_block_actual_cost_unknown_keeps_kwh_and_has_no_reason() -> None:
+    block = shadow_joint_block(
+        _ok({"kwh": 6.0, "cost_eur": None, "quarters": 8, "unknown_reason": None})
+    )
+    assert block["actual"]["kwh"] == 6.0 and block["actual"]["cost_eur"] is None
+    assert block["actual"]["unknown_reason"] is None
+
+
+@pytest.mark.parametrize(
+    "reason", ["no_energy_counter", "power_sensor_stale", "no_session"]
+)
+def test_block_actual_null_carries_its_reason(reason) -> None:
+    block = shadow_joint_block(
+        _ok({"kwh": None, "cost_eur": None, "quarters": None, "unknown_reason": reason})
+    )
+    assert block["actual"]["kwh"] is None
+    assert block["actual"]["unknown_reason"] == reason
+
+
+@pytest.mark.parametrize(
+    "raw", [None, "junk", {}, {"kwh": None, "unknown_reason": "x"}]
+)
+def test_block_actual_missing_or_unlisted_reason_is_joint_not_run(raw) -> None:
+    assert shadow_joint_block(_ok(raw))["actual"]["unknown_reason"] == "joint_not_run"
+
+
+@pytest.mark.parametrize(
+    "result", [None, sj.skipped("x"), sj.failed(ValueError()), object()]
+)
+def test_block_actual_joint_not_run_when_skipped_failed_or_missing(result) -> None:
+    actual = shadow_joint_block(result)["actual"]
+    assert actual["unknown_reason"] == "joint_not_run"
+    assert actual["kwh"] is None

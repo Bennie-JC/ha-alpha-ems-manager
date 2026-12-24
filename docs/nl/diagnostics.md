@@ -209,6 +209,7 @@ zon + netinkoop + ontlading  ≈  huisverbruik + lading + teruglevering
 | `tolerance_reason` | Waarom de toegestane marge zo groot is |
 | `failed_samples` vs `skipped_incoherent_samples` | Veel overgeslagen = een trage bron, geen fout |
 | `source_time_skew_seconds` | Zit dit tegen de 90 seconden aan, dan polt één bron veel langzamer |
+| `load_transition_failures` | Mislukte controles vlak na een sprong in het huisverbruik (meer dan 150 W sinds de vorige controle): meterverschil, hier geteld en niet meegeteld voor de waarschuwing. Een grof verschil telt wel mee. Ze staan onder `load_transition` in `failed_samples_by_regime` |
 
 **Een omgekeerd teken valt meteen op:** het verschil is dan tien tot twintig keer de
 toegestane marge. Een matige overschrijding wijst eerder op verschillende meetgrenzen in
@@ -249,7 +250,7 @@ zijn berekend: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`,
 `null` als de opgeslagen dag er geen heeft), `sections` (per bedrag een `assumptions_ref` naar dat
 blok en een eigen mismatch-vlag), `assumptions_mismatch` met `assumptions_mismatch_fields` (een
 bedrag legde een ander rendement of een andere slijtage vast dan het blok), `flags`
-(`assumptions_unrecorded` bij een oud record) en een `reason` als er niets is opgeslagen), `forecast_quality`
+(`assumptions_unrecorded` bij een oud record) en een `reason` als er niets is opgeslagen en een `planning_regret_drivers`-blok (alleen diagnostisch, nooit een haalbare besparing; de dagwaarde is de KPI): de top 5 kwartieren van de dag naar `forecast + model_threshold` als `quarter`, `forecast_eur`, `model_threshold_eur`, `planning_eur`, plus `top_share`, `quarters_total` en `planning_total_eur`; `null` als de split niet berekend is), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
 Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
 
@@ -305,6 +306,22 @@ profiel is ontdekt, en als de entry niet geladen is.
 
 ---
 
+## Waarom is de integratie voor het laatst herladen? (blok `last_reload_reason`)
+
+**Kijk in:** `last_reload_reason`
+
+`reason` zegt waarom de entry voor het laatst is afgebroken en opnieuw opgezet:
+`options_update` (een wijziging van opties of data), `entry_reload` (een handmatige
+herlaadactie of een andere unload), `ha_stop` (Home Assistant stopte) of `startup`
+(niets vastgelegd). `changed_keys` somt de gesorteerde namen, nooit de waarden, van de
+gewijzigde instellingen op en is leeg tenzij de reden `options_update` is. `at` is de
+UTC-tijd van die setup. `start` is `warm` als de unload in hetzelfde Home
+Assistant-proces gebeurde en `cold` na een volledige herstart. De reden staat in de
+herstartmarker, dus na een volledige herstart toont hij nog `ha_stop` met `start: cold`.
+Hij wordt alleen hier getoond en geeft geen melding.
+
+---
+
 ## Wat is het health-blok?
 
 Het `health`-blok vat de installatiecontroles samen: `status` (`ok`, `warning` of
@@ -342,6 +359,24 @@ is elke waarde behalve `regime_today` `null`.
 | `next_year_unconfirmed_kinds` | Gesorteerde profielvelden van volgend jaar die aangekondigd maar niet bevestigd zijn; `null` vóór de eerste run. |
 | `next_year_ready` | `true` alleen als het profiel van volgend jaar bevestigd is (door de gebruiker of de catalogus), geen veld ontbreekt of onbevestigd is en de wettelijke velden bevestigd zijn; `null` vóór de eerste run. |
 | `next_year_block_reason` | Waarom volgend jaar niet gereed is: `none`, `kind_missing`, `kind_unconfirmed` of `profile_unconfirmed` (in die volgorde van voorrang); `null` vóór de eerste run. |
+
+## Waaruit bestaat de inkoopprijs?
+
+Het `price`-blok bevat een `import_price_breakdown`-blok naast `tariff_gate`. Het splitst
+de inkoopprijs van het huidige kwartier in zijn delen. Het is alleen-lezen en wijzigt geen
+prijs. De delen volgen de formule van de prijssensor
+`(markt + inkoopopslag + energiebelasting) * (1 + btw)`. Zonder geprijsd huidig kwartier of
+leveranciersprofiel zijn de waarden `null` en geeft `reason` de reden.
+
+| Sleutel | Betekenis |
+|---|---|
+| `market` | Marktprijs van het huidige kwartier (EUR/kWh, excl. btw). |
+| `purchase_markup_excl_vat` | De inkoopopslag van de leverancier excl. btw; een opslag incl. btw ingevoerd wordt gedeeld door 1 + btw. |
+| `purchase_markup_basis` | Hoe de opslag in het profiel is ingevoerd: `excl_vat`, `incl_vat`, `mixed` of `null`. |
+| `energy_tax_excl_vat` | Energiebelasting van de lokale datum, excl. btw. |
+| `vat_rate` | Het btw-tarief dat één keer over de som wordt gelegd, bijvoorbeeld `0.21`. |
+| `import_price` | Inkoopprijs van het huidige kwartier, de waarde van de prijssensor. |
+| `reason` | `null` bij een volledig blok, anders `no_priced_current_quarter`, `no_import_price_current_quarter`, `no_supplier_profile` of `error:<Uitzonderingsnaam>`. |
 
 ---
 
@@ -383,6 +418,9 @@ Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at
 
 Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `retention_days`, 400) en hun sommen. `rows` heeft één item per afgesloten dag: `date`, `version`, de geldvelden, `cycles`, `efficiency_source` en `reasons` (waarom een veld `null` is). `aggregates` heeft vier groepen, `week` (ISO), `month`, `year` en `version`, elk per periode of versie met opgetelde velden plus `days` en `complete_days`. Rijen bevatten geen entiteits-id's of adressen. Zonder store of zonder afgesloten dagen is `rows` leeg en zegt `reason` waarom.
 
+
+Het blok `decision_days` toont de compacte beslisrijen van de nieuwste afgesloten dagen, één per dag, geschreven bij dagafsluiting en later aangevuld als er meer gegevens zijn (een gevuld veld wordt nooit overschreven). Velden: `schema` (nummer van de rij-indeling), `retention_days` (120, de store bewaart minstens `min_retention_days`, 90), `max_bytes` (maximale documentgrootte), `rows_stored`, `bytes_estimate`, `read_only` (het opgeslagen bestand was onleesbaar en blijft onaangeroerd), `refused_rows` (rijen geweigerd om de grootte), `rows` (de nieuwste 90 rijen) en `reason`. Elke rij heeft `date`, `schema`, `planned_charge_kwh`, `executed_charge_kwh`, `planned_discharge_kwh`, `executed_discharge_kwh` (kWh), `deviation_quarters`, `minutes_below_reserve`, `lowest_soc_pct`, `missed_eur`, `unnecessary_eur`, `cycles`, `wear_eur`, `net_result_eur`, `load_forecast_bias_pct`, `load_forecast_wape_pct`, `pv_forecast_bias_pct`, `pv_forecast_wape_pct` (bias en WAPE van verbruiks- en PV-voorspelling), `regime`, `tariff`, `signals`, `regret_categories` en `reasons`. Een waarde zonder bron is `null` en `reasons` noemt de redencode; nooit 0. Rijen bevatten alleen datums, getallen en korte codes. Zonder store is `rows` leeg en zegt `reason` waarom.
+
 Rijen hebben schema 2. Twee opgeslagen rijvelden voeden de onderstaande blokken: `hindsight_cost_eur` (de theoretische kosten van de dag) en `fault_causes` (uitvoeringskosten in EUR per foutoorzaak: `not_commanded`, `not_executed`, `discharged_instead`). Rijen van vóór schema 2 hebben `null` (of een lege `fault_causes`) met een reden in `reasons`; ze worden nooit als 0 gelezen.
 
 `finance_days.return_levels` zet drie niveaus van dezelfde dag naast elkaar, voor de bereiken `day`, `last_7_days` en `month`:
@@ -416,6 +454,21 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 | `reason` | Waarom er geen oorzaken zijn, of `null`. |
 
 `annualised_eur` is het gemiddelde in EUR per dag met de oorzaak maal 365: een extrapolatie van het venster, geen gemeten jaarcijfer. Een oorzaak is `flagged` als hij op minstens 2 dagen is gezien; voor de markering geldt geen EUR-drempel.
+
+Het blok `regret_attribution` toont waar de dagelijkse regret-euro's naartoe gingen, voor de laatste 7 afgesloten dagen. `days` heeft één item per dag met `date`, `regret_eur`, `forecast_load_eur`, `forecast_pv_eur`, `price_eur`, `non_executable_eur`, `execution_eur`, `model_eur`, `unknown_eur`, `unknown_share`, `status` (`computed` of `unavailable`) en `reason`. Een categorie die niet berekend is (bijvoorbeeld `non_executable` zonder signaal) en elk cijfer van een onbeschikbare dag is `null`, nooit 0. `unknown_share` is `unknown_eur` gedeeld door `regret_eur`. Zonder evidence-store of zonder data is `days` leeg en zegt `regret_attribution.reason` waarom.
+
+`regret_attribution.recurring` markeert categorieën die terugkomen, over de laatste 7 kalenderdagen eindigend op de nieuwste dag:
+
+| Veld | Betekenis |
+| --- | --- |
+| `window_days` | Lengte van het kalendervenster (7). |
+| `min_days` | Aantal dagen dat een categorie gezien moet zijn om gemarkeerd te worden (2). |
+| `days_in_window` | Dagen met een opgeslagen attributie in het venster. |
+| `days_unknown` | Dagen met een onbeschikbare attributie of een `unknown`-aandeel boven 50%; ze tellen als onbekend, nooit als 0. |
+| `categories` | Eén item per categorie met een positief bedrag: `category`, `days_with_category`, `total_eur`, `mean_eur_per_day`, `annualised_eur` en `flagged`. |
+| `reason` | Waarom er geen categorieën zijn, of `null`. |
+
+Alleen `forecast_load`, `forecast_pv`, `price`, `non_executable` en `execution` kunnen gemarkeerd worden; `model` en `unknown` worden getoond maar nooit gemarkeerd. `annualised_eur` is een extrapolatie van het venstersgemiddelde maal 365, geen gemeten jaarcijfer.
 
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
@@ -622,7 +675,7 @@ Aanwezig zolang EV-planning aan staat. Naast de planvelden (`intent`, `planned_k
 
 ## Wat zouden EV, boiler en batterij samen doen? (`ev_shadow_joint`-blok)
 
-Alleen aanwezig als de optie `ev_shadow_joint_enabled` aan staat. `status` is `ok`, `skipped` (met een `reason`, bijvoorbeeld `not_run` vóór de eerste berekening) of `failed` (met de foutklasse als `reason` en zonder waarden). Bij `ok` bevat het `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count` en `need_source`. Het is een tweede, alleen-lezen berekening naast het uitgevoerde plan: het verandert `planned_net_cost` en alle regelwaarden nooit.
+Alleen aanwezig als de optie `ev_shadow_joint_enabled` aan staat. `status` is `ok`, `skipped` (met een `reason`, bijvoorbeeld `not_run` vóór de eerste berekening) of `failed` (met de foutklasse als `reason` en zonder waarden). Bij `ok` bevat het `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count`, `need_source`, `import_limit_kw` en `import_limit_source`. `import_limit_kw` is de netafname-limiet die de berekening kreeg via de optie `ev_grid_import_limit_kw` (`import_limit_source` is dan `option`); zonder die optie is het `null` en de bron `unknown`, en wordt er geen limiet aangenomen. De ontdekte `connection_limit_kw` wordt niet gebruikt. Verder `joint` en `side`: het gezamenlijke plan en het zijplan (goedkoopste kwartieren, zonder batterij en PV) geprijsd op dezelfde prijsreeks, horizon en stap: elk heeft `cost_eur`, `kwh` (netzijde) en `quarters` (laadkwartieren), of `null` met een `unknown_reason` (`no_plan`, `no_price` of `not_computed`), nooit een gok. `assumptions` toont de gedeelde getallen: `charger_efficiency`, `wear_eur_per_dc_kwh`, `stored_energy_value_eur_kwh` en `reserve_floor_pct` (`null` als niet ingesteld). `actual` is de werkelijke lading van de huidige of laatst geregistreerde EV-sessie: `kwh`, `cost_eur` en `quarters` (laadkwartieren). De kWh komen van de energieteller-rol als die leesbaar is, anders van het geïntegreerde vermogen van de sessie als de vermogenssensor vers is. `cost_eur` is die kWh maal de gemiddelde marktprijs van de sessiekwartieren en is `null` als een kwartier geen prijs heeft. Zijn de kWh niet te weten, dan zijn de cijfers `null` en is `unknown_reason` een van `no_energy_counter` (geen teller en geen vers vermogen), `power_sensor_stale` (geen teller en de vermogenssensor is verouderd; de verouderingsregel zelf is ongewijzigd), `no_session` of `joint_not_run` (het blok is `skipped` of `failed`, dus `actual` wordt niet berekend). `actual` is alleen-lezen en staat ook op `skipped`- en `failed`-blokken. De twee plannen verschillen bewust (het zijplan negeert PV en batterij): lees de cijfers als twee prijzen voor dezelfde lading, niet als besparing. Het is een tweede, alleen-lezen berekening naast het uitgevoerde plan: het verandert `planned_net_cost` en alle regelwaarden nooit.
 
 ## Wat er níet in de diagnostiek staat
 

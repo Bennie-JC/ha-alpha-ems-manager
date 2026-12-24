@@ -32,6 +32,8 @@ from .data_provider.reasons import (
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
     REASON_COMPARISON_DISABLED,
+    REASON_DESTINATION_EXPLANATION_MISSING,
+    REASON_EV_SHADOW_ONLY,
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
@@ -43,6 +45,7 @@ from .data_provider.reasons import (
     REASON_NO_DAY_SCORED_YET,
     REASON_NO_DECISION_YET,
     REASON_NO_DEFERRABLE_DEVICE,
+    REASON_NO_EV_SPEC,
     REASON_NO_FLOWS_YET,
     REASON_NO_HEALTH_CHECK_YET,
     REASON_NO_INVESTMENT,
@@ -69,7 +72,10 @@ from .data_provider.reasons import (
     REASON_PATTERN_UNRELIABLE,
     REASON_PLAN_NOT_AVAILABLE,
     REASON_PRICE_CALCULATION_FAILED,
+    REASON_RECOGNITION_NOT_OK,
     REASON_SEALING_PENDING,
+    REASON_SHADOW_JOINT_FAILED,
+    REASON_SHADOW_JOINT_PENDING,
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
@@ -339,6 +345,29 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_EV_SHADOW_ONLY: (
+        "EV charging is only planned in shadow mode, so the live plan holds no "
+        "EV need. See the EV charge plan sensor."
+    ),
+    REASON_RECOGNITION_NOT_OK: (
+        "The shadow joint plan was skipped because the EV charging pattern is not "
+        "recognised reliably yet, so there is no destination to explain."
+    ),
+    REASON_NO_EV_SPEC: (
+        "The shadow joint plan was skipped because no EV charger specification is "
+        "known, so there is no destination to explain."
+    ),
+    REASON_SHADOW_JOINT_FAILED: (
+        "The shadow joint calculation failed, so there is no destination to explain."
+    ),
+    REASON_SHADOW_JOINT_PENDING: (
+        "The shadow joint calculation has not produced a result yet, so there is no "
+        "destination to explain."
+    ),
+    REASON_DESTINATION_EXPLANATION_MISSING: (
+        "The shadow joint result is ok, but the prices needed to explain the "
+        "destination are missing."
+    ),
     REASON_BOILER_INVALID_OPTIONS: (
         "The boiler planning options are invalid, so the boiler is not planned."
     ),

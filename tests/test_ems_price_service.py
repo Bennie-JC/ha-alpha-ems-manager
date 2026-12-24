@@ -435,10 +435,108 @@ async def test_unpublished_tomorrow_is_not_all_sources_down() -> None:
     client = FakeClient({"nordpool": None, "energy-charts": None})
     service = svc.PriceService(store, client)
     status = await service.async_refresh(_local(11))
-    assert status.failures == 1  # tomorrow still counts as a failed refresh
+    assert status.failures == 1  # 503 for tomorrow is a real error
     assert not status.all_sources_down
     assert service.fallback_history == ()
     assert service.source_health[0].consecutive_failures == 1
+
+
+async def test_not_published_tomorrow_keeps_window_cadence() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": NO_CONTENT, "energy-charts": NOT_FOUND})
+    service = svc.PriceService(store, client)
+    for minute in (0, 15, 30, 45):
+        now = _local(14, minute)
+        status = await service.async_refresh(now)
+        assert status.failures == 0
+        expected = svc.next_attempt(
+            now, (TODAY,), 0, min_interval_s=svc.DEFAULT_MIN_INTERVAL_S
+        )
+        assert status.next_attempt == expected
+    assert service.failures == 0
+
+
+async def test_real_error_after_not_published_backs_off() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": NO_CONTENT, "energy-charts": NOT_FOUND})
+    service = svc.PriceService(store, client)
+    assert (await service.async_refresh(_local(14))).failures == 0
+    client.bodies.update({"nordpool": "<html>", "energy-charts": None})
+    status = await service.async_refresh(_local(14, 30))
+    assert status.failures == 1
+    status = await service.async_refresh(_local(15))
+    assert status.failures == 2
+    assert status.next_attempt - _local(15) >= timedelta(seconds=120)
+
+
+async def test_mixed_real_error_today_and_not_published_tomorrow_counts() -> None:
+    mixed = [
+        svc.DayStatus(
+            TODAY, False, None, (("nordpool", False, "fetch failed: http_503"),)
+        ),
+        svc.DayStatus(TOMORROW, False, None, (("nordpool", False, "not_published"),)),
+    ]
+    assert svc._classify_missing(mixed, [TODAY, TOMORROW]) == "real_error"
+
+
+def _status(day: date, *reasons: str, ok: bool = False) -> svc.DayStatus:
+    return svc.DayStatus(day, False, None, tuple(("nordpool", ok, r) for r in reasons))
+
+
+def test_classify_missing_rules() -> None:
+    days = [TODAY]
+    assert svc._classify_missing([_status(TODAY, "min_interval")], days) == "held"
+    assert (
+        svc._classify_missing([_status(TODAY, "nordpool: not_published")], days)
+        == "not_published"
+    )
+    assert (
+        svc._classify_missing([_status(TODAY, "min_interval", "not_published")], days)
+        == "not_published"
+    )
+    assert (
+        svc._classify_missing([_status(TODAY, "unparseable:X", "not_published")], days)
+        == "real_error"
+    )
+    # no attempt record at all (exception / refused store) is a real error
+    assert svc._classify_missing([svc.DayStatus(TODAY, False)], days) == "real_error"
+    assert svc._classify_missing([], days) == "real_error"
+    # an ok attempt that still produced no day is a real error
+    assert svc._classify_missing([_status(TODAY, None, ok=True)], days) == "real_error"
+    both = [_status(TODAY, "min_interval"), _status(TOMORROW, "not_published")]
+    assert svc._classify_missing(both, [TODAY, TOMORROW]) == "not_published"
+
+
+async def test_min_interval_only_day_leaves_failures_unchanged() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": None, "energy-charts": None})
+    service = svc.PriceService(store, client)
+    await service.async_refresh(_local(13))
+    assert service.failures == 1
+    service._failures = 3
+
+    async def held(day, now):
+        return (
+            SimpleNamespace(
+                day=None,
+                attempts=[
+                    SimpleNamespace(source="nordpool", ok=False, reason="min_interval")
+                ],
+                plausibility=None,
+            ),
+            0,
+        )
+
+    service._select_day = held
+    status = await service.async_refresh(_local(13, 1))
+    assert status.failures == 3
+
+
+async def test_store_refusing_the_day_counts_as_failure() -> None:
+    store = FakeStore((TODAY,))
+    client = FakeClient({"nordpool": BAD, "energy-charts": BAD})
+    status = await svc.PriceService(store, client).async_refresh(_local(13))
+    assert status.failures == 1
 
 
 NO_CONTENT = FetchResult(ok=True, status=204, body="")

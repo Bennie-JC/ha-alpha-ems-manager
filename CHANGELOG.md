@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.97]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.97.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.97.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler, and the legionella protection is unchanged. The self-learning additions only measure and run in shadow: they never change the reserve, the write floor or the dispatch.
+
+### Fixed
+
+- Energy-balance monitor: a failed, non-gross check right after a house-load step (more than 150 W since the previous check) is attributed to the new `load_transition` regime. It no longer advances the consecutive-failure counter that gates the warning, and is counted in `load_transition_failures`. Sustained or gross imbalances still warn after the same three checks; the tolerance is unchanged. (#3676, #3678)
+- The LP and the plan use the rounded write floor, so no discharge below it is planned. (#3632)
+- `decision_reason` shows a hold at the reserve (`held_at_reserve`) instead of `discharge_high_price`. (#3631)
+- `next_planned_action` derives planned kWh and EUR from the LP plan over the action's own quarters, and names a later reserve-lowering `self_consume` discharge while the battery is held at the reserve. (#3634, #3612)
+- Price refresh: a `not_published` next day no longer adds to the failure backoff, and `next_attempt` is exposed. (#3633)
+- Tariff gate: any unconfirmed supplier profile reason reports status `missing`, never `announced`. (#3611)
+- The restart marker is deleted when the config entry is removed. (#3619, #3670)
+- EV shadow joint solve: it is no longer skipped when the extended dispatch gate is open. (#3646, #3663)
+- Expected EV need sensor says `ev_shadow_only` instead of `not_planned` while EV runs in shadow stage. (#3690)
+- Destination explanation sensor stays available with state `unknown` and a reason attribute while the shadow joint result is not ok. (#3692)
+- The 2.11 to 2.12 config entry migration stores `ev_control_stage` explicitly as `shadow` when it is absent. (#3623)
+
+### Diagnostics and sensors
+
+- `last_reload_reason` records why the integration last unloaded and set up (in memory). (#3618, #3625)
+- Price diagnostics add `source_in_use`, naming the price source the EMS really uses. (#3615, #3622)
+- Diagnostics add `import_price_breakdown` for the current quarter, with the VAT basis of the purchase markup. (#3691)
+- The emergency postcode option is redacted in the entry and options blocks. (#3616, #3638)
+- The decision-destination sensor shows the boiler alternative's EUR/kWh. (#3624)
+- Diagnostics expose the top planning-regret quarters of the last closed day. (#3626)
+- Shadow joint diagnostics: the grid import limit and its source (#3671), a comparison of the joint plan and the side plan on equal assumptions (#3673), and the actual charge of the session with null reasons (#3675).
+- The flex route's load bias correction has its own reason code instead of a silent `below_minimum_evidence`. (#3644)
+- Forecast quality metrics show the real number of days behind the 7d and 30d windows and name each system's basis. (#3645)
+
+### Self-learning foundation (measurement and shadow only)
+
+- Per-day load forecast alignment (LP load against actual base load) for the last 7 closed days (`load_alignment`). (#3643)
+- One leading load-forecast metric with honest 7/14/30-day windows (`load_forecast_metric`). (#3665)
+- Seven-day double-counting verdict for the LP load series (`load_double_count_check`). (#3658, #3672)
+- Regret attribution: a pure module that splits each quarter's regret into forecast load/PV, price, non-executable, execution, model and unknown (#3664), computed at day close and stored as an `attribution` section (#3667), with a per-day category summary and a recurring-category flag (2 or more days within 7) (#3669).
+- A new persistent decision-day store (90+ day retention, hard size cap, version guard) (#3666), a compact decision row with regret categories and bias/WAPE (#3668), one row per closed day written at day close with late completion, and a `decision_days` diagnostics block (#3674).
+- Passive bias-evidence collector for the flex route (`bias_evidence`); the correction stays inactive. (#3677)
+- Forecast-error storage: the per-day sum of actuals in the champion trend and `missed_forecast_eur` in the finance day rows. (#3679)
+- `performance_windows` diagnostics for 7/14/30 days from existing daily finance rows (#3680), with forecast-error KPIs (load and PV bias/WAPE, forecast share of regret) (#3681).
+
+### Docs and tooling
+
+- The dispatch HOLD fallback is removed from `docs/ems-ng` and the reserve-based hold is described. (#3636)
+- Diagnostics and learning-limits docs (EN and NL) describe the new blocks.
+- `scripts/aarch64_wheel_check.py`: static aarch64 musl wheel and ELF check for the highspy pin. (#3689)
+
+### Tests
+
+- Self-learning diagnostics never loosen the reserve, the floor or the dispatch. (#3662, #3682)
+- Flaky test repaired: `tests/test_beta38_authority_does_not_shield.py::test_a_safety_hazard_still_stops_an_opened_row[grid_charge]`. (#3617)
+
 ## [1.0.0-beta.96]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.96.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.96.md). All proof is synthetic; practice proof follows after installation. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler, and the legionella protection is unchanged.

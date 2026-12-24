@@ -601,9 +601,85 @@ async def test_diagnostics_forecast_error_trend_has_no_raw_series(
     ]
     assert block["active"] == {"pv": "pv_correction"}
     entry = block["quantities"]["pv"]["pv_correction"]
-    assert entry["7d"] == {"mae_kwh": 2.0, "samples": 24}
+    assert entry["7d"] == {
+        "mae_kwh": 2.0,
+        "samples": 24,
+        "days": 3,
+        "span_days": 3,
+    }
     assert entry["weeks"] >= 1
     assert "days" not in entry and "weekly" not in entry
+
+
+async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        LOAD_CHAMPION_ID,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+    from custom_components.alpha_ems_manager.history_store import DayIndexRow
+
+    coordinator = setup_integration.runtime_data
+    today = dt_util.now().date()
+    for offset, (n, bias) in {
+        1: (96, 10.0),
+        2: (48, 4.0),
+        3: (96, -2.0),
+        0: (96, 50.0),
+    }.items():
+        coordinator.forecast_error_trend.record(
+            "load",
+            LOAD_CHAMPION_ID,
+            today - timedelta(days=offset),
+            ForecastScore(1.0, bias, 0, 0, 0, 0, n),
+        )
+    for offset, (pred, act, err) in {
+        1: (11, 10, 2),
+        2: (9, 10, 1.5),
+        3: (21, 20, 3),
+    }.items():
+        coordinator.history.days[today - timedelta(days=offset)] = DayIndexRow(
+            summary={"c": 96, "ps": pred, "as": act, "ae": err}
+        )
+    trend_before = coordinator.forecast_error_trend.to_dict()
+    runner_before = coordinator.data
+
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "load_forecast_metric"
+    ]
+    w = block["windows"]["7"]
+    assert (w["bias_pct"], w["wape_pct"], w["status"]) == (4.0, 16.25, "known")
+    assert block["cross_check"]["delta_pp"] == 1.5
+    assert coordinator.forecast_error_trend.to_dict() == trend_before
+    assert coordinator.data is runner_before
+
+
+async def test_diagnostics_double_count_check_uses_recorded_alignment_rows(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        double_count_verdict,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+    from tests.test_ems_load_alignment import _three_closed_days
+
+    # The helper runs its own event loop, so it goes through the executor.
+    recorded = await hass.async_add_executor_job(_three_closed_days)
+    rows = learned.load_alignment_rows(recorded)
+    coordinator = setup_integration.runtime_data
+    coordinator.load_alignment = recorded.load_alignment
+
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = report["load_double_count_check"]
+    assert block == double_count_verdict(rows)
+    assert block["days_valid"] == 3
+    assert block["verdict"] in {"consistent", "suspect"}
+    assert report["load_forecast_alignment"] == rows
 
 
 OUTAGE_KEYS = {
@@ -1536,3 +1612,12 @@ async def test_evidence_diagnostics_count_stored_findings(
     evidence = report["ems_runtime_store"]["evidence"]
     assert evidence["findings_quarter"] == 2
     assert evidence["findings_day"] == 1
+
+
+def test_decision_row_fields_are_documented() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import FIELDS
+
+    root = Path(__file__).resolve().parent.parent / "docs"
+    inventory = (root / "LEARNED_DATA_INVENTORY.md").read_text(encoding="utf-8")
+    for name in FIELDS:
+        assert f"`{name}`" in inventory, name
