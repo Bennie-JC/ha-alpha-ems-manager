@@ -41,7 +41,6 @@ from dataclasses import dataclass, replace
 from .alphaess_device import (
     DEADMAN_FALLBACK_MINUTES,
     DISPATCH_DEADMAN_MINUTES,
-    DISPATCH_MODE_PV_ONLY_CHARGE,
     DISPATCH_MODE_SOC_CONTROL,
 )
 from .const import (
@@ -460,41 +459,6 @@ def mode_for_situation(
     )
 
 
-def pv_surplus_stored_kw(
-    mode: int | None,
-    setpoint_kw: float,
-    pv_surplus_kw: float,
-    battery_headroom_kw: float,
-) -> float:
-    """Return the PV surplus kW the battery stores under a mode. Pure model.
-
-    ASSUMPTION, unconfirmed on the device: the community dispatch page
-    cited in docs/ems-ng/ALPHAESS_DISPATCH.md (NOT official AlphaESS
-    documentation) describes mode 2 at power 0 as pinning battery power at 0, so
-    PV surplus is exported, and mode 1 as charge-from-PV-only with discharge
-    blocked. The result is never negative: neither mode discharges.
-    """
-    surplus = max(pv_surplus_kw, 0.0)
-    headroom = max(battery_headroom_kw, 0.0)
-    if mode == DISPATCH_MODE_PV_ONLY_CHARGE:
-        return min(surplus, headroom)
-    if mode == DISPATCH_MODE_SOC_CONTROL:
-        # Power 0 pins the battery; a negative setpoint charges (grid or PV).
-        return min(surplus, headroom, max(-setpoint_kw, 0.0))
-    return 0.0
-
-
-def pv_store_value_eur(
-    stored_kwh: float, export_price: float, import_price: float
-) -> float:
-    """Return the value of PV stored instead of exported (test-only support).
-
-    Stored energy later displaces an import, so it is worth the import price,
-    while the exported alternative earns the export price.
-    """
-    return stored_kwh * (import_price - export_price)
-
-
 def deadman_minutes(previous: float | None, *, fallback: bool = False) -> float:
     """Return the duration to write so the vendor automation actually fires.
 
@@ -620,17 +584,6 @@ def export_rate_to_battery_kw(
     exactly the house load.
     """
     return house_load_kw - pv_kw + max(0.0, export_kw)
-
-
-def battery_rate_to_export_kw(
-    *, house_load_kw: float, pv_kw: float, battery_kw: float
-) -> float:
-    """Return the meter export a battery discharge of ``battery_kw`` produces.
-
-    The inverse of :func:`export_rate_to_battery_kw`, through the same identity, so
-    a battery-side ceiling can be expressed as the export it permits.
-    """
-    return max(0.0, battery_kw) - house_load_kw + pv_kw
 
 
 @dataclass(frozen=True, slots=True)

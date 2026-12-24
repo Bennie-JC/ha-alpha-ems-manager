@@ -23,7 +23,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
-    CONF_CONTROL_HORIZON_MINUTES,
     CONFIG_ENTRY_VERSION,
     CONTROL_HORIZON_MINUTES,
     CONTROL_MODE_TRIAL,
@@ -54,13 +53,14 @@ async def test_migrate_001_an_entry_carrying_the_withdrawn_key_still_loads(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, stored: int
 ) -> None:
     """MIGRATE-001. Every value the old selector offered still sets up cleanly."""
-    entry = await entry_with(hass, config_data, {CONF_CONTROL_HORIZON_MINUTES: stored})
+    entry = await entry_with(hass, config_data, {"control_horizon_minutes": stored})
 
     assert entry.state.recoverable is False or entry.runtime_data is not None
     assert entry.runtime_data is not None
     assert entry.version == CONFIG_ENTRY_VERSION
-    # The key is still there. Nothing rewrote the user's options.
-    assert entry.options[CONF_CONTROL_HORIZON_MINUTES] == stored
+    # Minor 13 moved the key into the retired container, value kept.
+    assert entry.options["_retired_options"]["control_horizon_minutes"] == stored
+    assert "control_horizon_minutes" not in entry.options
 
 
 async def test_migrate_002_a_stored_sixty_is_inert_at_the_control_intent(
@@ -75,7 +75,7 @@ async def test_migrate_002_a_stored_sixty_is_inert_at_the_control_intent(
 
     *Mutation: restore the reader and this asserts 20 against a published 60.*
     """
-    entry = await entry_with(hass, config_data, {CONF_CONTROL_HORIZON_MINUTES: 60})
+    entry = await entry_with(hass, config_data, {"control_horizon_minutes": 60})
     freeze_phase3_decision(entry.runtime_data)
 
     await hass.services.async_call(
@@ -105,8 +105,8 @@ async def test_migrate_003_an_entry_without_the_key_loads_on_the_constant(
     entry = await entry_with(hass, config_data, {})
 
     assert entry.runtime_data is not None
-    assert CONF_CONTROL_HORIZON_MINUTES not in entry.options
-    assert CONF_CONTROL_HORIZON_MINUTES not in entry.data
+    assert "control_horizon_minutes" not in entry.options
+    assert "control_horizon_minutes" not in entry.data
 
 
 async def test_migrate_004_the_config_entry_version_must_not_move(
@@ -125,7 +125,7 @@ async def test_migrate_004_the_config_entry_version_must_not_move(
 
     assert CONFIG_ENTRY_VERSION == 2
 
-    entry = await entry_with(hass, config_data, {CONF_CONTROL_HORIZON_MINUTES: 35})
+    entry = await entry_with(hass, config_data, {"control_horizon_minutes": 35})
     assert entry.version == CONFIG_ENTRY_VERSION
     assert await async_migrate_entry(hass, entry) is True
 
@@ -143,7 +143,7 @@ async def test_migrate_005_saving_control_options_leaves_the_stale_key_alone(
         hass,
         config_data,
         {
-            CONF_CONTROL_HORIZON_MINUTES: 45,
+            "control_horizon_minutes": 45,
             CONF_CONTROL_EXPORT_MARGIN_PERCENT: 10,
             "something_unknown": "keep me",
         },
@@ -157,7 +157,7 @@ async def test_migrate_005_saving_control_options_leaves_the_stale_key_alone(
         flow["flow_id"], {"next_step_id": "control"}
     )
     assert flow["step_id"] == "control"
-    assert CONF_CONTROL_HORIZON_MINUTES not in flow["data_schema"].schema
+    assert "control_horizon_minutes" not in flow["data_schema"].schema
 
     await hass.config_entries.options.async_configure(
         flow["flow_id"],
@@ -171,7 +171,8 @@ async def test_migrate_005_saving_control_options_leaves_the_stale_key_alone(
 
     # The change landed, the withdrawn key survived, and the unrelated key with it.
     assert entry.options[CONF_CONTROL_EXPORT_MARGIN_PERCENT] == 25
-    assert entry.options[CONF_CONTROL_HORIZON_MINUTES] == 45
+    assert entry.options["_retired_options"]["control_horizon_minutes"] == 45
+    assert "control_horizon_minutes" not in entry.options
     assert entry.options["something_unknown"] == "keep me"
 
 

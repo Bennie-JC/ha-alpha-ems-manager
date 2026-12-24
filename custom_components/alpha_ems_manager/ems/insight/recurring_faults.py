@@ -1,6 +1,7 @@
 """Recurring execution faults with their annualised value (pure).
 
-Per fault cause code (``FAULT_CAUSES``) the stored per-day cause values of the
+Per fault cause code (``FAULT_CAUSES``, including ``hold_leak``) the stored
+per-day cause values of the
 last 7 CALENDAR dates ending at the reference day are counted. A cause seen on
 at least ``RECURRING_MIN_DAYS`` days is ``flagged``. There is deliberately no
 EUR minimum: a small recurring cause is still a recurring cause.

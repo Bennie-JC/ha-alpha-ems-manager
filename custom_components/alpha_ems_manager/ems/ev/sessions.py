@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any, Final
 
 from .connection import ConnectionWindow
+from .plan_compare import PLAN_KEYS, sanitize_plan
 
 #: Most sessions kept (the newest by start time).
 MAX_SESSIONS: Final = 1000
@@ -66,6 +67,18 @@ class ChargeSession:
     charging_min: float | None = None
     soc_plug_in: float | None = None
     soc_unplug: float | None = None
+    #: Measured power profile (kW) of the run and the minutes from its first
+    #: power sample until the car's SoC reached 90 %; ``None`` when unknown.
+    power_avg_kw: float | None = None
+    power_p10_kw: float | None = None
+    power_max_kw: float | None = None
+    minutes_to_90pct: float | None = None
+    #: kWh of each consecutive interval of the run, starting at ``start``;
+    #: ``None`` for legacy sessions or runs longer than ``MAX_QUARTER_KWH``.
+    quarter_kwh: tuple[float, ...] | None = None
+    #: Snapshot of the planned values (see ``plan_compare.PLAN_KEYS``) kept
+    #: through re-folds and merges; ``None`` when no plan was captured.
+    plan: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = self._base_dict()
@@ -77,10 +90,18 @@ class ChargeSession:
             value = getattr(self, key)
             if value is not None:
                 out[key] = round(value, 1)
-        for key in ("soc_plug_in", "soc_unplug"):
+        for key in ("soc_plug_in", "soc_unplug", "minutes_to_90pct"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = round(value, 1)
+        for key in ("power_avg_kw", "power_p10_kw", "power_max_kw"):
+            value = getattr(self, key)
+            if value is not None:
+                out[key] = round(value, 3)
+        if self.quarter_kwh:
+            out["quarter_kwh"] = [round(k, 4) for k in self.quarter_kwh]
+        if self.plan:
+            out["plan"] = {k: self.plan[k] for k in PLAN_KEYS if k in self.plan}
         return out
 
     def _base_dict(self) -> dict[str, Any]:
@@ -114,6 +135,18 @@ def _moment(value: Any) -> datetime | None:
         return None
 
 
+#: Longest run (in intervals) whose per-interval energy is stored.
+MAX_QUARTER_KWH: Final = 96
+
+
+def _quarter_kwh(value: Any) -> tuple[float, ...] | None:
+    """A stored per-interval kWh list; ``None`` unless every entry is valid."""
+    if not isinstance(value, (list, tuple)) or not 0 < len(value) <= MAX_QUARTER_KWH:
+        return None
+    out = [_finite(v) for v in value]
+    return None if any(v is None for v in out) else tuple(out)  # type: ignore[arg-type]
+
+
 def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
     """The optional window fields of a stored dict; unknown stays ``None``."""
     plug_in = _moment(raw.get("plug_in"))
@@ -135,6 +168,12 @@ def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
         "charging_min": _finite(raw.get("charging_min")),
         "soc_plug_in": _soc(raw.get("soc_plug_in")),
         "soc_unplug": _soc(raw.get("soc_unplug")),
+        "power_avg_kw": _finite(raw.get("power_avg_kw")),
+        "power_p10_kw": _finite(raw.get("power_p10_kw")),
+        "power_max_kw": _finite(raw.get("power_max_kw")),
+        "minutes_to_90pct": _finite(raw.get("minutes_to_90pct")),
+        "quarter_kwh": _quarter_kwh(raw.get("quarter_kwh")),
+        "plan": sanitize_plan(raw.get("plan")),
     }
 
 
@@ -190,6 +229,22 @@ def prune_sessions(
     return ordered[-limit:] if limit > 0 else []
 
 
+def _run_quarter_kwh(
+    run: Sequence[tuple[datetime, float]], interval: timedelta
+) -> tuple[float, ...] | None:
+    """kWh per consecutive interval from the run start (a gap is 0 kWh)."""
+    if not run or interval.total_seconds() <= 0:
+        return None
+    first = run[0][0]
+    slots: dict[int, float] = {}
+    for moment, kwh in run:
+        slots[round((moment - first) / interval)] = kwh
+    count = max(slots) + 1
+    if count > MAX_QUARTER_KWH:
+        return None
+    return tuple(slots.get(i, 0.0) for i in range(count))
+
+
 def fold_sessions(
     samples: Sequence[tuple[datetime, float]],
     interval: timedelta,
@@ -226,6 +281,7 @@ def fold_sessions(
                     season_key(start),
                     run_end=run[-1][0] + interval,
                     charging_min=len(run) * interval.total_seconds() / 60.0,
+                    quarter_kwh=_run_quarter_kwh(run, interval),
                 )
             )
         run.clear()
@@ -247,8 +303,77 @@ def fold_sessions(
     return out
 
 
+#: SoC (percent) the ``minutes_to_90pct`` figure waits for.
+SOC_TARGET_PCT: Final = 90.0
+
+
+def power_profile(samples: Sequence[tuple[datetime, float]]) -> dict[str, float | None]:
+    """Average, 10th-percentile and maximum of ``(time, kW)`` samples.
+
+    Pure. Samples that are not finite or negative are ignored; without any the
+    three figures are ``None``. The percentile interpolates linearly.
+    """
+    values = sorted(v for v in (_finite(kw) for _, kw in samples) if v is not None)
+    if not values:
+        return {"power_avg_kw": None, "power_p10_kw": None, "power_max_kw": None}
+    pos = 0.1 * (len(values) - 1)
+    low = int(pos)
+    high = min(low + 1, len(values) - 1)
+    p10 = values[low] + (values[high] - values[low]) * (pos - low)
+    return {
+        "power_avg_kw": sum(values) / len(values),
+        "power_p10_kw": p10,
+        "power_max_kw": values[-1],
+    }
+
+
+def minutes_to_soc(
+    samples: Sequence[tuple[datetime, float]],
+    soc_points: Iterable[tuple[datetime, float]],
+    target: float = SOC_TARGET_PCT,
+) -> float | None:
+    """Minutes from the first power sample until the SoC reached ``target``.
+
+    Only SoC points from the first power sample on count. The figure is set
+    only when a point below ``target`` is followed by one at or above it; a car
+    that already started at or above ``target`` never crossed it, so ``None``.
+    """
+    if not samples:
+        return None
+    first = min(when for when, _ in samples)
+    below = False
+    for when, soc in sorted(soc_points, key=lambda p: p[0]):
+        if when < first or _soc(soc) is None:
+            continue
+        if soc < target:
+            below = True
+        elif below:
+            return _minutes(when - first)
+    return None
+
+
 def _minutes(delta: timedelta) -> float:
     return delta.total_seconds() / 60.0
+
+
+def attach_plan_snapshots(
+    sessions: Sequence[ChargeSession], snapshots: Mapping[str, Mapping[str, Any]]
+) -> tuple[list[ChargeSession], dict[str, Mapping[str, Any]]]:
+    """Give each plan-less session the snapshot keyed by its ISO ``plug_in``.
+
+    Returns ``(sessions, remaining)``. A matching key is consumed, also when
+    the session already carries a plan (that plan is left untouched).
+    """
+    remaining = dict(snapshots)
+    out: list[ChargeSession] = []
+    for item in sessions:
+        key = item.plug_in.isoformat() if item.plug_in is not None else None
+        if key is not None and key in remaining:
+            plan = remaining.pop(key)
+            if item.plan is None:
+                item = replace(item, plan=dict(plan))
+        out.append(item)
+    return out, remaining
 
 
 def attach_windows(
@@ -341,7 +466,7 @@ def merge_sessions(
 
     A session with a known window (``available_min``) replaces one with an
     unknown window; an unknown window never overwrites a known one. Otherwise
-    the newer (``new``) session wins.
+    the newer (``new``) session wins. A stored ``plan`` always survives.
     """
     by_start: dict[str, ChargeSession] = {}
     for item in stored:
@@ -355,16 +480,36 @@ def merge_sessions(
             and item.available_min is None
         ):
             continue
+        if old is not None and old.plan is not None and item.plan != old.plan:
+            # A stored plan is never wiped or replaced by a re-fold.
+            item = replace(item, plan=old.plan)
         by_start[key] = item
     return prune_sessions(by_start.values())
 
 
 def sessions_to_payload(
-    sessions: Iterable[ChargeSession], tracker: dict[str, Any] | None = None
+    sessions: Iterable[ChargeSession],
+    tracker: dict[str, Any] | None = None,
+    plan_snapshots: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"sessions": [s.to_dict() for s in prune_sessions(sessions)]}
     if tracker is not None:
         out["tracker"] = tracker
+    if plan_snapshots:
+        out["plan_snapshots"] = {k: dict(v) for k, v in plan_snapshots.items()}
+    return out
+
+
+def plan_snapshots_from_payload(raw: Any) -> dict[str, dict[str, Any]]:
+    """Stored plan snapshots keyed by ISO ``plug_in``; empty when absent."""
+    items = raw.get("plan_snapshots") if isinstance(raw, Mapping) else None
+    if not isinstance(items, Mapping):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, value in items.items():
+        plan = sanitize_plan(value)
+        if isinstance(key, str) and plan is not None:
+            out[key] = plan
     return out
 
 

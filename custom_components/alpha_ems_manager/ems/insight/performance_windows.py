@@ -15,16 +15,32 @@ The forecast-error KPIs (load and PV bias and WAPE) read the champion error
 trend over the same closed days and do not depend on the finance assumptions.
 ``forecast_regret_share`` uses the equal-assumption rows. A day without an
 actual sum (old shape) or a row without ``missed_forecast_eur`` is not counted.
+
+``settled_holds`` (per window, next to ``kpis``) sums the settled hold decisions
+of the stored decision rows: ``count`` and ``total_eur`` (sum of
+``settlement_eur``). Only holds with a settlement value count, only days that
+carry one are used (never read as 0 EUR), and with fewer than
+``PERFORMANCE_MIN_DAYS`` such days the value is ``None`` with a reason. This
+block does not depend on the finance assumptions.
+
+``cycles`` (per window, next to ``kpis``) reads the cycle fields of the finance
+rows: ``count``, ``total_net_yield_eur`` and ``average_net_yield_eur`` (total
+over the count). Days without cycle data are not used; with fewer than
+``PERFORMANCE_MIN_DAYS`` such days the value is ``None`` with a reason. A
+window with unsettled cycles keeps the count and gives the yield figures
+``None`` (``yield_reason``). It does not depend on the finance assumptions.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from datetime import date, timedelta
+from collections.abc import Callable, Iterable, Mapping
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
+from ..ev.plan_compare import compare_session, session_actual_cost
 from ..forecast.error_trend import LOAD_CHAMPION_ID, PV_CORRECTION_ID, ErrorTrend
 from .day_history import FinanceDay
+from .hold_settlement import decode_settlement
 from .recurring_faults import recurring_faults
 
 PERFORMANCE_WINDOWS = (7, 14, 30)
@@ -52,6 +68,16 @@ FORECAST_KPIS = (
 _CHAMPIONS = (("load", LOAD_CHAMPION_ID), ("pv", PV_CORRECTION_ID))
 
 RecurringFn = Callable[..., dict[str, Any]]
+
+#: KPI name -> (``compare_session`` metric, key of its value). Means of the
+#: delta (actual minus planned) over the compared sessions of a window.
+EV_SESSION_KPIS = {
+    "kwh_delta_mean": ("kwh", "delta"),
+    "max_kw_delta_mean": ("max_kw", "delta"),
+    "cost_eur_delta_mean": ("cost_eur", "delta"),
+    "kwh_per_pct_delta_mean": ("kwh_per_pct", "delta"),
+    "kwh_per_pct_delta_pct_mean": ("kwh_per_pct", "delta_pct"),
+}
 
 
 def _kpi(value: Any, n_days: int, reason: str | None) -> dict[str, Any]:
@@ -139,7 +165,158 @@ def _regret_share(days: list[FinanceDay]) -> dict[str, Any]:
     return _kpi(round(sum(f for f, _ in pairs) / total, 4), len(pairs), None)
 
 
+def _settled_holds(
+    hold_days: dict[date, list[float]], first: date, last: date
+) -> dict[str, Any]:
+    """Count and total settled value of the holds on days within the window."""
+    values = [v for d, vs in hold_days.items() if first <= d <= last for v in vs]
+    n_days = sum(1 for d, vs in hold_days.items() if first <= d <= last and vs)
+    if n_days == 0:
+        return _unknown("not_recorded")
+    if n_days < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days", n_days)
+    return _kpi(
+        {"count": len(values), "total_eur": round(sum(values), 4)}, n_days, None
+    )
+
+
+def _hold_days(decision_rows: Iterable[Mapping[str, Any]]) -> dict[date, list[float]]:
+    """Per day the settlement values of the settled holds (unsettled ones skipped)."""
+    out: dict[date, list[float]] = {}
+    for row in decision_rows:
+        try:
+            day = date.fromisoformat(row["date"])
+            holds = row.get("holds")
+            if not isinstance(holds, (list, tuple)):
+                continue
+            values = []
+            for raw in holds:
+                settled = decode_settlement(raw)
+                if settled is not None and settled.settlement_eur is not None:
+                    values.append(settled.settlement_eur)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+        if values:
+            out[day] = values
+    return out
+
+
+def hold_counts(row: Mapping[str, Any]) -> tuple[list[float], int] | None:
+    """Settlement values and the unknown count of one decision row's holds.
+
+    A hold without a settlement value (unsettled, with a reason) is counted as
+    unknown, never as 0 EUR. ``None`` for an unreadable row or without holds.
+    """
+    try:
+        day_holds = row.get("holds")
+        if not isinstance(day_holds, (list, tuple)) or not day_holds:
+            return None
+        date.fromisoformat(row["date"])
+        values: list[float] = []
+        unknown = 0
+        for raw in day_holds:
+            settled = decode_settlement(raw)
+            if settled is not None and settled.settlement_eur is not None:
+                values.append(settled.settlement_eur)
+            else:
+                unknown += 1
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    return values, unknown
+
+
+def _hold_kpi(
+    decision_rows: Iterable[Mapping[str, Any]], first: date, last: date
+) -> dict[str, Any]:
+    """Mean settlement, holds counted and holds unknown within the window."""
+    values: list[float] = []
+    unknown = 0
+    n_days = 0
+    for row in decision_rows:
+        counts = hold_counts(row)
+        if counts is None or not first <= date.fromisoformat(row["date"]) <= last:
+            continue
+        n_days += 1
+        values.extend(counts[0])
+        unknown += counts[1]
+    if n_days == 0:
+        return _unknown("no_reference_day")
+    if not values:
+        return _unknown("all_holds_unsettled", n_days)
+    return _kpi(
+        {
+            "mean_eur": round(sum(values) / len(values), 4),
+            "holds": len(values),
+            "unknown": unknown,
+        },
+        n_days,
+        None,
+    )
+
+
+def _cycle_kpi(rows: dict[date, FinanceDay], first: date, last: date) -> dict[str, Any]:
+    """Settled charge cycles in the window: count, total and average net yield.
+
+    Only days that carry cycle data (``cycle_count`` is not ``None``) are used;
+    a day without it is never read as zero cycles. A day whose cycles are not
+    all settled makes the yield figures unknown (``yield_reason``), the count
+    stays known.
+    """
+    days = [
+        d
+        for day, d in rows.items()
+        if first <= day <= last and d.cycle_count is not None
+    ]
+    if not days:
+        return _unknown("not_recorded")
+    if len(days) < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days", len(days))
+    count = sum(int(d.cycle_count or 0) for d in days)
+    unsettled = any(
+        (d.cycle_count or 0) > 0 and d.cycle_net_yield_eur is None for d in days
+    )
+    total: float | None = None
+    average: float | None = None
+    reason: str | None = None
+    if unsettled:
+        reason = "cycles_unsettled"
+    else:
+        total = round(sum(d.cycle_net_yield_eur or 0.0 for d in days), 4)
+        if count:
+            average = round(total / count, 4)
+        else:
+            reason = "no_cycles"
+    return _kpi(
+        {
+            "count": count,
+            "total_net_yield_eur": total,
+            "average_net_yield_eur": average,
+            "yield_reason": reason,
+        },
+        len(days),
+        None,
+    )
+
+
 def _window(
+    rows: dict[date, FinanceDay],
+    today: date,
+    size: int,
+    recurring_fn: RecurringFn,
+    trend: ErrorTrend | None = None,
+    hold_days: dict[date, list[float]] | None = None,
+    decision_rows: Iterable[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    block = _finance_window(rows, today, size, recurring_fn, trend)
+    last = today - timedelta(days=1)
+    first = today - timedelta(days=size)
+    block["settled_holds"] = _settled_holds(hold_days or {}, first, last)
+    block["hold_settlement"] = _hold_kpi(decision_rows, first, last)
+    block["cycles"] = _cycle_kpi(rows, first, last)
+    return block
+
+
+def _finance_window(
     rows: dict[date, FinanceDay],
     today: date,
     size: int,
@@ -213,13 +390,83 @@ def _window(
     return block
 
 
+def _local_date(value: Any, tz: tzinfo | None) -> date | None:
+    """Local calendar date of ``value`` in ``tz`` (the module stays HA-free)."""
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is not None and tz is not None:
+        value = value.astimezone(tz)
+    return value.date()
+
+
+def ev_session_kpis(
+    sessions: Iterable[Any] | None,
+    today: date,
+    size: int,
+    prices: Mapping[datetime, float] | None,
+    tz: tzinfo | None = None,
+) -> dict[str, Any]:
+    """Planned-versus-actual means of the EV sessions that started in a window.
+
+    A session belongs to the window by the local date of ``session.start``
+    within the closed days ``today - size .. today - 1``. A KPI is the mean of
+    the delta over the sessions where it is known; with fewer than
+    ``PERFORMANCE_MIN_DAYS`` such sessions it is ``unknown`` (``n_days`` counts
+    the compared sessions). Pure and read-only; never raises.
+    """
+    first = today - timedelta(days=size)
+    last = today - timedelta(days=1)
+    in_window: list[Any] = []
+    for session in sessions or ():
+        day = _local_date(getattr(session, "start", None), tz)
+        if day is not None and first <= day <= last:
+            in_window.append(session)
+    with_plan = [s for s in in_window if getattr(s, "plan", None)]
+    values: dict[str, list[float]] = {name: [] for name in EV_SESSION_KPIS}
+    for session in with_plan:
+        try:
+            cost, basis = session_actual_cost(session, prices)
+            cmp = compare_session(session, actual_cost_eur=cost, cost_basis=basis)
+        except Exception:
+            continue
+        for name, (metric, key) in EV_SESSION_KPIS.items():
+            value = cmp.get(metric, {}).get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                values[name].append(float(value))
+    if not in_window:
+        reason = "no_sessions_in_window"
+    elif not with_plan:
+        reason = "no_plan_in_window"
+    else:
+        reason = "insufficient_sessions"
+    kpis: dict[str, Any] = {}
+    for name, found in values.items():
+        if len(found) < PERFORMANCE_MIN_DAYS:
+            kpis[name] = _unknown(reason, len(found))
+        else:
+            kpis[name] = _kpi(round(sum(found) / len(found), 4), len(found), None)
+    return {"sessions": len(in_window), "with_plan": len(with_plan), "kpis": kpis}
+
+
 def build_performance_windows(
     finance_days: Iterable[FinanceDay],
     today: date,
     recurring_fn: RecurringFn = recurring_faults,
     trend: ErrorTrend | None = None,
+    decision_rows: Iterable[Mapping[str, Any]] = (),
+    ev_sessions: Iterable[Any] | None = None,
+    prices: Mapping[datetime, float] | None = None,
+    tz: tzinfo | None = None,
 ) -> dict[str, Any]:
-    """Per window 7/14/30: coverage, exclusions and the ten KPIs.
+    """Per window 7/14/30: coverage, exclusions, the ten KPIs and settled holds.
+
+    ``ev_sessions`` and ``prices`` feed the sibling ``ev_sessions`` block of
+    each window (see ``ev_session_kpis``); it is never part of ``kpis``.
+    ``tz`` is the local zone that dates a session start (the caller passes the
+    Home Assistant zone); without it the start's own date is used.
+
+    ``decision_rows`` are the stored decision rows (dicts with ``date`` and
+    ``holds``); without them ``settled_holds`` is ``unknown``.
 
     ``trend`` is the champion error trend (read-only); without it the
     forecast-error KPIs are ``unknown`` with reason ``not_recorded``.
@@ -230,7 +477,14 @@ def build_performance_windows(
             rows[date.fromisoformat(d.date)] = d
         except (TypeError, ValueError, AttributeError):
             continue
-    return {
-        str(size): _window(rows, today, size, recurring_fn, trend)
-        for size in PERFORMANCE_WINDOWS
-    }
+    decision_rows = list(decision_rows or ())
+    hold_days = _hold_days(decision_rows)
+    sessions = list(ev_sessions or ())
+    out: dict[str, Any] = {}
+    for size in PERFORMANCE_WINDOWS:
+        block = _window(
+            rows, today, size, recurring_fn, trend, hold_days, decision_rows
+        )
+        block["ev_sessions"] = ev_session_kpis(sessions, today, size, prices, tz)
+        out[str(size)] = block
+    return out

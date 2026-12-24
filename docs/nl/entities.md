@@ -205,8 +205,8 @@ Toelichting:
   afgevlakt; een kwartier `self_consume` houdt zijn negatieve waarde (de batterij dekt
   het huisverbruik).
 - **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
-  `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price`, `action` en `reason`. `reason` is null bij een uitvoerbaar kwartier; een
+  `start`, `soc_start_pct`, `soc_start_kwh`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
+  `export_kw`, `import_price`, `export_price`, `action` en `reason`. `soc_pct` en `soc_kwh` zijn de DC-stand aan het EINDE van het kwartier (attribuut `soc_basis` is `end_of_quarter_dc`); `soc_start_pct` en `soc_start_kwh` zijn de stand aan het begin (de gemeten SoC voor de eerste rij, anders het einde van de vorige rij). `reason` is null bij een uitvoerbaar kwartier; een
   export onder de minimale levering staat als `self_consume` met reden
   `below_minimum_delivery`, omdat er niets wordt verkocht. De lijst wordt niet in de
   geschiedenisdatabase vastgelegd.
@@ -346,7 +346,7 @@ Deze drie sensoren tonen wat het EV-plan doet. Ze zijn onbekend zolang EV-planni
 `sensor.alpha_ems_ev_charge_plan` — tijdstip
 
 Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `next_kwh`
-(netenergie van dat blok) en `planned_total_kwh` (netenergie van het plan tot vertrek).
+(netenergie van dat blok) en `planned_total_kwh` (netenergie van het plan tot vertrek). Zolang de lader `charging` meldt, is `next_start` leeg en toont `running_since` sinds wanneer de sessie loopt. `last_session` vergelijkt de nieuwste geregistreerde EV-sessie met het plan (alleen weergave): `session_start` plus per grootheid (`kwh`, `avg_kw`, `max_kw`, `start`, `end`, `duration_min`, `cost_eur`, `kwh_per_pct`) `planned`, `actual` en `delta` (werkelijk min gepland). Een sessie zonder plan of zonder werkelijke waarde heeft `delta` `null` met een `reason`, nooit 0; `last_session` is `null` zonder sessie. De 7/14/30-dagenvensters van `performance_windows` tonen de gemiddelden per venster als `ev_sessions` (zie de diagnostiekpagina).
 
 `sensor.alpha_ems_ev_expected_soc_at_departure` — **%**
 
@@ -543,7 +543,7 @@ nooit `0`.
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
-| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`. Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar) |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (wat de batterij-inhoud oorspronkelijk kostte, alleen weergave; `null`-cijfers met een `reason` als onbekend, zie `purchase_value` in de diagnostics). Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar). Als de uitvoering een geplande lading weigerde (een kleine bijlading terwijl de reserve op peil is, of inkopen zonder financiële reden), melden de volgende actie en deze sensor `hold`, de economische actie `idle` en noemt de beslisreden de weigering; de ruwe planrij blijft zichtbaar in de attributen `lp_row_action` en `planned_top_up_kwh` |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | de gekozen bestemming van de volgende kWh (`battery`, `boiler`, `ev` of `export`) uit de EV-schaduwberekening; alleen aangemaakt met de optie EV-schaduw gezamenlijk, en onbekend (nooit 0) met de attributen `unavailable_reason` en `unavailable_reason_text` tenzij het schaduwresultaat `ok` is. Attributen: `reason_en`, `reason_nl`, `runner_up`, een waarde per kWh voor elk alternatief (de boilerwaarde is de ongestuurde boilerkosten per kWh van de nieuwste financiële dag, en `null` zonder boilerplanning of een geschikte dag) en de totalen van het schaduwplan; alle velden staan in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Geeft geen melding |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |

@@ -33,6 +33,7 @@ page, so existing installations keep working unchanged.
 | Minimum SoC | `ev_min_soc` | The charge you always want at departure (hard minimum, default 20 %). |
 | Target SoC | `ev_target_soc` | The charge you would like at departure (soft target, default 80 %). |
 | Charge limit | `ev_charge_limit` | Highest SoC the plan may charge to (default 100 %). |
+| Charger window | `ev_window_start`, `ev_window_end` | Optional local times. When both are set, the shadow plan schedules charging steps only inside the window (it may run past midnight). With none or only one set there is no window. `ev_shadow` diagnostics show `window_source` (`option` or `none`). A window with too little room gives the `capped` reason. |
 | Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
 | Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
 | Phases | `ev_phases` | One or three phases (default 1). |
@@ -143,8 +144,8 @@ select entity with a fixed service table; the service domain must match the enti
 See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
-sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`,
-`connected_source`, `expected_cost_eur`, `registered_kwh_today` and `counter_delta_kwh_today`.
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`,
+`power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 
 ---

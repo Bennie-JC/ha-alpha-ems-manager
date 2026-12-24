@@ -45,6 +45,11 @@ async def _no_ev_sessions():
     return [], None
 
 
+async def _no_plan_snapshots():
+    """The plan snapshots of a fresh install (#3829): none stored."""
+    return {}
+
+
 def _rows(days, per_hour=0.5, skip=(), reset_at=None, start=FIRST):
     """Cumulative hourly sums, 0.5 kWh per hour by default."""
     rows, total = [], 0.0
@@ -256,7 +261,10 @@ def test_startup_wiring_schedules_the_backfill() -> None:
             _restore_floor_hold=lambda now: None,
             _restore_diagnostics_counters=lambda: None,
             _start_register_probe=lambda: None,
-            _ev_session_store=SimpleNamespace(async_load_state=_no_ev_sessions),
+            _ev_session_store=SimpleNamespace(
+                async_load_state=_no_ev_sessions,
+                async_load_plan_snapshots=_no_plan_snapshots,
+            ),
             _ev_payload_key=lambda: (),
         )
         with (

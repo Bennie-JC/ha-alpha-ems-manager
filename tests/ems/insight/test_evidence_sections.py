@@ -230,6 +230,12 @@ HISTORY_FIELDS = {
     "battery_held",
     "value_eur",
     "held_value_eur_per_kwh",
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
+    "meter_basis_reason",
+    "raw_battery_charge_kwh",
+    "raw_battery_discharge_kwh",
+    "raw_battery_command",
 }
 
 
@@ -536,3 +542,116 @@ def test_older_rows_without_the_new_keys_still_render() -> None:
     )
     assert set(merged["quarters"]) == {"10:00", "10:15"}
     json.dumps(merged, allow_nan=False)
+
+
+def test_history_entry_carries_the_meter_basis_diff_and_its_price() -> None:
+    row = history_entry(_trace(price=0.25), None, (0.00625, None))
+    assert row["meter_basis_diff_kwh"] == 0.00625
+    assert row["meter_basis_diff_eur"] == pytest.approx(0.0015625)
+    assert row["meter_basis_reason"] is None
+    unpriced = history_entry(_trace(), None, (0.00625, None))
+    assert unpriced["meter_basis_diff_kwh"] == 0.00625
+    assert unpriced["meter_basis_diff_eur"] is None
+
+
+def test_history_entry_without_a_diff_is_none_with_reason_never_zero() -> None:
+    row = history_entry(_trace(price=0.25), None, (None, "no_alt_source"))
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_diff_eur"] is None
+    assert row["meter_basis_reason"] == "no_alt_source"
+    plain = history_entry(_trace(price=0.25))
+    assert plain["meter_basis_diff_kwh"] is None
+
+
+def test_no_trace_row_carries_none_for_the_meter_basis() -> None:
+    row = no_trace_history_entry(T0)
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_diff_eur"] is None
+    assert row["meter_basis_reason"] == "no_trace"
+
+
+def test_raw_flow_fields_carry_unfloored_energy_and_none_without_it() -> None:
+    row = history_entry(_trace(command_written=True), raw_flow=(0.0125, 0.0))
+    assert row["raw_battery_charge_kwh"] == 0.0125
+    assert row["raw_battery_discharge_kwh"] == 0.0
+    assert row["raw_battery_command"] is True
+    # Low coverage / no meter: None, never 0.
+    row = history_entry(_trace(command_written=True), raw_flow=None)
+    assert row["raw_battery_charge_kwh"] is None
+    assert row["raw_battery_discharge_kwh"] is None
+    assert row["raw_battery_command"] is None
+    gap = no_trace_history_entry(T0)
+    assert gap["raw_battery_charge_kwh"] is None
+    assert gap["raw_battery_command"] is None
+
+
+@pytest.mark.parametrize(
+    ("action", "planned", "written", "expected"),
+    [
+        ("charge", 0.5, True, True),
+        ("discharge", -0.3, True, True),
+        ("hold", 0.0, False, False),
+        ("hold", 0.5, True, False),
+        ("native", 0.5, True, False),
+        ("self_consume", 0.001, True, False),
+        ("self_consume", 0.0, False, False),
+        ("charge", 0.5, False, False),
+    ],
+)
+def test_raw_battery_command_flag(action, planned, written, expected) -> None:
+    trace = _trace(
+        planned_action=action, planned_battery_kwh=planned, command_written=written
+    )
+    row = history_entry(trace, raw_flow=(0.0, 0.0))
+    assert row["raw_battery_command"] is expected
+
+
+def _hold(**kw: Any) -> QuarterTrace:
+    base = {
+        "planned_action": "hold",
+        "planned_battery_kwh": 0.0,
+        "measured_battery_kwh": -0.15,
+        "command_written": False,
+        "hold_active": False,
+        "reserve_pct": 10.0,
+        "soc_start_pct": 50.0,
+        "soc_end_pct": 48.0,
+    }
+    base.update(kw)
+    return _trace(**base)
+
+
+@pytest.mark.parametrize(
+    ("kw", "expected"),
+    [
+        ({}, "hold_leak"),
+        ({"measured_battery_kwh": -0.1}, None),
+        ({"measured_battery_kwh": -0.05}, None),
+        ({"measured_battery_kwh": 0.2}, None),
+        ({"hold_active": True}, None),
+        ({"hold_active": None}, None),
+        ({"command_written": True}, None),
+        ({"command_written": None}, None),
+        ({"reserve_pct": None}, None),
+        ({"soc_end_pct": 11.0}, None),
+        ({"planned_action": "lp"}, None),
+    ],
+)
+def test_execution_gap_hold_leak_matches_predicate(kw, expected) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        hold_leak_kwh,
+    )
+
+    trace = _hold(**kw)
+    got = execution_entry(trace)["execution_gap"]
+    assert got == expected
+    assert (got == "hold_leak") == (
+        hold_leak_kwh(trace.planned_action, trace) is not None
+    )
+
+
+def test_charge_codes_unchanged_next_to_hold_leak() -> None:
+    charge = _hold(
+        planned_action="lp", planned_battery_kwh=0.87, measured_battery_kwh=-0.15
+    )
+    assert execution_entry(charge)["execution_gap"] == "discharged_instead"

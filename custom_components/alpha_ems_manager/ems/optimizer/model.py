@@ -964,6 +964,8 @@ def build_and_solve(
     h.changeColsCost(total, np.arange(total, dtype=np.int32), cost)
 
     soc_rows: list[int] = []
+    # SoC-dependent charge ceiling (lowering only); not used while recovering.
+    ceiling_lines = () if recovery else b.charge_ceiling_envelope()
     load = np.asarray(problem.load_kwh, dtype=float)
     inv_cap = problem.inverter.max_ac_kw * dt
     for t in range(n):
@@ -1032,6 +1034,26 @@ def build_and_solve(
             vals.append(-1.0)
         soc_rows.append(h.getNumRow())
         h.addRow(rhs, rhs, len(cols), cols, vals)
+        if ceiling_lines:
+            # charge_ac <= dt * (a_j + b_j * soc_start_pct) for every line j of
+            # the concave envelope (soc_start is the previous step's end SoC).
+            for a_kw, b_kw in ceiling_lines:
+                if t == 0:
+                    cap_kwh = dt * (
+                        a_kw + b_kw * 100.0 * problem.soc0_kwh / b.capacity_kwh
+                    )
+                    h.addRow(
+                        -inf, max(cap_kwh, 0.0), len(ccols), ccols, [1.0] * len(ccols)
+                    )
+                else:
+                    coef = -dt * b_kw * 100.0 / b.capacity_kwh
+                    h.addRow(
+                        -inf,
+                        dt * a_kw,
+                        len(ccols) + 1,
+                        [*ccols, int(idx["soc"][t - 1])],
+                        [1.0] * len(ccols) + [coef],
+                    )
         sb = step_bounds.get(t)
         if sb is not None:
             for rng, fcols in (

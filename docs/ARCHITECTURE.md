@@ -3286,8 +3286,8 @@ The optimiser indexes intervals two ways, and confusing them is a real defect
 class rather than a hypothetical one.
 
 - **Absolute index.** `IntervalDemand.index` and `EconomicInterval.index` carry
-  the civil-day index of the interval: 0–95 today, 96–191 tomorrow. `EconomicRun`
-  and `EconomicCampaign` inherit it in `start_index` / `end_index`.
+  the civil-day index of the interval: 0–95 today, 96–191 tomorrow. (The DP-era
+  `EconomicRun` and `EconomicCampaign` classes that inherited it have been removed.)
 - **Horizon offset.** Everything positional inside a solve — `planning_reserve_kwh`,
   `export_floor_kwh`, `protect_price`, `export_free`, the DP's `position` — is
   indexed from the **head** of the horizon, which is `elapsed_intervals + 1`.
@@ -3296,7 +3296,7 @@ class rather than a hypothetical one.
 and a frame conversion happens at exactly one place — the caller boundary, with
 the head passed in explicitly rather than inferred.**
 
-`survival_window_end()` is the worked example. Through `beta.33` one of its two
+`survival_window_end()` (a DP-era helper, since removed) was the worked example. Through `beta.33` one of its two
 branches returned an absolute campaign index and the other returned a count, and
 `survival_curves()` consumed both as offsets. Every test horizon starts at index
 zero, where the two frames coincide, so the suite could not tell them apart. On

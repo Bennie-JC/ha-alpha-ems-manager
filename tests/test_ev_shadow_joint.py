@@ -493,7 +493,16 @@ def test_runner_sets_actual_from_the_last_session_and_the_counter(monkeypatch):
     coord, _ = _coord(ON)
     start = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
     old = SimpleNamespace(kwh=1.0, start=start.replace(day=1), charging_min=15.0)
-    last = SimpleNamespace(kwh=7.0, start=start, charging_min=30.0, run_end=None)
+    last = SimpleNamespace(
+        kwh=7.0,
+        start=start,
+        charging_min=30.0,
+        run_end=None,
+        power_avg_kw=6.5,
+        power_p10_kw=4.2,
+        power_max_kw=7.4,
+        minutes_to_90pct=95.0,
+    )
     coord.ev_sessions = [last, old]
     coord.price_history = {start: 0.2, start.replace(minute=15): 0.4}
     _run(coord)
@@ -501,7 +510,46 @@ def test_runner_sets_actual_from_the_last_session_and_the_counter(monkeypatch):
     # no energy role and no fresh power in the fixture: the reason is reported
     assert actual["kwh"] is None
     assert actual["unknown_reason"] in {"no_energy_counter", "power_sensor_stale"}
+    # the newest session's power profile reaches the actual block
+    assert (
+        actual["power_avg_kw"],
+        actual["power_p10_kw"],
+        actual["power_max_kw"],
+        actual["minutes_to_90pct"],
+    ) == (6.5, 4.2, 7.4, 95.0)
     coord.hass.services.async_call.assert_not_called()
+
+
+def test_runner_actual_reports_weighted_cost_basis(monkeypatch):
+    from dataclasses import replace
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    _spy(monkeypatch)
+    real_read = ems_runner.read_ev_state
+
+    def _read(*args, **kwargs):
+        return replace(real_read(*args, **kwargs), energy_kwh=6.0, power_health="ok")
+
+    monkeypatch.setattr(ems_runner, "read_ev_state", _read)
+    coord, _ = _coord(ON)
+    start = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
+    session = SimpleNamespace(
+        kwh=6.0, start=start, charging_min=30.0, quarter_kwh=(4.0, 2.0)
+    )
+    coord.ev_sessions = [session]
+    coord.price_history = {start: 0.2, start.replace(minute=15): 0.4}
+    _run(coord)
+    actual = coord.ems_shadow.shadow_joint.actual
+    assert actual["cost_basis"] == "weighted"
+    assert actual["cost_eur"] == pytest.approx(4.0 * 0.2 + 2.0 * 0.4)
+    session.quarter_kwh = None
+    _run(coord)
+    actual = coord.ems_shadow.shadow_joint.actual
+    assert actual["cost_basis"] == "average_fallback"
+    assert actual["cost_eur"] == pytest.approx(6.0 * 0.3)
 
 
 def test_runner_actual_without_session_is_no_session(monkeypatch):
@@ -509,4 +557,57 @@ def test_runner_actual_without_session_is_no_session(monkeypatch):
     coord, _ = _coord(ON)
     coord.ev_sessions = []
     _run(coord)
-    assert coord.ems_shadow.shadow_joint.actual["unknown_reason"] == "no_session"
+    actual = coord.ems_shadow.shadow_joint.actual
+    assert actual["unknown_reason"] == "no_session"
+    for key in ("power_avg_kw", "power_p10_kw", "power_max_kw", "minutes_to_90pct"):
+        assert actual[key] is None
+
+
+def _peak_fixture(load_kwh):
+    from types import SimpleNamespace as NS
+
+    plan = NS(
+        intents={
+            "a": NS(kind="ev", kw=(2.0, 0.0, 1.0)),
+            "b": NS(kind="boiler", kw=(9.0, 9.0, 9.0)),
+        },
+        steps=[NS(charge_ac_kwh=x) for x in (0.5, 1.0, 0.0)],
+    )
+    return plan, NS(step_h=0.25, load_kwh=load_kwh)
+
+
+def test_peak_sum_is_max_of_car_battery_house_per_quarter():
+    plan, problem = _peak_fixture((0.25, 0.5, 1.0))
+    # kW per quarter: 2+2+1=5, 0+4+2=6, 1+0+4=5
+    out = sj.peak_sum(plan, problem, None)
+    assert out["peak_sum_max_kw"] == pytest.approx(6.0)
+    assert out["quarters_above_limit"] is None
+    assert out["import_limit_hint"] == "set_ev_grid_import_limit_kw"
+    out = sj.peak_sum(plan, problem, 5.0)
+    assert out["quarters_above_limit"] == 1
+    assert out["import_limit_hint"] is None
+    assert sj.peak_sum(plan, problem, 4.0)["quarters_above_limit"] == 3
+
+
+def test_peak_sum_without_ev_counts_battery_and_house_only():
+    plan, problem = _peak_fixture((0.25, 0.5, 1.0))
+    plan.intents = {}
+    problem.load_kwh = (0.25, 0.25, 1.0)  # battery 2,4,0 + house 1,1,4 = 3,5,4
+    assert sj.peak_sum(plan, problem, None)["peak_sum_max_kw"] == pytest.approx(5.0)
+
+
+def test_runner_reports_peak_sum_and_hint(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    problem = next(p for p in calls if _has_ev(p))
+    assert res.import_limit_source == "unknown"
+    assert res.import_limit_hint == "set_ev_grid_import_limit_kw"
+    assert res.quarters_above_limit is None
+    assert res.peak_sum_max_kw >= max(problem.load_kwh) / problem.step_h - 1e-6
+    coord, _ = _coord({**ON, "ev_grid_import_limit_kw": 7.5})
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.import_limit_source == "option" and res.import_limit_hint is None
+    assert isinstance(res.quarters_above_limit, int)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -79,6 +79,81 @@ SEALED_DAYS_KEPT = 400
 SEAL_DEFER_MAX_REFRESHES = 12
 
 
+#: Optional measured day sums of a ``SealedDay`` (kWh).
+DAY_FLOW_FIELDS = (
+    "import_kwh",
+    "export_kwh",
+    "load_kwh",
+    "pv_kwh",
+    "charge_dc_kwh",
+    "discharge_dc_kwh",
+)
+
+
+def discharge_value_eur(
+    flows: Sequence[StepFlow], prices: Sequence[tuple[float, float]]
+) -> float | None:
+    """Value of the DC energy discharged, at each step's import price (EUR).
+
+    The prices are those ``net_return`` uses for the same steps. ``None`` when
+    there are no steps, the lengths differ or any step has no measured discharge:
+    a partial sum is never a value. Information only; the wear rate and the
+    efficiency are not applied here.
+    """
+    if not flows or len(flows) != len(prices):
+        return None
+    if any(f.discharge_dc_kwh is None for f in flows):
+        return None
+    return math.fsum(
+        f.discharge_dc_kwh * p[0] for f, p in zip(flows, prices, strict=True)
+    )
+
+
+def discharge_saving_parts(
+    value_eur: float | None,
+    discharge_dc_kwh: float | None,
+    wear_eur_per_dc_kwh: float | None,
+) -> tuple[float | None, float | None, float | None]:
+    """``(value, wear, saving)`` of the discharge; wear is a positive cost.
+
+    Wear is the sealed wear rate times the discharged DC kWh (``net_return``'s
+    wear basis); saving is value minus wear. Any unknown input gives ``None``
+    for the wear and the saving, never 0.
+    """
+    if value_eur is None or discharge_dc_kwh is None or wear_eur_per_dc_kwh is None:
+        return value_eur, None, None
+    wear = wear_eur_per_dc_kwh * discharge_dc_kwh
+    return value_eur, wear, value_eur - wear
+
+
+def day_flow_sums(
+    flows: Iterable[StepFlow], incomplete_minutes: float
+) -> dict[str, float | None]:
+    """Measured sums of one day's steps; ``None`` for a day with a gap.
+
+    A day with unmeasured minutes, or a step without a discharge figure, gives
+    ``None`` for the affected sums: a partial sum is never reported as a day.
+    """
+    steps = list(flows)
+    if incomplete_minutes > 0 or not steps:
+        return dict.fromkeys(DAY_FLOW_FIELDS)
+    out: dict[str, float | None] = {
+        "import_kwh": sum(f.grid_import_kwh for f in steps),
+        "export_kwh": sum(f.grid_export_kwh for f in steps),
+        "load_kwh": sum(f.load_kwh for f in steps),
+        "pv_kwh": sum(f.pv_kwh for f in steps),
+        "charge_dc_kwh": None,
+        "discharge_dc_kwh": None,
+    }
+    if all(f.discharge_dc_kwh is not None for f in steps):
+        discharge = sum(f.discharge_dc_kwh for f in steps)
+        out["discharge_dc_kwh"] = discharge
+        out["charge_dc_kwh"] = max(
+            0.0, sum(f.throughput_dc_kwh for f in steps) - discharge
+        )
+    return out
+
+
 @dataclass(frozen=True)
 class SealedDay:
     """One finished local day of the LP net return, sealed in the store.
@@ -142,6 +217,20 @@ class SealedDay:
     soc_start_kwh: float | None = None
     soc_end_kwh: float | None = None
     stored_value_rate_eur_kwh: float | None = None
+    # Measured energy sums of the day (kWh), from the day's flow steps. ``None``
+    # in older documents and for a day with unmeasured minutes: never 0.
+    import_kwh: float | None = None
+    export_kwh: float | None = None
+    load_kwh: float | None = None
+    pv_kwh: float | None = None
+    charge_dc_kwh: float | None = None
+    discharge_dc_kwh: float | None = None
+    # ``"p1"`` when the no-battery baseline of every step of the day was priced
+    # on the P1 meter basis; ``None`` for a day sealed before that change.
+    baseline_meter_basis: str | None = None
+    # Value of the day's DC discharge at the import prices of its steps (EUR);
+    # information only, ``None`` for an older document or a day with a gap.
+    discharge_value_eur: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -165,6 +254,13 @@ class SealedDay:
         for name in ("soc_start_kwh", "soc_end_kwh", "stored_value_rate_eur_kwh"):
             if getattr(self, name) is not None:
                 extra[name] = getattr(self, name)
+        for name in DAY_FLOW_FIELDS:
+            if getattr(self, name) is not None:
+                extra[name] = getattr(self, name)
+        if self.baseline_meter_basis is not None:
+            extra["baseline_meter_basis"] = self.baseline_meter_basis
+        if self.discharge_value_eur is not None:
+            extra["discharge_value_eur"] = self.discharge_value_eur
         return {
             **extra,
             "date": self.date,
@@ -229,6 +325,18 @@ class SealedDay:
             if raw is not None and not _finite(raw):
                 raise ValueError(f"sealed day {name} is not finite")
             soc_fields.append(None if raw is None else float(raw))
+        flow_fields = []
+        for name in DAY_FLOW_FIELDS:
+            raw = data.get(name)
+            if raw is not None and (not _finite(raw) or raw < 0):
+                raise ValueError(f"sealed day {name} is not valid")
+            flow_fields.append(None if raw is None else float(raw))
+        basis = data.get("baseline_meter_basis")
+        if basis is not None and not isinstance(basis, str):
+            raise ValueError("sealed day baseline meter basis is not valid")
+        dv = data.get("discharge_value_eur")
+        if dv is not None and not _finite(dv):
+            raise ValueError("sealed day discharge value is not finite")
         return cls(
             day,
             *numbers[:5],
@@ -242,8 +350,14 @@ class SealedDay:
             None if wear_rate is None else float(wear_rate),
             None if wear_inputs is None else dict(wear_inputs),
             *soc_fields,
+            *flow_fields,
+            basis,
+            None if dv is None else float(dv),
         )
 
+
+#: ``SealedDay.baseline_meter_basis`` of a day priced on the P1 meter.
+BASELINE_BASIS_P1 = "p1"
 
 #: Days of per-quarter flows kept for the campaign trade result.
 LEDGER_DAYS = 7
@@ -692,6 +806,25 @@ class NetReturnAccumulator:
             net = self._with_gap(period.net, [key], wear) or period.net
             gap = self._gap_tally.get(key, {})
             base = baseline.get(key)
+            day_steps = [
+                f
+                for f in self._flows
+                if f.start.astimezone(tz).strftime("%Y-%m-%d") == key
+            ]
+            sums = day_flow_sums(day_steps, missing)
+            day_prices = [
+                pr
+                for f, pr in zip(self._flows, self._prices, strict=True)
+                if f.start.astimezone(tz).strftime("%Y-%m-%d") == key
+            ]
+            discharge_value = (
+                discharge_value_eur(day_steps, day_prices) if missing <= 0 else None
+            )
+            basis = (
+                BASELINE_BASIS_P1
+                if day_steps and all(f.baseline_load_kwh is not None for f in day_steps)
+                else None
+            )
             new.append(
                 SealedDay(
                     key,
@@ -713,6 +846,9 @@ class NetReturnAccumulator:
                     day_soc_start,
                     soc_after,
                     stored_value,
+                    **sums,
+                    baseline_meter_basis=basis,
+                    discharge_value_eur=discharge_value,
                 )
             )
         if new:
@@ -833,6 +969,9 @@ class NetReturnAccumulator:
                         continue
                     seg_h = (seg_end - seg_start).total_seconds() / 3600.0
                     load, pv, imp, exp, chg, dis = (v / 1000.0 * seg_h for v in values)
+                    # Baseline on the P1 meter: raw AC battery flow, not the
+                    # measured-remainder DC values below.
+                    baseline_load = pv + imp - exp + dis - chg
                     throughput = battery_throughput_dc_kwh(chg, dis)
                     remainder = self._measured_remainder(
                         measured_battery, seg_start, seg_end
@@ -850,6 +989,7 @@ class NetReturnAccumulator:
                             throughput,
                             soc_kwh,
                             discharge_dc_kwh=dis,
+                            baseline_load_kwh=baseline_load,
                         )
                     )
                     self._prices.append(seg_price)

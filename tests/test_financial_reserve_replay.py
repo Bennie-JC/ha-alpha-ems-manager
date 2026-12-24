@@ -262,15 +262,18 @@ async def test_replay_fails_without_the_keep_through_charge_decision(
         await _replay(setup, 20.0)
 
 
-async def test_replay_fails_without_keep_through_charge(
+async def test_replay_survives_without_keep_through_charge_when_no_write_needed(
     setup,  # noqa: F811
     monkeypatch,
 ) -> None:
-    """Mutation (a): the charge-following keep reverted spends the slots."""
+    """A reverted charge keep spends the slots; the hold survives (#3797)."""
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
     monkeypatch.setattr(mod, "charge_before_discharge", lambda *a, **k: False)
-    with pytest.raises(AssertionError):
-        await _replay(setup, 20.0, until_discharge=True)
+    out = await _replay(setup, 20.0, until_discharge=True)
+    # #3797: the spent slots no longer release the hold, because the 12 h
+    # refresh needs no write; it stays inside the budget and is still refreshed.
+    assert out["refresh_at"] == [48]
+    assert out["max_fin"] <= FINANCIAL_MAX_WRITES_PER_DAY
 
 
 async def test_replay_fails_without_refresh_at_the_cap(
@@ -380,3 +383,430 @@ async def test_winter_cycle_fails_without_refresh_at_the_cap(
             soc_gain_pct=_WINTER_SOC_PCT,
             soc_gain_kwh=_WINTER_SOC_KWH,
         )
+
+
+# --- #3796: a 15 h hold replayed with restarts in the middle -------------------
+
+_HOLD_STEPS = _FIRST_DISCHARGE + 3  # run through the valuable discharge
+_RESTART_MINUTES = (
+    5 * 60,
+    12 * 60 - 10,
+    12 * 60 + 10,
+)  # 5 h, just before and after 12 h
+
+
+async def _replay_15h(
+    s,
+    restart_minutes: tuple[int, ...] = (),
+    spent_budget: bool = False,
+    level_change_at: int | None = None,
+    steps: int = _HOLD_STEPS,
+) -> dict:
+    """Replay the 15 h hold on a frozen clock, restarting at the given minutes.
+
+    A restart builds a fresh writer from the stored runtime section and restores
+    the coordinator state through the real restore path (#3769); the plan stays
+    available, as it does after a normal Home Assistant restart.
+    """
+    soc = [60.4]
+    view = _replay_view()
+    _real_step_setup(s, view, soc, None)
+    _clean_writer(s, None)
+    actions = [r["action"] for r in lp_series_rows(view, None, True)]
+    pending = sorted(restart_minutes)
+    restarts: list[int] = []
+    write_steps: list[int] = []
+    end_steps: list[int] = []
+    hold_states: dict[int, tuple[float | None, float | None]] = {}
+    for i in range(steps):
+        now = _ANCHOR + timedelta(minutes=15 * i + 1)
+        with freeze_time(now):
+            while pending and _ANCHOR + timedelta(minutes=pending[0]) <= now:
+                at = _ANCHOR + timedelta(minutes=pending.pop(0))
+                with freeze_time(at):
+                    s.coord._persist_backup_reserve_section(s.coord.backup_reserve)
+                    fresh = type(s.coord.backup_reserve)()
+                    fresh._settle_s = 0
+                    s.coord.backup_reserve = fresh
+                    mod._restore_backup_reserve(s.coord)
+                    assert fresh.financial_active  # the raise came back
+                    assert s.coord._financial_anchor is not None
+                restarts.append(i)
+            s.coord.decision_explanation = SimpleNamespace(
+                action=actions[i], benefit_eur=_PLAN_BENEFIT_EUR
+            )
+            if spent_budget and s.coord.backup_reserve.financial_raised_level:
+                # The raise is in place and the daily financial budget is used.
+                s.coord.backup_reserve._real.financial_today = 3
+            if level_change_at == i:
+                # The plan level moved away from the raised level: a write.
+                s.coord.backup_reserve._fin_level += 15
+            writes_before = len(s.hub.writes)
+            ends_before = s.coord.backup_reserve.snapshot()[
+                "writes_today_financial_end"
+            ]
+            await s.coord._async_backup_reserve_step(now)
+        write_steps += [i] * (len(s.hub.writes) - writes_before)
+        w = s.coord.backup_reserve
+        hold_states[i] = (w._fin_target, w._fin_until_utc)
+        if (
+            s.coord.backup_reserve.snapshot()["writes_today_financial_end"]
+            > ends_before
+        ):
+            end_steps.append(i)
+        counters = s.coord.backup_reserve.snapshot()
+        assert counters["writes_today"] <= MAX_WRITES_PER_DAY, i
+        assert counters["writes_today_financial"] <= FINANCIAL_MAX_WRITES_PER_DAY, i
+    return {
+        "writes": list(s.hub.writes),
+        "write_steps": write_steps,
+        "end_steps": end_steps,
+        "restarts": restarts,
+        "hold_states": hold_states,
+    }
+
+
+def _assert_15h_invariants(s, out: dict) -> None:
+    assert {address for address, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+    assert len(s.hub.writes) <= MAX_WRITES_PER_DAY
+    assert len(s.hub.writes) <= FINANCIAL_MAX_WRITES_PER_DAY
+    assert out["end_steps"] == [_FIRST_DISCHARGE]  # one end, at the discharge
+    assert all(step < _FIRST_DISCHARGE for step in out["write_steps"][:-1])
+
+
+async def test_15h_hold_without_restart_has_one_raise_and_one_end(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1, AC-3, AC-4: one raise, no write at the 12 h refresh, one end."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s)
+    assert len(s.hub.writes) == 2
+    assert s.hub.writes[0][1] > s.hub.writes[1][1]  # raise, then the end
+    # The 12 h refresh (quarter 48 and later) adds no entry.
+    assert not [step for step in out["write_steps"] if 48 <= step < _FIRST_DISCHARGE]
+    assert out["write_steps"][-1] == _FIRST_DISCHARGE
+    _assert_15h_invariants(s, out)
+
+
+async def test_15h_hold_with_restarts_matches_the_no_restart_baseline(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2, AC-3, AC-4: restarts at 5 h and around 12 h change nothing."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    baseline = await _replay_15h(s)
+    base_writes = list(baseline["writes"])
+    s.hub.writes.clear()
+    out = await _replay_15h(s, _RESTART_MINUTES)
+    assert len(out["restarts"]) == 3
+    assert out["end_steps"] == [_FIRST_DISCHARGE]  # none before the discharge
+    assert out["writes"] == base_writes
+    _assert_15h_invariants(s, out)
+
+
+_REFRESH_STEP = 48  # 16:01Z, 12 h after the hold started at 04:01Z
+
+
+def _assert_hold_kept_through_refresh(out: dict) -> None:
+    """The writer's hold stays active in every round after the refresh."""
+    from datetime import datetime as _dt
+
+    for i in range(_REFRESH_STEP, _FIRST_DISCHARGE):
+        now = _ANCHOR + timedelta(minutes=15 * i + 1)
+        target, until_utc = out["hold_states"][i]
+        assert target is not None, i
+        assert until_utc is not None and until_utc > now.timestamp(), i
+        # AC-4: never more than 12 h ahead, so the 1047 check keeps it valid.
+        assert until_utc - now.timestamp() <= mod.FINANCIAL_MAX_RAISE_S, i
+        assert _dt.fromtimestamp(until_utc, UTC) > now
+
+
+async def test_15h_spent_budget_refresh_without_write_keeps_the_hold(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1, AC-4, AC-5: a spent budget does not release a no-write refresh."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, spent_budget=True)
+    assert out["end_steps"] == [_FIRST_DISCHARGE]
+    assert not [st for st in out["write_steps"] if 1 <= st < _FIRST_DISCHARGE]
+    assert len(s.hub.writes) == 2  # one raise, one end at the discharge
+    _assert_hold_kept_through_refresh(out)
+    assert {a for a, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_spent_budget_with_restarts_keeps_the_hold(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2: the same result with restarts at 5 h and around 12 h."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, _RESTART_MINUTES, spent_budget=True)
+    assert len(out["restarts"]) == 3
+    assert out["end_steps"] == [_FIRST_DISCHARGE]
+    assert len(s.hub.writes) == 2
+    _assert_hold_kept_through_refresh(out)
+    assert {a for a, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_spent_budget_refresh_needing_a_write_ends_the_hold(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-3: a refresh that needs a write stays bound to the spent budget."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, spent_budget=True, level_change_at=_REFRESH_STEP)
+    assert out["hold_states"][_REFRESH_STEP][0] is None  # hold dropped
+    assert s.coord._financial_anchor is None
+
+
+# --- #3799: the reason a hold ends is recorded in the reserve decision log ------
+
+
+def _hold_ends(s) -> list[dict]:
+    return [d for d in s.coord._reserve_decisions if d["kind"] == "financial_hold_end"]
+
+
+async def test_15h_hold_end_at_the_value_discharge_has_no_reason(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2: the planned end logs one entry without a reason, with the anchor."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, _RESTART_MINUTES)
+    assert len(out["restarts"]) == 3
+    ends = _hold_ends(s)
+    assert len(ends) == 1
+    assert ends[0]["reason"] is None
+    assert ends[0]["anchor"] is not None
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_refused_cap_refresh_is_logged_with_its_anchor(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1: a refresh with no value discharge ahead logs the refusal."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(mod, "next_value_discharge", lambda *a, **k: None)
+    s = setup
+    out = await _replay_15h(s, _RESTART_MINUTES[:2], steps=_REFRESH_STEP + 1)
+    assert len(out["restarts"]) == 2  # 5 h and just before 12 h
+    ends = _hold_ends(s)
+    assert [e["reason"] for e in ends] == ["cap_refresh_refused"]
+    assert ends[0]["anchor"] is not None
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_plan_lost_after_the_stored_end_is_logged(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1: no plan rows and the remembered end spent: reason plan_lost."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    await _replay_15h(s, steps=_REFRESH_STEP - 2)
+    assert not _hold_ends(s)
+    s.coord.lp_plan_view = lambda: None  # the plan is gone
+    s.coord.backup_reserve._restored_target = None  # no restored hold either
+    later = _ANCHOR + timedelta(hours=13)  # past the remembered end
+    with freeze_time(later):
+        await s.coord._async_backup_reserve_step(later)
+    ends = _hold_ends(s)
+    assert [e["reason"] for e in ends] == ["plan_lost"]
+    assert ends[0]["anchor"] is not None
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+_SHADOW_DAY = _ANCHOR.replace(day=20, hour=6)  # early: no midnight roll in the run
+
+
+class _WithHoldValueWorthy:
+    """The real config with the hold-value option set."""
+
+    def __init__(self, inner, flag: bool) -> None:
+        self._inner = inner
+        self.hold_value_worthy = flag
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+async def _last_slot_run(
+    s, emergency, used_slots, shadow, monkeypatch, hold_value_worthy=False
+):
+    """Quarters of a plan with a hold the live rule does not call worthy.
+
+    No charge row, no ``protects`` and no plan benefit, so the live ``worthy`` is
+    False; the hold value of 0.5 EUR over many quarters makes the shadow True.
+    ``used_slots`` financial writes are already spent today: from the last plan
+    slot on, the live rule refuses the raise.
+    """
+    if not shadow:
+        monkeypatch.setattr(
+            mod,
+            "would_be_worthy",
+            lambda *a, **k: {"worthy": None, "would_be_worthy": None, "reason": "off"},
+        )
+    # The fixture's config is a (possibly wrapped) frozen dataclass: wrap it.
+    s.coord.config = _WithHoldValueWorthy(s.coord.config, hold_value_worthy)
+    anchor = _SHADOW_DAY
+    view = _replay_view(anchor, charge_quarters=())
+    _real_step_setup(s, view, [60.4], emergency)
+    _clean_writer(s, emergency)
+    writer = s.coord.backup_reserve
+    writer._real.day = anchor.date().isoformat()
+    writer._real.financial_today = used_slots
+    s.coord._financial_anchor = None
+    s.coord._financial_last = None
+    s.hub.writes.clear()
+    s.coord.holding_benefit = {"benefit_eur": 0.5}
+    handovers: list[dict] = []
+    s.coord.__dict__.pop("_financial_reserve_handover", None)  # a former wrapper
+    real_handover = s.coord._financial_reserve_handover
+
+    def recording_handover(now):
+        out = real_handover(now)
+        handovers.append(dict(out))
+        return out
+
+    s.coord._financial_reserve_handover = recording_handover
+    actions = [r["action"] for r in lp_series_rows(view, None, True)]
+    records = []
+    for i in range(_FIRST_DISCHARGE):
+        now = anchor + timedelta(minutes=15 * i + 1)
+        s.coord.decision_explanation = SimpleNamespace(
+            action=actions[i], benefit_eur=None
+        )
+        with freeze_time(now):
+            await s.coord._async_backup_reserve_step(now)
+        records.append(writer.snapshot()["would_be_worthy"])
+    return list(s.hub.writes), handovers, records
+
+
+@pytest.mark.parametrize("used_slots", [0, 2])
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_shadow_worthy_leaves_the_recorded_writes_unchanged(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    used_slots,
+) -> None:
+    """Same handover and writes with and without the shadow (AC-2, AC-4).
+
+    The three emergency-reserve states: off (None), on and not raised (20) and
+    on and raised (40, the higher floor wins). The case is one where the live
+    ``worthy`` is False and the shadow is True. With ``used_slots`` 0 the raise
+    is written anyway (the write list is not empty); with 2 the live last-slot
+    gate refuses it, and a shadow that leaked into the gate would allow it.
+    """
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    writes, handovers, records = await _last_slot_run(
+        s, emergency, used_slots, True, monkeypatch
+    )
+    assert any(
+        r["worthy"] is False and r["would_be_worthy"] is True for r in records
+    ), "the case must make the shadow differ from the live rule"
+    refused = used_slots == 2
+    assert bool(writes) is not refused
+    assert any("financial_target" in h for h in handovers) is not refused
+
+    monkeypatch.undo()
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    writes_off, handovers_off, _ = await _last_slot_run(
+        s, emergency, used_slots, False, monkeypatch
+    )
+    assert writes == writes_off
+    assert handovers == handovers_off
+
+
+@pytest.mark.parametrize("used_slots", [0, 2])
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_option_off_matches_the_default_run(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    used_slots,
+) -> None:
+    """AC-2, AC-4: an explicit False equals the default, shadow on or off."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    base = await _last_slot_run(s, emergency, used_slots, True, monkeypatch)
+    assert any(r["would_be_worthy"] is True for r in base[2])
+    again = await _last_slot_run(
+        s, emergency, used_slots, True, monkeypatch, hold_value_worthy=False
+    )
+    assert again == base
+    assert (used_slots == 2) is not bool(base[0])
+
+
+@pytest.mark.parametrize("used_slots", [2, 99])
+@pytest.mark.parametrize("emergency", [None, 20.0, 40.0])
+async def test_option_on_lets_a_valued_hold_take_the_last_slot(
+    setup,  # noqa: F811
+    monkeypatch,
+    emergency,
+    used_slots,
+) -> None:
+    """AC-3, AC-4, AC-6: on, the last slot is taken; a spent budget is not."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    writes, handovers, records = await _last_slot_run(
+        s, emergency, used_slots, True, monkeypatch, hold_value_worthy=True
+    )
+    # The shadow record keeps running, with the live rule as ``worthy``.
+    assert any(r["worthy"] is False and r["would_be_worthy"] is True for r in records)
+    assert {a for a, _ in writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+    real = s.coord.backup_reserve._real
+    if used_slots == 2:
+        # The off run refuses this case (see the shadow test above).
+        assert len(writes) == 1
+        assert any("financial_target" in h for h in handovers)
+        assert real.financial_today == 3  # exactly the one last slot
+    else:
+        # The option never lifts a spent daily budget.
+        assert writes == []
+        assert real.financial_today == 99
+
+
+async def test_record_holds_live_and_shadow_worthy_with_a_reason(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Per decision: the live ``worthy``, the shadow and the reason (AC-1)."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    s.coord.holding_benefit = None
+    await _replay(s, 20.0, until_discharge=True)
+    record = s.coord.backup_reserve.snapshot()["would_be_worthy"]
+    assert isinstance(record["worthy"], bool)
+    assert record["would_be_worthy"] is record["worthy"]
+    assert record["reason"] == "no_hold_value"
+    assert record["hold_value_eur"] is None
+    assert record["steers_nothing"] is True
+
+
+def test_would_be_worthy_helper_cases() -> None:
+    from custom_components.alpha_ems_manager.backup_reserve import would_be_worthy
+
+    hour = 3600
+    held = would_be_worthy(False, None, 0.5, hour)
+    assert (held["worthy"], held["would_be_worthy"], held["reason"]) == (
+        False,
+        True,
+        None,
+    )
+    assert would_be_worthy(False, None, 0.5, 899)["would_be_worthy"] is False
+    assert would_be_worthy(False, None, 0.05, hour)["would_be_worthy"] is False
+    none = would_be_worthy(False, None, None, hour)
+    assert none["would_be_worthy"] is False
+    assert none["reason"] == "no_hold_value"
+    assert would_be_worthy(True, None, None, 0)["worthy"] is True
