@@ -7,8 +7,13 @@ the coordinator's watch.
 The sensor is additive. It is created only with the option
 `ev_shadow_joint_enabled`, reads only `ems_shadow.shadow_joint` (the
 `ShadowJointResult`) and `explain_destination`, and sends no notification and no
-repair issue. It is unavailable (never 0) when the option is off, when
-`shadow_joint` is `None`, or when its status is `skipped` or `failed`.
+repair issue. With the option off it does not exist. With the option on it stays
+available: the state is unknown (never 0) and the attributes
+`unavailable_reason` and `unavailable_reason_text` say why, when `shadow_joint` is
+`None` (`shadow_joint_pending`), skipped (`recognition_not_ok`, `no_ev_spec`),
+failed (`shadow_joint_failed`), or `ok` without an explanation
+(`destination_explanation_missing`). With an explanation neither reason attribute
+is present.
 
 The state is the chosen destination: `battery`, `boiler`, `ev` or `export`.
 It is unknown when no destination has an available value.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,9 +11,19 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.alpha_ems_manager import sensor as s
+from custom_components.alpha_ems_manager.data_provider.reasons import REASON_CODES
 from custom_components.alpha_ems_manager.ems.insight import shadow_joint as sj
+from custom_components.alpha_ems_manager.sensor_provider import UNAVAILABLE_REASONS
 
 DOC = Path(s.__file__).parents[2] / "docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md"
+TRANSLATIONS = Path(s.__file__).parent / "translations"
+NEW_CODES = (
+    "recognition_not_ok",
+    "no_ev_spec",
+    "shadow_joint_failed",
+    "shadow_joint_pending",
+    "destination_explanation_missing",
+)
 OK = sj.ShadowJointResult(
     sj.STATUS_OK,
     None,
@@ -72,19 +83,61 @@ def test_reads_only_shadow_joint_not_ev_plan():
     assert not hasattr(coord.ems_shadow, "diagnostics")
     assert s._destination_available(coord) is True
     broken = _coord(sj.skipped(sj.REASON_NO_EV_SPEC), ev_plan="looks-ok")
-    assert s._destination_available(broken) is False
+    assert s._destination_available(broken) is True
+    state, attrs = _attrs(broken)
+    assert state is None
+    assert attrs["unavailable_reason"] == "no_ev_spec"
 
 
 @pytest.mark.parametrize(
-    "result",
-    [None, sj.skipped(sj.REASON_NO_EV_SPEC), sj.failed(RuntimeError("x"))],
+    ("result", "code"),
+    [
+        (sj.skipped(sj.REASON_RECOGNITION_NOT_OK), "recognition_not_ok"),
+        (sj.skipped(sj.REASON_NO_EV_SPEC), "no_ev_spec"),
+        (sj.failed(RuntimeError("x")), "shadow_joint_failed"),
+        (None, "shadow_joint_pending"),
+    ],
 )
-def test_unavailable_not_zero_without_an_ok_result(result):
+def test_available_unknown_with_reason_without_an_ok_result(result, code):
     coord = _coord(result)
-    assert s._destination_available(coord) is False
+    assert s._destination_available(coord) is True
     state, attrs = _attrs(coord)
     assert state is None
-    assert attrs == {}
+    assert attrs["unavailable_reason"] == code
+    assert attrs["unavailable_reason"] in UNAVAILABLE_REASONS
+    assert attrs["unavailable_reason_text"] == UNAVAILABLE_REASONS[code]
+    assert attrs["unavailable_reason_text"]
+    assert set(attrs) == {"unavailable_reason", "unavailable_reason_text"}
+
+
+def test_ok_without_explanation_is_unknown_with_its_own_reason():
+    coord = _coord(OK)
+    a, b, c, d = _patched()
+    with a, b, c, d, patch.object(s, "explain_destination", return_value=None):
+        state = s._destination_value(coord)
+        attrs = s._destination_attributes(coord)
+    assert s._destination_available(coord) is True
+    assert state is None
+    assert attrs["unavailable_reason"] == "destination_explanation_missing"
+    assert attrs["unavailable_reason_text"]
+
+
+def test_ok_with_explanation_carries_no_reason_attribute():
+    _, attrs = _attrs(_coord(OK))
+    assert "unavailable_reason" not in attrs
+    assert "unavailable_reason_text" not in attrs
+
+
+def test_new_reason_codes_are_in_the_catalogues():
+    texts = [
+        json.loads(TRANSLATIONS.joinpath(f"{lang}.json").read_text())
+        for lang in ("en", "nl")
+    ]
+    for code in NEW_CODES:
+        for text in texts:
+            assert text["selector"]["unavailable_reason"]["options"][code]
+        assert code in REASON_CODES
+        assert code in UNAVAILABLE_REASONS
 
 
 def test_unavailable_with_option_off():

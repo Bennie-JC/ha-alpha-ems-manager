@@ -224,7 +224,13 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .data_provider.measured import measured_load_today
-from .data_provider.reasons import REASON_EV_SHADOW_ONLY, REASON_NOT_PLANNED
+from .data_provider.reasons import (
+    REASON_DESTINATION_EXPLANATION_MISSING,
+    REASON_EV_SHADOW_ONLY,
+    REASON_NOT_PLANNED,
+    REASON_SHADOW_JOINT_FAILED,
+    REASON_SHADOW_JOINT_PENDING,
+)
 from .ems.assets.boiler_legionella import next_cycle_due
 from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
@@ -256,7 +262,14 @@ from .ems.insight.destination_explainer import (
     explain_destination,
 )
 from .ems.insight.explain import REASON_KEYS
+from .ems.insight.shadow_joint import (
+    REASON_NO_EV_SPEC as SHADOW_JOINT_REASON_NO_EV_SPEC,
+)
+from .ems.insight.shadow_joint import (
+    REASON_RECOGNITION_NOT_OK as SHADOW_JOINT_REASON_RECOGNITION_NOT_OK,
+)
 from .ems.insight.shadow_joint import STATUS_OK as SHADOW_JOINT_STATUS_OK
+from .ems.insight.shadow_joint import STATUS_SKIPPED as SHADOW_JOINT_STATUS_SKIPPED
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_DEVICES,
@@ -761,7 +774,26 @@ def _destination_explanation(
 
 
 def _destination_available(coordinator: AlphaEmsCoordinator) -> bool:
-    return _shadow_joint_ok(coordinator) is not None
+    """Available while the option is on: an unavailable entity shows no reason."""
+    return bool(ev_options(coordinator).get("ev_shadow_joint_enabled"))
+
+
+def _destination_reason(coordinator: AlphaEmsCoordinator) -> dict[str, str]:
+    """Why the destination sensor holds no value (call only without one)."""
+    result = getattr(getattr(coordinator, "ems_shadow", None), "shadow_joint", None)
+    status = getattr(result, "status", None)
+    if result is None:
+        code = REASON_SHADOW_JOINT_PENDING
+    elif status == SHADOW_JOINT_STATUS_OK:
+        code = REASON_DESTINATION_EXPLANATION_MISSING
+    elif status == SHADOW_JOINT_STATUS_SKIPPED and getattr(result, "reason", None) in (
+        SHADOW_JOINT_REASON_RECOGNITION_NOT_OK,
+        SHADOW_JOINT_REASON_NO_EV_SPEC,
+    ):
+        code = result.reason
+    else:
+        code = REASON_SHADOW_JOINT_FAILED
+    return reason_payload(code)
 
 
 def _destination_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -773,7 +805,9 @@ def _destination_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     found = _destination_explanation(coordinator)
     result = _shadow_joint_ok(coordinator)
     if found is None or result is None:
-        return {}
+        attrs: dict[str, Any] = {}
+        _write_reason(attrs, _destination_reason(coordinator))
+        return attrs
     per_kwh = {a.destination: a.value_eur_per_kwh for a in found.alternatives}
     return {
         "reason_en": found.reason_en,
