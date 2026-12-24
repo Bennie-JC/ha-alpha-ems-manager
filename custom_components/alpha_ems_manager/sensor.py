@@ -49,7 +49,7 @@ import logging
 import math
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -628,7 +628,7 @@ def _lp_row_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
     return {
         "lp_row_action": row.action,
-        "planned_top_up_kwh": _round(row.battery_kwh, BATTERY_KWH_PRECISION),
+        "planned_top_up_kwh": float(row.battery_kwh),
     }
 
 
@@ -692,8 +692,16 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
     found = found if isinstance(found, DecisionExplanation) else None
     refused = _refused_charge_decision(coordinator)
     if refused is not None and found is not None:
-        return explain_refused_charge(
-            refused[1], tariffs_confirmed=found.tariffs_confirmed
+        # Keep the reserve facts of the stored explanation: only the text,
+        # action and money terms describe the refusal.
+        return replace(
+            explain_refused_charge(
+                refused[1], tariffs_confirmed=found.tariffs_confirmed
+            ),
+            recovery_mode=found.recovery_mode,
+            reserve_level=found.reserve_level,
+            level_source=found.level_source,
+            held_at_reserve=found.held_at_reserve,
         )
     return found
 
