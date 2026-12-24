@@ -45,6 +45,7 @@ CONF_EV_WINDOW_START: Final = "ev_window_start"
 CONF_EV_WINDOW_END: Final = "ev_window_end"
 WINDOW_SOURCE_OPTION: Final = "option"
 WINDOW_SOURCE_NONE: Final = "none"
+SOURCE_LEARNED_EFFICIENCY: Final = "learned_efficiency"
 # Optional grid import limit in kW (consumed by later EV planning issues).
 CONF_EV_GRID_IMPORT_LIMIT_KW: Final = "ev_grid_import_limit_kw"
 # Entities of the car and the charger (all optional, no brand-specific code).
@@ -136,3 +137,15 @@ COUNTER_DELTA_REASONS: Final = (
     COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
     COUNTER_DELTA_REASON_NO_READING_TODAY,
 )
+
+#: Learned grid kWh per SoC point (shadow need only).
+LEARN_MIN_SESSIONS: Final = 3
+#: The median is taken over this many of the newest valid sessions.
+LEARN_WINDOW: Final = 7
+#: A session needs at least this many SoC points of gain.
+LEARN_MIN_GAIN_PCT: Final = 10
+#: Energy run and SoC window may differ this much (SoC reports every 30 min).
+LEARN_WINDOW_TOLERANCE_MIN: Final = 45
+#: Accepted median range, as factors of the configured model value.
+LEARN_RANGE_LOW: Final = 0.5
+LEARN_RANGE_HIGH: Final = 1.5

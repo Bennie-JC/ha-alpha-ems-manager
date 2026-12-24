@@ -111,6 +111,8 @@ class EvInputs:
     power_cap_w: float | None = None
     #: ``option`` when a charger window restricted the plan, else ``none``.
     window_source: str = ev_c.WINDOW_SOURCE_NONE
+    #: Grid kWh per SoC point behind a SoC need (learned or modelled), else ``None``.
+    need_kwh_per_pct: float | None = None
 
 
 def effective_power_max_w(
@@ -237,8 +239,13 @@ def ev_spec_from_state(
     *,
     steps: int = 96,
     step_hours: float = 0.25,
+    learned_kwh_per_pct: float | None = None,
 ) -> EvInputs:
-    """Build the EV for this cycle, or ``None`` with the reason why not."""
+    """Build the EV for this cycle, or ``None`` with the reason why not.
+
+    ``learned_kwh_per_pct`` (shadow only) replaces the battery and efficiency
+    model of a SoC need.
+    """
     if not options.get(KEY_ENABLED):
         return EvInputs(None, REASON_DISABLED)
     if state is None or state.connected is None or now.tzinfo is None:
@@ -272,6 +279,7 @@ def ev_spec_from_state(
     if eff is None:
         eff = ev_c.DEFAULT_EV_CHARGE_EFFICIENCY
     source: str | None = None
+    per_pct: float | None = None
     min_kwh = 0.0
     if soft_mode:
         if soc is None and not manual:
@@ -289,6 +297,7 @@ def ev_spec_from_state(
             "manual_kwh": options.get(ev_c.CONF_EV_MANUAL_KWH),
             "manual_km": options.get(ev_c.CONF_EV_MANUAL_KM),
             "kwh_per_100km": options.get(ev_c.CONF_EV_KWH_PER_100KM),
+            "kwh_per_pct": learned_kwh_per_pct,
         }
         need = required_energy_kwh(**need_args)
         if need.source == ev_c.SOURCE_NONE or need.reason not in (
@@ -297,6 +306,12 @@ def ev_spec_from_state(
         ):
             return EvInputs(None, need.reason, need.source)
         source = need.source
+        if soc is not None:
+            if need.source == ev_c.SOURCE_LEARNED_EFFICIENCY:
+                per_pct = learned_kwh_per_pct
+            else:
+                cap = _number(options.get(ev_c.CONF_EV_BATTERY_KWH))
+                per_pct = cap / 100.0 / eff if cap is not None and eff > 0 else None
         # Energies of the model are delivered to the car (battery side).
         # Energy already delivered since the SoC reading is not planned again.
         remaining = max(0.0, need.kwh - max(0.0, state.delivered_kwh))
@@ -376,4 +391,4 @@ def ev_spec_from_state(
         reason = REASON_CAPPED
     else:
         reason = None
-    return EvInputs(spec, reason, source, cap_source, p_max, window_source)
+    return EvInputs(spec, reason, source, cap_source, p_max, window_source, per_pct)

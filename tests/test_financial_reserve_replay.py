@@ -400,6 +400,7 @@ async def _replay_15h(
     restart_minutes: tuple[int, ...] = (),
     spent_budget: bool = False,
     level_change_at: int | None = None,
+    steps: int = _HOLD_STEPS,
 ) -> dict:
     """Replay the 15 h hold on a frozen clock, restarting at the given minutes.
 
@@ -417,7 +418,7 @@ async def _replay_15h(
     write_steps: list[int] = []
     end_steps: list[int] = []
     hold_states: dict[int, tuple[float | None, float | None]] = {}
-    for i in range(_HOLD_STEPS):
+    for i in range(steps):
         now = _ANCHOR + timedelta(minutes=15 * i + 1)
         with freeze_time(now):
             while pending and _ANCHOR + timedelta(minutes=pending[0]) <= now:
@@ -563,3 +564,62 @@ async def test_15h_spent_budget_refresh_needing_a_write_ends_the_hold(
     out = await _replay_15h(s, spent_budget=True, level_change_at=_REFRESH_STEP)
     assert out["hold_states"][_REFRESH_STEP][0] is None  # hold dropped
     assert s.coord._financial_anchor is None
+
+
+# --- #3799: the reason a hold ends is recorded in the reserve decision log ------
+
+
+def _hold_ends(s) -> list[dict]:
+    return [d for d in s.coord._reserve_decisions if d["kind"] == "financial_hold_end"]
+
+
+async def test_15h_hold_end_at_the_value_discharge_has_no_reason(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2: the planned end logs one entry without a reason, with the anchor."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s, _RESTART_MINUTES)
+    assert len(out["restarts"]) == 3
+    ends = _hold_ends(s)
+    assert len(ends) == 1
+    assert ends[0]["reason"] is None
+    assert ends[0]["anchor"] is not None
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_refused_cap_refresh_is_logged_with_its_anchor(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1: a refresh with no value discharge ahead logs the refusal."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    monkeypatch.setattr(mod, "next_value_discharge", lambda *a, **k: None)
+    s = setup
+    out = await _replay_15h(s, _RESTART_MINUTES[:2], steps=_REFRESH_STEP + 1)
+    assert len(out["restarts"]) == 2  # 5 h and just before 12 h
+    ends = _hold_ends(s)
+    assert [e["reason"] for e in ends] == ["cap_refresh_refused"]
+    assert ends[0]["anchor"] is not None
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
+
+
+async def test_15h_plan_lost_after_the_stored_end_is_logged(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1: no plan rows and the remembered end spent: reason plan_lost."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    await _replay_15h(s, steps=_REFRESH_STEP - 2)
+    assert not _hold_ends(s)
+    s.coord.lp_plan_view = lambda: None  # the plan is gone
+    s.coord.backup_reserve._restored_target = None  # no restored hold either
+    later = _ANCHOR + timedelta(hours=13)  # past the remembered end
+    with freeze_time(later):
+        await s.coord._async_backup_reserve_step(later)
+    ends = _hold_ends(s)
+    assert [e["reason"] for e in ends] == ["plan_lost"]
+    assert ends[0]["anchor"] is not None
+    assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}

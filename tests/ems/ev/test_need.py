@@ -95,3 +95,35 @@ def test_soc_out_of_range_and_zero_battery():
         required_energy_kwh(soc=0.3, battery_kwh=0).reason == c.REASON_INVALID_BATTERY
     )
     assert required_energy_kwh(soc=0.3, battery_kwh=60, efficiency=0).kwh == 0.0
+
+
+def test_learned_kwh_per_pct_replaces_the_model():
+    n = required_energy_kwh(
+        soc=0.2, target_soc=0.8, battery_kwh=95, efficiency=0.9, kwh_per_pct=0.977
+    )
+    assert n.source == "learned_efficiency"
+    assert n.reason == c.REASON_OK
+    assert n.kwh == pytest.approx(60 * 0.977)
+
+
+def test_learned_kwh_per_pct_respects_charge_limit_and_target():
+    n = required_energy_kwh(
+        soc=0.5, target_soc=1.0, charge_limit=0.9, battery_kwh=95, kwh_per_pct=1.0
+    )
+    assert n.kwh == pytest.approx(40.0)
+    done = required_energy_kwh(soc=0.85, target_soc=0.8, kwh_per_pct=1.0)
+    assert (done.kwh, done.reason) == (0.0, c.REASON_ALREADY_AT_TARGET)
+
+
+@pytest.mark.parametrize("bad", [None, 0, -1.0, float("nan"), True, "1"])
+def test_unusable_kwh_per_pct_keeps_the_model(bad):
+    n = required_energy_kwh(
+        soc=0.3, target_soc=0.8, battery_kwh=60, efficiency=0.9, kwh_per_pct=bad
+    )
+    assert n.source == "soc"
+    assert n.kwh == pytest.approx(30 / 0.9)
+
+
+def test_kwh_per_pct_is_ignored_without_soc():
+    n = required_energy_kwh(manual_kwh=18, efficiency=0.9, kwh_per_pct=1.0)
+    assert (n.source, n.kwh) == ("manual_kwh", pytest.approx(20.0))
