@@ -5827,7 +5827,9 @@ class ShadowRunner:
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)
 
-    def _note_executed_import(self, coordinator: Any, inputs: Any, outcome: Any) -> None:
+    def _note_executed_import(
+        self, coordinator: Any, inputs: Any, outcome: Any
+    ) -> None:
         """Diagnostic: does the executed plan exceed the import limit? Never raises."""
         self.executed_import = None
         if outcome.status != STATUS_OK or outcome.plan is None:

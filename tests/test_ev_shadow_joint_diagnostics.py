@@ -31,12 +31,13 @@ OK = sj.ShadowJointResult(
 )
 
 
-async def _payload(hass, entry, option, joint):
+async def _payload(hass, entry, option, joint, executed=None):
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, "ev_shadow_joint_enabled": option}
     )
     # Set the attribute on the coordinator that diagnostics will read.
     entry.runtime_data.ems_shadow.shadow_joint = joint
+    entry.runtime_data.ems_shadow.executed_import = executed
     return await async_get_config_entry_diagnostics(hass, entry)
 
 
@@ -369,7 +370,6 @@ def test_block_actual_joint_not_run_when_skipped_failed_or_missing(result) -> No
 async def test_executed_import_block_in_diagnostics(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    runner = setup_integration.runtime_data.ems_shadow
     block = {
         "status": "binding",
         "source": "executed_plan",
@@ -379,10 +379,8 @@ async def test_executed_import_block_in_diagnostics(
         "quarters_over": 1,
         "max_excess_kw": 1.0,
     }
-    runner.executed_import = block
     for option in (True, False):  # present also while the shadow option is off
-        payload = await _payload(hass, setup_integration, option, None)
+        payload = await _payload(hass, setup_integration, option, None, block)
         assert payload["ev_executed_import"] == block
-    runner.executed_import = None
     payload = await _payload(hass, setup_integration, True, None)
     assert "ev_executed_import" not in payload
