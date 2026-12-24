@@ -4144,10 +4144,15 @@ class ShadowRunner:
             flagged = getattr(coordinator, "is_outage_quarter", None)
             if callable(flagged) and flagged(trace.slot_start) is True:
                 execution["outage"] = True
+            basis = getattr(coordinator, "meter_basis_for", None)
+            meter_basis = basis(trace.slot_start) if callable(basis) else (None, None)
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
                 (SECTION_EXECUTION, execution),
-                (SECTION_QUARTER_HISTORY, history_entry(trace, capacity_kwh)),
+                (
+                    SECTION_QUARTER_HISTORY,
+                    history_entry(trace, capacity_kwh, meter_basis),
+                ),
             )
             for section, entry in entries:
                 current = (store.get_day(day) or {}).get(section)

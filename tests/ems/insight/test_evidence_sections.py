@@ -230,6 +230,9 @@ HISTORY_FIELDS = {
     "battery_held",
     "value_eur",
     "held_value_eur_per_kwh",
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
+    "meter_basis_reason",
 }
 
 
@@ -536,3 +539,29 @@ def test_older_rows_without_the_new_keys_still_render() -> None:
     )
     assert set(merged["quarters"]) == {"10:00", "10:15"}
     json.dumps(merged, allow_nan=False)
+
+
+def test_history_entry_carries_the_meter_basis_diff_and_its_price() -> None:
+    row = history_entry(_trace(price=0.25), None, (0.00625, None))
+    assert row["meter_basis_diff_kwh"] == 0.00625
+    assert row["meter_basis_diff_eur"] == pytest.approx(0.0015625)
+    assert row["meter_basis_reason"] is None
+    unpriced = history_entry(_trace(), None, (0.00625, None))
+    assert unpriced["meter_basis_diff_kwh"] == 0.00625
+    assert unpriced["meter_basis_diff_eur"] is None
+
+
+def test_history_entry_without_a_diff_is_none_with_reason_never_zero() -> None:
+    row = history_entry(_trace(price=0.25), None, (None, "no_alt_source"))
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_diff_eur"] is None
+    assert row["meter_basis_reason"] == "no_alt_source"
+    plain = history_entry(_trace(price=0.25))
+    assert plain["meter_basis_diff_kwh"] is None
+
+
+def test_no_trace_row_carries_none_for_the_meter_basis() -> None:
+    row = no_trace_history_entry(T0)
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_diff_eur"] is None
+    assert row["meter_basis_reason"] == "no_trace"

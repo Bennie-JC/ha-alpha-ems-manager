@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .meter_basis import meter_basis_eur
 from .plan_execution import QuarterTrace
 from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 
@@ -140,7 +141,9 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
 
 
 def history_entry(
-    trace: QuarterTrace, capacity_kwh: float | None = None
+    trace: QuarterTrace,
+    capacity_kwh: float | None = None,
+    meter_basis: tuple[float | None, str | None] = (None, None),
 ) -> dict[str, Any]:
     """The ``quarter_history`` row: plain numbers, strings, bools or None.
 
@@ -154,6 +157,8 @@ def history_entry(
     charge positive, so a discharge (negative kWh) is a positive value
     delivered; None when either input is missing. ``held_value_eur_per_kwh`` is
     the plan step's hold value per kWh (None when unknown).
+    ``meter_basis`` is ``(kwh, reason)`` of P1 net import minus the alt grid
+    source's net import; ``meter_basis_diff_eur`` is that kWh times the price.
     """
     planned = trace.planned_battery_kwh
     soc_delta, soc_mismatch = soc_cross_check(
@@ -189,6 +194,9 @@ def history_entry(
         "battery_held": trace.battery_held,
         "value_eur": value,
         "held_value_eur_per_kwh": trace.hold_value_eur_kwh,
+        "meter_basis_diff_kwh": meter_basis[0],
+        "meter_basis_diff_eur": meter_basis_eur(meter_basis[0], trace.price),
+        "meter_basis_reason": meter_basis[1],
     }
 
 
@@ -235,6 +243,9 @@ def no_trace_history_entry(
         "battery_held": battery_held,
         "value_eur": None,
         "held_value_eur_per_kwh": None,
+        "meter_basis_diff_kwh": None,
+        "meter_basis_diff_eur": None,
+        "meter_basis_reason": NO_TRACE_REASON,
     }
 
 
