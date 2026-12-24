@@ -503,6 +503,10 @@ def delta_basis_gap(
 IDLE_THROUGHPUT_KWH = 0.5
 REASON_NOT_IDLE = "not_idle_day"
 REASON_ESTIMATED_QUARTERS = "estimated_quarters"
+#: The named battery-standby line is missing: the EUR residual stays raw.
+REASON_STANDBY_NOT_NETTED = "standby_not_netted"
+#: The named meter-difference line is missing: the kWh residual stays raw.
+REASON_METER_DIFF_NOT_NETTED = "meter_diff_not_netted"
 
 
 def idle_residual(
@@ -517,23 +521,28 @@ def idle_residual(
     discharge_dc_kwh: float | None,
     conversion_loss_kwh: float | None,
     estimated_quarters: float | None = None,
-) -> tuple[float | None, float | None, str]:
-    """Measure what an idle battery day leaves unexplained: ``(eur, kwh, reason)``.
+    battery_standby_eur: float | None = None,
+    meter_basis_diff_kwh: float | None = None,
+) -> tuple[float | None, float | None, str, str]:
+    """Measure what an idle battery day leaves above the named lines.
 
-    Only on a day with DC throughput (charge + discharge) below
-    ``IDLE_THROUGHPUT_KWH``; otherwise, or when an input is ``None``, both
-    values are ``None`` with a reason code. Measurement only, no correction.
+    Returns ``(eur, kwh, eur_reason, kwh_reason)``. Only on a day with DC
+    throughput (charge + discharge) below ``IDLE_THROUGHPUT_KWH``; otherwise, or
+    when an input is ``None``, both values are ``None`` with a reason code.
 
-    * EUR: ``|cash_saving + conversion_loss_eur + wear_eur|``. ``cash_saving`` is
-      a saving (negative = loss); the loss and wear are positive costs, so the
-      saving the battery explains is ``-(conversion_loss_eur + wear_eur)``.
-    * kWh (grid-flow identity): ``import - export - (load - pv) + ac_net_out``
-      with ``ac_net_out = discharge_dc - charge_dc - conversion_loss_kwh``. A
-      positive value is grid import that neither the house load nor the battery
-      explains.
+    * EUR: ``|cash_saving + conversion_loss_eur + wear_eur + battery_standby_eur|``.
+      ``cash_saving`` is a saving (negative = loss); the loss, wear and standby
+      are positive costs, and the standby is already inside the P1-basis saving.
+    * kWh (grid-flow identity): ``import - export - (load - pv) + ac_net_out -
+      meter_basis_diff_kwh`` with ``ac_net_out = discharge_dc - charge_dc -
+      conversion_loss_kwh``. A positive value is grid import that neither the
+      house load, the battery nor the meter offset explains. The standby is
+      already inside the SoC-derived DC flows, so it is not subtracted.
 
-    The reason is ``""`` normally and ``estimated_quarters`` when the day has
-    estimated quarters (the figures are then less reliable).
+    A missing (``None``) line is never treated as 0: that field stays raw with
+    ``standby_not_netted`` (EUR) or ``meter_diff_not_netted`` (kWh). Otherwise
+    the reason is ``""`` or ``estimated_quarters`` when the day has estimated
+    quarters. A not-netted code wins over ``estimated_quarters``.
     """
     inputs = (
         cash_saving,
@@ -548,14 +557,27 @@ def idle_residual(
         conversion_loss_kwh,
     )
     if any(_finite(v) is None for v in inputs):
-        return None, None, REASON_NO_INPUT
+        return None, None, REASON_NO_INPUT, REASON_NO_INPUT
     if charge_dc_kwh + discharge_dc_kwh >= IDLE_THROUGHPUT_KWH:
-        return None, None, REASON_NOT_IDLE
+        return None, None, REASON_NOT_IDLE, REASON_NOT_IDLE
+    est = _finite(estimated_quarters)
+    default_reason = REASON_ESTIMATED_QUARTERS if est and est > 0 else ""
     eur = abs(cash_saving + conversion_loss_eur + wear_eur)
+    eur_reason = default_reason
+    standby = _finite(battery_standby_eur)
+    if standby is None:
+        eur_reason = REASON_STANDBY_NOT_NETTED
+    else:
+        eur = abs(cash_saving + conversion_loss_eur + wear_eur + standby)
     ac_net_out = discharge_dc_kwh - charge_dc_kwh - conversion_loss_kwh
     kwh = import_kwh - export_kwh - (load_kwh - pv_kwh) + ac_net_out
-    est = _finite(estimated_quarters)
-    return eur, kwh, REASON_ESTIMATED_QUARTERS if est and est > 0 else ""
+    kwh_reason = default_reason
+    meter_diff = _finite(meter_basis_diff_kwh)
+    if meter_diff is None:
+        kwh_reason = REASON_METER_DIFF_NOT_NETTED
+    else:
+        kwh -= meter_diff
+    return eur, kwh, eur_reason, kwh_reason
 
 
 def day_path_gap(
@@ -697,7 +719,7 @@ def build_day_row(
             if extras[name] is None:
                 reasons[name] = REASON_NO_INPUT
 
-    idle_eur, idle_kwh, idle_reason = idle_residual(
+    idle_eur, idle_kwh, idle_eur_reason, idle_kwh_reason = idle_residual(
         extras["cash_saving_eur"],
         extras["conversion_loss_eur"],
         values["wear_eur"],
@@ -706,10 +728,14 @@ def build_day_row(
         extras["discharge_dc_kwh"],
         extras["conversion_loss_kwh"],
         (flows or {}).get("estimated_quarters"),
+        extras["battery_standby_eur"],
+        extras["meter_basis_diff_kwh"],
     )
     extras["idle_residual_eur"] = idle_eur
     extras["idle_residual_kwh"] = idle_kwh
-    for name in IDLE_RESIDUAL_FIELDS:
+    for name, idle_reason in zip(
+        IDLE_RESIDUAL_FIELDS, (idle_eur_reason, idle_kwh_reason), strict=True
+    ):
         # Like the flows: a row built without flow sources names no reason.
         if idle_reason and (flows is not None or idle_reason != REASON_NO_INPUT):
             reasons[name] = idle_reason

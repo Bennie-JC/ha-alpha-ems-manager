@@ -1047,6 +1047,8 @@ def _idle(**kw):
         "cash_saving": -0.30,
         "conversion_loss_eur": 0.003,
         "wear_eur": 0.006,
+        "battery_standby_eur": 0.0,
+        "meter_basis_diff_kwh": 0.0,
         **_IDLE_FLOWS,
     }
     args.update(kw)
@@ -1054,7 +1056,7 @@ def _idle(**kw):
 
 
 def test_idle_residual_eur_follows_the_sign_convention() -> None:
-    eur, _kwh, reason = _idle()
+    eur, _kwh, reason, _kr = _idle()
     assert eur == pytest.approx(0.291, abs=1e-6)
     assert reason == ""
     # Swapping the sign of the cash-saving term would give 0.309 (mutation).
@@ -1063,7 +1065,7 @@ def test_idle_residual_eur_follows_the_sign_convention() -> None:
 
 def test_idle_residual_kwh_is_the_constant_meter_offset() -> None:
     """40 W over 24 h on a consistent day gives 0.96 kWh."""
-    _eur, kwh, _reason = _idle()
+    _eur, kwh, _reason, _kr = _idle()
     assert kwh == pytest.approx(0.96, abs=1e-6)
     # Dropping the conversion loss from the AC net output gives 0.963 (mutation).
     assert _idle(conversion_loss_kwh=0.0)[1] == pytest.approx(0.963, abs=1e-6)
@@ -1071,15 +1073,78 @@ def test_idle_residual_kwh_is_the_constant_meter_offset() -> None:
 
 def test_idle_residual_is_none_on_a_busy_day_or_missing_input() -> None:
     busy = _idle(charge_dc_kwh=0.25, discharge_dc_kwh=0.25)
-    assert busy == (None, None, "not_idle_day")
+    assert busy == (None, None, "not_idle_day", "not_idle_day")
     assert _idle(charge_dc_kwh=0.2, discharge_dc_kwh=0.29)[0] is not None
     for name in ("cash_saving", "wear_eur", "import_kwh", "conversion_loss_kwh"):
-        assert _idle(**{name: None}) == (None, None, "no_input")
+        assert _idle(**{name: None}) == (None, None, "no_input", "no_input")
 
 
 def test_idle_residual_names_estimated_quarters() -> None:
-    assert _idle(estimated_quarters=3)[2] == "estimated_quarters"
-    assert _idle(estimated_quarters=0)[2] == ""
+    lines = {"battery_standby_eur": 0.0, "meter_basis_diff_kwh": 0.0}
+    assert _idle(estimated_quarters=3, **lines)[2:] == (
+        "estimated_quarters",
+        "estimated_quarters",
+    )
+    assert _idle(estimated_quarters=0, **lines)[2:] == ("", "")
+
+
+_AC = {
+    "cash_saving": -0.30,
+    "conversion_loss_eur": 0.04,
+    "wear_eur": 0.03,
+    "import_kwh": 3.0,
+    "export_kwh": 0.5,
+    "load_kwh": 3.2,
+    "pv_kwh": 1.0,
+    "charge_dc_kwh": 0.2,
+    "discharge_dc_kwh": 0.1,
+    "conversion_loss_kwh": 0.02,
+}
+
+
+def test_idle_residual_eur_nets_the_standby_once() -> None:
+    eur, _k, reason, _kr = day_history.idle_residual(**_AC, battery_standby_eur=0.12)
+    assert eur == pytest.approx(0.11)
+    assert reason == ""
+    raw = day_history.idle_residual(**_AC)
+    assert raw[0] == pytest.approx(0.23)
+    # A negative standby (net discharge) raises the residual.
+    neg = day_history.idle_residual(**_AC, battery_standby_eur=-0.12)
+    assert neg[0] == pytest.approx(0.35)
+
+
+def test_idle_residual_kwh_nets_the_meter_diff_and_ignores_the_standby() -> None:
+    kwh = day_history.idle_residual(**_AC, meter_basis_diff_kwh=0.15)[1]
+    assert kwh == pytest.approx(0.03)
+    kwh = day_history.idle_residual(**_AC, meter_basis_diff_kwh=-0.15)[1]
+    assert kwh == pytest.approx(0.33)
+    # s = 0: the standby changes neither field's kWh nor the kWh residual.
+    other = day_history.idle_residual(
+        **_AC, meter_basis_diff_kwh=0.15, battery_standby_eur=0.12
+    )
+    assert other[1] == pytest.approx(0.03)
+
+
+def test_idle_residual_missing_line_stays_raw_with_its_own_code() -> None:
+    eur, kwh, eur_reason, kwh_reason = day_history.idle_residual(
+        **_AC, meter_basis_diff_kwh=0.15
+    )
+    assert eur == pytest.approx(0.23) and eur_reason == "standby_not_netted"
+    assert kwh == pytest.approx(0.03) and kwh_reason == ""
+    eur, kwh, eur_reason, kwh_reason = day_history.idle_residual(
+        **_AC, battery_standby_eur=0.12
+    )
+    assert eur == pytest.approx(0.11) and eur_reason == ""
+    assert kwh == pytest.approx(0.18) and kwh_reason == "meter_diff_not_netted"
+
+
+def test_idle_residual_not_netted_code_wins_over_estimated_quarters() -> None:
+    both = day_history.idle_residual(**_AC, estimated_quarters=2)
+    assert both[2:] == ("standby_not_netted", "meter_diff_not_netted")
+    one = day_history.idle_residual(
+        **_AC, estimated_quarters=2, battery_standby_eur=0.12
+    )
+    assert one[2:] == ("estimated_quarters", "meter_diff_not_netted")
 
 
 def test_build_day_row_carries_the_idle_residual() -> None:
@@ -1089,9 +1154,32 @@ def test_build_day_row_carries_the_idle_residual() -> None:
         cash_saving_eur=-0.30,
         conversion_loss_eur=0.003,
         wear=0.006,
+        battery_standby_eur=0.0,
+        meter_basis_diff_kwh=0.0,
     )
     assert row.idle_residual_eur == pytest.approx(0.291, abs=1e-6)
     assert row.idle_residual_kwh == pytest.approx(0.96, abs=1e-6)
+    assert "idle_residual_eur" not in row.reasons
+    unnetted = _row(
+        "2026-12-23",
+        flows=dict(_IDLE_FLOWS),
+        cash_saving_eur=-0.30,
+        conversion_loss_eur=0.003,
+        wear=0.006,
+    )
+    assert unnetted.reasons["idle_residual_eur"] == "standby_not_netted"
+    assert unnetted.reasons["idle_residual_kwh"] == "meter_diff_not_netted"
+    netted = _row(
+        "2026-12-23",
+        flows=dict(_IDLE_FLOWS),
+        cash_saving_eur=-0.30,
+        conversion_loss_eur=0.003,
+        wear=0.006,
+        battery_standby_eur=0.1,
+        meter_basis_diff_kwh=0.5,
+    )
+    assert netted.idle_residual_eur == pytest.approx(0.191, abs=1e-6)
+    assert netted.idle_residual_kwh == pytest.approx(0.46, abs=1e-6)
     assert "idle_residual_eur" not in NUMERIC_FIELDS
     assert "idle_residual_eur" not in REQUIRED_FIELDS
     decoded = decode_row(encode_row(row))
