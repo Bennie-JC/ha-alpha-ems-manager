@@ -529,3 +529,53 @@ def test_runner_actual_without_session_is_no_session(monkeypatch):
     assert actual["unknown_reason"] == "no_session"
     for key in ("power_avg_kw", "power_p10_kw", "power_max_kw", "minutes_to_90pct"):
         assert actual[key] is None
+
+
+def _peak_fixture(load_kwh):
+    from types import SimpleNamespace as NS
+
+    plan = NS(
+        intents={
+            "a": NS(kind="ev", kw=(2.0, 0.0, 1.0)),
+            "b": NS(kind="boiler", kw=(9.0, 9.0, 9.0)),
+        },
+        steps=[NS(charge_ac_kwh=x) for x in (0.5, 1.0, 0.0)],
+    )
+    return plan, NS(step_h=0.25, load_kwh=load_kwh)
+
+
+def test_peak_sum_is_max_of_car_battery_house_per_quarter():
+    plan, problem = _peak_fixture((0.25, 0.5, 1.0))
+    # kW per quarter: 2+2+1=5, 0+4+2=6, 1+0+4=5
+    out = sj.peak_sum(plan, problem, None)
+    assert out["peak_sum_max_kw"] == pytest.approx(6.0)
+    assert out["quarters_above_limit"] is None
+    assert out["import_limit_hint"] == "set_ev_grid_import_limit_kw"
+    out = sj.peak_sum(plan, problem, 5.0)
+    assert out["quarters_above_limit"] == 1
+    assert out["import_limit_hint"] is None
+    assert sj.peak_sum(plan, problem, 4.0)["quarters_above_limit"] == 3
+
+
+def test_peak_sum_without_ev_counts_battery_and_house_only():
+    plan, problem = _peak_fixture((0.25, 0.5, 1.0))
+    plan.intents = {}
+    problem.load_kwh = (0.25, 0.25, 1.0)  # battery 2,4,0 + house 1,1,4 = 3,5,4
+    assert sj.peak_sum(plan, problem, None)["peak_sum_max_kw"] == pytest.approx(5.0)
+
+
+def test_runner_reports_peak_sum_and_hint(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    problem = next(p for p in calls if _has_ev(p))
+    assert res.import_limit_source == "unknown"
+    assert res.import_limit_hint == "set_ev_grid_import_limit_kw"
+    assert res.quarters_above_limit is None
+    assert res.peak_sum_max_kw >= max(problem.load_kwh) / problem.step_h - 1e-6
+    coord, _ = _coord({**ON, "ev_grid_import_limit_kw": 7.5})
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.import_limit_source == "option" and res.import_limit_hint is None
+    assert isinstance(res.quarters_above_limit, int)
