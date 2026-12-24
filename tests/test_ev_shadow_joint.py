@@ -735,7 +735,7 @@ def test_phase_limit_binding_splits_a_load_over_its_phases():
 # --- executed plan vs the import limit (``executed_import``) ---------------
 
 
-def _exec_coord(options, state="on"):
+def _exec_coord(options, state="on", writes=None):
     """Runner whose executed solve returns a plan with a known import series."""
     from .test_ems_ev_bridge import _coordinator
 
@@ -749,7 +749,7 @@ def _exec_coord(options, state="on"):
         )
         return SimpleNamespace(steps=steps)
 
-    coord = _coordinator(solver)
+    coord = _coordinator(solver, writes)
     states = MagicMock()
     states.get.return_value = SimpleNamespace(state=state)
     coord.hass.states = states
@@ -854,19 +854,77 @@ def test_runner_executed_import_infeasible_when_the_shadow_solve_fails(monkeypat
     assert coord.ems_shadow.executed_import["status"] == "infeasible"
 
 
+def _capture_step_inputs(coord):
+    """Record the ``inputs`` the runner hands to ``loop.step`` (real call)."""
+    seen = []
+    real = coord.ems_shadow.loop.step
+
+    def step(now, inputs, *rest):
+        seen.append(inputs)
+        return real(now, inputs, *rest)
+
+    coord.ems_shadow.loop.step = step
+    return seen
+
+
+def _shadow_only_round(monkeypatch, limit, mutate=None):
+    """One binding round; returns (runner, step inputs, writes mock, coord)."""
+    writes = MagicMock()
+    coord, _ = _exec_coord({**ON, "ev_grid_import_limit_kw": limit}, writes=writes)
+    seen = _capture_step_inputs(coord)
+    real_build = ems_runner.build_problem_inputs
+
+    def with_fallback(snapshot):
+        # a real round only has a fallback on the extended horizon; give it one so
+        # the neutrality check compares a non-empty object
+        res = real_build(snapshot)
+        if res.inputs is None:
+            return res
+        inputs = replace(res.inputs, fallback_problem=replace(res.inputs.problem))
+        return replace(res, inputs=inputs)
+
+    monkeypatch.setattr(ems_runner, "build_problem_inputs", with_fallback)
+    if mutate is not None:
+        monkeypatch.setattr(ems_runner.ShadowRunner, "_note_executed_import", mutate)
+    _run(coord)
+    return coord, seen, writes
+
+
 def test_runner_executed_import_is_shadow_only(monkeypatch):
     limit = 3.0 - 0.5
-    ref, solved_ref = _exec_coord({**ON, "ev_grid_import_limit_kw": limit})
-    monkeypatch.setattr(
-        ems_runner.ShadowRunner,
-        "_note_executed_import",
+    ref_coord, ref_seen, _ = _shadow_only_round(
+        monkeypatch,
+        limit,
         lambda self, *a: setattr(self, "executed_import", None),
     )
-    _run(ref)
     monkeypatch.undo()
-    coord, solved = _exec_coord({**ON, "ev_grid_import_limit_kw": limit})
-    _run(coord)
+    coord, seen, writes = _shadow_only_round(monkeypatch, limit)
+    assert ref_coord.ems_shadow.executed_import is None
     assert coord.ems_shadow.executed_import["status"] == "binding"
-    assert solved == solved_ref
-    assert [p.max_import_kw for p in solved] == [p.max_import_kw for p in solved_ref]
+    assert len(seen) == len(ref_seen) == 1
+    # dataclass equality of both named objects against the run without the diagnostic
+    assert seen[0].problem == ref_seen[0].problem
+    assert seen[0].fallback_problem is not None
+    assert seen[0].fallback_problem == ref_seen[0].fallback_problem
+    assert seen[0].problem.max_import_kw == ref_seen[0].problem.max_import_kw
+    assert seen[0].problem.max_import_kw != limit  # the limit never reaches it
+    assert getattr(seen[0].fallback_problem, "max_import_kw", None) != limit
+    # no EV was added to the executed problem and nothing was written
+    assert not _has_ev(seen[0].problem)
     coord.hass.services.async_call.assert_not_called()
+    assert writes.mock_calls == []
+
+
+def test_shadow_only_test_goes_red_when_the_diagnostic_steers(monkeypatch):
+    """Counter-proof: a diagnostic that rewrites the inputs is caught."""
+    limit = 3.0 - 0.5
+    _, ref_seen, _ = _shadow_only_round(monkeypatch, limit)
+    monkeypatch.undo()
+
+    def leaky(self, coordinator, inputs, outcome):
+        object.__setattr__(
+            inputs, "problem", replace(inputs.problem, max_import_kw=1.0)
+        )
+
+    _, seen, _ = _shadow_only_round(monkeypatch, limit, leaky)
+    assert seen[0].problem != ref_seen[0].problem
