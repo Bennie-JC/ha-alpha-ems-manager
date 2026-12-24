@@ -268,7 +268,6 @@ def _migrate_2_3_to_2_4(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     chosen yet; the user confirms the terms in the options flow.
     """
     options = dict(entry.options)
-    options.setdefault(CONF_OWN_PRICE_SOURCE_ENABLED, True)
     has_frank = bool(
         entry.options.get(CONF_FRANK_ENTRY_ID) or entry.data.get(CONF_FRANK_ENTRY_ID)
     )
@@ -580,6 +579,20 @@ def _migrate_2_12_to_2_13(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=13)
 
 
+def _migrate_2_13_to_2_14(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Drop the stored ``own_price_source_enabled``: the own price service is always on.
+
+    Removes the key from options and data; idempotent (an absent key is a no-op).
+    """
+    options = dict(entry.options)
+    data = dict(entry.data)
+    options.pop(CONF_OWN_PRICE_SOURCE_ENABLED, None)
+    data.pop(CONF_OWN_PRICE_SOURCE_ENABLED, None)
+    hass.config_entries.async_update_entry(
+        entry, data=data, options=options, minor_version=14
+    )
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -594,6 +607,7 @@ _MINOR_STEPS = {
     (2, 10): _migrate_2_10_to_2_11,
     (2, 11): _migrate_2_11_to_2_12,
     (2, 12): _migrate_2_12_to_2_13,
+    (2, 13): _migrate_2_13_to_2_14,
 }
 
 

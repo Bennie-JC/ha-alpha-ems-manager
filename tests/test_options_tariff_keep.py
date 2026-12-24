@@ -25,7 +25,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_CONTRACT_ID,
     CONF_ENTSOE_TOKEN,
     CONF_EXPORT_FLOOR_EUR_KWH,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_SUPPLIER_ID,
     CONF_USER_TERMS,
 )
@@ -223,12 +222,12 @@ async def test_advanced_absent_everything_keeps_values_and_token(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     _store(hass, setup_integration, ADVANCED_STORED)
-    result = await _submit(
-        hass, setup_integration, "advanced", {CONF_OWN_PRICE_SOURCE_ENABLED: False}
-    )
+    result = await _submit(hass, setup_integration, "advanced", {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key, value in ADVANCED_STORED.items():
         assert setup_integration.options[key] == value
+    # The own price service has no switch: it stays built.
+    assert setup_integration.runtime_data.price_service is not None
 
 
 async def test_advanced_empty_token_clears_the_token(
