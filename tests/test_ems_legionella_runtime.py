@@ -6,7 +6,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from custom_components.alpha_ems_manager import ems_runner as r
 from custom_components.alpha_ems_manager.const import (
@@ -335,13 +335,17 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
                 async_create_background_task=_bg,
             ),
             _backfill_entity_id=None,
+            _seed_own_prices=lambda: None,
             _restore_pv_off_claim=lambda: None,
             forecast_error_trend=__import__(
                 "custom_components.alpha_ems_manager.ems.forecast.error_trend",
                 fromlist=["ErrorTrend"],
             ).ErrorTrend(),
             config=SimpleNamespace(
-                own_price_source_enabled=False, has_pv=True, price_retention_days=1
+                own_price_source_order=(),
+                entsoe_token="",
+                has_pv=True,
+                price_retention_days=1,
             ),
             _restore_floor_hold=lambda now: None,
             _restore_diagnostics_counters=lambda: None,
@@ -355,6 +359,10 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
         with (
             patch.object(cm, "PriceStore", _Fake),
             patch.object(cm, "PriceBackfill", _Fake),
+            # The own price service is always built; this fake has no hass for it.
+            patch.object(cm, "async_get_clientsession", MagicMock()),
+            patch.object(cm, "PriceHttpClient", MagicMock()),
+            patch.object(cm, "PriceService", MagicMock()),
             patch("homeassistant.components.recorder.get_instance", return_value=rec),
         ):
             await AlphaEmsCoordinator.async_prepare(coord)

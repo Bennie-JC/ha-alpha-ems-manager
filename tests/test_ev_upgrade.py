@@ -130,7 +130,6 @@ async def test_an_older_minor_adds_only_the_steering_key(
     assert not any(permits.values())
     assert options == {
         **OPTIONS,
-        "own_price_source_enabled": True,
         "supplier_id": "frank-energie",
         "contract_id": "dynamic",
         "value_origin": {},

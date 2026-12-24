@@ -1964,6 +1964,7 @@ class SourceConfig:
     grid_source_override: str = SOURCE_OVERRIDE_AUTO
     pv_source_override: str = SOURCE_OVERRIDE_AUTO
     #: Own price source (default off; read-only plumbing, no consumer yet).
+    # Deprecated and ignored: the own price service is always built.
     own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
     #: Secret: never log it or put it in diagnostics.
@@ -4404,6 +4405,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # must never keep the emergency reserve from being written.
                 _LOGGER.debug("Financial reserve handover failed", exc_info=True)
                 financial = {}
+            # A restored hold waits for the SoC in the writer: hand it the SoC
+            # when known in every branch (gated, plan-less, ended), never a
+            # target, so the writer can judge the stored end (no write here).
+            if "soc_pct" not in financial and getattr(
+                writer, "has_restored_hold", False
+            ):
+                _soc = self._read_soc_percent()
+                if _soc is not None:
+                    financial = {**financial, "soc_pct": _soc}
             await self._async_run_backup_reserve_step(writer, now, **financial)
             self._note_reserve_refusal(writer, now)
         except Exception:
@@ -4560,8 +4570,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "alpha_ems_wear_backfill",
         )
         # The store always exists: realized and external-sensor price days are
-        # persisted whatever the option says. Only the option decides whether
-        # stored days are read back into planning (see _own_prices_active).
+        # persisted whatever the option says. Whether
+        # stored days are read back into planning is _own_prices_active (always).
         self.price_store = PriceStore(
             self.hass, self.entry.entry_id, self.config.price_retention_days
         )
@@ -4573,14 +4583,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_create_background_task(
             self.hass, self.price_backfill.async_run(), "alpha_ems_price_backfill"
         )
-        if self.config.own_price_source_enabled:
-            self.price_service = PriceService(
-                self.price_store,
-                PriceHttpClient(async_get_clientsession(self.hass)),
-                source_order=self.config.own_price_source_order,
-                entsoe_token=self.config.entsoe_token or None,
-            )
-            self._seed_own_prices()
+        # Always built: ``own_price_source_enabled`` is a deprecated, ignored field.
+        self.price_service = PriceService(
+            self.price_store,
+            PriceHttpClient(async_get_clientsession(self.hass)),
+            source_order=self.config.own_price_source_order,
+            entsoe_token=self.config.entsoe_token or None,
+        )
+        self._seed_own_prices()
         # Revisions survive a restart; progress deliberately does not. A revision
         # is a statement about what Stage A published and must be continuous,
         # whereas progress must be re-measured from evidence rather than trusted
@@ -20205,10 +20215,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return merged
 
     def _own_prices_active(self) -> bool:
-        """Whether the own price source option is on (the service exists then).
-
-        The store exists whatever the option says, so consumers gate on this.
-        """
+        """Whether the own price service exists (always, once prepared)."""
         return self.price_service is not None
 
     def _persist_price_days(self, forecasts: Mapping[Any, Any], now: datetime) -> None:

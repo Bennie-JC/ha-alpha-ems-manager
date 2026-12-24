@@ -469,6 +469,7 @@ def test_the_snapshot_has_the_documented_keys() -> None:
         "release_failed_at",
         "last_unload_path",
         "last_start_path",
+        "restored_hold_state",
         "release_withheld",
         "mismatch",
         "armed",
