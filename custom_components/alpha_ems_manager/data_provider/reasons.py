@@ -23,6 +23,13 @@ REASON_NOT_PLANNED = "not_planned"
 # EV runs in the shadow stage: the live plan holds no EV need, the shadow view does.
 REASON_EV_SHADOW_ONLY = "ev_shadow_only"
 REASON_LEARNED_REJECTED = "learned_rejected"
+# Destination explanation: why the shadow joint result gives no destination. The first
+# two equal ems.insight.shadow_joint.REASON_* (pure module, no import).
+REASON_RECOGNITION_NOT_OK = "recognition_not_ok"
+REASON_NO_EV_SPEC = "no_ev_spec"
+REASON_SHADOW_JOINT_FAILED = "shadow_joint_failed"
+REASON_SHADOW_JOINT_PENDING = "shadow_joint_pending"
+REASON_DESTINATION_EXPLANATION_MISSING = "destination_explanation_missing"
 # Boiler planning is on but the boiler cannot enter the plan (ems_runner states).
 REASON_BOILER_INVALID_OPTIONS = "invalid_options"
 REASON_BOILER_NO_TEMPERATURE_SIGNAL = "no_temperature_signal"
@@ -107,6 +114,11 @@ REASON_CODES = frozenset(
         REASON_PLAN_NOT_AVAILABLE,
         REASON_NOT_PLANNED,
         REASON_EV_SHADOW_ONLY,
+        REASON_RECOGNITION_NOT_OK,
+        REASON_NO_EV_SPEC,
+        REASON_SHADOW_JOINT_FAILED,
+        REASON_SHADOW_JOINT_PENDING,
+        REASON_DESTINATION_EXPLANATION_MISSING,
         REASON_BOILER_INVALID_OPTIONS,
         REASON_BOILER_NO_TEMPERATURE_SIGNAL,
         REASON_BOILER_LEGIONELLA_UNREACHABLE,
