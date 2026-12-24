@@ -17,6 +17,7 @@ import contextlib
 import json
 import math
 import time
+from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
@@ -40,9 +41,13 @@ from .const import (
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
+    CONF_EMERGENCY_POSTCODE,
     CONF_ENTSOE_TOKEN,
     CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
+    DECISION_DAY_MAX_BYTES,
+    DECISION_DAY_MIN_RETENTION_DAYS,
+    DECISION_DAY_RETENTION_DAYS,
     FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -95,9 +100,14 @@ from .ems.forecast.load_components import (
     HEATING_TOO_FEW_DAYS,
     ComponentBias,
 )
+from .ems.forecast.load_metric import (
+    build_load_forecast_metric,
+    double_count_verdict,
+)
 from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
+from .ems.insight.attribution_summary import day_summary, recurring_categories
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import (
     SIDE_UNDETERMINED,
@@ -110,10 +120,13 @@ from .ems.insight.day_history import AGGREGATE_BY
 from .ems.insight.day_history import SCHEMA as FINANCE_DAY_SCHEMA
 from .ems.insight.day_history import aggregate as aggregate_finance_days
 from .ems.insight.day_history import decode_row as decode_finance_row
+from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
+from .ems.insight.performance_windows import build_performance_windows
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
+from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.return_levels import return_levels
@@ -132,10 +145,14 @@ from .ems.optimizer.wear_derivation import (
 )
 from .ems.outage.publisher import numeric_ups_counts
 from .ems.outage.report import export_summary
-from .ems.tariffs.from_options import config_rule_statuses, options_from_config
+from .ems.tariffs.from_options import (
+    config_rule_statuses,
+    options_from_config,
+    tax_at,
+)
 from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rule_status import OVERRIDE
-from .ems.tariffs.rules import CONFIRMED, netting_active_at
+from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES, netting_active_at
 from .ems_bridge import (
     WEAR_APPLY_RAISE,
     cpy_unavailable_reason_for,
@@ -157,12 +174,20 @@ from .ems_runner import (
 from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
 from .ems_runtime.health_collect import summarize
-from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
+from .ems_runtime.learned import (
+    SCORE_KEY,
+    TREND_DAY_KEY,
+    bias_evidence_block,
+    load_alignment_rows,
+)
 from .ems_runtime.load_challenge import LoadScoreDay
+from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.registry_notice import (
     async_load_registry,
     effective_rules,
+    profile_terms_excl_vat,
     registry_health,
+    resolve_timeline,
 )
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
@@ -305,6 +330,86 @@ def _awaiting_components(reasons: Any) -> list[str]:
     if "missing_energy_tax" in reasons:
         kinds.add("energy_tax")
     return sorted(kinds)
+
+
+IMPORT_PRICE_BREAKDOWN_KEYS: Final = (
+    "market",
+    "purchase_markup_excl_vat",
+    "purchase_markup_basis",
+    "energy_tax_excl_vat",
+    "vat_rate",
+    "import_price",
+    "reason",
+)
+
+
+def _import_price_breakdown_block(coordinator: Any) -> dict[str, Any]:
+    """The import price of the current quarter split into its parts (read only).
+
+    ``market`` and ``import_price`` come from the row of
+    ``coordinator.priced_quarters()`` that covers now, so the block cannot drift
+    from the price sensor. The parts are
+    ``(market + purchase_markup_excl_vat + energy_tax_excl_vat) * (1 + vat_rate)``.
+    ``purchase_markup_basis`` says how the markup was entered in the profile
+    (``excl_vat``, ``incl_vat``, ``mixed`` or None); the markup shown is always
+    excl. VAT. Never raises: on a missing quarter or profile the values are None
+    and ``reason`` names why.
+    """
+    block: dict[str, Any] = dict.fromkeys(IMPORT_PRICE_BREAKDOWN_KEYS)
+    try:
+        now = dt_util.now()
+        row = next(
+            (
+                r
+                for r in coordinator.priced_quarters()
+                if r[0] <= now < r[0] + timedelta(minutes=15)
+            ),
+            None,
+        )
+        if row is None:
+            block["reason"] = "no_priced_current_quarter"
+            return block
+        start, market, import_price = row[0], row[1], row[2]
+        if import_price is None:
+            block["market"] = market
+            block["reason"] = "no_import_price_current_quarter"
+            return block
+        tz = dt_util.get_default_time_zone()
+        config = coordinator.config
+        profile = resolve_timeline(config, tz).resolutions([start])[0].profile
+        if profile is None:
+            block["market"] = market
+            block["import_price"] = import_price
+            block["reason"] = "no_supplier_profile"
+            return block
+        options = resolve_price_options(config, [start], tz)
+        local_date = start.astimezone(tz).date()
+        flags = {
+            bool(c.incl_vat)
+            for c in profile.components
+            if c.kind == "purchase_markup" and c.confirmed
+        }
+        basis = None
+        if flags:
+            basis = (
+                "mixed"
+                if len(flags) > 1
+                else ("incl_vat" if True in flags else "excl_vat")
+            )
+        tax = (
+            None if options is None else tax_at(options, local_date, effective_rules())
+        )
+        block.update(
+            market=market,
+            purchase_markup_excl_vat=profile_terms_excl_vat(profile).purchase_margin,
+            purchase_markup_basis=basis,
+            energy_tax_excl_vat=tax,
+            vat_rate=float(DUTCH_RULES.vat.value),
+            import_price=import_price,
+        )
+    except Exception as err:
+        block["reason"] = f"error:{type(err).__name__}"
+    return block
 
 
 def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
@@ -977,6 +1082,13 @@ async def _forecast_history_report(
                 "WAPE = sum(|error|) / sum(actual) over the window. No "
                 "per-interval percentage is computed: a near-zero overnight "
                 "actual makes one meaningless"
+            ),
+            "window_days": list(FORECAST_METRIC_WINDOWS),
+            "basis": (
+                "forecast history baseline (house load minus EV), a "
+                "separate system from the champion error trend; "
+                "wape_percent is a weighted absolute percentage error and "
+                "is not an MAE; mae_kwh_per_interval is the MAE"
             ),
             "rolling": rolling,
             f"detail_{deep_window}_days": detail.as_dict(),
@@ -1867,6 +1979,8 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
                     else {
                         "mae_kwh": round(entry[span]["mae"], 3),
                         "samples": entry[span]["n"],
+                        "days": entry[span].get("days"),
+                        "span_days": entry[span].get("span_days"),
                     }
                 )
                 for span in ("24h", "7d", "30d")
@@ -1874,7 +1988,16 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
             | {"weeks": len(entry["weekly"])}
             for fid, entry in per.items()
         }
-    return {"active": dict(summary["active"]), "quantities": quantities}
+    return {
+        "active": dict(summary["active"]),
+        "basis": (
+            "champion error trend: MAE in kWh per quarter hour of the "
+            "scored forecaster, over the stored days inside each window "
+            "(days and span_days give the real coverage); the load "
+            "quantity is the base load without roles"
+        ),
+        "quantities": quantities,
+    }
 
 
 def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
@@ -2053,6 +2176,11 @@ def price_source_diagnostics(
         "source_order": list(sources),
         "last_attempt": {source: last_attempt.get(source) for source in sources},
         "last_refresh_at": None if status is None else _iso(status.at),
+        "next_attempt": (
+            None
+            if status is None or status.next_attempt is None
+            else _iso(status.next_attempt)
+        ),
         "stored_days": len(days),
         "stored_range": {
             "first": days[0].isoformat() if days else None,
@@ -2170,6 +2298,7 @@ _ENTRY_REDACT_SUBSTRINGS: tuple[str, ...] = (
     "email",
     "latitude",
     "longitude",
+    "postcode",
 )
 
 #: Known secret-like keys, redacted even when the substring rule would not
@@ -2179,6 +2308,7 @@ _ENTRY_REDACT_FLOOR: frozenset[str] = frozenset(
         CONF_ENTSOE_TOKEN,
         CONF_EMERGENCY_LATITUDE,
         CONF_EMERGENCY_LONGITUDE,
+        CONF_EMERGENCY_POSTCODE,
         CONF_EMERGENCY_KNMI_API_KEY,
     }
 )
@@ -2224,6 +2354,36 @@ def _entry_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
         "options": async_redact_data(options, to_redact),
         "data": async_redact_data(data, to_redact),
     }
+
+
+def _options_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
+    """Return the effective options: entry data merged with options, redacted.
+
+    Options win over data. The merge reads the entry directly, so it also works
+    when the entry is not loaded. The migration backup key is dropped (a
+    redacted key would still show its name); secret-like keys are redacted and
+    entity ids stay readable. A malformed entry yields ``{}`` instead of raising.
+    """
+    try:
+        merged = {
+            key: value
+            for key, value in {**dict(entry.data), **dict(entry.options)}.items()
+            if key != MIGRATION_BACKUP_KEY
+        }
+        to_redact = _ENTRY_REDACT_FLOOR | _secret_like_keys(merged)
+        return async_redact_data(merged, to_redact)
+    except (TypeError, ValueError, AttributeError):
+        return {}
+
+
+def _price_source_in_use(leading: Mapping[date, str]) -> str:
+    """Name the price source the EMS uses: one source, ``mixed`` or ``none``."""
+    sources = set(leading.values())
+    if not sources:
+        return "none"
+    if len(sources) == 1:
+        return next(iter(sources))
+    return "mixed"
 
 
 _WEAR_FORMULA = (
@@ -2310,6 +2470,122 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     }
     block["return_levels"] = return_levels(decoded)
     block["recurring_faults"] = recurring_faults(decoded)
+    return block
+
+
+def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
+    """KPIs over 7/14/30 closed days from the stored finance rows (read-only)."""
+    decoded: list[Any] = []
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is not None:
+        with contextlib.suppress(Exception):
+            decoded = [
+                d
+                for d in map(
+                    decode_finance_row, store.rows()[-FINANCE_DAY_RETENTION_DAYS:]
+                )
+                if d is not None
+            ]
+    return build_performance_windows(
+        decoded,
+        dt_util.now().date(),
+        trend=getattr(coordinator, "forecast_error_trend", None),
+    )
+
+
+def _decision_days_block(coordinator: Any) -> dict[str, Any]:
+    """The compact decision rows of the newest closed days.
+
+    Rows hold dates, numbers and short reason codes only. Read-only and never
+    raises: a missing or unreadable store gives no rows and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "schema": DECISION_ROW_SCHEMA,
+        "retention_days": DECISION_DAY_RETENTION_DAYS,
+        "min_retention_days": DECISION_DAY_MIN_RETENTION_DAYS,
+        "max_bytes": DECISION_DAY_MAX_BYTES,
+        "rows_stored": 0,
+        "bytes_estimate": 0,
+        "read_only": False,
+        "refused_rows": 0,
+        "rows": [],
+        "reason": None,
+    }
+    store = getattr(coordinator, "decision_day_store", None)
+    if store is None:
+        block["reason"] = "decision day store not available"
+        return block
+    try:
+        rows = store.rows()
+        block["rows_stored"] = len(rows)
+        block["bytes_estimate"] = len(json.dumps(rows, default=str))
+        block["read_only"] = bool(store.read_only)
+        block["refused_rows"] = int(store.refused)
+        block["rows"] = rows[-DECISION_DAY_MIN_RETENTION_DAYS:]
+    except Exception:
+        block["reason"] = "decision day store could not be read"
+        return block
+    if not rows:
+        block["reason"] = (
+            "decision day store is read-only"
+            if block["read_only"]
+            else "no decision days stored yet"
+        )
+    return block
+
+
+REGRET_ATTRIBUTION_DAYS = 7
+_ATTRIBUTION_EUR_FIELDS = (
+    "forecast_load",
+    "forecast_pv",
+    "price",
+    "non_executable",
+    "execution",
+    "model",
+    "unknown",
+)
+
+
+def _regret_attribution_block(coordinator: Any) -> dict[str, Any]:
+    """Per-day regret attribution of the last 7 closed days and recurring flags.
+
+    Read-only. Dates, numbers and reason codes only. Never raises: without an
+    evidence store or without data the lists are empty and ``reason`` says why.
+    """
+    block: dict[str, Any] = {
+        "days": [],
+        "recurring": recurring_categories([]),
+        "reason": None,
+    }
+    store = getattr(coordinator, "evidence_store", None)
+    if store is None:
+        block["reason"] = "evidence store not available"
+        return block
+    try:
+        summaries = []
+        for day in store.days():
+            section = (store.get_day(day) or {}).get(SECTION_ATTRIBUTION)
+            if section is not None:
+                summaries.append(day_summary(section, day))
+        summaries = summaries[-REGRET_ATTRIBUTION_DAYS:]
+        if not summaries:
+            block["reason"] = "no attribution stored yet"
+            return block
+        for s in summaries:
+            row: dict[str, Any] = {"date": s["date"], "regret_eur": s["regret_eur"]}
+            for cat in _ATTRIBUTION_EUR_FIELDS:
+                row[f"{cat}_eur"] = s["categories"][cat]
+            row.update(
+                unknown_share=s["unknown_share"],
+                status=s["status"],
+                reason=s["reason"],
+            )
+            block["days"].append(row)
+        block["recurring"] = recurring_categories(summaries)
+    except Exception:
+        block["days"] = []
+        block["recurring"] = recurring_categories([])
+        block["reason"] = "evidence store could not be read"
     return block
 
 
@@ -2894,6 +3170,7 @@ async def async_get_config_entry_diagnostics(
     if coordinator is None:
         return {
             "entry": _entry_block(entry),
+            "options": _options_block(entry),
             "integration": {
                 "loaded": False,
                 "state": entry.state.value,
@@ -2962,12 +3239,14 @@ async def async_get_config_entry_diagnostics(
         "price_source": _price_source_report(coordinator),
         "health": summarize(getattr(coordinator, "health_results", None)),
         "entry": _entry_block(entry),
+        "options": _options_block(entry),
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,
             "learning_interval_minutes": 15,
             "slots_per_day": SLOTS_PER_DAY,
         },
+        "last_reload_reason": getattr(coordinator, "last_reload_reason", None),
         "installation_profile": _installation_profile(coordinator),
         "dashboard": await _dashboard_block(hass, entry, coordinator),
         "sources": {
@@ -3367,6 +3646,7 @@ async def async_get_config_entry_diagnostics(
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
+            "import_price_breakdown": _import_price_breakdown_block(coordinator),
             "tariff_status_check": _tariff_status_check_block(coordinator),
             "tariff_status_check_all": _tariff_status_check_all_block(coordinator),
             "netting": _netting_block(coordinator),
@@ -3375,6 +3655,7 @@ async def async_get_config_entry_diagnostics(
             ),
             "curtailment": _curtailment_block(coordinator),
             "export_limit_shadow": _export_limit_shadow_block(coordinator),
+            "source_in_use": _price_source_in_use(coordinator.price_leading_source),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())
@@ -3479,6 +3760,9 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["decision_days"] = _decision_days_block(coordinator)
+    report["performance_windows"] = _performance_windows_block(coordinator)
+    report["regret_attribution"] = _regret_attribution_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
@@ -3575,9 +3859,33 @@ async def async_get_config_entry_diagnostics(
     )
     bias_state = getattr(coordinator, "bias_correction", None)
     report["bias_correction"] = (
-        bias_state.diagnostics(dt_util.utcnow().date())
+        bias_state.diagnostics(
+            dt_util.utcnow().date(),
+            flex_load=bool(
+                flex_roles(resolve_device_roles(entry_options(coordinator)))
+            ),
+        )
         if isinstance(bias_state, BiasCorrectionState)
         else None
+    )
+    report["bias_evidence"] = bias_evidence_block(
+        coordinator,
+        flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
+    )
+    alignment_rows = load_alignment_rows(coordinator)
+    report["load_forecast_alignment"] = alignment_rows
+    report["load_double_count_check"] = double_count_verdict(alignment_rows)
+    history_rows = getattr(getattr(coordinator, "history", None), "days", None)
+    report["load_forecast_metric"] = build_load_forecast_metric(
+        getattr(coordinator, "forecast_error_trend", None),
+        {
+            day: row.summary
+            for day, row in (
+                history_rows if isinstance(history_rows, dict) else {}
+            ).items()
+            if getattr(row, "summary", None)
+        },
+        today_date,
     )
     ev_block = getattr(ems_shadow, "ev_shadow_diagnostics", None)
     ev_shadow = ev_block(coordinator) if callable(ev_block) else None

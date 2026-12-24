@@ -7,6 +7,7 @@ in memory on ``ShadowRunner.shadow_joint`` and never reaches an actuator.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,13 +16,21 @@ STATUS_SKIPPED = "skipped"
 STATUS_FAILED = "failed"
 
 REASON_RECOGNITION_NOT_OK = "recognition_not_ok"
-REASON_EXTENDED_DISPATCH_OPEN = "extended_dispatch_open"
 REASON_NO_EV_SPEC = "no_ev_spec"
 
 #: Where the shadow EV need came from (``ShadowJointResult.need_source``).
 NEED_SOURCE_LEARNED = "learned"
 NEED_SOURCE_DEPARTURE = "departure"
 NEED_SOURCE_NONE = "none"
+
+#: Where the grid import limit of the shadow solve came from.
+LIMIT_SOURCE_OPTION = "option"
+LIMIT_SOURCE_UNKNOWN = "unknown"
+
+
+def limit_source(limit_kw: float | None) -> str:
+    """``option`` when the solve was given a limit, else ``unknown`` (never assumed)."""
+    return LIMIT_SOURCE_UNKNOWN if limit_kw is None else LIMIT_SOURCE_OPTION
 
 
 @dataclass(frozen=True)
@@ -45,6 +54,16 @@ class ShadowJointResult:
     dead_band_steps: int | None = None
     dead_band_kwh: float | None = None
     need_source: str | None = None
+    import_limit_kw: float | None = None
+    import_limit_source: str | None = None
+    #: Joint and side plan priced on one basis (``price_plan_kw`` dicts) and the
+    #: common assumptions (numbers or ``None``); set by the runner.
+    joint: dict[str, Any] | None = None
+    side: dict[str, Any] | None = None
+    assumptions: dict[str, float | None] | None = None
+    #: Actual charge of the current or last session (``cost_eur``, ``kwh``,
+    #: ``quarters``, ``unknown_reason``); set by the runner.
+    actual: dict[str, Any] | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
@@ -97,3 +116,31 @@ def from_plan(
         dead_band_steps=steps,
         dead_band_kwh=kwh,
     )
+
+
+def joint_ev_kw(plan: Any) -> tuple[float, ...] | None:
+    """Summed EV grid-side kW per quarter of a joint plan; ``None`` without an EV."""
+    series = [i.kw for i in plan.intents.values() if getattr(i, "kind", None) == "ev"]
+    if not series:
+        return None
+    return tuple(float(sum(col)) for col in zip(*series, strict=True))
+
+
+def comparison_assumptions(problem: Any, efficiency: float | None) -> dict[str, Any]:
+    """Numbers both variants share; a part that is not set stays ``None``."""
+
+    def _num(value: Any) -> float | None:
+        ok = isinstance(value, int | float) and not isinstance(value, bool)
+        return round(float(value), 4) if ok and math.isfinite(value) else None
+
+    terminal = getattr(problem, "terminal", None)
+    slopes = getattr(terminal, "slopes_eur_kwh", None)
+    floors = getattr(problem, "emergency_floor_frac", None)
+    return {
+        "charger_efficiency": _num(efficiency),
+        "wear_eur_per_dc_kwh": _num(
+            getattr(getattr(problem, "battery", None), "wear_eur_per_dc_kwh", None)
+        ),
+        "stored_energy_value_eur_kwh": _num(max(slopes)) if slopes else None,
+        "reserve_floor_pct": _num(max(floors) * 100.0) if floors else None,
+    }

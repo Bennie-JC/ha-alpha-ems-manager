@@ -1,0 +1,236 @@
+"""Performance KPIs over 7, 14 and 30 closed days from finance rows (pure).
+
+Read-only: nothing is stored or written. Only closed days are used (the day
+``today`` and later are ignored). Rows are compared on equal assumptions: the
+reference day is the newest closed day of the window that carries
+``wear_rate_eur_per_dc_kwh``, ``stored_value_rate_eur_kwh`` and
+``efficiency_source``; a day whose three values differ from it, or that lacks
+one, is excluded and counted in ``excluded_days``. The reserve is not stored in
+the row and is not part of the comparison.
+
+A KPI is ``known`` only with at least ``PERFORMANCE_MIN_DAYS`` usable days. A
+missing field is never read as zero.
+
+The forecast-error KPIs (load and PV bias and WAPE) read the champion error
+trend over the same closed days and do not depend on the finance assumptions.
+``forecast_regret_share`` uses the equal-assumption rows. A day without an
+actual sum (old shape) or a row without ``missed_forecast_eur`` is not counted.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from datetime import date, timedelta
+from typing import Any
+
+from ..forecast.error_trend import LOAD_CHAMPION_ID, PV_CORRECTION_ID, ErrorTrend
+from .day_history import FinanceDay
+from .recurring_faults import recurring_faults
+
+PERFORMANCE_WINDOWS = (7, 14, 30)
+PERFORMANCE_MIN_DAYS = 3
+ASSUMPTION_FIELDS = (
+    "wear_rate_eur_per_dc_kwh",
+    "stored_value_rate_eur_kwh",
+    "efficiency_source",
+)
+
+FINANCE_KPIS = (
+    "regret_eur_per_day",
+    "net_saving_after_wear_eur",
+    "execution_regret_eur_per_day",
+    "recurring_cause",
+)
+FORECAST_KPIS = (
+    "load_bias_pct",
+    "load_wape_pct",
+    "pv_bias_pct",
+    "pv_wape_pct",
+    "forecast_regret_share",
+    "plan_execution_deviation",
+)
+_CHAMPIONS = (("load", LOAD_CHAMPION_ID), ("pv", PV_CORRECTION_ID))
+
+RecurringFn = Callable[..., dict[str, Any]]
+
+
+def _kpi(value: Any, n_days: int, reason: str | None) -> dict[str, Any]:
+    known = reason is None
+    return {
+        "value": value if known else None,
+        "n_days": n_days,
+        "status": "known" if known else "unknown",
+        "reason": reason,
+    }
+
+
+def _unknown(reason: str, n_days: int = 0) -> dict[str, Any]:
+    return _kpi(None, n_days, reason)
+
+
+def _assumptions(day: FinanceDay) -> tuple[Any, ...] | None:
+    values = tuple(getattr(day, f, None) for f in ASSUMPTION_FIELDS)
+    return None if any(v is None for v in values) else values
+
+
+def _mean(values: list[float], reason_if_short: str) -> dict[str, Any]:
+    if len(values) < PERFORMANCE_MIN_DAYS:
+        return _unknown(reason_if_short, len(values))
+    return _kpi(round(sum(values) / len(values), 4), len(values), None)
+
+
+def _bias_kpi(days: list[tuple[Any, ...]]) -> dict[str, Any]:
+    """Sample-weighted mean of the days' bias (percent)."""
+    usable = [(n, bias) for _d, n, _a, bias, _s, _an in days if bias is not None]
+    if not usable:
+        return _unknown("not_recorded")
+    if len(usable) < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days", len(usable))
+    total = sum(n for n, _ in usable)
+    return _kpi(round(sum(n * b for n, b in usable) / total, 4), len(usable), None)
+
+
+def _wape_kpi(days: list[tuple[Any, ...]]) -> dict[str, Any]:
+    """100 x sum(abs error) / sum(actual) over days whose samples all had an actual."""
+    if any(0 < an < n for _d, n, _a, _b, _s, an in days):
+        return _unknown("mixed_actuals")
+    full = [(a, s) for _d, n, a, _b, s, an in days if an == n]
+    if not full:
+        return _unknown("not_recorded")
+    if len(full) < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days", len(full))
+    actual = sum(s for _, s in full)
+    if actual <= 0:
+        return _unknown("zero_actual", len(full))
+    return _kpi(round(100.0 * sum(a for a, _ in full) / actual, 4), len(full), None)
+
+
+def _forecast_error_kpis(
+    trend: ErrorTrend | None, first: date, last: date
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for quantity, fid in _CHAMPIONS:
+        days: list[tuple[Any, ...]] = []
+        if trend is not None:
+            try:
+                days = [
+                    t for t in trend.day_errors(quantity, fid) if first <= t[0] <= last
+                ]
+            except Exception:
+                days = []
+        out[f"{quantity}_bias_pct"] = _bias_kpi(days)
+        out[f"{quantity}_wape_pct"] = _wape_kpi(days)
+    return out
+
+
+def _regret_share(days: list[FinanceDay]) -> dict[str, Any]:
+    pairs = [
+        (d.missed_forecast_eur, d.missed_eur)
+        for d in days
+        if d.missed_forecast_eur is not None and d.missed_eur is not None
+    ]
+    if not pairs:
+        return _unknown("not_recorded")
+    if len(pairs) < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days", len(pairs))
+    total = sum(m for _, m in pairs)
+    if total == 0:
+        return _unknown("zero_regret", len(pairs))
+    return _kpi(round(sum(f for f, _ in pairs) / total, 4), len(pairs), None)
+
+
+def _window(
+    rows: dict[date, FinanceDay],
+    today: date,
+    size: int,
+    recurring_fn: RecurringFn,
+    trend: ErrorTrend | None = None,
+) -> dict[str, Any]:
+    last = today - timedelta(days=1)
+    first = today - timedelta(days=size)
+    in_window = {d: r for d, r in rows.items() if first <= d <= last}
+    reference = next(
+        (
+            _assumptions(in_window[d])
+            for d in sorted(in_window, reverse=True)
+            if _assumptions(in_window[d]) is not None
+        ),
+        None,
+    )
+    kept = {d: r for d, r in in_window.items() if _assumptions(r) == reference}
+    if reference is None:
+        kept = {}
+    block: dict[str, Any] = {
+        "days_requested": size,
+        "days_with_data": len(kept),
+        "excluded_days": len(in_window) - len(kept),
+    }
+    fc = _forecast_error_kpis(trend, first, last)
+    fc["plan_execution_deviation"] = _unknown("not_recorded_per_day")
+    if len(kept) < PERFORMANCE_MIN_DAYS:
+        reason = "no_rows_in_window" if not in_window else "insufficient_days"
+        if in_window and reference is None:
+            reason = "no_reference_day"
+        fc["forecast_regret_share"] = _unknown(reason, len(kept))
+        block["kpis"] = {k: _unknown(reason, len(kept)) for k in FINANCE_KPIS} | {
+            k: fc[k] for k in FORECAST_KPIS
+        }
+        return block
+    days = [kept[d] for d in sorted(kept)]
+    missed = [d.missed_eur for d in days if d.missed_eur is not None]
+    execution = [
+        d.missed_execution_eur for d in days if d.missed_execution_eur is not None
+    ]
+    net = [
+        d.net_result_eur
+        for d in days
+        if d.net_result_eur is not None and d.wear_eur is not None
+    ]
+    kpis: dict[str, Any] = {
+        "regret_eur_per_day": _mean(missed, "insufficient_days_with_value"),
+        "execution_regret_eur_per_day": _mean(
+            execution, "insufficient_days_with_value"
+        ),
+    }
+    if len(net) < PERFORMANCE_MIN_DAYS:
+        kpis["net_saving_after_wear_eur"] = _unknown(
+            "insufficient_days_with_value", len(net)
+        )
+    else:
+        # net_result_eur is already booked after wear; wear_eur must be known.
+        kpis["net_saving_after_wear_eur"] = _kpi(round(sum(net), 4), len(net), None)
+    rec = recurring_fn(days, last, window_days=size)
+    used = int(rec.get("days_in_window") or 0) - int(rec.get("days_unknown") or 0)
+    if used < PERFORMANCE_MIN_DAYS:
+        kpis["recurring_cause"] = _unknown("insufficient_days_with_value", max(used, 0))
+    else:
+        flagged = [c["cause"] for c in rec.get("causes", []) if c.get("flagged")]
+        kpis["recurring_cause"] = _kpi(flagged, used, None)
+    fc["forecast_regret_share"] = _regret_share(days)
+    block["kpis"] = {k: kpis[k] for k in FINANCE_KPIS} | {
+        k: fc[k] for k in FORECAST_KPIS
+    }
+    return block
+
+
+def build_performance_windows(
+    finance_days: Iterable[FinanceDay],
+    today: date,
+    recurring_fn: RecurringFn = recurring_faults,
+    trend: ErrorTrend | None = None,
+) -> dict[str, Any]:
+    """Per window 7/14/30: coverage, exclusions and the ten KPIs.
+
+    ``trend`` is the champion error trend (read-only); without it the
+    forecast-error KPIs are ``unknown`` with reason ``not_recorded``.
+    """
+    rows: dict[date, FinanceDay] = {}
+    for d in finance_days:
+        try:
+            rows[date.fromisoformat(d.date)] = d
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return {
+        str(size): _window(rows, today, size, recurring_fn, trend)
+        for size in PERFORMANCE_WINDOWS
+    }

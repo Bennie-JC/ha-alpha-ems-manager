@@ -43,6 +43,7 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "entry",
+        "options",
         "price_source",
         "integration",
         "sources",
@@ -68,6 +69,7 @@ async def test_diagnostics_report_every_documented_section(
         "contract_comparison",
         # Redacted installation profile; null until a workstream sets one.
         "installation_profile",
+        "last_reload_reason",
         "dashboard",
         "control",
         "dispatch_gap_records",
@@ -105,6 +107,12 @@ async def test_diagnostics_report_every_documented_section(
         "advice",
         # Bounded forecast bias correction per quantity (load, pv).
         "bias_correction",
+        "bias_evidence",
+        "load_forecast_alignment",
+        # Seven-day double-counting verdict for the LP load series (#3658).
+        "load_double_count_check",
+        # Leading load-forecast metric, 7/14/30 day windows (#3657).
+        "load_forecast_metric",
         # Bounded learned reserve raise in the volatile floor hold.
         "reserve_raise",
         # Outage shadow validation export (#939): counts and categories only.
@@ -121,6 +129,12 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        # Compact decision rows of the newest closed days (O-0125).
+        "decision_days",
+        # KPIs over 7/14/30 closed days from the finance rows.
+        "performance_windows",
+        # Per-day regret attribution and recurring categories (O-0125).
+        "regret_attribution",
         # Read-only inverter register probe: hex addresses, status, raw value.
         "register_probe",
         # Managed backup reserve writer: intent and counters (disabled, no write).
@@ -432,6 +446,7 @@ async def test_energy_balance_diagnostics_expose_the_robustness_counters(
         "pass_rate_basis",
         "consecutive_failures",
         "worst_consecutive_failures",
+        "load_transition_failures",
         "sustained_failure_threshold",
         "max_allowed_skew_seconds",
         "max_allowed_age_seconds",
@@ -500,6 +515,30 @@ async def test_the_reported_mode_cannot_contradict_the_last_sample(
         assert balance["last_sample"] is None
     else:
         assert balance["active_balance_mode"] == balance["last_sample"]["mode"]
+
+
+async def test_the_load_step_delta_is_pinned_in_the_sample_payloads(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """``house_load_delta_w_since_previous`` rides on both sample dicts."""
+    from custom_components.alpha_ems_manager.energy_balance import evaluate_balance
+    from custom_components.alpha_ems_manager.normalization import PowerFlows
+
+    coordinator = setup_integration.runtime_data
+    sample = evaluate_balance(
+        PowerFlows(1000.0, 0.0, 0.0, 0.0, 600.0, 0.0),
+        house_load_delta_w_since_previous=400.0,
+    )
+    assert sample is not None and not sample.within_tolerance
+    coordinator.last_balance = sample
+    coordinator.balance.record(sample)
+
+    balance = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "energy_balance"
+    ]
+    assert balance["last_sample"]["house_load_delta_w_since_previous"] == 400.0
+    assert balance["last_failed_sample"]["house_load_delta_w_since_previous"] == 400.0
+    assert balance["load_transition_failures"] == 1
 
 
 async def test_learned_days_agrees_with_the_learning_days_data(
@@ -749,6 +788,59 @@ async def test_load_components_block_reports_every_state(
     assert block["heating"]["forecast_kwh_next_24h"] == 4.8
     assert block["boiler"]["bias"] == 1.0
     assert "entity" not in json.dumps(block)
+
+
+async def test_bias_evidence_block_is_exposed_and_never_applied(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The passive flex evidence appears next to bias_correction (#3659)."""
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    coordinator.bias_evidence_rows = [
+        {"day": "2027-01-05", "eligible": True, "forecast_share": 0.8, "bias_pct": 3.0}
+    ]
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: {"sensor.synthetic_boiler": "boiler"}},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["bias_evidence"]
+    assert block["route"] == "flex"
+    assert block["evidence_days"] == 1
+    assert block["required_days"] == 5
+    assert block["applied"] is False
+    assert block["days"][0]["day"] == "2027-01-05"
+
+
+async def test_bias_correction_load_reason_follows_flex_role_options(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A mapped boiler turns the load reason into flex_basis_not_supported."""
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        BiasCorrectionState,
+    )
+
+    setup_integration.runtime_data.bias_correction = BiasCorrectionState()
+
+    async def _bias(roles: dict[str, str]) -> dict[str, Any]:
+        with patch.object(
+            diagnostics_module,
+            "entry_options",
+            return_value={const.CONF_DEVICE_ROLES: roles},
+        ):
+            payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+        return payload["bias_correction"]
+
+    mapped = await _bias({"sensor.synthetic_boiler": "boiler"})
+    assert mapped["load"]["reason"] == "flex_basis_not_supported"
+    assert mapped["load"]["applied_factor"] == 1.0
+    assert mapped["pv"]["reason"] == "below_minimum_evidence"
+    unmapped = await _bias({})
+    assert unmapped["load"]["reason"] == "below_minimum_evidence"
 
 
 @pytest.mark.parametrize(
@@ -1217,6 +1309,11 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
         if key.endswith("_entity") and isinstance(value, str):
             allowed[f"entry.data.{key}"] = {value}
     allowed["entry.data.frank_entry_id"] = {str(entry.data["frank_entry_id"])}
+    # Documented: the top-level ``options`` block is the effective merge of the
+    # entry data and options, so the same configured ids show up there.
+    for key, value in {**entry.data, **entry.options}.items():
+        if isinstance(value, str):
+            allowed[f"options.{key}"] = {value}
     # Documented: the sourced warranty terms of the wear resolver cite the public
     # vendor warranty document (a constant of the code base, not user data).
     for name, term in const.WARRANTY_TERMS.items():
@@ -2908,6 +3005,7 @@ _SECRET_NAMES = (
     "email",
     "latitude",
     "longitude",
+    "postcode",
 )
 
 
@@ -2966,6 +3064,7 @@ async def test_entry_block_redacts_secret_like_keys(
         "emergency_latitude": 52.123456,
         "emergency_longitude": 4.654321,
         "emergency_knmi_api_key": "Real-knmi",
+        "emergency_postcode": "Synthetic-PC-4471",
     }
     options = {**setup_integration.options, **flat, **real, "group": dict(nested)}
     data = {**setup_integration.data, **flat, "group": dict(nested)}
@@ -2990,12 +3089,58 @@ async def test_entry_block_redacts_secret_like_keys(
         *nested.values(),
         "Real-token",
         "Real-knmi",
+        "Synthetic-PC-4471",
         "52.123456",
         "4.654321",
     ):
         assert marker not in text
+    assert payload["options"]["emergency_postcode"] == _REDACTED
     json.dumps(payload["entry"])
     assert (dict(setup_integration.options), dict(setup_integration.data)) == before
+
+
+async def test_postcode_redacted_in_data_nested_and_unloaded(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The postcode is redacted in entry.data, one level deep and when unloaded."""
+    marker = "Synthetic-PC-4471"
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "emergency_postcode": marker,
+            "group": {"home_postcode": marker},
+        },
+        data={**setup_integration.data, "emergency_postcode": marker},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["entry"]["data"]["emergency_postcode"] == _REDACTED
+    assert payload["entry"]["options"]["group"]["home_postcode"] == _REDACTED
+    assert marker not in repr(payload)
+
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["entry"]["options"]["emergency_postcode"] == _REDACTED
+    assert marker not in repr(payload)
+
+
+def test_backup_config_block_redacts_the_postcode() -> None:
+    """The backup_config block redacts the postcode, also one level deep."""
+    from custom_components.alpha_ems_manager.diagnostics import _add_backup_config
+
+    marker = "Synthetic-PC-4471"
+    config = {
+        "emergency_postcode": marker,
+        "group": {"emergency_postcode": marker},
+        "emergency_dso": "Synthetic-DSO",
+    }
+    block: dict = {}
+    _add_backup_config(block, config)
+    assert block["backup_config"]["emergency_postcode"] == _REDACTED
+    assert block["backup_config"]["group"]["emergency_postcode"] == _REDACTED
+    assert block["backup_config"]["emergency_dso"] == "Synthetic-DSO"
+    assert marker not in repr(block)
 
 
 async def test_every_secret_like_conf_constant_is_redacted(
@@ -3033,6 +3178,63 @@ async def test_unloaded_entry_reports_the_entry_block(
     assert payload["entry"]["version"] == setup_integration.version
     assert payload["entry"]["minor_version"] == setup_integration.minor_version
     assert payload["entry"]["data"]["house_load_entity"] == HOUSE_LOAD
+
+
+async def test_options_block_is_the_redacted_effective_merge(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Options win over data, secrets are redacted, the backup key is dropped."""
+    from custom_components.alpha_ems_manager.migration import MIGRATION_BACKUP_KEY
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        data={**setup_integration.data, "max_export_kw": 1.0, "dup_key": "from-data"},
+        options={
+            **setup_integration.options,
+            "dup_key": "from-options",
+            "entsoe_token": "Real-token",
+            "x_password_x": "Real-pw",
+            MIGRATION_BACKUP_KEY: {"a": 1},
+        },
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    block = payload["options"]
+    assert block["dup_key"] == "from-options"
+    assert block["max_export_kw"] == 1.0
+    assert block["house_load_entity"] == HOUSE_LOAD
+    assert block["entsoe_token"] == _REDACTED
+    assert block["x_password_x"] == _REDACTED
+    assert MIGRATION_BACKUP_KEY not in block
+    assert "Real-token" not in repr(block)
+    assert payload["entry"]["data"]["dup_key"] == "from-data"
+    json.dumps(block)
+
+
+async def test_unloaded_entry_reports_the_options_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The early-return branch carries the options block too."""
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["options"]["house_load_entity"] == HOUSE_LOAD
+
+
+# --- import_price_breakdown block (#3687) ---
+
+IMPORT_PRICE_BREAKDOWN_KEYS = (
+    "market",
+    "purchase_markup_excl_vat",
+    "purchase_markup_basis",
+    "energy_tax_excl_vat",
+    "vat_rate",
+    "import_price",
+    "reason",
+)
 
 
 # --- tariff_gate block (#2198) ---
@@ -3385,6 +3587,15 @@ async def test_diagnostics_price_block_carries_the_tariff_gate(
     assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
 
 
+async def test_diagnostics_price_block_carries_the_import_price_breakdown(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert (
+        tuple(payload["price"]["import_price_breakdown"]) == IMPORT_PRICE_BREAKDOWN_KEYS
+    )
+
+
 async def test_diagnostics_price_block_carries_the_price_watch(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -3464,6 +3675,18 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
         encoding="utf-8"
     )
     missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
+    assert not missing
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_import_price_breakdown_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`import_price_breakdown`" in text
+    missing = [k for k in IMPORT_PRICE_BREAKDOWN_KEYS if f"`{k}`" not in text]
     assert not missing
 
 
@@ -4288,3 +4511,342 @@ def test_current_day_report_counts_unsplit_ev_quarters() -> None:
     assert report["unsplit_ev_intervals"] == 3
     assert _current_day_report(None, day, tz, now)["unsplit_ev_intervals"] == 0
     json.dumps(report)
+
+
+def test_forecast_error_trend_diagnostics_days_and_basis() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        forecast_error_trend_diagnostics,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    trend = ErrorTrend()
+    today = dt_util.now().date()
+    for back in (0, 1):
+        trend.record(
+            "load",
+            "a",
+            today - timedelta(days=back),
+            ForecastScore(1.0, 2.0, 0.0, 0.0, 0.0, 1.0, 96),
+        )
+    out = forecast_error_trend_diagnostics(SimpleNamespace(forecast_error_trend=trend))
+    window = out["quantities"]["load"]["a"]["7d"]
+    assert window["days"] == 2 and window["span_days"] == 2
+    assert window["samples"] == 192
+    assert "base load" in out["basis"]
+
+
+def _attribution_coord(days: dict) -> object:
+    from types import SimpleNamespace
+
+    class _Store:
+        def days(self) -> list:
+            return sorted(days)
+
+        def get_day(self, day: str) -> dict:
+            return days[day]
+
+    return SimpleNamespace(evidence_store=_Store())
+
+
+DECISION_BLOCK_KEYS = (
+    "schema",
+    "retention_days",
+    "min_retention_days",
+    "max_bytes",
+    "rows_stored",
+    "bytes_estimate",
+    "read_only",
+    "refused_rows",
+    "rows",
+    "reason",
+)
+
+
+def _decision_coord(count: int) -> Any:
+    from datetime import date, timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import (
+        build_decision_row,
+    )
+
+    start = date(2026, 1, 1)
+    rows = [
+        build_decision_row((start + timedelta(days=i)).isoformat(), {})
+        for i in range(count)
+    ]
+    store = SimpleNamespace(
+        rows=lambda: rows, read_only=False, refused=2, days=lambda: []
+    )
+    return SimpleNamespace(decision_day_store=store)
+
+
+def test_diagnostics_decision_days_block_caps_rows_at_90() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _decision_days_block
+
+    block = _decision_days_block(_decision_coord(110))
+    assert set(block) == set(DECISION_BLOCK_KEYS)
+    assert len(block["rows"]) == 90
+    assert block["rows"][-1]["date"] == "2026-04-20"
+    assert block["rows_stored"] == 110
+    assert block["refused_rows"] == 2
+    assert block["bytes_estimate"] > 0
+    assert block["reason"] is None
+
+
+def test_diagnostics_decision_days_block_missing_empty_and_broken_store() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _decision_days_block
+
+    missing = _decision_days_block(SimpleNamespace())
+    assert missing["rows"] == [] and missing["reason"]
+    assert _decision_days_block(_decision_coord(0))["reason"]
+
+    class _Broken:
+        def rows(self) -> list:
+            raise RuntimeError("boom")
+
+    broken = _decision_days_block(SimpleNamespace(decision_day_store=_Broken()))
+    assert broken["rows"] == [] and broken["reason"]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_decision_days_fields_are_documented(lang: str) -> None:
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.ems.insight.decision_row import FIELDS
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`decision_days`" in text
+    missing = [
+        n
+        for n in (*DECISION_BLOCK_KEYS, *FIELDS)
+        if n not in ("date", "schema") and f"`{n}`" not in text
+    ]
+    # the row fields are listed in prose; each must be named in backticks
+    assert not [m for m in missing if m in DECISION_BLOCK_KEYS]
+    assert not missing
+
+
+async def test_diagnostics_report_carries_the_decision_days_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The real report builder calls the block builder with the coordinator."""
+    coordinator = setup_integration.runtime_data
+    coordinator.decision_day_store = _decision_coord(95).decision_day_store
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["decision_days"]
+    assert set(block) == set(DECISION_BLOCK_KEYS)
+    assert len(block["rows"]) == 90
+
+
+async def test_diagnostics_report_carries_the_performance_windows(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The real report builder emits the performance windows block."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        LOAD_CHAMPION_ID,
+        ErrorTrend,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    trend = ErrorTrend()
+    for age in (1, 2, 3):
+        trend.record(
+            "load",
+            LOAD_CHAMPION_ID,
+            dt_util.now().date() - timedelta(days=age),
+            ForecastScore(
+                mae_kwh=1.0,
+                bias_pct=7.0,
+                pinball_p10=0.0,
+                pinball_p50=0.0,
+                pinball_p90=0.0,
+                coverage_p10_p90=0.0,
+                n=4,
+                actual_kwh=8.0,
+            ),
+        )
+    setup_integration.runtime_data.forecast_error_trend = trend
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["performance_windows"]
+    assert block["7"]["kpis"]["load_bias_pct"]["value"] == 7.0
+    assert block["7"]["kpis"]["load_wape_pct"]["value"] == 50.0
+    assert set(block) == {"7", "14", "30"}
+    for window in block.values():
+        assert {"days_requested", "days_with_data", "excluded_days", "kpis"} <= set(
+            window
+        )
+        assert len(window["kpis"]) == 10
+        assert window["kpis"]["plan_execution_deviation"]["reason"] == (
+            "not_recorded_per_day"
+        )
+
+
+def test_diagnostics_regret_attribution_block() -> None:
+    """Last 7 days with an attribution, recurring flags, and safe empty states."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _regret_attribution_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.regret_attribution import (
+        CATEGORIES,
+        unavailable_attribution,
+    )
+
+    def section(price: float) -> dict:
+        cats = {c: {"value": 0.0} for c in CATEGORIES}
+        cats["price"] = {"value": price}
+        return {"split": "computed", "reason": None, "categories": cats, "quarters": {}}
+
+    days = {f"2026-03-{d:02d}": {"attribution": section(1.0)} for d in range(1, 10)}
+    days["2026-03-05"] = {"other": {}}
+    days["2026-03-08"] = {"attribution": unavailable_attribution("no_prices")}
+    block = _regret_attribution_block(_attribution_coord(days))
+    assert len(block["days"]) == 7
+    assert "2026-03-05" not in [r["date"] for r in block["days"]]
+    assert block["days"][-1]["date"] == "2026-03-09"
+    assert block["days"][-1]["price_eur"] == 1.0
+    unavailable = next(r for r in block["days"] if r["date"] == "2026-03-08")
+    assert unavailable["status"] == "unavailable"
+    assert unavailable["price_eur"] is None
+    assert unavailable["reason"] == "no_prices"
+    rec = block["recurring"]
+    assert rec["days_unknown"] == 1
+    assert rec["categories"][0]["category"] == "price"
+    assert rec["categories"][0]["flagged"] is True
+
+    from types import SimpleNamespace
+
+    for coord in (
+        SimpleNamespace(),
+        SimpleNamespace(evidence_store=None),
+        _attribution_coord({}),
+        SimpleNamespace(evidence_store=object()),
+    ):
+        empty = _regret_attribution_block(coord)
+        assert empty["days"] == []
+        assert empty["recurring"]["categories"] == []
+        assert empty["reason"]
+
+
+def _computed_attribution(price: float) -> dict:
+    from custom_components.alpha_ems_manager.ems.insight.regret_attribution import (
+        CATEGORIES,
+    )
+
+    cats = {c: {"value": 0.0} for c in CATEGORIES}
+    cats["price"] = {"value": price}
+    return {"split": "computed", "reason": None, "categories": cats, "quarters": {}}
+
+
+def test_diagnostics_regret_attribution_three_days_newest_last() -> None:
+    """With 3 stored days, exactly those 3 are listed and all are in the window."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _regret_attribution_block,
+    )
+
+    days = {
+        f"2026-03-{d:02d}": {"attribution": _computed_attribution(1.0)}
+        for d in (3, 1, 2)
+    }
+    block = _regret_attribution_block(_attribution_coord(days))
+    assert [r["date"] for r in block["days"]] == [
+        "2026-03-01",
+        "2026-03-02",
+        "2026-03-03",
+    ]
+    assert block["recurring"]["days_in_window"] == 3
+    assert block["reason"] is None
+
+
+@pytest.mark.parametrize(
+    "junk",
+    [
+        "junk",
+        42,
+        {"split": "computed", "categories": ["x"], "quarters": 3},
+        {"split": "computed", "categories": {"price": "NaN?"}, "quarters": {"q": 1}},
+        {"split": "computed", "categories": {"price": {"value": "x"}}},
+    ],
+)
+def test_diagnostics_regret_attribution_malformed_section_never_raises(
+    junk: object,
+) -> None:
+    """A malformed stored section gives a row, never an exception."""
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _regret_attribution_block,
+    )
+
+    days = {
+        "2026-03-01": {"attribution": _computed_attribution(1.0)},
+        "2026-03-02": {"attribution": junk},
+    }
+    block = _regret_attribution_block(_attribution_coord(days))
+    assert [r["date"] for r in block["days"]] == ["2026-03-01", "2026-03-02"]
+    assert block["days"][0]["status"] == "computed"
+    bad = block["days"][1]
+    assert bad["price_eur"] is None or isinstance(bad["price_eur"], float)
+
+
+async def test_diagnostics_report_builds_with_malformed_attribution(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The whole report builds and carries the block with a malformed section."""
+    coordinator = setup_integration.runtime_data
+    store = coordinator.evidence_store
+    real_days, real_get = store.days, store.get_day
+    store.days = lambda: ["2026-03-01"]  # type: ignore[method-assign]
+    store.get_day = lambda day: {"attribution": {"split": 5, "categories": []}}  # type: ignore[method-assign]
+    try:
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    finally:
+        store.days, store.get_day = real_days, real_get  # type: ignore[method-assign]
+    block = payload["regret_attribution"]
+    assert [r["date"] for r in block["days"]] == ["2026-03-01"]
+    assert block["days"][0]["status"] == "unavailable"
+    assert block["days"][0]["regret_eur"] is None
+    assert "finance_days" in payload
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_regret_attribution_fields_are_documented(lang: str) -> None:
+    from pathlib import Path
+
+    names = {
+        "regret_attribution",
+        "days",
+        "regret_attribution.recurring",
+        "reason",
+        "date",
+        "regret_eur",
+        "forecast_load_eur",
+        "forecast_pv_eur",
+        "price_eur",
+        "non_executable_eur",
+        "execution_eur",
+        "model_eur",
+        "unknown_eur",
+        "unknown_share",
+        "status",
+        "window_days",
+        "min_days",
+        "days_in_window",
+        "days_unknown",
+        "categories",
+        "category",
+        "days_with_category",
+        "total_eur",
+        "flagged",
+    }
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = sorted(n for n in names if f"`{n}`" not in text)
+    assert not missing, missing

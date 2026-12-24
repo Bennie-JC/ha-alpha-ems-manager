@@ -103,6 +103,8 @@ EXTRA_FIELDS = (
     # structural hindsight gap (forecast + model threshold).
     "missed_execution_eur",
     "missed_planning_eur",
+    # Forecast part of the split alone (information only, in no sum).
+    "missed_forecast_eur",
     # Measured boiler energy of the day and its cost (see ``boiler_cost``);
     # information only, in no sum.
     "boiler_kwh",
@@ -207,6 +209,7 @@ class FinanceDay:
     #: Missed value split: planned but not executed, and the hindsight gap.
     missed_execution_eur: float | None = None
     missed_planning_eur: float | None = None
+    missed_forecast_eur: float | None = None
     #: Measured boiler energy (kWh), its REALISED cost at the quarter import
     #: prices, and the THEORETICAL flat-price reference (same kWh at the day's
     #: mean import price). Information only, in no sum; ``None`` below coverage.
@@ -589,6 +592,7 @@ def missed_split_fields(
     empty: dict[str, float | None] = {
         "missed_execution_eur": None,
         "missed_planning_eur": None,
+        "missed_forecast_eur": None,
     }
     if not isinstance(regret, Mapping):
         return empty, {}
@@ -598,11 +602,13 @@ def missed_split_fields(
             values = {
                 "missed_execution_eur": _finite(comps["execution"]["value"]),
                 "missed_planning_eur": None,
+                "missed_forecast_eur": None,
             }
             fc = _finite(comps["forecast"]["value"])
             mt = _finite(comps["model_threshold"]["value"])
             if fc is not None and mt is not None:
                 values["missed_planning_eur"] = fc + mt
+                values["missed_forecast_eur"] = fc
             if None not in values.values():
                 return values, {}
     except (KeyError, TypeError):
@@ -612,7 +618,8 @@ def missed_split_fields(
     reason = (
         reasons.get(step) if isinstance(reasons, Mapping) and step is not None else None
     )
-    return empty, {"missed_execution_eur": str(reason or REASON_NOT_COMPUTED)}
+    text = str(reason or REASON_NOT_COMPUTED)
+    return empty, {"missed_execution_eur": text, "missed_forecast_eur": text}
 
 
 #: Rolling windows of the shadow signal, in local days up to and including the day.

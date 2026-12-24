@@ -28,7 +28,7 @@ constants are listed as `NAME`.
 | Learned emergency-reserve profile | `ems/emergency_reserve/learned.py` | `MIN_SAMPLES`, `FULL_CONFIDENCE_SAMPLES` | At least 3 samples; full confidence at 10 | Statistical minimum sample size; the result is advisory | No suggestion; the configured reserve applies. The inverter discharge cutoff is never touched | Outage profile in the learned state |
 | Price forecast | `ems/forecast/price.py` | `PROFILE_DAYS`, `MIN_HISTORY_DAYS`, `SCALE_MIN`, `SCALE_MAX`, `SHRINK`, `BAND_LOW_Q`, `BAND_HIGH_Q` | 28 day profile; at least 7 days of history; scale clamped to 0.5 to 2.0; band from the 10th to 90th percentile | Statistical window; the clamp is provisional | No learned price forecast; known prices only | Not persisted: rebuilt from price history |
 | Legacy day profile | `forecast.py`, `const.py` | `REASON_NO_HISTORY`, `REASON_INSUFFICIENT_MODEL_DAYS`, `MIN_DAY_COMPLETENESS`, `MIN_DAYS_FOR_DAY_TYPE`, `MIN_OBSERVATIONS_PER_WINDOW`, `TODAY_ADAPT_MIN_ELAPSED_SLOTS`, `TODAY_ADAPT_MIN_BASELINE_KWH` | Day counts only with 80 % valid data; day-type split needs 2 days; 2 observations per window; same-day adaptation after 8 quarters and 0.5 kWh | Provisional engineering choices | All-day statistics, then a reason code and no baseline | Rebuilt from the stored day records |
-| Error trend | `ems/forecast/error_trend.py` | `MAX_WEEKS`, `MAX_DAYS`, `BIAS_MIN_EVIDENCE_DAYS`, `BIAS_MAX_STEP`, `BIAS_MAX_DEVIATION`, `BIAS_DEADBAND`, `BIAS_TTL_DAYS` | 12 weeks and 35 days kept; bias needs 5 evidence days, moves at most 0.01 per step, stays within 0.15, deadband 0.01, expires after 14 days | Provisional bounds that keep an automatic correction small and reversible | `insufficient_evidence`; no correction applied | Trend and bias entries in the learned state |
+| Error trend | `ems/forecast/error_trend.py` | `MAX_WEEKS`, `MAX_DAYS`, `BIAS_MIN_EVIDENCE_DAYS`, `BIAS_MAX_STEP`, `BIAS_MAX_DEVIATION`, `BIAS_DEADBAND`, `BIAS_TTL_DAYS` | 12 weeks and 35 days kept; bias needs 5 evidence days, moves at most 0.01 per step, stays within 0.15, deadband 0.01, expires after 14 days; with a classified flex role, load bias reports `flex_basis_not_supported` instead of `below_minimum_evidence`; on that flex route a passive collector (`bias_evidence` in diagnostics, `BIAS_EVIDENCE_RETENTION` = 30 days kept) lists per closed day `eligible`, `forecast_share` and `bias_pct` of the base-load champion trend, with `applied: false`: it never changes a factor or the LP series. A later activation must scale the base part only, because the LP series includes the add-back | Provisional bounds that keep an automatic correction small and reversible | `insufficient_evidence`; no correction applied | Trend and bias entries in the learned state |
 
 ### Battery round trip: how the bounds combine
 
@@ -70,3 +70,92 @@ constants are listed as `NAME`.
 
 No learner writes an inverter or battery setting. The inverter's own discharge cutoff is
 never changed by any of them.
+
+## Load double-count check (diagnostics)
+
+`load_double_count_check` summarises the per-day rows of `load_forecast_alignment` into one
+measured verdict. For each closed day the ratio `lp_over_actual_plus_addback` compares the
+LP load with the realised base load plus the flex add-back. The block reports
+`days_requested`, `days_valid` (rows with a ratio), `ratio_mean`, `ratio_median`, the
+`tolerance` (1.0 +/- 0.05, tunable constant `DOUBLE_COUNT_TOLERANCE`), `verdict` and `reason`.
+
+- `unknown` with reason `insufficient_days`: fewer than `DOUBLE_COUNT_MIN_DAYS` (3) days
+  have a ratio; the ratios are then null.
+- `consistent`: the median ratio lies inside the tolerance.
+- `suspect`: the median ratio lies outside the tolerance.
+
+The verdict uses the median, so one outlier day cannot flip it; the mean is only reported.
+`suspect` states a measurement, not a cause. The check changes no limit, factor or forecast.
+
+## Load forecast metric (diagnostics)
+
+`load_forecast_metric` names one leading consumption-forecast metric: the base load
+(house load minus EV minus classified flex roles), because that series feeds the LP and the
+bias correction. House load and grid import are context only. It reports windows of 7, 14
+and 30 closed days (today is never included). A window with fewer than
+`LOAD_METRIC_MIN_DAYS` (3) complete days is `unknown` with reason `insufficient_days`,
+never an estimate.
+
+- `bias_pct` and `quarters` come from the champion error trend (base load).
+- `wape_pct` comes from the forecast history (house load without EV, `wape_basis`),
+  because the trend stores no sum of actuals. A zero actual sum gives `unknown`.
+- `cross_check` compares only the bias of both systems over the days present in both
+  (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
+  delta is expected and is informational: no status is derived from its size.
+
+The block is read-only and changes no setting; it never touches the inverter's own 10 %
+discharge cutoff or the reserve.
+
+## Performance windows (diagnostics)
+
+`performance_windows` reports ten KPIs over the 7, 14 and 30 closed days before today,
+read from the stored finance day rows (no new storage; today is never included). Per window:
+`days_requested`, `days_with_data` (days kept), `excluded_days` and `kpis`, each KPI with
+`value`, `n_days`, `status` (`known`|`unknown`) and `reason`.
+
+- **Equal assumptions.** The reference day is the newest day of the window with
+  `wear_rate_eur_per_dc_kwh`, `stored_value_rate_eur_kwh` and `efficiency_source` all present.
+  A day that differs from it in any of the three, or lacks one, is excluded and counted in
+  `excluded_days`. The reserve is not stored in the row and is not compared.
+- **Minimum.** Fewer than 3 usable days gives `unknown`, a null `value` and a reason
+  (`insufficient_days`, `insufficient_days_with_value`, `no_rows_in_window`,
+  `no_reference_day`). A missing field is never counted as zero.
+- `regret_eur_per_day`: mean of `missed_eur`. `execution_regret_eur_per_day`: mean of
+  `missed_execution_eur`.
+- `net_saving_after_wear_eur`: sum of `net_result_eur` (already after wear) over the days where
+  `wear_eur` is also known.
+- `recurring_cause`: the cause codes flagged by `recurring_faults` with the window as its
+  parameter (default stays 7 days); `n_days` excludes days with an unknown cause.
+
+- **Forecast-error KPIs** come from the champion error trend (`load_champion`, `pv_correction`)
+  over the same closed days and do not depend on the finance assumptions:
+  `load_bias_pct`, `pv_bias_pct` (sample-weighted mean of the daily bias) and `load_wape_pct`,
+  `pv_wape_pct` (100 x sum of absolute error / sum of actual). A day stored before the sum of
+  actuals was kept is not counted. WAPE is `unknown` with `mixed_actuals` when a day carries an
+  actual for only part of its samples, and with `zero_actual` when the actual sum is 0.
+- `forecast_regret_share`: sum of `missed_forecast_eur` / sum of `missed_eur` over the equal-assumption
+  days where both are present (a row without `missed_forecast_eur` is not counted; `zero_regret`
+  when the sum of `missed_eur` is 0).
+- `plan_execution_deviation` is always `unknown` with reason `not_recorded_per_day`: no per-day
+  value is stored.
+- Too few counted days gives `unknown` with `not_recorded` (none) or `insufficient_days`, never 0.
+
+The block is read-only: it writes nothing and never touches the inverter's own 10 % discharge
+cutoff or the reserve.
+
+## Forecast-error records (storage only)
+
+The champion error trend keeps, per day and per week, the sum of the actual kWh
+and the number of samples that carried an actual, for load and PV. From them a
+window reports `wape_pct` (100 x sum of absolute error / sum of actual). A window
+reports it only when every sample in it carried an actual and the sum is above
+zero; trend data stored before this record existed has no actual sum, so any
+window that contains such a day reports `null` rather than a partial figure.
+
+The finance day row also stores `missed_forecast_eur`, the forecast part of the
+regret split (`missed_planning_eur` is the forecast plus the model threshold).
+It stays empty, with the stored reason, when the split was not computed, and it
+is in no sum and does not change whether a row is complete.
+
+These records are information only. Nothing feeds back into dispatch, the bias
+correction, the 10 % floor or the reserve.

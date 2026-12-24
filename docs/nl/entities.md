@@ -268,7 +268,7 @@ samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic A
 blijft `idle` tonen voor zo'n kwartier.
 
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur` (brutowaarde van het actievenster), `net_value_eur`, `net_value_basis`, `reason`.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit.
 
 **Over de grens waarop gemeten wordt:** `objective_boundary` — `battery` bij kopen,
 `meter` bij verkopen — en `objective_boundary_rule`, dat uitlegt dat élk gepubliceerd
@@ -544,7 +544,7 @@ nooit `0`.
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
 | Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`. Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar) |
-| Destination explanation | `sensor.alpha_ems_destination_explanation` | — | de gekozen bestemming van de volgende kWh (`battery`, `boiler`, `ev` of `export`) uit de EV-schaduwberekening; alleen aangemaakt met de optie EV-schaduw gezamenlijk, en niet beschikbaar (nooit 0) tenzij het schaduwresultaat `ok` is. Attributen: `reason_en`, `reason_nl`, `runner_up`, een waarde per kWh voor elk alternatief en de totalen van het schaduwplan; alle velden staan in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Geeft geen melding |
+| Destination explanation | `sensor.alpha_ems_destination_explanation` | — | de gekozen bestemming van de volgende kWh (`battery`, `boiler`, `ev` of `export`) uit de EV-schaduwberekening; alleen aangemaakt met de optie EV-schaduw gezamenlijk, en onbekend (nooit 0) met de attributen `unavailable_reason` en `unavailable_reason_text` tenzij het schaduwresultaat `ok` is. Attributen: `reason_en`, `reason_nl`, `runner_up`, een waarde per kWh voor elk alternatief (de boilerwaarde is de ongestuurde boilerkosten per kWh van de nieuwste financiële dag, en `null` zonder boilerplanning of een geschikte dag) en de totalen van het schaduwplan; alle velden staan in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Geeft geen melding |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |

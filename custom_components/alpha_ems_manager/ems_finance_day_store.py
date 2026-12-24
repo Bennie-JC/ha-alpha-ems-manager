@@ -41,7 +41,7 @@ from .ems.insight.day_history import (
 )
 
 #: Split fields completed after the seal, from the regret of the day close.
-SPLIT_FIELDS = ("missed_execution_eur", "missed_planning_eur")
+SPLIT_FIELDS = ("missed_execution_eur", "missed_planning_eur", "missed_forecast_eur")
 
 #: Wear fields (and the sealed-LP components that stay null with them) completed
 #: once after the seal, when the day's wear figures become available.

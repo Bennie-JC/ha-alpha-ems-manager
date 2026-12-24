@@ -349,9 +349,10 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     plain = _coord(_record(), options=options)
     raised = _coord(_record(), options=options)
     raised.capacity_trend = trend
-    # Derived on the usable window (10 % floor, 100 % ceiling).
+    # Derived on the usable window (10 % floor planned as its rounded write
+    # floor of 11 %, 100 % ceiling).
     # No cycles estimate: the prior of 365 cycles per year (factor 0.5475).
-    derived = 10000.0 / (10000 * 2.0 * 0.9) * (365 / (10000 / 15))
+    derived = 10000.0 / (10000 * 2.0 * 0.89) * (365 / (10000 / 15))
     assert _captured_wear(plain) == pytest.approx(derived)
     assert _captured_wear(raised) == pytest.approx(derived * 1.5)
     assert _captured_wear(raised) == pytest.approx(
@@ -711,6 +712,7 @@ def test_close_stores_the_execution_planning_split_in_the_row() -> None:
     assert row["missed_planning_eur"] == (
         comps["forecast"]["value"] + comps["model_threshold"]["value"]
     )
+    assert row["missed_forecast_eur"] == comps["forecast"]["value"]
     total = row["missed_execution_eur"] + row["missed_planning_eur"]
     assert total == pytest.approx(regret["regret_eur"]["value"], abs=1e-6)
     assert total == pytest.approx(row["missed_eur"], abs=0.01)
@@ -736,7 +738,7 @@ def test_a_plan_that_differs_from_the_executed_energy_shows_in_execution() -> No
     _run(coord)
     row = _split_row(coord)
     regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
-    assert row["missed_execution_eur"] == pytest.approx(-0.348281, abs=1e-6)
+    assert row["missed_execution_eur"] == pytest.approx(-0.349947, abs=1e-6)
     assert row["missed_execution_eur"] + row["missed_planning_eur"] == pytest.approx(
         regret["regret_eur"]["value"], abs=1e-6
     )
@@ -750,6 +752,8 @@ def test_a_day_without_stored_plans_leaves_the_split_open_with_the_reason() -> N
     row = _split_row(coord)
     assert row["missed_execution_eur"] is None
     assert row["missed_planning_eur"] is None
+    assert row["missed_forecast_eur"] is None
+    assert row["reasons"]["missed_forecast_eur"] == "no_issued_plan"
     assert row["reasons"]["missed_execution_eur"] == "no_issued_plan"
     assert row["reasons"]["missed_execution_eur"] == regret["failure_reasons"]["issued"]
 
@@ -868,3 +872,166 @@ def test_year_boundary_rows_keep_their_own_regime_when_sealed_late() -> None:
     assert set(old["7d"]) == {"netting_2026"} == set(old["30d"])
     assert old["7d"]["netting_2026"] == {"eur": 7.0, "days": 3}
     assert old["30d"]["netting_2026"] == {"eur": 7.0, "days": 3}
+
+
+def _plan_inputs_record() -> dict[str, Any]:
+    start = interval_start_utc(DAY, 0, TZ)
+    rows = [[0.5 + 0.1 * i, 0.0, 0.2 + 0.01 * i, 0.05, 0.0, 0.0, 1.0] for i in range(6)]
+    return {"t": start.isoformat(), "rows": rows}
+
+
+def _attribution_coord(plan_inputs: bool = True) -> Any:
+    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
+    day: dict[str, Any] = {"plans": _plans([0.5] * 6)}
+    if plan_inputs:
+        day["plan_inputs"] = {"records": [_plan_inputs_record()]}
+    coord.evidence_store = _Evidence({DAY.isoformat(): day})
+    return coord
+
+
+def test_day_close_stores_attribution_summing_to_the_ladder_regret() -> None:
+    coord = _attribution_coord()
+    _run(coord)
+    day = coord.evidence_store.days[DAY.isoformat()]
+    attribution = day["attribution"]
+    assert attribution["split"] == "computed"
+    total = sum(c["value"] for c in attribution["categories"].values() if "value" in c)
+    assert total == pytest.approx(day["regret"]["regret_eur"]["value"], abs=0.01)
+
+
+def test_day_close_with_unavailable_ladder_stores_unavailable_attribution() -> None:
+    coord = _coord(_record())
+    coord.evidence_store = _Evidence()
+    _run(coord)
+    attribution = coord.evidence_store.days[DAY.isoformat()]["attribution"]
+    assert attribution["split"] == "unavailable"
+    assert attribution["reason"] == "no_issued_plan"
+    assert attribution["categories"] == {}
+
+
+def test_day_close_without_plan_inputs_marks_forecast_shares_unknown() -> None:
+    coord = _attribution_coord(plan_inputs=False)
+    _run(coord)
+    attribution = coord.evidence_store.days[DAY.isoformat()]["attribution"]
+    assert attribution["split"] == "computed"
+    cats = attribution["categories"]
+    for name in ("forecast_load", "forecast_pv", "price"):
+        assert cats[name]["value"] == 0.0
+    assert cats["unknown"]["reasons"] == {"missing_evidence": 6}
+
+
+def test_a_failing_attribution_build_is_swallowed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coord = _attribution_coord()
+    with (
+        caplog.at_level("DEBUG"),
+        patch.object(missed_mod, "build_attribution", side_effect=RuntimeError("x")),
+    ):
+        _run(coord)
+    days = coord.evidence_store.days[DAY.isoformat()]
+    assert "attribution" not in days
+    assert "regret" in days and "findings" in days and "evaluation" in days
+    assert "Attribution for" in caplog.text
+
+
+# --- decision rows (O-0125 part 5) ---
+
+
+def _decision_store() -> Any:
+    from custom_components.alpha_ems_manager.ems_decision_day_store import (
+        DecisionDayStore,
+    )
+
+    store = DecisionDayStore.__new__(DecisionDayStore)
+    store._days = {}
+    store._dirty = False
+    store._read_only = False
+    store._refused = 0
+    store._store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+    return store
+
+
+def _decision_coord() -> Any:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    coord.decision_day_store = _decision_store()
+    return coord
+
+
+def test_day_close_writes_one_decision_row_with_the_stored_sources() -> None:
+    coord = _decision_coord()
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    assert row is not None and row["date"] == DAY.isoformat()
+    assert row["regret_categories"] is not None
+    assert row["missed_eur"] is not None
+    assert row["regime"] is not None
+
+
+def test_a_missing_source_leaves_the_field_none_with_a_reason() -> None:
+    coord = _decision_coord()
+    _run(coord)
+    row = coord.decision_day_store.get_row(DAY.isoformat())
+    for name in ("load_forecast_bias_pct", "pv_forecast_wape_pct"):
+        assert row[name] is None
+        assert row["reasons"][name] == "no_source"
+    assert row["minutes_below_reserve"] is None
+
+
+def test_closing_a_day_twice_keeps_one_row_and_filled_fields() -> None:
+    coord = _decision_coord()
+    _run(coord)
+    store = coord.decision_day_store
+    first = store.get_row(DAY.isoformat())
+    store._days[DAY.isoformat()]["cycles"] = 7.5
+    _run(coord)
+    assert store.days() == [DAY.isoformat()]
+    assert store.get_row(DAY.isoformat())["cycles"] == 7.5
+    assert store.get_row(DAY.isoformat())["missed_eur"] == first["missed_eur"]
+
+
+def test_late_completion_fills_only_none_fields() -> None:
+    coord = _decision_coord()
+    missed_mod.write_decision_row(coord, DAY)
+    store = coord.decision_day_store
+    assert store.get_row(DAY.isoformat())["missed_eur"] is None
+    _run(coord)
+    assert store.get_row(DAY.isoformat())["missed_eur"] is not None
+    assert missed_mod.complete_open_finance_rows(coord) == 0
+    store._days[DAY.isoformat()]["missed_eur"] = None
+    missed_mod.complete_open_finance_rows(coord)
+    assert store.get_row(DAY.isoformat())["missed_eur"] is not None
+
+
+def test_a_failing_decision_row_build_is_logged_and_close_still_completes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coord = _decision_coord()
+    with (
+        patch.object(missed_mod, "build_decision_row", side_effect=RuntimeError("x")),
+        caplog.at_level(logging.WARNING),
+    ):
+        _run(coord)
+    assert coord.decision_day_store.days() == []
+    assert "Decision row" in caplog.text
+    assert coord.finance_day_store.get_row(DAY.isoformat())["missed_eur"] is not None
+
+
+def test_the_close_path_writes_the_row_mutation_check() -> None:
+    coord = _decision_coord()
+    with patch.object(missed_mod, "write_decision_row") as write:
+        _run(coord)
+    write.assert_called_once()
+    assert write.call_args.args[1] == DAY
+
+
+def test_130_closed_days_keep_the_newest_120_and_diagnostics_show_90() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _decision_days_block
+
+    coord = _decision_coord()
+    for i in range(130):
+        missed_mod.write_decision_row(coord, DAY + timedelta(days=i))
+    block = _decision_days_block(coord)
+    assert block["rows_stored"] == 120
+    assert len(block["rows"]) == 90
+    assert block["rows"][-1]["date"] == (DAY + timedelta(days=129)).isoformat()

@@ -202,7 +202,15 @@ def test_only_the_floor_consumers_import_the_rounding_outside_the_model():
             continue
         if "rounded_cutoff_percent" in path.read_text():
             users.append(path.name)
-    assert sorted(users) == ["alphaess_device.py", "battery.py", "safety.py"]
+    # The planning floor (ems_bridge, emergency-reserve runtime) rounds with the
+    # same helper, so the LP floor is the floor the writer can enforce.
+    assert sorted(users) == [
+        "alphaess_device.py",
+        "battery.py",
+        "ems_bridge.py",
+        "runtime.py",
+        "safety.py",
+    ]
 
 
 def test_model_has_no_homeassistant_import_and_no_io():

@@ -15,7 +15,7 @@ import json
 import logging
 import re
 from collections import deque
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
@@ -150,6 +150,35 @@ def _is_held_back(reason: str | None) -> bool:
     """True for an attempt that is neither a success nor a health failure."""
     text = reason or ""
     return text.endswith("min_interval") or text.endswith(NOT_PUBLISHED)
+
+
+def _classify_missing(
+    statuses: Iterable[DayStatus], still_missing: Iterable[date]
+) -> str:
+    """Why the days that are still missing are missing after one refresh.
+
+    Returns ``"real_error"``, ``"not_published"`` or ``"held"``. A missing day
+    without any attempt record (an exception, a refused store) is a real error.
+    """
+    by_day = {s.day: s for s in statuses}
+    kinds: set[str] = set()
+    for day in still_missing:
+        status = by_day.get(day)
+        attempts = status.attempts if status is not None else ()
+        reasons = [reason for _source, ok, reason in attempts if not ok]
+        if (
+            not attempts
+            or len(reasons) != len(attempts)
+            or not all(_is_held_back(r) for r in reasons)
+        ):
+            kinds.add("real_error")
+        elif all((r or "").endswith("min_interval") for r in reasons):
+            kinds.add("held")
+        else:
+            kinds.add("not_published")
+    if "real_error" in kinds:
+        return "real_error"
+    return "not_published" if "not_published" in kinds else "held"
 
 
 class PriceProvider(Protocol):
@@ -490,10 +519,15 @@ class PriceService:
                 errors.append(f"{day.isoformat()}: store refused the day")
         # Today's absence also counts when the window is empty of failures.
         still_missing = self._store.missing_days(window)
-        if missing and still_missing:
-            self._failures += 1
-        elif not still_missing:
+        if not still_missing:
             self._failures = 0
+        elif missing:
+            kind = _classify_missing(statuses, still_missing)
+            if kind == "real_error":
+                self._failures += 1
+            elif kind == "not_published":
+                # The source answered healthily: nothing to back off from.
+                self._failures = 0
         if errors:
             _LOGGER.info("Price refresh incomplete: %s", self._clean("; ".join(errors)))
         complete = tuple(d for d in window if d not in still_missing)

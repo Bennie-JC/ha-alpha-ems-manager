@@ -104,6 +104,7 @@ from .ems.optimizer.wear_derivation import (
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
+from .ems.reserve_model.rounding import rounded_cutoff_percent
 from .ems.tariffs.gate import TariffGateState
 from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
@@ -469,6 +470,19 @@ def _system_first_capacity(cap: Any, learned: Any) -> tuple[Any, str]:
     return cap, CAPACITY_SOURCE_OPTION
 
 
+def _planning_floor_percent(floor_percent: float) -> float:
+    """The LP floor: the rounded write floor the reserve writer can enforce.
+
+    Never lower than the floor itself. A rounded floor that would reach the
+    ceiling cannot be planned against (the battery window would be empty), so
+    the floor then stays as it is.
+    """
+    rounded = float(rounded_cutoff_percent(floor_percent))
+    if rounded >= BATTERY_MAX_SOC_PERCENT:
+        return floor_percent
+    return max(floor_percent, rounded)
+
+
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     cap = snap.battery_capacity_kwh
     chg, dis = snap.battery_max_charge_kw, snap.battery_max_discharge_kw
@@ -478,6 +492,7 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
         return None
     if not 0 < rt <= 100:
         return None
+    mn = _planning_floor_percent(mn)
     standby_kw = 0.0
     sconf = snap.battery_standby_confidence
     if (
@@ -1756,10 +1771,12 @@ def _usable_capacity(coordinator: Any, cap: Any) -> float | None:
         return None
     try:
         cfg = getattr(coordinator, "config", None)
-        mn = physical_floor_percent(
-            getattr(cfg, "battery_min_soc_percent", 0.0),
-            entry_options(coordinator),
-            read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+        mn = _planning_floor_percent(
+            physical_floor_percent(
+                getattr(cfg, "battery_min_soc_percent", 0.0),
+                entry_options(coordinator),
+                read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+            )
         )
         usable = cap * (BATTERY_MAX_SOC_PERCENT - mn) / 100.0
     except Exception:

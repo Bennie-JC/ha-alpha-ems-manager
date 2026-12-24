@@ -903,6 +903,49 @@ def test_decision_sensor_exposes_the_recovery_params() -> None:
     )
 
 
+def _held_sensor(key: str, held, reason_key: str = "discharge_high_price"):
+    reason = Explanation(
+        Action.DISCHARGE, reason_key, (("price", 0.3),), ("soc_floor",)
+    )
+    sensor = _sensor(key, _snapshot(next_action_reason=reason))
+    sensor.coordinator.battery_held_at_floor = lambda: held
+    return sensor
+
+
+def test_discharge_reason_is_held_at_reserve_while_held() -> None:
+    sensor = _held_sensor("ng_decision_reason", True)
+    assert sensor.native_value == "held_at_reserve"
+    assert "held_at_reserve" in REASON_KEYS
+    attrs = sensor.extra_state_attributes
+    assert attrs["original_reason"] == "discharge_high_price"
+    assert attrs["binding"] == ["soc_floor"]
+    assert attrs["price"] == 0.3
+
+
+@pytest.mark.parametrize("held", [False, None])
+def test_discharge_reason_unchanged_when_not_held(held) -> None:
+    sensor = _held_sensor("ng_decision_reason", held)
+    assert sensor.native_value == "discharge_high_price"
+    assert "original_reason" not in sensor.extra_state_attributes
+
+
+def test_other_reasons_unchanged_while_held() -> None:
+    sensor = _held_sensor("ng_decision_reason", True, "hold_no_spread")
+    assert sensor.native_value == "hold_no_spread"
+    assert "original_reason" not in sensor.extra_state_attributes
+
+
+def test_held_at_reserve_has_en_and_nl_state_texts() -> None:
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).parents[1] / "custom_components/alpha_ems_manager"
+    for lang in ("en", "nl"):
+        data = json.loads((root / f"translations/{lang}.json").read_text())
+        state = data["entity"]["sensor"]["ng_decision_reason"]["state"]
+        assert state["held_at_reserve"]
+
+
 def test_cycles_and_throughput_follow_the_accumulator_net_return() -> None:
     """The snapshot filled from the accumulator drives the throughput sensors."""
     now = datetime(2027, 1, 5, 12, 0, tzinfo=ZoneInfo("UTC"))

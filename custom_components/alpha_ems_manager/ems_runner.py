@@ -234,7 +234,9 @@ from .ems.insight.decision_text import (
 from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
+    actual_session_charge,
     merge_steps,
+    price_plan_kw,
     shadow_side_plan,
     weekly_ev_metrics,
 )
@@ -393,6 +395,7 @@ from .ems_history import (
     flex_roles,
     history_from_days,
     learned_load_series,
+    load_basis,
     profiled_role_means,
     remember_issued,
 )
@@ -1954,6 +1957,25 @@ def _remember_challenger(
         _LOGGER.debug("EMS challenger series not remembered (%s)", err)
 
 
+def _record_alignment(
+    coordinator: Any,
+    base: ForecastSeries | None,
+    lp: ForecastSeries | None,
+    flex: frozenset[str],
+    tz: Any,
+) -> None:
+    """Measure only: hand the LP load and its add-back to the alignment buffer."""
+    if base is None or lp is None:
+        return
+    try:
+        # Imported here: ems_runtime imports this module at load time.
+        from .ems_runtime.learned import record_alignment_series
+
+        record_alignment_series(coordinator, lp, base, load_basis(flex), tz)
+    except Exception as err:
+        _LOGGER.debug("EMS load alignment not recorded (%s)", err)
+
+
 def _load_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
@@ -1979,6 +2001,7 @@ def _load_series_unscaled(
             flex,
         )
         learned = learned_load_series(state, legacy, history, now, view.tz)
+        learned_base = learned
         if learned is not None and flex:
             thermal = coordinator.ems_learned.thermal
             choice = select_load_models(
@@ -1992,6 +2015,7 @@ def _load_series_unscaled(
             # the add-back below skips every modelled role either way.
             if choice.variant != VARIANT_AIRCO_BASE or flex - {"airco"}:
                 learned = _add_back(coordinator, learned, flex, view.tz)
+        _record_alignment(coordinator, learned_base, learned, flex, view.tz)
     except Exception as err:
         _LOGGER.warning(
             "EMS learned load forecast failed, using legacy (%s: %s)",
@@ -4956,19 +4980,22 @@ class ShadowRunner:
     ) -> None:
         """Separate joint solve (EV-free base plus shadow EV); memory only.
 
-        Same guards as the PV-only shadow. The executed run never sees it: a
-        failure is kept as ``status=failed`` on ``shadow_joint`` and nothing else.
+        Starts from the EV-free ``base`` problem and builds its own problem, so
+        only the recognition guard applies (also while the extended dispatch gate
+        is open). The executed run never sees it: a failure is kept as
+        ``status=failed`` on ``shadow_joint`` and nothing else.
         """
         if not self.recognition_ok:
             self.shadow_joint = sj.skipped(sj.REASON_RECOGNITION_NOT_OK)
             return
-        if self.extended_dispatch_open:
-            self.shadow_joint = sj.skipped(sj.REASON_EXTENDED_DISPATCH_OPEN)
-            return
         try:
             spec, rows, limit, source = self._shadow_joint_spec(coordinator, now, base)
             if spec is None:
-                self.shadow_joint = sj.skipped(sj.REASON_NO_EV_SPEC)
+                self.shadow_joint = replace(
+                    sj.skipped(sj.REASON_NO_EV_SPEC),
+                    import_limit_kw=limit,
+                    import_limit_source=sj.limit_source(limit),
+                )
                 return
             problem = shadow_joint_problem(base, spec, rows, limit)
             plan = await coordinator.hass.async_add_executor_job(
@@ -4977,10 +5004,66 @@ class ShadowRunner:
             self.shadow_joint = replace(
                 sj.from_plan(plan, problem.step_h, spec.power_min_kw),
                 need_source=source,
+                import_limit_kw=limit,
+                import_limit_source=sj.limit_source(limit),
+                **self._shadow_comparison(plan, problem, spec),
+                actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)
+
+    @staticmethod
+    def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:
+        """Actual charge of the last recorded session; read-only, never raises."""
+        try:
+            sessions = [
+                s
+                for s in getattr(coordinator, "ev_sessions", None) or []
+                if isinstance(getattr(s, "start", None), datetime)
+            ]
+            session = max(sessions, key=lambda s: s.start, default=None)
+            state = read_ev_state(coordinator.hass, ev_options(coordinator), now)
+            history = getattr(coordinator, "price_history", None)
+            kwh, cost, quarters, reason = actual_session_charge(
+                session,
+                getattr(state, "energy_kwh", None),
+                getattr(state, "power_health", None),
+                history if isinstance(history, Mapping) else None,
+            )
+            return {
+                "kwh": kwh,
+                "cost_eur": cost,
+                "quarters": quarters,
+                "unknown_reason": reason,
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_comparison(plan: Any, problem: Any, spec: Any) -> dict[str, Any]:
+        """Joint and side plan priced on one price series, horizon and step."""
+        try:
+            prices = tuple(problem.import_price)
+            joint_kw = sj.joint_ev_kw(plan)
+            side_kw = shadow_side_plan(spec, prices)
+            n = min(len(prices), problem.steps, len(side_kw))
+            if joint_kw is not None:
+                n = min(n, len(joint_kw))
+            step_h = problem.step_h
+            return {
+                "joint": price_plan_kw(
+                    None if joint_kw is None else joint_kw[:n], prices[:n], step_h
+                ),
+                "side": price_plan_kw(side_kw[:n], prices[:n], step_h),
+                "assumptions": sj.comparison_assumptions(
+                    problem, getattr(spec, "efficiency", None)
+                ),
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow comparison failed", exc_info=True)
+            return {}
 
     @staticmethod
     def _shadow_value(problem: Any, shadow_plan: Any, live_plan: Any) -> Any:

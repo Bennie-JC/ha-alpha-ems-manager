@@ -12,11 +12,13 @@ import pytest
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 from tests.test_ems_bridge_terminal import T0, _fc, _problem, _snap
 
 CAP_KWH = 10.0
 MIN_SOC_PCT = 10.0
-RESERVE_KWH = CAP_KWH * MIN_SOC_PCT / 100.0
+# The LP plans against the rounded write floor of the minimum SoC (#3627).
+RESERVE_KWH = CAP_KWH * rounded_cutoff_percent(MIN_SOC_PCT) / 100.0
 LOAD_KW = 0.4
 SUNNY_KW = 2.4  # >= 1.5x the load over the PV hours
 CLOUDY_KW = 0.2

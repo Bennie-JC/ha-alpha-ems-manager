@@ -9,7 +9,10 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.alpha_ems_manager.ems.forecast import error_trend as et
-from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+    MAX_DAYS,
+    ErrorTrend,
+)
 from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
 
 
@@ -26,7 +29,14 @@ def test_windows_match_hand_calculation():
     t.record("load", "a", date(2026, 3, 17), fs(3.0, -10.0, n=30))
     t.record("load", "a", date(2026, 3, 1), fs(5.0, 20.0, n=10))
     s = t.summary(NOW)["quantities"]["load"]["a"]
-    assert s["24h"] == {"mae": 1.0, "bias_pct": 10.0, "n": 10}  # latest day only
+    assert s["24h"] == {
+        "mae": 1.0,
+        "bias_pct": 10.0,
+        "n": 10,
+        "wape_pct": None,
+        "days": 1,
+        "span_days": 1,
+    }  # latest day only
     # 7 d: (1*10 + 3*30) / 40 = 2.5 ; bias (10*10 - 10*30) / 40 = -5
     assert s["7d"]["mae"] == pytest.approx(2.5)
     assert s["7d"]["bias_pct"] == pytest.approx(-5.0)
@@ -100,7 +110,14 @@ def test_score_is_used_as_given_not_recomputed():
         t.record("load", "a", NOW, fs(4.25, 7.5, n=8))
     spy.assert_not_called()
     view = t.summary(NOW)["quantities"]["load"]["a"]["24h"]
-    assert view == {"mae": 4.25, "bias_pct": 7.5, "n": 8}
+    assert view == {
+        "mae": 4.25,
+        "bias_pct": 7.5,
+        "n": 8,
+        "wape_pct": None,
+        "days": 1,
+        "span_days": 1,
+    }
 
 
 def test_active_id_and_datetime_now():
@@ -209,6 +226,28 @@ def test_below_minimum_evidence_nothing_applies():
     )
 
 
+def test_flex_basis_reports_its_own_reason_only_below_minimum_evidence():
+    s = et.BiasCorrectionState()
+    item = _run(s, "load", 10.0, et.BIAS_MIN_EVIDENCE_DAYS - 1)
+    day = date(2026, 3, 10)
+    assert item.effective(day, flex_basis=True) == (
+        1.0,
+        et.BIAS_INSUFFICIENT,
+        "flex_basis_not_supported",
+    )
+    assert item.effective(day) == (1.0, et.BIAS_INSUFFICIENT, "below_minimum_evidence")
+    # Enough evidence: the flag changes nothing.
+    full = _run(et.BiasCorrectionState(), "load", 10.0, et.BIAS_MIN_EVIDENCE_DAYS + 3)
+    assert full.effective(day, flex_basis=True) == full.effective(day)
+    # Only the load item receives the flag in diagnostics; the apply path never does.
+    out = s.diagnostics(day, flex_load=True)
+    assert out["load"]["reason"] == "flex_basis_not_supported"
+    assert out["load"]["applied_factor"] == 1.0
+    assert out["pv"]["reason"] == "below_minimum_evidence"
+    assert s.diagnostics(day)["load"]["reason"] == "below_minimum_evidence"
+    assert s.effective("load", day)[2] == "below_minimum_evidence"
+
+
 def test_each_quantity_moves_by_its_own_signed_bounded_step():
     s = et.BiasCorrectionState()
     n = et.BIAS_MIN_EVIDENCE_DAYS + 3
@@ -301,3 +340,101 @@ def test_apply_bias_factor_scales_all_percentiles_only():
     assert out.p10 == (0.5, 0.5) and out.p50 == (1.0, 1.0) and out.p90 == (1.5, 1.5)
     assert out.start == series.start
     assert et.apply_bias_factor(series, 1.0) is series
+
+
+def _fill(days: int, gap_after: int | None = None) -> dict:
+    t = ErrorTrend()
+    for i in range(days):
+        offset = i + (3 if gap_after is not None and i >= gap_after else 0)
+        t.record("load", "a", NOW - timedelta(days=offset), fs(1.0, 5.0, n=96))
+    return t.summary(NOW)["quantities"]["load"]["a"]
+
+
+def test_two_days_report_days_2_in_both_windows():
+    s = _fill(2)
+    assert s["7d"]["days"] == 2 and s["30d"]["days"] == 2
+    assert s["7d"]["n"] == 192  # days, not quarters
+
+
+def test_ten_days_split_between_7d_and_30d():
+    s = _fill(10)
+    assert s["7d"]["days"] == 7 and s["30d"]["days"] == 10
+    assert s["7d"]["span_days"] == 7 and s["30d"]["span_days"] == 10
+
+
+def test_span_days_counts_a_gap():
+    # stored: today, today-1, then today-5, today-6 (gap of three days)
+    s = _fill(4, gap_after=2)
+    assert s["7d"]["days"] == 4
+    assert s["7d"]["span_days"] == 7
+
+
+def _sc(n, actual, mae=1.0, bias=10.0):
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    return ForecastScore(mae, bias, 0, 0, 0, 1.0, n, actual)
+
+
+def test_trend_keeps_actual_sum_and_wape() -> None:
+    t = ErrorTrend()
+    assert t.record("load", "a", date(2026, 3, 1), _sc(4, 8.0, mae=1.0))
+    view = t.summary(date(2026, 3, 1))["quantities"]["load"]["a"]["24h"]
+    assert view["wape_pct"] == pytest.approx(50.0)
+    assert t.day_actuals("load", "a") == [(date(2026, 3, 1), 4, 8.0, 4)]
+    back = ErrorTrend.from_dict(t.to_dict())
+    assert back.to_dict() == t.to_dict()
+
+
+def test_old_four_slot_bucket_loads_without_wape_and_mixed_window_is_none() -> None:
+    t = ErrorTrend()
+    t.record("load", "a", date(2026, 3, 2), _sc(4, 8.0))
+    raw = t.to_dict()
+    ent = raw["data"]["load"]["a"]
+    ent["days"]["2026-03-01"] = [4.0, 4.0, 40.0, 4.0]
+    ent["weeks"]["2026-W09"] = [4.0, 4.0, 40.0, 4.0]
+    back = ErrorTrend.from_dict(raw)
+    old = back.day_actuals("load", "a")[0]
+    assert old == (date(2026, 3, 1), 4, 0.0, 0)
+    s = back.summary(date(2026, 3, 2))["quantities"]["load"]["a"]
+    assert s["7d"]["wape_pct"] is None and s["7d"]["n"] == 8
+    assert s["7d"]["mae"] == 1.0 and s["7d"]["bias_pct"] == pytest.approx(10.0)
+    only_old = ErrorTrend.from_dict(
+        {
+            "v": 1,
+            "active": {},
+            "data": {
+                "load": {
+                    "a": {"days": {"2026-03-01": [4.0, 4.0, 40.0, 4.0]}, "weeks": {}}
+                }
+            },
+        }
+    )
+    v = only_old.summary(date(2026, 3, 1))["quantities"]["load"]["a"]["24h"]
+    assert v["wape_pct"] is None and v["bias_pct"] == pytest.approx(10.0)
+
+
+def test_actual_slots_stay_bounded_by_max_days_and_missing_actual_is_none() -> None:
+    t = ErrorTrend()
+    for i in range(40):
+        t.record("load", "a", date(2026, 1, 1) + timedelta(days=i), _sc(2, 3.0))
+    assert len(t.day_actuals("load", "a")) == MAX_DAYS
+    t.record("pv", "p", date(2026, 3, 1), _sc(2, None))
+    assert t.day_actuals("pv", "p") == [(date(2026, 3, 1), 2, 0.0, 0)]
+    v = t.summary(date(2026, 3, 1))["quantities"]["pv"]["p"]["24h"]
+    assert v["wape_pct"] is None
+
+
+def test_actual_sums_leave_bias_figures_and_applied_factor_unchanged() -> None:
+    """Control is untouched: the same scores with and without an actual sum."""
+
+    def run(actual):
+        t = ErrorTrend()
+        s = et.BiasCorrectionState()
+        for i in range(et.BIAS_MIN_EVIDENCE_DAYS + 3):
+            day = date(2026, 3, 1) + timedelta(days=i)
+            t.record("load", "a", day, _sc(4, actual, mae=1.0, bias=10.0))
+            s.step_day("load", day, True, t.day_bias("load", "a", day))
+        today = date(2026, 3, 1) + timedelta(days=et.BIAS_MIN_EVIDENCE_DAYS + 2)
+        return t.day_biases("load", "a"), s.diagnostics(today)
+
+    assert run(8.0) == run(None)

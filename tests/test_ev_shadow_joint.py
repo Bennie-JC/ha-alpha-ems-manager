@@ -92,12 +92,39 @@ def test_guards_skip_with_reason(monkeypatch):
     res = coord.ems_shadow.shadow_joint
     assert (res.status, res.reason) == ("skipped", "recognition_not_ok")
     assert res.ev_kwh is None and res.net_cost_eur is None
-    coord, _ = _coord(ON)
+    assert not [p for p in calls if _has_ev(p)]
+
+
+def test_joint_solve_runs_while_the_extended_dispatch_gate_is_open(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, solved = _coord(ON)
     coord.ems_shadow.extended_dispatch_open = True
     _run(coord)
     res = coord.ems_shadow.shadow_joint
-    assert (res.status, res.reason) == ("skipped", "extended_dispatch_open")
-    assert not [p for p in calls if _has_ev(p)]
+    assert (res.status, res.reason) == ("ok", None)
+    assert res.ev_kwh > 0 and res.net_cost_eur is not None
+    joint = [p for p in calls if _has_ev(p)]
+    assert len(joint) == 1
+    # reserve floor, inverter limits and battery stay those of the EV-free base
+    executed = solved[-1]
+    assert joint[0].battery == executed.battery
+    assert joint[0].inverter == executed.inverter
+    assert joint[0].max_export_kw == executed.max_export_kw
+    assert not any(_has_ev(p) for p in solved)
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_gate_open_executed_run_is_identical_with_option_on_and_off():
+    off, solved_off = _coord(OPTS)
+    on, solved_on = _coord(ON)
+    for c in (off, on):
+        c.ems_shadow.extended_dispatch_open = True
+    _run(off)
+    _run(on)
+    assert solved_on == solved_off
+    assert on.ems_shadow.shadow_evidence == off.ems_shadow.shadow_evidence
+    assert on.ems_shadow.shadow_joint.status == "ok"
+    on.hass.services.async_call.assert_not_called()
 
 
 def test_solver_exception_fails_the_shadow_only(monkeypatch):
@@ -401,3 +428,85 @@ def test_executed_plan_is_identical_with_and_without_learned_data():
         for attr in ("ev_reason", "_ev_spec", "ev_plan", "ev_source"):
             assert getattr(learned.ems_shadow, attr) == getattr(plain.ems_shadow, attr)
         learned.hass.services.async_call.assert_not_called()
+
+
+def test_import_limit_option_reaches_the_solve_and_the_result(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord({**ON, "ev_grid_import_limit_kw": 7.5})
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.import_limit_kw, res.import_limit_source) == (7.5, "option")
+    assert [p.max_import_kw for p in calls if _has_ev(p)] == [7.5]
+
+
+def test_without_the_import_limit_option_the_solve_gets_none(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.import_limit_kw, res.import_limit_source) == (None, "unknown")
+    assert [p.max_import_kw for p in calls if _has_ev(p)] == [None]
+
+
+def test_discovered_connection_limit_is_not_read_by_the_solve():
+    import inspect
+
+    from custom_components.alpha_ems_manager.ems.planner import ev_inputs
+
+    assert "connection_limit_kw" not in inspect.getsource(ev_inputs)
+    assert "connection_limit_kw" not in inspect.getsource(
+        ems_runner.ShadowRunner._async_shadow_joint
+    )
+    assert "connection_limit_kw" not in inspect.getsource(
+        ems_runner.ShadowRunner._shadow_joint_spec
+    )
+
+
+def test_ok_result_prices_joint_and_side_plan_on_one_basis(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    problem = next(p for p in calls if _has_ev(p))
+    assert res.joint["quarters"] > 0 and res.side["quarters"] > 0
+    for fig in (res.joint, res.side):
+        assert fig["cost_eur"] is not None and fig["unknown_reason"] is None
+        assert fig["kwh"] > 0
+    # the joint EV energy in the figures is the EV energy of the joint result
+    assert res.joint["kwh"] == pytest.approx(res.ev_kwh, abs=1e-3)
+    assert set(res.assumptions) == {
+        "charger_efficiency",
+        "wear_eur_per_dc_kwh",
+        "stored_energy_value_eur_kwh",
+        "reserve_floor_pct",
+    }
+    assert res.assumptions["wear_eur_per_dc_kwh"] == pytest.approx(
+        problem.battery.wear_eur_per_dc_kwh, abs=1e-4
+    )
+
+
+def test_runner_sets_actual_from_the_last_session_and_the_counter(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    start = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
+    old = SimpleNamespace(kwh=1.0, start=start.replace(day=1), charging_min=15.0)
+    last = SimpleNamespace(kwh=7.0, start=start, charging_min=30.0, run_end=None)
+    coord.ev_sessions = [last, old]
+    coord.price_history = {start: 0.2, start.replace(minute=15): 0.4}
+    _run(coord)
+    actual = coord.ems_shadow.shadow_joint.actual
+    # no energy role and no fresh power in the fixture: the reason is reported
+    assert actual["kwh"] is None
+    assert actual["unknown_reason"] in {"no_energy_counter", "power_sensor_stale"}
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_runner_actual_without_session_is_no_session(monkeypatch):
+    _spy(monkeypatch)
+    coord, _ = _coord(ON)
+    coord.ev_sessions = []
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.actual["unknown_reason"] == "no_session"

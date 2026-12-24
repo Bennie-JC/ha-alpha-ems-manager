@@ -171,3 +171,113 @@ def test_uncapped_hold_without_a_record_is_not_modelled(monkeypatch):
     )
     assert sensor_module._modelled_current_action(coord) is None
     assert sensor_module._lp_next_self_consume(coord, view) is None
+
+
+def _held_view(discharges):
+    """Real plan rows: step 0 is the held quarter, ``discharges`` the later ones."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+
+    steps = tuple(
+        StepPlan(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=0.0,
+            charge_ac_kwh=0.0,
+            discharge_ac_kwh=d,
+            pv_used_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=1.0,
+            stored_energy_value_eur_kwh=0.0,
+        )
+        for i, d in enumerate(discharges)
+    )
+    plan = PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=None,
+        steps=steps,
+        end_soc_kwh=1.0,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    n = len(steps)
+    view = LpPlanView(
+        anchor=datetime(2030, 1, 10, tzinfo=UTC),
+        step_h=0.25,
+        plan=plan,
+        import_price=[0.3] * n,
+        export_price=[0.05] * n,
+        load_kwh=[0.5] * n,
+        pv_kwh=[0.0] * n,
+        soc0_kwh=1.0,
+    )
+    coord = SimpleNamespace(
+        hold_execution_record=None,
+        lp_plan_view=lambda: view,
+        config=SimpleNamespace(allow_grid_charging=True),
+        ems_live=SimpleNamespace(reason="r"),
+        backup_reserve=SimpleNamespace(
+            target_pct=15.0,
+            readback_pct=15.0,
+            _real=SimpleNamespace(last_level=15),
+            financial_hold_available=True,
+        ),
+    )
+    return coord, view
+
+
+def _held_next(monkeypatch, discharges, *, held=True, k=0, target=None):
+    coord, view = _held_view(discharges)
+    monkeypatch.setattr(sensor_module, "_lp_current_index", lambda _v: k)
+    monkeypatch.setattr(sensor_module, "_lp_next_target", lambda *_: target)
+    return view, sensor_module._lp_next_action(coord, view, held=held)
+
+
+def test_held_floor_names_a_later_reserve_lowering_discharge(monkeypatch):
+    """AC-1/AC-5: real rows, held current quarter, later discharge rows."""
+    view, (state, attrs) = _held_next(monkeypatch, [0.0, 0.0, 0.6, 0.4, 0.0])
+    rows = sensor_module.plan_to_quarter_rows(view.plan, view.anchor, True)
+    assert [r.action for r in rows][2:4] == ["self_consume"] * 2
+    assert state == "discharge"
+    assert attrs["starts_at"] == "2030-01-10T00:30:00+00:00"
+    assert attrs["planned_kwh"] == 1.0
+
+
+def test_held_floor_without_a_lowering_discharge_stays_idle(monkeypatch):
+    """AC-2: later rows that discharge nothing keep the state idle."""
+    _, (state, attrs) = _held_next(monkeypatch, [0.0, 0.0, 0.0, 0.0])
+    assert state == "idle"
+    assert attrs["starts_at"] is None
+
+
+def test_not_held_current_quarter_self_consume_still_counts(monkeypatch):
+    """AC-3: without the hold the current quarter starts the stretch."""
+    _, (state, attrs) = _held_next(monkeypatch, [0.5, 0.0, 0.0], held=False)
+    assert state == "discharge"
+    assert attrs["starts_at"] == "2030-01-10T00:00:00+00:00"
+
+
+def test_held_floor_current_quarter_discharge_is_not_the_stretch(monkeypatch):
+    """The held quarter itself never counts; the later row does."""
+    _, (state, attrs) = _held_next(monkeypatch, [0.5, 0.0, 0.0, 0.3])
+    assert state == "discharge"
+    assert attrs["starts_at"] == "2030-01-10T00:45:00+00:00"
+
+
+def test_earlier_command_target_still_wins_over_held_stretch(monkeypatch):
+    """AC-4: a target that starts before the stretch is reported."""
+    target = {
+        "intent": "grid_charge",
+        "window_start": "2030-01-10T00:15:00+00:00",
+        "window_end": "2030-01-10T00:30:00+00:00",
+        "battery_target_kwh": 1.0,
+    }
+    _, (state, _attrs) = _held_next(monkeypatch, [0.0, 0.0, 0.0, 0.6], target=target)
+    assert state == "charge"

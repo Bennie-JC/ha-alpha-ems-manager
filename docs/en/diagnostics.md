@@ -209,6 +209,7 @@ solar + grid import + discharge  ≈  house load + charge + grid export
 | `tolerance_reason` | Why the allowance is that size |
 | `failed_samples` vs `skipped_incoherent_samples` | Many skipped = a slow source, not a fault |
 | `source_time_skew_seconds` | Near 90 seconds means one source polls far more slowly |
+| `load_transition_failures` | Failed checks right after a house-load step (more than 150 W since the previous check): meter skew, counted here and not towards the warning. A gross residual still counts. They show under `load_transition` in `failed_samples_by_regime` |
 
 **An inverted sign is unmissable:** the residual is then ten to twenty times its allowance.
 A moderate overshoot points more at different measurement boundaries in your installation
@@ -248,7 +249,7 @@ computed with: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`,
 `null` when the stored day has none), `sections` (per figure an `assumptions_ref` to that block
 and its own mismatch flag), `assumptions_mismatch` with `assumptions_mismatch_fields` (a figure
 recorded another efficiency or wear than the block), `flags` (`assumptions_unrecorded` for an old
-record) and a `reason` when nothing is stored), `forecast_quality`
+record) and a `reason` when nothing is stored and a `planning_regret_drivers` block (diagnostic only, never an achievable saving; the day value is the KPI): the top 5 quarters of the day by `forecast + model_threshold` as `quarter`, `forecast_eur`, `model_threshold_eur`, `planning_eur`, plus `top_share`, `quarters_total` and `planning_total_eur`; `null` when the split is not computed), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 
@@ -304,6 +305,21 @@ entry is not loaded.
 
 ---
 
+## Why did the integration last reload? (`last_reload_reason` block)
+
+**Look in:** `last_reload_reason`
+
+`reason` says why the entry was last torn down and set up again: `options_update`
+(an options or data change), `entry_reload` (a manual reload or another unload),
+`ha_stop` (Home Assistant stopped) or `startup` (nothing recorded). `changed_keys` lists
+the sorted names, never the values, of the changed settings, and is empty unless the
+reason is `options_update`. `at` is the UTC time of that setup. `start` is `warm` when
+the unload happened in the same Home Assistant process and `cold` after a full
+restart. The reason is kept in the restart marker, so after a full restart it still
+shows `ha_stop` with `start: cold`. It is shown here only and raises no notification.
+
+---
+
 ## What is the health block?
 
 The `health` block summarises the installation health checks: `status` (`ok`, `warning`
@@ -340,6 +356,24 @@ value except `regime_today` is `null`.
 | `next_year_unconfirmed_kinds` | Sorted next-year profile fields that are announced but not confirmed; `null` before the first run. |
 | `next_year_ready` | `true` only when the next-year profile is confirmed (by the user or by the catalogue), no field is missing or unconfirmed and the statutory fields are confirmed; `null` before the first run. |
 | `next_year_block_reason` | Why next year is not ready: `none`, `kind_missing`, `kind_unconfirmed` or `profile_unconfirmed` (in that order of precedence); `null` before the first run. |
+
+## Which parts make up the import price?
+
+The `price` block holds an `import_price_breakdown` block next to `tariff_gate`. It splits
+the import price of the current quarter into its parts. It is read only and changes no
+price. The parts follow the price sensor formula
+`(market + purchase markup + energy tax) * (1 + VAT)`. Without a priced current quarter or
+a supplier profile the values are `null` and `reason` says why.
+
+| Key | Meaning |
+|---|---|
+| `market` | Market price of the current quarter (EUR/kWh, excl. VAT). |
+| `purchase_markup_excl_vat` | The supplier purchase markup excl. VAT; a markup entered incl. VAT is divided by 1 + VAT. |
+| `purchase_markup_basis` | How the markup was entered in the profile: `excl_vat`, `incl_vat`, `mixed` or `null`. |
+| `energy_tax_excl_vat` | Energy tax of the local date, excl. VAT. |
+| `vat_rate` | The VAT rate applied once over the sum, for example `0.21`. |
+| `import_price` | Import price of the current quarter, the value of the price sensor. |
+| `reason` | `null` when the block is complete, else `no_priced_current_quarter`, `no_import_price_current_quarter`, `no_supplier_profile` or `error:<ExceptionName>`. |
 
 ---
 
@@ -381,6 +415,9 @@ The `plan_meta` block says when the current LP plan was computed: `generated_at`
 
 The `finance_days` block lists the stored daily finance rows (at most `retention_days`, 400) and their sums. `rows` holds one entry per sealed day: `date`, `version`, the money fields, `cycles`, `efficiency_source` and `reasons` (why a field is `null`). `aggregates` has four groups, `week` (ISO), `month`, `year` and `version`, each keyed by period or version with summed fields plus `days` and `complete_days`. Rows contain no entity ids or addresses. Without a store or without sealed days, `rows` is empty and `reason` says why.
 
+
+The `decision_days` block lists the compact decision rows of the newest closed days, one per day, written at day close and completed later when more data exists (a filled field is never overwritten). Fields: `schema` (row layout number), `retention_days` (120, the store keeps at least `min_retention_days`, 90), `max_bytes` (document size cap), `rows_stored`, `bytes_estimate`, `read_only` (the stored file could not be read and is left untouched), `refused_rows` (rows refused for size), `rows` (the newest 90 rows) and `reason`. Each row holds `date`, `schema`, `planned_charge_kwh`, `executed_charge_kwh`, `planned_discharge_kwh`, `executed_discharge_kwh` (kWh), `deviation_quarters`, `minutes_below_reserve`, `lowest_soc_pct`, `missed_eur`, `unnecessary_eur`, `cycles`, `wear_eur`, `net_result_eur`, `load_forecast_bias_pct`, `load_forecast_wape_pct`, `pv_forecast_bias_pct`, `pv_forecast_wape_pct` (load and PV forecast bias and WAPE), `regime`, `tariff`, `signals`, `regret_categories` and `reasons`. A value without a source is `null` and `reasons` names the reason code; it is never 0. Rows contain dates, numbers and short codes only. Without a store, `rows` is empty and `reason` says why.
+
 Rows are schema 2. Two stored row fields feed the blocks below: `hindsight_cost_eur` (the theoretical cost of the day) and `fault_causes` (execution cost in EUR per fault cause: `not_commanded`, `not_executed`, `discharged_instead`). Rows sealed before schema 2 carry `null` (or an empty `fault_causes`) with a reason in `reasons`; they are never read as 0.
 
 `finance_days.return_levels` puts three levels of the same day side by side, for the scopes `day`, `last_7_days` and `month`:
@@ -414,6 +451,21 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 | `reason` | Why there are no causes, or `null`. |
 
 `annualised_eur` is the mean EUR per day with the cause times 365: an extrapolation of the window, not a measured yearly figure. A cause is `flagged` when seen on at least 2 days; no EUR threshold applies to the flag.
+
+The `regret_attribution` block shows where the daily regret euros went, for the last 7 closed days. `days` holds one entry per day with `date`, `regret_eur`, `forecast_load_eur`, `forecast_pv_eur`, `price_eur`, `non_executable_eur`, `execution_eur`, `model_eur`, `unknown_eur`, `unknown_share`, `status` (`computed` or `unavailable`) and `reason`. A category that is not computed (for example `non_executable` without a signal) and every figure of an unavailable day is `null`, never 0. `unknown_share` is `unknown_eur` over `regret_eur`. Without an evidence store or without data, `days` is empty and `regret_attribution.reason` says why.
+
+`regret_attribution.recurring` flags categories that come back, over the last 7 calendar days ending at the newest day:
+
+| Field | Meaning |
+| --- | --- |
+| `window_days` | Length of the calendar window (7). |
+| `min_days` | Days a category must be seen to be flagged (2). |
+| `days_in_window` | Days with a stored attribution in the window. |
+| `days_unknown` | Days with an unavailable attribution or an `unknown` share above 50%; they count as unknown, never as 0. |
+| `categories` | One entry per category with a positive amount: `category`, `days_with_category`, `total_eur`, `mean_eur_per_day`, `annualised_eur` and `flagged`. |
+| `reason` | Why there are no categories, or `null`. |
+
+Only `forecast_load`, `forecast_pv`, `price`, `non_executable` and `execution` can be flagged; `model` and `unknown` are reported but never flagged. `annualised_eur` is an extrapolation of the window mean times 365, not a measured yearly figure.
 
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
@@ -533,6 +585,13 @@ addresses and coordinates are redacted: such a key keeps its name, but its value
 `**REDACTED**`. The migration backup is never included. Entity ids are shown as
 configured.
 
+The top-level `options` block lists the effective value of every option key: the entry
+`data` merged with the entry `options`, where an option wins over data with the same key.
+A verifier can read it without knowing the precedence. It is also present when the entry is
+not loaded. Credentials, e-mail addresses and coordinates are redacted (the key keeps its
+name, the value reads `**REDACTED**`), the migration backup is never included, and entity
+ids stay readable. `entry.options` and `entry.data` are unchanged.
+
 ---
 
 ## Which floor does the reserve use? (`emergency_reserve` floor fields)
@@ -642,13 +701,20 @@ carries: `import_cross_check` and `export_cross_check` (`agrees`, `disagrees` or
 (largest absolute deviation of the compared pairs, `null` when nothing was
 compared) and `cross_check_compared` (number of values compared: 0, 1 or 2).
 
+`price.source_in_use` names the source the EMS really uses, taken from the per-day
+`price.leading_source` map: `own` (own archive), `frank` (supplier), `unavailable`,
+`mixed` (days differ) or `none` (no day recorded). When no supplier entry is selected
+(`capability` reads `frank_entry_not_selected`), the cross-check stays `not_run` with
+`cross_check_reason` `no_supplier_source`. That is expected when `source_in_use` is `own`:
+the prices come from the own archive and there is no live supplier figure to compare.
+
 ## What would the EV charger do? (`ev_shadow` block)
 
 Present while EV planning is on. Besides the plan fields (`intent`, `planned_kw`, `would_be_limit_w`, `would_be_limit_a`, `reason_off`, `cycles`, `plan_reason`, `need_source`, `conflict`) it carries: `mode` (the control stage, `shadow` or `live`), `write_attempts_blocked` (cycles in which the shadow gate stopped a charger write), `soc_age_min` (age of the car's SoC reading in minutes), `connected_source` (the option that decided the connected state: `ev_state_entity` or `ev_charger_entity`), `expected_cost_eur` (expected cost of the planned charging), `registered_kwh_today` (energy integrated from the charge power today) and `counter_delta_kwh_today` (today's change of the charger's energy counter, never negative). An unknown value is `null`, never 0. In `steering.devices.ev` the code `ev.shadow` explains that the charger is permitted but the shadow gate is closed.
 
 ## What would the EV, boiler and battery do together? (`ev_shadow_joint` block)
 
-Present only while the option `ev_shadow_joint_enabled` is on. `status` is `ok`, `skipped` (with a `reason`, for example `not_run` before the first solve) or `failed` (with the error class as `reason` and no values). When `ok` it holds `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count` and `need_source`. It is a second, read-only solve beside the executed plan: it never changes `planned_net_cost` or any control value.
+Present only while the option `ev_shadow_joint_enabled` is on. `status` is `ok`, `skipped` (with a `reason`, for example `not_run` before the first solve) or `failed` (with the error class as `reason` and no values). When `ok` it holds `shadow_net_cost_eur`, `ev_kwh`, `boiler_kwh`, `battery_charge_kwh`, `battery_discharge_kwh`, `export_kwh`, `dead_band_count`, `need_source`, `import_limit_kw` and `import_limit_source`. `import_limit_kw` is the grid import limit the solve was given from the option `ev_grid_import_limit_kw` (`import_limit_source` is `option`); without that option it is `null` and the source is `unknown`, and no limit is assumed. The discovered `connection_limit_kw` is not used. It also holds `joint` and `side`, the joint plan and the side plan (the cheapest quarters, no battery, no PV) priced on the same price series, horizon and step: each has `cost_eur`, `kwh` (grid side) and `quarters` (charging quarters), or `null` values with an `unknown_reason` (`no_plan`, `no_price` or `not_computed`), never a guess. `assumptions` lists the shared numbers: `charger_efficiency`, `wear_eur_per_dc_kwh`, `stored_energy_value_eur_kwh` and `reserve_floor_pct` (`null` when not set). `actual` is the real charge of the current or last recorded EV session: `kwh`, `cost_eur` and `quarters` (charging quarters). The kWh come from the energy counter role when it is readable, otherwise from the session's integrated power when the power sensor is fresh. `cost_eur` is those kWh times the mean market price of the session quarters and is `null` when a quarter has no price. When the kWh cannot be known, the figures are `null` and `unknown_reason` is one of `no_energy_counter` (no counter and no fresh power), `power_sensor_stale` (no counter and the power sensor is stale; the staleness rule itself is unchanged), `no_session` or `joint_not_run` (the block is `skipped` or `failed`, so `actual` is not computed). `actual` is read-only and also appears on `skipped` and `failed` blocks. The two plans differ by design (the side plan ignores PV and battery), so compare the figures as two prices of the same charge, not as a saving. It is a second, read-only solve beside the executed plan: it never changes `planned_net_cost` or any control value.
 
 ## Which EV sessions were registered? (`ev_sessions` block)
 

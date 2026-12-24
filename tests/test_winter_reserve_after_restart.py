@@ -13,6 +13,7 @@ import pytest
 from custom_components.alpha_ems_manager.const import CONF_EMERGENCY_RESERVE_ENABLED
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import RiskLevel
+from custom_components.alpha_ems_manager.ems.reserve_model import rounded_cutoff_percent
 
 from .ems.test_emergency_reserve_runtime import (
     _WINTER_OPTIONS,
@@ -38,6 +39,11 @@ SCENARIOS = {
     "mild_in_window": (DEC_15, 9.0),
     "cold_outside_window": (NOW, 2.0),
 }
+
+
+def _lp_frac(floor: float) -> float:
+    """A reserve floor above the minimum is planned as its rounded write floor."""
+    return rounded_cutoff_percent(round(floor * 100.0, 6)) / 100.0
 
 
 def _options(state: str) -> dict:
@@ -81,14 +87,18 @@ async def test_first_problem_after_restart_carries_the_winter_step_floors(
     assert runtime.reserve_source == "fresh"
     assert coord.emergency_reserve.risk.season_level is RiskLevel.WINTER
     assert floors is not None and len(floors) == out.problem.steps
-    assert floors == coord.emergency_reserve.floor_frac_per_step
+    # The LP floor is the rounded write floor of the decided reserve (#3627).
+    decided = coord.emergency_reserve.floor_frac_per_step
+    assert all(
+        f == pytest.approx(_lp_frac(d)) for f, d in zip(floors, decided, strict=True)
+    )
     assert all(f > 0.0 for f in floors)
     if state == "on_not_raised":
-        assert floors == (pytest.approx(WINTER_FRAC),) * len(floors)
+        assert floors == (pytest.approx(_lp_frac(WINTER_FRAC)),) * len(floors)
         return
     # Raised: the higher floor wins on the interruption steps, the winter
     # floor holds everywhere else.
-    assert min(floors) == pytest.approx(WINTER_FRAC)
+    assert min(floors) == pytest.approx(_lp_frac(WINTER_FRAC))
     assert max(floors) > WINTER_FRAC
 
 
@@ -110,5 +120,5 @@ async def test_failed_reserve_attempt_falls_back_to_the_normal_floors_never_zero
     assert runtime.reserve_source == "fallback"
     normal = rt.targets_from_options(options).normal
     assert normal == pytest.approx(NORMAL_FRAC)
-    assert floors == (pytest.approx(NORMAL_FRAC),) * out.problem.steps
+    assert floors == (pytest.approx(_lp_frac(NORMAL_FRAC)),) * out.problem.steps
     assert all(f > 0.0 for f in floors)

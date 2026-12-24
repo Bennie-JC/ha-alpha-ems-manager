@@ -44,10 +44,13 @@ from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.efficiency_resolve import next_last_trusted
 from ..ems.forecast.error_trend import (
+    BIAS_EVIDENCE_RETENTION,
+    BIAS_MIN_EVIDENCE_DAYS,
     LOAD_CHAMPION_ID,
     PV_CORRECTION_ID,
     BiasCorrectionState,
     ErrorTrend,
+    collect_flex_evidence,
     forecast_day_eligible,
 )
 from ..ems.forecast.indoor_obs import IndoorBuffer
@@ -70,6 +73,8 @@ from ..ems.insight.counter_side import (
 )
 from ..ems_bridge import entry_options
 from ..ems_history import (
+    ALIGNMENT_BUFFER_CAP,
+    ALIGNMENT_ROWS,
     COMPONENT_BIAS_KEY,
     LOAD_TREND_DAY_KEY,
     FixedSeriesForecaster,
@@ -554,6 +559,62 @@ def update_bias_correction(
         )
 
 
+BIAS_EVIDENCE_KEY = "bias_evidence"
+
+
+def bias_evidence_days(coord: Any) -> list[dict[str, Any]]:
+    """The passive flex-route evidence rows (oldest first), restored once."""
+    rows = getattr(coord, "bias_evidence_rows", None)
+    if isinstance(rows, list):
+        return rows
+    store = getattr(coord, "runtime_store", None)
+    raw = None if store is None else store.get(BIAS_EVIDENCE_KEY)
+    out: list[dict[str, Any]] = []
+    items = raw.get("days") if isinstance(raw, Mapping) else None
+    for row in items if isinstance(items, list) else ():
+        if isinstance(row, Mapping) and isinstance(row.get("day"), str):
+            out.append(dict(row))
+    coord.bias_evidence_rows = out = out[-BIAS_EVIDENCE_RETENTION:]
+    return out
+
+
+def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
+    """Diagnostics view of the passive evidence; the correction is never applied."""
+    rows = bias_evidence_days(coord)
+    return {
+        "route": "flex" if flex else "standard",
+        "evidence_days": sum(1 for r in rows if r.get("eligible") is True),
+        "required_days": BIAS_MIN_EVIDENCE_DAYS,
+        "days": [dict(r) for r in rows],
+        "applied": False,
+    }
+
+
+def _collect_flex_evidence(coord: Any, day: date) -> None:
+    """Record the evidence row of one closed flex-route day; never raises.
+
+    Separate from ``update_bias_correction``: nothing here changes a factor.
+    The bias is the champion trend's (base series), not the LP series.
+    """
+    try:
+        rows = bias_evidence_days(coord)
+        key = day.isoformat()
+        if any(r.get("day") == key for r in rows):
+            return
+        evidence = getattr(coord, "evidence_store", None)
+        record = None if evidence is None else evidence.get_day(key)
+        regret = record.get("regret") if isinstance(record, Mapping) else None
+        bias = error_trend(coord).day_bias("load", LOAD_CHAMPION_ID, day)
+        rows.append({"day": key, **collect_flex_evidence(regret, bias)})
+        rows.sort(key=lambda r: r["day"])
+        del rows[:-BIAS_EVIDENCE_RETENTION]
+        store = getattr(coord, "runtime_store", None)
+        if store is not None:
+            store.set_section(BIAS_EVIDENCE_KEY, {"v": 1, "days": rows})
+    except Exception as err:
+        _LOGGER.warning("EMS bias evidence failed (%s: %s)", type(err).__name__, err)
+
+
 def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> None:
     """Evaluate the day before ``completed``: its regret split is stored by now."""
     day = completed - timedelta(days=1)
@@ -599,6 +660,194 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
         _LOGGER.warning(
             "EMS champion load not recorded (%s: %s)", type(err).__name__, err
         )
+
+
+ALIGNMENT_KEY = "load_alignment"
+_QUARTER = timedelta(minutes=15)
+
+
+def _empty_alignment(basis: str | None) -> dict[str, Any]:
+    return {"basis": basis, "acc": None, "buffer": {}, "rows": []}
+
+
+def restore_load_alignment(coord: Any) -> dict[str, Any]:
+    """The load alignment state, restored from the runtime store once."""
+    state = getattr(coord, "load_alignment", None)
+    if isinstance(state, dict):
+        return state
+    stored = None
+    store = getattr(coord, "runtime_store", None)
+    if store is not None:
+        try:
+            stored = store.get(ALIGNMENT_KEY)
+        except Exception:  # never blocks the forecast path
+            stored = None
+    state = _empty_alignment(None)
+    if isinstance(stored, dict):
+        acc, buffer, rows = stored.get("acc"), stored.get("buffer"), stored.get("rows")
+        state = {
+            "basis": stored.get("basis"),
+            "acc": acc if isinstance(acc, dict) else None,
+            "buffer": buffer if isinstance(buffer, dict) else {},
+            "rows": [r for r in rows if isinstance(r, dict)]
+            if isinstance(rows, list)
+            else [],
+        }
+    coord.load_alignment = state
+    return state
+
+
+def _persist_alignment(coord: Any, state: dict[str, Any]) -> None:
+    store = getattr(coord, "runtime_store", None)
+    if store is None:
+        return
+    try:
+        store.set_section(ALIGNMENT_KEY, state)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS load alignment could not be saved (%s: %s)", type(err).__name__, err
+        )
+
+
+def _alignment_for_basis(coord: Any, basis: str) -> dict[str, Any]:
+    """The state for ``basis``; a changed basis drops accumulator, buffer, rows."""
+    state = restore_load_alignment(coord)
+    if state.get("basis") != basis:
+        had = state.get("basis") is not None
+        state.clear()
+        state.update(_empty_alignment(basis))
+        if had:
+            _persist_alignment(coord, state)
+    return state
+
+
+def _local_day(key: str, tz: tzinfo) -> date:
+    return datetime.fromisoformat(key).astimezone(tz).date()
+
+
+def _full_day_quarters(day: date, tz: tzinfo) -> int:
+    midnight = datetime.min.time()
+    start = datetime.combine(day, midnight, tzinfo=tz).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), midnight, tzinfo=tz)
+    return int((end.astimezone(UTC) - start) / _QUARTER)
+
+
+def record_alignment_series(
+    coord: Any,
+    series: ForecastSeries,
+    base: ForecastSeries,
+    basis: str,
+    tz: tzinfo,
+) -> None:
+    """Remember the LP load and its add-back per quarter, first write wins.
+
+    ``base`` is the learned series before the flexible add-back; never raises.
+    """
+    try:
+        if series.step_minutes != 15 or len(base.p50) != len(series.p50):
+            return
+        state = _alignment_for_basis(coord, basis)
+        buffer = state["buffer"]
+        changed = False
+        for i, (lp, raw) in enumerate(zip(series.p50, base.p50, strict=True)):
+            key = (series.start + i * _QUARTER).astimezone(UTC).isoformat()
+            if key not in buffer:
+                buffer[key] = [float(lp), float(lp) - float(raw)]
+                changed = True
+        while len(buffer) > ALIGNMENT_BUFFER_CAP:
+            del buffer[min(buffer)]
+            changed = True
+        if changed:
+            _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.debug("EMS load alignment not recorded (%s)", err)
+
+
+def _alignment_row(
+    coord: Any, state: dict[str, Any], acc: dict[str, Any], tz: tzinfo
+) -> dict[str, Any] | None:
+    """The row of the closed accumulator day, or None; drops that day's quarters."""
+    day = date.fromisoformat(acc["day"])
+    buffer = state["buffer"]
+    taken = {k: buffer.pop(k) for k in list(buffer) if _local_day(k, tz) <= day}
+    mine = {k: v for k, v in taken.items() if _local_day(k, tz) == day}
+    full = _full_day_quarters(day, tz)
+    if len(mine) != full or int(acc["n"]) != full:
+        return None
+    lp = sum(v[0] for v in mine.values())
+    addback = sum(v[1] for v in mine.values())
+    actual = float(acc["actual_kwh"])
+    champions = getattr(coord, "_ems_issued_champion", {})
+    values = [champions.get(datetime.fromisoformat(k)) for k in mine]
+    champion = None if any(v is None for v in values) else sum(values)
+    denominator = actual + addback
+    return {
+        "day": day.isoformat(),
+        "lp_load_kwh": round(lp, 4),
+        "actual_base_kwh": round(actual, 4),
+        "bias_pct": round(100 * (lp - actual) / actual, 2) if actual > 0 else None,
+        "n_quarters": full,
+        "basis": state["basis"],
+        "addback_kwh": round(addback, 4),
+        "champion_kwh": None if champion is None else round(champion, 4),
+        "lp_over_actual_plus_addback": (
+            round(lp / denominator, 4) if denominator > 0 else None
+        ),
+    }
+
+
+def _accumulate_alignment(
+    coord: Any, result: Any, actual: float, basis: str, tz: tzinfo
+) -> None:
+    """Add one realised base quarter to its day; a later day closes the earlier one.
+
+    Never raises. Shared by flexible and other roles (called before the flex
+    branch of ``teach_load``).
+    """
+    try:
+        state = _alignment_for_basis(coord, basis)
+        start = result.start_utc.astimezone(UTC)
+        day = result.start_utc.astimezone(tz).date()
+        acc = state["acc"]
+        if acc is not None and acc.get("last") and start.isoformat() <= acc["last"]:
+            return  # a quarter is counted once
+        if acc is not None and date.fromisoformat(acc["day"]) > day:
+            return
+        if acc is not None and date.fromisoformat(acc["day"]) < day:
+            row = _alignment_row(coord, state, acc, tz)
+            if row is not None:
+                state["rows"] = [*state["rows"], row][-ALIGNMENT_ROWS:]
+            acc = None
+        if acc is None:
+            acc = state["acc"] = {
+                "day": day.isoformat(),
+                "actual_kwh": 0.0,
+                "n": 0,
+                "last": None,
+            }
+        acc["actual_kwh"] = float(acc["actual_kwh"]) + float(actual)
+        acc["n"] = int(acc["n"]) + 1
+        acc["last"] = start.isoformat()
+        _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.debug("EMS load alignment not accumulated (%s)", err)
+
+
+def load_alignment_rows(coord: Any) -> list[dict[str, Any]]:
+    """The closed-day rows (newest last) for diagnostics; never raises."""
+    try:
+        return [dict(r) for r in restore_load_alignment(coord)["rows"]]
+    except Exception:
+        return []
+
+
+def _open_trend_day(coord: Any) -> date | None:
+    """Day of the open trend accumulator, or None."""
+    try:
+        raw = coord.ems_learned.extra.get(TREND_DAY_KEY)
+        return LoadScoreDay.from_dict(raw).day if raw else None
+    except Exception:
+        return None
 
 
 def _score_champion_only(
@@ -793,6 +1042,7 @@ def teach_load(
         if actual is None:
             return
         _remember_intraday(coord, result.start_utc, actual, issued, tz)
+        _accumulate_alignment(coord, result, actual, load_basis(flex), tz)
         learner = _load_learner(coord)
         learner.record(result.start_utc.astimezone(tz), actual, issued)
         coord.ems_learned = dataclasses.replace(
@@ -812,10 +1062,15 @@ def teach_load(
             if champion is not None:
                 chall = getattr(coord, "_ems_issued_challenger", {}).get(start)
                 day = start.astimezone(tz).date()
+                before = _open_trend_day(coord)
                 if chall is None:
                     _score_champion_only(coord, day, actual, champion, flex=True)
                 else:
                     _score_trend_only(coord, day, actual, champion, chall)
+                if before is not None and before < day:
+                    # The regret split of a day is written after it closes (async
+                    # day close): read the day before, like the standard route.
+                    _collect_flex_evidence(coord, before - timedelta(days=1))
             return
         _score_quarter(coord, result, actual, tz)
     except Exception as err:
