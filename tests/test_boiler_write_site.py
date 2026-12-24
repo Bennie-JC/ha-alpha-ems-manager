@@ -331,3 +331,118 @@ def test_read_back_mismatch_is_failed_and_not_recorded():
     result = _write(hass, 55.0, state)
     assert (result.status, result.detail) == (FAILED, "verify_failed")
     assert state.last_written_c is None
+
+
+# --- ownership read-back through the runner ---------------------------------
+
+
+def _ro_cycle(runner, hass, now, *, options=OPTIONS, mode=CONTROL_MODE_ACTIVE):
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode=mode,
+        entry=SimpleNamespace(data={}, options=options),
+        boiler_write_store=None,
+    )
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"boiler_buffer": [2.0, 2.0]})
+    )
+    asyncio.run(runner._write_boiler(coord, now, inputs, outcome))
+
+
+def _own_write_then(hass, runner):
+    """One own write of 60.0 at NOW; the fake device follows it."""
+    _ro_cycle(runner, hass, NOW)
+    assert hass.services.async_call.await_count == 1
+    hass.services.async_call.reset_mock()
+
+
+LATER = NOW + timedelta(seconds=301)
+
+
+def _attrs(hass):
+    return hass.states.get.return_value.attributes
+
+
+def test_readback_external_change_yields():
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _own_write_then(hass, runner)
+    _attrs(hass)["temperature"] = 52.0
+    _ro_cycle(runner, hass, LATER)
+    hass.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_result.status == YIELD
+    assert runner.boiler_ownership.yield_until is not None
+
+
+def test_readback_small_drift_does_not_yield():
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _own_write_then(hass, runner)
+    _attrs(hass)["temperature"] = 59.6
+    _ro_cycle(runner, hass, LATER)
+    assert runner.boiler_ownership.yield_until is None
+    assert runner.boiler_write.last_result.status == UNCHANGED
+
+
+@pytest.mark.parametrize("missing", ["absent", "none", "text", "unavailable"])
+def test_readback_missing_temperature_does_not_yield(missing):
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _own_write_then(hass, runner)
+    attrs = _attrs(hass)
+    attrs["current_temperature"] = 40.0
+    if missing == "absent":
+        del attrs["temperature"]
+    elif missing == "none":
+        attrs["temperature"] = None
+    elif missing == "text":
+        attrs["temperature"] = "hot"
+    else:
+        hass.states.get.return_value.state = "unavailable"
+    _ro_cycle(runner, hass, LATER)
+    assert runner.boiler_ownership.yield_until is None
+    assert runner.boiler_write.last_result.status != YIELD
+
+
+def test_readback_grace_after_own_write_does_not_yield():
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _own_write_then(hass, runner)
+    _attrs(hass)["temperature"] = 52.0
+    _ro_cycle(runner, hass, NOW + timedelta(seconds=299))
+    assert runner.boiler_ownership.yield_until is None
+    assert runner.boiler_write.last_result.status != YIELD
+
+
+def test_readback_rewrite_once_after_window_expiry():
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _own_write_then(hass, runner)
+    _attrs(hass)["temperature"] = 52.0
+    _ro_cycle(runner, hass, LATER)
+    assert runner.boiler_write.last_written_c is None
+    after = runner.boiler_ownership.yield_until + timedelta(seconds=1)
+    _ro_cycle(runner, hass, after)
+    hass.services.async_call.assert_awaited_once()
+    assert hass.services.async_call.await_args.args[2]["temperature"] == 60.0
+    hass.services.async_call.reset_mock()
+    _ro_cycle(runner, hass, after + timedelta(seconds=900))
+    hass.services.async_call.assert_not_called()
+    assert runner.boiler_write.last_result.status == UNCHANGED
+
+
+@pytest.mark.parametrize("kwargs", [{"mode": "shadow"}, {"options": {}}])
+def test_readback_permission_off_never_calls_service(kwargs):
+    runner, hass = ems_runner.ShadowRunner(), _hass()
+    _attrs(hass)["temperature"] = 52.0
+    runner.boiler_write.last_written_c = 60.0
+    runner.boiler_write.last_written_at = NOW - timedelta(hours=1)
+    _ro_cycle(runner, hass, NOW, **kwargs)
+    hass.services.async_call.assert_not_called()
+
+
+def test_read_setpoint_c_reads_only_temperature_and_never_calls():
+    hass = _hass()
+    attrs = _attrs(hass)
+    attrs["current_temperature"] = 33.0
+    assert boiler_write.read_setpoint_c(hass, "water_heater.x") == 50.0
+    del attrs["temperature"]
+    assert boiler_write.read_setpoint_c(hass, "water_heater.x") is None
+    assert boiler_write.read_setpoint_c(hass, None) is None
+    hass.services.async_call.assert_not_called()
