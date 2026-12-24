@@ -468,6 +468,51 @@ def test_days_without_settled_data_are_not_zero_euro() -> None:
     assert sh["value"] == {"count": 3, "total_eur": 6.0}
 
 
+def _real_hold(eur: float | None, reason: str | None = None) -> dict:
+    """A hold row made by the real encode function (as the capture writes it)."""
+    from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
+        HoldDecision,
+        HoldSettlement,
+        encode_settlement,
+    )
+
+    decision = HoldDecision("q1", "q2", 50.0, 40.0, 1.0)
+    realised = None if eur is None else 1.0
+    counter = None if eur is None else 1.0 - eur
+    return encode_settlement(HoldSettlement(decision, realised, counter, eur, reason))
+
+
+def test_hold_kpi_in_windows() -> None:
+    rows = [
+        _drow(1, [_real_hold(1.0), _real_hold(None, "no_soc")]),
+        _drow(2, [_real_hold(3.0)]),
+        _drow(10, [_real_hold(8.0)]),
+        _drow(40, [_real_hold(100.0)]),
+    ]
+    out = build_performance_windows([], TODAY, decision_rows=rows)
+    w7 = out["7"]["hold_settlement"]
+    assert w7["status"] == "known" and w7["n_days"] == 2
+    # the unsettled hold is unknown, never a 0 in the mean
+    assert w7["value"] == {"mean_eur": 2.0, "holds": 2, "unknown": 1}
+    assert out["14"]["hold_settlement"]["value"] == {
+        "mean_eur": 4.0,
+        "holds": 3,
+        "unknown": 1,
+    }
+    assert out["30"]["hold_settlement"]["value"]["holds"] == 3
+
+
+def test_hold_kpi_empty_window_and_only_unsettled_holds() -> None:
+    empty = build_performance_windows([], TODAY)["7"]["hold_settlement"]
+    assert empty["value"] is None and empty["reason"] == "no_reference_day"
+    rows = [_drow(1, [_real_hold(None, "no_soc"), _real_hold(None, "no_wear")])]
+    kpi = build_performance_windows([], TODAY, decision_rows=rows)["7"][
+        "hold_settlement"
+    ]
+    assert kpi["value"] is None and kpi["status"] == "unknown"
+    assert kpi["reason"] == "all_holds_unsettled"
+
+
 def test_finance_kpis_unchanged_by_decision_rows() -> None:
     plain = build_performance_windows(_rows(5), TODAY)
     with_holds = build_performance_windows(
