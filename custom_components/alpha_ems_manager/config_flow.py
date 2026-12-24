@@ -130,6 +130,7 @@ from .const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
+    CONF_EV_PLUG_ENTITY,
     CONF_EV_POWER_ENTITY,
     CONF_EV_POWER_MAX_W,
     CONF_EV_POWER_MIN_W,
@@ -1261,6 +1262,7 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_SOC_AGE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(CONF_EV_PLUG_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
                     ),
