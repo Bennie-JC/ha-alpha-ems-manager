@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [Unreleased] - 1.0.0-beta.99 (programme line)
+## [Unreleased] - 1.0.0-beta.100 (programme line)
 
 - Programme line opened from main.
+
+## [1.0.0-beta.99]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.99.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.99.md). Small release on top of beta.98: one fix for the restored financial hold. All proof is synthetic; nothing in this release is proven on the installation yet. Install with a full Home Assistant restart. EV and boiler stay in shadow mode.
+
+### Fixed
+
+- A restored financial hold now waits, instead of ending, while the SoC is unknown, steering is inactive or the outage gate is pending. Diagnostics of the backup reserve gain a `restored_hold_state` key. (#3887)
 
 ## [1.0.0-beta.98]
 

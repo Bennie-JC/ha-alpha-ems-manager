@@ -128,6 +128,7 @@ storage_migration.py::_async_save_target::async_save storage writes one migratio
 storage_migration.py::async_remove_marker::async_remove storage runs only when the user removes the config entry; deletes our own migration marker store
 storage.py::LearningStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 storage.py::LearningStore.async_save_now::async_save storage immediate write of our own learning store (also serves the internal compat write)
+storage.py::LearningStore.note_boiler_plan::async_delay_save storage delayed write of our own learning store; stores the planned boiler kWh per quarter of today and tomorrow, started quarters stay frozen, nothing is stored without a boiler plan
 storage.py::LearningStore.schedule_save::async_delay_save storage delayed write of our own learning store (also serves the internal compat write)
 weather_source.py::_get_forecasts::async_call service read-only query action with return_response; no state change; only the weather domain and get_forecasts
 -->
