@@ -649,6 +649,23 @@ def test_ev_sessions_placed_by_start_date_in_closed_days_only() -> None:
     assert w14["sessions"] == 3
 
 
+def test_ev_session_start_is_dated_in_the_given_local_zone() -> None:
+    from dataclasses import replace
+    from datetime import UTC
+    from zoneinfo import ZoneInfo
+
+    # 23:30 UTC on the day before TODAY is 00:30 on TODAY in Amsterdam (summer
+    # and winter alike are one or two hours ahead): a local-day session of TODAY,
+    # which is not a closed day, while its UTC date would put it inside.
+    yesterday = TODAY - timedelta(days=1)
+    s = _ev(yesterday)
+    start = _dt(yesterday.year, yesterday.month, yesterday.day, 23, 30, tzinfo=UTC)
+    s = replace(s, start=start)
+    tz = ZoneInfo("Europe/Amsterdam")
+    assert ev_session_kpis([s], TODAY, 7, {}, tz)["sessions"] == 0
+    assert ev_session_kpis([s], TODAY, 7, {}, UTC)["sessions"] == 1
+
+
 def test_ev_sessions_unknown_reasons() -> None:
     none = ev_session_kpis([], TODAY, 7, {})
     assert {k["reason"] for k in none["kpis"].values()} == {"no_sessions_in_window"}

@@ -34,10 +34,8 @@ window with unsettled cycles keeps the count and gives the yield figures
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
-
-from homeassistant.util import dt as dt_util
 
 from ..ev.plan_compare import compare_session, session_actual_cost
 from ..forecast.error_trend import LOAD_CHAMPION_ID, PV_CORRECTION_ID, ErrorTrend
@@ -392,11 +390,12 @@ def _finance_window(
     return block
 
 
-def _local_date(value: Any) -> date | None:
+def _local_date(value: Any, tz: tzinfo | None) -> date | None:
+    """Local calendar date of ``value`` in ``tz`` (the module stays HA-free)."""
     if not isinstance(value, datetime):
         return None
-    if value.tzinfo is not None:
-        value = dt_util.as_local(value)
+    if value.tzinfo is not None and tz is not None:
+        value = value.astimezone(tz)
     return value.date()
 
 
@@ -405,6 +404,7 @@ def ev_session_kpis(
     today: date,
     size: int,
     prices: Mapping[datetime, float] | None,
+    tz: tzinfo | None = None,
 ) -> dict[str, Any]:
     """Planned-versus-actual means of the EV sessions that started in a window.
 
@@ -418,7 +418,7 @@ def ev_session_kpis(
     last = today - timedelta(days=1)
     in_window: list[Any] = []
     for session in sessions or ():
-        day = _local_date(getattr(session, "start", None))
+        day = _local_date(getattr(session, "start", None), tz)
         if day is not None and first <= day <= last:
             in_window.append(session)
     with_plan = [s for s in in_window if getattr(s, "plan", None)]
@@ -456,11 +456,14 @@ def build_performance_windows(
     decision_rows: Iterable[Mapping[str, Any]] = (),
     ev_sessions: Iterable[Any] | None = None,
     prices: Mapping[datetime, float] | None = None,
+    tz: tzinfo | None = None,
 ) -> dict[str, Any]:
     """Per window 7/14/30: coverage, exclusions, the ten KPIs and settled holds.
 
     ``ev_sessions`` and ``prices`` feed the sibling ``ev_sessions`` block of
     each window (see ``ev_session_kpis``); it is never part of ``kpis``.
+    ``tz`` is the local zone that dates a session start (the caller passes the
+    Home Assistant zone); without it the start's own date is used.
 
     ``decision_rows`` are the stored decision rows (dicts with ``date`` and
     ``holds``); without them ``settled_holds`` is ``unknown``.
@@ -482,6 +485,6 @@ def build_performance_windows(
         block = _window(
             rows, today, size, recurring_fn, trend, hold_days, decision_rows
         )
-        block["ev_sessions"] = ev_session_kpis(sessions, today, size, prices)
+        block["ev_sessions"] = ev_session_kpis(sessions, today, size, prices, tz)
         out[str(size)] = block
     return out

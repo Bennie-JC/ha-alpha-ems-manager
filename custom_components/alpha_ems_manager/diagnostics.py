@@ -2542,6 +2542,7 @@ def _performance_windows_block(coordinator: Any) -> dict[str, Any]:
         decision_rows=decision_rows,
         ev_sessions=getattr(coordinator, "ev_sessions", None),
         prices=getattr(coordinator, "price_history", None),
+        tz=dt_util.get_default_time_zone(),
     )
 
 
