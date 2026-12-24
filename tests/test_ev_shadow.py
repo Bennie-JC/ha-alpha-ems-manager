@@ -25,6 +25,8 @@ _SHADOW_FIELDS = (
     "mode",
     "write_attempts_blocked",
     "soc_age_min",
+    "power_cap_source",
+    "power_cap_w",
     "connected_source",
     "expected_cost_eur",
     "registered_kwh_today",

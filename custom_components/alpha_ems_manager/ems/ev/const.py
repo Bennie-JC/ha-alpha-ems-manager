@@ -119,3 +119,6 @@ DEFAULT_EV_SHORTFALL_EUR_PER_KWH: Final = 1.0
 # the limit can still make the hard minimum infeasible; the runner then falls
 # back to its existing fallback problem.
 IMPORT_LIMIT_MARGIN: Final = 0.9
+
+#: Cycles of measured car power the median cap of the shadow plan looks back over.
+EV_POWER_SAMPLES: Final = 5

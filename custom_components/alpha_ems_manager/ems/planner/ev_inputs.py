@@ -43,6 +43,8 @@ KEY_DEPARTURE = "ev_departure_time"
 KEY_REQUIRED_KWH = "ev_required_energy_kwh"
 KEY_POWER_MIN_W = "ev_power_min_w"
 KEY_POWER_MAX_W = "ev_power_max_w"
+POWER_CAP_OPTION = "option"
+POWER_CAP_MEASURED = "measured"
 KEY_IMPORT_LIMIT_KW = ev_c.CONF_EV_GRID_IMPORT_LIMIT_KW
 
 _STEP = timedelta(minutes=15)
@@ -74,6 +76,8 @@ class EvState:
     #: Charge power (kW) and energy counter (kWh) with their health.
     power_kw: float | None = None
     power_health: str | None = None
+    #: Median of the recent measured car power (kW) while a session runs.
+    power_median_kw: float | None = None
     energy_kwh: float | None = None
     energy_health: str | None = None
     #: Manual "charge now": reach the target as soon as possible (see below).
@@ -90,6 +94,30 @@ class EvInputs:
     reason: str | None
     #: Where the need came from (``ems.ev.const.SOURCE_*``) or ``None`` (legacy).
     source: str | None = None
+    #: Which maximum the plan uses (``option`` or ``measured``) and its watts.
+    power_cap_source: str | None = None
+    power_cap_w: float | None = None
+
+
+def effective_power_max_w(
+    options_max_w: float, min_w: float, median_kw: float | None
+) -> tuple[float, str]:
+    """Per-step maximum (W) and its source: ``option`` or ``measured``.
+
+    A usable median caps the option but never goes below ``min_w``; the option
+    is never exceeded.
+    """
+    if (
+        median_kw is None
+        or isinstance(median_kw, bool)
+        or not math.isfinite(median_kw)
+        or median_kw <= 0
+    ):
+        return options_max_w, POWER_CAP_OPTION
+    measured = max(min_w, median_kw * 1000.0)
+    if measured < options_max_w:
+        return measured, POWER_CAP_MEASURED
+    return options_max_w, POWER_CAP_OPTION
 
 
 def _departure_time(value: Any) -> time | None:
@@ -189,6 +217,7 @@ def ev_spec_from_state(
         or p_max < p_min
     ):
         return EvInputs(None, REASON_STATE_UNKNOWN)
+    p_max, cap_source = effective_power_max_w(p_max, p_min, state.power_median_kw)
     limit = import_limit_kw(options)
     soc, soc_reason = _soc_fraction(options, state)
     manual = (
@@ -286,7 +315,7 @@ def ev_spec_from_state(
             ),
         )
     except ValueError:
-        return EvInputs(None, REASON_STATE_UNKNOWN, source)
+        return EvInputs(None, REASON_STATE_UNKNOWN, source, cap_source, p_max)
     if partial:
         reason = REASON_CHARGE_NOW_PARTIAL
     elif by_limit:
@@ -297,4 +326,4 @@ def ev_spec_from_state(
         reason = REASON_CAPPED
     else:
         reason = None
-    return EvInputs(spec, reason, source)
+    return EvInputs(spec, reason, source, cap_source, p_max)
