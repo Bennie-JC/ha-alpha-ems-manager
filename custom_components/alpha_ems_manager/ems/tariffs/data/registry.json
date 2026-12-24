@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 20,
+  "data_version": 21,
   "generated_at": "2026-12-21T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -270,11 +270,11 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": false,
+          "confirmed": true,
           "source_url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
-          "source_date": "2026-12-21",
-          "note": "Unconfirmed. Source quotes: 'betaal je geen terugleverkosten' and 'je betaalt ook na 2027 geen vaste terugleverkosten'. Only FIXED feed-in costs are excluded explicitly, so variable feed-in costs are not ruled out. Retrieved 2026-12-21.",
-          "status": "assumed"
+          "source_date": "2026-12-24",
+          "note": "Source quotes (https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen): 'Zonneplan Energie doet niet aan terugleverkosten, en dit zal altijd zo blijven.' and 'Bij Zonneplan Energie betaal je geen terugleverkosten'; also 'je betaalt ook na 2027 geen vaste terugleverkosten'. The supplier states there are no feed-in costs of any kind and that this stays so, so 0.0 is confirmed for 2027. Retrieved 2026-12-24.",
+          "status": "confirmed"
         }
       ]
     },

@@ -2,7 +2,7 @@
 
 Director rule: an unconfirmed tariff is never silently used as reliable. The
 calculator skips unconfirmed components and never reads a ``None`` value as 0.
-This module pins the seven open components of the two suppliers in the bundled
+This module pins the six open components of the two suppliers in the bundled
 registry and proves, per component, that
 
 * the bundled calculation excludes it (a profile copy with a confirmed, non-zero
@@ -51,7 +51,6 @@ SUPPLIERS = ("zonneplan", "nextenergy")
 # (supplier, valid_from year, kind) -> (status, value)
 PINNED_OPEN: dict[tuple[str, int, str], tuple[str, float | None]] = {
     ("zonneplan", 2026, "feed_in_fee_per_kwh"): ("assumed", 0.0),
-    ("zonneplan", 2027, "feed_in_fee_per_kwh"): ("assumed", 0.0),
     ("zonneplan", 2027, "fixed_monthly"): ("assumed", 6.25),
     ("nextenergy", 2026, "purchase_markup"): ("assumed", 0.021),
     ("nextenergy", 2026, "fixed_monthly"): ("assumed", 7.99),
@@ -171,8 +170,8 @@ def test_guard_holds_for_bundled_registry():
     assert_guard(BUNDLED)
 
 
-def test_pins_cover_seven_components_and_exception_is_confirmed():
-    assert len(PINNED_OPEN) == 7
+def test_pins_cover_six_components_and_exception_is_confirmed():
+    assert len(PINNED_OPEN) == 6
     by_key = {key: c for key, _p, c in _components(BUNDLED)}
     c = by_key[CONFIRMED_EXCEPTION]
     assert c.confirmed and c.status == "confirmed" and c.value == 0.0
