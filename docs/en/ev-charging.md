@@ -106,6 +106,16 @@ target SoC or when the cable is removed, and it is off after a restart.
 
 ---
 
+## Target SoC and departure time entities
+
+`number.alpha_ems_ev_target_state_of_charge` (0-100 %) and
+`time.alpha_ems_ev_departure_time` show and set the same options as the EV options form
+(`ev_target_soc` and `ev_departure_time`). A change from the entity is written through the
+options update, so the form shows the new value and the entry reloads once to apply it.
+The form and the entities share one stored value: the last write wins.
+
+---
+
 ## Outage interplay
 
 Outage management has priority over the car. EV charging is allowed only while the outage

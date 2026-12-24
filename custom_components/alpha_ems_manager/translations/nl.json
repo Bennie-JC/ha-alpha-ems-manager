@@ -2231,6 +2231,16 @@
           }
         }
       }
+    },
+    "number": {
+      "ev_target_soc": {
+        "name": "EV doelladingsniveau"
+      }
+    },
+    "time": {
+      "ev_departure_time": {
+        "name": "EV vertrektijd"
+      }
     }
   },
   "issues": {
