@@ -1111,6 +1111,82 @@ async def test_sealed_row_carries_the_load_basis_offset(sealable) -> None:
     assert "load_basis_offset_eur" not in row["reasons"]
 
 
+def _quarter_diffs(coordinator, iso, entries):
+    """Put ``entries`` (kwh, eur) as ``quarter_history`` quarters of ``iso``."""
+    quarters = {
+        f"{iso}T{i // 4:02d}:{i % 4 * 15:02d}:00+00:00": {
+            "meter_basis_diff_kwh": kwh,
+            "meter_basis_diff_eur": eur,
+        }
+        for i, (kwh, eur) in enumerate(entries)
+    }
+    store = coordinator.evidence_store
+    real = store.get_day
+
+    def get_day(day):
+        if day == iso:
+            return {**(real(day) or {}), "quarter_history": {"quarters": quarters}}
+        return real(day)
+
+    store.get_day = get_day
+
+
+async def _seal_with_diffs(sealable, entries):
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 1.0, 0.5, -0.4, 0.1, 1.2, 96, 0.0, True, None, 10.0, 0)
+    ]
+    _quarter_diffs(coordinator, iso, entries)
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    return coordinator.finance_day_store.get_row(iso)
+
+
+async def test_sealed_row_sums_the_quarter_meter_basis_diffs(sealable) -> None:
+    """AC-1/AC-3: 96 quarters of 0.01 kWh give 0.96 kWh; no result moves."""
+    row = await _seal_with_diffs(sealable, [(0.01, 0.0025)] * 96)
+    assert row["meter_basis_diff_kwh"] == pytest.approx(0.96)
+    assert row["meter_basis_diff_eur"] == pytest.approx(0.24)
+    # Same values as test_sealed_row_carries_the_load_basis_offset (no diffs).
+    assert row["cash_saving_eur"] == pytest.approx(1.5)
+    assert row["net_result_eur"] == pytest.approx(1.2)
+    assert row["sum_check"] == "ok"
+
+
+async def test_sealed_row_skips_quarters_without_a_meter_basis_diff(sealable) -> None:
+    row = await _seal_with_diffs(sealable, [(0.5, 0.1), (None, None), (-0.2, -0.04)])
+    assert row["meter_basis_diff_kwh"] == pytest.approx(0.3)
+    assert row["meter_basis_diff_eur"] == pytest.approx(0.06)
+
+
+@pytest.mark.parametrize("entries", [[], [(None, None)] * 4])
+async def test_sealed_row_without_quarter_diffs_holds_none_not_zero(
+    sealable, entries
+) -> None:
+    """AC-2: no quarter value gives None for both fields."""
+    row = await _seal_with_diffs(sealable, entries)
+    assert row["meter_basis_diff_kwh"] is None
+    assert row["meter_basis_diff_eur"] is None
+
+
+def test_day_meter_basis_diff_tolerates_bad_sections() -> None:
+    from custom_components.alpha_ems_manager.coordinator import _day_meter_basis_diff
+
+    for bad in (
+        None,
+        {},
+        {"quarter_history": None},
+        {"quarter_history": {"quarters": []}},
+    ):
+        assert _day_meter_basis_diff(bad) == (None, None)
+    nan = {
+        "quarter_history": {"quarters": {"a": {"meter_basis_diff_kwh": float("nan")}}}
+    }
+    assert _day_meter_basis_diff(nan) == (None, None)
+
+
 def test_load_basis_offset_is_the_loss_priced_per_quarter_regime(sealable) -> None:
     """Per quarter: house-load cash minus AC-load cash, by hand.
 

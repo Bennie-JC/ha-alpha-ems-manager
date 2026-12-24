@@ -705,6 +705,45 @@ def test_load_basis_offset_round_trips_and_changes_nothing_else():
     assert nan.load_basis_offset_eur is None
 
 
+def test_meter_basis_diff_round_trips_and_changes_nothing_else():
+    args = (date(2026, 6, 1), "1", _ev(), 4.0, "", 1.0, 0.4, 0.5)
+    base = build_day_row(*args, net_result_eur=1.2, cash_saving_eur=1.5)
+    row = build_day_row(
+        *args,
+        net_result_eur=1.2,
+        cash_saving_eur=1.5,
+        meter_basis_diff_kwh=0.96,
+        meter_basis_diff_eur=0.24,
+    )
+    assert base.meter_basis_diff_kwh is None
+    assert base.meter_basis_diff_eur is None
+    assert "meter_basis_diff_kwh" not in row.reasons
+    assert decode_row(encode_row(row)).meter_basis_diff_kwh == 0.96
+    assert decode_row(encode_row(row)).meter_basis_diff_eur == 0.24
+    for name in ("meter_basis_diff_kwh", "meter_basis_diff_eur"):
+        assert name in EXTRA_FIELDS
+        assert name not in NUMERIC_FIELDS
+        assert name not in REQUIRED_FIELDS
+        assert name not in AGGREGATE_EXTRA_FIELDS
+    for name in (
+        "complete",
+        "sum_check",
+        "sum_check_diff_eur",
+        "delta_basis_gap_eur",
+        "cash_saving_eur",
+        "net_result_eur",
+    ):
+        assert getattr(row, name) == getattr(base, name)
+    old = encode_row(row)
+    del old["meter_basis_diff_kwh"]
+    del old["meter_basis_diff_eur"]
+    legacy = decode_row(old)
+    assert legacy.meter_basis_diff_kwh is None
+    assert legacy.meter_basis_diff_eur is None
+    nan = build_day_row(*args, meter_basis_diff_kwh=float("nan"))
+    assert nan.meter_basis_diff_kwh is None
+
+
 def test_delta_basis_gap_equal_and_unequal_deltas():
     day = date(2026, 3, 1)
     # actual_net_cost 2.0 is the negative of a net return of -2.0.

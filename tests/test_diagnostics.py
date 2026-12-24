@@ -3734,7 +3734,13 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
     names.update(
         f.name
         for f in fields(FinanceDay)
-        if f.name in ("hindsight_cost_eur", "fault_causes")
+        if f.name
+        in (
+            "hindsight_cost_eur",
+            "fault_causes",
+            "meter_basis_diff_kwh",
+            "meter_basis_diff_eur",
+        )
     )
     names.update(FAULT_CAUSES)
     text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
@@ -4288,6 +4294,25 @@ def test_diagnostics_finance_days_shows_the_idle_residuals() -> None:
     shown = _finance_days_block(coord)["rows"][0]
     assert shown["idle_residual_eur"] == 0.291
     assert shown["idle_residual_kwh"] == 0.96
+
+
+def test_diagnostics_finance_days_shows_the_meter_basis_diff() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    row = {
+        **_FINANCE_ROWS[0],
+        "meter_basis_diff_kwh": 0.96,
+        "meter_basis_diff_eur": 0.24,
+    }
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore([row, _FINANCE_ROWS[1]])
+    )
+    rows = _finance_days_block(coord)["rows"]
+    assert rows[0]["meter_basis_diff_kwh"] == 0.96
+    assert rows[0]["meter_basis_diff_eur"] == 0.24
+    assert rows[1].get("meter_basis_diff_kwh") is None
 
 
 def test_diagnostics_finance_days_shows_the_sealed_baseline_meter_basis() -> None:
