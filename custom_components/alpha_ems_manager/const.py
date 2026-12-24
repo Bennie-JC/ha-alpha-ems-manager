@@ -6452,6 +6452,10 @@ FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 #: Key of the learned boiler power levels in ``LearnedState.extra``.
 BOILER_POWER_LEVELS_KEY = "boiler_power_levels"
 
+#: Key of the learned boiler heat-up values per temperature band in
+#: ``LearnedState.extra``.
+BOILER_HEATUP_BANDS_KEY = "boiler_heatup_bands"
+
 #: Key of the learned boiler thermal values in ``LearnedState.extra``.
 BOILER_THERMAL_KEY = "boiler_thermal"
 #: Physical bounds of the learned heat-up rate (electric kWh per K of water

@@ -822,6 +822,7 @@ DEVICE_DEMAND_KEYS = {
     "boiler_legionella",
     "boiler_power_levels",
     "boiler_thermal",
+    "boiler_heatup_bands",
     "role_sources_unmapped",
     "boiler_role",
 }
@@ -938,6 +939,32 @@ async def test_device_demand_exposes_learned_boiler_thermal(
     got = payload["learning"]["device_demand"]["boiler_thermal"]
     assert set(got) == keys
     assert got["heat_kwh_el_per_k"] == 0.08 and got["idle_transitions"] == 70
+
+
+async def test_device_demand_exposes_boiler_heatup_bands(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Both band values sit in device_demand, empty until learned."""
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]["boiler_heatup_bands"]
+    empty = {"heat_kwh_el_per_k": None, "episodes": None, "confidence": None}
+    assert block == {"split_c": None, "low": empty, "high": empty}
+    learned = {
+        "split_c": 55.0,
+        "low": {"heat_kwh_el_per_k": 0.05, "episodes": 8, "confidence": 0.667},
+        "high": {"heat_kwh_el_per_k": 0.07, "episodes": 6, "confidence": 0.5},
+    }
+    state = coordinator.ems_learned
+    coordinator.ems_learned = dataclasses.replace(
+        state, extra={**state.extra, "boiler_heatup_bands": learned}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    got = payload["learning"]["device_demand"]["boiler_heatup_bands"]
+    assert got == learned
 
 
 async def test_emergency_reserve_normal_block(
