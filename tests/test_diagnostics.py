@@ -59,6 +59,8 @@ async def test_diagnostics_report_every_documented_section(
         "storage",
         "forecast_history",
         "battery_plan",
+        # Why the expected-boiler sensor shows nothing while planning is on.
+        "boiler_plan",
         "battery_efficiency",
         "battery_capacity",
         "emergency_reserve_normal",

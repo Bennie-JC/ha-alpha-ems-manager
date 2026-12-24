@@ -842,6 +842,45 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
     }
 
 
+def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
+    """Why the plan does or does not hold a boiler row. Read only, no entity ids.
+
+    ``reason`` is exactly one of planning_off, invalid_options,
+    no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
+    zero_rows and planned. The numeric fields are ``None`` unless planned.
+    """
+    state = boiler_planning_state(coordinator, entry_options(coordinator))
+    runner = getattr(coordinator, "ems_shadow", None)
+    summary = runner.last_boiler_plan_summary() if runner is not None else {}
+    blocked = {
+        "off": "planning_off",
+        "invalid_options": "invalid_options",
+        "no_temperature_signal": "no_temperature_signal",
+        "legionella_unreachable": "legionella_unreachable",
+    }
+    rows = summary.get("rows")
+    if state in blocked:
+        reason = blocked[state]
+    elif not summary:
+        reason = "no_solve_yet"
+    elif summary.get("solver_status") != "ok":
+        reason = "solver_failed"
+    elif not rows:
+        reason = "zero_rows"
+    else:
+        reason = "planned"
+    planned = reason == "planned"
+    return {
+        "state": state,
+        "reason": reason,
+        "rows": rows if planned else None,
+        "first_quarter": summary.get("first_quarter") if planned else None,
+        "last_quarter": summary.get("last_quarter") if planned else None,
+        "planned_kwh": summary.get("planned_kwh") if planned else None,
+        "solver_status": summary.get("solver_status"),
+    }
+
+
 def _load_components_report(coordinator: Any) -> dict[str, Any]:
     """Per-component load forecast, bias and fit status; aggregates only.
 
@@ -3675,6 +3714,8 @@ async def async_get_config_entry_diagnostics(
         # concluded, which limit bound it, and what would have happened. Nothing
         # here is ever executed.
         "battery_plan": _battery_report(coordinator, tz),
+        # Why the expected-boiler sensor shows nothing while planning is on.
+        "boiler_plan": _boiler_plan_report(coordinator),
         # Configured, learned and effective round-trip efficiency (percent).
         "battery_efficiency": _battery_efficiency_report(coordinator),
         # Battery capacity: value, source, confidence and, when missing, why.

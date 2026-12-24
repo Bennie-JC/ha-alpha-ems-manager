@@ -3313,6 +3313,9 @@ class ShadowRunner:
     _boiler_intent: BoilerIntent | None = None
     #: Base setpoint (``t_min_c``) seen on the last boiler cycle; None until then.
     _boiler_base_c: float | None = None
+    #: Summary of the boiler row of the last solve (memory only); see
+    #: ``last_boiler_plan_summary``.
+    _last_boiler_plan_summary: dict[str, Any] | None = None
     #: Last-written airco setpoint, the yield window (memory only) and intent.
     airco_write: AircoWriteState = field(default_factory=AircoWriteState)
     airco_ownership: OwnershipState = field(default_factory=OwnershipState)
@@ -3336,6 +3339,7 @@ class ShadowRunner:
             self.last_solved_at = None
             self.last_plan_view = None
             self.last_solve_status = None
+            self._last_boiler_plan_summary = None
             live = getattr(coordinator, "ems_live", None)
             if live is not None:
                 live.discard_plan()
@@ -3362,6 +3366,42 @@ class ShadowRunner:
         if last is not None and now - last < RiskConfig().min_dwell:
             return ()
         return (SEASON,)
+
+    def _note_boiler_plan(self, now: datetime, inputs: Any, outcome: Any) -> None:
+        """Keep a small summary of the boiler row of this solve; never raises."""
+        summary: dict[str, Any] = {
+            "solver_status": str(outcome.status),
+            "solved_at": dt_util.utcnow().isoformat(),
+            "rows": None,
+            "first_quarter": None,
+            "last_quarter": None,
+            "planned_kwh": None,
+        }
+        try:
+            loads = getattr(getattr(outcome, "plan", None), "loads", None)
+            if outcome.status == STATUS_OK and isinstance(loads, Mapping):
+                kw = loads.get("boiler_buffer")
+                step_h = float(inputs.problem.step_h)
+                anchor = _quarter_floor(now)
+                used = [k for k, v in enumerate(kw or ()) if float(v) > 1e-9]
+                summary["rows"] = len(used)
+                if used:
+                    summary["first_quarter"] = (
+                        anchor + timedelta(hours=step_h * used[0])
+                    ).isoformat()
+                    summary["last_quarter"] = (
+                        anchor + timedelta(hours=step_h * used[-1])
+                    ).isoformat()
+                    summary["planned_kwh"] = round(
+                        sum(float(kw[k]) for k in used) * step_h, 3
+                    )
+        except Exception:
+            _LOGGER.debug("Boiler plan summary failed", exc_info=True)
+        self._last_boiler_plan_summary = summary
+
+    def last_boiler_plan_summary(self) -> dict[str, Any]:
+        """Copy of the boiler row summary of the last solve; empty before one."""
+        return dict(self._last_boiler_plan_summary or {})
 
     @property
     def last_round_at(self) -> datetime | None:
@@ -3537,6 +3577,7 @@ class ShadowRunner:
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
+            self._note_boiler_plan(now, inputs, outcome)
         if outcome.status == STATUS_OK:
             self._solved_season = season
         await self._emergency.async_finish(coordinator, inputs, outcome)
