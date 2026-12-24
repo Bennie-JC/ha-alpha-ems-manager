@@ -49,7 +49,9 @@ def test_missing_assessment_counts_as_unconfirmed() -> None:
 # --- multi-day trade-off through the runner call site (#3782) ----------------
 
 
-def _hold_setup(monkeypatch, *, tomorrow_price=0.40, action=Action.HOLD):
+def _hold_setup(
+    monkeypatch, *, tomorrow_price=0.40, action=Action.HOLD, tomorrow_kwh=1.0
+):
     from datetime import UTC, datetime
     from unittest.mock import MagicMock
 
@@ -62,7 +64,7 @@ def _hold_setup(monkeypatch, *, tomorrow_price=0.40, action=Action.HOLD):
         SimpleNamespace(eta_discharge=0.9)
     ]
     steps = [
-        StepPlan(i, 0, 0, 0, 1.0 if i >= 8 else 0.0, 0, 0, 0, 4.0, 0.0)
+        StepPlan(i, 0, 0, 0, tomorrow_kwh if i >= 8 else 0.0, 0, 0, 0, 4.0, 0.0)
         for i in range(12)
     ]
     outcome.plan.steps = steps
@@ -88,7 +90,7 @@ def test_hold_gets_the_tradeoff_line_and_the_holding_benefit(monkeypatch) -> Non
     assert "€0.40/kWh" in en and "net about €0.56" in en  # 4*(0.36-0.2-0.02)
     assert "Vasthouden voor morgen" in coord.decision_explanation.text_nl
     # AC-5: both come from the one plan; the benefit sentence is still there
-    assert "Holding is estimated to earn €0.37" in en or "€0.37" in en
+    assert "Holding is estimated to earn €0.37 versus" in en
     # AC-4/6: display only, nothing sent, plan untouched
     coord.hass.services.async_call.assert_not_called()
     assert outcome.plan.steps == before
@@ -143,3 +145,27 @@ def test_feature_changes_only_the_text_never_the_plan_or_sends(monkeypatch) -> N
     assert dc_replace(on, text_en="", text_nl="") == dc_replace(
         off, text_en="", text_nl=""
     )
+
+
+def test_line_and_holding_benefit_follow_the_same_plan(monkeypatch) -> None:
+    """AC-5: the benefit is computed by the runner from the plan the line uses."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    seen = []
+
+    def report(problem, plan, assessment, **kw):
+        seen.append(plan)
+        return {"benefit_eur": sum(st.discharge_ac_kwh for st in plan.steps) / 10}
+
+    monkeypatch.setattr(ems_runner, "holding_benefit_report", report)
+    for kwh, benefit in ((1.0, "€0.40"), (2.0, "€0.80")):
+        runner, coord, inputs, outcome, now = _hold_setup(monkeypatch, tomorrow_kwh=kwh)
+        coord.holding_benefit = None
+        outcome.status = ems_runner.STATUS_OK
+        outcome.horizon_fallback = False
+        runner._set_holding_benefit(coord, inputs, outcome)
+        assert seen[-1] is outcome.plan
+        runner._set_decision_explanation(coord, inputs, outcome, None, now)
+        en = coord.decision_explanation.text_en
+        assert f"Holding is estimated to earn {benefit} versus" in en
+        assert f"{kwh * 4:.2f} kWh moved" in en
