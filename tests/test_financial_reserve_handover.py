@@ -1761,3 +1761,108 @@ async def test_real_step_logs_a_raise_after_a_release_by_its_gap_with_benefit(
     reassert = int(kind == "financial_reassert")
     assert snap["writes_today_financial_reassert"] == reassert
     assert snap["writes_today_financial"] == 1 - reassert
+
+
+# -- the discharge fields of the finance row never steer (#3779 AC-6) ----------
+
+_SEAL_OUTCOMES: dict[bool, dict] = {}
+
+
+@pytest.mark.parametrize("with_value", [False, True])
+async def test_the_finance_seal_with_discharge_fields_leaves_the_plan_and_writes_alone(
+    setup,  # noqa: F811
+    with_value,
+) -> None:
+    """Same plan and same recorded write sequence with and without the fields.
+
+    One real round per variant: a reserve step, the real ``_seal_finance_row`` of
+    the real coordinator (the sealed day carries a discharge value or not), and a
+    second reserve step. The plan rows, the handover, the hub writes, the service
+    calls and the writer counters are recorded and compared across the variants.
+    """
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems_finance_day_store import (
+        FinanceDayStore,
+    )
+
+    s = setup
+    c = s.coord
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, 20.0)
+    c.finance_day_store = FinanceDayStore(c.hass, "entry")
+    c.integration_version = "9.9.9"
+    c._no_battery_cost = lambda r, d, lim: (None, "no_prices")
+    c._conversion_loss = lambda r, d, lim: (0.5, 0.15)
+    day = date(2026, 6, 1)
+    sealed = SimpleNamespace(
+        date=day.isoformat(),
+        import_saving_eur=1.0,
+        export_gain_eur=0.5,
+        wear_eur=-0.4,
+        soc_adjust_eur=0.1,
+        total_eur=1.2,
+        throughput_dc_kwh=10.0,
+        wear_rate_eur_per_dc_kwh=0.1,
+        discharge_dc_kwh=4.0,
+        discharge_value_eur=1.5 if with_value else None,
+    )
+    c.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(sealed_days=lambda: (sealed,))
+    )
+
+    await c._async_backup_reserve_step(_NOW)
+    mod.AlphaEmsCoordinator._seal_finance_row(c, day, None, None)
+    row = c.finance_day_store.get_row(day.isoformat())
+    assert row is not None  # the real seal ran
+    assert (row["discharge_value_eur"] is not None) is with_value
+    later = _NOW + timedelta(minutes=16)
+    with freeze_time(later):
+        handover = c._financial_reserve_handover(later)
+        await c._async_backup_reserve_step(later)
+
+    _SEAL_OUTCOMES[with_value] = {
+        "rows": lp_series_rows(view, None, True),
+        "handover": handover,
+        "writes": list(s.hub.writes),
+        "calls": list(s.service_calls),
+        "counters": _counters(s),
+        "raised": c.backup_reserve.financial_raised_level,
+    }
+    assert s.hub.writes  # the reserve really wrote, so the sequence means something
+    if len(_SEAL_OUTCOMES) == 2:
+        assert _SEAL_OUTCOMES[True] == _SEAL_OUTCOMES[False]
+
+
+@pytest.mark.parametrize("feature", [True, False], ids=["with-line", "without-line"])
+async def test_real_step_write_sequence_is_the_same_with_and_without_the_tradeoff_line(
+    setup,  # noqa: F811
+    monkeypatch,
+    feature,
+) -> None:
+    """#3782 AC-6: the display line never changes what the writer sends."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    from .ems.insight.test_decision_runner import _hold_setup
+
+    s = setup
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, 15.0)
+    runner, _, inputs, outcome, now = _hold_setup(monkeypatch)
+    if not feature:
+        monkeypatch.setattr(ems_runner, "multiday_tradeoff_line", lambda *a, **k: None)
+    s.coord.insight = SimpleNamespace(next_action=Action.HOLD)
+    s.coord.holding_benefit = {"benefit_eur": 0.37}
+    runner._set_decision_explanation(s.coord, inputs, outcome, None, now)
+    text = s.coord.decision_explanation.text_en
+    assert ("Holding for tomorrow" in text) is feature
+
+    await s.coord._async_backup_reserve_step(_NOW)
+    # identical recorded sends in both runs: one raise to floor(96.4) = 96
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+    assert s.service_calls == [
+        {"hub": "alpha_hub", "slave": 1, "address": 2128, "value": [96]}
+    ]
+    assert lp_series_rows(view, None, True)[0]["action"] == "hold"

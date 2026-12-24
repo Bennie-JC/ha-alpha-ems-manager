@@ -193,7 +193,7 @@ def test_runner_feeds_connected_value_from_read_ev_state(monkeypatch) -> None:
         data=None,
         hass=None,
         ev_charge_now=False,
-        record_ev_connection=lambda now, value: calls.append((now, value)),
+        record_ev_connection=lambda now, value, *rest: calls.append((now, value)),
     )
     now = datetime(2026, 6, 2, 10, 0)
     inputs = SimpleNamespace(
@@ -201,3 +201,92 @@ def test_runner_feeds_connected_value_from_read_ev_state(monkeypatch) -> None:
     )
     ems_runner.ShadowRunner()._with_ev(coordinator, now, inputs)
     assert calls == [(now, True)]
+
+
+async def test_closed_session_carries_power_profile_and_minutes_to_90(
+    hass, setup_integration, monkeypatch
+) -> None:
+    """AC-1/AC-2: profile from the run's samples; 90 % reached 40 minutes in."""
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    set_sensor(hass, HOUSE_LOAD, "500", "W")
+    for minute in range(101):
+        watts = _power(minute)
+        set_sensor(hass, EV_POWER, str(watts), "W")
+        moment = start + timedelta(minutes=minute)
+        coordinator._sample(moment)
+        # 3 kW for 10..39, 6 kW for 40..69; SoC 50 % rising to 91 % at +50.
+        kw = 6.0 if 40 <= minute < 70 else watts / 1000.0
+        soc = 50.0 + (minute - 10) if 10 <= minute < 70 else None
+        coordinator.record_ev_connection(moment, minute >= 10, kw, soc)
+    (session,) = coordinator.ev_sessions
+    assert session.power_max_kw == 6.0
+    assert session.power_avg_kw == pytest.approx(4.5)
+    assert session.power_p10_kw == pytest.approx(3.0)
+    assert session.minutes_to_90pct == pytest.approx(40.0)
+    saved = coordinator._ev_session_store.async_save_sessions
+    assert saved.await_args is None or all(
+        s.power_max_kw in (None, 6.0) for s in saved.await_args.args[0]
+    )
+
+
+async def test_minutes_to_90_stays_none_when_soc_never_crosses(
+    hass, setup_integration, monkeypatch
+) -> None:
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    set_sensor(hass, HOUSE_LOAD, "500", "W")
+    for minute in range(101):
+        set_sensor(hass, EV_POWER, str(_power(minute)), "W")
+        moment = start + timedelta(minutes=minute)
+        coordinator._sample(moment)
+        soc = 40.0 + 0.5 * minute if minute >= 10 else None
+        coordinator.record_ev_connection(moment, True, _power(minute) / 1000.0, soc)
+    (session,) = coordinator.ev_sessions
+    assert session.power_avg_kw == pytest.approx(3.0)
+    assert session.minutes_to_90pct is None
+
+
+async def test_session_without_power_readings_has_no_profile(
+    hass, setup_integration, monkeypatch
+) -> None:
+    coordinator, start = await _setup(hass, setup_integration, monkeypatch)
+    _cycles(hass, coordinator, start, 100, _power, lambda m: m >= 10)
+    (session,) = coordinator.ev_sessions
+    assert session.power_avg_kw is None and session.minutes_to_90pct is None
+
+
+def test_runner_passes_healthy_power_and_soc_to_the_recording() -> None:
+    """The runner hands the cycle's healthy readings to the coordinator."""
+    import asyncio
+    from dataclasses import replace
+    from unittest.mock import MagicMock
+
+    from . import test_ev_shadow as t
+
+    real = ems_runner.read_ev_state
+    states = iter(
+        [
+            {"power_kw": 7.0, "power_health": "ok", "soc": 55.0, "soc_health": "ok"},
+            {
+                "power_kw": 7.0,
+                "power_health": "stale",
+                "soc": 56.0,
+                "soc_health": "stale",
+            },
+        ]
+    )
+
+    def fake(hass, options, now):
+        return replace(real(hass, options, now), connected=True, **next(states))
+
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(ems_runner, "read_ev_state", fake)
+        t._fixed_side_plan(mp, 3.0)
+        coord = t._coord(options={**t.OPTS, "ev_power_min_w": 1400.0})
+        coord.record_ev_connection = MagicMock()
+        for _ in range(2):
+            asyncio.run(coord.ems_shadow.async_run(coord, t.NOW, t._view()))
+    finally:
+        mp.undo()
+    calls = [c.args for c in coord.record_ev_connection.call_args_list]
+    assert calls == [(t.NOW, True, 7.0, 55.0), (t.NOW, True, None, None)]

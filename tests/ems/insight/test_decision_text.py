@@ -148,3 +148,74 @@ def test_held_at_reserve_text_has_no_discharge_wording_and_fits_the_state() -> N
         assert len(found.text_en) <= MAX_STATE_CHARS
         assert len(found.text_nl) <= MAX_STATE_CHARS
         assert "discharg" not in found.text_en and "ontlaad" not in found.text_nl
+
+
+# --- multi-day trade-off line (#3782) ---------------------------------------
+
+from datetime import date  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.insight.decision_text import (  # noqa: E402
+    multiday_tradeoff_line,
+    with_multiday_tradeoff,
+)
+
+_D1, _D2 = date(2026, 12, 20), date(2026, 12, 21)
+
+
+def _plan(discharge_tomorrow: float = 1.0):
+    steps = [_step(step=i) for i in range(2)] + [
+        _step(step=i, discharge_ac_kwh=discharge_tomorrow) for i in range(2, 4)
+    ]
+    return steps, [0.20, 0.18, 0.40, 0.35], [_D1, _D1, _D2, _D2]
+
+
+def _line(lang="en", **over):
+    steps, prices, dates = over.pop("plan", _plan())
+    kw = {"wear_eur_per_ac_kwh": 0.02, "efficiency": 0.9, "lang": lang}
+    kw.update(over)
+    return multiday_tradeoff_line(steps, prices, dates, **kw)
+
+
+def test_tradeoff_line_names_kwh_both_prices_and_net_value() -> None:
+    # 2 kWh * (0.40 * 0.9 - 0.20 - 0.02) = 0.28
+    assert _line("en") == (
+        "Holding for tomorrow: best price left today €0.20/kWh, tomorrow "
+        "€0.40/kWh; 2.00 kWh moved, net about €0.28 after efficiency and "
+        "wear (estimate)."
+    )
+    assert _line("nl") == (
+        "Vasthouden voor morgen: beste prijs vandaag nog €0,20/kWh, morgen "
+        "€0,40/kWh; 2,00 kWh verschoven, netto ca. €0,28 na rendement en "
+        "slijtage (schatting)."
+    )
+
+
+def test_tradeoff_line_absent_without_tomorrow_or_gain() -> None:
+    steps, prices, _ = _plan()
+    assert _line(plan=(steps, prices, [_D1] * 4)) is None
+    assert _line(plan=(steps[:1], prices[:1], [_D1])) is None
+    assert _line(plan=(steps, [0.5, 0.5, 0.4, 0.4], [_D1, _D1, _D2, _D2])) is None
+    assert _line(plan=_plan(0.0)) is None
+    assert _line(wear_eur_per_ac_kwh=0.5) is None
+
+
+def test_tradeoff_line_absent_on_non_finite_input() -> None:
+    nan, inf = float("nan"), float("inf")
+    steps, _, dates = _plan()
+    assert _line(wear_eur_per_ac_kwh=nan) is None
+    assert _line(efficiency=nan) is None
+    assert _line(efficiency=0.0) is None
+    assert _line(plan=(steps, [0.2, 0.2, inf, 0.3], dates)) is None
+    assert _line(plan=(steps, [0.2, nan, 0.4, 0.3], dates)) is None
+    assert _line(plan=(steps, [0.2, 0.2, 0.4, None], dates)) is None
+    assert _line(plan=_plan(nan)) is None
+
+
+def test_with_multiday_tradeoff_is_byte_identical_without_a_line() -> None:
+    assert with_multiday_tradeoff("abc", None) == "abc"
+
+
+def test_with_multiday_tradeoff_stays_within_the_state_limit() -> None:
+    out = with_multiday_tradeoff("x" * MAX_STATE_CHARS, _line("en"))
+    assert len(out) <= MAX_STATE_CHARS
+    assert out.endswith("(estimate).")

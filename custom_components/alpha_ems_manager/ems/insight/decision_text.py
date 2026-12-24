@@ -8,6 +8,8 @@ called an estimate, and it is never shown on unconfirmed tariffs.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..optimizer.result import StepPlan
@@ -317,3 +319,76 @@ def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str
     if room <= 0:
         return note[:MAX_STATE_CHARS]
     return f"{text[:room]} {note}"
+
+
+def multiday_tradeoff_line(
+    steps: Sequence[StepPlan],
+    import_price: Sequence[float],
+    step_dates: Sequence[object],
+    *,
+    wear_eur_per_ac_kwh: float,
+    efficiency: float,
+    lang: str,
+) -> str | None:
+    """One display-only line on holding today for a better price tomorrow.
+
+    ``step_dates`` holds the local date of every plan step; the first one is
+    today. Compares today's best remaining import price with the best price on
+    the next date, moves the plan's discharge of that date back to today and
+    values it after ``efficiency`` and wear. ``None`` unless the net value is
+    positive and every input is finite.
+    """
+    n = min(len(steps), len(import_price), len(step_dates))
+    if n < 2:
+        return None
+    today = step_dates[0]
+    later = [d for d in step_dates[:n] if d != today]
+    if not later:
+        return None
+    tomorrow = later[0]
+    today_idx = [i for i in range(n) if step_dates[i] == today]
+    tom_idx = [i for i in range(n) if step_dates[i] == tomorrow]
+    try:
+        used = [float(import_price[i]) for i in today_idx + tom_idx]
+        if not all(math.isfinite(v) for v in used):
+            return None
+        p_today = max(float(import_price[i]) for i in today_idx)
+        p_tom = max(float(import_price[i]) for i in tom_idx)
+        kwh = sum(float(steps[i].discharge_ac_kwh) for i in tom_idx)
+        wear = float(wear_eur_per_ac_kwh)
+        eff = float(efficiency)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (p_today, p_tom, kwh, wear, eff)):
+        return None
+    if kwh <= 0 or not 0 < eff <= 1 or wear < 0:
+        return None
+    net = kwh * (p_tom * eff - p_today - wear)
+    if net <= 0 or p_tom <= p_today:
+        return None
+    num = (
+        (lambda v: f"{v:.2f}".replace(".", ","))
+        if lang == "nl"
+        else (lambda v: f"{v:.2f}")
+    )
+    if lang == "nl":
+        return (
+            f"Vasthouden voor morgen: beste prijs vandaag nog €{num(p_today)}/kWh, "
+            f"morgen €{num(p_tom)}/kWh; {num(kwh)} kWh verschoven, "
+            f"netto ca. {_euro(net, lang)} na rendement en slijtage (schatting)."
+        )
+    return (
+        f"Holding for tomorrow: best price left today €{num(p_today)}/kWh, "
+        f"tomorrow €{num(p_tom)}/kWh; {num(kwh)} kWh moved, "
+        f"net about {_euro(net, lang)} after efficiency and wear (estimate)."
+    )
+
+
+def with_multiday_tradeoff(text: str, line: str | None) -> str:
+    """Append ``line`` to ``text`` within the state limit; unchanged if None."""
+    if not line:
+        return text
+    room = MAX_STATE_CHARS - len(line) - 1
+    if room <= 0:
+        return line[:MAX_STATE_CHARS]
+    return f"{text[:room]} {line}"

@@ -632,10 +632,13 @@ from .ems.emergency_reserve.types import ReserveDecision
 from .ems.ev.connection import ConnectionTracker
 from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
 from .ems.ev.sessions import (
+    MIN_CHARGING_KW,
     ChargeSession,
     attach_windows,
     fold_sessions,
     merge_sessions,
+    minutes_to_soc,
+    power_profile,
 )
 from .ems.execution.decision import decision_at
 from .ems.execution.export_gate import (
@@ -899,7 +902,7 @@ from .frank_source import (
 from .frank_source import discover as discover_frank
 from .history_store import ForecastHistoryStore
 from .log_throttle import ThrottledLogger as _ThrottledLogger
-from .net_return import DAY_FLOW_FIELDS
+from .net_return import DAY_FLOW_FIELDS, discharge_saving_parts
 from .normalization import (
     PowerFlows,
     describe_power_problem,
@@ -1243,6 +1246,21 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
             ),
             "price_revaluation_eur": revaluation,
             **{name: getattr(sealed, name, None) for name in DAY_FLOW_FIELDS},
+            **dict(
+                zip(
+                    (
+                        "discharge_value_eur",
+                        "discharge_wear_eur",
+                        "discharge_saving_eur",
+                    ),
+                    discharge_saving_parts(
+                        getattr(sealed, "discharge_value_eur", None),
+                        getattr(sealed, "discharge_dc_kwh", None),
+                        getattr(sealed, "wear_rate_eur_per_dc_kwh", None),
+                    ),
+                    strict=True,
+                )
+            ),
         }
     return None
 
@@ -1272,6 +1290,10 @@ def _dispatch_write_authority(ownership: str) -> str:
 _QUARTER_TRIGGER_SECOND = 5
 #: Bounds of the shadow EV session recording (#3546).
 EV_SAMPLE_LIMIT = 400
+#: Most per-cycle power / SoC points kept for the session power profile.
+EV_POINT_LIMIT = 3000
+#: SoC points kept after a fold (the next run may still need its start).
+EV_SOC_KEEP = 60
 EV_WINDOW_LIMIT = 20
 EV_PENDING_LIMIT = 20
 #: Seconds after a quarter tick at which the watchdog checks for a plan round.
@@ -2957,6 +2979,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_tracker = ConnectionTracker()
         self._ev_samples: list[tuple[datetime, float]] = []
         self._ev_folded_until: datetime | None = None
+        #: Measured car power (kW) and healthy SoC (percent) per cycle, kept
+        #: until the run they belong to is folded into a session.
+        self._ev_power_points: list[tuple[datetime, float]] = []
+        self._ev_soc_points: list[tuple[datetime, float]] = []
         self._ev_pending: list[ChargeSession] = []
         self._ev_saved_payload: tuple[Any, ...] | None = None
         #: Measured PV generation, integrated on the same machinery as the other
@@ -12652,6 +12678,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for day in stale:
             del self._ev_registered_kwh[day]
 
+    def _with_power_profile(self, item: ChargeSession) -> ChargeSession:
+        """``item`` with the power profile of the samples inside its run."""
+        end = item.run_end
+        inside = [
+            p
+            for p in self._ev_power_points
+            if p[0] >= item.start and (end is None or p[0] < end)
+        ]
+        if not inside:
+            return item
+        soc = [
+            p
+            for p in self._ev_soc_points
+            if p[0] >= inside[0][0] and (end is None or p[0] <= end)
+        ]
+        return replace(
+            item, **power_profile(inside), minutes_to_90pct=minutes_to_soc(inside, soc)
+        )
+
     def _ev_payload_key(self) -> tuple[Any, ...]:
         return (
             tuple(repr(s.to_dict()) for s in self.ev_sessions),
@@ -12660,15 +12705,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @callback
-    def record_ev_connection(self, moment: datetime, connected: bool | None) -> None:
+    def record_ev_connection(
+        self,
+        moment: datetime,
+        connected: bool | None,
+        power_kw: float | None = None,
+        soc_pct: float | None = None,
+    ) -> None:
         """Feed the cycle's EV connected state; record sessions (shadow only).
 
         ``connected`` comes from the ``read_ev_state`` result of the cycle; it
         is ``None`` while unknown, which closes no window. Never raises and
-        sends no service call.
+        sends no service call. ``power_kw`` and ``soc_pct`` are the healthy
+        readings of the cycle (``None`` when unknown); they feed the power
+        profile of the session.
         """
         try:
             self._ev_tracker.observe(moment, connected)
+            if power_kw is not None and power_kw >= MIN_CHARGING_KW:
+                self._ev_power_points.append((moment, power_kw))
+                del self._ev_power_points[:-EV_POINT_LIMIT]
+            if soc_pct is not None:
+                self._ev_soc_points.append((moment, soc_pct))
+                del self._ev_soc_points[:-EV_POINT_LIMIT]
             del self._ev_tracker.windows[:-EV_WINDOW_LIMIT]
             fresh = fold_sessions(self._ev_samples, timedelta(minutes=15))
             if fresh:
@@ -12676,6 +12735,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._ev_samples = [
                     x for x in self._ev_samples if x[0] >= self._ev_folded_until
                 ]
+                fresh = [self._with_power_profile(s) for s in fresh]
+                self._ev_power_points = [
+                    x for x in self._ev_power_points if x[0] >= self._ev_folded_until
+                ]
+                self._ev_soc_points = self._ev_soc_points[-EV_SOC_KEEP:]
             known = {s.start for s in self.ev_sessions} | {
                 s.start for s in self._ev_pending
             }
@@ -18127,6 +18191,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             wear = throughput = wear_rate = cpy_known = None
             cash_saving = stored_value = net_result = None
             soc_start = soc_end = value_rate = revaluation = None
+            discharge = dict.fromkeys(
+                ("discharge_value_eur", "discharge_wear_eur", "discharge_saving_eur")
+            )
             if sealed_values is not None:
                 wear = sealed_values["wear_eur"]
                 throughput = sealed_values["throughput_dc_kwh"]
@@ -18139,6 +18206,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 soc_end = sealed_values["soc_end_kwh"]
                 value_rate = sealed_values["stored_value_rate_eur_kwh"]
                 revaluation = sealed_values["price_revaluation_eur"]
+                discharge = {name: sealed_values[name] for name in discharge}
             loss_kwh, loss_eur = self._conversion_loss(record, day, limits)
             flows = {
                 **{name: (sealed_values or {}).get(name) for name in DAY_FLOW_FIELDS},
@@ -18183,6 +18251,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
                 flows=flows,
+                **discharge,
             )
             store.put_row(iso, encode_row(row))
             # The day may have closed first: its coverage waits in the evidence.

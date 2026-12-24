@@ -3806,6 +3806,9 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "meter_basis_diff_eur",
             "battery_standby_kwh",
             "battery_standby_eur",
+            "discharge_value_eur",
+            "discharge_wear_eur",
+            "discharge_saving_eur",
         )
     )
     names.update(FAULT_CAUSES)

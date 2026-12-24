@@ -232,13 +232,16 @@ from .ems.insight.decision_text import (
     MAX_STATE_CHARS,
     explain_decision,
     explain_held_at_reserve,
+    multiday_tradeoff_line,
     with_holding_benefit,
+    with_multiday_tradeoff,
 )
 from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
     actual_session_charge,
     merge_steps,
+    newest_session_power_profile,
     price_plan_kw,
     shadow_side_plan,
     weekly_ev_metrics,
@@ -3833,6 +3836,28 @@ class ShadowRunner:
                     text_en=with_holding_benefit(explanation.text_en, value, "en"),
                     text_nl=with_holding_benefit(explanation.text_nl, value, "nl"),
                 )
+        if action is Action.HOLD:
+            base = dt_util.utcnow() if now is None else now
+            dates = [
+                dt_util.as_local(base + timedelta(hours=STEP_H * i)).date()
+                for i in range(len(outcome.plan.steps))
+            ]
+            kw = {
+                "wear_eur_per_ac_kwh": problem.battery.wear_eur_per_dc_kwh / eta,
+                "efficiency": eta,
+            }
+            args = (outcome.plan.steps, problem.import_price, dates)
+            explanation = replace(
+                explanation,
+                text_en=with_multiday_tradeoff(
+                    explanation.text_en,
+                    multiday_tradeoff_line(*args, lang="en", **kw),
+                ),
+                text_nl=with_multiday_tradeoff(
+                    explanation.text_nl,
+                    multiday_tradeoff_line(*args, lang="nl", **kw),
+                ),
+            )
         coordinator.decision_explanation = explanation
 
     def feed_net_return(self, coordinator: Any, now: datetime, view: Any) -> None:
@@ -4807,7 +4832,13 @@ class ShadowRunner:
             if state is not None:
                 record = getattr(coordinator, "record_ev_connection", None)
                 if record is not None:
-                    record(now, state.connected)
+                    healthy_power = (
+                        state.power_kw if state.power_health == HEALTH_OK else None
+                    )
+                    healthy_soc = (
+                        state.soc if state.soc_health in (None, HEALTH_OK) else None
+                    )
+                    record(now, state.connected, healthy_power, healthy_soc)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
                 state = replace(
@@ -5171,6 +5202,7 @@ class ShadowRunner:
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
+                **self._shadow_peak_sum(plan, problem, limit),
                 actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
@@ -5200,9 +5232,21 @@ class ShadowRunner:
                 "cost_eur": cost,
                 "quarters": quarters,
                 "unknown_reason": reason,
+                **newest_session_power_profile(sessions),
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_peak_sum(
+        plan: Any, problem: Any, limit: float | None
+    ) -> dict[str, Any]:
+        """Shadow peak of car + battery + house; diagnostics only, never raises."""
+        try:
+            return sj.peak_sum(plan, problem, limit)
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow peak sum failed", exc_info=True)
             return {}
 
     @staticmethod
