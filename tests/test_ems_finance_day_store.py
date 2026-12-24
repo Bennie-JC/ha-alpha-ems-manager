@@ -1326,3 +1326,36 @@ async def test_old_row_without_discharge_fields_decodes_as_none(
     assert decoded.discharge_value_eur is None
     assert decoded.discharge_saving_eur is None
     assert decoded.complete == day_history.decode_row(_row("2026-06-01")).complete
+
+
+async def test_discharge_fields_leave_steering_and_the_other_figures_alone(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """AC-6: the seal is display only: no send, no plan, same other figures."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    sends: list[str] = []
+
+    def _spy(name: str) -> Any:
+        return lambda *a, **k: sends.append(name)
+
+    with_value = _discharge_coordinator(day, store, discharge_value_eur=1.5)
+    for name in ("async_execute", "_send", "_write_register", "plan", "async_save"):
+        setattr(with_value, name, _spy(name))
+    AlphaEmsCoordinator._seal_finance_row(with_value, day, None, None)
+    row = store.get_row("2026-06-01")
+
+    other = date(2026, 6, 2)
+    without = _discharge_coordinator(other, store, discharge_value_eur=None)
+    AlphaEmsCoordinator._seal_finance_row(without, other, None, None)
+    bare = store.get_row("2026-06-02")
+
+    assert sends == []
+    ignore = {"date", "discharge_value_eur", "discharge_wear_eur"}
+    ignore |= {"discharge_saving_eur", "reasons", "shadow_missed"}
+    assert {k: v for k, v in row.items() if k not in ignore} == {
+        k: v for k, v in bare.items() if k not in ignore
+    }
