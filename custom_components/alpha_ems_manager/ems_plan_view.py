@@ -74,6 +74,8 @@ class LpPlanView:
     expectation: EnergyExpectation | None = None
     #: When the plan was solved (the build ``now``), ``None`` when unknown.
     generated_at: datetime | None = None
+    #: Envelope segments of the SoC-dependent charge ceiling the LP used (0: none).
+    ceiling_envelope_segments: int = 0
 
 
 def build_plan_view(
@@ -111,7 +113,15 @@ def build_plan_view(
         soc0_kwh=float(problem.soc0_kwh),
         expectation=expectation,
         generated_at=now,
+        ceiling_envelope_segments=_ceiling_segments(problem),
     )
+
+
+def _ceiling_segments(problem: Any) -> int:
+    try:
+        return len(problem.battery.charge_ceiling_envelope())
+    except Exception:  # a view never fails on a stub problem
+        return 0
 
 
 def planned_grid_flows(

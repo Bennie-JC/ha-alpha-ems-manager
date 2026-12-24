@@ -709,3 +709,33 @@ def test_snapshot_ceiling_table_is_empty_without_state_or_on_error():
     snap, _ = _problem(coord)
     assert snap.battery_charge_ceiling_bands == ()
     assert snap.battery_max_charge_kw == pytest.approx(5.0 * KEEP)
+
+
+def test_snapshot_table_reaches_the_lp_battery_and_bounds_each_quarter():
+    """AC-5: ``snapshot_from_refresh`` -> ``_battery`` -> the real LP solve."""
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    state = _state(charge=4.0)
+    for soc, limit in ((95.0, 2.4), (98.0, 1.2)):
+        state.bands[band_key("charge", soc)] = BandEntry(
+            limit_kw=limit, confirmations=3, last_evidence=EVIDENCE
+        )
+    snap, problem = _problem(_coord(state))
+    battery = problem.battery
+    assert len(snap.battery_charge_ceiling_bands) == 3
+    assert battery.charge_ceiling_bands == snap.battery_charge_ceiling_bands
+    lines = battery.charge_ceiling_envelope()
+    assert lines
+    plan = solve_plan(problem)
+    soc = problem.soc0_kwh
+    for step in plan.steps:
+        pct = 100.0 * soc / battery.capacity_kwh
+        ceiling = min(a + b * pct for a, b in lines)
+        assert step.charge_ac_kwh / problem.step_h <= ceiling + 1e-6
+        soc = step.soc_kwh
+
+
+def test_snapshot_without_a_table_gives_a_battery_without_envelope():
+    _, problem = _problem(_coord(_state(charge=4.0)))
+    assert problem.battery.charge_ceiling_bands == ()
+    assert problem.battery.charge_ceiling_envelope() == ()

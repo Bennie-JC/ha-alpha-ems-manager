@@ -1665,3 +1665,55 @@ def test_decision_row_fields_are_documented() -> None:
     inventory = (root / "LEARNED_DATA_INVENTORY.md").read_text(encoding="utf-8")
     for name in FIELDS:
         assert f"`{name}`" in inventory, name
+
+
+async def test_diagnostics_show_the_lp_charge_ceiling_table_is_active(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import (
+        Problem,
+        solve_plan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import build_plan_view
+
+    coordinator = setup_integration.runtime_data
+    table = ((0.0, 9.5), (90.0, 9.5), (94.0, 6.0), (97.0, 2.5))
+    views = {}
+    for name, bands in (("on", table), ("off", ())):
+        battery = BatterySpec(
+            capacity_kwh=20.0,
+            max_charge_kw=9.5,
+            max_discharge_kw=10.0,
+            bands=(EfficiencyBand(10.0, 0.97, 0.97),),
+            charge_ceiling_bands=bands,
+        )
+        problem = Problem(
+            steps=8,
+            step_h=0.25,
+            import_price=[0.2] * 8,
+            export_price=[0.05] * 8,
+            load_kwh=[0.2] * 8,
+            pv_kwh=[0.0] * 8,
+            battery=battery,
+            inverter=InverterSpec(max_ac_kw=20.0, curtail_supported=False),
+            soc0_kwh=10.0,
+        )
+        views[name] = build_plan_view(
+            solve_plan(problem), problem, datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
+        )
+    for name, active in (("on", True), ("off", False)):
+        monkeypatch.setattr(coordinator, "lp_plan_view", lambda n=name: views[n])
+        block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "charge_ceiling"
+        ]
+        assert block["lp_ceiling_table_active"] is active
+        segments = block["lp_ceiling_envelope_segments"]
+        assert segments == views[name].ceiling_envelope_segments
+        assert (segments > 0) is active

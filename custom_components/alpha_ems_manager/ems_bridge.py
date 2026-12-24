@@ -526,6 +526,7 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
             max_discharge_kw=dis,
             bands=(EfficiencyBand(max(chg, dis), eta, eta),),
             standby_kw=standby_kw,
+            charge_ceiling_bands=snap.battery_charge_ceiling_bands,
         )
     except ValueError:
         return None

@@ -1303,6 +1303,11 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         return None
 
 
+def _ceiling_segments(view: Any) -> int:
+    value = getattr(view, "ceiling_envelope_segments", 0)
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
     """Admitted LP charge quarters at or above the margin-adjusted ceiling."""
     view_fn = getattr(coordinator, "lp_plan_view", None)
@@ -1321,6 +1326,8 @@ def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
         ceiling = None
     return {
         "margin_fraction": CHARGE_POWER_MARGIN_FRACTION,
+        "lp_ceiling_table_active": _ceiling_segments(view) > 0,
+        "lp_ceiling_envelope_segments": _ceiling_segments(view),
         **charge_ceiling_report(view, ceiling),
     }
 

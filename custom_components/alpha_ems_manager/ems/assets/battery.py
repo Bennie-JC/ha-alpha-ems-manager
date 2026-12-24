@@ -16,8 +16,16 @@ Wear is a single cost per DC kWh throughput; it is counted once.
 
 from __future__ import annotations
 
+import logging
 import math
+from itertools import pairwise
 from dataclasses import dataclass
+
+_LOGGER = logging.getLogger(__name__)
+
+# The envelope never reaches zero at 100 %: the last band keeps this fraction
+# of the scalar limit at the top of the SoC range, so the LP stays feasible.
+CEILING_TAIL_FLOOR_FRACTION = 0.05
 
 
 @dataclass(frozen=True)
@@ -51,6 +59,71 @@ def _finite(name: str, value: float) -> None:
         raise ValueError(f"{name} must be a finite number, got {value!r}")
 
 
+def valid_charge_ceiling_bands(
+    bands: object, max_charge_kw: float
+) -> tuple[tuple[float, float], ...]:
+    """The table as ``(band start %, kW)`` tuples, or ``()`` when it is invalid.
+
+    Valid: at least two rows, finite numbers, starts strictly increasing inside
+    [0, 100), kW positive, non-increasing in SoC and never above
+    ``max_charge_kw``. An invalid table is ignored (debug log), never raised.
+    """
+    if not bands:
+        return ()
+    try:
+        rows = tuple((float(s), float(k)) for s, k in bands)  # type: ignore[attr-defined]
+    except (TypeError, ValueError):
+        _LOGGER.debug("Charge ceiling table ignored: not numeric")
+        return ()
+    ok = len(rows) >= 2 and all(
+        math.isfinite(start)
+        and math.isfinite(kw)
+        and 0.0 <= start < 100.0
+        and 0.0 < kw <= max_charge_kw + 1e-9
+        for start, kw in rows
+    )
+    if ok:
+        ok = all(
+            nxt[0] > cur[0] and nxt[1] <= cur[1] + 1e-9 for cur, nxt in pairwise(rows)
+        )
+    if not ok:
+        _LOGGER.debug("Charge ceiling table ignored: invalid %r", rows)
+        return ()
+    return rows
+
+
+def _concave_ceiling_lines(
+    rows: tuple[tuple[float, float], ...], max_charge_kw: float
+) -> tuple[tuple[float, float], ...]:
+    """Lines ``(a_kw, b_kw_per_percent)`` whose minimum is a concave envelope.
+
+    The envelope is at or below the table's step function everywhere above the
+    first start (the table is non-increasing, so a value at a band start bounds
+    the whole band). A tail point at 100 % keeps it positive; a backward pass
+    lowers earlier points where that, or a non-concave table, needs it.
+    """
+    n = len(rows)
+    xs = [r[0] for r in rows]
+    ks = [r[1] for r in rows]
+    slope = (ks[-1] - ks[-2]) / (xs[-1] - xs[-2])
+    floor = CEILING_TAIL_FLOOR_FRACTION * max_charge_kw
+    tail = min(ks[-1], max(floor, ks[-1] + slope * (100.0 - xs[-1])))
+    xs.append(100.0)
+    ys = [*ks, tail]
+    for i in range(n - 2, -1, -1):
+        m = (ys[i + 2] - ys[i + 1]) / (xs[i + 2] - xs[i + 1])
+        ys[i] = min(ks[i], ys[i + 1] - m * (xs[i + 1] - xs[i]))
+    lines: list[tuple[float, float]] = []
+    for i in range(n):
+        b = (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i])
+        line = (ys[i] - b * xs[i], b)
+        if not lines or any(
+            abs(u - v) > 1e-12 for u, v in zip(line, lines[-1], strict=True)
+        ):
+            lines.append(line)
+    return tuple(lines)
+
+
 @dataclass(frozen=True)
 class BatterySpec:
     """Battery description. The capacity has no default: it is always resolved.
@@ -66,6 +139,9 @@ class BatterySpec:
     bands: tuple[EfficiencyBand, ...] = EXAMPLE_BANDS
     standby_kw: float = 0.0  # DC loss per hour
     wear_eur_per_dc_kwh: float = 0.0
+    # Optional SoC-dependent charge ceiling, ``(band start %, kW)``. An invalid
+    # table is replaced by () in ``__post_init__``; the scalar limit still holds.
+    charge_ceiling_bands: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self) -> None:
         for name in (
@@ -109,6 +185,21 @@ class BatterySpec:
             prev = band
         if self.bands[-1].upper_kw < max(self.max_charge_kw, self.max_discharge_kw):
             raise ValueError("the last band must cover both power limits")
+        object.__setattr__(
+            self,
+            "charge_ceiling_bands",
+            valid_charge_ceiling_bands(self.charge_ceiling_bands, self.max_charge_kw),
+        )
+
+    def charge_ceiling_envelope(self) -> tuple[tuple[float, float], ...]:
+        """Concave envelope lines ``(a_kw, b_kw_per_percent)`` of the table.
+
+        The charge power of a step starting at ``p`` % SoC is bounded by
+        ``min(a + b * p)`` over the lines. Empty without a (valid) table.
+        """
+        if not self.charge_ceiling_bands:
+            return ()
+        return _concave_ceiling_lines(self.charge_ceiling_bands, self.max_charge_kw)
 
     @property
     def usable_kwh(self) -> float:
