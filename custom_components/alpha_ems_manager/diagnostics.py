@@ -2427,6 +2427,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "aggregates": {by: {} for by in AGGREGATE_BY},
         "reason": None,
         "seal_gap_days": [],
+        "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
         "recurring_faults": recurring_faults([]),
     }
@@ -2436,6 +2437,15 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
             block["seal_gap_days"] = list(
                 report_fn().get("gap_days_sealed_last_pass") or []
             )
+    # Meter basis of each sealed day's no-battery baseline (``p1``; ``None`` for
+    # a day sealed before the P1 basis). Not a column of the finance day row.
+    with contextlib.suppress(Exception):
+        block["baseline_meter_basis_by_day"] = {
+            d.date: getattr(d, "baseline_meter_basis", None)
+            for d in coordinator.ems_shadow.net_return.sealed_days()[
+                -FINANCE_DAY_RETENTION_DAYS:
+            ]
+        }
     store = getattr(coordinator, "finance_day_store", None)
     if store is None:
         block["reason"] = "finance day store not available"

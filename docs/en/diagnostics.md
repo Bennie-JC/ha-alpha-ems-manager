@@ -439,6 +439,8 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 
 `last_7_days` is a 7 CALENDAR date window ending at the newest sealed day: a date without a row is a gap and is not counted. A figure that no day can give is `null`, never 0.
 
+`finance_days.baseline_meter_basis_by_day` maps each sealed day to the meter basis of its no-battery baseline: `p1` (the P1 meter) for days sealed after the change, `null` for earlier days.
+
 `finance_days.recurring_faults` flags execution fault causes that come back:
 
 | Field | Meaning |

@@ -1168,6 +1168,7 @@ def _sealed_day_values(coordinator: Any, iso: str) -> dict[str, Any] | None:
             "cash_saving_eur": sealed.import_saving_eur + sealed.export_gain_eur,
             "stored_value_eur": sealed.soc_adjust_eur,
             "net_result_eur": sealed.total_eur,
+            "baseline_meter_basis": getattr(sealed, "baseline_meter_basis", None),
             "soc_start_kwh": getattr(sealed, "soc_start_kwh", None),
             "soc_end_kwh": getattr(sealed, "soc_end_kwh", None),
             "stored_value_rate_eur_kwh": getattr(

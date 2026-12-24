@@ -719,6 +719,20 @@ def test_delta_basis_gap_equal_and_unequal_deltas():
     assert decode_row(encode_row(row)) == row
 
 
+def test_delta_basis_gap_carries_a_known_meter_offset():
+    day = date(2026, 3, 1)
+    same = _row(day, **_extras(cash_saving_eur=1.0))
+    # The same day with a P1-basis cash saving higher by a meter offset against
+    # the unchanged inverter-basis evaluation path: the gap moves by the offset.
+    offset = 0.25
+    p1 = _row(day, **_extras(cash_saving_eur=1.0 + offset))
+    assert p1.delta_basis_gap_eur == pytest.approx(same.delta_basis_gap_eur + offset)
+    assert p1.delta_basis_gap_eur == pytest.approx(
+        p1.cash_saving_eur + p1.actual_net_cost_eur
+    )
+    assert not hasattr(p1, "baseline_meter_basis")
+
+
 def test_delta_basis_gap_none_when_any_input_missing():
     day = date(2026, 3, 1)
     assert _row(day, **_extras(cash_saving_eur=None)).delta_basis_gap_eur is None
@@ -908,3 +922,31 @@ def test_missed_forecast_eur_roundtrip_and_old_row_decodes_none() -> None:
     old = day_history.decode_row({"date": "2027-01-04", "missed_planning_eur": 0.2})
     assert old is not None and old.missed_forecast_eur is None
     assert "missed_forecast_eur" not in day_history.AGGREGATE_EXTRA_FIELDS
+
+
+def test_delta_basis_gap_from_p1_ledger_against_inverter_evaluation_path():
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.accounting import (
+        StepFlow,
+        net_return,
+    )
+
+    price = (0.30, 0.05)
+    t0 = datetime(2026, 3, 1, 10, 0, tzinfo=UTC)
+
+    def step(baseline):
+        return StepFlow(
+            t0, 0.25, 0.8, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, baseline_load_kwh=baseline
+        )
+
+    # Idle battery; the inverter house load reads 0.2 kWh below the P1 import.
+    ledger = net_return([step(1.0)], [price], 0.0, 2.0, 0.0)  # P1 basis
+    evaluation = net_return([step(None)], [price], 0.0, 2.0, 0.0)  # inverter basis
+    row = _row(
+        date(2026, 3, 1),
+        evaluation=_ev(realised=-evaluation.total_eur),
+        **_extras(cash_saving_eur=ledger.import_saving_eur + ledger.export_gain_eur),
+    )
+    assert row.cash_saving_eur == pytest.approx(0.0)
+    assert row.delta_basis_gap_eur == pytest.approx(0.2 * price[0])

@@ -442,6 +442,8 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 
 `last_7_days` is een venster van 7 KALENDERdata dat eindigt op de nieuwste afgesloten dag: een datum zonder rij is een gat en telt niet mee. Een waarde die geen enkele dag kan geven is `null`, nooit 0.
 
+`finance_days.baseline_meter_basis_by_day` koppelt elke verzegelde dag aan de meterbasis van de baseline zonder batterij: `p1` (de P1-meter) voor dagen die na de wijziging zijn verzegeld, `null` voor eerdere dagen.
+
 `finance_days.recurring_faults` markeert uitvoeringsfouten die terugkomen:
 
 | Veld | Betekenis |
