@@ -55,6 +55,7 @@ EXPECTED_KEYS = (
     "entity.sensor.ng_decision_reason.state.blocked_unconfirmed_tariffs",
     "entity.sensor.ng_decision_reason.state.reserve_recovery_buy",
     "entity.sensor.ng_decision_reason.state.precautionary_buy_blocked",
+    "entity.sensor.ng_decision_reason.state.purchase_without_reason",
     "entity.sensor.ng_decision_reason.state.reserve_source_fresh",
     "entity.sensor.ng_decision_reason.state.reserve_source_last_good",
     "entity.sensor.ng_decision_reason.state.reserve_source_fallback",

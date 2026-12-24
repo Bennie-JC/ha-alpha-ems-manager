@@ -215,6 +215,7 @@ from .const import (
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
+    PurchaseClass,
     canonical_reserve_reason,
 )
 from .coordinator import AlphaEmsCoordinator
@@ -251,6 +252,7 @@ from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
     DecisionExplanation,
     explain_native_mode,
+    explain_refused_charge,
 )
 from .ems.insight.destination_explainer import (
     DestinationExplanation,
@@ -584,11 +586,50 @@ def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
     if row is None:
         return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
+    if _refused_charge_decision(coordinator) is not None:
+        return "hold"
     modelled = _modelled_current_action(coordinator)
     effective = modelled if modelled is not None else advice_action(row.action)
     if _held_overrides(coordinator, effective):
         return "hold"
     return effective
+
+
+def _refused_charge_decision(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[QuarterDecision, str] | None:
+    """The frozen decision and its displayed reason when execution refused a charge.
+
+    Only while the LP row of the current quarter is a charge and the decision is a
+    hold with the blocked purchase class. ``refusal`` is ``None`` for the tiny
+    top-up, so the reason is ``decision.refusal or decision.reason``. Display only.
+    """
+    if _lp_not_steering(coordinator):
+        return None
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    if row is None or row.action != ACTION_CHARGE:
+        return None
+    decision = _quarter_decision(coordinator)
+    if (
+        decision is None
+        or decision.action != "hold"
+        or decision.purchase_class is not PurchaseClass.PRECAUTIONARY_BLOCKED
+    ):
+        return None
+    return decision, str(decision.refusal or decision.reason)
+
+
+def _lp_row_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The raw LP row beside a refused charge: ``lp_row_action``, top-up in kWh."""
+    if _refused_charge_decision(coordinator) is None:
+        return {}
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    return {
+        "lp_row_action": row.action,
+        "planned_top_up_kwh": _round(row.battery_kwh, BATTERY_KWH_PRECISION),
+    }
 
 
 def _held_overrides(coordinator: AlphaEmsCoordinator, action: str | None) -> bool:
@@ -605,6 +646,9 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
         return blocked
     if _lp_not_steering(coordinator):
         return "lp_not_steering"
+    refused = _refused_charge_decision(coordinator)
+    if refused is not None:
+        return refused[1] if refused[1] in REASON_KEYS else None
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
@@ -645,7 +689,13 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
     if _lp_not_steering(coordinator):
         return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
-    return found if isinstance(found, DecisionExplanation) else None
+    found = found if isinstance(found, DecisionExplanation) else None
+    refused = _refused_charge_decision(coordinator)
+    if refused is not None and found is not None:
+        return explain_refused_charge(
+            refused[1], tariffs_confirmed=found.tariffs_confirmed
+        )
+    return found
 
 
 def _decision_language(coordinator: AlphaEmsCoordinator) -> str:
@@ -679,6 +729,7 @@ def _ng_decision_explanation_attributes(
     decision = _quarter_decision(coordinator)
     return {
         **gate_attrs,
+        **_lp_row_attributes(coordinator),
         "action": found.action,
         "benefit_eur": found.benefit_eur,
         "alternative": found.alternative,
@@ -1659,6 +1710,7 @@ def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return {
         "planned_battery_kw": None if held else _self_consume_power_kw(coordinator),
         "held_at_reserve": held,
+        **_lp_row_attributes(coordinator),
     }
 
 
@@ -1742,6 +1794,8 @@ def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     if coordinator.lp_plan_view() is not None:
         # Under the LP the DP outcome is not consulted (#534): the execution
         # view first, else the action of the current LP step.
+        if _refused_charge_decision(coordinator) is not None:
+            return ECONOMIC_ACTION_IDLE
         row_action = _lp_current_row_action(coordinator)
         view = _executing_view(coordinator)
         action = row_action
@@ -1787,6 +1841,7 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
             **meta,
         }
     view = _executing_view(coordinator)
+    refused = _refused_charge_decision(coordinator)
     return {
         "owned": bool(view.get("owned")),
         "mode": view.get("mode"),
@@ -1799,7 +1854,10 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "started_at": view.get("started_at"),
         "capability_action": None,
         **_lp_current_row_flows_kw(coordinator),
-        "execution_blocked_reason": _economic_blocked_reason(coordinator),
+        "execution_blocked_reason": (
+            _economic_blocked_reason(coordinator) if refused is None else refused[1]
+        ),
+        **_lp_row_attributes(coordinator),
         **meta,
     }
 
