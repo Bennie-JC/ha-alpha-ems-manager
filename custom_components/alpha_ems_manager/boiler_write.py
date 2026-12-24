@@ -259,6 +259,52 @@ def _fallback_due(
     return (now - state.last_written_at).total_seconds() >= BOILER_WRITE_TTL_S
 
 
+async def _call_set_temperature(
+    hass: Any, data: dict[str, Any]
+) -> tuple[str, str] | None:
+    """The one ``water_heater.set_temperature`` call; never raises.
+
+    Returns None on success, else ``(status, detail)``.
+    """
+    try:
+        async with asyncio.timeout(WRITE_TIMEOUT_S):
+            await hass.services.async_call(
+                "water_heater", "set_temperature", data, blocking=True
+            )
+    except TimeoutError:
+        _LOGGER.warning("Boiler setpoint write timed out")
+        return TIMEOUT, "timeout"
+    except Exception as err:  # never raise out of the cycle
+        _LOGGER.warning("Boiler setpoint write failed: %s", type(err).__name__)
+        return FAILED, type(err).__name__
+    return None
+
+
+async def async_send_base_setpoint(
+    hass: Any, entity_id: str | None, base_c: Any
+) -> WriteResult:
+    """Send the base setpoint once, for a removed entry; never raises.
+
+    Standalone (no write state: removal deletes it). The caller captured the
+    permission at unload. The value is capped at ``BOILER_SETPOINT_MAX_C``; an
+    unavailable or missing boiler skips the write. No read-back.
+    """
+    try:
+        if not entity_id or _num(base_c) is None:
+            return WriteResult(SKIPPED, "no_target")
+        actuator = BoilerActuator(hass, entity_id)
+        if not actuator.capability_available():
+            return WriteResult(SKIPPED, BLOCKER_CAPABILITY_NOT_AVAILABLE)
+        value = min(round(float(base_c) * 2.0) / 2.0, BOILER_SETPOINT_MAX_C)
+        data: dict[str, Any] = {"entity_id": entity_id, "temperature": value}
+    except Exception:
+        return WriteResult(SKIPPED, BLOCKER_CAPABILITY_NOT_AVAILABLE)
+    failure = await _call_set_temperature(hass, data)
+    if failure is not None:
+        return WriteResult(failure[0], failure[1], data)
+    return WriteResult(WRITTEN, None, data)
+
+
 async def async_write_boiler_setpoint(
     hass: Any,
     value_c: Any,
@@ -315,17 +361,9 @@ async def async_write_boiler_setpoint(
         return _result(state, WriteResult(SKIPPED, BLOCKER_CAPABILITY_NOT_AVAILABLE))
     rounded = command.value
     data: dict[str, Any] = {"entity_id": command.target, "temperature": rounded}
-    try:
-        async with asyncio.timeout(WRITE_TIMEOUT_S):
-            await hass.services.async_call(
-                "water_heater", "set_temperature", data, blocking=True
-            )
-    except TimeoutError:
-        _LOGGER.warning("Boiler setpoint write timed out")
-        return _result(state, WriteResult(TIMEOUT, "timeout", data))
-    except Exception as err:  # never raise out of the cycle
-        _LOGGER.warning("Boiler setpoint write failed: %s", type(err).__name__)
-        return _result(state, WriteResult(FAILED, type(err).__name__, data))
+    failure = await _call_set_temperature(hass, data)
+    if failure is not None:
+        return _result(state, WriteResult(failure[0], failure[1], data))
     try:
         observed = actuator.verify([command], actuator.read_state())
     except Exception:

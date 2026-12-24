@@ -275,6 +275,7 @@ LAST_RELOAD_REASON_DATA_KEY: Final = f"{DOMAIN}_last_reload_reason"
 #: In-memory hand-over of the coordinator of an unloaded entry that kept a
 #: financial reserve raise, so ``async_remove_entry`` can release it.
 PENDING_RELEASE_DATA_KEY: Final = f"{DOMAIN}_pending_release"
+PENDING_BOILER_RELEASE_KEY: Final = f"{DOMAIN}_pending_boiler_release"
 
 #: Own file for the published day-ahead price days (one document per entry).
 PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
