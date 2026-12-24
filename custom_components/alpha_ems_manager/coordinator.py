@@ -9072,14 +9072,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_booking_row(
                 quarter.quarter_start, 0.0, BOOKING_SKIP_NO_OWNERSHIP
             )
-            try:
-                self._note_charge_not_started(
-                    CHARGE_NOT_STARTED_NO_OWNERSHIP,
-                    quarter.quarter_start,
-                    self._read_soc_percent(),
-                )
-            except Exception:  # diagnostics must never stop the booking
-                _LOGGER.debug("Charge-not-started record failed", exc_info=True)
+            # Only a grid-charge quarter planned a charge that could fail to start.
+            if quarter.intent == EXECUTION_INTENT_GRID_CHARGE:
+                try:
+                    self._note_charge_not_started(
+                        CHARGE_NOT_STARTED_NO_OWNERSHIP,
+                        quarter.quarter_start,
+                        self._read_soc_percent(),
+                    )
+                except Exception:  # diagnostics must never stop the booking
+                    _LOGGER.debug("Charge-not-started record failed", exc_info=True)
         if self._quarter_progress_unknown or getattr(self, "_restart_resumed", False):
             # A restart lost a quarter of this campaign. The total is no longer a
             # measurement, and saying so is the honesty guard that outranks even a
