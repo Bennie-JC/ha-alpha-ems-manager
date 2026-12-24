@@ -92,6 +92,9 @@ EXTRA_FIELDS = (
     # ``cash_saving + actual_net_cost``: a delta against a delta (see
     # ``delta_basis_gap``).
     "delta_basis_gap_eur",
+    # ``net_result + actual_net_cost``: the two day results of one day on one
+    # basis, named (see ``day_path_gap``).
+    "day_path_gap_eur",
     "stored_value_eur",
     "net_result_eur",
     # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
@@ -144,6 +147,7 @@ REASON_NO_INPUT = "no_input"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
     "baseline_gap_eur",
+    "day_path_gap_eur",
     "sum_check_diff_eur",
     "soc_start_kwh",
     "soc_end_kwh",
@@ -219,6 +223,13 @@ class FinanceDay:
     #: return. It collects the wear term, the stored-value term and the
     #: house-load versus evaluation-path difference.
     delta_basis_gap_eur: float | None = None
+    #: ``net_result_eur + actual_net_cost_eur`` (None when either is unknown): the
+    #: sealed LP day minus the evaluation path, both as a net return. Deliberate
+    #: terms only: the wear basis (sealed wear on the battery meter, evaluation
+    #: wear on the SoC steps) and the stored-value rate (live price while the day
+    #: is open, sealed rate after). Information only, in no sum; rows written
+    #: before the field decode ``None``.
+    day_path_gap_eur: float | None = None
     #: Sealed LP day: value of the change in stored energy.
     stored_value_eur: float | None = None
     #: Sealed LP day total (a return, not a cost).
@@ -457,6 +468,22 @@ def delta_basis_gap(
     return cash_saving + actual_net_cost
 
 
+def day_path_gap(
+    net_result: float | None,
+    actual_net_cost: float | None,
+) -> float | None:
+    """``net_result + actual_net_cost``, else ``None``.
+
+    ``actual_net_cost_eur`` is the negative of the evaluation-path net return, so
+    the result is ``net_result - net_return_evaluation``. Cash flows and the
+    conversion loss are identical in both paths and cancel; what remains is the
+    wear-basis term and the stored-value-rate term (FINANCIAL_DEFINITIONS.md).
+    """
+    if net_result is None or actual_net_cost is None:
+        return None
+    return net_result + actual_net_cost
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -526,6 +553,9 @@ def build_day_row(
         "baseline_gap_eur": None,
         "delta_basis_gap_eur": delta_basis_gap(
             _finite(cash_saving_eur), values["actual_net_cost_eur"]
+        ),
+        "day_path_gap_eur": day_path_gap(
+            _finite(net_result_eur), values["actual_net_cost_eur"]
         ),
         "soc_start_kwh": _finite(soc_start_kwh),
         "soc_end_kwh": _finite(soc_end_kwh),
