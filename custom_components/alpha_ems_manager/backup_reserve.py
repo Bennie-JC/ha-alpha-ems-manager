@@ -472,6 +472,8 @@ class BackupReserveWriter:
         #: The raise being handled came from storage (source ``restore``).
         self._write_from_restore = False
         self._restored_until_utc: float | None = None
+        #: The restored raise has not yet met a valid plan round (#3805).
+        self._restoration_open = False
         #: Plan-less renewals of the restored hold (0 or 1, persisted); reset when
         #: the hold ends, is released or is refreshed by a plan (#3798).
         self._fin_renewals = 0
@@ -672,6 +674,7 @@ class BackupReserveWriter:
         )
         self._restored_target = float(target)
         self._restored_until_utc = until_utc
+        self._restoration_open = True
         renewals = raw.get("financial_renewals")
         self._fin_renewals = (
             1
@@ -707,6 +710,20 @@ class BackupReserveWriter:
         if not 0 < left <= FINANCIAL_MAX_RAISE_S:
             return None
         return self._restored_target, self._restored_until_utc
+
+    def financial_is_restoration(self, now_utc: float) -> bool:
+        """Whether the raise in hand is a restoration after a restart (#3805).
+
+        Read only. True while ``restored_hold(now_utc)`` is valid and no plan
+        round has been evaluated since the restore. The status is short-lived:
+        the coordinator ends it (``end_restoration``) once the first valid plan
+        round has been judged, and it ends when the stored end passes.
+        """
+        return self._restoration_open and self.restored_hold(now_utc) is not None
+
+    def end_restoration(self) -> None:
+        """End the restoration status after the first evaluated plan round."""
+        self._restoration_open = False
 
     def renew_restored_hold(
         self, now_utc: float, anchor_utc: float | None = None
