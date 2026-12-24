@@ -5043,6 +5043,7 @@ class ShadowRunner:
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
+                **self._shadow_peak_sum(plan, problem, limit),
                 actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
@@ -5075,6 +5076,17 @@ class ShadowRunner:
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_peak_sum(
+        plan: Any, problem: Any, limit: float | None
+    ) -> dict[str, Any]:
+        """Shadow peak of car + battery + house; diagnostics only, never raises."""
+        try:
+            return sj.peak_sum(plan, problem, limit)
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow peak sum failed", exc_info=True)
             return {}
 
     @staticmethod
