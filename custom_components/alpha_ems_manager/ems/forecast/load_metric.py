@@ -29,6 +29,17 @@ DOUBLE_COUNT_RATIO_CENTRE = 1.0
 DOUBLE_COUNT_TOLERANCE = 0.05
 #: Fewest days with a ratio before the double-count check gives a verdict.
 DOUBLE_COUNT_MIN_DAYS = 3
+#: Fewest quarters, on a 96-quarter day, that LP and realised load must both
+#: cover before an alignment day counts (a restart gap may drop the rest).
+ALIGNMENT_MIN_COVERAGE_QUARTERS = 88
+_ALIGNMENT_REFERENCE_QUARTERS = 96
+
+
+def min_quarters_for_day(full: int) -> int:
+    """Fewest covered quarters for a day of ``full`` quarters (92/96/100)."""
+    needed = -(-full * ALIGNMENT_MIN_COVERAGE_QUARTERS // _ALIGNMENT_REFERENCE_QUARTERS)
+    return max(1, min(full, needed))
+
 
 LEADING_BASIS = "base_load"
 BASIS_DEFINITION = (
