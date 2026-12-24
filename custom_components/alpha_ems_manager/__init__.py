@@ -34,6 +34,7 @@ from homeassistant.util import dt as dt_util
 
 from .airco_write import restore_airco_units
 from .boiler_sources import mapped_role_boiler_sources
+from .boiler_write import async_send_base_setpoint
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_ENERGY_ENTITY,
@@ -54,6 +55,7 @@ from .const import (
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     LEGACY_UNTOUCHED_WEAR_DEFAULT,
+    PENDING_BOILER_RELEASE_KEY,
     PENDING_RELEASE_DATA_KEY,
     PLATFORMS,
     RELOAD_TOKEN_DATA_KEY,
@@ -617,6 +619,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     _clear_reserve_enforcement_notice(hass)
     # A reload must not leave a pending release behind.
     hass.data.get(PENDING_RELEASE_DATA_KEY, {}).pop(entry.entry_id, None)
+    # A reload never writes: drop the parked boiler release of this entry.
+    hass.data.get(PENDING_BOILER_RELEASE_KEY, {}).pop(entry.entry_id, None)
     attach_log_handler()
     config = SourceConfig.from_entry(entry)
 
@@ -878,6 +882,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
             await coordinator.async_release_boiler_setpoint()
         else:
             kept = await coordinator.async_keep_financial_reserve() is True
+            # In memory only: a removal of this entry sends the base setpoint.
+            boiler_record = coordinator.ems_shadow.boiler_release_record(
+                coordinator, dt_util.now()
+            )
+            if boiler_record is not None:
+                hass.data.setdefault(PENDING_BOILER_RELEASE_KEY, {})[entry.entry_id] = (
+                    boiler_record
+                )
         # Cheap insurance. Recent cores register this themselves, but on the
         # declared minimum a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
@@ -951,6 +963,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     if pending is not None:
         # Before any store removal; best effort, never raises.
         await pending.async_release_financial_reserve(path="released_on_remove")
+    boiler = hass.data.get(PENDING_BOILER_RELEASE_KEY, {}).pop(entry.entry_id, None)
+    if boiler is not None and boiler.get("permitted") is True:
+        # Best effort and bounded; never raises.
+        await async_send_base_setpoint(hass, boiler["entity"], boiler["base_c"])
     _clear_fqp_notice(hass)
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()

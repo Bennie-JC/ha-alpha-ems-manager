@@ -31,8 +31,10 @@ from .airco_write import (
 from .backup_reserve import reserve_holds_soc
 from .boiler_write import (
     VERIFY_TOLERANCE_C,
+    WRITE,
     BoilerWriteState,
     async_write_boiler_setpoint,
+    boiler_write_decision,
     read_setpoint_c,
     resolve_boiler_entity,
 )
@@ -40,12 +42,14 @@ from .const import (
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_OUTDOOR_RANGE_C,
+    BOILER_ABOVE_BAND_MIN_CONFIDENCE,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
     BOILER_HEAT_KWH_EL_PER_K_MAX,
     BOILER_HEAT_KWH_EL_PER_K_MIN,
+    BOILER_HEATUP_BANDS_KEY,
     BOILER_LEGIONELLA_EXTRA_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
@@ -73,7 +77,9 @@ from .const import (
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_STAGE,
     CONF_EV_LIMIT_READBACK_ENTITY,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_STEERING,
@@ -89,6 +95,7 @@ from .const import (
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
     DEFAULT_EV_CONTROL_STAGE,
+    DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
@@ -401,6 +408,7 @@ from .ems_bridge import (
     ev_phase_indices,
     evidence_days_for,
     holding_benefit_report,
+    phase_limit_from_amps,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
     shadow_joint_problem,
@@ -651,6 +659,30 @@ def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | Non
     )
 
 
+def _learned_above_band_factor(coordinator: Any) -> float | None:
+    """Learned extra electricity share per K above the band, else ``None``.
+
+    ``high / low - 1`` of the learned band heat-up values, clamped to [0, 1];
+    ``None`` unless both values exist with enough confidence.
+    """
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_HEATUP_BANDS_KEY) if isinstance(extra, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    values = []
+    for name in ("low", "high"):
+        band = entry.get(name)
+        if not isinstance(band, dict):
+            return None
+        value, conf = _num(band.get("heat_kwh_el_per_k")), _num(band.get("confidence"))
+        if value is None or value <= 0 or conf is None:
+            return None
+        if conf < BOILER_ABOVE_BAND_MIN_CONFIDENCE:
+            return None
+        values.append(value)
+    return min(1.0, max(0.0, values[1] / values[0] - 1))
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -774,6 +806,7 @@ def _boiler_build(
         legionella_by_step=by_step,
         power_max_kw_by_step=by_power,
         heat_kwh_el_per_k=learned_heat,
+        above_band_factor=_learned_above_band_factor(coordinator),
     )
 
 
@@ -5043,6 +5076,41 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("Boiler setpoint release failed", exc_info=True)
 
+    def boiler_release_record(self, coordinator: Any, now: datetime) -> dict | None:
+        """Minimal in-memory record for a later removal of the entry, or None.
+
+        Only when the EMS last wrote a setpoint above base and the usual boiler
+        gates allow a write now (permission is captured here); never raises.
+        """
+        try:
+            base_c = self._boiler_base_c
+            written_c = self.boiler_write.last_written_c
+            if base_c is None or written_c is None or written_c <= base_c:
+                return None
+            options = ev_options(coordinator)
+            decision = boiler_write_decision(
+                base_c,
+                options,
+                control_mode=coordinator.control_mode,
+                ownership=Decision.WRITE,
+            )
+            if decision.status != WRITE:
+                return None
+            entity = resolve_boiler_entity(
+                coordinator.hass, options[CONF_BOILER_DEVICE]
+            )
+            if entity is None:
+                return None
+            return {
+                "entity": entity,
+                "base_c": base_c,
+                "permitted": True,
+                "written_c": written_c,
+            }
+        except Exception:
+            _LOGGER.debug("Boiler release record failed", exc_info=True)
+            return None
+
     def _airco_intent_for(
         self, now: datetime, outcome: Any, inputs: Any
     ) -> AircoIntent | None:
@@ -5272,6 +5340,20 @@ class ShadowRunner:
             return None
         return float(statistics.median(samples))
 
+    def _ev_limit_lowered_by_ems(self, options: Mapping[str, Any]) -> bool:
+        """The last limit the EMS wrote is below the configured maximum current.
+
+        Read from the write state, which is restored after a restart.
+        """
+        written = self.ev_write.last_written
+        if written is None:
+            return False
+        try:
+            max_a = float(options.get(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A))
+        except (TypeError, ValueError):
+            return False
+        return min(written) < max_a
+
     def _observe_plug(self, state: Any, options: Any, now: datetime) -> None:
         """Compare the charger and the car plug state; informational only."""
         charger = state.connected if state is not None else None
@@ -5313,10 +5395,18 @@ class ShadowRunner:
                     record(now, state.connected, healthy_power, healthy_soc)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
+                lowered = self._ev_limit_lowered_by_ems(options)
+                if lowered:
+                    # Our own lower limit shapes the measured power: forget it so
+                    # the median is measured afresh once the limit is raised.
+                    self._ev_power_samples.clear()
                 state = replace(
                     state,
                     charge_now=bool(getattr(coordinator, "ev_charge_now", False)),
-                    power_median_kw=self._ev_power_median(state, options),
+                    limit_lowered_by_ems=lowered,
+                    power_median_kw=(
+                        None if lowered else self._ev_power_median(state, options)
+                    ),
                     delivered_kwh=self._ev_energy.update(
                         now,
                         state.running_since if state.charging_now else None,
@@ -5704,7 +5794,10 @@ class ShadowRunner:
                     import_limit_source=sj.limit_source(limit),
                 )
                 return
-            problem = shadow_joint_problem(base, spec, rows, limit)
+            phase_limit = phase_limit_from_amps(
+                ev_options(coordinator).get(CONF_GRID_CONNECTION_A_PER_PHASE)
+            )
+            problem = shadow_joint_problem(base, spec, rows, limit, phase_limit)
             plan = await coordinator.hass.async_add_executor_job(
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
@@ -5715,6 +5808,7 @@ class ShadowRunner:
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
                 **self._shadow_peak_sum(plan, problem, limit),
+                **self._shadow_phase_binding(plan, problem),
                 actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
@@ -5749,6 +5843,15 @@ class ShadowRunner:
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_phase_binding(plan: Any, problem: Any) -> dict[str, Any]:
+        """Quarters with a binding phase row; diagnostics only, never raises."""
+        try:
+            return sj.phase_limit_binding(plan, problem)
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow phase binding failed", exc_info=True)
             return {}
 
     @staticmethod

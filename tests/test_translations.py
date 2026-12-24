@@ -324,6 +324,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # Trading and battery economics; the supplier and tariff fields are on `supplier`.
     "economics": [
         "max_export_kw",
+        "grid_connection_a_per_phase",
         "allow_grid_charging",
         "allow_battery_export",
         "battery_investment_eur",
@@ -340,6 +341,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "pv_investment_eur",
         "heat_pump_investment_eur",
         "clear_max_export_kw",
+        "clear_grid_connection_a_per_phase",
         "clear_battery_investment_eur",
         "clear_battery_subsidy_eur",
         "clear_other_one_time_credit_eur",

@@ -275,6 +275,7 @@ LAST_RELOAD_REASON_DATA_KEY: Final = f"{DOMAIN}_last_reload_reason"
 #: In-memory hand-over of the coordinator of an unloaded entry that kept a
 #: financial reserve raise, so ``async_remove_entry`` can release it.
 PENDING_RELEASE_DATA_KEY: Final = f"{DOMAIN}_pending_release"
+PENDING_BOILER_RELEASE_KEY: Final = f"{DOMAIN}_pending_boiler_release"
 
 #: Own file for the published day-ahead price days (one document per entry).
 PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
@@ -1372,12 +1373,16 @@ DEFAULT_BOILER_T_MAX_C: Final = 60
 #: Boiler LP: heat stored above the efficient band costs extra electricity.
 #: The factor is the extra electricity share per K above the band, a default
 #: from the typical heat-pump COP loss of about 3 % per K of sink temperature;
-#: the learned value replaces it later.
+#: a confident learned value (``high / low - 1`` of the band heat-up values)
+#: replaces it.
 BOILER_EFFICIENT_BAND_C: Final = 55.0
 # Seconds after an own boiler write during which the read-back setpoint is not
 # compared (the cloud attribute can lag behind the write).
 BOILER_READBACK_GRACE_S: Final = 300.0
 BOILER_ABOVE_BAND_DEFAULT_FACTOR: Final = 0.03
+#: Minimum confidence of both learned band values before the learned above-band
+#: factor replaces the default.
+BOILER_ABOVE_BAND_MIN_CONFIDENCE: Final = 0.5
 MIN_BOILER_POWER_MAX_KW: Final = 0.5
 MAX_BOILER_POWER_MAX_KW: Final = 10.0
 MIN_BOILER_VOLUME_L: Final = 50
@@ -3259,6 +3264,11 @@ ROI_UNAVAILABLE_REASONS: Final = (
 CONF_GRID_CHARGE_BUDGET_KWH: Final = "grid_charge_budget_kwh"
 #: Optional site export limit, in kW at the meter. Empty means no limit.
 CONF_MAX_EXPORT_KW: Final = "max_export_kw"
+#: Optional grid connection value per phase, in A (three phases). Empty means no
+#: per-phase limit. Only the shadow joint solve reads it; the executed LP never does.
+CONF_GRID_CONNECTION_A_PER_PHASE: Final = "grid_connection_a_per_phase"
+#: Assumed phase voltage that turns the connection value into a kW limit.
+GRID_PHASE_VOLTAGE_V: Final = 230.0
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0

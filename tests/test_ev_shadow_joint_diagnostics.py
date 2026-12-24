@@ -104,6 +104,7 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "import_limit_hint": None,
         "peak_sum_max_kw": None,
         "quarters_above_limit": None,
+        "phase_limit_binding_quarters": None,
         "joint": {
             "cost_eur": None,
             "kwh": None,
@@ -171,6 +172,13 @@ def test_unknown_import_limit_renders_null_and_unknown():
     block = shadow_joint_block(res)
     assert block["import_limit_kw"] is None
     assert block["import_limit_source"] == "unknown"
+    json.dumps(block)
+
+
+def test_phase_limit_binding_quarters_render():
+    res = sj.ShadowJointResult(status="ok", phase_limit_binding_quarters=3)
+    block = shadow_joint_block(res)
+    assert block["phase_limit_binding_quarters"] == 3
     json.dumps(block)
 
 
