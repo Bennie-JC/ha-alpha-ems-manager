@@ -639,9 +639,11 @@ from .ems.ev.const import (
     COUNTER_DELTA_REASON_ENERGY_ENTITY_UNSET,
     COUNTER_DELTA_REASON_NO_READING_TODAY,
 )
+from .ems.ev.plan_compare import PLAN_KEYS
 from .ems.ev.sessions import (
     MIN_CHARGING_KW,
     ChargeSession,
+    attach_plan_snapshots,
     attach_windows,
     fold_sessions,
     merge_sessions,
@@ -3094,6 +3096,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_power_points: list[tuple[datetime, float]] = []
         self._ev_soc_points: list[tuple[datetime, float]] = []
         self._ev_pending: list[ChargeSession] = []
+        #: First shadow plan of each plug-in window (P-1869 plan dict), keyed by
+        #: the ISO ``plug_in``, kept until the folded session consumes it.
+        self._ev_plan_snapshots: dict[str, dict[str, Any]] = {}
         self._ev_saved_payload: tuple[Any, ...] | None = None
         #: Measured PV generation, integrated on the same machinery as the other
         #: two. Present only when a PV source is configured. Its output is
@@ -4494,6 +4499,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sessions, snapshot = await self._ev_session_store.async_load_state()
         self.ev_sessions = sessions
         self._ev_tracker = ConnectionTracker.from_snapshot(snapshot)
+        self._ev_plan_snapshots = (
+            await self._ev_session_store.async_load_plan_snapshots()
+        )
         self._ev_saved_payload = self._ev_payload_key()
         self._start_register_probe()
         await self.runtime_store.async_load()
@@ -12895,7 +12903,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             tuple(repr(s.to_dict()) for s in self.ev_sessions),
             # ``last`` moves every cycle and is not worth a write on its own.
             repr({k: v for k, v in self._ev_tracker.snapshot().items() if k != "last"}),
+            repr(self._ev_plan_snapshots),
         )
+
+    def note_ev_plan(self, plan: Mapping[str, Any] | None) -> None:
+        """Keep the first shadow plan of the open plug-in window (never raises).
+
+        ``plan`` is the ``PLAN_KEYS`` dict of ``plan_snapshot_from_side``. It is
+        stored only while the open window has a known ``plug_in`` and no
+        snapshot exists for it, so later cycles never overwrite it. Shadow only:
+        no service call; the save goes through the existing session store.
+        """
+        try:
+            window = self._ev_tracker.open_window()
+            if not plan or window is None or window.plug_in is None:
+                return
+            key = window.plug_in.isoformat()
+            if key in self._ev_plan_snapshots:
+                return
+            self._ev_plan_snapshots[key] = {k: plan.get(k) for k in PLAN_KEYS}
+            while len(self._ev_plan_snapshots) > EV_PENDING_LIMIT:
+                del self._ev_plan_snapshots[next(iter(self._ev_plan_snapshots))]
+        except Exception:
+            _LOGGER.debug("EV plan snapshot failed", exc_info=True)
 
     @callback
     def record_ev_connection(
@@ -12941,6 +12971,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             attached = attach_windows(
                 pending, self._ev_tracker.windows, [], self._ev_tracker.open_window()
             )
+            # Before ``_ev_pending`` is set: the pending copy and the merge input
+            # both carry the plan, and a snapshot is consumed only when used.
+            attached, self._ev_plan_snapshots = attach_plan_snapshots(
+                attached, self._ev_plan_snapshots
+            )
             # A closed window cannot improve later: only unplug-less runs wait.
             self._ev_pending = [s for s in attached if s.unplug is None][
                 -EV_PENDING_LIMIT:
@@ -12952,7 +12987,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._ev_saved_payload = key
                 self.hass.async_create_task(
                     self._ev_session_store.async_save_sessions(
-                        merged, self._ev_tracker.snapshot()
+                        merged,
+                        self._ev_tracker.snapshot(),
+                        dict(self._ev_plan_snapshots),
                     )
                 )
         except Exception:

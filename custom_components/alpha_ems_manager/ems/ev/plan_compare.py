@@ -7,13 +7,14 @@ kept on ``ChargeSession.plan`` with the figures of the session record.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
-from datetime import datetime
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from ..insight.ev_metrics import (
     UNKNOWN_NO_PLAN,
     actual_session_charge_basis,
+    price_plan_kw,
 )
 from .const import HEALTH_OK
 
@@ -56,6 +57,59 @@ def _time(value: Any) -> str | None:
     except ValueError:
         return None
     return value
+
+
+def plan_snapshot_from_side(
+    side_kw: Sequence[float] | None,
+    prices: Sequence[float | None] | None,
+    quarter_start: datetime,
+    need_kwh_per_pct: float | None,
+    source: str | None,
+    step_hours: float = 0.25,
+) -> dict[str, Any]:
+    """The ``PLAN_KEYS`` dict of a shadow side plan (grid-side kW per quarter).
+
+    Pure. Quarter ``i`` starts at ``quarter_start + i * step_hours``; it is
+    planned when ``side_kw[i] > 0``. ``duration_min`` counts charging time only
+    (gaps are not counted). A planned quarter without a finite price makes only
+    ``cost_eur`` unknown (``no_price``); an empty or all-zero plan makes every
+    figure ``None`` (``no_plan``). Never 0 for an unknown figure.
+    """
+    out: dict[str, Any] = dict.fromkeys(PLAN_KEYS)
+    out["plan_source"] = "side"
+    out["kwh_per_pct_source"] = source if isinstance(source, str) and source else None
+    if (
+        isinstance(need_kwh_per_pct, (int, float))
+        and not isinstance(need_kwh_per_pct, bool)
+        and math.isfinite(need_kwh_per_pct)
+        and need_kwh_per_pct > 0
+    ):
+        out["kwh_per_pct"] = float(need_kwh_per_pct)
+    try:
+        kw = [float(v) for v in side_kw or ()]
+        ok = math.isfinite(step_hours) and step_hours > 0
+    except (TypeError, ValueError):
+        kw, ok = [], False
+    planned = [i for i, v in enumerate(kw) if math.isfinite(v) and v > 0]
+    if not ok or not planned:
+        out["unknown_reason"] = UNKNOWN_NO_PLAN
+        return out
+    step = timedelta(hours=step_hours)
+    kwh = sum(kw[i] for i in planned) * step_hours
+    out.update(
+        kwh=round(kwh, 4),
+        max_kw=max(kw[i] for i in planned),
+        avg_kw=round(kwh / (len(planned) * step_hours), 4),
+        start=(quarter_start + planned[0] * step).isoformat(),
+        end=(quarter_start + (planned[-1] + 1) * step).isoformat(),
+        duration_min=round(len(planned) * step_hours * 60, 4),
+    )
+    priced = price_plan_kw(
+        [kw[i] if i in planned else 0.0 for i in range(len(kw))], prices, step_hours
+    )
+    out["cost_eur"] = priced["cost_eur"]
+    out["unknown_reason"] = priced["unknown_reason"]
+    return out
 
 
 def sanitize_plan(raw: Any) -> dict[str, Any] | None:

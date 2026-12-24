@@ -119,3 +119,63 @@ def test_session_actual_cost_wrapper() -> None:
     assert basis == "weighted"
     assert session_actual_cost(s, None)[0] is None
     assert session_actual_cost(None, prices) == (None, None)
+
+
+# --- plan_snapshot_from_side (P-1872) -------------------------------------
+
+from custom_components.alpha_ems_manager.ems.ev.plan_compare import (  # noqa: E402
+    PLAN_KEYS,
+    plan_snapshot_from_side,
+)
+
+Q = datetime(2026, 12, 23, 22, 15)
+SIDE_KW = (0, 0, 4, 11, 0, 11, 5)
+SIDE_PRICES = (0.30, 0.30, 0.10, 0.20, 0.40, 0.10, 0.30)
+
+
+def test_snapshot_from_side_figures_and_keys() -> None:
+    snap = plan_snapshot_from_side(SIDE_KW, SIDE_PRICES, Q, 1.1, "learned", 0.25)
+    assert set(snap) == set(PLAN_KEYS)
+    assert snap["kwh"] == pytest.approx(7.75)
+    assert snap["max_kw"] == 11
+    assert snap["avg_kw"] == pytest.approx(7.75)
+    assert snap["start"] == (Q + timedelta(minutes=30)).isoformat()
+    assert snap["end"] == (Q + timedelta(minutes=105)).isoformat()
+    assert snap["duration_min"] == 60
+    assert snap["cost_eur"] == pytest.approx(1.30)
+    assert snap["kwh_per_pct"] == 1.1
+    assert snap["kwh_per_pct_source"] == "learned"
+    assert snap["plan_source"] == "side"
+    assert snap["unknown_reason"] is None
+
+
+@pytest.mark.parametrize(
+    "prices",
+    [
+        (0.3, 0.3, 0.1, 0.2, 0.4, None, 0.3),
+        (0.3, 0.3, 0.1, 0.2),
+        (0.3, 0.3, 0.1, 0.2, 0.4, float("nan"), 0.3),
+    ],
+)
+def test_snapshot_missing_price_only_makes_cost_unknown(prices) -> None:
+    snap = plan_snapshot_from_side(SIDE_KW, prices, Q, None, "model")
+    assert snap["cost_eur"] is None
+    assert snap["unknown_reason"] == "no_price"
+    assert snap["kwh"] == pytest.approx(7.75)
+    assert snap["duration_min"] == 60
+    assert snap["kwh_per_pct"] is None
+
+
+def test_snapshot_price_gap_on_unplanned_quarter_is_fine() -> None:
+    prices = (None, None, 0.1, 0.2, None, 0.1, 0.3)
+    snap = plan_snapshot_from_side(SIDE_KW, prices, Q, 0.0, "model")
+    assert snap["cost_eur"] == pytest.approx(1.30)
+    assert snap["kwh_per_pct"] is None
+
+
+@pytest.mark.parametrize("kw", [(), (0, 0, 0), None])
+def test_snapshot_without_planned_quarter_is_no_plan(kw) -> None:
+    snap = plan_snapshot_from_side(kw, SIDE_PRICES, Q, 1.1, "model")
+    assert snap["unknown_reason"] == "no_plan"
+    for key in ("kwh", "avg_kw", "max_kw", "start", "end", "duration_min", "cost_eur"):
+        assert snap[key] is None

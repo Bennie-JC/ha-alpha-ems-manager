@@ -356,6 +356,26 @@ def _minutes(delta: timedelta) -> float:
     return delta.total_seconds() / 60.0
 
 
+def attach_plan_snapshots(
+    sessions: Sequence[ChargeSession], snapshots: Mapping[str, Mapping[str, Any]]
+) -> tuple[list[ChargeSession], dict[str, Mapping[str, Any]]]:
+    """Give each plan-less session the snapshot keyed by its ISO ``plug_in``.
+
+    Returns ``(sessions, remaining)``. A matching key is consumed, also when
+    the session already carries a plan (that plan is left untouched).
+    """
+    remaining = dict(snapshots)
+    out: list[ChargeSession] = []
+    for item in sessions:
+        key = item.plug_in.isoformat() if item.plug_in is not None else None
+        if key is not None and key in remaining:
+            plan = remaining.pop(key)
+            if item.plan is None:
+                item = replace(item, plan=dict(plan))
+        out.append(item)
+    return out, remaining
+
+
 def attach_windows(
     sessions: Sequence[ChargeSession],
     windows: Iterable[ConnectionWindow],
@@ -468,11 +488,28 @@ def merge_sessions(
 
 
 def sessions_to_payload(
-    sessions: Iterable[ChargeSession], tracker: dict[str, Any] | None = None
+    sessions: Iterable[ChargeSession],
+    tracker: dict[str, Any] | None = None,
+    plan_snapshots: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {"sessions": [s.to_dict() for s in prune_sessions(sessions)]}
     if tracker is not None:
         out["tracker"] = tracker
+    if plan_snapshots:
+        out["plan_snapshots"] = {k: dict(v) for k, v in plan_snapshots.items()}
+    return out
+
+
+def plan_snapshots_from_payload(raw: Any) -> dict[str, dict[str, Any]]:
+    """Stored plan snapshots keyed by ISO ``plug_in``; empty when absent."""
+    items = raw.get("plan_snapshots") if isinstance(raw, Mapping) else None
+    if not isinstance(items, Mapping):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, value in items.items():
+        plan = sanitize_plan(value)
+        if isinstance(key, str) and plan is not None:
+            out[key] = plan
     return out
 
 
