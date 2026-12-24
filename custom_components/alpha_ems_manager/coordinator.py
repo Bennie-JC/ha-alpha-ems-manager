@@ -2574,6 +2574,26 @@ def _plan_floor_energy_kwh(plan: Any, limits: Any) -> float | None:
     return limits.energy_for_soc(reserve.write_floor_percent)
 
 
+def _projection_floor_energy_kwh(plan: Any, lp_state: Any) -> float | None:
+    """Return the floor energy the LP plans against, for the projection.
+
+    Mirrors the LP floor of the reserve runtime: a write floor above the hard
+    minimum is planned at its rounded cutoff, capped at the maximum SoC; a
+    floor at or below the hard minimum stays unrounded. Display only.
+    ``None`` when the plan has no reserve or limits (the caller falls back).
+    """
+    limits = None if lp_state is None else lp_state.limits
+    unrounded = _plan_floor_energy_kwh(plan, limits)
+    if unrounded is None:
+        return None
+    if unrounded <= lp_state.floor_energy_kwh:
+        return unrounded
+    rounded_percent = min(
+        plan.reserve.rounded_write_floor_percent, limits.max_soc_percent
+    )
+    return max(unrounded, limits.energy_for_soc(rounded_percent))
+
+
 def plan_projection(
     *,
     intervals: tuple[Any, ...],
@@ -7423,11 +7443,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             lp_state = None if plan is None else plan.state
             moment = dt_util.now() if now is None else now
             floor_energy_kwh = 0.0 if lp_state is None else lp_state.floor_energy_kwh
-            write_floor_kwh = _plan_floor_energy_kwh(
-                plan, None if lp_state is None else lp_state.limits
-            )
-            # One floor: the plan's resolved write floor, the same value the LP
-            # and battery_plan use (nominal, unrounded). The LP-state hard
+            write_floor_kwh = _projection_floor_energy_kwh(plan, lp_state)
+            # One floor: the plan's resolved write floor as the LP plans against
+            # it (its rounded cutoff, see the helper). The LP-state hard
             # minimum is only the fallback while the plan has no reserve yet;
             # the actionable target's reserve floor is no longer a second term.
             if write_floor_kwh is not None:
