@@ -78,6 +78,9 @@ class EvState:
     power_health: str | None = None
     #: Median of the recent measured car power (kW) while a session runs.
     power_median_kw: float | None = None
+    #: The EMS itself wrote a charger limit below the configured maximum, so the
+    #: measured power says nothing about what the car can take.
+    limit_lowered_by_ems: bool = False
     energy_kwh: float | None = None
     energy_health: str | None = None
     #: Manual "charge now": reach the target as soon as possible (see below).
@@ -116,15 +119,20 @@ class EvInputs:
 
 
 def effective_power_max_w(
-    options_max_w: float, min_w: float, median_kw: float | None
+    options_max_w: float,
+    min_w: float,
+    median_kw: float | None,
+    limit_lowered_by_ems: bool = False,
 ) -> tuple[float, str]:
     """Per-step maximum (W) and its source: ``option`` or ``measured``.
 
     A usable median caps the option but never goes below ``min_w``; the option
-    is never exceeded.
+    is never exceeded. When the EMS lowered the charger limit itself the median
+    is ignored (it would only reflect our own limit): the option applies.
     """
     if (
-        median_kw is None
+        limit_lowered_by_ems
+        or median_kw is None
         or isinstance(median_kw, bool)
         or not math.isfinite(median_kw)
         or median_kw <= 0
@@ -267,7 +275,9 @@ def ev_spec_from_state(
         or p_max < p_min
     ):
         return EvInputs(None, REASON_STATE_UNKNOWN)
-    p_max, cap_source = effective_power_max_w(p_max, p_min, state.power_median_kw)
+    p_max, cap_source = effective_power_max_w(
+        p_max, p_min, state.power_median_kw, state.limit_lowered_by_ems
+    )
     limit = import_limit_kw(options)
     soc, soc_reason = _soc_fraction(options, state)
     manual = (
