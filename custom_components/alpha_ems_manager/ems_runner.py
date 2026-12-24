@@ -241,6 +241,7 @@ from .ems.insight.ev_metrics import (
     EvWeek,
     actual_session_charge,
     merge_steps,
+    newest_session_power_profile,
     price_plan_kw,
     shadow_side_plan,
     weekly_ev_metrics,
@@ -4777,7 +4778,13 @@ class ShadowRunner:
             if state is not None:
                 record = getattr(coordinator, "record_ev_connection", None)
                 if record is not None:
-                    record(now, state.connected)
+                    healthy_power = (
+                        state.power_kw if state.power_health == HEALTH_OK else None
+                    )
+                    healthy_soc = (
+                        state.soc if state.soc_health in (None, HEALTH_OK) else None
+                    )
+                    record(now, state.connected, healthy_power, healthy_soc)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
                 state = replace(
@@ -5166,6 +5173,7 @@ class ShadowRunner:
                 "cost_eur": cost,
                 "quarters": quarters,
                 "unknown_reason": reason,
+                **newest_session_power_profile(sessions),
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)

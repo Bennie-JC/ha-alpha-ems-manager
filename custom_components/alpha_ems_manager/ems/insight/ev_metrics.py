@@ -230,3 +230,19 @@ def actual_session_charge(
         if all(p is not None for p in found):
             cost = round(kwh * sum(found) / quarters, 4)  # type: ignore[arg-type]
     return round(kwh, 4), cost, quarters, None
+
+
+def newest_session_power_profile(
+    sessions: Iterable[object] | None,
+) -> dict[str, float | None]:
+    """Power profile of the newest recorded session; every figure ``None`` if none.
+
+    Pure and read-only. Keys: ``power_avg_kw``, ``power_p10_kw``,
+    ``power_max_kw`` and ``minutes_to_90pct``.
+    """
+    keys = ("power_avg_kw", "power_p10_kw", "power_max_kw", "minutes_to_90pct")
+    dated = [
+        s for s in sessions or [] if isinstance(getattr(s, "start", None), datetime)
+    ]
+    newest = max(dated, key=lambda s: s.start, default=None)
+    return {k: _finite(getattr(newest, k, None)) for k in keys}
