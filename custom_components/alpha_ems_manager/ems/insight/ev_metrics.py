@@ -190,13 +190,30 @@ def _finite(value: object) -> float | None:
     return float(value) if ok and math.isfinite(value) else None  # type: ignore[arg-type]
 
 
+COST_BASIS_WEIGHTED = "weighted"
+COST_BASIS_AVERAGE = "average_fallback"
+COST_BASES = frozenset({COST_BASIS_WEIGHTED, COST_BASIS_AVERAGE})
+
+
 def actual_session_charge(
     session: object | None,
     counter_kwh: float | None,
     power_health: str | None,
     prices_by_start: Mapping[datetime, float] | None,
 ) -> tuple[float | None, float | None, int | None, str | None]:
-    """``(kwh, cost_eur, quarters, reason)`` of the current or last EV session.
+    """``(kwh, cost_eur, quarters, reason)``; no ``cost_basis`` marker."""
+    return actual_session_charge_basis(
+        session, counter_kwh, power_health, prices_by_start
+    )[:4]
+
+
+def actual_session_charge_basis(
+    session: object | None,
+    counter_kwh: float | None,
+    power_health: str | None,
+    prices_by_start: Mapping[datetime, float] | None,
+) -> tuple[float | None, float | None, int | None, str | None, str | None]:
+    """``(kwh, cost_eur, quarters, reason, cost_basis)`` of the current/last session.
 
     Pure and read-only. ``session`` is a recorded ``ChargeSession`` (``kwh`` is
     integrated from the power sensor). ``counter_kwh`` is the fresh reading of
@@ -205,11 +222,14 @@ def actual_session_charge(
     comes from the counter first, then from fresh power. Without kWh the reason
     is ``power_sensor_stale`` (power stale) or ``no_energy_counter``, and
     ``no_session`` without a session; the staleness rule itself is not changed.
-    ``cost_eur`` is the kWh times the mean market price of the session quarters
-    and stays ``None`` when one of them has no price (never a guess).
+    ``cost_eur`` weights each quarter's market price by the kWh charged in it
+    (``cost_basis`` ``weighted``); a counter total scales those weights. Without
+    stored per-quarter energy it is the kWh times the mean quarter price
+    (``average_fallback``). It stays ``None`` when a quarter has no price (never
+    a guess); ``cost_basis`` is then ``None`` too.
     """
     if session is None:
-        return None, None, None, ACTUAL_NO_SESSION
+        return None, None, None, ACTUAL_NO_SESSION, None
     start = getattr(session, "start", None)
     end = getattr(session, "run_end", None)
     minutes = _finite(getattr(session, "charging_min", None))
@@ -221,15 +241,37 @@ def actual_session_charge(
         kwh = _finite(getattr(session, "kwh", None))
     if kwh is None or kwh < 0:
         reason = ACTUAL_POWER_STALE if power_health == HEALTH_STALE else None
-        return None, None, None, reason or ACTUAL_NO_ENERGY_COUNTER
+        return None, None, None, reason or ACTUAL_NO_ENERGY_COUNTER, None
     cost = None
-    if quarters and prices_by_start and isinstance(start, datetime):
+    basis = None
+    weights = _weights(getattr(session, "quarter_kwh", None))
+    if weights and prices_by_start and isinstance(start, datetime):
+        found = [
+            _finite(prices_by_start.get(start + _QUARTER * i))
+            for i in range(len(weights))
+        ]
+        total = sum(weights)
+        if all(p is not None for p in found) and total > 0:
+            scale = kwh / total if counter_kwh is not None else 1.0
+            cost = round(
+                scale * sum(w * p for w, p in zip(weights, found, strict=True)), 4
+            )  # type: ignore[operator]
+            basis = COST_BASIS_WEIGHTED
+    elif quarters and prices_by_start and isinstance(start, datetime):
         found = [
             _finite(prices_by_start.get(start + _QUARTER * i)) for i in range(quarters)
         ]
         if all(p is not None for p in found):
             cost = round(kwh * sum(found) / quarters, 4)  # type: ignore[arg-type]
-    return round(kwh, 4), cost, quarters, None
+            basis = COST_BASIS_AVERAGE
+    return round(kwh, 4), cost, quarters, None, basis
+
+
+def _weights(raw: object) -> tuple[float, ...] | None:
+    if not isinstance(raw, (list, tuple)) or not raw:
+        return None
+    out = [_finite(v) for v in raw]
+    return None if any(v is None or v < 0 for v in out) else tuple(out)  # type: ignore[arg-type,operator]
 
 
 def newest_session_power_profile(

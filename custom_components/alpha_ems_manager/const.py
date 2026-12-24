@@ -299,9 +299,11 @@ DECISION_DAY_SAVE_DELAY: Final = 30
 #: Rows are never dropped below this many stored days, not even for the byte cap.
 DECISION_DAY_MIN_RETENTION_DAYS: Final = 90
 DECISION_DAY_RETENTION_DAYS: Final = 120
-#: Hard cap of the serialised document and of one serialised row.
-DECISION_DAY_MAX_BYTES: Final = 262144
-DECISION_DAY_MAX_ROW_BYTES: Final = 1536
+#: Hard cap of the serialised document and of one serialised row. The row cap
+#: leaves room for ``MAX_HOLDS_PER_DAY`` settled holds (about 250 bytes each);
+#: the document cap keeps 120 full rows.
+DECISION_DAY_MAX_BYTES: Final = 1048576
+DECISION_DAY_MAX_ROW_BYTES: Final = 8192
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"

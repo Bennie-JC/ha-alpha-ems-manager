@@ -6,6 +6,7 @@ from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
 from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
     EvStep,
     actual_session_charge,
+    actual_session_charge_basis,
     departure_at,
     merge_steps,
     newest_session_power_profile,
@@ -187,3 +188,46 @@ def test_newest_session_profile_is_surfaced():
 @pytest.mark.parametrize("sessions", [None, [], [object()]])
 def test_profile_without_session_is_all_none(sessions):
     assert set(newest_session_power_profile(sessions).values()) == {None}
+
+
+class _WSession(_Session):
+    def __init__(self, quarter_kwh, **kw):
+        super().__init__(**kw)
+        self.quarter_kwh = quarter_kwh
+
+
+def test_actual_cost_weights_prices_by_quarter_kwh():
+    session = _WSession((4.0, 0.0, 0.0, 2.0), kwh=6.0)
+    kwh, cost, _, _, basis = actual_session_charge_basis(session, None, "ok", QPRICES)
+    assert (kwh, basis) == (6.0, "weighted")
+    assert cost == pytest.approx(4.0 * 0.10 + 2.0 * 0.13, abs=1e-4)
+
+
+def test_actual_counter_total_scales_weights():
+    session = _WSession((4.0, 0.0, 0.0, 2.0), kwh=6.0)
+    _, cost, _, _, basis = actual_session_charge_basis(session, 3.0, "ok", QPRICES)
+    assert basis == "weighted"
+    assert cost == pytest.approx(0.5 * (4.0 * 0.10 + 2.0 * 0.13), abs=1e-4)
+
+
+def test_actual_equal_quarter_kwh_equals_old_value():
+    session = _WSession((1.5,) * 4, kwh=6.0)
+    _, cost, _, _, basis = actual_session_charge_basis(session, 6.0, "ok", QPRICES)
+    assert basis == "weighted"
+    assert cost == pytest.approx(6.0 * 0.115, abs=1e-4)
+    assert actual_session_charge(session, 6.0, "ok", QPRICES)[1] == cost
+
+
+def test_actual_without_quarter_kwh_is_average_fallback():
+    _, cost, _, _, basis = actual_session_charge_basis(_Session(), 6.0, "ok", QPRICES)
+    assert basis == "average_fallback"
+    assert cost == pytest.approx(6.0 * 0.115, abs=1e-4)
+
+
+def test_actual_weighted_missing_price_is_null_without_basis():
+    partial = {k: v for k, v in QPRICES.items() if k != T0 + Q * 3}
+    session = _WSession((1.0, 1.0, 1.0, 1.0))
+    assert actual_session_charge_basis(session, 4.0, "ok", partial)[1::3] == (
+        None,
+        None,
+    )

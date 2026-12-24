@@ -686,6 +686,7 @@ from .ems.insight.day_history import (
     encode_row,
     fault_causes_from_sections,
 )
+from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
     REASON_LOW_COVERAGE,
     REASON_NO_ALT_SOURCE,
@@ -3103,6 +3104,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.insight_reports: dict[str, Any] = {}
         #: ``what_if.holding`` of the last holding LP plan; ``None`` otherwise.
         self.holding_benefit: dict[str, Any] | None = None
+        # Shadow of the last-slot worthy rule with the hold value (display only).
+        self.hold_value_shadow: dict[str, Any] | None = None
         self._insight_day: date | None = None
         #: Picks the LP's targets when steering is ``ems_lp``; data only.
         self.ems_live = LiveSelector()
@@ -4080,6 +4083,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and plan_benefit >= FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR
             and hold_window_seconds(rows, now) >= FINANCIAL_LAST_SLOT_MIN_QUARTERS * 900
         )
+        _held = getattr(self, "holding_benefit", None)
+        self.hold_value_shadow = worthy_shadow(
+            protects,
+            _held.get("benefit_eur") if isinstance(_held, dict) else None,
+            hold_window_seconds(rows, now),
+            FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+            FINANCIAL_LAST_SLOT_MIN_QUARTERS,
+            worthy,
+        )
         if writer is not None:
             writer.last_slot_worthy = worthy
         if (
@@ -4149,10 +4161,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # refresh raise inside the daily budget (a slot is kept back for it
             # by the charge-following keep above). Each raise still ends at
             # most FINANCIAL_MAX_RAISE_S after it is written.
+            # A refresh that needs no register write (the raise is already in
+            # place at its level) only moves the anchor and the end forward, so
+            # a spent budget does not release it; one that needs a write stays
+            # bound to the budget.
             if (
                 writer is None
                 or next_value_discharge(rows, now) is None
-                or not writer.financial_raise_allowed(True, now.timestamp())
+                or (
+                    not writer.financial_raise_allowed(True, now.timestamp())
+                    and writer.financial_target_needs_write(target, soc)
+                )
             ):
                 return {}
             anchor = self._financial_anchor = now

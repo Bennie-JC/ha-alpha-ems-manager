@@ -16,7 +16,7 @@ from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
 )
 
 PKG = Path(hs.__file__).parents[2]  # custom_components/alpha_ems_manager
-ALLOWED_READERS: frozenset[str] = frozenset()
+ALLOWED_READERS: frozenset[str] = frozenset({"decision_row", "ems_runner"})
 STEERING = ("ems_runner", "coordinator", "backup_reserve")
 
 RT = 81.0  # one-way efficiency 0.9

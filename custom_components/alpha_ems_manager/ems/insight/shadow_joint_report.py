@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .ev_metrics import ACTUAL_JOINT_NOT_RUN, ACTUAL_REASONS
+from .ev_metrics import ACTUAL_JOINT_NOT_RUN, ACTUAL_REASONS, COST_BASES
 from .shadow_joint import STATUS_FAILED, STATUS_OK, STATUS_SKIPPED
 
 REASON_NOT_RUN = "not_run"
@@ -53,13 +53,21 @@ def _variant(raw: Any) -> dict[str, Any]:
 def _actual(raw: Any) -> dict[str, Any]:
     """Actual session charge; null figures carry one reason of the closed list."""
     if not isinstance(raw, dict):
-        return {**dict.fromkeys(_FIGURES), "unknown_reason": ACTUAL_JOINT_NOT_RUN}
+        return {
+            **dict.fromkeys(_FIGURES),
+            "cost_basis": None,
+            "unknown_reason": ACTUAL_JOINT_NOT_RUN,
+        }
     out: dict[str, Any] = {k: _num(raw.get(k)) for k in _FIGURES}
     quarters = raw.get("quarters")
     out["quarters"] = (
         quarters
         if isinstance(quarters, int) and not isinstance(quarters, bool)
         else None
+    )
+    basis = raw.get("cost_basis")
+    out["cost_basis"] = (
+        basis if out["cost_eur"] is not None and basis in COST_BASES else None
     )
     reason = raw.get("unknown_reason")
     if out["kwh"] is None:
