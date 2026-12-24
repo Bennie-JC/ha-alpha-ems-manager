@@ -22,7 +22,7 @@ def _section() -> str:
 
 def _keys(summary: dict) -> set[str]:
     leak = summary["hold_leak"]
-    keys = {"days", "soc_drop_threshold_pct", "reserve_margin_pct"}
+    keys = {"days", "kwh_threshold", "reserve_margin_pct"}
     for day in leak["days"].values():
         keys |= {f"days.<date>.{k}" for k in day if k != "quarters"}
         keys.add("days.<date>.quarters")

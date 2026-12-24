@@ -205,7 +205,7 @@ def test_plan_execution_block_has_eight_keys_and_hold_divergence() -> None:
     assert block.pop("executed_basis") in ("dc", None)
     assert block.pop("hold_leak") == {
         "days": {},
-        "soc_drop_threshold_pct": 1.0,
+        "kwh_threshold": 0.1,
         "reserve_margin_pct": 1.0,
     }
     hold = block.pop("hold_divergence")
