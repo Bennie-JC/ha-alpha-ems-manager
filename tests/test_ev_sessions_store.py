@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -16,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.ev.sessions import (
     MAX_SESSIONS,
     ChargeSession,
     fold_sessions,
+    merge_sessions,
     minutes_to_soc,
     power_profile,
     prune_sessions,
@@ -311,3 +313,38 @@ def test_legacy_and_invalid_quarter_kwh_load_as_none() -> None:
     for bad in ("x", [1.0, -1.0], [1.0, "a"], [], [True]):
         (s,) = sessions_from_payload([{**_BASE, "quarter_kwh": bad}])
         assert s.quarter_kwh is None
+
+
+_PLAN = {"kwh": 62.0, "max_kw": 11.0, "cost_eur": 12.5, "plan_source": "side"}
+
+
+def test_plan_round_trips_and_old_or_malformed_load_as_none() -> None:
+    s = replace(_session(1), plan=dict(_PLAN))
+    back = sessions_from_payload(sessions_to_payload([s]))[0]
+    assert back.plan == _PLAN
+    raw = s.to_dict()
+    assert "plan" not in _session(1).to_dict()
+    for bad in ("x", [1], {}, {"kwh": -1, "start": "nope"}, None):
+        raw["plan"] = bad
+        assert sessions_from_payload([raw])[0].plan is None
+    raw["plan"] = {"kwh": float("nan"), "max_kw": 5.0, "start": 7}
+    assert sessions_from_payload([raw])[0].plan == {"max_kw": 5.0}
+
+
+def test_merge_keeps_stored_plan_when_newer_has_none_or_another() -> None:
+    old = replace(_session(1), plan=dict(_PLAN))
+    newer = replace(_session(1), kwh=9.0)
+    merged = merge_sessions([old], [newer])
+    assert len(merged) == 1 and merged[0].kwh == 9.0 and merged[0].plan == _PLAN
+    other = replace(_session(1), kwh=9.0, plan={"kwh": 1.0})
+    assert merge_sessions([old], [other])[0].plan == _PLAN
+    assert merge_sessions([_session(1)], [other])[0].plan == {"kwh": 1.0}
+
+
+def test_refold_of_same_run_keeps_plan() -> None:
+    folded = fold_sessions(_run(T0, [7.0] * 8 + [0.0, 0.0]), STEP)
+    assert len(folded) == 1
+    stored = replace(folded[0], plan=dict(_PLAN))
+    again = fold_sessions(_run(T0, [7.0] * 8 + [0.0, 0.0]), STEP)
+    merged = merge_sessions([stored], again)
+    assert len(merged) == 1 and merged[0].plan == _PLAN

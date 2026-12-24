@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any, Final
 
 from .connection import ConnectionWindow
+from .plan_compare import PLAN_KEYS, sanitize_plan
 
 #: Most sessions kept (the newest by start time).
 MAX_SESSIONS: Final = 1000
@@ -75,6 +76,9 @@ class ChargeSession:
     #: kWh of each consecutive interval of the run, starting at ``start``;
     #: ``None`` for legacy sessions or runs longer than ``MAX_QUARTER_KWH``.
     quarter_kwh: tuple[float, ...] | None = None
+    #: Snapshot of the planned values (see ``plan_compare.PLAN_KEYS``) kept
+    #: through re-folds and merges; ``None`` when no plan was captured.
+    plan: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = self._base_dict()
@@ -96,6 +100,8 @@ class ChargeSession:
                 out[key] = round(value, 3)
         if self.quarter_kwh:
             out["quarter_kwh"] = [round(k, 4) for k in self.quarter_kwh]
+        if self.plan:
+            out["plan"] = {k: self.plan[k] for k in PLAN_KEYS if k in self.plan}
         return out
 
     def _base_dict(self) -> dict[str, Any]:
@@ -167,6 +173,7 @@ def _window(raw: Mapping[str, Any]) -> dict[str, Any]:
         "power_max_kw": _finite(raw.get("power_max_kw")),
         "minutes_to_90pct": _finite(raw.get("minutes_to_90pct")),
         "quarter_kwh": _quarter_kwh(raw.get("quarter_kwh")),
+        "plan": sanitize_plan(raw.get("plan")),
     }
 
 
@@ -439,7 +446,7 @@ def merge_sessions(
 
     A session with a known window (``available_min``) replaces one with an
     unknown window; an unknown window never overwrites a known one. Otherwise
-    the newer (``new``) session wins.
+    the newer (``new``) session wins. A stored ``plan`` always survives.
     """
     by_start: dict[str, ChargeSession] = {}
     for item in stored:
@@ -453,6 +460,9 @@ def merge_sessions(
             and item.available_min is None
         ):
             continue
+        if old is not None and old.plan is not None and item.plan != old.plan:
+            # A stored plan is never wiped or replaced by a re-fold.
+            item = replace(item, plan=old.plan)
         by_start[key] = item
     return prune_sessions(by_start.values())
 
