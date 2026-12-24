@@ -72,6 +72,7 @@ from .const import (
     CONF_BOILER_VOLUME_L,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_STAGE,
+    CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
@@ -431,6 +432,7 @@ from .ev_adapter import (
     async_write_ev,
     ev_capabilities,
     ev_phase_count,
+    ev_readback_status,
     ev_write_allowed,
 )
 from .forecast import blend_slot
@@ -2970,24 +2972,54 @@ def _start_advice(coordinator: Any, prices: Any) -> StartAdvice | None:
         return None
 
 
-async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
-    """The charger's present per-phase limit from its configured entity.
-
-    Reads the attributes ``current_p1..3`` of the configured charger entity; when
-    the entity exposes no such limit this returns ``None`` and the write path
-    fails closed. The read-back source awaits the owner's confirmation.
-    """
-    entity_id = ev_options(coordinator).get(CONF_EV_CHARGER_ENTITY)
-    if not isinstance(entity_id, str) or not entity_id:
-        return None
-    state = coordinator.hass.states.get(entity_id)
+def _limit_from_state(
+    state: Any, *, numeric_ok: bool
+) -> tuple[float, float, float] | None:
+    """Per-phase limit from ``current_p1..3``; a numeric state counts for all phases."""
     attrs = getattr(state, "attributes", None)
-    if not attrs:
-        return None
-    values = tuple(attrs.get(k) for k in ("current_p1", "current_p2", "current_p3"))
-    if any(v is None for v in values):
-        return None
-    return (float(values[0]), float(values[1]), float(values[2]))
+    if attrs:
+        values = tuple(attrs.get(k) for k in ("current_p1", "current_p2", "current_p3"))
+        if all(v is not None for v in values):
+            try:
+                return (float(values[0]), float(values[1]), float(values[2]))
+            except (TypeError, ValueError):
+                pass
+    if numeric_ok:
+        try:
+            amps = float(getattr(state, "state", None))
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(amps):
+            return (amps, amps, amps)
+    return None
+
+
+def _ev_limit_now(coordinator: Any) -> tuple[float, float, float] | None:
+    """The charger's present per-phase limit (A), or ``None``; never raises.
+
+    Reads the optional read-back entity first (attributes ``current_p1..3``, or
+    a numeric state in A used for all phases), then the attributes of the
+    configured charger entity.
+    """
+    options = ev_options(coordinator)
+    for key, numeric_ok in (
+        (CONF_EV_LIMIT_READBACK_ENTITY, True),
+        (CONF_EV_CHARGER_ENTITY, False),
+    ):
+        entity_id = options.get(key)
+        if not isinstance(entity_id, str) or not entity_id:
+            continue
+        limit = _limit_from_state(
+            coordinator.hass.states.get(entity_id), numeric_ok=numeric_ok
+        )
+        if limit is not None:
+            return limit
+    return None
+
+
+async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
+    """The charger's present per-phase limit; ``None`` fails the write closed."""
+    return _ev_limit_now(coordinator)
 
 
 def _outage_state_of(coordinator: Any) -> str | None:
@@ -4646,6 +4678,22 @@ class ShadowRunner:
             expected_cost_eur=cost,
         )
 
+    def _ev_readback(self, coordinator: Any) -> str | None:
+        """Read-back status of the charger limit when the stage is live-eligible.
+
+        ``None`` when it does not apply (stage not live, or the generic adapter
+        verifies through its own entities).
+        """
+        try:
+            options = ev_options(coordinator)
+            if not ev_write_allowed(options):
+                return None
+            if choose_control(ev_capabilities(options)) != CONTROL_NONE:
+                return None
+            return ev_readback_status(_ev_limit_now(coordinator))
+        except Exception:
+            return None
+
     def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
         """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
 
@@ -4674,6 +4722,7 @@ class ShadowRunner:
         block.update(
             {
                 "mode": stage if isinstance(stage, str) else None,
+                "limit_readback": self._ev_readback(coordinator),
                 "write_attempts_blocked": self.write_attempts_blocked,
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
@@ -4697,7 +4746,9 @@ class ShadowRunner:
         shadow = self.ev_plan
         if shadow is None:
             return
-        if not ev_write_allowed(ev_options(coordinator)):
+        if not ev_write_allowed(
+            ev_options(coordinator), self._ev_readback(coordinator)
+        ):
             self._note_would_write(coordinator, "ev", shadow.would_write)
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self.write_attempts_blocked += 1

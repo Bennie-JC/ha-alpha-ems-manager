@@ -46,6 +46,15 @@ een vermogens-number (`ev_power_number_entity`) en een modus-select (`ev_mode_se
 Alpha EMS kiest de fijnste sturing die de entiteiten toelaten: stroom, dan vermogen, dan
 alleen aan/uit. Het formulier doet suggesties voor deze entiteiten; je kunt ze altijd wijzigen.
 
+Voor een laderapparaat (`ev_charger_device`, zonder generieke entiteiten) controleert de EMS
+elke schrijfactie door de huidige limiet per fase van de lader terug te lezen.
+`ev_limit_readback_entity` (optioneel, op de pagina met stuurdoelen) wijst de entiteit aan:
+attributen `current_p1`, `current_p2` en `current_p3` in A, of een numerieke status in A die
+voor alle fasen geldt. Zonder deze optie worden de attributen van `ev_charger_entity`
+gebruikt. Levert geen van beide een limiet, dan tonen de `ev_shadow`-diagnostics
+`limit_readback: readback_unavailable` en blijft de live-poort dicht (de stage gedraagt zich
+als shadow); het shadowplan wordt nog steeds berekend.
+
 ### Zonder SoC-sensor
 
 Niet elke auto toont zijn lading. Zonder `ev_soc_entity` geef je in plaats daarvan de

@@ -395,6 +395,7 @@ async def test_moved_fields_live_on_their_new_page(
         "airco_device",
         "ev_charger_device",
         "ev_charger_entity",
+        "ev_limit_readback_entity",
         "ev_charge_switch_entity",
         "ev_current_number_entity",
         "ev_power_number_entity",
