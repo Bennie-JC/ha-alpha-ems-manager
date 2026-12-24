@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import custom_components.alpha_ems_manager as integ
 from custom_components.alpha_ems_manager.const import (
     CONF_EV_DEPARTURE_TIME,
     DEFAULT_EV_DEPARTURE_TIME,
@@ -50,3 +51,37 @@ async def test_set_writes_option_once():
         CONF_EV_DEPARTURE_TIME: "08:15:30",
     }
     assert ent.native_value == time(8, 15, 30)
+
+
+@pytest.mark.asyncio
+async def test_write_reaches_the_real_listener_and_reloads_once():
+    """AC-3: the option write goes through the real update listener."""
+    ent = _entity({"a": 1})
+    entry = ent.coordinator.entry
+    entry.entry_id = "e1"
+    entry.data = {}
+    listener = integ._reload_unless_mode_only(dict(entry.options), {})
+    pending: list = []
+
+    def update(target, *, options):
+        target.options = dict(options)
+        pending.append(listener(SimpleNamespace(data={}), target))
+
+    ent.coordinator.hass.config_entries.async_update_entry.side_effect = update
+    with patch.object(integ, "async_reload_entry", new=AsyncMock()) as reload:
+        await ent.async_set_value(time(6, 45))
+        for task in pending:
+            await task
+    assert reload.await_count == 1
+    assert entry.options[CONF_EV_DEPARTURE_TIME] == "06:45:00"
+
+
+def test_entity_translations_exist_in_en_and_nl():
+    import json
+    from pathlib import Path
+
+    base = Path(integ.__file__).parent / "translations"
+    for lang in ("en", "nl"):
+        entity = json.loads((base / f"{lang}.json").read_text())["entity"]
+        assert entity["time"]["ev_departure_time"]["name"]
+        assert entity["number"]["ev_target_soc"]["name"]
