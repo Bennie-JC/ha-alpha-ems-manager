@@ -111,7 +111,11 @@ discharge cutoff or the reserve.
 `performance_windows` reports ten KPIs over the 7, 14 and 30 closed days before today,
 read from the stored finance day rows (no new storage; today is never included). Per window:
 `days_requested`, `days_with_data` (days kept), `excluded_days` and `kpis`, each KPI with
-`value`, `n_days`, `status` (`known`|`unknown`) and `reason`.
+`value`, `n_days`, `status` (`known`|`unknown`) and `reason`. Each window also carries
+`settled_holds`, same shape, from the stored decision rows: `value` is `{count, total_eur}`
+(sum of `settlement_eur` of the settled holds). Days without a settled hold are not read as
+0 EUR; with fewer than 3 such days the value is `None` with a reason. It is not one of the
+ten KPIs.
 
 - **Equal assumptions.** The reference day is the newest day of the window with
   `wear_rate_eur_per_dc_kwh`, `stored_value_rate_eur_kwh` and `efficiency_source` all present.
