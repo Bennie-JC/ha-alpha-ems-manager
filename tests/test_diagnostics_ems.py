@@ -1495,7 +1495,13 @@ def test_achievable_power_block_has_pinned_keys() -> None:
     )
 
     block = AchievablePowerState().diagnostics()
-    assert set(block) == {"min_quarters", "bands", "applied_by"}
+    assert set(block) == {
+        "min_quarters",
+        "bands",
+        "applied_by",
+        "charge_ceiling_bands",
+    }
+    assert block["charge_ceiling_bands"] == []
     assert block["applied_by"] == {
         "charge": {"source": "not computed", "reason": "no_plan_yet"},
         "discharge": {"source": "not computed", "reason": "no_plan_yet"},
@@ -1517,8 +1523,46 @@ def test_achievable_power_block_has_pinned_keys() -> None:
     assert applied["charge"]["guard_reason"] is None
     for band in block["bands"].values():
         assert set(band) == {"limit_kw", "status", "reason", "confirmations"}
-    assert block["bands"]["charge_90_95"]["status"] == "not computed"
-    assert block["bands"]["charge_90_95"]["reason"] == "insufficient_evidence"
+    assert block["bands"]["charge_90_94"]["status"] == "not computed"
+    assert block["bands"]["charge_90_94"]["reason"] == "insufficient_evidence"
+
+
+async def test_diagnostics_show_the_charge_ceiling_table(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from datetime import UTC, timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.power_learn import (
+        BandEntry,
+        band_key,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        CHARGE_POWER_MARGIN_FRACTION,
+        AchievablePowerState,
+    )
+
+    coordinator = setup_integration.runtime_data
+    configured = coordinator.config.battery_max_charge_kw
+    assert configured
+    state = AchievablePowerState()
+    state.bands[band_key("charge", 95.0)] = BandEntry(
+        limit_kw=configured / 4,
+        confirmations=3,
+        last_evidence=dt_util.utcnow().astimezone(UTC) - timedelta(minutes=1),
+    )
+    coordinator.achievable_power = state
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "achievable_power"
+    ]
+    assert block["charge_ceiling_bands"] == [
+        {
+            "band_start_percent": 94.0,
+            "kw": configured / 4 * (1.0 - CHARGE_POWER_MARGIN_FRACTION),
+        }
+    ]
+    assert block["applied_by"]["bms_limit"] == "not applicable"
 
 
 def test_wear_exposure_block_has_pinned_keys() -> None:
