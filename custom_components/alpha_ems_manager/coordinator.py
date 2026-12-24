@@ -1525,6 +1525,27 @@ def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
     return False
 
 
+def _restored_hold_handover(
+    coordinator: Any, now: datetime, soc: float | None = None
+) -> dict[str, Any]:
+    """SoC-only handover that keeps a restored raise through a plan-less round.
+
+    Carries no target and no end: the writer derives both from its restored
+    values and its own caps. Empty when the SoC is unknown or the writer holds
+    no valid restored raise (#3769).
+    """
+    restored_hold = getattr(
+        getattr(coordinator, "backup_reserve", None), "restored_hold", None
+    )
+    if restored_hold is None:
+        return {}
+    if soc is None:
+        soc = coordinator._read_soc_percent()
+    if soc is None or restored_hold(now.timestamp()) is None:
+        return {}
+    return {"soc_pct": soc}
+
+
 def _financial_keep_through_fallback(
     coordinator: Any, soc: float | None, now: datetime
 ) -> dict[str, Any]:
@@ -3946,7 +3967,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             bool(getattr(self.config, "allow_grid_charging", True)),
         )
         if not rows and _keep_restored_anchor(self, now):
-            return {}  # plan not built yet: the restored anchor waits
+            # Plan not built yet: the restored anchor waits, and the writer
+            # keeps its restored raise to the stored end when it gets the SoC.
+            return _restored_hold_handover(self, now)
         soc = self._read_soc_percent()
         if not rows:
             kept = _financial_keep_through_fallback(self, soc, now)
@@ -3970,6 +3993,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A valid plan was evaluated: the restored anchor has done its job.
         self._financial_anchor_restored = False
         if result is None:
+            if not rows:
+                # No plan at all: a restored raise is kept to its stored end.
+                restored = _restored_hold_handover(self, now, soc)
+                if restored:
+                    return restored
             kept = _financial_keep_for_charge(self, rows, soc, now)
             if kept:
                 return kept

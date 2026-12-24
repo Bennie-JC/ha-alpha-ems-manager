@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from datetime import datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -191,3 +192,29 @@ def test_charger_power_kw_default_is_six_amps_three_phases():
 )
 def test_charger_power_kw_scales(amps, phases, volts, kw):
     assert ev_inputs.charger_power_kw(amps, phases, volts) == pytest.approx(kw)
+
+
+def test_delivered_energy_is_subtracted_from_the_need_never_below_zero():
+    def soft(delivered):
+        state = EvState(True, soc=20.0, soc_health="ok", delivered_kwh=delivered)
+        return ev_spec_from_state(SOC_OPTS, state, NOW).spec
+
+    assert soft(0.0).soft_target_kwh == pytest.approx(30.0)
+    assert soft(4.0).soft_target_kwh == pytest.approx(26.0)
+    assert soft(500.0).soft_target_kwh == 0.0
+
+
+def test_delivered_energy_is_taken_off_before_the_charge_efficiency():
+    opts = {**SOC_OPTS, "ev_charge_efficiency": 0.9}
+    state = EvState(True, soc=20.0, soc_health="ok")
+    base = ev_spec_from_state(opts, state, NOW).spec
+    part = ev_spec_from_state(opts, replace(state, delivered_kwh=5.0), NOW).spec
+    assert base.soft_target_kwh - part.soft_target_kwh == pytest.approx(5.0 * 0.9)
+
+
+def test_charge_now_is_independent_of_charging_now():
+    a = ev_spec_from_state(OPTS, EvState(True, charge_now=True), NOW).spec
+    b = ev_spec_from_state(
+        OPTS, EvState(True, charge_now=True, charging_now=True), NOW
+    ).spec
+    assert a == b

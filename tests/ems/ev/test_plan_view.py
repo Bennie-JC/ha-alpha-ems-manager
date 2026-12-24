@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -81,3 +81,18 @@ def test_decision_reason_mapping():
     assert decision_reason(False, None, "brand_new_code")[0] == "input_problem"
     assert decision_reason(False, None, None) == ("input_problem", None)
     assert len(DECISION_REASONS) <= 8
+
+
+def test_charging_hides_next_start_and_keeps_the_charging_reason():
+    since = START - timedelta(minutes=20)
+    view = _view([0.0, 8.0, 8.0], charging=True, running_since=since, reason="waiting")
+    assert view.next_start is None and view.next_kwh is None
+    assert view.reason == "charging"
+    assert view.running_since == since
+    assert view.total_kwh == 4.0
+
+
+def test_not_charging_view_is_unchanged_and_has_no_running_since():
+    view = _view([0.0, 8.0, 8.0], running_since=START)
+    assert view.next_start == START + timedelta(minutes=15)
+    assert view.running_since is None

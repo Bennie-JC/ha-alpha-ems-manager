@@ -669,6 +669,31 @@ class BackupReserveWriter:
         self._restored_until_utc = until_utc
         self._fin_target = float(target)
         self._fin_until_utc = until_utc
+        # Seed the held level so the first kept step neither writes a spurious
+        # raise/change nor loses the released-raise memory (#3769).
+        ceiling = math.floor(target)
+        stored_level = raw.get("last_level")
+        if (
+            isinstance(stored_level, int)
+            and not isinstance(stored_level, bool)
+            and 10 <= stored_level <= 100
+            and stored_level <= ceiling
+        ):
+            self._fin_level = stored_level
+        else:
+            self._fin_level = min(100, max(10, ceiling))
+
+    def restored_hold(self, now_utc: float) -> tuple[float, float] | None:
+        """The restored raise as ``(target, until_utc)`` while valid, else None.
+
+        Read only. Valid only while ``0 < until - now <= FINANCIAL_MAX_RAISE_S``.
+        """
+        if self._restored_target is None or self._restored_until_utc is None:
+            return None
+        left = self._restored_until_utc - now_utc
+        if not 0 < left <= FINANCIAL_MAX_RAISE_S:
+            return None
+        return self._restored_target, self._restored_until_utc
 
     @staticmethod
     def _restore_write_log(raw: Any) -> list[dict[str, Any]]:

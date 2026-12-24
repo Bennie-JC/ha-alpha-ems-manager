@@ -2196,6 +2196,9 @@ def _ev_charge_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "next_start": None if view.next_start is None else view.next_start.isoformat(),
         "next_kwh": view.next_kwh,
         "planned_total_kwh": view.total_kwh,
+        "running_since": (
+            None if view.running_since is None else view.running_since.isoformat()
+        ),
     }
     return _with_value_reason(
         coordinator, SENSOR_EV_CHARGE_PLAN, attrs, _ev_charge_plan_value
