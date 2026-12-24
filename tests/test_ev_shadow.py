@@ -29,6 +29,7 @@ _SHADOW_FIELDS = (
     "soc_age_source",
     "power_cap_source",
     "power_cap_w",
+    "window_source",
     "connected_source",
     "connection_mismatch_s",
     "source_disagreement",
@@ -431,3 +432,16 @@ def test_runner_round_without_plug_option_reports_none(monkeypatch):
     block = _age_diag(coord)
     assert block["connection_mismatch_s"] is None
     assert block["source_disagreement"] is None
+
+
+def test_window_source_reaches_the_diagnostics_block_through_a_runner_round(
+    monkeypatch,
+):
+    _fixed_side_plan(monkeypatch, 3.0)
+    windowed = {**OPTS, "ev_window_start": "22:00:00", "ev_window_end": "06:00:00"}
+    coord = _coord(options=windowed)
+    _run(coord)
+    assert coord.ems_shadow.ev_shadow_diagnostics(coord)["window_source"] == "option"
+    coord = _coord()
+    _run(coord)
+    assert coord.ems_shadow.ev_shadow_diagnostics(coord)["window_source"] == "none"

@@ -65,6 +65,9 @@ class EvCharger:
     min_kwh: float = 0.0
     soft_target_kwh: float | None = None
     shortfall_cost_eur_per_kwh: float = 0.0
+    #: Optional per-step charger window (``True`` = charging allowed); ``None``
+    #: means every step before departure is allowed.
+    window_mask: tuple[bool, ...] | None = None
     spec: LoadSpec = field(init=False)
 
     def __post_init__(self) -> None:
@@ -131,7 +134,10 @@ class EvCharger:
         return self.steps if isinstance(self.steps, int) else 0
 
     def _charging_allowed(self, step: int) -> bool:
-        return self.plugged_in and step < self.departure_step
+        if not (self.plugged_in and step < self.departure_step):
+            return False
+        mask = self.window_mask
+        return mask is None or (step < len(mask) and mask[step])
 
     @property
     def reachable_kwh(self) -> float:

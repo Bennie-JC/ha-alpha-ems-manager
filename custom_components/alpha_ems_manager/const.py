@@ -811,6 +811,9 @@ CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
 CONF_EV_PLANNING_ENABLED: Final = "ev_planning_enabled"
 CONF_EV_CHARGER_ENTITY: Final = "ev_charger_entity"
 CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
+#: Optional charger window in local time (both set to apply; see ems/ev/const.py).
+CONF_EV_WINDOW_START: Final = "ev_window_start"
+CONF_EV_WINDOW_END: Final = "ev_window_end"
 CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_SOC_MAX_AGE_MIN: Final = "ev_soc_max_age_min"
 #: Optional sensor with the age of the car's own data (timestamp or number).

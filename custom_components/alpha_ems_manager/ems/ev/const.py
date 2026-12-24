@@ -39,6 +39,12 @@ EV_DEPARTURE_DAY_KEYS: Final = (
     CONF_EV_DEPARTURE_SAT,
     CONF_EV_DEPARTURE_SUN,
 )
+# Optional charger window (local "HH:MM:SS"): the shadow plan schedules steps only
+# inside it, also when it runs past midnight. Both bounds must be set to apply.
+CONF_EV_WINDOW_START: Final = "ev_window_start"
+CONF_EV_WINDOW_END: Final = "ev_window_end"
+WINDOW_SOURCE_OPTION: Final = "option"
+WINDOW_SOURCE_NONE: Final = "none"
 # Optional grid import limit in kW (consumed by later EV planning issues).
 CONF_EV_GRID_IMPORT_LIMIT_KW: Final = "ev_grid_import_limit_kw"
 # Entities of the car and the charger (all optional, no brand-specific code).
