@@ -2932,3 +2932,35 @@ async def test_advanced_probe_interval_field_and_clamped_prefill(
         )
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert setup_integration.options["probe_interval"] == expected
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"hold_value_worthy": None}, {"hold_value_worthy": True}]
+)
+async def test_options_advanced_hold_value_worthy_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "hold_value_worthy")
+    expected = stored.get("hold_value_worthy") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["hold_value_worthy"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"hold_value_worthy": not expected}
+    )
+    assert setup_integration.options["hold_value_worthy"] is (not expected)

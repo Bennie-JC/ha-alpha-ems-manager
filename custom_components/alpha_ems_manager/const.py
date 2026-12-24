@@ -6331,6 +6331,10 @@ DEFAULT_MANAGED_BACKUP_RESERVE: Final = False
 #: guards the reserve (fresh matching read-back). On by default.
 CONF_INVERTER_GUARDS_RESERVE: Final = "inverter_guards_reserve"
 DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
+#: Let the hold value count in the worthy-hold rule, so a worthy hold may take
+#: the last raise slot. Off by default; the caps and spacing stay as they are.
+CONF_HOLD_VALUE_WORTHY: Final = "hold_value_worthy"
+DEFAULT_HOLD_VALUE_WORTHY: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

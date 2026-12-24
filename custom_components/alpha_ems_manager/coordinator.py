@@ -237,6 +237,7 @@ from .const import (
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
+    CONF_HOLD_VALUE_WORTHY,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_MANAGED_BACKUP_RESERVE,
@@ -327,6 +328,7 @@ from .const import (
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
@@ -1943,6 +1945,8 @@ class SourceConfig:
     managed_backup_reserve: bool = False
     #: Kill switch: release the reserve hold while the inverter guards it.
     inverter_guards_reserve: bool = True
+    #: Let the hold value count in the worthy-hold rule (default off).
+    hold_value_worthy: bool = False
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -2167,6 +2171,9 @@ class SourceConfig:
             managed_backup_reserve=bool(value(CONF_MANAGED_BACKUP_RESERVE, False)),
             inverter_guards_reserve=bool(
                 value(CONF_INVERTER_GUARDS_RESERVE, DEFAULT_INVERTER_GUARDS_RESERVE)
+            ),
+            hold_value_worthy=bool(
+                value(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
@@ -4178,15 +4185,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             FINANCIAL_LAST_SLOT_MIN_QUARTERS,
             worthy,
         )
+        # Observation: reuses the hold value already computed; runs in both
+        # option states and always reports the live rule as ``worthy``.
+        observation = would_be_worthy(
+            protects,
+            plan_benefit,
+            _held.get("benefit_eur") if isinstance(_held, dict) else None,
+            hold_window_seconds(rows, now),
+        )
+        if self.config.hold_value_worthy and observation["would_be_worthy"]:
+            # Option on: a hold with a real hold value may take the last slot.
+            # The daily cap, the spacing and the flash limits are not touched.
+            worthy = True
         if writer is not None:
             writer.last_slot_worthy = worthy
-            # Observation only: reuses the hold value already computed.
-            writer.would_be_worthy_observation = would_be_worthy(
-                protects,
-                plan_benefit,
-                _held.get("benefit_eur") if isinstance(_held, dict) else None,
-                hold_window_seconds(rows, now),
-            )
+            writer.would_be_worthy_observation = observation
         if (
             writer is not None
             and not writer.financial_raise_allowed(worthy, now.timestamp())
