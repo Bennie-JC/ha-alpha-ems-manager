@@ -17,7 +17,7 @@ from custom_components.alpha_ems_manager.ems.insight.charge_cost_inventory impor
     total_value_eur,
 )
 
-ALLOWED_READERS: frozenset[str] = frozenset()
+ALLOWED_READERS: frozenset[str] = frozenset({"ems/insight/battery_inventory_buckets"})
 FORBIDDEN_PREFIXES = (
     "homeassistant",
     "custom_components.alpha_ems_manager.ems_runner",

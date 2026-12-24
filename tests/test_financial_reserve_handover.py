@@ -1833,3 +1833,36 @@ async def test_the_finance_seal_with_discharge_fields_leaves_the_plan_and_writes
     assert s.hub.writes  # the reserve really wrote, so the sequence means something
     if len(_SEAL_OUTCOMES) == 2:
         assert _SEAL_OUTCOMES[True] == _SEAL_OUTCOMES[False]
+
+
+@pytest.mark.parametrize("feature", [True, False], ids=["with-line", "without-line"])
+async def test_real_step_write_sequence_is_the_same_with_and_without_the_tradeoff_line(
+    setup,  # noqa: F811
+    monkeypatch,
+    feature,
+) -> None:
+    """#3782 AC-6: the display line never changes what the writer sends."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    from .ems.insight.test_decision_runner import _hold_setup
+
+    s = setup
+    soc = [96.4]
+    view = _charge_view()
+    _real_step_setup(s, view, soc, 15.0)
+    runner, _, inputs, outcome, now = _hold_setup(monkeypatch)
+    if not feature:
+        monkeypatch.setattr(ems_runner, "multiday_tradeoff_line", lambda *a, **k: None)
+    s.coord.insight = SimpleNamespace(next_action=Action.HOLD)
+    s.coord.holding_benefit = {"benefit_eur": 0.37}
+    runner._set_decision_explanation(s.coord, inputs, outcome, None, now)
+    text = s.coord.decision_explanation.text_en
+    assert ("Holding for tomorrow" in text) is feature
+
+    await s.coord._async_backup_reserve_step(_NOW)
+    # identical recorded sends in both runs: one raise to floor(96.4) = 96
+    assert s.hub.writes == [(BACKUP_RESERVE_WRITE_REGISTER, 96)]
+    assert s.service_calls == [
+        {"hub": "alpha_hub", "slave": 1, "address": 2128, "value": [96]}
+    ]
+    assert lp_series_rows(view, None, True)[0]["action"] == "hold"

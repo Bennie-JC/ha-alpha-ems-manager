@@ -86,6 +86,12 @@ class EvState:
     connected_source: str | None = None
     #: Age of the SoC reading in minutes (from ``last_changed``), else None.
     soc_age_min: float | None = None
+    #: The charger status says the car is charging right now (not the manual
+    #: ``charge_now`` request) and since when (``last_changed`` of that entity).
+    charging_now: bool = False
+    running_since: datetime | None = None
+    #: Grid kWh delivered by the running session since the SoC reading.
+    delivered_kwh: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -255,7 +261,9 @@ def ev_spec_from_state(
             return EvInputs(None, need.reason, need.source)
         source = need.source
         # Energies of the model are delivered to the car (battery side).
-        required = need.kwh * eff
+        # Energy already delivered since the SoC reading is not planned again.
+        remaining = max(0.0, need.kwh - max(0.0, state.delivered_kwh))
+        required = remaining * eff
         if soc is not None:
             floor = required_energy_kwh(
                 **{

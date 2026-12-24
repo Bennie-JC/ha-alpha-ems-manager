@@ -380,3 +380,109 @@ async def test_winter_cycle_fails_without_refresh_at_the_cap(
             soc_gain_pct=_WINTER_SOC_PCT,
             soc_gain_kwh=_WINTER_SOC_KWH,
         )
+
+
+# --- #3796: a 15 h hold replayed with restarts in the middle -------------------
+
+_HOLD_STEPS = _FIRST_DISCHARGE + 3  # run through the valuable discharge
+_RESTART_MINUTES = (
+    5 * 60,
+    12 * 60 - 10,
+    12 * 60 + 10,
+)  # 5 h, just before and after 12 h
+
+
+async def _replay_15h(s, restart_minutes: tuple[int, ...] = ()) -> dict:
+    """Replay the 15 h hold on a frozen clock, restarting at the given minutes.
+
+    A restart builds a fresh writer from the stored runtime section and restores
+    the coordinator state through the real restore path (#3769); the plan stays
+    available, as it does after a normal Home Assistant restart.
+    """
+    soc = [60.4]
+    view = _replay_view()
+    _real_step_setup(s, view, soc, None)
+    _clean_writer(s, None)
+    actions = [r["action"] for r in lp_series_rows(view, None, True)]
+    pending = sorted(restart_minutes)
+    restarts: list[int] = []
+    write_steps: list[int] = []
+    end_steps: list[int] = []
+    for i in range(_HOLD_STEPS):
+        now = _ANCHOR + timedelta(minutes=15 * i + 1)
+        with freeze_time(now):
+            while pending and _ANCHOR + timedelta(minutes=pending[0]) <= now:
+                at = _ANCHOR + timedelta(minutes=pending.pop(0))
+                with freeze_time(at):
+                    s.coord._persist_backup_reserve_section(s.coord.backup_reserve)
+                    fresh = type(s.coord.backup_reserve)()
+                    fresh._settle_s = 0
+                    s.coord.backup_reserve = fresh
+                    mod._restore_backup_reserve(s.coord)
+                    assert fresh.financial_active  # the raise came back
+                    assert s.coord._financial_anchor is not None
+                restarts.append(i)
+            s.coord.decision_explanation = SimpleNamespace(
+                action=actions[i], benefit_eur=_PLAN_BENEFIT_EUR
+            )
+            writes_before = len(s.hub.writes)
+            ends_before = s.coord.backup_reserve.snapshot()[
+                "writes_today_financial_end"
+            ]
+            await s.coord._async_backup_reserve_step(now)
+        write_steps += [i] * (len(s.hub.writes) - writes_before)
+        if (
+            s.coord.backup_reserve.snapshot()["writes_today_financial_end"]
+            > ends_before
+        ):
+            end_steps.append(i)
+        counters = s.coord.backup_reserve.snapshot()
+        assert counters["writes_today"] <= MAX_WRITES_PER_DAY, i
+        assert counters["writes_today_financial"] <= FINANCIAL_MAX_WRITES_PER_DAY, i
+    return {
+        "writes": list(s.hub.writes),
+        "write_steps": write_steps,
+        "end_steps": end_steps,
+        "restarts": restarts,
+    }
+
+
+def _assert_15h_invariants(s, out: dict) -> None:
+    assert {address for address, _ in s.hub.writes} == {BACKUP_RESERVE_WRITE_REGISTER}
+    assert len(s.hub.writes) <= MAX_WRITES_PER_DAY
+    assert len(s.hub.writes) <= FINANCIAL_MAX_WRITES_PER_DAY
+    assert out["end_steps"] == [_FIRST_DISCHARGE]  # one end, at the discharge
+    assert all(step < _FIRST_DISCHARGE for step in out["write_steps"][:-1])
+
+
+async def test_15h_hold_without_restart_has_one_raise_and_one_end(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-1, AC-3, AC-4: one raise, no write at the 12 h refresh, one end."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    out = await _replay_15h(s)
+    assert len(s.hub.writes) == 2
+    assert s.hub.writes[0][1] > s.hub.writes[1][1]  # raise, then the end
+    # The 12 h refresh (quarter 48 and later) adds no entry.
+    assert not [step for step in out["write_steps"] if 48 <= step < _FIRST_DISCHARGE]
+    assert out["write_steps"][-1] == _FIRST_DISCHARGE
+    _assert_15h_invariants(s, out)
+
+
+async def test_15h_hold_with_restarts_matches_the_no_restart_baseline(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-2, AC-3, AC-4: restarts at 5 h and around 12 h change nothing."""
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
+    s = setup
+    baseline = await _replay_15h(s)
+    base_writes = list(baseline["writes"])
+    s.hub.writes.clear()
+    out = await _replay_15h(s, _RESTART_MINUTES)
+    assert len(out["restarts"]) == 3
+    assert out["end_steps"] == [_FIRST_DISCHARGE]  # none before the discharge
+    assert out["writes"] == base_writes
+    _assert_15h_invariants(s, out)
