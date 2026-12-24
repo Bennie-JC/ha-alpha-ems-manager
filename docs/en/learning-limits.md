@@ -79,6 +79,13 @@ LP load with the realised base load plus the flex add-back. The block reports
 `days_requested`, `days_valid` (rows with a ratio), `ratio_mean`, `ratio_median`, the
 `tolerance` (1.0 +/- 0.05, tunable constant `DOUBLE_COUNT_TOLERANCE`), `verdict` and `reason`.
 
+Coverage rule: a day gives a row when at least `ALIGNMENT_MIN_COVERAGE_QUARTERS` (88 of 96,
+scaled to 85 of 92 and 92 of 100 on DST days) quarters are present in both the LP series and
+the realised load, for example after a Home Assistant restart. LP, add-back, champion and
+actual are summed over those shared quarters only. Each row reports `n_quarters`,
+`n_expected`, `coverage` and `partial` (true when quarters are missing). A day below the
+threshold gives no row. Partial rows count as valid rows.
+
 - `unknown` with reason `insufficient_days`: fewer than `DOUBLE_COUNT_MIN_DAYS` (3) days
   have a ratio; the ratios are then null.
 - `consistent`: the median ratio lies inside the tolerance.

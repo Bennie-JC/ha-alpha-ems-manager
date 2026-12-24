@@ -61,6 +61,7 @@ from ..ems.forecast.inverter_profiles import (
 )
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.load_components import ComponentBias
+from ..ems.forecast.load_metric import min_quarters_for_day
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
@@ -772,11 +773,19 @@ def _alignment_row(
     taken = {k: buffer.pop(k) for k in list(buffer) if _local_day(k, tz) <= day}
     mine = {k: v for k, v in taken.items() if _local_day(k, tz) == day}
     full = _full_day_quarters(day, tz)
-    if len(mine) != full or int(acc["n"]) != full:
-        return None
+    quarters = acc.get("quarters")
+    if isinstance(quarters, dict):
+        # Same-quarter comparison: a quarter seen on one side only is ignored.
+        mine = {k: v for k, v in mine.items() if k in quarters}
+        if len(mine) < min_quarters_for_day(full):
+            return None
+        actual = sum(float(quarters[k]) for k in mine)
+    else:  # accumulator from before the per-quarter map: strict full day
+        if len(mine) != full or int(acc["n"]) != full:
+            return None
+        actual = float(acc["actual_kwh"])
     lp = sum(v[0] for v in mine.values())
     addback = sum(v[1] for v in mine.values())
-    actual = float(acc["actual_kwh"])
     champions = getattr(coord, "_ems_issued_champion", {})
     values = [champions.get(datetime.fromisoformat(k)) for k in mine]
     champion = None if any(v is None for v in values) else sum(values)
@@ -786,7 +795,10 @@ def _alignment_row(
         "lp_load_kwh": round(lp, 4),
         "actual_base_kwh": round(actual, 4),
         "bias_pct": round(100 * (lp - actual) / actual, 2) if actual > 0 else None,
-        "n_quarters": full,
+        "n_quarters": len(mine),
+        "n_expected": full,
+        "coverage": round(len(mine) / full, 4),
+        "partial": len(mine) < full,
         "basis": state["basis"],
         "addback_kwh": round(addback, 4),
         "champion_kwh": None if champion is None else round(champion, 4),
@@ -824,9 +836,15 @@ def _accumulate_alignment(
                 "actual_kwh": 0.0,
                 "n": 0,
                 "last": None,
+                "quarters": {},
             }
+        elif "quarters" in acc and not isinstance(acc["quarters"], dict):
+            # malformed per-quarter map: restart this accumulator only
+            acc.update({"actual_kwh": 0.0, "n": 0, "quarters": {}})
         acc["actual_kwh"] = float(acc["actual_kwh"]) + float(actual)
         acc["n"] = int(acc["n"]) + 1
+        if isinstance(acc.get("quarters"), dict):  # legacy accumulators stay strict
+            acc["quarters"][start.isoformat()] = float(actual)
         acc["last"] = start.isoformat()
         _persist_alignment(coord, state)
     except Exception as err:
