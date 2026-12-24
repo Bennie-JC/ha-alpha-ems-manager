@@ -232,6 +232,11 @@ class Problem:
     # load_forecast_short) and whether day+2 PV fed the plan.
     horizon_limit_reason: str = "none"
     day2_pv_used: bool = False
+    # One flag per step: True limits the battery discharge of that step to the
+    # house load without the flexible loads (``load_kwh``). Set by the joint
+    # builder for the steps where the EV can charge; None (default) adds no row.
+    # Only lowers discharge: reserve floors and the inverter cutoff are untouched.
+    discharge_house_only_steps: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -990,6 +995,16 @@ def build_and_solve(
                     cols.append(int(c))
                     vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
+        if (
+            problem.discharge_house_only_steps is not None
+            and t < len(problem.discharge_house_only_steps)
+            and problem.discharge_house_only_steps[t]
+        ):
+            # EV quarter: discharge <= house load without the EV (rhs >= 0, so
+            # the row never makes the problem infeasible; import covers the EV)
+            h.addRow(
+                -inf, max(float(load[t]), 0.0), len(dcols), dcols, [1.0] * len(dcols)
+            )
         if problem.hurdle_eur_kwh > 0 or not step_grid_ok[t] or flagged[t] or recovery:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]

@@ -164,6 +164,9 @@ EXTRA_FIELDS = (
     # Planned against measured boiler kWh and EUR of the day (dict, see
     # ``boiler_settlement``); information only, in no sum.
     "boiler_settlement",
+    # Measured surplus export a connected car or short-supplied boiler could
+    # have absorbed (dict, see ``surplus_export_missed``); information only.
+    "surplus_export_missed",
     # Measured energy flows of the day (kWh): grid, house load, PV, EV, the
     # battery on its DC side, and the modelled inverter conversion loss. They
     # stay out of the required set, so ``complete`` never depends on them.
@@ -177,7 +180,12 @@ EXTRA_FIELDS = (
     *CYCLE_FIELDS,
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
-DICT_EXTRA_FIELDS = ("shadow_missed", "cycle_carry", "boiler_settlement")
+DICT_EXTRA_FIELDS = (
+    "shadow_missed",
+    "cycle_carry",
+    "boiler_settlement",
+    "surplus_export_missed",
+)
 #: Extra fields that hold a list of small dicts.
 LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
@@ -207,6 +215,7 @@ _NO_REASON_EXTRAS = (
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
     "boiler_settlement",
+    "surplus_export_missed",
     *DISCHARGE_FIELDS,
     *FLOW_FIELDS,
     *CYCLE_FIELDS,
@@ -320,6 +329,8 @@ class FinanceDay:
     boiler_flat_cost_eur: float | None = None
     #: Planned against measured boiler kWh and EUR (``boiler_settlement``).
     boiler_settlement: dict[str, Any] | None = None
+    #: Surplus export a car or boiler could have used (``surplus_export_missed``).
+    surplus_export_missed: dict[str, Any] | None = None
     #: Value of the DC discharge at the import prices it displaced, its wear
     #: (positive cost) and value minus wear. Information only, in no sum.
     discharge_value_eur: float | None = None
@@ -682,6 +693,7 @@ def build_day_row(
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
     boiler_settlement: Mapping[str, Any] | None = None,
+    surplus_export_missed: Mapping[str, Any] | None = None,
     flows: Mapping[str, float | None] | None = None,
     cycle_fields: Mapping[str, Any] | None = None,
     discharge_value_eur: float | None = None,
@@ -750,6 +762,9 @@ def build_day_row(
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),
         "boiler_settlement": dict(boiler_settlement) if boiler_settlement else None,
+        "surplus_export_missed": (
+            dict(surplus_export_missed) if surplus_export_missed else None
+        ),
         "discharge_value_eur": _finite(discharge_value_eur),
         "discharge_wear_eur": _finite(discharge_wear_eur),
         "discharge_saving_eur": _finite(discharge_saving_eur),

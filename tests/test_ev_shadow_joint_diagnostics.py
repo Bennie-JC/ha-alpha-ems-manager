@@ -99,6 +99,8 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "battery_discharge_kwh": 1.5,
         "export_kwh": 4.0,
         "dead_band_count": 3,
+        "battery_to_car_kwh": None,
+        "battery_to_car_quarters": None,
         "need_source": "learned_efficiency",
         "import_limit_kw": 11.0,
         "import_limit_source": "option",
