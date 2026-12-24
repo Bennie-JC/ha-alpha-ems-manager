@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.99]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.99.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.99.md). The fix is proven by synthetic tests only; practice proof on the installation is still open. Install with a full Home Assistant restart. EV and boiler stay in shadow mode. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the managed backup reserve writer.
+
+### Fixed
+
+- A financial hold restored after a restart waits, instead of ending, while the SoC is unknown, steering is inactive or the outage gate is pending; diagnostics add `restored_hold_state` to the `backup_reserve` block. (#3887)
+
 ## [1.0.0-beta.98]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.98.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.98.md). All proof is synthetic; nothing in this release is proven on the installation yet. Install with a full Home Assistant restart. EV and boiler stay in shadow mode: nothing is sent to the charger, the car or the boiler. The battery purchase-value inventory and the settlements are display only. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the managed backup reserve writer.
