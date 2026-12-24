@@ -181,3 +181,18 @@ def test_one_held_sample_and_a_long_gap_are_not_measured() -> None:
 )
 def test_floor_battery_power_noise_edges(power, expected) -> None:
     assert floor_battery_power_noise(power, 120) == expected
+
+
+def test_unfloored_meter_counts_50w_the_floored_meter_drops() -> None:
+    """AC-1/AC-2 at meter level: the raw instance sees below-floor power."""
+    raw = BatteryFlowMeter(UTC)
+    floored = BatteryFlowMeter(UTC)
+    for minute in range(0, 16):
+        moment = at(minute)
+        power = 50.0
+        raw.add_sample(moment, power)
+        floored.add_sample(moment, floor_battery_power_noise(power, 120.0))
+    q = raw.closed_quarter(Q0)
+    assert q is not None and q.charge_kwh == pytest.approx(0.0125)
+    f = floored.closed_quarter(Q0)
+    assert f is not None and f.charge_kwh == 0.0

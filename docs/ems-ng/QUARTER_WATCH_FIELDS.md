@@ -33,7 +33,7 @@ The other keys of `plan_execution` (`quarters`, `mean_abs_deviation_kwh`,
 
 Per local day, the closed quarters where the plan said `hold` but the battery
 leaked anyway: no battery command was written, no hold (reserve raise) was
-active, the SoC fell by more than `soc_drop_threshold_pct` and ended more than
+active, the battery lost more than `kwh_threshold` of energy and the SoC ended more than
 `reserve_margin_pct` above the write floor of the plan, and the measured
 battery energy was a discharge. A quarter with an unknown floor, hold state,
 SoC or measured energy is never flagged. Diagnostics only: it raises no
@@ -50,7 +50,7 @@ notification and changes no control.
 | `days.<date>.quarters[].soc_end_pct` | percent | SoC at the quarter boundary. |
 | `days.<date>.count` | count | Number of flagged quarters of that day. |
 | `days.<date>.kwh_lost_total` | kWh | Sum of `kwh_lost` of that day. |
-| `soc_drop_threshold_pct` | percent | `HOLD_LEAK_SOC_DROP_THRESHOLD_PCT`, currently 1.0. A drop exactly at the threshold is not flagged. |
+| `kwh_threshold` | kWh | `HOLD_LEAK_KWH_THRESHOLD`, currently 0.1. A loss exactly at the threshold is not flagged. |
 | `reserve_margin_pct` | percent | `HOLD_LEAK_RESERVE_MARGIN_PCT`, currently 1.0. A SoC exactly at the margin is not flagged. |
 
 These field names are stable: a rename is a breaking change for the daily

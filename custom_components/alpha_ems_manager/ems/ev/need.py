@@ -51,6 +51,7 @@ def required_energy_kwh(
     manual_kwh: Any = None,
     manual_km: Any = None,
     kwh_per_100km: Any = None,
+    kwh_per_pct: Any = None,
 ) -> EvNeed:
     """Grid kWh needed to reach the target.
 
@@ -58,7 +59,10 @@ def required_energy_kwh(
     ``battery_kwh`` is the net battery size. With a SoC the need is
     ``(min(target, charge_limit) - soc) * battery_kwh / efficiency``. Without
     a SoC, ``manual_kwh`` (battery energy) or ``manual_km`` with
-    ``kwh_per_100km`` is used. Invalid input gives 0 kWh and a reason.
+    ``kwh_per_100km`` is used. With a SoC and a positive ``kwh_per_pct`` (grid
+    kWh per SoC point, learned) the need is ``(min(target, charge_limit) - soc)
+    * 100 * kwh_per_pct`` with source ``learned_efficiency``; battery size and
+    efficiency are then not used. Invalid input gives 0 kWh and a reason.
     """
     eff = _num(efficiency)
     if eff is None or not 0.0 < eff <= 1.0:
@@ -73,6 +77,14 @@ def required_energy_kwh(
         limit = _frac(charge_limit)
         if limit is None:
             return EvNeed(0.0, c.SOURCE_SOC, c.REASON_INVALID_LIMIT)
+        per_pct = _pos(kwh_per_pct)
+        if per_pct is not None:
+            grid = max(0.0, min(target, limit) - s) * 100.0 * per_pct
+            if not math.isfinite(grid) or grid <= 0.0:
+                return EvNeed(
+                    0.0, c.SOURCE_LEARNED_EFFICIENCY, c.REASON_ALREADY_AT_TARGET
+                )
+            return EvNeed(grid, c.SOURCE_LEARNED_EFFICIENCY, c.REASON_OK)
         cap = _pos(battery_kwh)
         if cap is None:
             return EvNeed(0.0, c.SOURCE_SOC, c.REASON_INVALID_BATTERY)

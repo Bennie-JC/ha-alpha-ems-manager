@@ -30,6 +30,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_BASIS_SOC_DELTA,
     EXECUTION_BASIS_UNAVAILABLE,
     EXECUTION_INTENT_GRID_CHARGE,
+    EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_QUALITY_PARTIAL,
     EXECUTION_REDUCTION_HEADROOM,
     EXECUTION_REDUCTION_NONE,
@@ -1052,3 +1053,81 @@ def test_the_charge_setpoint_never_includes_the_house_load() -> None:
     )
     # Adding 1.1 kW of house load would be visible immediately.
     assert demand.rolling_kw < target.battery_target_kwh + 1.1
+
+
+# ===========================================================================
+# C2. progress and target on one basis (AC target, DC realised)
+# ===========================================================================
+
+ONE_WAY = 0.9425
+
+
+def _on_plan_dc(target: Target, now: datetime) -> float:
+    """Return the DC energy a run exactly on plan has stored at ``now``."""
+    fraction = (now - target.window_start) / (target.window_end - target.window_start)
+    return target.battery_target_kwh * min(1.0, max(0.0, fraction)) * ONE_WAY
+
+
+@pytest.mark.parametrize("fraction", [0.0, 0.5, 1.0])
+def test_a_run_exactly_on_plan_reports_no_false_shortfall(fraction: float) -> None:
+    target = target_of(required_headroom_kwh=None, max_end_energy_kwh=None)
+    now = OPENS + (CLOSES - OPENS) * fraction
+    demand = demand_for(
+        target,
+        now=now,
+        progress=progress_of(_on_plan_dc(target, now)),
+        charge_efficiency=ONE_WAY,
+    )
+    assert abs(demand.ahead_kwh) < 0.01
+    assert demand.basis == "ac_from_dc"
+
+
+def test_the_old_ac_minus_dc_comparison_showed_a_false_shortfall() -> None:
+    target = target_of(required_headroom_kwh=None, max_end_energy_kwh=None)
+    now = OPENS + (CLOSES - OPENS) / 2
+    dc = _on_plan_dc(target, now)
+    unconverted = demand_for(target, now=now, progress=progress_of(dc))
+    assert unconverted.ahead_kwh < -0.3
+    assert unconverted.basis == "unconverted"
+
+
+def test_a_run_behind_by_a_known_ac_energy_reports_it_and_asks_for_the_rate() -> None:
+    target = target_of(required_headroom_kwh=None, max_end_energy_kwh=None)
+    now = OPENS + (CLOSES - OPENS) / 2
+    behind_ac = 1.5
+    expected_ac = target.battery_target_kwh / 2
+    dc = (expected_ac - behind_ac) * ONE_WAY
+    demand = demand_for(
+        target, now=now, progress=progress_of(dc), charge_efficiency=ONE_WAY
+    )
+    assert demand.ahead_kwh == pytest.approx(-behind_ac)
+    remaining_ac = target.battery_target_kwh - (expected_ac - behind_ac)
+    hours = (CLOSES - now).total_seconds() / 3600.0
+    assert demand.remaining_kwh == pytest.approx(remaining_ac)
+    assert demand.rolling_kw == pytest.approx(remaining_ac / hours)
+    # Never asks for less than the correct AC rate, and at least the plan's mean.
+    assert demand.rolling_kw >= remaining_ac / hours - 1e-9
+    assert demand.rolling_kw > target.average_power_kw
+
+
+def test_without_an_efficiency_the_figures_equal_the_unconverted_ones() -> None:
+    target = target_of(required_headroom_kwh=None, max_end_energy_kwh=None)
+    now = OPENS + (CLOSES - OPENS) / 2
+    demand = demand_for(target, now=now, progress=progress_of(4.0))
+    assert demand.remaining_kwh == pytest.approx(target.battery_target_kwh - 4.0)
+    assert demand.ahead_kwh == pytest.approx(4.0 - target.battery_target_kwh / 2)
+    assert demand.basis == "unconverted"
+
+
+def test_an_export_keeps_its_own_unconverted_battery_ceiling() -> None:
+    target = target_of(
+        intent=EXECUTION_INTENT_NET_EXPORT,
+        required_headroom_kwh=None,
+        max_end_energy_kwh=None,
+    )
+    now = OPENS + (CLOSES - OPENS) / 2
+    demand = demand_for(
+        target, now=now, progress=progress_of(4.0), charge_efficiency=ONE_WAY
+    )
+    assert demand.remaining_kwh == pytest.approx(target.battery_target_kwh - 4.0)
+    assert demand.basis == "unconverted"

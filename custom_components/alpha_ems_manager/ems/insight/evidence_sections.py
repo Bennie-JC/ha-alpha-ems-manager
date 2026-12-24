@@ -14,7 +14,8 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
-from .plan_execution import QuarterTrace
+from .meter_basis import meter_basis_eur
+from .plan_execution import ACTION_HOLD, ACTION_NATIVE, QuarterTrace, hold_leak_kwh
 from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 
 SECTION_PLANS = "plans"
@@ -34,6 +35,24 @@ SOC_MISMATCH_FLOOR_KWH = 0.3
 #: Share of the SoC-implied energy that is tolerated on top: AC (measured)
 #: energy differs from DC (SoC) energy by the conversion loss.
 SOC_MISMATCH_FRACTION = 0.35
+
+
+#: A planned battery energy below this (kWh) is not an EMS command: a
+#: ``self_consume`` quarter that planned (almost) nothing.
+RAW_COMMAND_EPSILON_KWH = 0.005
+
+
+def raw_command_flag(trace: QuarterTrace) -> bool:
+    """True when the quarter had an EMS battery command.
+
+    ``hold``, ``native`` and a planned-but-unexecuted ``self_consume`` (planned
+    battery energy below ``RAW_COMMAND_EPSILON_KWH``) are no command.
+    """
+    if trace.planned_action in (ACTION_HOLD, ACTION_NATIVE):
+        return False
+    if abs(trace.planned_battery_kwh) < RAW_COMMAND_EPSILON_KWH:
+        return False
+    return trace.command_written is True
 
 
 def _is_number(value: Any) -> bool:
@@ -95,7 +114,13 @@ def plan_entry(trace: QuarterTrace, committed: Iterable[Any]) -> dict[str, Any]:
 
 
 def execution_gap(trace: QuarterTrace) -> str | None:
-    """Why a planned charge was not executed, or None (executed/unknown)."""
+    """Why a planned charge was not executed, or None (executed/unknown).
+
+    A hold quarter that measurably discharged returns ``hold_leak``: exactly
+    the quarters ``plan_execution.hold_leak_kwh`` flags.
+    """
+    if hold_leak_kwh(trace.planned_action, trace) is not None:
+        return "hold_leak"
     planned = trace.planned_battery_kwh
     measured = trace.measured_battery_kwh
     if planned is None or measured is None or planned <= 0:
@@ -140,7 +165,10 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
 
 
 def history_entry(
-    trace: QuarterTrace, capacity_kwh: float | None = None
+    trace: QuarterTrace,
+    capacity_kwh: float | None = None,
+    meter_basis: tuple[float | None, str | None] = (None, None),
+    raw_flow: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """The ``quarter_history`` row: plain numbers, strings, bools or None.
 
@@ -154,6 +182,11 @@ def history_entry(
     charge positive, so a discharge (negative kWh) is a positive value
     delivered; None when either input is missing. ``held_value_eur_per_kwh`` is
     the plan step's hold value per kWh (None when unknown).
+    ``meter_basis`` is ``(kwh, reason)`` of P1 net import minus the alt grid
+    source's net import; ``meter_basis_diff_eur`` is that kWh times the price.
+    ``raw_flow`` is ``(charge_kwh, discharge_kwh)`` integrated without the noise
+    floor, None without enough coverage; ``raw_battery_command`` says the quarter
+    had an EMS battery command.
     """
     planned = trace.planned_battery_kwh
     soc_delta, soc_mismatch = soc_cross_check(
@@ -189,6 +222,12 @@ def history_entry(
         "battery_held": trace.battery_held,
         "value_eur": value,
         "held_value_eur_per_kwh": trace.hold_value_eur_kwh,
+        "meter_basis_diff_kwh": meter_basis[0],
+        "meter_basis_diff_eur": meter_basis_eur(meter_basis[0], trace.price),
+        "meter_basis_reason": meter_basis[1],
+        "raw_battery_charge_kwh": None if raw_flow is None else raw_flow[0],
+        "raw_battery_discharge_kwh": None if raw_flow is None else raw_flow[1],
+        "raw_battery_command": None if raw_flow is None else raw_command_flag(trace),
     }
 
 
@@ -235,6 +274,12 @@ def no_trace_history_entry(
         "battery_held": battery_held,
         "value_eur": None,
         "held_value_eur_per_kwh": None,
+        "meter_basis_diff_kwh": None,
+        "meter_basis_diff_eur": None,
+        "meter_basis_reason": NO_TRACE_REASON,
+        "raw_battery_charge_kwh": None,
+        "raw_battery_discharge_kwh": None,
+        "raw_battery_command": None,
     }
 
 

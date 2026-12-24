@@ -351,11 +351,10 @@ def _inputs(**kw: Any) -> CommittedInputs:
 
 
 def test_committed_sample_carries_the_netting_context() -> None:
-    plain = committed_steps(_inputs(), dp=None, lp=None, sequence=1)[0].sample
+    plain = committed_steps(_inputs(), lp=None, sequence=1)[0].sample
     assert (plain.netting, plain.feed_in_price_eur_kwh) == (False, None)
     netted = committed_steps(
         _inputs(netting=True, feed_in_price_eur_kwh=FEED_IN),
-        dp=None,
         lp=None,
         sequence=1,
     )[0].sample

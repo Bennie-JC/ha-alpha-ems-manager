@@ -312,7 +312,8 @@ def test_re_adding_expected_production_to_the_projection_is_caught() -> None:
     still_expected = SNAP_PV_TO_BATTERY_KWH * min(
         1.0, SNAP_REMAINING_MINUTES / total_minutes
     )
-    mutated = SNAP_STORED_KWH + still_expected + demand.remaining_kwh
+    # The beta.21 figure used the unconverted remaining energy of that release.
+    mutated = SNAP_STORED_KWH + still_expected + SNAP_REMAINING_KWH
 
     assert mutated == pytest.approx(SNAP_OLD_PROJECTED_KWH, abs=5e-3)
     assert demand.projected_end_kwh != pytest.approx(mutated, abs=0.1)
@@ -375,7 +376,13 @@ def test_measure_progress_is_untouched_by_the_projection_fix() -> None:
     demand = snapshot_demand()
 
     assert progress.realized_kwh == pytest.approx(SNAP_REALIZED_KWH)
-    assert demand.remaining_kwh == pytest.approx(SNAP_REMAINING_KWH, abs=5e-3)
+    # Since #3740 the realised (DC) figure is put on the target's AC basis.
+    assert demand.remaining_kwh == pytest.approx(
+        SNAP_TARGET_KWH - SNAP_REALIZED_KWH / ONE_WAY, abs=5e-3
+    )
+    assert snapshot_demand(charge_efficiency=None).remaining_kwh == pytest.approx(
+        SNAP_REMAINING_KWH, abs=5e-3
+    )
 
 
 # ===========================================================================

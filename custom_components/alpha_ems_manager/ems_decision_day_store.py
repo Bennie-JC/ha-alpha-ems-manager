@@ -35,6 +35,8 @@ from .const import (
     DECISION_DAY_STORAGE_KEY,
     DECISION_DAY_STORAGE_VERSION,
 )
+from .ems.insight.decision_row import SCHEMA as ROW_SCHEMA
+from .ems.insight.decision_row import normalise_holds
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -149,6 +151,31 @@ class DecisionDayStore:
                     merged[name] = value
             if merged == existing:
                 return True
+        return self._commit(day, merged)
+
+    def put_holds(self, day: str, holds: list[dict[str, Any]]) -> bool:
+        """Replace the settled-holds list of ISO ``day`` (capped by the row module).
+
+        A day without a row gets a stub with only ``date`` and ``holds``; the
+        close-of-day row later fills its remaining ``None``/absent fields.
+        """
+        date.fromisoformat(day)
+        if self._read_only:
+            return False
+        capped = normalise_holds(holds)
+        existing = self._days.get(day)
+        if existing is None:
+            if day < self._cutoff(day):
+                return False
+            merged: dict[str, Any] = {"date": day, "schema": ROW_SCHEMA}
+        else:
+            merged = dict(existing)
+        merged["holds"] = capped
+        if merged == existing:
+            return True
+        return self._commit(day, merged)
+
+    def _commit(self, day: str, merged: dict[str, Any]) -> bool:
         if _size(merged) > DECISION_DAY_MAX_ROW_BYTES:
             self._refused += 1
             return False

@@ -58,6 +58,35 @@ AGGREGATE_EXTRA_FIELDS = (
     "net_result_eur",
     "conversion_loss_eur",
 )
+#: Measured day flows (kWh); stored on the row, never summed or required.
+FLOW_FIELDS = (
+    "import_kwh",
+    "export_kwh",
+    "load_kwh",
+    "pv_kwh",
+    "charge_dc_kwh",
+    "discharge_dc_kwh",
+    "ev_kwh",
+    "conversion_loss_kwh",
+)
+#: Information-only discharge figures; stored on the row, never summed or
+#: required. Like the flows they name a reason only on a row sealed with flows.
+DISCHARGE_FIELDS = (
+    "discharge_value_eur",
+    "discharge_wear_eur",
+    "discharge_saving_eur",
+)
+#: Idle-day residuals (EUR and kWh); stored on the row, never summed or required.
+IDLE_RESIDUAL_FIELDS = ("idle_residual_eur", "idle_residual_kwh")
+#: Charge-cycle fields of a day row (additive; ``None`` on rows older than them).
+CYCLE_FIELDS = (
+    "cycle_count",
+    "cycle_charged_kwh",
+    "cycle_discharged_kwh",
+    "cycle_net_yield_eur",
+    "cycle_details",
+    "cycle_carry",
+)
 #: Information and check fields of the row. They are not part of
 #: ``NUMERIC_FIELDS`` or ``REQUIRED_FIELDS``, so they never change ``complete``.
 #: Four of them are summed in the aggregates (``AGGREGATE_EXTRA_FIELDS``) so a
@@ -74,9 +103,16 @@ EXTRA_FIELDS = (
     "conversion_loss_eur",
     "cash_saving_eur",
     "gross_cash_saving_eur",
-    # ``cash_saving - (cost_without_battery - actual_net_cost)``: a mixed
-    # difference, not a gap between two zero-measurements (see ``baseline_gap``).
+    # Legacy mixed-basis gap ``cash_saving - (cost_without_battery -
+    # actual_net_cost)``: stored rows keep it, new rows write ``None`` (see
+    # ``baseline_gap``).
     "baseline_gap_eur",
+    # ``cash_saving + actual_net_cost``: a delta against a delta (see
+    # ``delta_basis_gap``).
+    "delta_basis_gap_eur",
+    # ``net_result + actual_net_cost``: the two day results of one day on one
+    # basis, named (see ``day_path_gap``).
+    "day_path_gap_eur",
     "stored_value_eur",
     "net_result_eur",
     # Sealed opening/closing SoC (kWh) and the stored-energy rate (EUR/kWh) that
@@ -87,9 +123,24 @@ EXTRA_FIELDS = (
     # Revaluation of the opening stock at today's rate vs the previous day's:
     # soc_start_kwh * (rate - previous day's rate). Information only.
     "price_revaluation_eur",
+    # Value of the DC discharge at the import prices it displaced, the wear on
+    # that discharge (positive cost) and their difference. Information only:
+    # in no sum and no part of ``net_result_eur`` (the same wear is already
+    # inside it once; never add these to it).
+    *DISCHARGE_FIELDS,
     # No-battery net cash on the house load minus the same on the AC load.
     # Information only, in no sum.
     "load_basis_offset_eur",
+    # Day sum of the per-quarter P1 minus inverter-grid difference (kWh, priced
+    # EUR). Information only, in no sum and not in ``sum_check``.
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
+    # Day sum of the raw battery energy of the quarters without an EMS command:
+    # signed net kWh (charge minus discharge) and its EUR at each quarter's own
+    # price (positive = cost, like ``conversion_loss_eur``). Information only:
+    # already inside the P1-basis ``cash_saving_eur``, never subtracted again.
+    "battery_standby_kwh",
+    "battery_standby_eur",
     "sum_check",
     "sum_check_diff_eur",
     # Price coverage of the evaluation, written when the day is closed.
@@ -110,12 +161,25 @@ EXTRA_FIELDS = (
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    # Measured energy flows of the day (kWh): grid, house load, PV, EV, the
+    # battery on its DC side, and the modelled inverter conversion loss. They
+    # stay out of the required set, so ``complete`` never depends on them.
+    *FLOW_FIELDS,
+    # Idle-day measurement (see ``idle_residual``); information only.
+    *IDLE_RESIDUAL_FIELDS,
+    # Settled charge cycles that ended on the day (see ``cycle_detection``):
+    # count, measured kWh, summed net yield and one dict per cycle, plus the
+    # cycle still open at the day end. ``None`` (never 0) on an old row or
+    # when no detector ran; the net yield is ``None`` when any cycle's is.
+    *CYCLE_FIELDS,
 )
 #: Extra fields that hold a small dict (decoded as stored, never summed).
-DICT_EXTRA_FIELDS = ("shadow_missed",)
+DICT_EXTRA_FIELDS = ("shadow_missed", "cycle_carry")
+#: Extra fields that hold a list of small dicts.
+LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
 TEXT_EXTRA_FIELDS = ("sum_check", "price_source", "tariff")
-COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters")
+COUNT_EXTRA_FIELDS = ("priced_quarters", "expected_quarters", "cycle_count")
 #: Tolerance of the sum check, in EUR.
 SUM_CHECK_TOLERANCE_EUR = 0.01
 SUM_CHECK_OK = "ok"
@@ -124,15 +188,24 @@ REASON_SUM_CHECK_FAILED = "sum_check_failed"
 REASON_NO_INPUT = "no_input"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
+    "baseline_gap_eur",
+    "day_path_gap_eur",
     "sum_check_diff_eur",
     "soc_start_kwh",
     "soc_end_kwh",
     "stored_value_rate_eur_kwh",
     "price_revaluation_eur",
     "load_basis_offset_eur",
+    "meter_basis_diff_kwh",
+    "meter_basis_diff_eur",
+    "battery_standby_kwh",
+    "battery_standby_eur",
     "boiler_kwh",
     "boiler_cost_eur",
     "boiler_flat_cost_eur",
+    *DISCHARGE_FIELDS,
+    *FLOW_FIELDS,
+    *CYCLE_FIELDS,
 )
 REASON_MISSING = "missing"
 
@@ -178,18 +251,43 @@ class FinanceDay:
     #: Information only, in no sum and not in ``net_result_eur``; ``None`` when
     #: either window is unavailable or the row is older than the field.
     load_basis_offset_eur: float | None = None
+    #: Day sum of the quarters' P1 minus inverter-grid net import (kWh) and its
+    #: priced value (EUR). Information only, in no sum and not in
+    #: ``net_result_eur``; ``None`` when no quarter has a value or the row is old.
+    meter_basis_diff_kwh: float | None = None
+    meter_basis_diff_eur: float | None = None
+    #: Standby battery energy of the quarters without an EMS command: net kWh
+    #: (charge minus discharge) and EUR (positive = cost). Information only, in
+    #: no sum; ``None`` without raw values or the row is old.
+    battery_standby_kwh: float | None = None
+    battery_standby_eur: float | None = None
     #: Modelled inverter conversion loss at the import price; information only.
     conversion_loss_eur: float | None = None
     #: Sealed LP day: import saving plus export gain (a saving, not a cost).
     cash_saving_eur: float | None = None
     #: ``cash_saving_eur + conversion_loss_eur`` (None when either is unknown).
     gross_cash_saving_eur: float | None = None
-    #: ``cash_saving_eur - (cost_without_battery_eur - actual_net_cost_eur)``
-    #: (None when unknown). It mixes a cash saving on the house load with a row
+    #: Legacy field, written by rows sealed before ``delta_basis_gap_eur``
+    #: existed; new rows hold ``None``. ``cash_saving_eur -
+    #: (cost_without_battery_eur - actual_net_cost_eur)``. It mixes a cash saving
+    #: on the house load with a row
     #: difference whose ``actual_net_cost_eur`` is the negative of a net return,
     #: so it contains the wear term, the stored-value term and the AC-versus-house-
     #: load difference. It is not the difference of two zero-measurements.
     baseline_gap_eur: float | None = None
+    #: ``cash_saving_eur + actual_net_cost_eur`` (None when unknown): both are
+    #: deltas on the same basis, ``cash_saving_eur - net_return_evaluation``,
+    #: because ``actual_net_cost_eur`` is the negative of the evaluation-path net
+    #: return. It collects the wear term, the stored-value term and the
+    #: house-load versus evaluation-path difference.
+    delta_basis_gap_eur: float | None = None
+    #: ``net_result_eur + actual_net_cost_eur`` (None when either is unknown): the
+    #: sealed LP day minus the evaluation path, both as a net return. Deliberate
+    #: terms only: the wear basis (sealed wear on the battery meter, evaluation
+    #: wear on the SoC steps) and the stored-value rate (live price while the day
+    #: is open, sealed rate after). Information only, in no sum; rows written
+    #: before the field decode ``None``.
+    day_path_gap_eur: float | None = None
     #: Sealed LP day: value of the change in stored energy.
     stored_value_eur: float | None = None
     #: Sealed LP day total (a return, not a cost).
@@ -216,6 +314,34 @@ class FinanceDay:
     boiler_kwh: float | None = None
     boiler_cost_eur: float | None = None
     boiler_flat_cost_eur: float | None = None
+    #: Value of the DC discharge at the import prices it displaced, its wear
+    #: (positive cost) and value minus wear. Information only, in no sum.
+    discharge_value_eur: float | None = None
+    discharge_wear_eur: float | None = None
+    discharge_saving_eur: float | None = None
+    #: Measured flows of the day (kWh): grid import and export, house load, PV,
+    #: EV, battery charge and discharge on the DC side, and the modelled
+    #: conversion loss. ``None`` (with a reason) when not measured: never 0.
+    import_kwh: float | None = None
+    export_kwh: float | None = None
+    load_kwh: float | None = None
+    pv_kwh: float | None = None
+    charge_dc_kwh: float | None = None
+    discharge_dc_kwh: float | None = None
+    ev_kwh: float | None = None
+    conversion_loss_kwh: float | None = None
+    #: Idle-day residual (``idle_residual``): EUR and kWh, ``None`` with a reason.
+    idle_residual_eur: float | None = None
+    idle_residual_kwh: float | None = None
+    #: Charge cycles that ended on the day: count, measured charged/discharged
+    #: kWh, summed net yield (``None`` when any cycle is unsettled), one dict per
+    #: cycle and the cycle still open at the day end. ``None`` on an old row.
+    cycle_count: int | None = None
+    cycle_charged_kwh: float | None = None
+    cycle_discharged_kwh: float | None = None
+    cycle_net_yield_eur: float | None = None
+    cycle_details: list[dict[str, Any]] | None = None
+    cycle_carry: dict[str, Any] | None = None
     #: Execution cost per fault cause (EUR); empty when none or unavailable.
     fault_causes: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
@@ -233,7 +359,12 @@ def _finite(value: Any) -> float | None:
 
 
 #: Fixed fault cause codes of ``execution_gap`` (evidence_sections).
-FAULT_CAUSES = ("not_commanded", "not_executed", "discharged_instead")
+FAULT_CAUSES = (
+    "not_commanded",
+    "not_executed",
+    "discharged_instead",
+    "hold_leak",
+)
 REASON_SPLIT_UNAVAILABLE = "split_unavailable"
 
 
@@ -300,6 +431,7 @@ def sum_check(
     cost_without_battery: float | None = None,
     actual_net_cost: float | None = None,
     baseline_gap_eur: float | None = None,
+    delta_basis_gap_eur: float | None = None,
     gross_cash_saving: float | None = None,
     conversion_loss: float | None = None,
 ) -> tuple[str | None, float | None]:
@@ -308,8 +440,10 @@ def sum_check(
     ``wear`` is the positive cost. Works on the unrounded values.
 
     * Route 1: ``cash_saving - wear + stored_value`` against ``net``.
-    * Route 2: ``(cost_without_battery - actual_net_cost) + baseline_gap - wear
-      + stored_value`` against ``net``.
+    * Route 2, new row: ``(-actual_net_cost) + delta_basis_gap - wear +
+      stored_value`` against ``net``.
+    * Route 2, legacy row (no ``delta_basis_gap``): ``(cost_without_battery -
+      actual_net_cost) + baseline_gap - wear + stored_value`` against ``net``.
     * Loss leg: ``gross_cash_saving - conversion_loss`` against ``cash_saving``.
 
     The first four inputs are required: when one is unavailable the result is
@@ -323,10 +457,14 @@ def sum_check(
         return None, None
     cash, cost, stored, total = parts
     diffs = [cash - cost + stored - total]
+    delta_gap = _finite(delta_basis_gap_eur)
+    actual_cost = _finite(actual_net_cost)
     route2 = [
         _finite(v) for v in (cost_without_battery, actual_net_cost, baseline_gap_eur)
     ]
-    if all(v is not None for v in route2):
+    if delta_gap is not None and actual_cost is not None:
+        diffs.append((-actual_cost) + delta_gap - cost + stored - total)
+    elif all(v is not None for v in route2):
         without, actual, gap = route2
         diffs.append((without - actual) + gap - cost + stored - total)
     loss = [_finite(v) for v in (gross_cash_saving, conversion_loss)]
@@ -394,6 +532,119 @@ def baseline_gap(
     return cash_saving - (cost_without_battery - actual_net_cost)
 
 
+def delta_basis_gap(
+    cash_saving: float | None,
+    actual_net_cost: float | None,
+) -> float | None:
+    """``cash_saving + actual_net_cost``, else ``None``.
+
+    ``actual_net_cost_eur`` is the negative of the evaluation-path net return, so
+    the result is ``cash_saving - net_return_evaluation``: both sides are deltas
+    on the same basis (no cash level is subtracted). It collects the wear term,
+    the stored-value term and the house-load versus evaluation-path difference.
+    """
+    if cash_saving is None or actual_net_cost is None:
+        return None
+    return cash_saving + actual_net_cost
+
+
+#: A day with battery DC throughput below this (kWh) is an idle day.
+IDLE_THROUGHPUT_KWH = 0.5
+REASON_NOT_IDLE = "not_idle_day"
+REASON_ESTIMATED_QUARTERS = "estimated_quarters"
+#: The named battery-standby line is missing: the EUR residual stays raw.
+REASON_STANDBY_NOT_NETTED = "standby_not_netted"
+#: The named meter-difference line is missing: the kWh residual stays raw.
+REASON_METER_DIFF_NOT_NETTED = "meter_diff_not_netted"
+
+
+def idle_residual(
+    cash_saving: float | None,
+    conversion_loss_eur: float | None,
+    wear_eur: float | None,
+    import_kwh: float | None,
+    export_kwh: float | None,
+    load_kwh: float | None,
+    pv_kwh: float | None,
+    charge_dc_kwh: float | None,
+    discharge_dc_kwh: float | None,
+    conversion_loss_kwh: float | None,
+    estimated_quarters: float | None = None,
+    battery_standby_eur: float | None = None,
+    meter_basis_diff_kwh: float | None = None,
+) -> tuple[float | None, float | None, str, str]:
+    """Measure what an idle battery day leaves above the named lines.
+
+    Returns ``(eur, kwh, eur_reason, kwh_reason)``. Only on a day with DC
+    throughput (charge + discharge) below ``IDLE_THROUGHPUT_KWH``; otherwise, or
+    when an input is ``None``, both values are ``None`` with a reason code.
+
+    * EUR: ``|cash_saving + conversion_loss_eur + wear_eur + battery_standby_eur|``.
+      ``cash_saving`` is a saving (negative = loss); the loss, wear and standby
+      are positive costs, and the standby is already inside the P1-basis saving.
+    * kWh (grid-flow identity): ``import - export - (load - pv) + ac_net_out -
+      meter_basis_diff_kwh`` with ``ac_net_out = discharge_dc - charge_dc -
+      conversion_loss_kwh``. A positive value is grid import that neither the
+      house load, the battery nor the meter offset explains. The standby is
+      already inside the SoC-derived DC flows, so it is not subtracted.
+
+    A missing (``None``) line is never treated as 0: that field stays raw with
+    ``standby_not_netted`` (EUR) or ``meter_diff_not_netted`` (kWh). Otherwise
+    the reason is ``""`` or ``estimated_quarters`` when the day has estimated
+    quarters. A not-netted code wins over ``estimated_quarters``.
+    """
+    inputs = (
+        cash_saving,
+        conversion_loss_eur,
+        wear_eur,
+        import_kwh,
+        export_kwh,
+        load_kwh,
+        pv_kwh,
+        charge_dc_kwh,
+        discharge_dc_kwh,
+        conversion_loss_kwh,
+    )
+    if any(_finite(v) is None for v in inputs):
+        return None, None, REASON_NO_INPUT, REASON_NO_INPUT
+    if charge_dc_kwh + discharge_dc_kwh >= IDLE_THROUGHPUT_KWH:
+        return None, None, REASON_NOT_IDLE, REASON_NOT_IDLE
+    est = _finite(estimated_quarters)
+    default_reason = REASON_ESTIMATED_QUARTERS if est and est > 0 else ""
+    eur = abs(cash_saving + conversion_loss_eur + wear_eur)
+    eur_reason = default_reason
+    standby = _finite(battery_standby_eur)
+    if standby is None:
+        eur_reason = REASON_STANDBY_NOT_NETTED
+    else:
+        eur = abs(cash_saving + conversion_loss_eur + wear_eur + standby)
+    ac_net_out = discharge_dc_kwh - charge_dc_kwh - conversion_loss_kwh
+    kwh = import_kwh - export_kwh - (load_kwh - pv_kwh) + ac_net_out
+    kwh_reason = default_reason
+    meter_diff = _finite(meter_basis_diff_kwh)
+    if meter_diff is None:
+        kwh_reason = REASON_METER_DIFF_NOT_NETTED
+    else:
+        kwh -= meter_diff
+    return eur, kwh, eur_reason, kwh_reason
+
+
+def day_path_gap(
+    net_result: float | None,
+    actual_net_cost: float | None,
+) -> float | None:
+    """``net_result + actual_net_cost``, else ``None``.
+
+    ``actual_net_cost_eur`` is the negative of the evaluation-path net return, so
+    the result is ``net_result - net_return_evaluation``. Cash flows and the
+    conversion loss are identical in both paths and cancel; what remains is the
+    wear-basis term and the stored-value-rate term (FINANCIAL_DEFINITIONS.md).
+    """
+    if net_result is None or actual_net_cost is None:
+        return None
+    return net_result + actual_net_cost
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -411,6 +662,10 @@ def build_day_row(
     stored_value_rate_eur_kwh: float | None = None,
     price_revaluation_eur: float | None = None,
     load_basis_offset_eur: float | None = None,
+    meter_basis_diff_kwh: float | None = None,
+    meter_basis_diff_eur: float | None = None,
+    battery_standby_kwh: float | None = None,
+    battery_standby_eur: float | None = None,
     conversion_loss_eur: float | None = None,
     cash_saving_eur: float | None = None,
     stored_value_eur: float | None = None,
@@ -420,6 +675,11 @@ def build_day_row(
     boiler_kwh: float | None = None,
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
+    flows: Mapping[str, float | None] | None = None,
+    cycle_fields: Mapping[str, Any] | None = None,
+    discharge_value_eur: float | None = None,
+    discharge_wear_eur: float | None = None,
+    discharge_saving_eur: float | None = None,
 ) -> FinanceDay:
     """The row of one day.
 
@@ -433,6 +693,12 @@ def build_day_row(
     The SoC endpoints and the stored-value rate are optional information.
     The last four are the sealed LP day's components and the information-only
     conversion loss; ``sum_check`` runs on them with the row's wear.
+    ``flows`` carries the measured day flows named in ``FLOW_FIELDS``; when given,
+    an open one gets the reason ``no_input``.
+    ``discharge_value_eur``, ``discharge_wear_eur`` and ``discharge_saving_eur``
+    (value minus wear) are information only: in no sum, and not to be added to
+    ``net_result_eur``, which already carries that wear. ``None`` with the reason
+    ``no_input`` when unknown, never 0.
     ``fault_causes`` (see ``fault_causes_from_sections``) is kept as the known
     codes with finite values; ``fault_causes_reason`` is recorded when empty.
     """
@@ -456,17 +722,30 @@ def build_day_row(
         "stored_value_eur": _finite(stored_value_eur),
         "net_result_eur": _finite(net_result_eur),
         "gross_cash_saving_eur": None,
-        "baseline_gap_eur": baseline_gap(
-            _finite(cash_saving_eur), nb, values["actual_net_cost_eur"]
+        # Legacy field: new rows never write it.
+        "baseline_gap_eur": None,
+        "delta_basis_gap_eur": delta_basis_gap(
+            _finite(cash_saving_eur), values["actual_net_cost_eur"]
+        ),
+        "day_path_gap_eur": day_path_gap(
+            _finite(net_result_eur), values["actual_net_cost_eur"]
         ),
         "soc_start_kwh": _finite(soc_start_kwh),
         "soc_end_kwh": _finite(soc_end_kwh),
         "stored_value_rate_eur_kwh": _finite(stored_value_rate_eur_kwh),
         "price_revaluation_eur": _finite(price_revaluation_eur),
         "load_basis_offset_eur": _finite(load_basis_offset_eur),
+        "meter_basis_diff_kwh": _finite(meter_basis_diff_kwh),
+        "meter_basis_diff_eur": _finite(meter_basis_diff_eur),
+        "battery_standby_kwh": _finite(battery_standby_kwh),
+        "battery_standby_eur": _finite(battery_standby_eur),
         "boiler_kwh": _finite(boiler_kwh),
         "boiler_cost_eur": _finite(boiler_cost_eur),
         "boiler_flat_cost_eur": _finite(boiler_flat_cost_eur),
+        "discharge_value_eur": _finite(discharge_value_eur),
+        "discharge_wear_eur": _finite(discharge_wear_eur),
+        "discharge_saving_eur": _finite(discharge_saving_eur),
+        **{name: _finite((flows or {}).get(name)) for name in FLOW_FIELDS},
     }
     if (
         extras["cash_saving_eur"] is not None
@@ -483,6 +762,7 @@ def build_day_row(
         nb,
         values["actual_net_cost_eur"],
         extras["baseline_gap_eur"],
+        extras["delta_basis_gap_eur"],
         extras["gross_cash_saving_eur"],
         extras["conversion_loss_eur"],
     )
@@ -493,6 +773,35 @@ def build_day_row(
             reasons[name] = REASON_NO_INPUT
     if status == SUM_CHECK_FAILED:
         reasons["sum_check"] = REASON_SUM_CHECK_FAILED
+    if flows is not None:
+        # A row sealed with flow sources names the open ones; an old row has none.
+        for name in (*FLOW_FIELDS, *DISCHARGE_FIELDS, "boiler_kwh"):
+            if extras[name] is None:
+                reasons[name] = REASON_NO_INPUT
+
+    idle_eur, idle_kwh, idle_eur_reason, idle_kwh_reason = idle_residual(
+        extras["cash_saving_eur"],
+        extras["conversion_loss_eur"],
+        values["wear_eur"],
+        *(extras[name] for name in FLOW_FIELDS[:4]),
+        extras["charge_dc_kwh"],
+        extras["discharge_dc_kwh"],
+        extras["conversion_loss_kwh"],
+        (flows or {}).get("estimated_quarters"),
+        extras["battery_standby_eur"],
+        extras["meter_basis_diff_kwh"],
+    )
+    extras["idle_residual_eur"] = idle_eur
+    extras["idle_residual_kwh"] = idle_kwh
+    for name, idle_reason in zip(
+        IDLE_RESIDUAL_FIELDS, (idle_eur_reason, idle_kwh_reason), strict=True
+    ):
+        # Like the flows: a row built without flow sources names no reason.
+        if idle_reason and (flows is not None or idle_reason != REASON_NO_INPUT):
+            reasons[name] = idle_reason
+
+    for name in CYCLE_FIELDS:
+        extras[name] = (cycle_fields or {}).get(name)
 
     causes = _clean_causes(fault_causes)
     if not causes and fault_causes_reason:
@@ -549,6 +858,12 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
             extras[name] = raw if isinstance(raw, str) else None
         elif name in DICT_EXTRA_FIELDS:
             extras[name] = dict(raw) if isinstance(raw, Mapping) else None
+        elif name in LIST_EXTRA_FIELDS:
+            extras[name] = (
+                [dict(x) for x in raw if isinstance(x, Mapping)]
+                if isinstance(raw, list)
+                else None
+            )
         elif name in COUNT_EXTRA_FIELDS:
             count = _finite(raw)
             extras[name] = None if count is None else int(count)

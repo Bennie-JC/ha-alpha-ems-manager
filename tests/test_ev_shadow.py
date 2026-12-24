@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -25,10 +26,18 @@ _SHADOW_FIELDS = (
     "mode",
     "write_attempts_blocked",
     "soc_age_min",
+    "soc_age_source",
+    "power_cap_source",
+    "power_cap_w",
+    "window_source",
+    "need_kwh_per_pct",
     "connected_source",
+    "connection_mismatch_s",
+    "source_disagreement",
     "expected_cost_eur",
     "registered_kwh_today",
     "counter_delta_kwh_today",
+    "counter_delta_reason",
 )
 
 
@@ -132,7 +141,10 @@ async def test_diagnostics_block_only_when_planning_on(
     assert block["write_attempts_blocked"] == 0
     # Unknown values are None, never 0.
     assert block["soc_age_min"] is None
+    assert block["soc_age_source"] is None
     assert block["connected_source"] is None
+    assert block["connection_mismatch_s"] is None
+    assert block["source_disagreement"] is None
     assert block["expected_cost_eur"] is None
     assert block["counter_delta_kwh_today"] is None
     json.dumps(payload["ev_shadow"])
@@ -147,6 +159,7 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     )
     runner.write_attempts_blocked = 4
     runner._ev_soc_age_min = 12.5
+    runner._ev_soc_age_source = "car"
     runner._ev_connected_source = "ev_state_entity"
     runner.ev_view = SimpleNamespace(expected_cost_eur=1.25)
     block = runner.ev_shadow_diagnostics(
@@ -155,16 +168,19 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
             ev_counter_reconciliation=lambda: {
                 "registered_kwh_today": 2.0,
                 "counter_delta_kwh_today": None,
+                "counter_delta_reason": "energy_entity_unset",
             },
         )
     )
     assert block["mode"] == "live"
     assert block["write_attempts_blocked"] == 4
     assert block["soc_age_min"] == 12.5
+    assert block["soc_age_source"] == "car"
     assert block["connected_source"] == "ev_state_entity"
     assert block["expected_cost_eur"] == 1.25
     assert block["registered_kwh_today"] == 2.0
     assert block["counter_delta_kwh_today"] is None
+    assert block["counter_delta_reason"] == "energy_entity_unset"
     json.dumps(block)
 
 
@@ -265,3 +281,168 @@ def test_en_and_nl_docs_name_the_same_shadow_fields() -> None:
         assert "`ev.shadow`" in (docs / lang / "diagnostics.md").read_text(
             encoding="utf-8"
         )
+
+
+def _charging_coord(monkeypatch, word, since):
+    _fixed_side_plan(monkeypatch, 3.0)
+    coord = _coord(state=word)
+    coord.hass.states.get.return_value = SimpleNamespace(state=word, last_changed=since)
+    return coord
+
+
+def test_charging_status_shows_running_since_and_no_next_start(monkeypatch):
+    since = NOW - timedelta(minutes=40)
+    coord = _charging_coord(monkeypatch, "charging", since)
+    _run(coord)
+    view = coord.ems_shadow.ev_view
+    assert view.next_start is None and view.reason == "charging"
+    assert view.running_since == since
+
+
+def test_other_status_words_are_not_charging(monkeypatch):
+    coord = _charging_coord(monkeypatch, "on", NOW - timedelta(minutes=40))
+    _run(coord)
+    view = coord.ems_shadow.ev_view
+    assert view.running_since is None and view.next_start is not None
+
+
+def test_manual_charge_now_does_not_mark_the_session_as_charging(monkeypatch):
+    coord = _charging_coord(monkeypatch, "on", NOW)
+    coord.ev_charge_now = True
+    _run(coord)
+    assert coord.ems_shadow.ev_view.running_since is None
+
+
+def _session_coord(monkeypatch, power_kw, soc_pct=20.0, word="charging"):
+    """A charging session with a SoC need and a measured car power."""
+    _fixed_side_plan(monkeypatch, 3.0)
+    options = {
+        **OPTS,
+        "ev_state_entity": "sensor.status",
+        "ev_soc_entity": "sensor.soc",
+        "ev_power_entity": "sensor.power",
+        "ev_battery_kwh": 50.0,
+        "ev_target_soc": 0.8,
+        "ev_min_soc": 0.3,
+        "ev_charge_efficiency": 1.0,
+    }
+    coord = _coord(options=options)
+    changed = NOW - timedelta(minutes=2)
+    states = {
+        "sensor.status": SimpleNamespace(state=word, last_changed=changed),
+        "sensor.soc": SimpleNamespace(state=str(soc_pct), last_changed=changed),
+        "sensor.power": SimpleNamespace(state=str(power_kw), last_changed=NOW),
+    }
+    coord.hass.states.get.side_effect = states.get
+    return coord
+
+
+def test_running_session_plans_only_the_energy_not_yet_delivered(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    _run(coord)
+    first = coord.ems_shadow._ev_spec.required_kwh
+    assert first == pytest.approx(30.0)  # (0.8 - 0.2) * 50, nothing delivered yet
+    _run(coord, NOW + timedelta(seconds=120))
+    # 6 kW for 120 s = 0.2 kWh delivered since the SoC reading.
+    assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(29.8)
+
+
+def test_a_session_that_is_not_charging_plans_the_full_need(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0, word="on")
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=120))
+    assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(30.0)
+
+
+def _age_diag(coord):
+    return coord.ems_shadow.ev_shadow_diagnostics(coord)
+
+
+def test_runner_round_reports_the_car_soc_age_source(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    coord.entry.options["ev_soc_age_entity"] = "sensor.age"
+    real = coord.hass.states.get.side_effect
+    age = SimpleNamespace(
+        state=(NOW - timedelta(minutes=95)).isoformat(),
+        attributes={},
+        last_changed=NOW,
+    )
+    coord.hass.states.get.side_effect = lambda e: age if e == "sensor.age" else real(e)
+    _run(coord)
+    block = _age_diag(coord)
+    assert block["soc_age_source"] == "car"
+    assert block["soc_age_min"] == 95.0
+
+
+def test_runner_round_reports_last_changed_without_the_age_entity(monkeypatch):
+    coord = _session_coord(monkeypatch, 6.0)
+    _run(coord)
+    block = _age_diag(coord)
+    assert block["soc_age_source"] == "last_changed"
+    assert block["soc_age_min"] == 2.0
+
+
+def _plug_coord(monkeypatch, plug_word, with_option=True):
+    coord = _session_coord(monkeypatch, 6.0)
+    if with_option:
+        coord.entry.options["ev_plug_entity"] = "sensor.plug"
+    real = coord.hass.states.get.side_effect
+    plug = SimpleNamespace(state=plug_word, attributes={}, last_changed=NOW)
+    coord.hass.states.get.side_effect = lambda e: (
+        plug if e == "sensor.plug" else real(e)
+    )
+    return coord
+
+
+def test_runner_round_reports_plug_disagreement_time(monkeypatch):
+    coord = _plug_coord(monkeypatch, "off")
+    _run(coord)
+    assert _age_diag(coord)["connection_mismatch_s"] == 0.0
+    _run(coord, NOW + timedelta(seconds=77))
+    block = _age_diag(coord)
+    assert block["connection_mismatch_s"] == 77.0
+    assert block["source_disagreement"] is True
+    assert coord.ems_shadow._ev_spec is not None  # connected stayed True
+
+
+def test_runner_round_plug_agreement_or_unknown_resets(monkeypatch):
+    coord = _plug_coord(monkeypatch, "off")
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=60))
+    for word in ("on", "banana"):
+        coord = _plug_coord(monkeypatch, "off")
+        _run(coord)
+        _run(coord, NOW + timedelta(seconds=60))
+        coord.hass.states.get.side_effect = (
+            lambda e, w=word, r=coord.hass.states.get.side_effect: (
+                SimpleNamespace(state=w, attributes={}, last_changed=NOW)
+                if e == "sensor.plug"
+                else r(e)
+            )
+        )
+        _run(coord, NOW + timedelta(seconds=90))
+        block = _age_diag(coord)
+        assert block["connection_mismatch_s"] == 0.0
+        assert block["source_disagreement"] is False
+
+
+def test_runner_round_without_plug_option_reports_none(monkeypatch):
+    coord = _plug_coord(monkeypatch, "off", with_option=False)
+    _run(coord)
+    _run(coord, NOW + timedelta(seconds=77))
+    block = _age_diag(coord)
+    assert block["connection_mismatch_s"] is None
+    assert block["source_disagreement"] is None
+
+
+def test_window_source_reaches_the_diagnostics_block_through_a_runner_round(
+    monkeypatch,
+):
+    _fixed_side_plan(monkeypatch, 3.0)
+    windowed = {**OPTS, "ev_window_start": "22:00:00", "ev_window_end": "06:00:00"}
+    coord = _coord(options=windowed)
+    _run(coord)
+    assert coord.ems_shadow.ev_shadow_diagnostics(coord)["window_source"] == "option"
+    coord = _coord()
+    _run(coord)
+    assert coord.ems_shadow.ev_shadow_diagnostics(coord)["window_source"] == "none"

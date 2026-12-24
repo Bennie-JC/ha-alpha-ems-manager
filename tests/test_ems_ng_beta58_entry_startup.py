@@ -87,8 +87,9 @@ BETA58_OPTION_KEYS = [
 ]
 
 #: Pinned keys that are not a ``CONF_*`` value in ``const.py``. At 04ac121 every
-#: option key is a ``CONF_*`` constant, so the set is empty.
-NOT_CONF_KEYS: frozenset[str] = frozenset()
+#: option key is a ``CONF_*`` constant. ``control_horizon_minutes`` has lost its
+#: constant since (retired at minor 13) but beta.58 still stored it.
+NOT_CONF_KEYS: frozenset[str] = frozenset({"control_horizon_minutes"})
 
 #: The options the migration chain adds to this entry: ``steering`` (2.1 -> 2.2)
 #: and the own engine plus the Frank supplier profile (2.3 -> 2.4).
@@ -233,13 +234,20 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 12)
+    assert (entry.version, entry.minor_version) == (2, 13)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}
+    # Minor 13 moved the retired horizon key under ``_retired_options``.
+    retired = entry.options["_retired_options"]
+    assert set(retired) == {"control_horizon_minutes"}
     for key, value in expected.items():
-        assert stored[key] == value, key
-    assert set(expected) <= set(stored)
+        if key in retired:
+            assert key not in stored
+            assert retired[key] == value, key
+        else:
+            assert stored[key] == value, key
+    assert set(expected) - set(retired) <= set(stored)
     for key, value in MINOR2_NEW_OPTIONS.items():
         assert entry.options[key] == value
     # The 2.5 -> 2.6 step also records its backup marker (never an EV key).
@@ -247,6 +255,7 @@ async def _assert_intact(
     assert backup["source_minor_version"] <= 5
     assert entry.options[CONF_CONTROL_MODE] == "off"
     assert set(entry.options) - set(expected) == set(MINOR2_NEW_OPTIONS) | {
+        "_retired_options",
         "migration_backup",
         "value_origin",
         "ev_control_stage",

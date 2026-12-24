@@ -340,6 +340,26 @@ def test_sealed_days_survive_a_save_and_reload():
     assert fresh.last_seal() is None
 
 
+def test_sealed_day_carries_the_p1_basis_and_survives_a_reload():
+    acc = _acc_with_a_finished_day()
+    _seal(acc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    (day,) = acc.sealed_days()
+    assert day.baseline_meter_basis == "p1"
+    assert day.to_dict()["baseline_meter_basis"] == "p1"
+    now = datetime(2027, 1, 6, 9, 0, tzinfo=TZ)
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(acc.to_dict(now, TZ), now, TZ)
+    assert fresh.sealed_days()[0].baseline_meter_basis == "p1"
+
+
+def test_stored_sealed_day_without_the_basis_key_decodes_as_none():
+    stored = _sealed("2027-01-18")
+    assert "baseline_meter_basis" not in stored
+    assert SealedDay.from_dict(stored).baseline_meter_basis is None
+    with pytest.raises(ValueError, match="baseline meter basis"):
+        SealedDay.from_dict({**stored, "baseline_meter_basis": 1})
+
+
 def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
     from custom_components.alpha_ems_manager import diagnostics
     from custom_components.alpha_ems_manager.ems.forecast.error_trend import (

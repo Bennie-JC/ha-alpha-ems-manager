@@ -122,3 +122,16 @@ def test_window_parameter_default_is_seven_and_override_widens() -> None:
     wide = recurring_faults(rows, window_days=14)
     assert wide["window_days"] == 14 and wide["days_in_window"] == 14
     assert recurring_faults([], window_days=30)["window_days"] == 30
+
+
+def test_hold_leak_flagged_at_two_days_without_eur_minimum() -> None:
+    out = recurring_faults(
+        [
+            _day("2026-12-23", {"hold_leak": 0.08}),
+            _day("2026-12-24", {"hold_leak": 0.08}),
+        ]
+    )
+    c = _one(out, "hold_leak")
+    assert c["days_with_cause"] == 2
+    assert c["annualised_eur"] == 29.2
+    assert c["flagged"] is True

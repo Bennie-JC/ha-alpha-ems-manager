@@ -57,6 +57,7 @@ from .const import (
     PENDING_RELEASE_DATA_KEY,
     PLATFORMS,
     RELOAD_TOKEN_DATA_KEY,
+    RESERVE_ENFORCEMENT_ISSUE_ID,
     SERVICE_TAKE_OVER,
     STEERING_EMS_LP,
 )
@@ -69,6 +70,7 @@ from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
 from .ems_price_store import PriceStore
+from .ems_purchase_value_store import PurchaseValueStore
 from .ems_restart_marker_store import (
     RestartMarkerStore,
     async_load_reload_reason,
@@ -159,6 +161,17 @@ async def _async_activate_in_background(
     except Exception as err:
         _LOGGER.warning("Storage marker refresh failed: %s", err)
     _converge_sealed_cursor(coordinator)
+
+
+async def _flush_purchase_value(coordinator: AlphaEmsCoordinator) -> None:
+    """Write the purchase-value inventory; never raises."""
+    store = getattr(coordinator, "purchase_value_store", None)
+    if store is None:
+        return
+    try:
+        await store.async_flush()
+    except Exception:
+        _LOGGER.exception("Purchase value store could not be flushed to disk")
 
 
 def _converge_sealed_cursor(coordinator: AlphaEmsCoordinator) -> None:
@@ -283,6 +296,15 @@ def _clear_fqp_notice(hass: HomeAssistant) -> None:
         DOMAIN_FRANK
     ):
         ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
+
+
+def _clear_reserve_enforcement_notice(hass: HomeAssistant) -> None:
+    """Delete the stored repair issue of the retired reserve enforcement notice.
+
+    Nothing raises that issue any more; one stored by an earlier release would
+    stay in the repairs list. Deleting an absent issue is a silent no-op.
+    """
+    ir.async_delete_issue(hass, DOMAIN, RESERVE_ENFORCEMENT_ISSUE_ID)
 
 
 def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
@@ -539,6 +561,25 @@ def _migrate_2_11_to_2_12(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=12)
 
 
+_RETIRED_OPTION_KEYS_2_13 = ("control_horizon_minutes",)
+
+
+def _migrate_2_12_to_2_13(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Move the unread ``control_horizon_minutes`` into ``_retired_options``.
+
+    Same rules as the 2.6 step: only a present key moves, an existing entry in
+    ``_retired_options`` wins and no empty container is invented.
+    """
+    options = dict(entry.options)
+    present = [key for key in _RETIRED_OPTION_KEYS_2_13 if key in options]
+    if present:
+        retired = dict(options.get(RETIRED_OPTIONS_KEY) or {})
+        for key in present:
+            retired.setdefault(key, options.pop(key))
+        options[RETIRED_OPTIONS_KEY] = retired
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=13)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -552,12 +593,14 @@ _MINOR_STEPS = {
     (2, 9): _migrate_2_9_to_2_10,
     (2, 10): _migrate_2_10_to_2_11,
     (2, 11): _migrate_2_11_to_2_12,
+    (2, 12): _migrate_2_12_to_2_13,
 }
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
+    _clear_reserve_enforcement_notice(hass)
     # A reload must not leave a pending release behind.
     hass.data.get(PENDING_RELEASE_DATA_KEY, {}).pop(entry.entry_id, None)
     attach_log_handler()
@@ -647,6 +690,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     decision_day_store = DecisionDayStore(hass, entry.entry_id)
     await decision_day_store.async_load()
     coordinator.decision_day_store = decision_day_store
+    purchase_value_store = PurchaseValueStore(hass, entry.entry_id)
+    await purchase_value_store.async_load()
+    coordinator.purchase_value_store = purchase_value_store
+    coordinator.restore_cycle_state()
     complete_open_finance_rows(coordinator)
     try:
         from homeassistant.loader import async_get_integration
@@ -709,6 +756,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
             build_record(REASON_HA_STOP, dt_util.utcnow()),
         )
         await coordinator.async_shutdown_store()
+        await _flush_purchase_value(coordinator)
 
     unsub_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
 
@@ -847,6 +895,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         flow_store = getattr(coordinator, "net_return_store", None)
         if flow_store is not None:
             await flow_store.async_flush()
+        await _flush_purchase_value(coordinator)
         # In-memory only: lets the next setup of this entry tell an in-process
         # reload from a boot (a process restart loses it, so a boot stays cold).
         hass.data.setdefault(RELOAD_TOKEN_DATA_KEY, {})[entry.entry_id] = (
@@ -900,6 +949,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await FinanceDayStore(hass, entry.entry_id).async_remove()
     await DecisionDayStore(hass, entry.entry_id).async_remove()
+    await PurchaseValueStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     # Unload persists the unload reason here, so removal must delete it too.
     await RestartMarkerStore(hass, entry.entry_id).async_remove()

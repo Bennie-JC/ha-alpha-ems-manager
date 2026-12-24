@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -146,6 +147,7 @@ def _lp_view(soc_after: tuple[float, ...], *, soc0: float = 5.0) -> LpPlanView:
 
 def _limits() -> SimpleNamespace:
     return SimpleNamespace(
+        max_soc_percent=100.0,
         soc_for_energy=lambda energy: energy * 10.0,
         energy_for_soc=lambda pct: pct / 10.0,
     )
@@ -161,7 +163,10 @@ def _fake_coordinator(
             reserve=(
                 None
                 if write_floor_pct is None
-                else SimpleNamespace(write_floor_percent=write_floor_pct)
+                else SimpleNamespace(
+                    write_floor_percent=write_floor_pct,
+                    rounded_write_floor_percent=math.ceil(write_floor_pct) + 1,
+                )
             ),
         ),
         execution_targets=targets,
@@ -394,8 +399,8 @@ def test_a_raised_floor_that_is_never_reached_stays_not_reached() -> None:
 
 def test_a_start_below_the_raised_floor_uses_the_below_floor_branch() -> None:
     # Start 2.5 is above the hard floor 2.0 but below the raised floor 3.0; it
-    # recovers to 3.0 at step 2, so the instant is that step's end.
-    view = _lp_view((2.8, 3.0, 3.2), soc0=2.5)
+    # recovers to the rounded 3.1 at step 2, so the instant is that step's end.
+    view = _lp_view((2.8, 3.1, 3.2), soc0=2.5)
     targets = (_reserve_target(3.0),)
     projection = _fake_coordinator(
         view, targets, floor=2.0, write_floor_pct=30.0

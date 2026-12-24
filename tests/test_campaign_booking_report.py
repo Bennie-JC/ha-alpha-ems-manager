@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.const import (
     BOOKING_SKIP_NOT_MEASURABLE,
     CAMPAIGN_BOUNDARY_BATTERY,
     CAMPAIGN_BOUNDARY_METER,
+    EXECUTION_INTENT_GRID_CHARGE,
     MAX_CAMPAIGN_BOOKING_ROWS,
 )
 from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
@@ -59,7 +60,9 @@ def _trace(i: int, kwh: float | None, at=None) -> QuarterTrace:
 
 def _quarter(i: int, campaign_id: str = CID):
     return SimpleNamespace(
-        campaign_id=campaign_id, quarter_start=T0 + timedelta(minutes=15 * i)
+        campaign_id=campaign_id,
+        quarter_start=T0 + timedelta(minutes=15 * i),
+        intent=EXECUTION_INTENT_GRID_CHARGE,
     )
 
 
