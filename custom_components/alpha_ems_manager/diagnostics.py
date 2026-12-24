@@ -33,7 +33,6 @@ from .backup_reserve import (
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from .const import (
-    BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
@@ -1304,14 +1303,6 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         return None
 
 
-def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the inverter's own feed-in limit, as already read for Phase 4."""
-    report = coordinator.control_report or {}
-    capability = report.get("capability") or {}
-    value = capability.get("max_feed_to_grid_percent")
-    return value if isinstance(value, (int, float)) else None
-
-
 def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
     """Admitted LP charge quarters at or above the margin-adjusted ceiling."""
     view_fn = getattr(coordinator, "lp_plan_view", None)
@@ -1332,11 +1323,6 @@ def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
         "margin_fraction": CHARGE_POWER_MARGIN_FRACTION,
         **charge_ceiling_report(view, ceiling),
     }
-
-
-def _round_kw(value: float | None) -> float | None:
-    """Round a power for reporting, preserving ``None``."""
-    return None if value is None else round(value, BATTERY_KW_PRECISION)
 
 
 LP_INTENT_BASIS_LP = "lp"
