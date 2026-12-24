@@ -22,6 +22,13 @@ of the stored decision rows: ``count`` and ``total_eur`` (sum of
 carry one are used (never read as 0 EUR), and with fewer than
 ``PERFORMANCE_MIN_DAYS`` such days the value is ``None`` with a reason. This
 block does not depend on the finance assumptions.
+
+``cycles`` (per window, next to ``kpis``) reads the cycle fields of the finance
+rows: ``count``, ``total_net_yield_eur`` and ``average_net_yield_eur`` (total
+over the count). Days without cycle data are not used; with fewer than
+``PERFORMANCE_MIN_DAYS`` such days the value is ``None`` with a reason. A
+window with unsettled cycles keeps the count and gives the yield figures
+``None`` (``yield_reason``). It does not depend on the finance assumptions.
 """
 
 from __future__ import annotations
@@ -236,6 +243,50 @@ def _hold_kpi(
     )
 
 
+def _cycle_kpi(rows: dict[date, FinanceDay], first: date, last: date) -> dict[str, Any]:
+    """Settled charge cycles in the window: count, total and average net yield.
+
+    Only days that carry cycle data (``cycle_count`` is not ``None``) are used;
+    a day without it is never read as zero cycles. A day whose cycles are not
+    all settled makes the yield figures unknown (``yield_reason``), the count
+    stays known.
+    """
+    days = [
+        d
+        for day, d in rows.items()
+        if first <= day <= last and d.cycle_count is not None
+    ]
+    if not days:
+        return _unknown("not_recorded")
+    if len(days) < PERFORMANCE_MIN_DAYS:
+        return _unknown("insufficient_days", len(days))
+    count = sum(int(d.cycle_count or 0) for d in days)
+    unsettled = any(
+        (d.cycle_count or 0) > 0 and d.cycle_net_yield_eur is None for d in days
+    )
+    total: float | None = None
+    average: float | None = None
+    reason: str | None = None
+    if unsettled:
+        reason = "cycles_unsettled"
+    else:
+        total = round(sum(d.cycle_net_yield_eur or 0.0 for d in days), 4)
+        if count:
+            average = round(total / count, 4)
+        else:
+            reason = "no_cycles"
+    return _kpi(
+        {
+            "count": count,
+            "total_net_yield_eur": total,
+            "average_net_yield_eur": average,
+            "yield_reason": reason,
+        },
+        len(days),
+        None,
+    )
+
+
 def _window(
     rows: dict[date, FinanceDay],
     today: date,
@@ -250,6 +301,7 @@ def _window(
     first = today - timedelta(days=size)
     block["settled_holds"] = _settled_holds(hold_days or {}, first, last)
     block["hold_settlement"] = _hold_kpi(decision_rows, first, last)
+    block["cycles"] = _cycle_kpi(rows, first, last)
     return block
 
 

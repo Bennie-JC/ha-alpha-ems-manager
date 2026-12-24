@@ -513,6 +513,65 @@ def test_hold_kpi_empty_window_and_only_unsettled_holds() -> None:
     assert kpi["reason"] == "all_holds_unsettled"
 
 
+def test_cycle_kpi_equals_the_day_row_sums() -> None:
+    rows = [
+        _row(1, cycle_count=2, cycle_net_yield_eur=1.0),
+        _row(2, cycle_count=1, cycle_net_yield_eur=0.5),
+        _row(3, cycle_count=0, cycle_net_yield_eur=0.0),
+        _row(10, cycle_count=3, cycle_net_yield_eur=1.5),
+        _row(20, cycle_count=1, cycle_net_yield_eur=-0.25),
+        _row(25, cycle_count=1, cycle_net_yield_eur=0.25),
+    ]
+    out = build_performance_windows(rows, TODAY)
+    v7 = out["7"]["cycles"]["value"]
+    assert (v7["count"], v7["total_net_yield_eur"], v7["average_net_yield_eur"]) == (
+        3,
+        1.5,
+        0.5,
+    )
+    v14 = out["14"]["cycles"]["value"]
+    assert (v14["count"], v14["total_net_yield_eur"]) == (6, 3.0)
+    assert v14["average_net_yield_eur"] == 0.5
+    v30 = out["30"]["cycles"]
+    assert v30["n_days"] == 6
+    assert v30["value"]["count"] == 8 and v30["value"]["total_net_yield_eur"] == 3.0
+    assert v30["value"]["average_net_yield_eur"] == 0.375
+
+
+def test_cycle_kpi_too_few_days_is_none_with_reason() -> None:
+    rows = [_row(1, cycle_count=2, cycle_net_yield_eur=1.0), _row(2, cycle_count=1)]
+    kpi = build_performance_windows(rows, TODAY)["7"]["cycles"]
+    assert kpi["value"] is None and kpi["reason"] == "insufficient_days"
+    old = build_performance_windows(_rows(5), TODAY)["7"]["cycles"]
+    assert old["value"] is None and old["reason"] == "not_recorded"
+
+
+def test_cycle_kpi_unsettled_yield_is_none_not_zero() -> None:
+    rows = [
+        _row(1, cycle_count=2, cycle_net_yield_eur=None),
+        _row(2, cycle_count=1, cycle_net_yield_eur=0.5),
+        _row(3, cycle_count=0, cycle_net_yield_eur=0.0),
+    ]
+    v = build_performance_windows(rows, TODAY)["7"]["cycles"]["value"]
+    assert v["count"] == 3
+    assert v["total_net_yield_eur"] is None and v["average_net_yield_eur"] is None
+    assert v["yield_reason"] == "cycles_unsettled"
+    zero = [_row(a, cycle_count=0, cycle_net_yield_eur=0.0) for a in (1, 2, 3)]
+    z = build_performance_windows(zero, TODAY)["7"]["cycles"]["value"]
+    assert z["count"] == 0 and z["average_net_yield_eur"] is None
+    assert z["yield_reason"] == "no_cycles"
+
+
+def test_existing_kpis_unchanged_by_cycle_fields() -> None:
+    plain = build_performance_windows(_rows(5), TODAY)
+    with_cycles = build_performance_windows(
+        _rows(5, cycle_count=1, cycle_net_yield_eur=0.4), TODAY
+    )
+    for size in ("7", "14", "30"):
+        assert plain[size]["kpis"] == with_cycles[size]["kpis"]
+        assert plain[size]["days_with_data"] == with_cycles[size]["days_with_data"]
+
+
 def test_finance_kpis_unchanged_by_decision_rows() -> None:
     plain = build_performance_windows(_rows(5), TODAY)
     with_holds = build_performance_windows(

@@ -131,6 +131,8 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        # Most recent charge cycles with their settled net yield (display only).
+        "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
         # Settled hold decisions of the stored decision rows (display only).
@@ -4893,11 +4895,60 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "kpis",
             "settled_holds",
             "hold_settlement",
+            "cycles",
         } <= set(window)
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
         )
+
+
+def test_diagnostics_cycle_settlements_block_caps_and_orders() -> None:
+    """Newest first, capped; an unsettled cycle keeps None and its reason."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        CYCLE_SETTLEMENTS_RECENT,
+        _cycle_settlements_block,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FinanceDay,
+        encode_row,
+    )
+
+    rows = []
+    for n in range(1, 16):
+        det = [
+            {"start": f"a{n}", "net_yield_eur": 0.5, "net_yield_reason": None},
+            {"start": f"b{n}", "net_yield_eur": None, "net_yield_reason": "no_price"},
+        ]
+        rows.append(
+            encode_row(
+                FinanceDay(
+                    date=f"2026-12-{n:02d}",
+                    cycle_count=2,
+                    cycle_net_yield_eur=None,
+                    cycle_details=det,
+                )
+            )
+        )
+    block = _cycle_settlements_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+    )
+    json.dumps(block)
+    assert block["cycles_stored"] == 30
+    assert len(block["cycles"]) == CYCLE_SETTLEMENTS_RECENT
+    assert block["cycles"][0]["start"] == "b15"
+    assert block["cycles"][0]["date"] == "2026-12-15"
+    assert block["cycles"][0]["net_yield_eur"] is None
+    assert block["cycles"][0]["net_yield_reason"] == "no_price"
+    empty = _cycle_settlements_block(SimpleNamespace(finance_day_store=None))
+    assert empty["cycles"] == [] and empty["reason"]
+    none = _cycle_settlements_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([]))
+    )
+    assert none["cycles"] == [] and none["reason"] == "no cycles stored yet"
 
 
 def test_diagnostics_regret_attribution_block() -> None:
