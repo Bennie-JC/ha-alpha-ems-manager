@@ -98,9 +98,9 @@ def _bind_display_rows(coord: MagicMock) -> None:
 def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> MagicMock:
     """A coordinator whose ``priced_quarters`` is the real method.
 
-    ``own_source=False`` is the state with ``own_price_source_enabled`` off: the
-    price store still exists and holds days, but there is no price service and
-    the stored days are never read back.
+    ``own_source=False`` is the state before the price service is built (it is
+    always built in setup): the price store holds days, but without a service the
+    stored days are never read back.
     """
     state = SimpleNamespace(
         price_store=make_store(market),
@@ -200,7 +200,7 @@ def test_an_unknown_current_quarter_is_unknown_not_zero():
     )
 
 
-def test_own_source_off_everything_is_unknown_never_zero():
+def test_no_price_service_everything_is_unknown_never_zero():
     coord = make_coordinator(own_source=False)
     assert state_of("import_price", coord) is None
     attrs = attrs_of("export_price", coord)

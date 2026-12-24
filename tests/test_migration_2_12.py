@@ -67,7 +67,7 @@ def _entry(hass, options, minor=11):
 
 
 def test_step_is_registered_and_version_is_13() -> None:
-    assert CONFIG_ENTRY_MINOR_VERSION == 13
+    assert CONFIG_ENTRY_MINOR_VERSION == 14
     assert (2, 11) in _MINOR_STEPS
     assert (2, 12) in _MINOR_STEPS
 
@@ -77,7 +77,7 @@ async def test_absent_stage_is_stored_as_shadow_and_nothing_else_changes(
 ) -> None:
     entry = _entry(hass, OPTS)
     assert await async_migrate_entry(hass, entry) is True
-    assert (entry.version, entry.minor_version) == (2, 13)
+    assert (entry.version, entry.minor_version) == (2, 14)
     assert entry.options[CONF_EV_CONTROL_STAGE] == EV_CONTROL_STAGE_SHADOW
     assert DEFAULT_EV_CONTROL_STAGE == EV_CONTROL_STAGE_SHADOW
     assert dict(entry.options) == {
@@ -94,7 +94,7 @@ async def test_absent_stage_is_stored_as_shadow_and_nothing_else_changes(
 async def test_existing_stage_is_kept(hass: HomeAssistant, stored) -> None:
     entry = _entry(hass, {**OPTS, CONF_EV_CONTROL_STAGE: stored})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 13
+    assert entry.minor_version == 14
     assert dict(entry.options) == {**OPTS, CONF_EV_CONTROL_STAGE: stored}
 
 
@@ -115,5 +115,31 @@ async def test_control_and_permit_flags_never_become_live(hass: HomeAssistant) -
 async def test_current_entry_is_left_untouched(hass: HomeAssistant) -> None:
     entry = _entry(hass, OPTS, minor=13)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 13
+    assert entry.minor_version == 14
     assert dict(entry.options) == OPTS
+
+
+async def test_2_13_drops_the_own_price_switch_from_options_and_data(
+    hass: HomeAssistant,
+) -> None:
+    """AC-3: the 2.14 step removes ``own_price_source_enabled`` and is idempotent."""
+    key = "own_price_source_enabled"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=13,
+        data={"house_load_entity": "sensor.x", key: False},
+        options={key: False, "keep": 1},
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry) is True
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
+    assert key not in entry.options and key not in entry.data
+    assert entry.options["keep"] == 1
+    assert entry.data["house_load_entity"] == "sensor.x"
+    snapshot = (dict(entry.data), dict(entry.options))
+    assert await async_migrate_entry(hass, entry) is True
+    assert (dict(entry.data), dict(entry.options)) == snapshot
+    # Running the step itself again on an already clean entry changes nothing.
+    _MINOR_STEPS[(2, 13)](hass, entry)
+    assert (dict(entry.data), dict(entry.options)) == snapshot
