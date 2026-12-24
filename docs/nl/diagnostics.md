@@ -770,3 +770,7 @@ prijsgebeurtenis tot de herplanning; alleen gezet bij een `price_set`-herplannin
 `last_failure`-blok met de laatste ronde zonder plan: `at`, `status` (`skipped`, `timeout`,
 `infeasible`, `error` of `no_solver`), `reason` en `input_reason`. Het is `null` als sinds de
 start geen ronde mislukte en blijft staan als latere rondes slagen.
+
+### Boilereigenaarschap in `steering.devices.boiler`
+
+Naast de algemene apparaatvelden heeft het `boiler`-item een `ownership`-object (alleen lezen, er wordt niets geschreven): `owner` (`ems`, of `external` zolang een toegevingsvenster open staat omdat een andere schrijver de setpoint wijzigde), `yield_until` (ISO-tijdstip waarop het toegevingsvenster eindigt; `null` zonder venster; een verlopen venster toont nog zijn tijd maar `owner` is `ems`) en `last_status` en `last_reason` (status en reden van de laatste boilerschrijfactie, bijvoorbeeld `skipped` en `external_change`; `null` vóór de eerste schrijfactie). Andere apparaten hebben geen `ownership`-object.
