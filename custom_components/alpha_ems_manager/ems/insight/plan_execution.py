@@ -27,12 +27,12 @@ _RESPONSE_TOLERANCE = 0.1
 _RESPONSE_FLOOR_KW = 0.01
 #: Days of hold-divergence counters kept (the oldest day is dropped).
 HOLD_DAYS_KEEP = 7
-#: A hold quarter leaks when the SoC fell by more than this (percentage points).
-HOLD_LEAK_SOC_DROP_THRESHOLD_PCT = 1.0
 #: ... and ended more than this above the write floor.
 HOLD_LEAK_RESERVE_MARGIN_PCT = 1.0
 #: A no-command quarter diverges when the battery energy differs by more than this.
 HOLD_BATTERY_THRESHOLD_KWH = 0.1
+#: A hold quarter leaks when the battery lost more than this energy (kWh).
+HOLD_LEAK_KWH_THRESHOLD = HOLD_BATTERY_THRESHOLD_KWH
 #: A no-command quarter diverges when the grid import differs by more than this.
 HOLD_IMPORT_THRESHOLD_KWH = 0.1
 #: A no-command quarter also diverges when the mean absolute battery power
@@ -151,6 +151,32 @@ class UnplannedQuarter:
     measured_reason: str | None = None
     steering: str | None = None
     battery_held: bool | None = None
+
+
+def hold_leak_kwh(action: str, trace: QuarterTrace) -> float | None:
+    """Energy (positive kWh) a planned hold quarter lost, or None if no leak.
+
+    A leak needs a hold plan, no written command, no active hold, known
+    reserve, SoC and measured battery energy, a loss strictly above
+    HOLD_LEAK_KWH_THRESHOLD and an end SoC more than
+    HOLD_LEAK_RESERVE_MARGIN_PCT above the reserve.
+    """
+    end = trace.soc_end_pct
+    kwh = trace.measured_battery_kwh
+    if (
+        action != ACTION_HOLD
+        or trace.command_written is not False
+        or trace.hold_active is not False
+        or trace.reserve_pct is None
+        or trace.soc_start_pct is None
+        or end is None
+        or kwh is None
+        or kwh >= 0
+        or -kwh <= HOLD_LEAK_KWH_THRESHOLD
+        or end - trace.reserve_pct <= HOLD_LEAK_RESERVE_MARGIN_PCT
+    ):
+        return None
+    return -kwh
 
 
 @dataclass
@@ -449,27 +475,16 @@ class PlanExecutionTrace:
     def _count_hold_leak(
         self, day: date, record: _PlanRecord, trace: QuarterTrace
     ) -> None:
-        """Flag a hold quarter whose SoC fell with no hold command or raise."""
-        start, end = trace.soc_start_pct, trace.soc_end_pct
-        kwh = trace.measured_battery_kwh
-        if (
-            record.action != ACTION_HOLD
-            or trace.command_written is not False
-            or trace.hold_active is not False
-            or trace.reserve_pct is None
-            or start is None
-            or end is None
-            or kwh is None
-            or kwh >= 0
-            or start - end <= HOLD_LEAK_SOC_DROP_THRESHOLD_PCT
-            or end - trace.reserve_pct <= HOLD_LEAK_RESERVE_MARGIN_PCT
-        ):
+        """Flag a hold quarter that lost battery energy with no command or raise."""
+        lost = hold_leak_kwh(record.action, trace)
+        if lost is None:
             return
+        start, end = trace.soc_start_pct, trace.soc_end_pct
         quarters = self._hold_leaks.setdefault(day, [])
         quarters.append(
             {
                 "quarter_start": trace.slot_start.isoformat(),
-                "kwh_lost": round(-kwh, 4),
+                "kwh_lost": round(lost, 4),
                 "price_eur_kwh": trace.price,
                 "soc_start_pct": start,
                 "soc_end_pct": end,
@@ -490,7 +505,7 @@ class PlanExecutionTrace:
                 }
                 for d, qs in sorted(self._hold_leaks.items())
             },
-            "soc_drop_threshold_pct": HOLD_LEAK_SOC_DROP_THRESHOLD_PCT,
+            "kwh_threshold": HOLD_LEAK_KWH_THRESHOLD,
             "reserve_margin_pct": HOLD_LEAK_RESERVE_MARGIN_PCT,
         }
 

@@ -15,8 +15,10 @@ from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
 )
 from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
     ACTION_NATIVE,
+    HOLD_LEAK_KWH_THRESHOLD,
     REASON_PENDING,
     PlanExecutionTrace,
+    hold_leak_kwh,
 )
 
 T0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
@@ -955,7 +957,8 @@ def _flagged(trace):
 def test_hold_leak_flags_a_leaking_hold_quarter() -> None:
     trace = _leak()
     leak = trace.summary()["hold_leak"]
-    assert leak["soc_drop_threshold_pct"] == 1.0
+    assert leak["kwh_threshold"] == HOLD_LEAK_KWH_THRESHOLD == 0.1
+    assert "soc_drop_threshold_pct" not in leak
     assert leak["reserve_margin_pct"] == 1.0
     day = leak["days"][T0.date().isoformat()]
     assert day["count"] == 1
@@ -969,6 +972,24 @@ def test_hold_leak_flags_a_leaking_hold_quarter() -> None:
             "soc_end_pct": 67.0,
         }
     ]
+
+
+def test_hold_leak_flags_a_small_loss_with_a_small_soc_drop() -> None:
+    trace = _leak(soc=(99.6, 99.2), reserve=10.0, kwh=-0.116)
+    day = trace.hold_leak()["days"][T0.date().isoformat()]
+    assert day["count"] == 1
+    assert day["quarters"][0]["kwh_lost"] == pytest.approx(0.116)
+
+
+def test_hold_leak_flags_just_above_the_energy_threshold() -> None:
+    assert _flagged(_leak(kwh=-0.1001)) == 1
+
+
+def test_hold_leak_kwh_predicate() -> None:
+    trace = _leak(kwh=-0.3)
+    quarter = trace.traces[-1]
+    assert hold_leak_kwh("hold", quarter) == pytest.approx(0.3)
+    assert hold_leak_kwh("self_consume", quarter) is None
 
 
 def test_hold_leak_flags_every_quarter_of_an_incident_replay() -> None:
@@ -989,13 +1010,12 @@ def test_hold_leak_flags_every_quarter_of_an_incident_replay() -> None:
         {"command": True},
         {"active": True},
         {"action": "self_consume"},
-        {"soc": (69.0, 68.0)},  # drop exactly at the threshold
-        {"soc": (69.0, 69.5)},
+        {"kwh": -0.02},  # below the energy threshold
+        {"kwh": -0.1},  # exactly at the energy threshold
         {"soc": (42.5, 41.0)},  # ends exactly at floor + margin
         {"soc": (41.0, 40.0)},  # at the floor
         {"reserve": None},
         {"soc": (None, 67.0)},
-        {"soc": (69.0, None)},
         {"kwh": 0.3},  # a charge
         {"kwh": None},  # unmeasured
     ],
@@ -1003,13 +1023,12 @@ def test_hold_leak_flags_every_quarter_of_an_incident_replay() -> None:
         "command_written",
         "hold_active",
         "self_consume",
-        "drop_at_threshold",
-        "soc_rises",
+        "small_loss",
+        "loss_at_threshold",
         "at_floor_margin",
         "at_floor",
         "reserve_unknown",
         "soc_start_unknown",
-        "soc_end_unknown",
         "charging",
         "unmeasured",
     ],
