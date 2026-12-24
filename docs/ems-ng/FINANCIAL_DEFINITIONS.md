@@ -115,6 +115,27 @@ for the first two terms). The report's `saving_vs_baseline_eur` is built on
 `price_revaluation_eur` is information only and not a term. A worked example is in
 `docs/en/economics.md`. The day-boundary difference is derived from docs, not verified
 in code.
+### Stored day flows
+
+A finance day row also stores the measured energy of the day, in kWh, for
+information only. They are in no sum and never change `complete`. Each is
+`None` (with a reason code) when its source is missing or the day had
+unmeasured minutes; a partial sum is never stored as the day.
+
+| Field | Basis |
+|---|---|
+| `import_kwh`, `export_kwh` | grid meter, sum of the day's flow steps |
+| `load_kwh` | house load (not the AC load), sum of the day's flow steps |
+| `pv_kwh` | PV production, sum of the day's flow steps |
+| `charge_dc_kwh`, `discharge_dc_kwh` | battery, DC side (throughput minus discharge, and discharge) |
+| `ev_kwh` | sum of the day's EV quarters; `None` if any quarter is missing |
+| `boiler_kwh` | sum of the boiler role quarters (existing field) |
+| `conversion_loss_kwh` | modelled inverter conversion loss of the day |
+
+The six grid, load, PV and battery sums are sealed with the net-return day; a row
+sealed earlier is completed from it. Rows written before these fields decode
+them as `None`.
+
 ## Evaluation path against the sealed LP day (replay split)
 
 `tests/ems/insight/test_day_paths_replay.py` feeds one synthetic day (idle, cycling

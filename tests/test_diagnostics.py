@@ -4297,6 +4297,23 @@ def test_diagnostics_finance_days_recurring_faults() -> None:
     assert empty["recurring_faults"]["reason"]
 
 
+def test_diagnostics_finance_days_lists_the_day_flow_fields() -> None:
+    """The stored day flows pass through the finance_days rows verbatim."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        FLOW_FIELDS,
+    )
+
+    flows = {name: 1.0 + i for i, name in enumerate(FLOW_FIELDS)}
+    row = {**_finance_row("2026-12-03", "v1", 1.0), **flows}
+    block = _finance_days_block(
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([row]))
+    )
+    assert {k: block["rows"][0][k] for k in FLOW_FIELDS} == flows
+
+
 def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
     """The conversion-loss and sum-check fields pass through verbatim."""
     from types import SimpleNamespace
