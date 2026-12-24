@@ -243,12 +243,19 @@ def _result(state: BoilerWriteState, result: WriteResult) -> WriteResult:
     return result
 
 
-def _fallback_due(state: BoilerWriteState, now: datetime, base_c: Any) -> bool:
-    """True when the last write is stale and differs from the base setpoint."""
+def _fallback_due(
+    state: BoilerWriteState, now: datetime, base_c: Any, force: bool = False
+) -> bool:
+    """True when the last write is stale and differs from the base setpoint.
+
+    ``force`` skips only the TTL check (a disabled entry never runs again).
+    """
     if state.last_written_c is None or state.last_written_at is None:
         return False
     if state.last_written_c == base_c:
         return False
+    if force:
+        return True
     return (now - state.last_written_at).total_seconds() >= BOILER_WRITE_TTL_S
 
 
@@ -263,15 +270,18 @@ async def async_write_boiler_setpoint(
     now: datetime,
     base_c: Any,
     violations: Any = (),
+    force: bool = False,
 ) -> WriteResult:
     """Send the boiler setpoint when every gate allows; never raises.
 
     ``value_c`` is ``None`` when no fresh intent arrived: the setpoint then falls
     back to ``base_c`` once ``BOILER_WRITE_TTL_S`` has passed since the last write.
     ``violations`` is the (truthy when blocking) result of ``check_boiler``.
+    ``force`` (only with ``value_c=None``) skips the TTL due check, so a stored
+    write above base is restored at once; every other gate is unchanged.
     """
     fallback = value_c is None
-    due = fallback and _fallback_due(state, now, base_c)
+    due = fallback and _fallback_due(state, now, base_c, force)
     target = base_c if fallback else value_c
     decision = boiler_write_decision(
         target, options, control_mode=control_mode, ownership=ownership
