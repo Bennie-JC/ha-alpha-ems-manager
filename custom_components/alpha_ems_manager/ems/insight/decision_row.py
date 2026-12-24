@@ -39,10 +39,13 @@ from typing import Any, Final
 
 from .evidence_sections import SECTION_EXECUTION, SECTION_QUARTER_HISTORY
 from .findings import SECTION_FINDINGS
+from .hold_settlement import decode_settlement, encode_settlement
 from .regret_attribution import CATEGORIES, SECTION_ATTRIBUTION, SPLIT_COMPUTED
 
 SCHEMA: Final = 1
 MAX_REASON_CHARS: Final = 48
+#: Settled holds kept per day; the oldest is dropped first.
+MAX_HOLDS_PER_DAY: Final = 24
 
 REASON_NO_SOURCE: Final = "no_source"
 REASON_NO_PLAN: Final = "no_plan"
@@ -73,6 +76,7 @@ FIELDS: Final = (
     "signals",
     "regret_categories",
     "reasons",
+    "holds",
 )
 #: Fields copied from the sealed finance row (row name -> finance row name).
 _FINANCE_FIELDS: Final = {
@@ -264,10 +268,34 @@ def build_decision_row(
     return encode_row(row)
 
 
+def normalise_holds(raw: Any) -> list[dict[str, Any]] | None:
+    """The valid settled holds of ``raw`` (oldest first), capped; ``None`` if none.
+
+    Entries that are not a settlement of the current hold schema are dropped.
+    Beyond ``MAX_HOLDS_PER_DAY`` the oldest entries go first.
+    """
+    if not isinstance(raw, (list, tuple)):
+        return None
+    holds = []
+    for item in raw:
+        settlement = decode_settlement(item)
+        if settlement is not None:
+            holds.append(encode_settlement(settlement))
+    return holds[-MAX_HOLDS_PER_DAY:] or None
+
+
+def append_hold(raw: Any, hold: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """``raw`` holds plus ``hold`` at the end, capped at ``MAX_HOLDS_PER_DAY``."""
+    return (
+        normalise_holds([*(raw if isinstance(raw, (list, tuple)) else ()), hold]) or []
+    )
+
+
 def encode_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """The row with the fixed key set only (missing keys ``None``), JSON-safe."""
     out: dict[str, Any] = {name: row.get(name) for name in FIELDS}
     out["schema"] = SCHEMA
+    out["holds"] = normalise_holds(row.get("holds"))
     reasons = row.get("reasons")
     out["reasons"] = {
         str(k)[:MAX_REASON_CHARS]: _reason(v)

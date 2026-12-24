@@ -520,6 +520,38 @@ def test_runner_sets_actual_from_the_last_session_and_the_counter(monkeypatch):
     coord.hass.services.async_call.assert_not_called()
 
 
+def test_runner_actual_reports_weighted_cost_basis(monkeypatch):
+    from dataclasses import replace
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    _spy(monkeypatch)
+    real_read = ems_runner.read_ev_state
+
+    def _read(*args, **kwargs):
+        return replace(real_read(*args, **kwargs), energy_kwh=6.0, power_health="ok")
+
+    monkeypatch.setattr(ems_runner, "read_ev_state", _read)
+    coord, _ = _coord(ON)
+    start = datetime(2026, 1, 5, 0, 0, tzinfo=UTC)
+    session = SimpleNamespace(
+        kwh=6.0, start=start, charging_min=30.0, quarter_kwh=(4.0, 2.0)
+    )
+    coord.ev_sessions = [session]
+    coord.price_history = {start: 0.2, start.replace(minute=15): 0.4}
+    _run(coord)
+    actual = coord.ems_shadow.shadow_joint.actual
+    assert actual["cost_basis"] == "weighted"
+    assert actual["cost_eur"] == pytest.approx(4.0 * 0.2 + 2.0 * 0.4)
+    session.quarter_kwh = None
+    _run(coord)
+    actual = coord.ems_shadow.shadow_joint.actual
+    assert actual["cost_basis"] == "average_fallback"
+    assert actual["cost_eur"] == pytest.approx(6.0 * 0.3)
+
+
 def test_runner_actual_without_session_is_no_session(monkeypatch):
     _spy(monkeypatch)
     coord, _ = _coord(ON)
