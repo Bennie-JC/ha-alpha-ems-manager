@@ -243,3 +243,39 @@ def test_gap_breakdown_delta_is_none_when_a_side_is_missing() -> None:
         build_gap_breakdown(_gap_rows(), {}, {}, None, None)["delta_pct_points"] is None
     )
     assert build_gap_breakdown([], {}, {}, None, 5.0)["delta_pct_points"] is None
+
+
+def test_shadow_base_native_scores_shadow_and_champion_on_the_same_rows() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_shadow_base_native,
+    )
+
+    rows = [
+        {"actual_base_kwh": 10.0, "shadow_base_native_kwh": 11.0, "champion_kwh": 12.0},
+        {"actual_base_kwh": 10.0, "shadow_base_native_kwh": 8.0, "champion_kwh": None},
+        {"actual_base_kwh": 10.0, "shadow_base_native_kwh": None, "champion_kwh": 9.0},
+    ]
+    out = build_shadow_base_native(rows)
+    assert out["days"] == 2
+    assert out["bias_pct"] == -5.0  # (1 - 2) / 20
+    assert out["mae_kwh_per_day"] == 1.5
+    assert out["champion"] == {"days": 1, "bias_pct": 20.0, "mae_kwh_per_day": 2.0}
+
+
+def test_shadow_base_native_uses_at_most_seven_rows_and_empty_is_none() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_shadow_base_native,
+    )
+
+    rows = [
+        {
+            "actual_base_kwh": 10.0,
+            "shadow_base_native_kwh": 10.0 + i,
+            "champion_kwh": 10,
+        }
+        for i in range(10)
+    ]
+    assert build_shadow_base_native(rows)["days"] == 7
+    empty = build_shadow_base_native([])
+    assert empty["days"] == 0 and empty["bias_pct"] is None
+    assert empty["mae_kwh_per_day"] is None

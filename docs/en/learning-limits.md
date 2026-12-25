@@ -135,6 +135,13 @@ never an estimate.
   below `min_samples`, plus `quarters_skipped_total`); and `delta_pct_points` (mean
   `per_day` bias minus the house-load `b_bias_pct` of `cross_check`, `null` when either
   is missing).
+- `shadow_base_native` scores a second, base-load-native issued series (observe-only,
+  it never feeds the plan). Per quarter it is the issued legacy load minus the mean of
+  each classified flexible role, floored at 0, recorded at issue time inside the load
+  alignment state so it survives a restart. It reports `days`, `bias_pct` and
+  `mae_kwh_per_day` against the actual base load over at most 7 closed days, with the
+  champion's figures from the same days under `champion`. A day without a complete
+  shadow series (or without flexible roles) is left out.
 
 The block is read-only and changes no setting; it never touches the inverter's own 10 %
 discharge cutoff or the reserve.

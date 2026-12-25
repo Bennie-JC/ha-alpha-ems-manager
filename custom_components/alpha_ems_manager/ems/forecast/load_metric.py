@@ -221,6 +221,42 @@ def _num(value: Any) -> float | None:
     return float(value) if isfinite(value) else None
 
 
+SHADOW_MAX_ROWS = 7
+
+
+def _series_figures(pairs: list[tuple[float, float]]) -> dict[str, Any]:
+    """``days``, pooled ``bias_pct`` and ``mae_kwh_per_day`` of (forecast, actual)."""
+    actual = sum(a for _, a in pairs)
+    error = sum(f - a for f, a in pairs)
+    return {
+        "days": len(pairs),
+        "bias_pct": round(100 * error / actual, 2) if pairs and actual > 0 else None,
+        "mae_kwh_per_day": (
+            round(sum(abs(f - a) for f, a in pairs) / len(pairs), 4) if pairs else None
+        ),
+    }
+
+
+def build_shadow_base_native(
+    alignment_rows: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Base-load-native shadow series against the champion (observe-only).
+
+    Uses at most the last ``SHADOW_MAX_ROWS`` alignment rows that carry a shadow
+    value; the champion's figures come from the same rows (where it has one).
+    """
+    rows = []
+    for row in alignment_rows:
+        shadow = _num(row.get("shadow_base_native_kwh"))
+        actual = _num(row.get("actual_base_kwh"))
+        if shadow is not None and actual is not None:
+            rows.append((shadow, actual, _num(row.get("champion_kwh"))))
+    rows = rows[-SHADOW_MAX_ROWS:]
+    out = _series_figures([(s, a) for s, a, _ in rows])
+    out["champion"] = _series_figures([(c, a) for _, a, c in rows if c is not None])
+    return out
+
+
 def build_gap_breakdown(
     alignment_rows: Iterable[Mapping[str, Any]],
     champion: Mapping[Any, float],
