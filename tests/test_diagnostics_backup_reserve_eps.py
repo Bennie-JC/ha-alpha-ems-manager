@@ -28,6 +28,14 @@ def test_the_unarmed_shape_has_the_financial_keys_as_none() -> None:
     ):
         assert block[key] is None
     assert block["restored_hold_state"] == "none"
+    assert block["post_write_peak"] == {
+        "peak_kw": None,
+        "window_start_at": None,
+        "write_level": None,
+        "ceiling_kw": None,
+        "above_ceiling": False,
+        "window_closed": False,
+    }
     assert block["release_failed"] is False
     assert block["raised_reserve_active"] is False
     assert block["raised_reserve_until"] is None

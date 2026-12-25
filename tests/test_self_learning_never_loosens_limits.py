@@ -296,6 +296,13 @@ async def test_backup_reserve_target_written_is_identical(both) -> None:
     for key in WALL_CLOCK_KEYS:
         block.pop(key, None)
         base.pop(key, None)
+    # The post-write peak window stamps its start from the wall clock (#4056).
+    block["post_write_peak"] = {
+        k: v for k, v in block["post_write_peak"].items() if k != "window_start_at"
+    }
+    base["post_write_peak"] = {
+        k: v for k, v in base["post_write_peak"].items() if k != "window_start_at"
+    }
     assert block == base
 
 

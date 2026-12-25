@@ -46,6 +46,7 @@ EXPECTED_KEYS = (
     "entity.sensor.ng_decision_reason.state.charge_cheap_vs_future",
     "entity.sensor.ng_decision_reason.state.charge_pv_surplus",
     "entity.sensor.ng_decision_reason.state.discharge_high_price",
+    "entity.sensor.ng_decision_reason.state.self_consume_flat_price",
     "entity.sensor.ng_decision_reason.state.hold_value_above_price",
     "entity.sensor.ng_decision_reason.state.hold_no_spread",
     "entity.sensor.ng_decision_reason.state.curtail_negative_price",

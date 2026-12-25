@@ -25,6 +25,7 @@ REASON_KEYS: tuple[str, ...] = (
     "charge_cheap_vs_future",
     "charge_pv_surplus",
     "discharge_high_price",
+    "self_consume_flat_price",
     "hold_value_above_price",
     "hold_no_spread",
     "curtail_negative_price",
@@ -94,6 +95,9 @@ def explain_step(
     lam = s.stored_energy_value_eur_kwh
     binding = tuple(s.binding)
     price = (("price", import_price), ("value", lam))
+    # lam is a DC value (includes discharge efficiency and wear); compare it
+    # with the import price converted to the same DC basis.
+    price_dc = import_price * eta_discharge - wear_eur_per_dc_kwh
 
     def out(key: str, params: tuple[tuple[str, float], ...] = ()) -> Explanation:
         return Explanation(action, key, params, binding)
@@ -116,12 +120,12 @@ def explain_step(
             return out("charge_cheap_vs_future", price)
         return out("charge_pv_surplus")
     if action is Action.DISCHARGE:
+        # No euro advantage over buying: the battery only covers own use.
+        if abs(price_dc - lam) <= spread_eps:
+            return out("self_consume_flat_price", price)
         return out("discharge_high_price", price)
     if "soc_max" in binding or "soc_min" in binding:
         return out("limited_by_soc_bound")
-    # lam is a DC value (includes discharge efficiency and wear); compare it
-    # with the import price converted to the same DC basis.
-    price_dc = import_price * eta_discharge - wear_eur_per_dc_kwh
     if abs(price_dc - lam) <= spread_eps:
         return out("hold_no_spread", price)
     if lam > price_dc:

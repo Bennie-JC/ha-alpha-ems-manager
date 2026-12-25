@@ -215,6 +215,10 @@ def _config(options: dict) -> SimpleNamespace:
         managed_backup_reserve=options.get("managed_backup_reserve", False),
         inverter_guards_reserve=True,
         emergency_reserve_override_percent=None,
+        # Read by the writer step since #4056 (observe-only post-write peak).
+        battery_power_entity=None,
+        battery_power_sign="negative_is_charge",
+        battery_max_discharge_kw=5.0,
     )
 
 
