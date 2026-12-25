@@ -642,6 +642,11 @@ The `battery_plan` block carries no battery advice: it has no action, requested 
 published power. `quarter_decision` is the one decision of the current quarter, and
 `executed_decision_key` (`quarter_decision`) names that diagnostics key. The block keeps
 the reserve, the model, the state, the forecast and the usable energy under `published`.
+The decision view (`quarter_decision`, and the `decision` attribute of the planned power
+and decision explanation sensors) also carries `effective_hold`: `hold_by_reserve` when
+`hold_reason` is `hold_not_executable` and the fresh register read-back of the backup
+reserve (percent) is at or above the battery SoC (percent), else `null`. It only labels
+what the reserve already does; `action` is unchanged and nothing is written.
 The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
