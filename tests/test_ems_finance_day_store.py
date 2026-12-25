@@ -362,6 +362,32 @@ async def test_seal_row_carries_soc_endpoints_and_rate(hass: HomeAssistant) -> N
     assert old["stored_value_rate_eur_kwh"] is None
 
 
+async def test_seal_row_carries_end_inventory_comparison(
+    hass: HomeAssistant,
+) -> None:
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store)
+    sealed = coord.ems_shadow.net_return.sealed_days()[0]
+    sealed.soc_start_kwh, sealed.soc_end_kwh = 2.0, 6.5
+    sealed.stored_value_rate_eur_kwh = 0.1
+    evaluation = coord.evidence_store.get_day(day.isoformat())["evaluation"]
+    evaluation["end_soc_kwh"] = {
+        "realised": {"value": 6.0, "label": "derived"},
+        "hindsight": {"value": 4.0, "label": "model"},
+        "baseline": {"value": 3.0, "label": "model"},
+    }
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    row = store.get_row("2026-06-01")
+    assert row["soc_end_kwh"] == 6.5
+    assert row["end_soc_hindsight_kwh"] == 4.0
+    assert row["end_inventory_gap_kwh"] == pytest.approx(2.5)
+    assert row["end_inventory_unequal"] is True
+    assert row["missed_eur"] == 0.5
+    assert row["regret_equal_inventory_eur"] == pytest.approx(0.5 - 0.5 * 0.1)
+    assert "realised_end_soc_kwh" not in row
+
+
 async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
     from custom_components.alpha_ems_manager import coordinator as mod
 

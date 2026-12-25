@@ -3859,6 +3859,10 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "discharge_value_eur",
             "discharge_wear_eur",
             "discharge_saving_eur",
+            "end_soc_hindsight_kwh",
+            "end_inventory_gap_kwh",
+            "end_inventory_unequal",
+            "regret_equal_inventory_eur",
         )
     )
     names.update(FAULT_CAUSES)

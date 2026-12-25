@@ -1296,3 +1296,113 @@ def test_build_day_row_uses_the_specific_plan_cost_reason() -> None:
     present = _row("2026-12-10", plan_cost=1.5, plan_cost_reason="no_issued_plan")
     assert present.planned_net_cost_eur == 1.5
     assert "planned_net_cost_eur" not in present.reasons
+
+
+def _ev_soc(realised, hindsight, regret=-0.04):
+    ev = _ev(regret=regret)
+    ev["end_soc_kwh"] = {
+        "realised": {"value": realised, "label": "derived"}
+        if realised is not None
+        else not_computed("no_soc"),
+        "hindsight": {"value": hindsight, "label": "model"}
+        if hindsight is not None
+        else not_computed("no_soc"),
+        "baseline": not_computed("no_baseline"),
+    }
+    return ev
+
+
+def test_end_inventory_fields_with_a_fuller_realised_battery():
+    row = _row(
+        date(2026, 3, 1),
+        evaluation=_ev_soc(realised=6.0, hindsight=4.0, regret=-0.04),
+        soc_end_kwh=6.5,
+        stored_value_rate_eur_kwh=0.1,
+    )
+    assert row.end_soc_hindsight_kwh == 4.0
+    assert row.end_inventory_gap_kwh == pytest.approx(2.5)
+    assert row.end_inventory_unequal is True
+    # missed_eur is unchanged; the restated regret removes the 0.5 kWh reading gap
+    assert row.missed_eur == -0.04
+    assert row.regret_equal_inventory_eur == pytest.approx(-0.04 - 0.5 * 0.1)
+    assert not {"end_soc_hindsight_kwh", "regret_equal_inventory_eur"} & set(
+        row.reasons
+    )
+    assert decode_row(encode_row(row)) == row
+
+
+def test_regret_equal_inventory_equals_missed_when_readings_agree():
+    row = _row(
+        date(2026, 3, 1),
+        evaluation=_ev_soc(realised=6.5, hindsight=6.5, regret=0.25),
+        soc_end_kwh=6.5,
+        stored_value_rate_eur_kwh=0.1,
+    )
+    assert row.regret_equal_inventory_eur == row.missed_eur == 0.25
+    assert row.end_inventory_unequal is False
+
+
+def test_end_inventory_unequal_flag_boundary():
+    def flag(gap):
+        row = _row(
+            date(2026, 3, 1),
+            evaluation=_ev_soc(realised=5.0, hindsight=5.0 - gap),
+            soc_end_kwh=5.0,
+            stored_value_rate_eur_kwh=0.1,
+        )
+        return row.end_inventory_unequal
+
+    tol = day_history.END_INVENTORY_TOLERANCE_KWH
+    assert tol == 0.05
+    assert flag(0.0) is False
+    assert flag(0.05) is False  # at the tolerance
+    assert flag(-0.05) is False
+    assert flag(0.0501) is True
+    assert flag(-0.0501) is True
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"evaluation": _ev_soc(6.0, None), "soc_end_kwh": 6.0},
+        {"evaluation": _ev(), "soc_end_kwh": 6.0},
+        {"evaluation": _ev_soc(6.0, 4.0), "soc_end_kwh": None},
+    ],
+)
+def test_unknown_end_inventory_input_is_none_with_reason(kwargs):
+    row = _row(date(2026, 3, 1), stored_value_rate_eur_kwh=0.1, **kwargs)
+    assert row.end_inventory_gap_kwh is None
+    assert row.end_inventory_unequal is None
+    assert row.missed_eur == kwargs["evaluation"]["regret_eur"]["value"]
+    if "end_soc_kwh" not in kwargs["evaluation"]:
+        assert not {n for n in row.reasons if "inventory" in n or "hindsight_kwh" in n}
+        return  # an old evaluation without the block: no reasons, simply old
+    assert row.reasons["end_inventory_gap_kwh"] == "no_input"
+    assert row.reasons["end_inventory_unequal"] == "no_input"
+    if kwargs["soc_end_kwh"] is None:
+        assert row.regret_equal_inventory_eur is None
+        assert row.reasons["regret_equal_inventory_eur"] == "no_input"
+    else:
+        assert row.end_soc_hindsight_kwh is None
+        assert row.reasons["end_soc_hindsight_kwh"] == "no_soc"
+
+
+def test_regret_equal_inventory_needs_rate_and_evaluation_reading():
+    no_rate = _row(date(2026, 3, 1), evaluation=_ev_soc(6.0, 4.0), soc_end_kwh=6.5)
+    assert no_rate.regret_equal_inventory_eur is None
+    assert no_rate.reasons["regret_equal_inventory_eur"] == "no_input"
+    assert no_rate.end_inventory_gap_kwh == pytest.approx(2.5)
+    no_reading = _row(
+        date(2026, 3, 1),
+        evaluation=_ev_soc(None, 4.0),
+        soc_end_kwh=6.5,
+        stored_value_rate_eur_kwh=0.1,
+    )
+    assert no_reading.regret_equal_inventory_eur is None
+    assert no_reading.end_inventory_gap_kwh == pytest.approx(2.5)
+
+
+def test_end_inventory_flag_decodes_only_as_bool():
+    data = encode_row(_row(date(2026, 3, 1)))
+    data["end_inventory_unequal"] = 1
+    assert decode_row(data).end_inventory_unequal is None
