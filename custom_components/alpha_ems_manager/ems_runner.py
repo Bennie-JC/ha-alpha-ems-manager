@@ -86,6 +86,7 @@ from .const import (
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
+    CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
     CONF_STEERING,
     CONF_WEATHER_ENTITY,
@@ -123,6 +124,7 @@ from .const import (
     QUARTER_MINUTES,
     RESERVE_REASONS,
     RESTART_GATE_PURCHASE_WINDOW_QUARTERS,
+    ROOM_STAGE_OFF,
     ROOM_STAGE_SHADOW,
     PurchaseClass,
     canonical_reserve_reason,
@@ -205,6 +207,14 @@ from .ems.execution.purchase_class import (
     recovery_verdict,
 )
 from .ems.execution.room_block import RoomBlockState, block_reason
+from .ems.execution.room_observer import (
+    RoomObservation,
+    RoomWritten,
+    apply_verdict,
+    detect_manual_change,
+    observation_from_state,
+    override_duration,
+)
 from .ems.execution.rooms import Room, read_rooms, room_band, validate_room
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
@@ -1176,6 +1186,14 @@ def _room_presence(coordinator: Any, room: Room) -> Any:
         return None if state is None else state.state
     except Exception:
         return None
+
+
+def _read_room_observation(hass: Any, entity: str) -> RoomObservation:
+    """The climate entity's ``hvac_mode`` (its state) and ``temperature``."""
+    try:
+        return observation_from_state(hass.states.get(entity))
+    except Exception:
+        return RoomObservation()
 
 
 def _rooms_configured(options: Mapping[str, Any]) -> bool:
@@ -3676,6 +3694,8 @@ class ShadowRunner:
     _airco_intent: AircoIntent | None = None
     # Previous intent per room (hysteresis state of the room-aware plan).
     _airco_room_intents: dict[str, AircoIntent] = field(default_factory=dict)
+    # Last observed HA state per room (manual change observer).
+    _room_observed: dict[str, RoomObservation] = field(default_factory=dict)
 
     def sync_suspension(self, coordinator: Any) -> None:
         """Update ``suspended`` from the outage state.
@@ -4086,6 +4106,7 @@ class ShadowRunner:
         await self._write_boiler(
             coordinator, now, inputs, outcome, fallback_only=suspended
         )
+        await self._observe_rooms(coordinator, now)
         if not suspended:
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -5537,6 +5558,50 @@ class ShadowRunner:
         else:
             self._airco_intent = intent
         return intent
+
+    async def _observe_rooms(self, coordinator: Any, now: datetime) -> None:
+        """Turn manual airco changes seen in the HA state into room blocks.
+
+        Reads only; the one write is the room control store. Never raises.
+        """
+        try:
+            block_state = getattr(coordinator, "room_block_state", None)
+            if not isinstance(block_state, RoomBlockState):
+                return
+            options = ev_options(coordinator)
+            duration = override_duration(options.get(CONF_ROOM_OVERRIDE_MINUTES))
+            state = block_state
+            for room in read_rooms(options):
+                if room.stage == ROOM_STAGE_OFF:
+                    continue
+                observed = _read_room_observation(coordinator.hass, room.airco_entity)
+                unit = self.airco_units.get(room.airco_entity)
+                written = None
+                if unit is not None and unit.last_written is not None:
+                    written = RoomWritten(*unit.last_written)
+                verdict = detect_manual_change(
+                    self._room_observed.get(room.id), observed, written
+                )
+                if observed.hvac_mode is not None:
+                    self._room_observed[room.id] = observed
+                state = apply_verdict(state, room.id, verdict, now, duration)
+            if state is not block_state:
+                coordinator.room_block_state = state
+                await self._persist_room_control(coordinator, state)
+        except Exception:
+            _LOGGER.debug("Room observer failed", exc_info=True)
+
+    async def _persist_room_control(
+        self, coordinator: Any, state: RoomBlockState
+    ) -> None:
+        """Store the room block state after a manual change; best effort."""
+        store = getattr(coordinator, "room_control_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(state)
+        except Exception:
+            _LOGGER.debug("Room control state not persisted", exc_info=True)
 
     async def _write_airco(
         self, coordinator: Any, now: datetime, inputs: Any, outcome: Any

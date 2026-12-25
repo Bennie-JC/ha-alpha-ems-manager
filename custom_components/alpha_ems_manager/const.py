@@ -1328,6 +1328,10 @@ DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 #: Climate rooms: a list of dicts (see ``ems/execution/rooms.py``). Empty means
 #: the airco units come from ``airco_devices`` (one synthetic room per unit).
 CONF_ROOMS: Final = "rooms"
+#: Minutes a manual change blocks automatic control of its room.
+CONF_ROOM_OVERRIDE_MINUTES: Final = "room_override_minutes"
+DEFAULT_ROOM_OVERRIDE_MINUTES: Final = 120
+MAX_ROOM_OVERRIDE_MINUTES: Final = 1440
 ROOM_STAGE_OFF: Final = "off"
 ROOM_STAGE_SHADOW: Final = "shadow"
 ROOM_STAGE_ACTIVE: Final = "active"

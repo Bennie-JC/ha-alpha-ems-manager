@@ -187,6 +187,7 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
     CONF_REGISTRY_REMOTE_UPDATE,
+    CONF_ROOM_OVERRIDE_MINUTES,
     CONF_ROOMS,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
@@ -274,6 +275,7 @@ from .const import (
     DEFAULT_ROOM_AWAY_C,
     DEFAULT_ROOM_COMFORT_C,
     DEFAULT_ROOM_MODE,
+    DEFAULT_ROOM_OVERRIDE_MINUTES,
     DEFAULT_ROOM_STAGE,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
@@ -315,6 +317,7 @@ from .const import (
     MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     MAX_MINIMUM_TRADE_GAIN_EUR,
     MAX_PRICE_RETENTION_DAYS,
+    MAX_ROOM_OVERRIDE_MINUTES,
     MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
     MIN_BATTERY_EXPECTED_LIFE_CYCLES,
@@ -3767,6 +3770,35 @@ _ROOM_TEMPERATURE_SELECTOR = _number_selector(
 )
 
 
+def _room_override_default(value: Any) -> float:
+    """The stored override length when a number in range, else the default."""
+    if isinstance(value, bool):
+        return float(DEFAULT_ROOM_OVERRIDE_MINUTES)
+    try:
+        minutes = float(value)
+    except (TypeError, ValueError):
+        return float(DEFAULT_ROOM_OVERRIDE_MINUTES)
+    if not 1.0 <= minutes <= MAX_ROOM_OVERRIDE_MINUTES:
+        return float(DEFAULT_ROOM_OVERRIDE_MINUTES)
+    return minutes
+
+
+def _room_settings_schema(stored: Any) -> vol.Schema:
+    """The rooms-wide settings: how long a manual change blocks a room."""
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_ROOM_OVERRIDE_MINUTES, default=_room_override_default(stored)
+            ): _number_selector(
+                minimum=1.0,
+                maximum=float(MAX_ROOM_OVERRIDE_MINUTES),
+                step=1,
+                unit="min",
+            )
+        }
+    )
+
+
 def _room_select(key: str, options: Sequence[str]) -> selector.SelectSelector:
     """Return a dropdown whose option labels come from the translations."""
     return selector.SelectSelector(
@@ -4479,7 +4511,31 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Offer add, edit and remove for the climate rooms."""
         return self.async_show_menu(
-            step_id="rooms", menu_options=["room_add", "room_edit", "room_remove"]
+            step_id="rooms",
+            menu_options=[
+                "room_add",
+                "room_edit",
+                "room_remove",
+                "room_settings",
+            ],
+        )
+
+    async def async_step_room_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Rooms-wide settings: how long a manual change blocks a room."""
+        entry = self.config_entry
+        schema = _room_settings_schema(entry.options.get(CONF_ROOM_OVERRIDE_MINUTES))
+        if user_input is not None:
+            minutes = _room_override_default(user_input.get(CONF_ROOM_OVERRIDE_MINUTES))
+            return self.async_create_entry(
+                title="",
+                data={**entry.options, CONF_ROOM_OVERRIDE_MINUTES: minutes},
+            )
+        return self.async_show_form(
+            step_id="room_settings",
+            description_placeholders=_ROOM_PLACEHOLDERS,
+            data_schema=schema,
         )
 
     async def async_step_room_add(

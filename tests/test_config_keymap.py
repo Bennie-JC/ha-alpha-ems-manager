@@ -99,3 +99,9 @@ def test_ev_car_limit_keys_are_unchanged_and_match_the_planner_constants() -> No
     for name in ("CONF_EV_CHARGE_LIMIT_ENTITY", "CONF_EV_TARGET_SOC_OVERRIDE"):
         assert getattr(const, name) == getattr(ev_const, name)
         assert getattr(const, name) in UNCHANGED_KEYS
+
+
+def test_room_override_minutes_is_an_unchanged_key() -> None:
+    """AC-6: the duration option is in the key table."""
+    assert const.CONF_ROOM_OVERRIDE_MINUTES == "room_override_minutes"
+    assert "room_override_minutes" in UNCHANGED_KEYS

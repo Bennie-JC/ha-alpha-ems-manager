@@ -24,7 +24,7 @@ inverter.
 __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
 __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options schema migration at setup; rewrites a stored legacy_dp steering to ems_lp, touches options only
 __init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
-entity_cleanup.py::remove_sensor_registry_entries::async_remove storage registry cleanup at setup; removes only sensor entries of this config entry (matched by exact unique_id), nothing else
+entity_cleanup.py::_remove_registry_entries::async_remove storage registry cleanup at setup; removes only sensor entries of this config entry (matched by exact unique_id), nothing else
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
 __init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options schema migration at setup; writes the backup marker, applies the key mapping, sets the default battery throughput cost when absent, bumps the minor version; touches options only
 __init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
@@ -79,6 +79,8 @@ ems_runtime/outage_failsafe.py::async_clear_failsafe::async_save storage clears 
 ems_runtime/outage_shadow.py::async_save_evidence::async_save storage writes only the shadow evidence keys (days, cycle count, safety hit count) of our own outage flag store; no actuator effect
 ems_runner.py::ShadowRunner._persist_boiler_write::async_save storage hands the last written boiler setpoint to our own boiler write-state store; no actuator effect, the boiler is not called
 ems_runner.py::ShadowRunner._persist_airco_write::async_save storage hands the last written airco setpoint to our own airco write-state store; no actuator effect, the airco is not called
+switch.py::_RoomControlSwitch._set::async_save storage persists the owner's room switch state in our own room control store; no actuator effect
+ems_runner.py::ShadowRunner._persist_room_control::async_save storage hands the room block state, after a manual airco change was observed, to our own room control store; no actuator effect, the airco is not called
 ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing the name; deletes our own boiler write-state store on entry removal
 ems_store.py::BoilerWriteStore.async_save::async_save storage writes our own last-written boiler setpoint store; restoring it never writes to the boiler
 ems_store.py::AircoWriteStore.async_remove::async_remove storage method sharing the name; deletes our own airco write-state store on entry removal

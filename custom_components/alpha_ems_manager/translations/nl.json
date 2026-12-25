@@ -1013,7 +1013,8 @@
         "menu_options": {
           "room_add": "Ruimte toevoegen",
           "room_edit": "Ruimte wijzigen",
-          "room_remove": "Ruimte verwijderen"
+          "room_remove": "Ruimte verwijderen",
+          "room_settings": "Ruimte-instellingen"
         }
       },
       "room_add": {
@@ -1100,6 +1101,16 @@
           "clear_energy_meter": "Wissen: Energiemeter.",
           "clear_day_profile": "Wissen: Dagprofiel.",
           "clear_night_profile": "Wissen: Nachtprofiel."
+        }
+      },
+      "room_settings": {
+        "title": "Ruimte-instellingen",
+        "description": "Instellingen die voor elke ruimte gelden.\n\n{origins}",
+        "data": {
+          "room_override_minutes": "Duur handmatige overname"
+        },
+        "data_description": {
+          "room_override_minutes": "Minuten dat de automatiek een ruimte met rust laat na een handmatige wijziging. Handmatig uit blokkeert tot je opheft."
         }
       },
       "room_remove": {
