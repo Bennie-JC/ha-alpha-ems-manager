@@ -1973,3 +1973,19 @@ async def test_diagnostics_windows_carry_ev_session_kpis(
     assert kpi["status"] == "known"
     assert kpi["value"] == pytest.approx(-0.2)
     assert kpi["n_days"] == 3
+
+
+def test_gap_per_quarter_is_bounded_to_the_newest_rows_with_a_total() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        GAP_PER_QUARTER_SHOWN,
+        _bound_gap_per_quarter,
+    )
+
+    rows = [{"quarter_utc": str(i)} for i in range(192)]
+    out = _bound_gap_per_quarter({"per_quarter": rows, "per_day": []})
+    assert out["per_quarter"] == rows[-GAP_PER_QUARTER_SHOWN:]
+    assert len(out["per_quarter"]) == 16
+    assert out["per_quarter_total"] == 192
+    assert out["per_day"] == []
+    assert len(rows) == 192  # the input is not mutated
+    assert _bound_gap_per_quarter({"per_quarter": []})["per_quarter_total"] == 0
