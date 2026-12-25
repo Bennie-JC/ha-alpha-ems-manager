@@ -71,12 +71,16 @@ def test_signature_and_call_site(monkeypatch):
         "room",
         "step_times",
         "tz",
+        "shadow",
     ]
     assert sig.parameters["now"].kind is inspect.Parameter.KEYWORD_ONLY
     assert sig.parameters["weather"].kind is inspect.Parameter.KEYWORD_ONLY
     # room / step_times / tz: per-room airco inputs, added by #3962 (45a177b).
     for extra in ("room", "step_times", "tz"):
         assert sig.parameters[extra].kind is inspect.Parameter.KEYWORD_ONLY
+    # shadow: read-only climate-shadow mode, added by #4016; off by default.
+    assert sig.parameters["shadow"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig.parameters["shadow"].default is False
 
     seen: dict = {}
 
@@ -90,6 +94,9 @@ def test_signature_and_call_site(monkeypatch):
     coord = SimpleNamespace(config=cfg, weather=weather)
     r.snapshot_from_refresh(coord, NOW, _view())
     assert seen["now"] == NOW and seen["weather"] is weather
+    # The planning call site never enables shadow mode (#4016): only
+    # airco_room_shadow does, so the planning gate stays in force.
+    assert "shadow" not in seen
 
 
 def test_select_weather_call_args(captured):
