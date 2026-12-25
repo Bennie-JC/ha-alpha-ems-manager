@@ -49,6 +49,8 @@ airco_write.py::async_write_airco_setpoint::async_call service the only airco wr
 outage_write.py::HassServiceActuator._execute::async_call service generic outage actuator; applies only gate-approved actions (ApprovedAction) through a fixed switch, climate, number or select service table, one call per action, never retried; a failure or timeout is logged and returned as a failed result with an error code
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator.set_control_mode::async_update_entry config mirrors the selected control mode into the control_mode option; a mode change never turns on outage automatic control
+number.py::AlphaEmsEvTargetSocNumber.async_set_native_value::async_update_entry config stores the EV target state of charge in options after validating it against the minimum and the charge limit; touches the ev_target_soc option only, no actuator effect
+time.py::AlphaEmsEvDepartureTime.async_set_value::async_update_entry config stores the EV departure time in options; touches the ev_departure_time option only, no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
 ems_runtime/learned.py::learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
