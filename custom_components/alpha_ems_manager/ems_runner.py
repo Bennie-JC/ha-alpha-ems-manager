@@ -1121,8 +1121,12 @@ def airco_from_options(
     room: Room | None = None,
     step_times: Sequence[datetime] | None = None,
     tz: Any = None,
+    shadow: bool = False,
 ) -> AircoInputs | None:
     """Local airco inputs; ``None`` when off or a real reading is missing.
+
+    ``shadow=True`` skips only the ``airco_planning_enabled`` check (read-only
+    diagnostics; the result never feeds the LP or a write).
 
     With ``room`` the start temperature is that room's external sensor, else
     its internal sensor (``None`` when neither is readable), and ``step_times``
@@ -1140,7 +1144,7 @@ def airco_from_options(
     outdoor entity logs one INFO line per process, without the entity id.
     """
     global _airco_unreadable_logged, _airco_no_indoor_logged
-    if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is not True:
+    if not shadow and options.get(CONF_AIRCO_PLANNING_ENABLED, False) is not True:
         return None
     outdoor = _temperature(
         coordinator, options.get(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY)
@@ -1273,6 +1277,71 @@ def airco_room_inputs(
         )
         if inputs is not None:
             out.append((room.id, inputs))
+    return tuple(out)
+
+
+@dataclass(frozen=True)
+class RoomShadow:
+    """Read-only per-room diagnostics; never an LP input or a write intent."""
+
+    room_id: str
+    source: str  # "configured" or "legacy_fallback"
+    stage: str
+    start_temp_c: float | None = None
+    band_min_c: float | None = None
+    band_max_c: float | None = None
+    planned_kw: float | None = None
+    reason: str | None = None
+
+
+def airco_room_shadow(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    *,
+    now: datetime,
+    tz: Any = None,
+) -> tuple[RoomShadow, ...]:
+    """One ``RoomShadow`` per room (legacy fallback rooms included).
+
+    Reads sensors only. ``planned_kw`` stays ``None``: there is no LP load
+    here. ``reason`` is the blocker, ``planning_off`` while planning is off.
+    """
+    source = "configured" if _rooms_configured(options) else "legacy_fallback"
+    planning_on = options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True
+    out: list[RoomShadow] = []
+    for room in read_rooms(options):
+        if room.stage == ROOM_STAGE_OFF:
+            out.append(RoomShadow(room.id, source, room.stage, reason="stage_off"))
+            continue
+        inputs = airco_from_options(
+            coordinator,
+            options,
+            1,
+            room=room,
+            step_times=[now],
+            tz=tz,
+            shadow=True,
+        )
+        if inputs is None:
+            outdoor = _temperature(
+                coordinator, options.get(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY)
+            )
+            reason = "no_outdoor_signal" if outdoor is None else "no_indoor_signal"
+            out.append(RoomShadow(room.id, source, room.stage, reason=reason))
+            continue
+        lo = inputs.t_min_c[0] if inputs.t_min_c else None
+        hi = inputs.t_max_c[0] if inputs.t_max_c else None
+        out.append(
+            RoomShadow(
+                room.id,
+                source,
+                room.stage,
+                start_temp_c=inputs.start_temp_c,
+                band_min_c=lo,
+                band_max_c=hi,
+                reason=None if planning_on else "planning_off",
+            )
+        )
     return tuple(out)
 
 
@@ -3750,6 +3819,7 @@ class ShadowRunner:
     _airco_room_intents: dict[str, AircoIntent] = field(default_factory=dict)
     # Last observed HA state per room (manual change observer).
     _room_observed: dict[str, RoomObservation] = field(default_factory=dict)
+    _room_shadow: tuple[RoomShadow, ...] = ()
 
     def sync_suspension(self, coordinator: Any) -> None:
         """Update ``suspended`` from the outage state.
@@ -4200,6 +4270,7 @@ class ShadowRunner:
             coordinator, now, inputs, outcome, fallback_only=suspended
         )
         await self._observe_rooms(coordinator, now)
+        self._compute_room_shadow(coordinator, now)
         if not suspended:
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -5689,6 +5760,15 @@ class ShadowRunner:
                 await self._persist_room_control(coordinator, state)
         except Exception:
             _LOGGER.debug("Room observer failed", exc_info=True)
+
+    def _compute_room_shadow(self, coordinator: Any, now: datetime) -> None:
+        """Store the read-only per-room shadow values; never raises."""
+        try:
+            self._room_shadow = airco_room_shadow(
+                coordinator, ev_options(coordinator), now=now
+            )
+        except Exception:
+            _LOGGER.debug("Room shadow failed", exc_info=True)
 
     async def _persist_room_control(
         self, coordinator: Any, state: RoomBlockState
