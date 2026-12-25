@@ -482,3 +482,31 @@ def test_3947_ac4_horizon_starts_at_the_restored_plug_in_time():
         steps=200,
     )
     assert r.spec.departure_step == 85
+
+
+def test_awaiting_authorization_plans_only_when_asked():
+    opts = {**SOC_OPTS, "ev_battery_kwh": 50.0}
+    state = EvState(True, soc=54.0, soc_health="ok", awaiting_authorization=True)
+    default = ev_spec_from_state(opts, state, NOW)
+    assert default.spec is None and default.reason == "awaiting_authorization"
+    assert default.awaiting_authorization is False
+    shadow = ev_spec_from_state(
+        opts, state, NOW, plan_while_awaiting_authorization=True
+    )
+    assert shadow.spec is not None and shadow.reason is None
+    assert shadow.awaiting_authorization is True
+    plain = ev_spec_from_state(opts, replace(state, awaiting_authorization=False), NOW)
+    assert plain.awaiting_authorization is False
+
+
+@pytest.mark.parametrize(
+    ("opts", "state", "reason"),
+    [
+        ({**OPTS, "ev_planning_enabled": False}, EvState(True), "disabled"),
+        (OPTS, None, "state_unknown"),
+        (OPTS, EvState(False, awaiting_authorization=True), "not_connected"),
+    ],
+)
+def test_plan_flag_keeps_other_no_spec_reasons(opts, state, reason):
+    r = ev_spec_from_state(opts, state, NOW, plan_while_awaiting_authorization=True)
+    assert r.spec is None and r.reason == reason

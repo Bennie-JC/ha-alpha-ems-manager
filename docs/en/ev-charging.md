@@ -187,7 +187,10 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
   it lives in memory only. In the shadow stage it is reported but nothing is sent.
 - **Waiting for authorization.** A car whose charger reports `awaiting_authorization` counts
   as connected but not charging; the plan reason is `awaiting_authorization` and nothing is
-  written.
+  written. In the shadow stage the side plan and the shadow joint solve still run while the
+  charger waits, so the plan (next start, energy, cost) shows beside the unchanged
+  `awaiting_authorization` reason; in the `live` stage and for manual charge now nothing changes.
+  Authorization itself stays an open point: Alpha EMS does not authorize the charger.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.
