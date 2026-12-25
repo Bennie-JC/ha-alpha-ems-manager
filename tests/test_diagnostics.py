@@ -4831,6 +4831,8 @@ def test_diagnostics_finance_days_rows() -> None:
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
+        "planned_cost_by_day",
+        "planned_cost_reason_counts",
     }
     assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
@@ -5058,6 +5060,8 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
+        "planned_cost_by_day",
+        "planned_cost_reason_counts",
     }
 
 
@@ -5180,6 +5184,8 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
+        "planned_cost_by_day",
+        "planned_cost_reason_counts",
     }
 
 

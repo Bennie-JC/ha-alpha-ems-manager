@@ -1502,3 +1502,35 @@ async def test_seal_row_carries_surplus_export_missed(
     assert got["car_kwh"] == 0.0
     assert got["missed_eur"] == pytest.approx(0.3 * n * 0.25)
     assert row["net_result_eur"] == 1.2  # information only, no sum moved
+
+
+def test_row_sealed_first_is_completed_later_without_a_stale_reason() -> None:
+    store = FinanceDayStore.__new__(FinanceDayStore)
+    store._days = {}
+    store._dirty = False
+    store._read_only = False
+    store._ignored = 0
+    store._store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+    store.put_row(
+        "2026-06-01",
+        day_history.encode_row(
+            day_history.build_day_row(
+                date(2026, 6, 1),
+                "v",
+                None,
+                1.0,
+                "",
+                None,
+                0.1,
+                0.5,
+                plan_cost_reason="regret_not_stored",
+            )
+        ),
+    )
+    row = store.get_row("2026-06-01")
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "regret_not_stored"
+    assert store.complete_planned_cost("2026-06-01", 1.25) is True
+    row = store.get_row("2026-06-01")
+    assert row["planned_net_cost_eur"] == 1.25
+    assert "planned_net_cost_eur" not in row["reasons"]
