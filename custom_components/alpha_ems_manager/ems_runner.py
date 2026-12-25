@@ -4149,6 +4149,7 @@ class ShadowRunner:
             )
             self.recovery_plan = _recovery_plan_block(recovery_steps)
             strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
+            discharge_segments = problem.battery.discharge_segments(problem.step_h)
             coordinator.insight = build_snapshot(
                 outcome.plan,
                 plan_start=_quarter_floor(now),
@@ -4172,6 +4173,10 @@ class ShadowRunner:
                 horizon_limit_reason=problem.horizon_limit_reason,
                 day2_pv_used=problem.day2_pv_used,
                 recovery=recovery_ctx,
+                eta_discharge=(
+                    discharge_segments[0].eta_discharge if discharge_segments else 1.0
+                ),
+                wear_eur_per_dc_kwh=problem.battery.wear_eur_per_dc_kwh,
                 **self.net_return.snapshot_fields(),
             )
             self._set_decision_explanation(
