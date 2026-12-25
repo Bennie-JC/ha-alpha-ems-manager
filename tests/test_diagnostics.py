@@ -836,6 +836,23 @@ async def test_load_components_reports_the_skipped_immature_add_back(
     }
 
 
+async def test_load_components_skipped_add_back_is_empty_without_data(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Nothing skipped (or unreadable counter state) reports zeros, never raises."""
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_addback_skipped = "garbage"
+    coordinator.load_alignment = {"addback_skipped": "garbage"}
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+    assert block["addback_skipped_immature"] == {
+        "quarters": 0,
+        "kwh": 0.0,
+        "per_day": {},
+    }
+
+
 async def test_load_components_mean_kw_and_missing_inputs(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
