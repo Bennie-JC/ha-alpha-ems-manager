@@ -6613,8 +6613,8 @@ class ShadowRunner:
 
     def _shadow_joint_spec(
         self, coordinator: Any, now: datetime, problem: Any
-    ) -> tuple[Any, tuple[int, ...], float | None, str]:
-        """Shadow EV spec for the joint solve and the source of its need.
+    ) -> tuple[Any, tuple[int, ...], float | None, str, str | None]:
+        """Shadow EV spec for the joint solve, the source of its need and ``ev.reason``.
 
         Sets no executed EV state: ``ev_reason``, ``_ev_spec`` and
         ``ev_charge_now`` stay untouched. With a departure spec the hard
@@ -6664,7 +6664,7 @@ class ShadowRunner:
                 amps = DEFAULT_MIN_CURRENT_A
             min_kw = min(charger_power_kw(amps, phases), spec.power_max_kw)
             spec = replace(spec, power_min_kw=min_kw)
-        return spec, rows, limit, source
+        return spec, rows, limit, source, ev.reason
 
     @staticmethod
     def _learned_only_spec(
@@ -6715,10 +6715,13 @@ class ShadowRunner:
             self.shadow_joint = sj.skipped(sj.REASON_RECOGNITION_NOT_OK)
             return
         try:
-            spec, rows, limit, source = self._shadow_joint_spec(coordinator, now, base)
+            spec, rows, limit, source, ev_reason = self._shadow_joint_spec(
+                coordinator, now, base
+            )
             if spec is None:
                 self.shadow_joint = replace(
                     sj.skipped(sj.REASON_NO_EV_SPEC),
+                    ev_reason=ev_reason or None,
                     import_limit_kw=limit,
                     import_limit_source=sj.limit_source(limit),
                 )
