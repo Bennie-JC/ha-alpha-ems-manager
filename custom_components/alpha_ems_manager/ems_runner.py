@@ -14,7 +14,7 @@ import math
 import statistics
 from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from types import SimpleNamespace
 from typing import Any
@@ -196,6 +196,14 @@ from .ems.execution.decision import (
     mark_recovery_rows,
 )
 from .ems.execution.ev import EvIntent, ev_intent
+from .ems.execution.ev_executor import (
+    REPLAN_NONE,
+    executor_decision,
+    planned_kwh_since,
+    price_signature,
+    prices_changed as _prices_changed,
+    replan_reason,
+)
 from .ems.execution.executability import PlanLimits
 from .ems.execution.export_limit_shadow import (
     ExportLimitShadowTally,
@@ -1544,6 +1552,7 @@ class EvDevicePlan:
             "plan_reason": self.plan_reason,
             "need_source": self.need_source,
             "conflict": self.conflict,
+            "executor": asdict(executor_decision(self.intent)),
         }
 
 
@@ -3692,6 +3701,12 @@ class ShadowRunner:
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
     #: Shadow side plan (kW, import price per quarter); never part of the LP.
     _ev_side: tuple[tuple[float, ...], tuple[float, ...]] | None = None
+    #: Last side plan: (plan time, kW per quarter, price signature, spec key,
+    #: delivered kWh at plan time); reused until a replan trigger fires.
+    _ev_side_cache: tuple[Any, ...] | None = None
+    #: How often the side planner ran, and why the last replan happened.
+    ev_planner_calls: int = 0
+    ev_last_replan: str | None = None
     # Weekly EV insight: one step per planned quarter, newest plan wins.
     ev_steps: deque[EvStep] = field(default_factory=lambda: deque(maxlen=672))
     ev_charger: Any = None
@@ -5077,6 +5092,7 @@ class ShadowRunner:
                 self.ev_plan = None
                 self._ev_intent = None
                 self._ev_plan = None
+                self._ev_side_cache = None
                 self.ev_view = None
                 return
             self._ev_cycles += 1
@@ -5222,6 +5238,8 @@ class ShadowRunner:
                 "mode": stage if isinstance(stage, str) else None,
                 "limit_readback": self._ev_readback(coordinator),
                 "write_attempts_blocked": self.write_attempts_blocked,
+                "planner_calls": self.ev_planner_calls,
+                "last_replan": self.ev_last_replan,
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
                 "power_cap_source": self._ev_power_cap_source,
@@ -5803,6 +5821,68 @@ class ShadowRunner:
             self.ev_source,
         )
 
+    def _ev_side_plan(
+        self, spec: Any, prices: tuple[float, ...], state: Any, now: datetime
+    ) -> tuple[float, ...]:
+        """Side plan kW per quarter from ``now``; replans only on a trigger.
+
+        Triggers: no plan yet, a changed price series, a changed charger spec
+        or departure, an exhausted plan, or planned versus delivered energy
+        deviating beyond ``REPLAN_DEVIATION_KWH``. Otherwise the cached plan is
+        reused from the current quarter on.
+        """
+        raw = getattr(state, "delivered_kwh", None)
+        delivered = (
+            float(raw)
+            if isinstance(raw, int | float) and not isinstance(raw, bool)
+            else None
+        )
+        signature = price_signature(prices)
+        key = (spec.power_min_kw, spec.power_max_kw, spec.efficiency)
+        cache = self._ev_side_cache
+        planned = 0.0
+        index = 0
+        spec_changed = False
+        prices_changed = False
+        exhausted = False
+        if cache is not None:
+            at, kw, old_sig, old_key, old_dep, delivered0 = cache
+            index = max(0, int((now - at) / _STEP))
+            prices_changed = _prices_changed(old_sig, signature, index)
+            spec_changed = old_key != key or old_dep != spec.departure_step + index
+            exhausted = index >= len(kw)
+            if delivered is not None and delivered0 is not None:
+                if delivered < delivered0:
+                    spec_changed = True  # a new session restarted the counter
+                    delivered = None
+                else:
+                    delivered -= delivered0
+            else:
+                delivered = None
+            planned = planned_kwh_since(kw, at, now, _STEP.total_seconds())
+        reason = replan_reason(
+            have_plan=cache is not None,
+            prices_changed=prices_changed,
+            spec_changed=spec_changed,
+            exhausted=exhausted,
+            planned_kwh=planned,
+            delivered_kwh=delivered,
+        )
+        if reason == REPLAN_NONE and cache is not None:
+            return cache[1][index:]
+        self.ev_planner_calls += 1
+        self.ev_last_replan = reason
+        plan = shadow_side_plan(spec, prices)
+        self._ev_side_cache = (
+            now,
+            plan,
+            signature,
+            key,
+            spec.departure_step,
+            getattr(state, "delivered_kwh", None),
+        )
+        return plan
+
     def _ev_power_median(self, state: Any, options: Mapping[str, Any]) -> float | None:
         """Median of the last ``EV_POWER_SAMPLES`` running-session powers (kW).
 
@@ -5964,13 +6044,15 @@ class ShadowRunner:
             else None
         )
         if ev.spec is None:
+            self._ev_side_cache = None
             return inputs
         if not ev_write_allowed(options):
             # Shadow is LP-neutral (D-0435): plan beside the LP from a copy of
             # the prices, never add the EV load to the problem.
             try:
                 prices = tuple(float(v) for v in problem.import_price)
-                self._ev_side = (shadow_side_plan(ev.spec, prices), prices)
+                plan = self._ev_side_plan(ev.spec, prices, state, now)
+                self._ev_side = (plan, prices)
             except Exception:
                 _LOGGER.debug("EV side plan failed", exc_info=True)
             return inputs
