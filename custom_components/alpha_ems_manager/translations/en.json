@@ -1754,6 +1754,12 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
+      },
+      "climate_auto": {
+        "name": "Automatic climate control"
+      },
+      "room_auto": {
+        "name": "{room} auto control"
       }
     },
     "select": {
