@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -143,3 +144,188 @@ def test_last_session_without_plan_is_none_delta_with_reason_and_no_session_none
     assert last["kwh"]["reason"] == "no_plan"
     coord.ev_sessions = object()  # broken input never raises
     assert sensor_module._ev_charge_plan_attributes(coord)["last_session"] is None
+
+
+# --- #3952: the combined EV status sensor ----------------------------------
+
+from custom_components.alpha_ems_manager.dashboard import (  # noqa: E402
+    InstallationProfile,
+    build_dashboard,
+)
+from custom_components.alpha_ems_manager.easee_write import (  # noqa: E402
+    FAILED,
+    SKIPPED,
+    WriteResult,
+)
+from custom_components.alpha_ems_manager.ems.ev.plan_view import (  # noqa: E402
+    STATUS_STATES,
+)
+
+STATUS_ID = "sensor.alpha_ems_ev_status"
+SINCE = datetime(2027, 1, 5, 21, 30, tzinfo=UTC)
+
+
+def _status_view(reason, plan=(0.0, 8.0, 8.0), detail=None, running=False, soc=0.4):
+    return build_view(
+        list(plan),
+        START,
+        0.25,
+        len(plan),
+        0.9,
+        40.0,
+        soc,
+        reason,
+        detail,
+        charging=running,
+        running_since=SINCE if running else None,
+    )
+
+
+# (name, view, last write result or None, expected state, expected reason)
+STATUS_CASES = [
+    ("no_car", _status_view("not_connected", (0.0,)), None, "no_car", "not_connected"),
+    (
+        "waiting",
+        _status_view("waiting", detail="below_min"),
+        None,
+        "waiting",
+        "below_min",
+    ),
+    ("planned", _status_view("charging", (8.0, 8.0)), None, "planned", None),
+    ("charging", _status_view("charging", running=True), None, "charging", None),
+    (
+        "target",
+        _status_view("at_target", (0.0,), "already_at_target"),
+        None,
+        "target_reached",
+        "already_at_target",
+    ),
+    (
+        "fault_input",
+        _status_view("input_problem", (0.0,), "no_input"),
+        None,
+        "fault",
+        "no_input",
+    ),
+    (
+        "fault_write",
+        _status_view("charging", (8.0,), running=True),
+        WriteResult(FAILED, "service_error"),
+        "fault",
+        "service_error",
+    ),
+]
+
+
+def test_status_sensor_reaches_each_of_the_six_states():
+    seen = set()
+    for name, view, write, state, reason in STATUS_CASES:
+        coord = _coordinator(view)
+        coord.ems_shadow.ev_write = SimpleNamespace(last_result=write)
+        assert sensor_module._ev_status_value(coord) == state, name
+        assert sensor_module._ev_status_attributes(coord)["reason"] == reason, name
+        seen.add(state)
+    assert seen == set(STATUS_STATES)
+
+
+async def test_status_sensor_through_the_real_sensor_entity(hass, setup_integration):
+    """Each state reaches the registered entity; the unknown view has a reason."""
+    coord = setup_integration.runtime_data
+    for name, view, write, state, reason in STATUS_CASES:
+        coord.ems_shadow.ev_view = view
+        coord.ems_shadow.ev_write.last_result = write
+        coord.async_update_listeners()
+        await hass.async_block_till_done()
+        current = hass.states.get(STATUS_ID)
+        assert current.state == state, name
+        assert current.attributes["reason"] == reason, name
+    coord.ems_shadow.ev_view = None
+    coord.ems_shadow.ev_write.last_result = None
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    current = hass.states.get(STATUS_ID)
+    assert current.state == "unknown"
+    assert current.attributes["unavailable_reason"] in {"not_configured", "not_planned"}
+
+
+async def test_status_sensor_attributes_start_end_energy_cost(hass, setup_integration):
+    view = replace(
+        _status_view("waiting", (0.0, 8.0, 8.0), "below_min"), expected_cost_eur=1.23
+    )
+    coord = setup_integration.runtime_data
+    coord.ems_shadow.ev_view = view
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    attrs = hass.states.get(STATUS_ID).attributes
+    assert (
+        attrs["planned_start"] == datetime(2027, 1, 5, 22, 15, tzinfo=UTC).isoformat()
+    )
+    assert attrs["expected_end"] == datetime(2027, 1, 5, 22, 45, tzinfo=UTC).isoformat()
+    assert attrs["energy_needed_kwh"] == 4.0
+    assert attrs["expected_cost_eur"] == 1.23
+    # Unknown stays None, never 0.
+    coord.ems_shadow.ev_view = replace(view, expected_cost_eur=None)
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    assert hass.states.get(STATUS_ID).attributes["expected_cost_eur"] is None
+
+
+def test_status_sensor_fault_reason_includes_soc_fallback():
+    for code in ("soc_unavailable", "soc_stale", "soc_implausible"):
+        coord = _coordinator(_status_view("input_problem", (0.0,), code, soc=None))
+        assert sensor_module._ev_status_value(coord) == "fault"
+        attrs = sensor_module._ev_status_attributes(coord)
+        assert attrs["reason"] == code
+        assert attrs["soc_fallback"] is True
+    # While the fallback plan still charges it is no fault, but stays visible.
+    coord = _coordinator(
+        _status_view("charging", detail="soc_fallback_min_target", running=True)
+    )
+    assert sensor_module._ev_status_value(coord) == "charging"
+    attrs = sensor_module._ev_status_attributes(coord)
+    assert attrs["reason"] == "soc_fallback_min_target"
+    assert attrs["soc_fallback"] is True
+    # A blocked charger (awaiting authorization) is a fault with that reason.
+    blocked = _coordinator(_status_view("awaiting_authorization", (0.0,)))
+    assert sensor_module._ev_status_value(blocked) == "fault"
+    assert (
+        sensor_module._ev_status_attributes(blocked)["reason"]
+        == "awaiting_authorization"
+    )
+    assert sensor_module._ev_status_attributes(blocked)["soc_fallback"] is False
+
+
+async def test_status_sensor_makes_no_service_call_in_shadow(hass, setup_integration):
+    calls = []
+    hass.bus.async_listen(
+        "call_service",
+        lambda event: calls.append((event.data["domain"], event.data["service"])),
+    )
+    coord = setup_integration.runtime_data
+    assert coord.entry.options.get("ev_control_stage", "shadow") == "shadow"
+    for _name, view, _write, _state, _reason in STATUS_CASES:
+        coord.ems_shadow.ev_view = view
+        coord.ems_shadow.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
+        coord.async_update_listeners()
+        await hass.async_block_till_done()
+        assert hass.states.get(STATUS_ID) is not None
+    assert calls == []
+    # A skipped shadow write is not a fault.
+    shadow = _coordinator(_status_view("waiting", detail="below_min"))
+    shadow.ems_shadow.ev_write = SimpleNamespace(
+        last_result=WriteResult(SKIPPED, "ev_shadow")
+    )
+    assert sensor_module._ev_status_value(shadow) == "waiting"
+
+
+def test_dashboard_has_the_ev_status_card():
+    profile = InstallationProfile(has_pv=True, has_battery=True, has_ev=True)
+    config = build_dashboard(profile, lambda key: f"sensor.x_{key}")
+    ev_view = next(v for v in config["views"] if v["path"] == "ev")
+    entities = [
+        e
+        for section in ev_view["sections"]
+        for card in section["cards"]
+        for e in card.get("entities", [])
+    ]
+    assert "sensor.x_ev_status" in entities

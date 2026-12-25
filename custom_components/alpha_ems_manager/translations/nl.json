@@ -1896,6 +1896,17 @@
           "input_problem": "Ontbrekende of ongeldige invoer"
         }
       },
+      "ev_status": {
+        "name": "Status auto laden",
+        "state": {
+          "no_car": "Geen auto",
+          "waiting": "Wacht op een goedkoop moment",
+          "planned": "Laden gepland",
+          "charging": "Laadt nu",
+          "target_reached": "Doel bereikt",
+          "fault": "Storing of blokkade"
+        }
+      },
       "economic_action": {
         "name": "Economische actie",
         "state": {

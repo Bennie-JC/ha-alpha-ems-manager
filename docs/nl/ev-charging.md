@@ -141,6 +141,12 @@ Drie sensoren tonen wat het plan doet (zie [Sensoren en entiteiten](entities.md)
 - `sensor.alpha_ems_ev_expected_soc_at_departure`: de SoC die het plan bij vertrek haalt.
 - `sensor.alpha_ems_ev_decision_reason`: waarom de lader nu aan of uit staat.
 
+Eén extra sensor combineert ze: `sensor.alpha_ems_ev_status` toont `no_car`, `waiting`,
+`planned`, `charging`, `target_reached` of `fault`, met geplande start, verwacht einde,
+benodigde energie en verwachte kosten als attributen. Een storing toont haar reden, ook de
+terugval op het minimumdoel als de SoC van de auto niet te lezen is. In de modus `shadow`
+toont de sensor alleen het plan en doet hij geen serviceaanroep.
+
 Ze zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 [dashboardpagina](dashboard.md).
 

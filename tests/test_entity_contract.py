@@ -22,6 +22,9 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.ems.ev.plan_view import (
+    DECISION_REASONS as EV_DECISION_REASONS,
+)
 from custom_components.alpha_ems_manager.steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
 )
@@ -76,6 +79,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "enum",
         "state_class": None,
         "icon": "mdi:help-circle-outline",
+    },
+    # #3952: the combined EV status.
+    "sensor.alpha_ems_ev_status": {
+        "unique_id_suffix": "ev_status",
+        "name": "Alpha EMS EV Status",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "icon": "mdi:ev-station",
     },
     "sensor.alpha_ems_planned_battery_power": {
         "unique_id_suffix": "battery_planned_power",
@@ -411,8 +423,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 56 -> 55: the tariffs updated sensor needs a contract that can auto-confirm.
     # 55 -> 56 with the grid outage binary sensor (#2806), 56 -> 57 with the
     # default battery payback sensor (#2818), 57 -> 60 with the EV target SoC
-    # number, the departure time (#3880) and the central climate switch (#3932).
-    assert len(created) == 60
+    # number, the departure time (#3880) and the central climate switch (#3932),
+    # 60 -> 61 with the EV status sensor (#3952).
+    assert len(created) == 61
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -519,6 +532,7 @@ PHASE_EIGHT_ENTITIES = {
     "number.alpha_ems_ev_target_state_of_charge",  # #3880
     "time.alpha_ems_ev_departure_time",  # #3880
     "sensor.alpha_ems_ev_decision_reason",  # #1007
+    "sensor.alpha_ems_ev_status",  # #3952
     *BETA_THIRTY_SEVEN_ENTITIES,
 }
 
@@ -580,6 +594,7 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
         "sensor.alpha_ems_campaign_starts_today": (None, None, None),
         "sensor.alpha_ems_ev_decision_reason": (None, "enum", None),
+        "sensor.alpha_ems_ev_status": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
             "kWh",
@@ -728,6 +743,10 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
             ):
                 # Bounded by the fixed blocker catalogue (#1119): short strings.
                 assert len(value) <= len(STEERING_STATE_OPTIONS)
+                continue
+            if entity_id == "sensor.alpha_ems_ev_decision_reason" and key == "options":
+                # The enum's own state list, bounded by the fixed catalogue.
+                assert list(value) == list(EV_DECISION_REASONS)
                 continue
             if entity_id == "sensor.alpha_ems_steering_status" and key == "devices":
                 # One short entry per device kind (battery, EV, boiler, each

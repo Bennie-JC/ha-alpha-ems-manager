@@ -727,6 +727,10 @@ def build_dashboard(
                 "mdi:ev-station",
                 [
                     _entities(
+                        keys(const.SENSOR_EV_STATUS),
+                        t("card_ev_status"),
+                    ),
+                    _entities(
                         keys(
                             const.SENSOR_EV_CHARGE_PLAN,
                             const.SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,

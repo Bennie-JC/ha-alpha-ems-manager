@@ -329,6 +329,12 @@ views:
   - type: grid
     cards:
     - type: entities
+      title: 'Status: EV charging'
+      entities:
+      - sensor.alpha_ems_ev_status
+  - type: grid
+    cards:
+    - type: entities
       title: 'Planned: EV charge plan'
       entities:
       - sensor.alpha_ems_ev_charge_plan

@@ -138,6 +138,12 @@ Three sensors show what the plan does (see [Sensors and entities](entities.md)):
 - `sensor.alpha_ems_ev_expected_soc_at_departure`: the SoC the plan reaches at departure.
 - `sensor.alpha_ems_ev_decision_reason`: why the charger is on or off now.
 
+One more sensor combines them: `sensor.alpha_ems_ev_status` shows `no_car`, `waiting`,
+`planned`, `charging`, `target_reached` or `fault`, with the planned start, expected end,
+energy needed and expected cost as attributes. A fault carries its reason, including the
+fallback to the minimum target when the car's SoC cannot be read. In `shadow` mode it
+shows the plan only and makes no service call.
+
 They are unknown while planning is off. Example cards are on the
 [dashboard page](dashboard.md).
 
