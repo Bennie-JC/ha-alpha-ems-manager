@@ -452,6 +452,10 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 | `theoretical_cost_eur`, `achievable_cost_eur`, `realised_cost_eur` | Summed cost of that level over the scope's days. |
 | `theoretical_saving_eur`, `achievable_saving_eur`, `realised_saving_eur` | Baseline minus that cost, summed over the days that have both. |
 | `plan_gap_eur` | Realised minus achievable cost: what execution lost against the issued plan. |
+| `baseline` | Baseline id of the scope savings: `plain_self_consumption`. |
+| `level` | Savings level of `realised_saving_eur`: `realised_cash`. |
+| `wear_included` | `true`: wear is inside the scope savings. |
+| `stored_value_included` | `true`: stored-energy value is inside the scope savings. |
 | `days` | Sealed days in the scope. |
 | `complete_days` | Days with all three costs and the baseline. |
 | `reason` | What is missing, or `null` when nothing is. |

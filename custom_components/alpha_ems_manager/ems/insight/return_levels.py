@@ -35,6 +35,17 @@ _LEVELS = (
 )
 _BASELINE = "plain_self_consumption_cost_eur"
 
+#: Baseline ids of the comparison basis table (docs/ems-ng/FINANCIAL_DEFINITIONS.md).
+BASELINE_NO_BATTERY = "no_battery"
+BASELINE_PLAIN_SELF_CONSUMPTION = "plain_self_consumption"
+#: What ``realised_saving_eur`` of a scope is measured against and includes.
+REALISED_SAVING_BASIS: dict[str, Any] = {
+    "baseline": BASELINE_PLAIN_SELF_CONSUMPTION,
+    "level": "realised_cash",
+    "wear_included": True,
+    "stored_value_included": True,
+}
+
 
 def _date(day: FinanceDay) -> date | None:
     try:
@@ -50,7 +61,7 @@ def _num(value: Any) -> float | None:
 
 
 def _empty(reason: str) -> dict[str, Any]:
-    block: dict[str, Any] = {}
+    block: dict[str, Any] = dict(REALISED_SAVING_BASIS)
     for name, _ in _LEVELS:
         block[f"{name}_cost_eur"] = None
         block[f"{name}_saving_eur"] = None

@@ -143,7 +143,7 @@ from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
-from .ems.insight.return_levels import return_levels
+from .ems.insight.return_levels import REALISED_SAVING_BASIS, return_levels
 from .ems.insight.shadow_joint_report import shadow_joint_block
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
@@ -2830,6 +2830,7 @@ def _savings_definitions_block(
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
     """
     from .sensor_provider import (
+        SAVINGS_BASIS,
         SAVINGS_LEVEL_AFTER_WEAR,
         SAVINGS_LEVEL_INCL_STORED_VALUE,
         SAVINGS_LEVEL_REALISED_CASH,
@@ -2844,15 +2845,33 @@ def _savings_definitions_block(
 
     figures: dict[str, dict[str, Any]] = {}
 
-    def entry(level: str, days: Any, window: Any, value: Any = None) -> dict[str, Any]:
-        return {"level": level, "days": days or 0, "window": window, "value": value}
+    def entry(
+        level: str,
+        days: Any,
+        window: Any,
+        value: Any = None,
+        basis: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "level": level,
+            "days": days or 0,
+            "window": window,
+            "value": value,
+        }
+        if basis:
+            out.update({k: v for k, v in basis.items() if k != "level"})
+        return out
 
     for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
         try:
             attrs = realised_savings_attributes(coordinator, key)
             value = realised_savings(coordinator, key).value
             figures[f"sensor_{key}"] = entry(
-                attrs["level"], attrs["sealed_days"], attrs["period"], value
+                attrs["level"],
+                attrs["sealed_days"],
+                attrs["period"],
+                value,
+                SAVINGS_BASIS[key],
             )
         except Exception:
             figures[f"sensor_{key}"] = entry(
@@ -2861,6 +2880,7 @@ def _savings_definitions_block(
                 else SAVINGS_LEVEL_REALISED_CASH,
                 0,
                 None,
+                basis=SAVINGS_BASIS[key],
             )
     try:
         wear = net_return_after_wear_reading(coordinator)
@@ -2879,6 +2899,7 @@ def _savings_definitions_block(
             block.get("days"),
             block.get("window"),
             block.get("realised_saving_eur"),
+            basis=REALISED_SAVING_BASIS,
         )
     month = (finance_days.get("aggregates") or {}).get("month") or {}
     if month:

@@ -4857,10 +4857,27 @@ def test_diagnostics_savings_definitions_block_key_set() -> None:
         "return_levels_month_realised_saving",
         "finance_days_month_net_result",
     }
-    for entry in block["figures"].values():
-        assert set(entry) == {"level", "days", "window", "value"}
+    basis_keys = {"baseline", "wear_included", "stored_value_included"}
+    for name, entry in block["figures"].items():
+        has_basis = name.startswith(("sensor_savings_", "return_levels_"))
+        want = {"level", "days", "window", "value"} | (
+            basis_keys if has_basis else set()
+        )
+        assert set(entry) == want
         assert entry["level"] in block["levels"]
     figures = block["figures"]
+    no_bat = figures["sensor_savings_vs_no_battery"]
+    assert (no_bat["baseline"], no_bat["wear_included"]) == ("no_battery", False)
+    assert no_bat["stored_value_included"] is False
+    for scope in ("day", "last_7_days", "month"):
+        rl = figures[f"return_levels_{scope}_realised_saving"]
+        assert rl["level"] == "realised_cash"
+        assert rl["wear_included"] is True and rl["stored_value_included"] is True
+        assert rl["baseline"] == "plain_self_consumption"
+        assert rl["baseline"] != no_bat["baseline"]
+    assert figures["sensor_savings_vs_self_consumption"]["baseline"] == (
+        "plain_self_consumption"
+    )
     assert figures["sensor_net_return_after_wear"]["level"] == "after_wear"
     assert figures["return_levels_day_realised_saving"]["window"] == (
         "2027-01-05/2027-01-05"
