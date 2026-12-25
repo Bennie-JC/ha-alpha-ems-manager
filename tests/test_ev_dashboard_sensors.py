@@ -225,7 +225,8 @@ def test_status_sensor_reaches_each_of_the_six_states():
         assert sensor_module._ev_status_value(coord) == state, name
         assert sensor_module._ev_status_attributes(coord)["reason"] == reason, name
         seen.add(state)
-    assert seen == set(STATUS_STATES)
+    # not_configured is the seventh state: planning off, no view (see below).
+    assert seen == set(STATUS_STATES) - {"not_configured"}
 
 
 async def test_status_sensor_through_the_real_sensor_entity(hass, setup_integration):
@@ -244,8 +245,9 @@ async def test_status_sensor_through_the_real_sensor_entity(hass, setup_integrat
     coord.async_update_listeners()
     await hass.async_block_till_done()
     current = hass.states.get(STATUS_ID)
-    assert current.state == "unknown"
-    assert current.attributes["unavailable_reason"] in {"not_configured", "not_planned"}
+    # EV planning is off in this setup: a defined state, never unknown.
+    assert current.state == "not_configured"
+    assert current.attributes["reason"] == "not_configured"
 
 
 async def test_status_sensor_attributes_start_end_energy_cost(hass, setup_integration):

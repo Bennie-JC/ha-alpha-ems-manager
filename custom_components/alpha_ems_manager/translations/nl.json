@@ -1904,7 +1904,8 @@
           "planned": "Laden gepland",
           "charging": "Laadt nu",
           "target_reached": "Doel bereikt",
-          "fault": "Storing of blokkade"
+          "fault": "Storing of blokkade",
+          "not_configured": "Niet ingesteld"
         }
       },
       "economic_action": {

@@ -1904,7 +1904,8 @@
           "planned": "Planned charging",
           "charging": "Charging now",
           "target_reached": "Target reached",
-          "fault": "Fault or block"
+          "fault": "Fault or block",
+          "not_configured": "Not configured"
         }
       },
       "economic_action": {

@@ -236,6 +236,7 @@ from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.ev.plan_view import SOC_FALLBACK_CODES as EV_SOC_FALLBACK_CODES
+from .ems.ev.plan_view import STATUS_NOT_CONFIGURED as EV_STATUS_NOT_CONFIGURED
 from .ems.ev.plan_view import STATUS_STATES as EV_STATUS_STATES
 from .ems.ev.plan_view import derive_status as ev_derive_status
 from .ems.execution.decision import QuarterDecision, signed_power_kw
@@ -2386,6 +2387,9 @@ def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     return None
 
 
+REASON_NOT_CONFIGURED = "not_configured"
+
+
 def _ev_status_parts(coordinator: AlphaEmsCoordinator) -> tuple[str | None, str | None]:
     """The combined EV state and reason code from the view and last write result."""
     result = getattr(
@@ -2393,15 +2397,26 @@ def _ev_status_parts(coordinator: AlphaEmsCoordinator) -> tuple[str | None, str 
         "last_result",
         None,
     )
+    view = _ev_view(coordinator)
+    if (
+        view is None
+        and entry_options(coordinator).get(CONF_EV_PLANNING_ENABLED, False) is not True
+    ):
+        # Like ev_decision_reason (``disabled``): an install without an EV has a
+        # defined state, never ``unknown``.
+        return EV_STATUS_NOT_CONFIGURED, REASON_NOT_CONFIGURED
     return ev_derive_status(
-        _ev_view(coordinator),
+        view,
         getattr(result, "status", None),
         getattr(result, "detail", None),
     )
 
 
 def _ev_status_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return the combined EV state; ``None`` while there is no plan view."""
+    """Return the combined EV state; ``not_configured`` when EV planning is off.
+
+    ``None`` only while planning is on but there is no plan view yet.
+    """
     return _ev_status_parts(coordinator)[0]
 
 
@@ -2410,6 +2425,8 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     reason = _ev_status_parts(coordinator)[1]
     view = _ev_view(coordinator)
     if view is None:
+        if _ev_status_value(coordinator) is not None:
+            return {"reason": reason, "soc_fallback": False}
         return _with_value_reason(coordinator, SENSOR_EV_STATUS, {}, _ev_status_value)
     attrs: dict[str, Any] = {
         "reason": reason,
