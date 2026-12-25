@@ -93,3 +93,17 @@ def test_stored_figures_are_used_as_is_and_rows_untouched() -> None:
     assert out["achievable_cost_eur"] == -7.5
     assert out["achievable_saving_eur"] == 12.5
     assert vars(row) == before
+
+
+def test_reason_names_the_specific_achievable_reason() -> None:
+    day = _day("2026-12-10", plan=None)
+    day.reasons = {"planned_net_cost_eur": "regret_not_stored"}
+    out = return_levels([day])["day"]
+    assert out["achievable_cost_eur"] is None
+    assert out["achievable_saving_eur"] is None
+    assert out["complete_days"] == 0
+    assert "achievable cost missing (regret_not_stored)" in out["reason"]
+
+
+def test_present_achievable_counts_the_day_complete() -> None:
+    assert return_levels([_day("2026-12-10", plan=0.0)])["day"]["complete_days"] == 1

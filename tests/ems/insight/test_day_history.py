@@ -1268,3 +1268,31 @@ def test_cycle_fields_round_trip_and_old_rows_decode_to_none() -> None:
     # A row built without cycle input also keeps None.
     plain = day_history.build_day_row("2026-06-02", "1", None, None, "", 1, 1, 1, None)
     assert all(getattr(plain, name) is None for name in CYCLE_FIELDS)
+
+
+def test_planned_cost_from_regret_names_why_it_is_absent() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        planned_cost_from_regret,
+    )
+
+    ok = {"steps": {"issued": {"value": 1.25, "label": "model"}}}
+    assert planned_cost_from_regret(ok) == (1.25, "")
+    assert planned_cost_from_regret(None) == (None, "regret_not_stored")
+    assert planned_cost_from_regret({"steps": {}}) == (None, "issued_step_missing")
+    failed = {
+        "steps": {"issued": {"label": "not computed", "reason": "no_issued_plan"}}
+    }
+    assert planned_cost_from_regret(failed) == (None, "no_issued_plan")
+    zero = {"steps": {"issued": {"value": 0.0}}}
+    assert planned_cost_from_regret(zero) == (0.0, "")
+
+
+def test_build_day_row_uses_the_specific_plan_cost_reason() -> None:
+    row = _row("2026-12-10", plan_cost=None, plan_cost_reason="no_issued_plan")
+    assert row.planned_net_cost_eur is None
+    assert row.reasons["planned_net_cost_eur"] == "no_issued_plan"
+    generic = _row("2026-12-10", plan_cost=None)
+    assert generic.reasons["planned_net_cost_eur"] == "no_input"
+    present = _row("2026-12-10", plan_cost=1.5, plan_cost_reason="no_issued_plan")
+    assert present.planned_net_cost_eur == 1.5
+    assert "planned_net_cost_eur" not in present.reasons

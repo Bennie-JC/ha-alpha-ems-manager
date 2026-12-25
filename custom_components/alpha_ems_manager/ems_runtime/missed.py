@@ -32,6 +32,7 @@ from ..ems.insight.day_history import (
     EVALUATION_FIELDS,
     evaluation_fields,
     missed_split_fields,
+    planned_cost_from_regret,
     rolling_missed,
 )
 from ..ems.insight.decision_row import build_decision_row
@@ -294,6 +295,28 @@ def apply_missed_split(coord: Any, day: date | str) -> bool:
         return False
 
 
+def apply_planned_cost(coord: Any, day: date | str) -> bool:
+    """Store the issued plan cost of ``day`` in its row once the regret exists.
+
+    The row can be sealed before the regret section is written; this completes
+    ``planned_net_cost_eur`` (set once) or refreshes its reason (never raises).
+    """
+    try:
+        finance = getattr(coord, "finance_day_store", None)
+        evidence = getattr(coord, "evidence_store", None)
+        if finance is None or evidence is None:
+            return False
+        iso = day.isoformat() if isinstance(day, date) else str(day)
+        regret = (evidence.get_day(iso) or {}).get(SECTION_REGRET)
+        if not isinstance(regret, dict):
+            return False
+        value, reason = planned_cost_from_regret(regret)
+        return bool(finance.complete_planned_cost(iso, value, reason))
+    except Exception:
+        _LOGGER.debug("Planned cost of %s not stored", day, exc_info=True)
+        return False
+
+
 def _regime_of(local_date: date) -> str:
     return (
         REGIME_NETTING
@@ -321,7 +344,8 @@ def complete_finance_row(coord: Any, day: date | str) -> bool:
             values, reasons = evaluation_fields(evaluation)
             changed = bool(finance.complete_row(iso, values, reasons))
         split = apply_missed_split(coord, iso)
-        return apply_shadow_missed(coord, iso) or split or changed
+        planned = apply_planned_cost(coord, iso)
+        return apply_shadow_missed(coord, iso) or split or planned or changed
     except Exception:
         _LOGGER.debug("Finance row of %s not completed", day, exc_info=True)
         return False

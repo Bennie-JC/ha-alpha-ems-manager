@@ -1035,3 +1035,49 @@ def test_130_closed_days_keep_the_newest_120_and_diagnostics_show_90() -> None:
     assert block["rows_stored"] == 120
     assert len(block["rows"]) == 90
     assert block["rows"][-1]["date"] == (DAY + timedelta(days=129)).isoformat()
+
+
+def _reseal_without_plan(coord: Any) -> None:
+    from custom_components.alpha_ems_manager.ems.insight import day_history
+
+    iso = DAY.isoformat()
+    coord.finance_day_store._days.pop(iso)
+    coord.finance_day_store.put_row(
+        iso,
+        day_history.encode_row(
+            day_history.build_day_row(
+                DAY,
+                "v",
+                None,
+                1.0,
+                "",
+                None,
+                0.1,
+                0.5,
+                plan_cost_reason="regret_not_stored",
+            )
+        ),
+    )
+
+
+def test_planned_cost_is_completed_when_the_regret_arrives_after_the_seal() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _reseal_without_plan(coord)
+    row = _split_row(coord)
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "regret_not_stored"
+    _run(coord)
+    row = _split_row(coord)
+    issued = coord.evidence_store.days[DAY.isoformat()]["regret"]["steps"]["issued"]
+    assert row["planned_net_cost_eur"] == pytest.approx(issued["value"])
+    assert "planned_net_cost_eur" not in row["reasons"]
+    assert missed_mod.apply_planned_cost(coord, DAY.isoformat()) is False
+
+
+def test_planned_cost_gets_the_stored_reason_when_no_plan_was_issued() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {}}))
+    _reseal_without_plan(coord)
+    _run(coord)
+    row = _split_row(coord)
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "no_issued_plan"
