@@ -4015,7 +4015,8 @@ def _mark_ev_shadow_only(
     """Say ``ev_shadow_only`` while EV is planned in the shadow stage only.
 
     Runs only after the reason is ``not_planned`` (EV configured, no live
-    value). The state stays unknown; the shadow total is an attribute.
+    value). The state stays unknown; the shadow total is an attribute. A total
+    of 0 keeps ``not_planned``.
     """
     try:
         stage = ev_options(coordinator).get(
@@ -4025,7 +4026,7 @@ def _mark_ev_shadow_only(
         total = None if view is None else view.total_kwh
     except Exception:  # an attribute never breaks the sensor
         return
-    if stage != EV_CONTROL_STAGE_SHADOW or total is None:
+    if stage != EV_CONTROL_STAGE_SHADOW or total is None or total <= 0:
         return
     _write_reason(attrs, reason_payload(REASON_EV_SHADOW_ONLY))
     attrs["shadow_planned_kwh"] = _round(total)

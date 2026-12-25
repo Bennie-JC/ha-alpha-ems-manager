@@ -353,6 +353,8 @@ Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `ne
 De laadtoestand die het plan bij vertrek bereikt. Onbekend, niet 0, als de SoC van de auto
 of de accugrootte niet bekend is.
 
+**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld.
+
 `sensor.alpha_ems_ev_decision_reason` — enum
 
 Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
@@ -398,6 +400,8 @@ De PV-energie die het plan verwacht te gebruiken.
 `sensor.alpha_ems_expected_ev_need` — kWh
 
 Alleen aangemaakt als airco-/warmtepompplanning of boilerplanning is ingesteld. De EV-behoeftesensor vraagt een EV-lader en EV-planning (bij uitgeschakelde EV-planning wordt hij niet aangemaakt). Hetzelfde geldt voor `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow`: ze worden bij uitgeschakelde EV-planning niet aangemaakt en het gegenereerde dashboard toont dan geen EV-verwachtingskaarten. Staat boilerplanning aan maar kan de boiler niet worden gepland, dan geeft de verwachte-boilersensor de reden in `unavailable_reason`: `invalid_options`, `no_temperature_signal` of `legionella_unreachable` (anders `not_planned`). Het dashboard toont de plankaart alleen als boilerplanning aan staat. De verwachte-boilersensor heeft ook `plan_rows` (per opwarmronde vandaag en morgen: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` met `sun`, `cheap_hour` of `legionella`; de temperaturen zijn gemodelleerd vanaf de huidige meting) en `actual_kwh_today` (vandaag gemeten boilerenergie; leeg zonder boilerapparaatrol).
+
+**Betrouwbaarheid van het patroon.** `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow` zijn onbekend met `unavailable_reason` `pattern_unreliable` tot het geleerde weekdagpatroon betrouwbaar is: minimaal 6 laaddagen van dezelfde weekdag binnen de laatste 56 dagen, met een spreiding van hoogstens 0,35.
 
 `sensor.alpha_ems_boiler_legionella_next` — tijdstip
 
