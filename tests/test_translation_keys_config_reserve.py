@@ -138,6 +138,8 @@ EXPECTED_KEYS = (
     "options.step.advanced_menu.menu_options.supplier_advanced",
     "options.step.advanced_menu.menu_options.control_targets",
     "options.step.advanced_menu.menu_options.dashboard_rebuild",
+    # #3957: the rooms entry of the advanced menu.
+    "options.step.advanced_menu.menu_options.rooms",
     "options.step.control_targets.title",
     "options.step.control_targets.description",
     "options.step.control_targets.data.airco_device",
@@ -148,6 +150,8 @@ EXPECTED_KEYS = (
     "options.step.control_targets.data.ev_current_number_entity",
     "options.step.control_targets.data.ev_power_number_entity",
     "options.step.control_targets.data.ev_mode_select_entity",
+    # #3896: read-back source for the charger current limit.
+    "options.step.control_targets.data.ev_limit_readback_entity",
     "options.step.control_targets.data_description.airco_device",
     "options.step.control_targets.data_description.boiler_device",
     "options.step.control_targets.data_description.ev_charger_device",
@@ -156,6 +160,7 @@ EXPECTED_KEYS = (
     "options.step.control_targets.data_description.ev_current_number_entity",
     "options.step.control_targets.data_description.ev_power_number_entity",
     "options.step.control_targets.data_description.ev_mode_select_entity",
+    "options.step.control_targets.data_description.ev_limit_readback_entity",
     "selector.value_origin.options.auto",
     "selector.value_origin.options.learned",
     "selector.value_origin.options.unconfirmed",

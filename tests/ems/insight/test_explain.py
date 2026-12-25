@@ -102,6 +102,8 @@ RUNNER_PRODUCED = {
     "lp_not_steering",
     "holding_benefit",
     "held_at_reserve",
+    # #3965: set by the coordinator when a planned hold is not executed.
+    "hold_not_executed_no_benefit",
 }
 
 

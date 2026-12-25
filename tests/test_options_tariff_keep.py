@@ -41,6 +41,8 @@ ECONOMICS_VALUES: dict[str, Any] = {
     "boiler_investment_eur": 300.0,
     "pv_investment_eur": 4000.0,
     "heat_pump_investment_eur": 5000.0,
+    # #3915: optional per-phase main fuse, clearable like the other optionals.
+    "grid_connection_a_per_phase": 25.0,
 }
 STATUTORY_VALUES: dict[str, Any] = {
     "energy_tax_eur_kwh": 0.11,

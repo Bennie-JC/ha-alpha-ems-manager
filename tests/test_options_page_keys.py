@@ -76,6 +76,11 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "ev_manual_km",
         "ev_kwh_per_100km",
         "ev_grid_import_limit_kw",
+        # #3973 (charge limit, target override) and #3917 (unknown-SoC fallback).
+        "ev_charge_limit_entity",
+        "ev_target_soc_override",
+        "ev_unknown_soc_min_target",
+        "ev_unknown_soc_wait_min",
     ),
     "boiler": (
         "boiler_planning_enabled",
