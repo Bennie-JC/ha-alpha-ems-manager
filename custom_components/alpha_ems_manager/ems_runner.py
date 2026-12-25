@@ -131,7 +131,11 @@ from .const import (
     canonical_reserve_reason,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
-from .easee_status import STATUS_CHARGING, read_easee_status
+from .easee_status import (
+    EASEE_STATUS_AWAITING_AUTHORIZATION,
+    STATUS_CHARGING,
+    read_easee_status,
+)
 from .easee_write import (
     EV_LIMIT_TOLERANCE_A,
     EV_TAKEOVER_CONFIRM_S,
@@ -3796,7 +3800,8 @@ class ShadowRunner:
     #: When the manual switch-on started and whether charging was confirmed.
     _ev_takeover_at: datetime | None = None
     _ev_takeover_confirmed: bool = False
-    #: ``takeover_failed`` / ``status_unavailable`` after a failed takeover.
+    #: ``takeover_failed`` / ``authorization_required`` / ``status_unavailable``
+    #: after a failed takeover.
     ev_takeover_failure: str | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
@@ -5553,8 +5558,10 @@ class ShadowRunner:
         """Confirm that a manual switch-on really charges; fail closed.
 
         Charging (status ``charging`` and power above 0) closes the check. At
-        the deadline an unreadable status is ``status_unavailable``, anything
-        else that is not charging ``takeover_failed``.
+        the deadline an unreadable status is ``status_unavailable``, a charger
+        still ``awaiting_authorization`` is ``authorization_required`` (never
+        earlier: the word can be transient after plug-in), anything else that is
+        not charging ``takeover_failed``.
         """
         started = self._ev_takeover_at
         if started is None or self._ev_takeover_confirmed:
@@ -5566,7 +5573,11 @@ class ShadowRunner:
             return None
         if (now - started).total_seconds() < EV_TAKEOVER_CONFIRM_S:
             return None
-        return "status_unavailable" if status is None else "takeover_failed"
+        if status is None:
+            return "status_unavailable"
+        if status == EASEE_STATUS_AWAITING_AUTHORIZATION:
+            return "authorization_required"
+        return "takeover_failed"
 
     async def _write_ev_manual_call(
         self, coordinator: Any, intent: EvIntent, options: Any, now: datetime

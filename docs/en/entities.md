@@ -605,7 +605,8 @@ cable is removed, and a restored on after a restart writes only once the cable i
 
 A paused or waiting Easee charger is resumed first, and charging must start within 300
 seconds, otherwise limit 0 is written and the switch turns off; the attribute
-`takeover_failure` shows `takeover_failed` or `status_unavailable`.
+`takeover_failure` shows `takeover_failed`, `authorization_required` (the charger still awaited
+authorization at the deadline) or `status_unavailable`.
 
 ---
 
