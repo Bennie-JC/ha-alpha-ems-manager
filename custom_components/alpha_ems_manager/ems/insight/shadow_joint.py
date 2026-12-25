@@ -83,6 +83,12 @@ class ShadowJointResult:
     #: LP cost per load, the battery and the house remainder (EUR); they add up
     #: to the plan's ``total_eur``. ``None`` when the plan carries none.
     per_load_eur: dict[str, float] | None = None
+    #: Shadow what-if (``surplus_routing``): surplus the battery cannot absorb,
+    #: routed boiler first and the car second, and the export left over, to
+    #: compare with ``export_kwh``. ``None`` without surplus data. Memory only,
+    #: never executable, never read by an LP, plan or actuator.
+    surplus_routed_kwh: float | None = None
+    surplus_export_after_kwh: float | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
