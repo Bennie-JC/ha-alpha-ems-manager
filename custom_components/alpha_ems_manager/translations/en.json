@@ -1919,6 +1919,7 @@
           "charging": "Charging now",
           "target_reached": "Target reached",
           "fault": "Fault or block",
+          "awaiting_authorization": "Waiting for charger authorization",
           "not_configured": "Not configured",
           "no_plan": "No plan yet"
         }

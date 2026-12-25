@@ -388,12 +388,12 @@ Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 
 One combined status of EV charging: `no_car`, `waiting` (for a cheap moment), `planned`
 (charging planned, the charger has not started yet), `charging` (the charger reports a
-running session), `target_reached`, `fault` (a block or fault), `not_configured` (EV
-planning is off) or `no_plan` (planning is on but there is no plan yet: the first cycle after a restart, or a
+running session), `target_reached`, `awaiting_authorization` (the charger waits for authorization), `fault` (a block or
+fault), `not_configured` (EV planning is off) or `no_plan` (planning is on but there is no plan yet: the first cycle after a restart, or a
 failed EV planning cycle). It is always created and never unknown. **Attributes:**
 `reason` (the raw reason code; `not_configured` or `no_ev_plan` without a plan; for
-`fault` the block or the failed write, for example `awaiting_authorization`, `capped` or
-`soc_unavailable`), `soc_fallback` (true when the reason is an unreadable, stale or
+`fault` the block or the failed write, for example `capped` or `soc_unavailable`; for
+`awaiting_authorization` the same code), `soc_fallback` (true when the reason is an unreadable, stale or
 implausible SoC and the plan uses the minimum target), `planned_start`, `expected_end`,
 `energy_needed_kwh` (grid energy of the plan until departure), `expected_cost_eur`
 (the same value as `sensor.alpha_ems_ev_expected_cost`, empty when a price is unknown) and

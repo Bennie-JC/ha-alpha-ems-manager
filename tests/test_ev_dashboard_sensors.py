@@ -192,6 +192,13 @@ STATUS_CASES = [
         "below_min",
     ),
     ("planned", _status_view("charging", (8.0, 8.0)), None, "planned", None),
+    (
+        "awaiting_authorization",
+        _status_view("awaiting_authorization", (0.0,)),
+        None,
+        "awaiting_authorization",
+        "awaiting_authorization",
+    ),
     ("charging", _status_view("charging", running=True), None, "charging", None),
     (
         "target",
@@ -288,9 +295,9 @@ def test_status_sensor_fault_reason_includes_soc_fallback():
     attrs = sensor_module._ev_status_attributes(coord)
     assert attrs["reason"] == "soc_fallback_min_target"
     assert attrs["soc_fallback"] is True
-    # A blocked charger (awaiting authorization) is a fault with that reason.
+    # A charger awaiting authorization is its own state, not a fault.
     blocked = _coordinator(_status_view("awaiting_authorization", (0.0,)))
-    assert sensor_module._ev_status_value(blocked) == "fault"
+    assert sensor_module._ev_status_value(blocked) == "awaiting_authorization"
     assert (
         sensor_module._ev_status_attributes(blocked)["reason"]
         == "awaiting_authorization"
