@@ -15,17 +15,26 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
+
+from .load import BiasCorrectedLoadForecaster
 
 SLOTS_PER_DAY = 96
 BLOCK_SLOTS = 24  # 6 hours
 BLOCKS = SLOTS_PER_DAY // BLOCK_SLOTS
 WINDOWS = (7, 28)
-SOURCES = ("legacy", "learned", "weather")
+SOURCES = ("legacy", "learned", "weather", "champion_as_issued", "base_native")
 #: Same threshold as the reliability sensor (``sensor_provider``).
 MIN_SCORED_QUARTERS = 96
 LEARNED_MAX_DAYS = 28
 WEATHER_MIN_DAYS = 7
+#: Head-to-head comparison: window key, minimum scored days per source and the
+#: relative MAE margin (percent of the incumbent MAE) below which it is a tie.
+COMPARISON_WINDOW = "28d"
+COMPARISON_MIN_DAYS = 14
+COMPARISON_TIE_PCT = 2.0
+REASON_FEW_DAYS = "fewer_than_14_scored_days"
+REASON_TIE = "tie_within_2_percent"
 
 STATUS_OK = "ok"
 STATUS_NO_CLOSED_DAYS = "no_closed_days"
@@ -43,17 +52,23 @@ Builder = Callable[["Sequence[BacktestDay]", "BacktestDay"], "list[float]"]
 
 @dataclass(frozen=True)
 class BacktestDay:
-    """Realised base kWh per wall-clock quarter slot (NaN = unknown)."""
+    """Realised base kWh per wall-clock quarter slot (NaN = unknown).
+
+    ``legacy_total`` is the realised EV-only total per slot (the load the
+    issued legacy forecast was aimed at); ``None`` when not supplied.
+    """
 
     day: date
     base: tuple[float, ...]
     temp_c: float | None = None
+    legacy_total: tuple[float, ...] | None = None
 
 
-def _mean_profile(days: Sequence[BacktestDay]) -> list[float]:
+def _mean_profile(days: Sequence[BacktestDay], field: str = "base") -> list[float]:
+    series = [getattr(d, field) for d in days]
     out = []
     for i in range(SLOTS_PER_DAY):
-        vals = [d.base[i] for d in days if math.isfinite(d.base[i])]
+        vals = [x[i] for x in series if math.isfinite(x[i])]
         out.append(sum(vals) / len(vals) if vals else math.nan)
     return out
 
@@ -61,6 +76,47 @@ def _mean_profile(days: Sequence[BacktestDay]) -> list[float]:
 def legacy_forecast(prior: Sequence[BacktestDay], target: BacktestDay) -> list[float]:
     """Mean base load per slot of all prior days."""
     return _mean_profile(prior)
+
+
+def base_native_forecast(
+    prior: Sequence[BacktestDay], target: BacktestDay
+) -> list[float]:
+    """Mean base load per slot of all prior days (roles already subtracted)."""
+    return _mean_profile(prior)
+
+
+def champion_as_issued_forecast(
+    prior: Sequence[BacktestDay], target: BacktestDay
+) -> list[float]:
+    """The issued champion: legacy EV-only profile times the online correction.
+
+    Replays only ``prior`` days in order through a production-default
+    ``BiasCorrectedLoadForecaster``: for prior day ``k`` the legacy forecast is
+    the mean ``legacy_total`` of the days before ``k``, learned against the
+    realised base of day ``k``. The target day's data is never read. All-NaN
+    when a prior day has no ``legacy_total``.
+    """
+    nan = [math.nan] * SLOTS_PER_DAY
+    if not prior or any(d.legacy_total is None for d in prior):
+        return nan
+    # Imported here: ``ems_history`` imports ``load_components``, which imports
+    # this module.
+    from ...ems_history import FixedSeriesForecaster
+
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for k in range(1, len(prior)):
+        legacy = _mean_profile(prior[:k], "legacy_total")
+        start = datetime(prior[k].day.year, prior[k].day.month, prior[k].day.day)
+        for slot in range(SLOTS_PER_DAY):
+            if math.isfinite(legacy[slot]):
+                ts = start + timedelta(minutes=15 * slot)
+                learner.record(ts, prior[k].base[slot], legacy[slot])
+    legacy = _mean_profile(prior, "legacy_total")
+    start = datetime(target.day.year, target.day.month, target.day.day)
+    return [
+        v * learner.correction_for(start + timedelta(minutes=15 * i))
+        for i, v in enumerate(legacy)
+    ]
 
 
 def learned_forecast(prior: Sequence[BacktestDay], target: BacktestDay) -> list[float]:
@@ -104,6 +160,8 @@ DEFAULT_BUILDERS: Mapping[str, Builder] = {
     "legacy": legacy_forecast,
     "learned": learned_forecast,
     "weather": weather_forecast,
+    "champion_as_issued": champion_as_issued_forecast,
+    "base_native": base_native_forecast,
 }
 
 
@@ -111,6 +169,7 @@ def build_days(
     records: Sequence[object],
     base_of: Callable[[object, int], float | None],
     temps: Mapping[date, float] | None = None,
+    legacy_of: Callable[[object, int], float | None] | None = None,
 ) -> tuple[list[BacktestDay], int]:
     """Closed days as ``BacktestDay``; returns ``(days, skipped_non_96)``.
 
@@ -127,7 +186,20 @@ def build_days(
         for i in range(SLOTS_PER_DAY):
             v = base_of(rec, i)
             base.append(math.nan if v is None else float(v))
-        days.append(BacktestDay(rec.day, tuple(base), (temps or {}).get(rec.day)))  # type: ignore[attr-defined]
+        legacy = None
+        if legacy_of is not None:
+            legacy = tuple(
+                math.nan if (v := legacy_of(rec, i)) is None else float(v)
+                for i in range(SLOTS_PER_DAY)
+            )
+        days.append(
+            BacktestDay(
+                rec.day,  # type: ignore[attr-defined]
+                tuple(base),
+                (temps or {}).get(rec.day),  # type: ignore[attr-defined]
+                legacy,
+            )
+        )
     return days, skipped
 
 
@@ -188,11 +260,14 @@ def _quantile(values: Sequence[float], q: float) -> float:
 
 def _score_day(
     actual: Slots, forecast: Slots
-) -> tuple[float, float, list[float], list[int]]:
-    """``(sum_actual, sum_error, abs_error_per_block, count_per_block)``."""
+) -> tuple[float, float, list[float], list[int], list[float], list[float]]:
+    """``(sum_actual, sum_error, abs_error_per_block, count_per_block,
+    error_per_block, actual_per_block)``."""
     s_act = s_err = 0.0
     abs_b = [0.0] * BLOCKS
     cnt_b = [0] * BLOCKS
+    err_b = [0.0] * BLOCKS
+    act_b = [0.0] * BLOCKS
     for i, (y, f) in enumerate(zip(actual, forecast, strict=True)):
         if not (math.isfinite(y) and math.isfinite(f)):
             continue
@@ -200,7 +275,9 @@ def _score_day(
         s_err += f - y
         abs_b[i // BLOCK_SLOTS] += abs(f - y)
         cnt_b[i // BLOCK_SLOTS] += 1
-    return s_act, s_err, abs_b, cnt_b
+        err_b[i // BLOCK_SLOTS] += f - y
+        act_b[i // BLOCK_SLOTS] += y
+    return s_act, s_err, abs_b, cnt_b, err_b, act_b
 
 
 def _zero_reason(days: Sequence[BacktestDay]) -> str:
@@ -231,6 +308,12 @@ def _aggregate(rows: list[tuple], source: str) -> dict:
     for b in range(BLOCKS):
         c = sum(r[3][b] for r in rows)
         block_mae.append(round(sum(r[2][b] for r in rows) / c, 4) if c else None)
+    block_bias = []
+    for b in range(BLOCKS):
+        act = sum(r[5][b] for r in rows)
+        block_bias.append(
+            round(100.0 * sum(r[4][b] for r in rows) / act, 2) if act > 0 else None
+        )
     return {
         "status": status,
         "scored_quarters": scored,
@@ -242,7 +325,46 @@ def _aggregate(rows: list[tuple], source: str) -> dict:
             else None
         ),
         "mae_kwh_by_6h_block": block_mae,
+        "bias_pct_by_6h_block": block_bias,
     }
+
+
+def _comparison(sources: Mapping[str, Mapping]) -> dict:
+    """``base_native`` (candidate) against ``champion_as_issued`` (incumbent)."""
+    cand = sources.get("base_native", {}).get(COMPARISON_WINDOW, {})
+    inc = sources.get("champion_as_issued", {}).get(COMPARISON_WINDOW, {})
+    out: dict = {
+        "window": COMPARISON_WINDOW,
+        "candidate": "base_native",
+        "incumbent": "champion_as_issued",
+        "winner": None,
+        "margin_mae_kwh": None,
+        "margin_pct": None,
+        "reason": None,
+    }
+    c_mae, i_mae = cand.get("mae_kwh"), inc.get("mae_kwh")
+    if (
+        cand.get("days_scored", 0) < COMPARISON_MIN_DAYS
+        or inc.get("days_scored", 0) < COMPARISON_MIN_DAYS
+        or c_mae is None
+        or i_mae is None
+    ):
+        out["reason"] = REASON_FEW_DAYS
+        return out
+    # Positive margin: the candidate has the lower MAE.
+    margin = i_mae - c_mae
+    out["margin_mae_kwh"] = round(margin, 4)
+    if i_mae > 0:
+        out["margin_pct"] = round(100.0 * margin / i_mae, 2)
+        if abs(100.0 * margin / i_mae) < COMPARISON_TIE_PCT:
+            out["reason"] = REASON_TIE
+            return out
+    elif margin == 0:
+        out["margin_pct"] = 0.0
+        out["reason"] = REASON_TIE
+        return out
+    out["winner"] = "base_native" if margin > 0 else "champion_as_issued"
+    return out
 
 
 def run_backtest(
@@ -281,6 +403,7 @@ def run_backtest(
                     "bias_pct": None,
                     "mae_kwh": None,
                     "mae_kwh_by_6h_block": [None] * BLOCKS,
+                    "bias_pct_by_6h_block": [None] * BLOCKS,
                 }
             else:
                 agg = _aggregate(rows, name)
@@ -293,4 +416,5 @@ def run_backtest(
         "days_with_temperature": sum(1 for d in days if d.temp_c is not None),
         "min_scored_quarters": MIN_SCORED_QUARTERS,
         "sources": out,
+        "comparison": _comparison(out),
     }
