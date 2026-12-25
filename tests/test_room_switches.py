@@ -8,13 +8,18 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems.execution.room_block import (
+    REASON_CENTRAL_OFF,
+    REASON_EXCLUDED,
     RoomBlockState,
+    block_reason,
     set_auto_included,
     set_central,
     to_payload,
@@ -268,3 +273,200 @@ async def test_setup_drops_the_switch_of_a_room_that_is_no_longer_configured(
     assert registry.async_get(LIVING) is not None
     assert registry.async_get(BEDROOM) is not None
     assert registry.async_get(CENTRAL) is not None
+
+
+# -- #4036: climate automation moved into configuration ----------------------
+
+
+async def _open_page(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "climate_automation"}
+    )
+
+
+async def test_climate_entities_have_config_category_and_keep_ids(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    await _setup(hass, mock_config_entry, ROOMS)
+    registry = er.async_get(hass)
+    entry_id = mock_config_entry.entry_id
+    for entity_id, uid in (
+        (CENTRAL, f"{entry_id}_climate_auto"),
+        (LIVING, f"{entry_id}_room_auto_living"),
+        (BEDROOM, f"{entry_id}_room_auto_bedroom"),
+        ("number.alpha_ems_ev_target_state_of_charge", f"{entry_id}_ev_target_soc"),
+        ("time.alpha_ems_ev_departure_time", f"{entry_id}_ev_departure_time"),
+    ):
+        entry = registry.async_get(entity_id)
+        assert entry is not None and entry.unique_id == uid, entity_id
+        assert entry.entity_category == "config", entity_id
+    for entity_id in (
+        "switch.alpha_ems_ev_charge_now",
+        "select.alpha_ems_control_mode",
+    ):
+        assert registry.async_get(entity_id).entity_category is None, entity_id
+
+
+async def test_unnamed_room_gets_a_readable_label(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    hass.states.async_set("climate.hall", "off", {"friendly_name": "Hall airco"})
+    rooms = [
+        {"airco_entity": "climate.hall"},
+        {"airco_entity": "climate.attic"},
+    ]
+    await _setup(hass, mock_config_entry, rooms)
+    states = [
+        s
+        for s in hass.states.async_all("switch")
+        if s.entity_id.endswith("_auto_control")
+    ]
+    names = {s.attributes["friendly_name"] for s in states}
+    assert not any("climate." in n for n in names), names
+    assert any("Hall airco" in n for n in names)
+    assert any("climate_attic" in n for n in names)
+    page = await _open_page(hass, mock_config_entry)
+    labels = {
+        o["label"] for o in page["data_schema"].schema["auto_rooms"].config["options"]
+    }
+    assert "Hall airco" in labels
+    assert not any("climate." in label for label in labels)
+
+
+async def test_climate_page_defaults_and_save_agree_everywhere(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    state = set_auto_included(set_central(RoomBlockState(), False), "bedroom", False)
+    _seed(hass_storage, mock_config_entry, state)
+    await _setup(hass, mock_config_entry, ROOMS)
+    options_before = dict(mock_config_entry.options)
+    page = await _open_page(hass, mock_config_entry)
+    assert page["step_id"] == "climate_automation"
+    schema = page["data_schema"].schema
+    defaults = {str(k): k.default() for k in schema}
+    assert defaults == {"central_on": False, "auto_rooms": ["living"]}
+
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"], {"central_on": True, "auto_rooms": ["bedroom"]}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] == "create_entry"
+    coordinator = mock_config_entry.runtime_data
+    block = coordinator.room_block_state
+    assert block.central_on is True
+    assert block.rooms["bedroom"].auto_included is True
+    assert block.rooms["living"].auto_included is False
+    assert hass.states.get(CENTRAL).state == "on"
+    assert hass.states.get(BEDROOM).state == "on"
+    assert hass.states.get(LIVING).state == "off"
+    saved = hass_storage[_key(mock_config_entry)]["data"]
+    assert saved["central_on"] is True
+    assert saved["rooms"]["living"]["auto_included"] is False
+    assert saved["rooms"]["bedroom"]["auto_included"] is True
+    # Options are untouched (no copy into options) and no control mode change.
+    assert dict(mock_config_entry.options) == options_before
+
+    # Restart keeps the values.
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(CENTRAL).state == "on"
+    assert hass.states.get(LIVING).state == "off"
+    assert hass.states.get(BEDROOM).state == "on"
+
+
+@pytest.mark.parametrize(
+    ("central_on", "auto_rooms", "expected_reasons"),
+    [
+        # Central on, bedroom unticked: only the bedroom is excluded.
+        (True, ["living"], {"living": None, "bedroom": REASON_EXCLUDED}),
+        # Central off: every room is blocked by the central switch.
+        (
+            False,
+            ["living", "bedroom"],
+            {"living": REASON_CENTRAL_OFF, "bedroom": REASON_CENTRAL_OFF},
+        ),
+    ],
+)
+async def test_climate_page_save_leaves_control_mode_permits_and_plan_inputs(
+    hass,
+    mock_config_entry,
+    source_entities,
+    hass_storage,
+    central_on,
+    auto_rooms,
+    expected_reasons,
+):
+    """#4036 AC-8: saving the page behaves exactly like the switches.
+
+    The room block state reaches behaviour only through ``block_reason``: the
+    gated airco write path (``ems_runner`` ``_write_airco_unit``) and the
+    diagnostics room report call it per room. The plan inputs (boiler and
+    airco planning state, EV charge now) do not read the room block state, so
+    they must stay identical whatever the page saves; the comparison of the
+    block reasons with the switch path is what proves the same behaviour.
+    """
+    from custom_components.alpha_ems_manager import ems_runner
+
+    await _setup(hass, mock_config_entry, ROOMS)
+    coordinator = mock_config_entry.runtime_data
+    options = {**mock_config_entry.data, **mock_config_entry.options}
+    now = dt_util.utcnow()
+
+    def inputs() -> dict[str, Any]:
+        return {
+            "boiler": ems_runner.boiler_planning_state(coordinator, options),
+            "airco": ems_runner.airco_planning_state(coordinator, options),
+            "ev_charge_now": coordinator.ev_charge_now,
+        }
+
+    def reasons() -> dict[str, str | None]:
+        state = coordinator.room_block_state
+        return {rid: block_reason(state, rid, now) for rid in ("living", "bedroom")}
+
+    # ``_snapshot`` leaves out the three room switches and the room block
+    # state on purpose: those are what the page changes, asserted below.
+    before = _snapshot(hass, mock_config_entry)
+    plan_before = inputs()
+    assert reasons() == {"living": None, "bedroom": None}
+    permits = {k: v for k, v in before["options"].items() if "permit" in k}
+
+    page = await _open_page(hass, mock_config_entry)
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"], {"central_on": central_on, "auto_rooms": auto_rooms}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] == "create_entry"
+
+    # The room block state changed, and its consumers see the change.
+    page_state = coordinator.room_block_state
+    assert page_state.central_on is central_on
+    page_reasons = reasons()
+    assert page_reasons == expected_reasons
+
+    # Nothing else changed: control mode, permits, other entities, options.
+    after = _snapshot(hass, mock_config_entry)
+    assert after == before
+    assert after["control_mode"] == before["control_mode"]
+    assert {k: v for k, v in after["options"].items() if "permit" in k} == permits
+    assert inputs() == plan_before
+
+    # Same state through the switches: identical state and identical reasons.
+    coordinator.room_block_state = RoomBlockState()
+    for room_id, entity_id in (("living", LIVING), ("bedroom", BEDROOM)):
+        service = "turn_on" if room_id in auto_rooms else "turn_off"
+        await hass.services.async_call(
+            "switch", service, {"entity_id": entity_id}, blocking=True
+        )
+    await hass.services.async_call(
+        "switch",
+        "turn_on" if central_on else "turn_off",
+        {"entity_id": CENTRAL},
+        blocking=True,
+    )
+    assert coordinator.room_block_state == page_state
+    assert reasons() == page_reasons
+    assert inputs() == plan_before
+    assert _snapshot(hass, mock_config_entry) == before

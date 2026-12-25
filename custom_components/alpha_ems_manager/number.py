@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.const import PERCENTAGE
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -57,6 +57,7 @@ class AlphaEmsEvTargetSocNumber(CoordinatorEntity[AlphaEmsCoordinator], NumberEn
 
     _attr_has_entity_name = True
     _attr_translation_key = NUMBER_EV_TARGET_SOC
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_native_min_value = 0.0
     _attr_native_max_value = 100.0
     _attr_native_step = 1.0

@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -31,6 +31,7 @@ from .coordinator import AlphaEmsCoordinator
 from .ems.execution.room_block import RoomBlockState, set_auto_included, set_central
 from .ems.execution.rooms import read_rooms
 from .entity_cleanup import remove_switch_registry_entries
+from .room_labels import room_label
 
 SWITCH_EV_CHARGE_NOW: Final = "ev_charge_now"
 SWITCH_CLIMATE_AUTO: Final = "climate_auto"
@@ -51,7 +52,10 @@ async def async_setup_entry(
         [
             AlphaEmsEvChargeNowSwitch(coordinator),
             AlphaEmsClimateAutoSwitch(coordinator),
-            *(AlphaEmsRoomAutoSwitch(coordinator, r.id, r.name) for r in rooms),
+            *(
+                AlphaEmsRoomAutoSwitch(coordinator, r.id, room_label(hass, r))
+                for r in rooms
+            ),
         ]
     )
 
@@ -135,6 +139,7 @@ class _RoomControlSwitch(CoordinatorEntity[AlphaEmsCoordinator], SwitchEntity):
     """
 
     _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: AlphaEmsCoordinator, key: str) -> None:
         """Bind the switch to its coordinator."""
