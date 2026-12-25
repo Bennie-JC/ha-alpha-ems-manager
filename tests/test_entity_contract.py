@@ -344,6 +344,7 @@ CONTRACT: dict[str, dict[str, object]] = {
     # #3880: the EV target state of charge and departure time (new platforms).
     "number.alpha_ems_ev_target_state_of_charge": {
         "unique_id_suffix": "ev_target_soc",
+        "entity_category": "config",
         "name": "Alpha EMS EV target state of charge",
         "unit": "%",
         "device_class": None,
@@ -352,6 +353,7 @@ CONTRACT: dict[str, dict[str, object]] = {
     },
     "time.alpha_ems_ev_departure_time": {
         "unique_id_suffix": "ev_departure_time",
+        "entity_category": "config",
         "name": "Alpha EMS EV departure time",
         "unit": None,
         "device_class": None,
@@ -362,6 +364,7 @@ CONTRACT: dict[str, dict[str, object]] = {
     # auto switches are dynamic and stay out of the contract).
     "switch.alpha_ems_automatic_climate_control": {
         "unique_id_suffix": "climate_auto",
+        "entity_category": "config",
         "name": "Alpha EMS Automatic climate control",
         "unit": None,
         "device_class": None,
@@ -868,3 +871,21 @@ def test_ng_registry_metadata(hass: HomeAssistant, key: str) -> None:
     state = hass.states.get(str(expected["entity_id"]))
     assert state is not None
     assert state.attributes.get("state_class") == expected["state_class"]
+
+
+async def test_moved_entities_are_configuration_and_controls_are_not(
+    hass: HomeAssistant,
+) -> None:
+    """#4036: only Control Mode and EV charge now stay without a category."""
+    registry = er.async_get(hass)
+    for entity_id in (
+        "switch.alpha_ems_automatic_climate_control",
+        "number.alpha_ems_ev_target_state_of_charge",
+        "time.alpha_ems_ev_departure_time",
+    ):
+        assert registry.async_get(entity_id).entity_category == "config", entity_id
+    for entity_id in (
+        "select.alpha_ems_control_mode",
+        "switch.alpha_ems_ev_charge_now",
+    ):
+        assert registry.async_get(entity_id).entity_category is None, entity_id

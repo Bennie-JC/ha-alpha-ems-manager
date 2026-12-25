@@ -46,6 +46,7 @@ EXPECTED_OPTIONS_MENU = (
     "ev",
     "boiler",
     "airco",
+    "climate_automation",
     "outage_priorities",
     "emergency",
     "supplier",
@@ -109,6 +110,8 @@ ROOM_CLEARABLE = (
 SEED_ROOMS = [{"id": "test_room", "name": "Test room", "airco_entity": "climate.test"}]
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
+    # #4036: the central climate switch and the rooms in automatic control.
+    "climate_automation": ["central_on", "auto_rooms"],
     # The consent page: central mode, one permit per device, airco device list.
     "control_mode": [
         "control_mode",

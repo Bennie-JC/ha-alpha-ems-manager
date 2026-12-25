@@ -73,6 +73,7 @@ WALKED_STEPS = frozenset(
         "airco",
         "battery",
         "boiler",
+        "climate_automation",
         "control",
         "control_mode",
         "control_targets",

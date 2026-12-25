@@ -268,3 +268,105 @@ async def test_setup_drops_the_switch_of_a_room_that_is_no_longer_configured(
     assert registry.async_get(LIVING) is not None
     assert registry.async_get(BEDROOM) is not None
     assert registry.async_get(CENTRAL) is not None
+
+
+# -- #4036: climate automation moved into configuration ----------------------
+
+
+async def _open_page(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "climate_automation"}
+    )
+
+
+async def test_climate_entities_have_config_category_and_keep_ids(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    await _setup(hass, mock_config_entry, ROOMS)
+    registry = er.async_get(hass)
+    entry_id = mock_config_entry.entry_id
+    for entity_id, uid in (
+        (CENTRAL, f"{entry_id}_climate_auto"),
+        (LIVING, f"{entry_id}_room_auto_living"),
+        (BEDROOM, f"{entry_id}_room_auto_bedroom"),
+        ("number.alpha_ems_ev_target_state_of_charge", f"{entry_id}_ev_target_soc"),
+        ("time.alpha_ems_ev_departure_time", f"{entry_id}_ev_departure_time"),
+    ):
+        entry = registry.async_get(entity_id)
+        assert entry is not None and entry.unique_id == uid, entity_id
+        assert entry.entity_category == "config", entity_id
+    for entity_id in (
+        "switch.alpha_ems_ev_charge_now",
+        "select.alpha_ems_control_mode",
+    ):
+        assert registry.async_get(entity_id).entity_category is None, entity_id
+
+
+async def test_unnamed_room_gets_a_readable_label(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    hass.states.async_set("climate.hall", "off", {"friendly_name": "Hall airco"})
+    rooms = [
+        {"airco_entity": "climate.hall"},
+        {"airco_entity": "climate.attic"},
+    ]
+    await _setup(hass, mock_config_entry, rooms)
+    states = [
+        s
+        for s in hass.states.async_all("switch")
+        if s.entity_id.endswith("_auto_control")
+    ]
+    names = {s.attributes["friendly_name"] for s in states}
+    assert not any("climate." in n for n in names), names
+    assert any("Hall airco" in n for n in names)
+    assert any("climate_attic" in n for n in names)
+    page = await _open_page(hass, mock_config_entry)
+    labels = {
+        o["label"] for o in page["data_schema"].schema["auto_rooms"].config["options"]
+    }
+    assert "Hall airco" in labels
+    assert not any("climate." in label for label in labels)
+
+
+async def test_climate_page_defaults_and_save_agree_everywhere(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    state = set_auto_included(set_central(RoomBlockState(), False), "bedroom", False)
+    _seed(hass_storage, mock_config_entry, state)
+    await _setup(hass, mock_config_entry, ROOMS)
+    options_before = dict(mock_config_entry.options)
+    page = await _open_page(hass, mock_config_entry)
+    assert page["step_id"] == "climate_automation"
+    schema = page["data_schema"].schema
+    defaults = {str(k): k.default() for k in schema}
+    assert defaults == {"central_on": False, "auto_rooms": ["living"]}
+
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"], {"central_on": True, "auto_rooms": ["bedroom"]}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] == "create_entry"
+    coordinator = mock_config_entry.runtime_data
+    block = coordinator.room_block_state
+    assert block.central_on is True
+    assert block.rooms["bedroom"].auto_included is True
+    assert block.rooms["living"].auto_included is False
+    assert hass.states.get(CENTRAL).state == "on"
+    assert hass.states.get(BEDROOM).state == "on"
+    assert hass.states.get(LIVING).state == "off"
+    saved = hass_storage[_key(mock_config_entry)]["data"]
+    assert saved["central_on"] is True
+    assert saved["rooms"]["living"]["auto_included"] is False
+    assert saved["rooms"]["bedroom"]["auto_included"] is True
+    # Options are untouched (no copy into options) and no control mode change.
+    assert dict(mock_config_entry.options) == options_before
+
+    # Restart keeps the values.
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(CENTRAL).state == "on"
+    assert hass.states.get(LIVING).state == "off"
+    assert hass.states.get(BEDROOM).state == "on"

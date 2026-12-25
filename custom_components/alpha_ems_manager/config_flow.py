@@ -383,7 +383,8 @@ from .ems.ev.const import (
     DEFAULT_EV_TARGET_SOC_OVERRIDE,
     EV_DEPARTURE_DAY_KEYS,
 )
-from .ems.execution.rooms import validate_room
+from .ems.execution.room_block import RoomBlockState, set_auto_included, set_central
+from .ems.execution.rooms import read_rooms, validate_room
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_AUTOMATIC_CONTROL,
@@ -451,6 +452,7 @@ from .options_merge import (
     clear_field_name,
     merge_options,
 )
+from .room_labels import room_label
 from .setup_profile import (
     CONFIDENCE_LABELS,
     ORIGIN_LABELS,
@@ -3693,6 +3695,7 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("ev", "ev", ("ev",)),
     ("boiler", "heating", ("boiler",)),
     ("airco", "heating", ("airco",)),
+    ("climate_automation", None, ("climate_automation",)),
     ("supplier", None, ("supplier", "economics")),
     ("emergency_power", "outage", ("emergency", "outage_priorities")),
     ("control_mode", None, ("control_mode",)),
@@ -4130,6 +4133,61 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="control_mode",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
+        )
+
+    async def async_step_climate_automation(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the central climate switch and the rooms in automatic control.
+
+        The values live in the room block state, not in the options. Saving
+        updates the running coordinator through the helpers the switches use,
+        persists through the room control store and refreshes the switches. It
+        never changes the control mode or a permit.
+        """
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        rooms = read_rooms(self.config_entry.options)
+        state = runtime.room_block_state if runtime is not None else RoomBlockState()
+        labels = {room.id: room_label(self.hass, room) for room in rooms}
+        auto_default = [
+            rid
+            for rid in labels
+            if (block := state.rooms.get(rid)) is None or block.auto_included
+        ]
+        schema = vol.Schema(
+            {
+                vol.Required("central_on", default=state.central_on): bool,
+                vol.Optional("auto_rooms", default=auto_default): (
+                    selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(value=rid, label=label)
+                                for rid, label in labels.items()
+                            ],
+                            multiple=True,
+                            mode=selector.SelectSelectorMode.LIST,
+                        )
+                    )
+                ),
+            }
+        )
+        if user_input is not None and runtime is not None:
+            chosen = set(user_input.get("auto_rooms", auto_default))
+            new_state = set_central(runtime.room_block_state, user_input["central_on"])
+            for rid in labels:
+                new_state = set_auto_included(new_state, rid, rid in chosen)
+            runtime.room_block_state = new_state
+            store = runtime.room_control_store
+            if store is not None:
+                await store.async_save(new_state)
+            runtime.async_update_listeners()
+            return self.async_create_entry(
+                title="", data=dict(self.config_entry.options)
+            )
+        return self.async_show_form(
+            step_id="climate_automation",
+            data_schema=schema,
+            description_placeholders=_ROOM_PLACEHOLDERS,
         )
 
     async def async_step_control_targets(

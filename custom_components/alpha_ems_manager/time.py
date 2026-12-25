@@ -12,6 +12,7 @@ from datetime import time as dt_time
 from typing import Final
 
 from homeassistant.components.time import TimeEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -43,6 +44,7 @@ class AlphaEmsEvDepartureTime(CoordinatorEntity[AlphaEmsCoordinator], TimeEntity
 
     _attr_has_entity_name = True
     _attr_translation_key = TIME_EV_DEPARTURE
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: AlphaEmsCoordinator) -> None:
         """Bind the time to its coordinator."""

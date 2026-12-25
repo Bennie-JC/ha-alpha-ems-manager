@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
 
 SOURCES = ["battery", "grid", "solar"]
 ALWAYS = [
+    "climate_automation",
     "supplier",
     "economics",
     "control_mode",
@@ -110,6 +111,7 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "ev",
         "boiler",
         "airco",
+        "climate_automation",
         "supplier",
         "emergency_power",
         "control_mode",

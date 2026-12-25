@@ -560,7 +560,8 @@ voor de bronnen en attributen.
 Beide spiegelen de opties met dezelfde naam (`ev_target_soc`, `ev_departure_time`) en
 schrijven via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
 herlaadt eenmaal. Ze zitten niet in het aantal sensoren hierboven. Het doel wordt geweigerd
-als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet).
+als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet). Beide zijn configuratie-entiteiten (entiteitscategorie
+`config`); de EV-optiepagina bewerkt dezelfde twee waarden.
 
 ---
 
@@ -586,7 +587,12 @@ Beide worden opgeslagen en blijven na een herstart bewaard, en handmatig gebruik
 blijft mogelijk. Ze hebben geen effect op het plan voor batterij, boiler of EV. Een ruimte die
 in de opties wordt verwijderd, verliest na het herladen zijn schakelaar. Alleen de centrale
 schakelaar hoort bij de vaste entiteitenset; de ruimteschakelaars hangen af van de ingestelde
-ruimtes.
+ruimtes. Alle zijn configuratie-entiteiten (entiteitscategorie `config`), geen bediening. Het
+opties-menu heeft een pagina Klimaatautomatisering met dezelfde waarden: een centrale
+schakelaar en een meerkeuzelijst van de ruimtes in automatische regeling. Opslaan werkt de
+lopende status, de opgeslagen status en de schakelaars samen bij en zet nooit live
+airco-regeling aan. Een ruimte zonder naam toont de vriendelijke naam van de airco, anders het
+ruimte-id.
 
 ---
 
@@ -722,6 +728,9 @@ hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijde
 ---
 
 ## Bediening
+
+De bediening bestaat uit de regelmodus en de EV-nu-laden-schakelaar. De klimaatschakelaars, het
+EV-doelladingsniveau en de EV-vertrektijd horen bij de configuratie.
 
 ### Control Mode
 
