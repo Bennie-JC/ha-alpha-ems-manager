@@ -1558,6 +1558,9 @@ def _lp_intent(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return {
         "basis": LP_INTENT_BASIS_FORECAST if row is None else LP_INTENT_BASIS_LP,
         "row_action": row_action,
+        # Additive: the LP row action before any display rewrite (a hold shown
+        # as self_consume keeps ``hold`` here); monitoring reads this key.
+        "lp_intent_raw": row_action,
         "advice_action": None if row is None else advice_action(row_action),
         "ng_next_action": _ng_next_action_value(coordinator),
     }
@@ -4233,8 +4236,12 @@ async def async_get_config_entry_diagnostics(
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
     # The frozen decision of the current quarter: what every consumer shows.
-    current_decision = getattr(coordinator, "current_quarter_decision", None)
-    decision_now = current_decision() if callable(current_decision) else None
+    decision_now = None
+    for name in ("display_quarter_decision", "current_quarter_decision"):
+        reader = getattr(coordinator, name, None)
+        decision_now = reader() if callable(reader) else None
+        if isinstance(decision_now, QuarterDecision):
+            break
     if isinstance(decision_now, QuarterDecision):
         report["quarter_decision"] = decision_view(decision_now)
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)

@@ -6480,6 +6480,10 @@ DECISION_MODEL_SELF_CONSUME: Final = "model_self_consume"
 # Plan-side reason (a value of the held plan's ``reasons`` dict) for a hold
 # modelled as self-consumption because it cannot be executed now.
 HOLD_NOT_EXECUTABLE: Final = "hold_not_executable"
+#: Row and decision reason of a planned hold that is not executed because it is
+#: worth nothing (not worthy, nothing to protect) or the write gate refused it:
+#: holding earns nothing, the battery covers the house.
+HOLD_NOT_EXECUTED_NO_BENEFIT: Final = "hold_not_executed_no_benefit"
 # Display margin above the executed floor within which a hold stays a hold.
 FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 
