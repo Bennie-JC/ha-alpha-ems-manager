@@ -78,6 +78,12 @@ measured verdict. For each closed day the ratio `lp_over_actual_plus_addback` co
 LP load with the realised base load plus the flex add-back. The block reports
 `days_requested`, `days_valid` (rows with a ratio), `ratio_mean`, `ratio_median`, the
 `tolerance` (1.0 +/- 0.05, tunable constant `DOUBLE_COUNT_TOLERANCE`), `verdict` and `reason`.
+It also reports `days_needed` (the minimum of valid days), `rejections` (counts of closed days
+without a ratio per reason: `no_actual`, `no_plan`, `immature_addback`,
+`non_positive_denominator`), `dominant_rejection` (the most frequent reason, `null` when none)
+and `provisional_verdict`: with 1 or 2 valid days the same median rule gives `consistent` or
+`suspect` as a labelled provisional reading, otherwise `null`. `verdict` and `reason` never
+change because of it; a provisional reading is diagnostics only and no control reads it.
 
 Coverage rule: a day gives a row when at least `ALIGNMENT_MIN_COVERAGE_QUARTERS` (88 of 96,
 scaled to 85 of 92 and 92 of 100 on DST days) quarters are present in both the LP series and
