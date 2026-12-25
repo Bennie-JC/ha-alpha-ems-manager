@@ -51,6 +51,9 @@ from .const import (
     BOILER_HEAT_KWH_EL_PER_K_MIN,
     BOILER_HEATUP_BANDS_KEY,
     BOILER_LEGIONELLA_EXTRA_KWH,
+    BOILER_LEGIONELLA_LEARNED_KEY,
+    BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    BOILER_LEGIONELLA_LEARNED_MIN_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_LOSS_PER_STEP_MAX,
@@ -637,6 +640,29 @@ def _learned_heat_pump_kw(coordinator: Any) -> float | None:
     return float(value) if math.isfinite(value) and value > 0 else None
 
 
+def learned_legionella_kwh(coordinator: Any) -> float | None:
+    """Learned electric energy (kWh) of a legionella cycle, ``None`` when unknown."""
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = (
+        extra.get(BOILER_LEGIONELLA_LEARNED_KEY) if isinstance(extra, dict) else None
+    )
+    value = entry.get("kwh") if isinstance(entry, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return min(
+        max(float(value), BOILER_LEGIONELLA_LEARNED_MIN_KWH),
+        BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    )
+
+
+def legionella_extra_kwh(coordinator: Any) -> float:
+    """Planned electric legionella energy: learned when known, else the default."""
+    learned = learned_legionella_kwh(coordinator)
+    return BOILER_LEGIONELLA_EXTRA_KWH if learned is None else learned
+
+
 def _learned_element_peak_kw(coordinator: Any) -> float | None:
     """Measured element peak (kW) of the boiler, ``None`` when unknown."""
     extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
@@ -828,7 +854,7 @@ def _boiler_build(
     )
     # The extra energy is electric: the buffer model counts thermal draw, so
     # it is scaled by the heating COP the LP uses at the ambient temperature.
-    extra_th = BOILER_LEGIONELLA_EXTRA_KWH * cop_heating(
+    extra_th = legionella_extra_kwh(coordinator) * cop_heating(
         BOILER_AMBIENT_C, DEFAULT_COP_HEATING
     )
     for i in due_steps:
@@ -913,6 +939,11 @@ def boiler_legionella_report(
         "peak_c": _tracker(coordinator).peak_c,
         "window_count": len(_tracker(coordinator).windows),
         "by_step": inputs.legionella_by_step if inputs else None,
+        "extra_kwh": {
+            "learned": learned_legionella_kwh(coordinator),
+            "default": BOILER_LEGIONELLA_EXTRA_KWH,
+            "used": legionella_extra_kwh(coordinator),
+        },
     }
 
 
