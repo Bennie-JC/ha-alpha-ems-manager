@@ -303,7 +303,7 @@ def test_write_site_ids_match_the_writers_driven_here():
     for module, func, site in (
         ("boiler_write.py", "async_write_boiler_setpoint", "_call_set_temperature"),
         ("airco_write.py", "async_write_airco_setpoint", "async_write_airco_setpoint"),
-        ("easee_write.py", "async_write_ev_limit", "async_write_ev_limit.call"),
+        ("easee_write.py", "async_write_ev_limit", "_call_limit"),
     ):
         assert f"{module}::{site}::async_call" in listed
         assert callable(
