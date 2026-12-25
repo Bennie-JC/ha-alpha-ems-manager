@@ -174,21 +174,110 @@ def test_missing_past_days_are_newest_first_within_retention(retention: int) -> 
     assert len(days) == min(retention, 30)
 
 
-def test_the_coordinator_resolves_the_frank_current_price_entity() -> None:
+def _coordinator(frank_entry_id: str | None):
     from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 
     coord = object.__new__(AlphaEmsCoordinator)
     coord.hass = MagicMock()
-    coord.config = SimpleNamespace(frank_entry_id="frank1")
-    capability = SimpleNamespace(current_price_entity_id=ENTITY)
+    coord.config = SimpleNamespace(frank_entry_id=frank_entry_id)
+    return coord
+
+
+def _wired_run(coord: Any, recorder: _Recorder):
+    """Run the backfill with the coordinator's real wiring callbacks."""
+    hass = SimpleNamespace(config=SimpleNamespace(components={"recorder"}))
+    store = _store()
+    job = bf.PriceBackfill(
+        hass,
+        store,
+        coord._backfill_entity_id,
+        blocked_reason=coord._backfill_blocked_reason,
+        now=lambda: NOW,
+    )
+    with (
+        patch("homeassistant.components.recorder.get_instance", return_value=recorder),
+        patch("asyncio.sleep", new=_nosleep),
+    ):
+        added = asyncio.run(job.async_run())
+    return job, added, store
+
+
+def test_the_supplier_sensor_is_withheld_and_the_reason_names_the_cause() -> None:
+    """AC-3: a Frank entry never feeds the backfill; the reason is the new one."""
+    coord = _coordinator("frank1")
+    recorder = _Recorder(_rows(_past(3)))
     with patch(
-        "custom_components.alpha_ems_manager.coordinator.discover_frank",
-        return_value=capability,
+        "custom_components.alpha_ems_manager.coordinator.discover_frank"
     ) as discover:
-        assert coord._backfill_entity_id() == ENTITY
-    assert discover.call_args.args[1] == "frank1"
-    coord.config = SimpleNamespace(frank_entry_id=None)
+        job, added, store = _wired_run(coord, recorder)
     assert coord._backfill_entity_id() is None
+    assert added == 0
+    assert recorder.calls == []
+    assert discover.call_count == 0
+    assert job.reason == bf.REASON_SUPPLIER_SERIES_NOT_MARKET
+    assert job.reason != bf.REASON_NO_HISTORY
+    assert all(
+        (d := store.get_day(day)) is None or d.source != bf.PRICE_DAY_SOURCE_BACKFILL
+        for day in _past(3)
+    )
+
+
+def test_without_a_frank_entry_the_reason_stays_no_history() -> None:
+    coord = _coordinator(None)
+    job, added, _ = _wired_run(coord, _Recorder(_rows(_past(3))))
+    assert added == 0
+    assert job.reason == bf.REASON_NO_HISTORY
+
+
+def test_a_consumer_priced_series_stored_as_market_is_taxed_twice() -> None:
+    """AC-1/AC-2: why the Frank sensor is withheld (characterisation).
+
+    The price cross-check compares the sensor with the all-in import price, so
+    the sensor is a consumer price. All numbers are invented: energy tax 0.10,
+    VAT 21 %. A consumer-shaped hourly series stored through the backfill and
+    priced by the all-in service lands above the true all-in price: markup, tax
+    and VAT are counted twice. No public documentation could be read here
+    (no web access), so the unclear case takes the safe side: the guard stays.
+    """
+    from custom_components.alpha_ems_manager.ems.prices.quarters import (
+        MARKET_TZ,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.all_in import (
+        AllInPriceService,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        TariffOptions,
+    )
+
+    day = TODAY - timedelta(days=1)
+    options = TariffOptions(rules_from=date(2026, 1, 1), energy_tax_eur_kwh=0.10)
+    quarters = market_day_quarters(day)
+    market = [0.05] * len(quarters)
+    true_import = AllInPriceService.quarters(market, quarters, options, MARKET_TZ)
+    consumer = true_import[0].import_price
+    means = {q.replace(minute=0): consumer for q in quarters}
+    built = bf.build_backfill_day(day, means)
+    assert built is not None
+    stored = [p for _, p in built.prices]
+    priced = AllInPriceService.quarters(stored, quarters, options, MARKET_TZ)
+    assert priced[0].import_price > consumer * 1.21
+    assert priced[0].import_price > true_import[0].import_price + 0.10
+
+
+def test_put_day_never_replaces_a_complete_day_in_the_backfill() -> None:
+    """AC-5: a complete stored day survives a backfill run."""
+    store = _store()
+    day = TODAY - timedelta(days=1)
+    keep = PriceDay(
+        day=day,
+        source="entsoe",
+        prices=tuple((q, 0.5) for q in market_day_quarters(day)),
+        complete=True,
+    )
+    assert store.put_day(keep, NOW)
+    _run(store, _Recorder(_rows(_past(2))))
+    got = store.get_day(day)
+    assert got is not None and got.source == "entsoe"
 
 
 def test_an_unexpected_error_never_escapes_the_background_task() -> None:

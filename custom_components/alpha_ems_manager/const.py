@@ -22,7 +22,7 @@ DEFAULT_INSTANCE_NAME: Final = "Alpha EMS"
 # ``select`` joins ``sensor`` in Phase 4. It is the integration's first
 # writable entity, and it writes only to this integration's own runtime
 # state -- never to a battery.
-PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch"]
+PLATFORMS: Final = ["sensor", "select", "binary_sensor", "switch", "number", "time"]
 
 # --- Learning resolution ------------------------------------------------------
 
@@ -249,6 +249,7 @@ EMS_STORE_SAVE_DELAY: Final = 30
 EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
 BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
 AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
+ROOM_CONTROL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.room_control"
 OUTAGE_APPROVAL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.outage_approval"
 EV_SESSIONS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_sessions"
 EV_SESSIONS_STORAGE_VERSION: Final = 1
@@ -275,6 +276,7 @@ LAST_RELOAD_REASON_DATA_KEY: Final = f"{DOMAIN}_last_reload_reason"
 #: In-memory hand-over of the coordinator of an unloaded entry that kept a
 #: financial reserve raise, so ``async_remove_entry`` can release it.
 PENDING_RELEASE_DATA_KEY: Final = f"{DOMAIN}_pending_release"
+PENDING_BOILER_RELEASE_KEY: Final = f"{DOMAIN}_pending_boiler_release"
 
 #: Own file for the published day-ahead price days (one document per entry).
 PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
@@ -343,7 +345,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
 #: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 13
+CONFIG_ENTRY_MINOR_VERSION: Final = 14
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -819,6 +821,8 @@ CONF_ENERGY_PREFILL_SOURCES: Final = "energy_prefill_sources"
 #: entry version is not bumped. Planning is **off** by default.
 CONF_EV_PLANNING_ENABLED: Final = "ev_planning_enabled"
 CONF_EV_CHARGER_ENTITY: Final = "ev_charger_entity"
+#: Optional entity the charger's present per-phase limit is read back from.
+CONF_EV_LIMIT_READBACK_ENTITY: Final = "ev_limit_readback_entity"
 CONF_EV_DEPARTURE_TIME: Final = "ev_departure_time"
 #: Optional charger window in local time (both set to apply; see ems/ev/const.py).
 CONF_EV_WINDOW_START: Final = "ev_window_start"
@@ -835,6 +839,10 @@ DEFAULT_EV_PLANNING_ENABLED: Final = False
 #: Advanced option: switches on the separate EV shadow joint solve (battery,
 #: boiler, EV, export). Off by default, stored only when the EV options page is
 #: saved, and never read by the EV write gate (``ev_write_allowed``).
+#: Optional car-integration charge limit entity and the explicit target override
+#: (same keys as ``ems/ev/const.py``, which the planner reads).
+CONF_EV_CHARGE_LIMIT_ENTITY: Final = "ev_charge_limit_entity"
+CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
 CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
 DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
@@ -1317,6 +1325,26 @@ CONF_AIRCO_DEVICE: Final = "airco_device"
 CONF_AIRCO_DEVICES: Final = "airco_devices"
 DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 
+#: Climate rooms: a list of dicts (see ``ems/execution/rooms.py``). Empty means
+#: the airco units come from ``airco_devices`` (one synthetic room per unit).
+CONF_ROOMS: Final = "rooms"
+#: Minutes a manual change blocks automatic control of its room.
+CONF_ROOM_OVERRIDE_MINUTES: Final = "room_override_minutes"
+DEFAULT_ROOM_OVERRIDE_MINUTES: Final = 120
+MAX_ROOM_OVERRIDE_MINUTES: Final = 1440
+ROOM_STAGE_OFF: Final = "off"
+ROOM_STAGE_SHADOW: Final = "shadow"
+ROOM_STAGE_ACTIVE: Final = "active"
+ROOM_STAGES: Final = (ROOM_STAGE_OFF, ROOM_STAGE_SHADOW, ROOM_STAGE_ACTIVE)
+DEFAULT_ROOM_STAGE: Final = ROOM_STAGE_SHADOW
+ROOM_MODE_HEAT: Final = "heat"
+ROOM_MODE_COOL: Final = "cool"
+ROOM_MODE_AUTO: Final = "auto"
+ROOM_MODES: Final = (ROOM_MODE_AUTO, ROOM_MODE_HEAT, ROOM_MODE_COOL)
+DEFAULT_ROOM_MODE: Final = ROOM_MODE_AUTO
+DEFAULT_ROOM_COMFORT_C: Final = 21.0
+DEFAULT_ROOM_AWAY_C: Final = 17.0
+
 #: Optional weather entities (``weather`` domain): the primary forecast source
 #: and a second one. Nothing reads them yet. The maximum forecast ages are fixed
 #: constants (hours), not options.
@@ -1367,6 +1395,19 @@ DEFAULT_BOILER_POWER_MAX_KW: Final = 2.0
 DEFAULT_BOILER_VOLUME_L: Final = 200
 DEFAULT_BOILER_T_MIN_C: Final = 45
 DEFAULT_BOILER_T_MAX_C: Final = 60
+#: Boiler LP: heat stored above the efficient band costs extra electricity.
+#: The factor is the extra electricity share per K above the band, a default
+#: from the typical heat-pump COP loss of about 3 % per K of sink temperature;
+#: a confident learned value (``high / low - 1`` of the band heat-up values)
+#: replaces it.
+BOILER_EFFICIENT_BAND_C: Final = 55.0
+# Seconds after an own boiler write during which the read-back setpoint is not
+# compared (the cloud attribute can lag behind the write).
+BOILER_READBACK_GRACE_S: Final = 300.0
+BOILER_ABOVE_BAND_DEFAULT_FACTOR: Final = 0.03
+#: Minimum confidence of both learned band values before the learned above-band
+#: factor replaces the default.
+BOILER_ABOVE_BAND_MIN_CONFIDENCE: Final = 0.5
 MIN_BOILER_POWER_MAX_KW: Final = 0.5
 MAX_BOILER_POWER_MAX_KW: Final = 10.0
 MIN_BOILER_VOLUME_L: Final = 50
@@ -1379,6 +1420,14 @@ BOILER_LEGIONELLA_MIN_C: Final = 60.0
 #: Estimated extra thermal energy of the device's own legionella run, planned
 #: on its due day so the LP pre-heats in the cheapest or sunniest steps.
 BOILER_LEGIONELLA_EXTRA_KWH: Final = 1.6
+#: Heat per electric kWh of the resistive element (legionella steps): 1 kWh
+#: electric gives 1 kWh heat, unlike the heat pump's ambient-dependent COP.
+BOILER_ELEMENT_EFFICIENCY: Final = 1.0
+#: Clamp (kWh, electric) of the learned legionella cycle energy.
+BOILER_LEGIONELLA_LEARNED_MIN_KWH: Final = 0.5
+BOILER_LEGIONELLA_LEARNED_MAX_KWH: Final = 6.0
+#: Number of newest complete cycles whose median is learned.
+BOILER_LEGIONELLA_LEARNED_CYCLES: Final = 3
 #: ``heat_up_reason`` attribute value while the plan horizon holds the due day.
 BOILER_HEAT_UP_REASON_LEGIONELLA: Final = "legionella"
 BOILER_LOSS_PER_STEP: Final = 0.002
@@ -1390,6 +1439,12 @@ BOILER_DRAW_TH_FLOOR_KWH: Final = 0.5
 BOILER_DRAW_TH_CAP_KWH: Final = 12.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
+#: Boiler temperature filter: a sample further than this from the median of the
+#: accepted samples is held back, until ``BOILER_TEMP_FILTER_SAMPLES``
+#: consecutive held-back samples agree within ``BOILER_TEMP_AGREE_K``.
+BOILER_TEMP_JUMP_K: Final = 8.0
+BOILER_TEMP_FILTER_SAMPLES: Final = 3
+BOILER_TEMP_AGREE_K: Final = 2.0
 STEERING_OPTIONS: Final = (
     STEERING_EMS_LP,
     STEERING_ALPHAESS_OWN,
@@ -3242,6 +3297,11 @@ ROI_UNAVAILABLE_REASONS: Final = (
 CONF_GRID_CHARGE_BUDGET_KWH: Final = "grid_charge_budget_kwh"
 #: Optional site export limit, in kW at the meter. Empty means no limit.
 CONF_MAX_EXPORT_KW: Final = "max_export_kw"
+#: Optional grid connection value per phase, in A (three phases). Empty means no
+#: per-phase limit. Only the shadow joint solve reads it; the executed LP never does.
+CONF_GRID_CONNECTION_A_PER_PHASE: Final = "grid_connection_a_per_phase"
+#: Assumed phase voltage that turns the connection value into a kW limit.
+GRID_PHASE_VOLTAGE_V: Final = 230.0
 DEFAULT_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MIN_GRID_CHARGE_BUDGET_KWH: Final = 0.0
 MAX_GRID_CHARGE_BUDGET_KWH: Final = 50.0
@@ -3287,6 +3347,8 @@ SENSOR_EV_CHARGE_PLAN: Final = "ev_charge_plan"
 SENSOR_EV_EXPECTED_COST: Final = "ev_expected_cost"
 SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE: Final = "ev_expected_soc_at_departure"
 SENSOR_EV_DECISION_REASON: Final = "ev_decision_reason"
+#: One combined EV status (#3952): six states, plan attributes.
+SENSOR_EV_STATUS: Final = "ev_status"
 
 #: Entity key. The per-quarter LP plan for charts (#530); its ``quarters``
 #: attribute is too large for the recorder and is excluded from it.
@@ -6306,7 +6368,6 @@ BOILER_SETPOINT_MAX_C: Final = 60.0
 #: the order in which the sources are tried, an optional user-requested ENTSO-E
 #: token (a secret: never logged, never put in diagnostics) and the number of
 #: days of price history to keep (0 = unlimited).
-CONF_OWN_PRICE_SOURCE_ENABLED: Final = "own_price_source_enabled"
 CONF_OWN_PRICE_SOURCE_ORDER: Final = "own_price_source_order"
 CONF_ENTSOE_TOKEN: Final = "entsoe_token"
 CONF_PRICE_RETENTION_DAYS: Final = "price_retention_days"
@@ -6343,7 +6404,6 @@ PRICE_SOURCES: Final = (
     PRICE_SOURCE_ENERGYCHARTS,
     PRICE_SOURCE_ENTSOE,
 )
-DEFAULT_OWN_PRICE_SOURCE_ENABLED: Final = True
 DEFAULT_OWN_PRICE_SOURCE_ORDER: Final = (
     PRICE_SOURCE_NORDPOOL,
     PRICE_SOURCE_ENERGYCHARTS,
@@ -6429,11 +6489,22 @@ DECISION_MODEL_SELF_CONSUME: Final = "model_self_consume"
 # Plan-side reason (a value of the held plan's ``reasons`` dict) for a hold
 # modelled as self-consumption because it cannot be executed now.
 HOLD_NOT_EXECUTABLE: Final = "hold_not_executable"
+#: Row and decision reason of a planned hold that is not executed because it is
+#: worth nothing (not worthy, nothing to protect) or the write gate refused it:
+#: holding earns nothing, the battery covers the house.
+HOLD_NOT_EXECUTED_NO_BENEFIT: Final = "hold_not_executed_no_benefit"
 # Display margin above the executed floor within which a hold stays a hold.
 FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 
 #: Key of the learned boiler power levels in ``LearnedState.extra``.
 BOILER_POWER_LEVELS_KEY = "boiler_power_levels"
+
+#: Key of the learned legionella cycle energy in ``LearnedState.extra``.
+BOILER_LEGIONELLA_LEARNED_KEY = "boiler_legionella_learned"
+
+#: Key of the learned boiler heat-up values per temperature band in
+#: ``LearnedState.extra``.
+BOILER_HEATUP_BANDS_KEY = "boiler_heatup_bands"
 
 #: Key of the learned boiler thermal values in ``LearnedState.extra``.
 BOILER_THERMAL_KEY = "boiler_thermal"

@@ -50,6 +50,8 @@ from .forecast_helpers import NORMAL, frozen, local
 from .frank_capture import SYNTHETIC_FEED_IN_ADJUSTMENT, synthetic_day
 from .test_price_capability import TOMORROW, drive
 
+pytestmark = pytest.mark.usefixtures("supplier_price_path")
+
 
 async def download(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
     """Return the price block of a diagnostics download, on the driven day.

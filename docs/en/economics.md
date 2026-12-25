@@ -454,7 +454,7 @@ Whether you need a floor depends on your contract. The law sets a minimum of not
 
 ## Price sources: terms of use and the ENTSO-E token
 
-The optional own price source (off by default, `own_price_source_enabled`) fetches day-ahead prices from public sources. The order is set in `own_price_source_order`: **Nord Pool** first, **Energy-Charts** as the fallback. **ENTSO-E** is optional and is only used with your own token.
+The own price source (always on) fetches day-ahead prices from public sources. The order is set in `own_price_source_order`: **Nord Pool** first, **Energy-Charts** as the fallback. **ENTSO-E** is optional and is only used with your own token.
 
 - **Attribution:** Energy-Charts data comes from Fraunhofer ISE. Keep the attribution "Energy-Charts (Fraunhofer ISE)" wherever you republish those prices.
 - **Licence:** Energy-Charts data is licensed under CC BY 4.0. Check the provider's current terms before reuse: [Energy-Charts](https://www.energy-charts.info/). Nord Pool and ENTSO-E have their own terms of use ([Nord Pool](https://www.nordpoolgroup.com/), [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/)); check the provider's current terms. This page makes no legal claim.

@@ -39,6 +39,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
+    GRID_PHASE_VOLTAGE_V,
     MIN_LEARNED_STANDBY_CONFIDENCE,
 )
 from .ems.assets.airco import AircoLoad
@@ -68,7 +69,11 @@ from .ems.insight.decision_benefit import (
     decision_benefit,
     holding_payload,
 )
-from .ems.insight.self_consumption_compare import StrategyResult, lp_result
+from .ems.insight.self_consumption_compare import (
+    StrategyResult,
+    lp_result,
+    simulate_self_consumption,
+)
 from .ems.insight.wear_exposure import cycles_per_year_estimate
 from .ems.optimizer.margins import (
     charge_net_benefit_eur,
@@ -150,6 +155,10 @@ class AircoInputs:
     cop_cooling: CopParams | None = None
     # Solar gain: degrees C per step at peak PV; runtime default, nothing sets it.
     solar_gain_c_per_step: float = 0.0
+    # Comfort band: one value (scalar) or one per step; ``None`` keeps the
+    # ``AircoLoad`` default band (20-24 C).
+    t_min_c: float | tuple[float, ...] | None = None
+    t_max_c: float | tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -170,6 +179,10 @@ class BoilerInputs:
     power_max_kw_by_step: tuple[float, ...] | None = None
     # Learned electric kWh per K in heat-pump mode; ``None`` keeps the COP formula.
     heat_kwh_el_per_k: float | None = None
+    # Learned extra electricity share per K above the band; ``None`` keeps the default.
+    above_band_factor: float | None = None
+    # Steps heated by the resistive element (efficiency 1.0); empty = none.
+    element_steps: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -250,6 +263,8 @@ class BridgeSnapshot:
     airco: AircoInputs | None = None
     # Every airco unit; when set it takes the place of ``airco`` (one load each).
     aircos: tuple[AircoInputs, ...] = ()
+    # Room id per entry of ``aircos`` (same order); empty without rooms.
+    airco_room_ids: tuple[str, ...] = ()
     # Shadow-only boiler input; None (default) means no boiler.
     boiler: BoilerInputs | None = None
     # Aligned with ``import_prices``: True for a quarter filled from the local
@@ -1141,19 +1156,44 @@ def shadow_pv_only_problem(problem: Problem) -> Problem:
     return replace(problem, pv_only_charge=(True,) * problem.steps)
 
 
+def phase_limit_from_amps(
+    amps: Any, voltage_v: float = GRID_PHASE_VOLTAGE_V
+) -> tuple[float, float, float] | None:
+    """Per-phase kW limit ``(A x V) / 1000`` for three phases; ``None`` if unset.
+
+    Empty, non-numeric, non-finite or non-positive values give ``None`` (no
+    limit, today's behaviour).
+    """
+    if amps is None or isinstance(amps, bool):
+        return None
+    try:
+        value = float(amps)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    kw = value * voltage_v / 1000.0
+    return (kw, kw, kw)
+
+
 def shadow_joint_problem(
     base: Problem,
     ev_spec: Any,
     phases: tuple[int, ...] | None = None,
     max_import_kw: float | None = None,
+    phase_limit_kw: Sequence[float] | None = None,
 ) -> Problem:
     """EV-free ``base`` (boiler already in its loads) plus the shadow EV spec.
 
     For the shadow solve only; ``base`` is not touched and the boiler load is
-    reused as the executed path built it.
+    reused as the executed path built it. ``phase_limit_kw`` fills the phase
+    rows of the shadow problem; boiler and airco ``load_phases`` stay ``None``
+    (an explicit assumption: their load counts in full on every phase).
     """
     if max_import_kw is not None:
         base = replace(base, max_import_kw=max_import_kw)
+    if phase_limit_kw is not None:
+        base = replace(base, phase_limit_kw=tuple(phase_limit_kw))
     return JointProblemBuilder(base).add_ev(ev_spec, phases=phases).build()
 
 
@@ -1178,6 +1218,11 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
     """One ``BoilerBufferLoad``; ``None`` when inputs are missing or invalid."""
     if boiler is None or len(boiler.t_amb_c) < steps or len(boiler.draw_kwh_th) < steps:
         return None
+    extra = (
+        {}
+        if boiler.above_band_factor is None
+        else {"above_band_factor": boiler.above_band_factor}
+    )
     try:
         return BoilerBufferLoad(
             steps=steps,
@@ -1198,6 +1243,8 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
                 else tuple(boiler.power_max_kw_by_step[:steps])
             ),
             heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
+            element_steps=boiler.element_steps,
+            **extra,
         )
     except ValueError:
         return None
@@ -1231,6 +1278,21 @@ def _airco_load(
         cop["cop_heating_params"] = airco.cop_heating
     if airco.cop_cooling is not None:
         cop["cop_cooling_params"] = airco.cop_cooling
+    band: dict[str, Any] = {}
+    lows, highs = airco.t_min_c, airco.t_max_c
+    if lows is not None and highs is not None:
+        if isinstance(lows, (int, float)) and isinstance(highs, (int, float)):
+            band = {"t_min_c": float(lows), "t_max_c": float(highs)}
+        elif (
+            not isinstance(lows, (int, float))
+            and not isinstance(highs, (int, float))
+            and len(lows) >= steps
+            and len(highs) >= steps
+        ):
+            band = {
+                "t_min_by_step": tuple(lows[:steps]),
+                "t_max_by_step": tuple(highs[:steps]),
+            }
     return AircoLoad(
         steps=steps,
         t_out_c=t_out,
@@ -1244,6 +1306,7 @@ def _airco_load(
         cool_allowed=tuple(t > airco.cool_above_c for t in t_out),
         gain_c=_solar_gain(pv_kwh, airco.solar_gain_c_per_step, steps),
         name=name,
+        **band,
         **cop,
     )
 
@@ -1257,11 +1320,13 @@ class JointDevice:
     - EV phases: the ``ev_phases`` option. 3 gives ``(0, 1, 2)``; 1 or 2 do not
       say which phase the charger sits on, so ``None`` (the load counts in full
       on every phase, the conservative choice).
-    - Boiler and airco phases: no option, so ``None``.
+    - Boiler and airco phases: no option, so ``None``. This is a deliberate
+      assumption (the load counts in full on every phase), not a gap.
     - Comfort rows are energy rows (kWh by step). No kWh source exists; the
       temperature limits are enforced inside the load modules. Always empty.
-    - Phase rows only bind when ``Problem.phase_limit_kw`` is set. No option or
-      snapshot field supplies it today: a gap that needs a separate decision.
+    - Phase rows only bind when ``Problem.phase_limit_kw`` is set. Only the
+      shadow joint solve sets it, from ``grid_connection_a_per_phase`` (see
+      ``phase_limit_from_amps``); the executed problem never carries it.
     """
 
     kind: str
@@ -1280,6 +1345,11 @@ def ev_phase_indices(ev_phases: Any) -> tuple[int, ...] | None:
 _KIND_ORDER = {"airco": 0, "boiler": 1, "ev": 2}
 
 
+def airco_load_name(index: int) -> str:
+    """Load name of the ``index``-th planned airco (legacy: airco, airco_2)."""
+    return "airco" if index == 0 else f"airco_{index + 1}"
+
+
 def snapshot_devices(
     snap: BridgeSnapshot, steps: int, pv: Sequence[float] | None
 ) -> list[JointDevice]:
@@ -1287,7 +1357,7 @@ def snapshot_devices(
     units = snap.aircos or ((snap.airco,) if snap.airco is not None else ())
     devices: list[JointDevice] = []
     for i, unit in enumerate(units):
-        name = "airco" if i == 0 else f"airco_{i + 1}"
+        name = airco_load_name(i)
         load = _airco_load(unit, steps, pv, name)
         if load is not None:
             devices.append(JointDevice("airco", load))
@@ -1344,6 +1414,16 @@ class JointProblemBuilder:
             changes["comfort"] = (
                 *problem.comfort,
                 *(c for d in ordered for c in d.comfort),
+            )
+        ev_steps = [
+            tuple(bool(a) for a in d.load.spec.allowed)
+            for d in ordered
+            if d.kind == "ev"
+        ]
+        if ev_steps:
+            n = problem.steps
+            changes["discharge_house_only_steps"] = tuple(
+                any(t < len(a) and a[t] for a in ev_steps) for t in range(n)
             )
         return replace(problem, **changes)
 
@@ -1585,21 +1665,6 @@ def plan_holds(problem: Problem, plan: PlanResult) -> bool:
     )
 
 
-def plain_self_consumption_problem(problem: Problem) -> Problem:
-    """The same problem without holding: plain self-consumption to the reserve.
-
-    Only the arbitrage block (PV-only charging, no battery export) and a zero
-    hold threshold change. Prices, efficiency, wear, terminal value and every
-    floor stay as they are, so the reserve is not lowered.
-    """
-    return replace(
-        problem,
-        block_arbitrage=True,
-        block_arbitrage_steps=None,
-        hold_threshold_eur_kwh=0.0,
-    )
-
-
 def _action_cost(name: str, r: StrategyResult) -> ActionCost:
     return ActionCost(
         name,
@@ -1621,21 +1686,24 @@ def holding_benefit_report(
 ) -> dict[str, object] | None:
     """The ``what_if.holding`` payload, or ``None`` when the plan does not hold.
 
-    The one extra solve runs only for a holding plan; a failed or non-optimal
-    solve gives ``None`` (no key) rather than a guess. Both plans are valued by
-    the same accountant on the same ``problem`` prices.
+    The reference is plain self-consumption simulated directly (PV to load and
+    battery, battery discharged straight into the house, no trading), with the
+    flexible loads of ``plan.loads`` as given. It is not a second LP solve: an
+    LP would defer discharge to the same expensive hours and show about 0.
+    ``solve`` and ``time_limit_s`` are accepted for existing callers and unused.
+    Both plans are valued by the same accountant on the same ``problem`` prices.
     """
     if not plan_holds(problem, plan):
         return None
-    run = solve or solve_joint
     try:
-        plain = run(plain_self_consumption_problem(problem), time_limit_s=time_limit_s)
-        if plain.raw is None or plain.raw.status != "Optimal":
-            return None
+        flex = [
+            sum(float(series[t]) for series in plan.loads.values()) * problem.step_h
+            for t in range(problem.steps)
+        ]
         held = lp_result(problem, plan.raw, soc_value_eur_kwh)
-        alt = lp_result(problem, plain.raw, soc_value_eur_kwh)
+        alt = simulate_self_consumption(problem, soc_value_eur_kwh, flex)
     except Exception:
-        _LOGGER.debug("holding benefit solve failed", exc_info=True)
+        _LOGGER.debug("holding benefit reference failed", exc_info=True)
         return None
     benefit = decision_benefit(
         _action_cost("holding", held),

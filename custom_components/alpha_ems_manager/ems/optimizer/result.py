@@ -8,7 +8,8 @@ optima they are one of several valid values.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 
 from .model import Problem, RawSolution, build_and_solve
 
@@ -23,6 +24,9 @@ class ObjectiveBreakdown:
     margin_eur: float
     terminal_eur: float
     spill_penalty_eur: float
+    # Cost per load name and "battery" plus the "house" remainder, so the
+    # parts add up to ``total_eur``. Empty without loads.
+    per_load_eur: Mapping[str, float] = field(default_factory=dict)
 
     @property
     def total_eur(self) -> float:
@@ -34,6 +38,15 @@ class ObjectiveBreakdown:
             + self.terminal_eur
             + self.spill_penalty_eur
         )
+
+
+def with_house_remainder(
+    breakdown: ObjectiveBreakdown, parts: Mapping[str, float]
+) -> ObjectiveBreakdown:
+    """Copy of ``breakdown`` whose per-load parts plus ``house`` equal ``total_eur``."""
+    kept = {k: float(v) for k, v in parts.items() if k != "house"}
+    kept["house"] = breakdown.total_eur - sum(kept.values())
+    return replace(breakdown, per_load_eur=kept)
 
 
 @dataclass(frozen=True)
@@ -135,6 +148,8 @@ class PlanResult:
             "simultaneous_steps": list(self.simultaneous_steps),
             "loads": {k: list(v) for k, v in self.loads.items()},
         }
+        if self.breakdown.per_load_eur:
+            out["breakdown"]["per_load_eur"] = dict(self.breakdown.per_load_eur)
         if self.comfort_slack_kwh:
             out["comfort_slack_kwh"] = dict(self.comfort_slack_kwh)
         return out
@@ -159,6 +174,8 @@ def to_plan(problem: Problem, raw: RawSolution) -> PlanResult:
         terminal_eur=tv.get("terminal", 0.0),
         spill_penalty_eur=tv.get("spill", 0.0),
     )
+    if raw.per_load_eur:
+        breakdown = with_house_remainder(breakdown, raw.per_load_eur)
     steps = []
     for t in range(problem.steps):
         soc = float(raw.soc_kwh[t])

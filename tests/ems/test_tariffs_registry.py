@@ -658,7 +658,12 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
 
 _SOURCED_CONFIRMED = {
     ("frank-energie", 2027): {"feed_in_markup", "purchase_markup", "fixed_monthly"},
-    ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus", "purchase_markup"},
+    ("zonneplan", 2027): {
+        "feed_in_markup",
+        "feed_in_bonus",
+        "purchase_markup",
+        "feed_in_fee_per_kwh",
+    },
     ("tibber", 2026): {"feed_in_fee_per_kwh"},
     ("tibber", 2027): set(),
     ("anwb-energie", 2026): set(),
@@ -696,7 +701,7 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
 
 
 def test_bundled_data_version_is_twenty():
-    assert load_bundled().data_version == 21
+    assert load_bundled().data_version == 22
 
 
 @pytest.mark.parametrize("with_status", [False, True])

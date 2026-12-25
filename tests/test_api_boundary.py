@@ -203,7 +203,9 @@ def test_an_out_of_range_interval_index_is_never_silently_accepted() -> None:
         if "index_for_start_utc" in path.read_text(encoding="utf-8")
         and path.stem != "storage"
     }
-    assert users == {"coordinator"}
+    # ems_runner joined in #3909 (a3e162d) to index the planned boiler kWh per
+    # quarter; it never records measured intervals, only the coordinator does.
+    assert users == {"coordinator", "ems_runner"}
     coordinator_source = (COMPONENT_DIR / "coordinator.py").read_text(encoding="utf-8")
     assert "REJECT_INTERVAL_OUT_OF_RANGE" in coordinator_source
     assert "if not record.record_interval(" in coordinator_source

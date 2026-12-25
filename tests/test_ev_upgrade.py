@@ -51,7 +51,10 @@ def _ours(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
 
 DASHBOARD_EV_SUFFIXES = {
     "ev_decision_reason",
+    "ev_status",
     "ev_charge_now",
+    "ev_target_soc",
+    "ev_departure_time",
 }
 
 
@@ -130,7 +133,6 @@ async def test_an_older_minor_adds_only_the_steering_key(
     assert not any(permits.values())
     assert options == {
         **OPTIONS,
-        "own_price_source_enabled": True,
         "supplier_id": "frank-energie",
         "contract_id": "dynamic",
         "value_origin": {},
@@ -185,8 +187,23 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
     for entity_id, unique_id in _ours(hass, stored).items():
         if _is_ev(unique_id):
             expected = "off" if entity_id.startswith("switch.") else "unknown"
+            if entity_id.startswith(("number.", "time.")):
+                # The EV target and departure time entities show the stored
+                # option (#3880), not "unknown".
+                assert hass.states.get(entity_id).state not in (
+                    "unavailable",
+                    "unknown",
+                )
+                continue
             if unique_id.endswith("ev_decision_reason"):
                 expected = "disabled"
+            if unique_id.endswith("ev_status"):
+                # Never unknown on an install without an EV (#3952).
+                expected = "not_configured"
+            if unique_id.endswith("ev_target_soc"):
+                expected = "80.0"  # the default target, shown without planning
+            if unique_id.endswith("ev_departure_time"):
+                expected = "07:00:00"  # the default departure time
             assert hass.states.get(entity_id).state == expected
     assert not [c for c in calls if _is_ev(c)]
     assert stored.state.name == "LOADED"
@@ -329,3 +346,80 @@ async def test_expected_ev_need_follows_ev_planning(
     await hass.async_block_till_done()
     expected = {EV_NEED_SUFFIX, *EV_DAY_SUFFIXES} if planning is not True else set()
     assert _plan_unique_ids(hass, stored) - EV_PLAN_SUFFIXES == expected
+
+
+@pytest.mark.parametrize(
+    ("age_minutes", "restored"), [(10, True), (29, True), (30, False), (45, False)]
+)
+async def test_restart_restores_without_writing_and_drops_expired(
+    hass: HomeAssistant,
+    source_entities: None,
+    mock_config_entry: MockConfigEntry,
+    monkeypatch,
+    freezer,
+    age_minutes: int,
+    restored: bool,
+) -> None:
+    """A real setup restores a young persisted entry, drops an old one, never writes."""
+    from datetime import UTC, datetime, timedelta
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems_store import EvWriteStore
+
+    now = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+    freezer.move_to(now)
+    await hass.config.async_set_time_zone(TEST_TIMEZONE)
+    calls: list[dict] = []
+
+    async def record(call) -> None:
+        calls.append(dict(call.data))
+
+    hass.services.async_register("easee", "set_charger_dynamic_limit", record)
+    options = {
+        "ev_control_enabled": True,
+        "ev_control_stage": "live",
+        "ev_charger_device": "synthetic-device-id",
+        "permit_ev": True,
+    }
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
+    mock_config_entry.add_to_hass(hass)
+    await EvWriteStore(hass, mock_config_entry.entry_id).async_save(
+        {
+            "last_written": [10.0],
+            "written_at": (now - timedelta(minutes=age_minutes)).isoformat(),
+        }
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = mock_config_entry.runtime_data.ems_shadow.ev_write
+    assert (state.last_written == 10.0) is restored
+    assert (state.last_written is None) is (not restored)
+    assert calls == []
+
+
+async def test_no_ev_sensor_is_unknown_or_unavailable_after_upgrade_and_restart(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    """An install without an EV never shows an unknown or unavailable EV entity.
+
+    ``stored`` is an upgraded entry without any EV option. Set it up, then
+    reload it (a restart rebuilds the coordinator) and check every EV entity,
+    notably the EV status sensor (#3952), which must say ``not_configured``.
+    """
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(stored.entry_id)
+    await hass.async_block_till_done()
+
+    ev_entities = {
+        entity_id: unique_id
+        for entity_id, unique_id in _ours(hass, stored).items()
+        if _is_ev(unique_id)
+    }
+    assert any(u.endswith("_ev_status") for u in ev_entities.values())
+    for entity_id in ev_entities:
+        state = hass.states.get(entity_id)
+        assert state is not None, entity_id
+        assert state.state not in ("unknown", "unavailable"), entity_id
+        if entity_id == "sensor.alpha_ems_ev_status":
+            assert state.state == "not_configured"

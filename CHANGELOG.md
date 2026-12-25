@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.100]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md). All proof is synthetic; nothing in this release is proven on the installation yet. Install with a full Home Assistant restart. EV, boiler and room control stay in shadow mode unless stated otherwise below: nothing new is sent to the charger, the car, the boiler or an airco. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the managed backup reserve writer.
+
+### Changed behaviour (read first)
+
+- The own price source is always active; the `own_price_source_enabled` option is removed everywhere, and a stored `false` is migrated away. (#3900, #3922)
+- The EV charger current limit can be read back from a configurable source; without a readback the live gate stays blocked with a `readback unavailable` diagnosis. (#3896)
+- The EV charger-level dynamic limit is written instead of the circuit limit. (#3979)
+- The boiler base setpoint is restored when the entry is disabled or removed, and sent as a fallback while the LP is suspended. (#3890, #3910, #3899)
+- The price path never falls back to a supplier (Frank) forecast when the own store cannot price a day. (#3882)
+
+### Added
+
+- EV: status sensor with six states and plan attributes (#3952); executor that waits, starts and stops per plan and replans on new prices or deviation (#3981); 24 h plan horizon from plug-in, no car means no plan (#3976); number and time entities for target SoC and departure time (#3919); the car's charge limit is used as target SoC (#3973); defined fallback for a stale or missing SoC (#3917); adopting or leaving an external running session is defined and shown (#3969); the "charge now" switch survives a restart (#3967); read-only check of the Easee service contract and target device in the diagnostics (#3901); the charger limit is cleared on unload, best effort (#3974); a guard against circuit and max-current Easee services (#3980).
+- Rooms: room datamodel and reader (#3942), comfort band helper (#3954), idempotent migration of `airco_devices` to rooms (#3955), options flow for rooms (#3957), room control blocks and store (#3961), per-room airco inputs and comfort band in the airco LP load, shadow (#3962), per-room gate in the airco write path (#3968), central climate switch and per-room auto switches (#3971), observe manual airco changes and block the room (#3977).
+- Boiler: learned heat-up efficiency per temperature band (#3903), element peak power (#3884), hot-water draw profile per quarter (#3958), legionella extra energy (#3963); the LP prices heat stored above the efficient band (#3873) with the learned factor (#3913); planned kWh per quarter is persisted (#3909); settlement planned against measured per quarter and day in euro (#3918), shown in the day report and diagnostics (#3923); ownership read-back and yield to another writer (#3885); ownership, yield window and last write state in the diagnostics (#3939); shadow plan empty-reason diagnostics (#3898).
+- Optimizer and insight: LP cost allocated per load (#3959); no home-battery discharge into the EV in EV quarters, with a `battery to car` field (#3956); surplus-export missed-value module (#3953); shadow surplus routing rule against the joint solve export (#3975); shadow check whether the executed plan's grid import exceeds the connection limit (#3920).
+- Grid connection: per-phase connection option and `phase_limit_kw` in the planner problem, shadow first. (#3915)
+- Diagnostics: mean forecast load and base-profile evidence in `load_components` (#3895); weather backtest `no_temperature_history` diagnosis and fix (#3960).
+- Tariff catalogue 2027: Zonneplan (#3867) and Tibber (#3888) confirmed from public sources.
+
+### Fixed
+
+- Boiler temperature: single false readings are rejected (median of 3, jump limit). (#3892)
+- Boiler planning: the legionella element is modelled with efficiency 1.0 (#3978); the measured maximum power is used when lower than the setting (#3921); boiler energy is counted once in the LP load series (#3868).
+- EV: the self-reinforcing measured power cap stops after the EMS lowered the limit itself. (#3902)
+- Financial hold: valued against direct discharge (#3964), label compares like with like (#3966), and the plan and dashboard no longer show a hold the write gate refuses or that is worth 0 EUR (#3965).
+- LP load series no longer adds back flex roles on immature learner buckets (#3970); load alignment accepts restart days with enough quarters (#3941).
+- Price watch no longer creates a PriceWatch on Frank entities (#3889); price backfill guards against consumer prices stored as market prices (#3904).
+- Display fix, no effect on planning: `forecast_total_kwh` on the expected house load today and tomorrow sensors now equals the sensor state (whole-day house load incl. EV); the EV-excluded baseline moves to the new `baseline_forecast_total_kwh` attribute. (#3986)
+
+### Tests and CI
+
+- Pins: device load across the 31-12 to 1-1 boundary after 2027-01-01 (#3883); reserve and writer unchanged on `stale_prices` and `no_prices` (#3843).
+- CI: the six aarch64 arm-runner jobs are replaced by a static aarch64 wheel check. (#3972)
+
 ## [1.0.0-beta.99]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.99.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.99.md). Small release on top of beta.98: one fix for the restored financial hold. All proof is synthetic; nothing in this release is proven on the installation yet. Install with a full Home Assistant restart. EV and boiler stay in shadow mode.

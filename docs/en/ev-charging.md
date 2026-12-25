@@ -32,6 +32,8 @@ page, so existing installations keep working unchanged.
 | Net battery size | `ev_battery_kwh` | Usable battery capacity in kWh. |
 | Minimum SoC | `ev_min_soc` | The charge you always want at departure (hard minimum, default 20 %). |
 | Target SoC | `ev_target_soc` | The charge you would like at departure (soft target, default 80 %). |
+| Car charge limit sensor | `ev_charge_limit_entity` | Optional number or sensor of the car integration with the car's own charge limit (percent; a value of 1 or less without a `%` unit counts as a fraction; above 100 is clamped to 100). When readable it is the target SoC, so there is nothing to set per session. When it is set but unreadable, `ev_target_soc` is used and the plan reason is `car_limit_unavailable`. Read only: nothing is ever written to the car. |
+| Use target instead of car limit | `ev_target_soc_override` | Off by default. When on, `ev_target_soc` wins over the car's limit. |
 | Charge limit | `ev_charge_limit` | Highest SoC the plan may charge to (default 100 %). |
 | Charger window | `ev_window_start`, `ev_window_end` | Optional local times. When both are set, the shadow plan schedules charging steps only inside the window (it may run past midnight). With none or only one set there is no window. `ev_shadow` diagnostics show `window_source` (`option` or `none`). A window with too little room gives the `capped` reason. |
 | Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
@@ -39,12 +41,22 @@ page, so existing installations keep working unchanged.
 | Phases | `ev_phases` | One or three phases (default 1). |
 | Charge efficiency | `ev_charge_efficiency` | Share of grid energy that reaches the battery (default 0.9). |
 | Grid import limit | `ev_grid_import_limit_kw` | Optional ceiling for the whole house; the plan stays below it. |
+| Minimum target when SoC unknown | `ev_unknown_soc_min_target` | Optional, off by default. See below. |
+| Wait for a fresh SoC | `ev_unknown_soc_wait_min` | Minutes after plug-in before the fallback below applies (default 30). |
 
 The charger itself is controlled through up to four entities, all optional: a charge
 switch (`ev_charge_switch_entity`), a current number (`ev_current_number_entity`), a power
 number (`ev_power_number_entity`) and a mode select (`ev_mode_select_entity`). Alpha EMS
 picks the finest control the entities allow: current, then power, then plain on/off.
 Suggestions for these entities are offered in the form; you can always change them.
+
+For a charger device (`ev_charger_device`, no generic entities) the EMS verifies each write
+by reading the charger's present per-phase limit back. `ev_limit_readback_entity` (optional,
+on the control targets page) names the entity to read it from: either attributes
+`current_p1`, `current_p2` and `current_p3` in A, or a numeric state in A that applies to all
+phases. Without it the attributes of `ev_charger_entity` are used. When neither gives a limit
+the `ev_shadow` diagnostics show `limit_readback: readback_unavailable` and the live gate
+stays closed (the stage acts as shadow); the shadow plan is still computed.
 
 ### Without a SoC sensor
 
@@ -53,6 +65,14 @@ instead: `ev_manual_kwh` (grid-side kWh to add) or `ev_manual_km` together with
 `ev_kwh_per_100km`. The plan then uses that energy as the need. If the SoC sensor exists but
 is stale, implausible or unavailable, the plan reports it (reason `soc_stale`,
 `soc_implausible` or `soc_unavailable`) and falls back to the manual need when there is one.
+
+Without a manual need, a stale or unavailable SoC gives no plan (and so no charging in live
+mode). With `ev_unknown_soc_min_target` set, the plan first waits `ev_unknown_soc_wait_min`
+minutes after plug-in for a fresh SoC. Once the wait has passed and the SoC is still stale or
+unavailable, it plans towards that minimum target, assuming an empty battery (so it may
+charge more than needed; it never exceeds the target SoC) and needs `ev_battery_kwh`. The
+shadow diagnostics then show `plan_reason` `soc_fallback_min_target` and `need_source`
+`unknown_soc_min_target`. A fresh SoC always wins; with the option off nothing changes.
 
 ---
 
@@ -88,6 +108,16 @@ target SoC or when the cable is removed, and it is off after a restart.
 
 ---
 
+## Target SoC and departure time entities
+
+`number.alpha_ems_ev_target_state_of_charge` (0-100 %) and
+`time.alpha_ems_ev_departure_time` show and set the same options as the EV options form
+(`ev_target_soc` and `ev_departure_time`). A change from the entity is written through the
+options update, so the form shows the new value and the entry reloads once to apply it.
+The form and the entities share one stored value: the last write wins.
+
+---
+
 ## Outage interplay
 
 Outage management has priority over the car. EV charging is allowed only while the outage
@@ -108,7 +138,15 @@ Three sensors show what the plan does (see [Sensors and entities](entities.md)):
 - `sensor.alpha_ems_ev_expected_soc_at_departure`: the SoC the plan reaches at departure.
 - `sensor.alpha_ems_ev_decision_reason`: why the charger is on or off now.
 
-They are unknown while planning is off. Example cards are on the
+One more sensor combines them: `sensor.alpha_ems_ev_status` shows `no_car`, `waiting`,
+`planned`, `charging`, `target_reached` or `fault`, with the planned start, expected end,
+energy needed and expected cost as attributes. A fault carries its reason, including the
+fallback to the minimum target when the car's SoC cannot be read. In `shadow` mode it
+shows the plan only and makes no service call. It is never unknown: it shows
+`not_configured` while planning is off and `no_plan` while planning is on but there is no
+plan yet (the first cycle after a restart, or an EV planning cycle that failed).
+
+The other EV plan sensors are unknown while planning is off. Example cards are on the
 [dashboard page](dashboard.md).
 
 ---
@@ -119,11 +157,31 @@ They are unknown while planning is off. Example cards are on the
   unavailable entity is not trusted; the plan reports the reason instead of guessing.
 - **Conflicts.** If the charger charges when no charge was planned, or someone changes it
   by hand, Alpha EMS does not write over it. After an external change it yields for 4 hours.
+- **A session that is already running.** If the car is already charging when Alpha EMS
+  first sees it (or after a restart) and Alpha EMS has no limit of its own on the charger,
+  the session is **left running** untouched (`session_left_running`, nothing is written).
+  Only when the plan wants a different limit than the charger shows, and the ownership
+  gate allows a write, is the session **adopted** (`session_adopted`) and one write is
+  sent. A session Alpha EMS started itself is never reported as adopted. If the charger
+  limit cannot be read, the session stays left running. The decision is in the diagnostics
+  as `ev_write.session` (`decision`: `none`, `left_running` or `adopted`, plus `since`);
+  it lives in memory only. In the shadow stage it is reported but nothing is sent.
+- **Waiting for authorization.** A car whose charger reports `awaiting_authorization` counts
+  as connected but not charging; the plan reason is `awaiting_authorization` and nothing is
+  written.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.
   A failing call is logged and never retried. When the read-back is unavailable, nothing is
   written.
+- **Unload clears the limit (best effort).** When the integration is unloaded (stop,
+  reload, upgrade) and Alpha EMS wrote a limit to the Easee charger, it tries once, within
+  5 seconds, to clear it, so the car is not throttled until the limit expires. It follows
+  every normal gate (live stage, control enabled, active mode, automatic owner) and never
+  blocks or fails the unload. The generic charger path is not cleared this way.
+- **After a crash or restart.** A written limit expires on the charger after 30 minutes.
+  A restored entry younger than 30 minutes is kept without any write; an older one is
+  dropped. A restored entry is never written at startup.
 
 ---
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from homeassistant.util import dt as dt_util
 
@@ -59,7 +59,7 @@ def _close_background_task(hass, coro, name):
 
 
 class _FakePriceStore(_Async):
-    def __init__(self, *args):
+    def __init__(self, *args, **kwargs):
         pass
 
     async def async_run(self):
@@ -77,10 +77,15 @@ def _setup(doc: dict):
             entry_id="e", async_create_background_task=_close_background_task
         ),
         _backfill_entity_id=None,
+        _backfill_blocked_reason=None,
+        _seed_own_prices=lambda: None,
         _restore_pv_off_claim=lambda: None,
         forecast_error_trend=ErrorTrend(),  # what __init__ creates
         config=SimpleNamespace(
-            own_price_source_enabled=False, has_pv=True, price_retention_days=1
+            own_price_source_order=(),
+            entsoe_token="",
+            has_pv=True,
+            price_retention_days=1,
         ),
         _restore_floor_hold=lambda now: None,
         _restore_diagnostics_counters=lambda: None,
@@ -94,6 +99,10 @@ def _setup(doc: dict):
     with (
         patch.object(coordinator_module, "PriceStore", _FakePriceStore),
         patch.object(coordinator_module, "PriceBackfill", _FakePriceStore),
+        # The own price service is always built; this fake has no hass for it.
+        patch.object(coordinator_module, "async_get_clientsession", MagicMock()),
+        patch.object(coordinator_module, "PriceHttpClient", MagicMock()),
+        patch.object(coordinator_module, "PriceService", MagicMock()),
     ):
         asyncio.run(AlphaEmsCoordinator.async_prepare(coord))
     return coord

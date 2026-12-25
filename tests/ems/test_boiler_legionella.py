@@ -201,3 +201,59 @@ def test_from_dict_garbage_gives_empty_tracker(raw):
     tracker = bl.LegionellaTracker.from_dict(raw)
     assert tracker.last_cycle is None
     assert tracker.windows == []
+
+
+# --- element efficiency (issue 3866) ---
+
+ELEMENT_PARAMS = {**PARAMS, "power_max_kw": 2.0}
+
+
+def _element_load(k, element_steps):
+    return BoilerBufferLoad(
+        steps=N,
+        step_hours=0.25,
+        power_max_kw=2.0,
+        volume_l=200.0,
+        t_min_c=40.0,
+        t_max_c=65.0,
+        start_temp_c=47.0,
+        loss_per_step=0.002,
+        t_amb_c=(15.0,) * N,
+        draw_kwh_th=(0.0,) * N,
+        legionella_by_step=k,
+        element_steps=element_steps,
+    )
+
+
+def test_element_steps_reach_in_seven_quarters_not_the_cop_count():
+    kw = {"start_temp_c": 47.0, "target_c": 60.0, **ELEMENT_PARAMS}
+    assert bl.earliest_reachable_step(element_steps=range(N), **kw) == 7
+    assert bl.earliest_reachable_step(**kw) == 2
+
+
+def test_mixed_mask_uses_cop_before_and_element_after():
+    kw = {"start_temp_c": 47.0, "target_c": 60.0, **ELEMENT_PARAMS}
+    mixed = bl.earliest_reachable_step(element_steps=range(1, N), **kw)
+    assert mixed == 4
+
+
+@pytest.mark.parametrize("k", [1, 2, 3, 4, 5, 6])
+def test_is_reachable_false_before_seven_quarters(k):
+    with pytest.raises(ValueError, match="not reachable"):
+        _element_load(k, range(N))
+
+
+@pytest.mark.parametrize("k", [7, 8, 20])
+def test_is_reachable_true_from_seven_quarters(k):
+    assert _element_load(k, range(N)).is_reachable()
+
+
+def test_helper_agrees_with_buffer_reachability():
+    for mask in (frozenset(), frozenset(range(N)), frozenset(range(10, N))):
+        kw = {"start_temp_c": 47.0, "target_c": 60.0, **ELEMENT_PARAMS}
+        k = bl.earliest_reachable_step(element_steps=mask, **kw)
+        assert k is not None
+        assert _element_load(k, mask).is_reachable()
+        if k > 1:
+            with pytest.raises(ValueError, match="not reachable"):
+                _element_load(k - 1, mask)

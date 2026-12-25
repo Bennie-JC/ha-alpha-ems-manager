@@ -465,7 +465,7 @@ Of je een ondergrens nodig hebt hangt af van je contract. De wet stelt een minim
 
 ## Prijsbronnen: gebruiksvoorwaarden en het ENTSO-E-token
 
-De optionele eigen prijsbron (standaard uit, `own_price_source_enabled`) haalt day-ahead-prijzen op bij openbare bronnen. De volgorde stel je in met `own_price_source_order`: eerst **Nord Pool**, daarna **Energy-Charts** als terugval. **ENTSO-E** is optioneel en wordt alleen gebruikt met je eigen token.
+De eigen prijsbron (altijd aan) haalt day-ahead-prijzen op bij openbare bronnen. De volgorde stel je in met `own_price_source_order`: eerst **Nord Pool**, daarna **Energy-Charts** als terugval. **ENTSO-E** is optioneel en wordt alleen gebruikt met je eigen token.
 
 - **Bronvermelding:** de data van Energy-Charts komt van Fraunhofer ISE. Houd de vermelding "Energy-Charts (Fraunhofer ISE)" aan waar je die prijzen opnieuw publiceert.
 - **Licentie:** Energy-Charts-data valt onder CC BY 4.0. Controleer de actuele voorwaarden van de aanbieder voor hergebruik: [Energy-Charts](https://www.energy-charts.info/). Nord Pool en ENTSO-E hebben eigen gebruiksvoorwaarden ([Nord Pool](https://www.nordpoolgroup.com/), [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/)); controleer de actuele voorwaarden van de aanbieder. Deze pagina doet geen juridische uitspraak.

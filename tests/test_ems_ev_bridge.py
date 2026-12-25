@@ -6,6 +6,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_runner
 
 from .test_ems_shadow_runner import NOW, _coordinator, _view
@@ -153,11 +155,48 @@ def test_stale_soc_without_fallback_is_visible_in_the_shadow():
     assert coord.ems_shadow.ev_plan.diagnostics()["plan_reason"] == "soc_stale"
 
 
+def test_stale_soc_fallback_through_the_runner_after_the_wait():
+    from datetime import UTC, datetime, timedelta
+
+    def cycle(coord, at):
+        asyncio.run(coord.ems_shadow.async_run(coord, at, _view()))
+
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    base = {
+        **OPTS,
+        "ev_soc_entity": "sensor.soc",
+        "ev_battery_kwh": 50.0,
+        "ev_unknown_soc_min_target": 0.5,
+        "ev_unknown_soc_wait_min": 30.0,
+    }
+    for opts, want in (
+        (base, "soc_fallback_min_target"),
+        ({k: v for k, v in base.items() if "unknown" not in k}, "soc_stale"),
+    ):
+        coord, _ = _ev_coordinator("on", opts)
+        coord.hass.states.get.side_effect = _entity_states(
+            {"binary_sensor.stub_charger": ("on", old), "sensor.soc": ("50", old)}
+        )
+        cycle(coord, NOW)  # plug-in seen: the wait starts
+        assert coord.ems_shadow.ev_reason == "soc_stale"
+        cycle(coord, NOW + timedelta(minutes=31))
+        assert coord.ems_shadow.ev_reason == want
+        diag = coord.ems_shadow.ev_plan.diagnostics()
+        assert diag["plan_reason"] == want
+        if want != "soc_stale":
+            assert diag["need_source"] == "unknown_soc_min_target"
+
+
 def _suspended_run(monkeypatch, outage_state):
     """Run one cycle with the LP suspended; return the EV write and boiler spies."""
     from unittest.mock import AsyncMock
 
     coord, _ = _ev_coordinator("on", {**OPTS, "ev_control_stage": "live"})
+    # The charger exposes its limit, so the live gate's read-back is available.
+    coord.hass.states.get.return_value = SimpleNamespace(
+        state="on",
+        attributes={"current": 16.0},
+    )
     coord.data = {"outage": {"state": outage_state}}
     coord.control_mode = "auto"
     coord.own_contexts = MagicMock()
@@ -175,10 +214,125 @@ def test_suspended_confirmed_outage_still_stops_the_ev(monkeypatch):
         ev_write, boiler = _suspended_run(monkeypatch, state)
         ev_write.assert_awaited_once()
         assert ev_write.await_args.args[1].on is False
-        boiler.assert_not_awaited()
+        # Suspended: the boiler gets the TTL fallback only, never an intent.
+        boiler.assert_awaited_once()
+        assert boiler.await_args.kwargs["fallback_only"] is True
 
 
 def test_suspended_without_outage_block_makes_no_ev_write(monkeypatch):
     for state in ("normal", None):
         ev_write, _ = _suspended_run(monkeypatch, state)
         ev_write.assert_not_awaited()
+
+
+def _limit_run(limit_raw, unit, *, soc="50", extra=None):
+    """One runner cycle with a car limit entity; return the shadow and its plan."""
+    from datetime import UTC, datetime
+
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    opts = {
+        **OPTS,
+        "ev_soc_entity": "sensor.soc",
+        "ev_charge_limit_entity": "number.car_limit",
+        "ev_battery_kwh": 50.0,
+        "ev_charge_efficiency": 1.0,
+        **(extra or {}),
+    }
+    coord, _ = _ev_coordinator("on", opts)
+    base = _entity_states(
+        {
+            "binary_sensor.stub_charger": ("on", now),
+            "sensor.soc": (soc, now),
+            "number.car_limit": (limit_raw, now),
+        }
+    )
+
+    def get(entity_id):
+        got = base(entity_id)
+        if got is not None and entity_id == "number.car_limit" and unit:
+            got.attributes = {"unit_of_measurement": unit}
+        return got
+
+    coord.hass.states.get.side_effect = get
+    asyncio.run(coord.ems_shadow.async_run(coord, now, _view()))
+    return coord.ems_shadow
+
+
+def test_car_charge_limit_is_the_target_through_the_runner():
+    # AC-1: limit 80 %, SoC 50 %, 50 kWh battery -> 15 kWh to 80 %.
+    shadow = _limit_run("80", "%", extra={"ev_target_soc": 0.9})
+    assert shadow._ev_spec.soft_target_kwh == pytest.approx(15.0)
+    # A different limit moves the target: the wiring really reads the entity.
+    assert _limit_run("60", "%")._ev_spec.soft_target_kwh == pytest.approx(5.0)
+
+
+def test_car_charge_limit_fraction_and_clamp_through_the_runner():
+    assert _limit_run("0.7", None)._ev_spec.soft_target_kwh == pytest.approx(10.0)
+    # With a % unit, 1 is one percent (below the SoC: nothing to charge).
+    assert _limit_run("1", "%")._ev_spec.soft_target_kwh == 0.0
+    # Above 100 is clamped to 100 %.
+    assert _limit_run("150", "%")._ev_spec.soft_target_kwh == pytest.approx(25.0)
+
+
+def test_unreadable_car_charge_limit_falls_back_with_reason_through_the_runner():
+    for raw in ("unavailable", "unknown", "abc", "0", "-5"):
+        shadow = _limit_run(raw, "%", extra={"ev_target_soc": 0.6})
+        assert shadow._ev_spec.soft_target_kwh == pytest.approx(5.0)  # stored 60 %
+        assert shadow.ev_reason == "car_limit_unavailable"
+
+
+def test_3947_runner_horizon_is_24h_from_plug_in_without_departure():
+    from datetime import timedelta
+
+    opts = {k: v for k, v in OPTS.items() if k != "ev_departure_time"}
+    coord, _ = _ev_coordinator("on", {**opts, "ev_control_stage": "live"})
+    runner = coord.ems_shadow
+    _run(coord)  # first observed cycle at NOW: plug-in is NOW 10:07
+    assert runner._ev_spec.departure_step == 97  # 24 h, rounded up to the quarter
+    later = NOW + timedelta(hours=5)
+    asyncio.run(runner.async_run(coord, later, _view()))
+    # still the same plug-in: its 24 h end is 19 h 07 min from 15:00 -> 77.
+    assert runner._ev_spec.departure_step == 77
+
+
+# --- #3948: no car connected means no plan and no EV load -------------------
+
+
+def _flip(coord, state):
+    coord.hass.states.get.return_value = SimpleNamespace(state=state)
+
+
+def test_3948_ac1_disconnected_has_empty_plan_and_lp_without_ev_load_rows():
+    for stage in ("live", "shadow"):
+        coord, solved = _ev_coordinator("off", {**OPTS, "ev_control_stage": stage})
+        _run(coord)
+        runner = coord.ems_shadow
+        assert runner.ev_reason == "not_connected"
+        assert runner._ev_spec is None and runner._ev_side is None
+        assert runner._ev_plan is None
+        assert all(p.loads == () for p in solved)  # the problem the bridge built
+
+
+def test_3948_ac2_ac3_unplug_drops_plan_and_load_same_cycle_reconnect_is_fresh():
+    from datetime import timedelta
+
+    coord, solved = _ev_coordinator("on", {**OPTS, "ev_control_stage": "live"})
+    runner = coord.ems_shadow
+    _run(coord)
+    assert len(solved[-1].loads) == 1
+    assert runner._ev_device_plan(NOW, SimpleNamespace(plan=None)) is not None
+    runner._ev_plan = (NOW, (4.0,) * 96)  # a stored plan from this session
+    stale = runner._ev_plan
+    _flip(coord, "off")
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW + timedelta(minutes=1), _view()))
+    assert solved[-1].loads == ()  # no EV load in the LP in the cycle after unplug
+    assert runner._ev_spec is None and runner._ev_plan is None
+    assert runner.ev_reason == "not_connected"
+    dp = runner._ev_device_plan(NOW + timedelta(minutes=1), SimpleNamespace(plan=None))
+    assert dp.intent.on is False
+    _flip(coord, "on")
+    later = NOW + timedelta(hours=5)
+    asyncio.run(coord.ems_shadow.async_run(coord, later, _view()))
+    assert len(solved[-1].loads) == 1
+    assert runner._ev_plan is None or runner._ev_plan != stale
+    assert runner._ev_connected_since == later  # horizon restarts at reconnect

@@ -53,6 +53,20 @@ async def _reload(hass: HomeAssistant, state: LearnedState) -> LearnedState:
     return loaded
 
 
+async def test_learned_legionella_energy_survives_save_and_restore(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.const import (
+        BOILER_LEGIONELLA_LEARNED_KEY,
+    )
+
+    entry = {"kwh": 2.4, "cycles": 3}
+    loaded = await _reload(
+        hass, LearnedState(extra={BOILER_LEGIONELLA_LEARNED_KEY: entry})
+    )
+    assert loaded.extra[BOILER_LEGIONELLA_LEARNED_KEY] == entry
+
+
 def test_every_learner_names_its_module_and_section(monkeypatch) -> None:
     table = seed.learners(monkeypatch)
     assert set(table) == set(seed.LEARNER_IDS)

@@ -102,6 +102,8 @@ RUNNER_PRODUCED = {
     "lp_not_steering",
     "holding_benefit",
     "held_at_reserve",
+    # #3965: set by the coordinator when a planned hold is not executed.
+    "hold_not_executed_no_benefit",
 }
 
 
@@ -177,3 +179,74 @@ def test_decision_text_names_the_holding_benefit_only_when_positive():
     assert with_holding_benefit("Now: holding.", None, "en") == "Now: holding."
     long = with_holding_benefit("x" * 400, 1.0, "en")
     assert len(long) <= MAX_STATE_CHARS and "€1.00" in long
+
+
+# --- #3912: hold label compares like with like (AC price vs DC value) ---
+ETA = 0.94276
+WEAR = 0.01564
+PRICE_DC = 0.2920 * ETA - WEAR  # 0.2597 EUR per DC kWh
+
+
+def _hold(lam, **kw):
+    return explain_step(
+        plan(lam=lam), import_price=0.2920, export_price=0.05, **kw
+    ).reason_key
+
+
+def test_hold_value_above_converted_price_is_labelled_value_above_price():
+    # AC-1: the live case (value 0.2802, price 0.2920) used to read no_spread
+    assert _hold(0.2802, eta_discharge=ETA, wear_eur_per_dc_kwh=WEAR) == (
+        "hold_value_above_price"
+    )
+
+
+@pytest.mark.parametrize("offset", [0.0, 0.004, -0.004, 0.0049])
+def test_hold_value_within_spread_of_converted_price_is_no_spread(offset):
+    # AC-2: equal (and just inside the spread_eps edge) counts as no spread
+    lam = PRICE_DC + offset
+    assert (
+        _hold(lam, eta_discharge=ETA, wear_eur_per_dc_kwh=WEAR, spread_eps=0.005)
+        == "hold_no_spread"
+    )
+
+
+def test_hold_value_just_above_the_spread_edge_is_value_above_price():
+    lam = PRICE_DC + 0.005 + 1e-4
+    assert (
+        _hold(lam, eta_discharge=ETA, wear_eur_per_dc_kwh=WEAR, spread_eps=0.005)
+        == "hold_value_above_price"
+    )
+
+
+@pytest.mark.parametrize("offset", [-0.0051, -0.05])
+def test_hold_value_below_converted_price_is_no_spread(offset):
+    # AC-3
+    assert (
+        _hold(PRICE_DC + offset, eta_discharge=ETA, wear_eur_per_dc_kwh=WEAR)
+        == "hold_no_spread"
+    )
+
+
+@pytest.mark.parametrize(
+    ("lam", "key"),
+    [
+        (0.2802, "hold_no_spread"),  # old behaviour: within eps of the AC price
+        (0.5, "hold_value_above_price"),
+        (0.1, "hold_no_spread"),
+    ],
+)
+def test_hold_without_conversion_parameters_behaves_as_before(lam, key):
+    # AC-4
+    assert _hold(lam) == key
+    assert _hold(lam, eta_discharge=1.0, wear_eur_per_dc_kwh=0.0) == key
+
+
+def test_conversion_does_not_change_the_price_params():
+    e = explain_step(
+        plan(lam=0.2802),
+        import_price=0.2920,
+        export_price=0.05,
+        eta_discharge=ETA,
+        wear_eur_per_dc_kwh=WEAR,
+    )
+    assert e.params == (("price", 0.2920), ("value", 0.2802))

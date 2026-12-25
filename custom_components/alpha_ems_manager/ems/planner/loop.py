@@ -20,6 +20,7 @@ PRICE_SET = "price_set"
 SOC_DEVIATION = "soc_deviation"
 FORECAST = "forecast"
 SEASON = "season"
+EV_DEVIATION = "ev_deviation"
 INITIAL = "initial"
 
 # Event triggers (not the quarter boundary) fire at most once per this window.

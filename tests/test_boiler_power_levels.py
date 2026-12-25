@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
 )
 from custom_components.alpha_ems_manager.ems.forecast import boiler_power_levels as m
 from custom_components.alpha_ems_manager.ems.forecast.boiler_power_levels import (
+    element_peak_kw,
     learn_boiler_power_levels,
 )
 from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
@@ -124,6 +125,38 @@ def test_teach_excludes_legionella_window_quarters() -> None:
     plain = _coord()
     teach_boiler_power_levels(plain, [_record(series)], UTC)
     assert plain.ems_learned.extra[BOILER_POWER_LEVELS_KEY]["element_quarters"] == 8
+
+
+def test_teach_peak_comes_from_legionella_window_quarters() -> None:
+    series = [HP] * 40 + [EL, 2.9 * 0.25, EL] + [0.0] * 53
+    tracker = SimpleNamespace(
+        windows=[
+            {
+                "start": datetime(2027, 1, 4, 10, 0, tzinfo=UTC).isoformat(),
+                "end": datetime(2027, 1, 4, 11, 0, tzinfo=UTC).isoformat(),
+            }
+        ]
+    )
+    coord = _coord(tracker=tracker)
+    teach_boiler_power_levels(coord, [_record(series)], UTC)
+    got = coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]
+    assert got["element_peak_kw"] == pytest.approx(2.9)
+    assert got["element_kw"] is None and got["element_quarters"] == 0
+    assert got["heat_pump_kw"] == pytest.approx(0.55)
+    assert got["heat_pump_quarters"] == 40
+
+
+def test_teach_peak_none_without_element_quarters() -> None:
+    coord = _coord()
+    teach_boiler_power_levels(coord, [_record([HP] * 40 + [0.0] * 56)], UTC)
+    assert coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]["element_peak_kw"] is None
+
+
+def test_element_peak_is_max_with_minimum_count_one() -> None:
+    assert element_peak_kw([EL]) == pytest.approx(2.4)
+    assert element_peak_kw([EL, 3.0 * 0.25, HP, None]) == pytest.approx(3.0)
+    assert element_peak_kw([HP] * 9 + [1.2 * 0.25]) is None
+    assert element_peak_kw([]) is None
 
 
 def test_teach_without_boiler_series_writes_nothing() -> None:
@@ -244,3 +277,79 @@ def test_model_is_reachable_uses_scalar_not_per_step_bound() -> None:
     k = dataclasses.replace(base, legionella_by_step=10)
     k_low = dataclasses.replace(k, power_max_kw_by_step=(0.1,) * k.steps)
     assert k.is_reachable() == k_low.is_reachable()
+
+
+# --- measured maximum (issue 3855) -------------------------------------------
+
+
+def _lv(peak, hp=0.55):
+    return {"heat_pump_kw": hp, "element_kw": 2.4, "element_peak_kw": peak}
+
+
+def _due_tracker():
+    tracker = bl.LegionellaTracker()
+    tracker.last_cycle = T0 - timedelta(days=6)
+    return tracker
+
+
+def test_measured_peak_below_setting_is_used_on_due_steps() -> None:
+    tracker = _due_tracker()
+    inp = r.boiler_from_options(_coord(_lv(2.4), tracker=tracker), OPTS, now=T0)
+    assert inp is not None and inp.power_max_kw == 2.4
+    due = r._legionella_due_steps(tracker.last_cycle, T0, 192)
+    assert due and all(inp.power_max_kw_by_step[i] == 2.4 for i in due)
+
+
+def test_measured_peak_above_setting_uses_setting() -> None:
+    tracker = _due_tracker()
+    inp = r.boiler_from_options(_coord(_lv(6.0), tracker=tracker), OPTS, now=T0)
+    assert inp is not None and inp.power_max_kw == 4.0
+    due = r._legionella_due_steps(tracker.last_cycle, T0, 192)
+    assert all(inp.power_max_kw_by_step[i] == 4.0 for i in due)
+
+
+def test_no_measured_peak_changes_nothing() -> None:
+    inp = r.boiler_from_options(_coord(_lv(None, hp=None)), OPTS, now=T0)
+    assert inp is not None and inp.power_max_kw == 4.0
+    assert inp.power_max_kw_by_step is None
+
+
+def test_peak_at_heat_pump_level_is_ignored() -> None:
+    inp = r.boiler_from_options(_coord(_lv(0.55)), OPTS, now=T0)
+    assert inp is not None and inp.power_max_kw == 4.0
+
+
+def test_unreachable_with_measured_peak_falls_back_to_setting() -> None:
+    coord = _coord(_lv(0.8, hp=0.5))
+    coord.hass.states.get("sensor.tank").state = "10.0"
+    seen = []
+    real = bl.earliest_reachable_step
+
+    def spy(**kw):
+        seen.append(kw["power_max_kw"])
+        return None if kw["power_max_kw"] < 1 else real(**kw)
+
+    r.earliest_reachable_step = spy
+    try:
+        state, inp = r._boiler_build(coord, OPTS, 192, T0)
+    finally:
+        r.earliest_reachable_step = real
+    assert seen == [0.8, 4.0]
+    assert state == r.BOILER_STATE_ACTIVE and inp.power_max_kw == 4.0
+
+
+def test_measured_peak_never_writes_options() -> None:
+    opts = dict(OPTS)
+    r.boiler_from_options(_coord(_lv(2.4)), opts, now=T0)
+    assert opts == OPTS and opts[CONF_BOILER_POWER_MAX_KW] == 4.0
+
+
+def test_diagnostics_show_configured_and_measured() -> None:
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    state = LearnedState(extra={BOILER_POWER_LEVELS_KEY: _lv(2.4)})
+    rep = d._boiler_power_levels_report(state, 4.0)
+    assert rep["configured_max_kw"] == 4.0 and rep["measured_max_kw"] == 2.4
+    assert "2.4" in rep["advice"] and "4" in rep["advice"]
+    none = d._boiler_power_levels_report(LearnedState(), 4.0)
+    assert none["measured_max_kw"] is None

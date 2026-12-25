@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner as r
 from custom_components.alpha_ems_manager.const import (
+    BOILER_ABOVE_BAND_DEFAULT_FACTOR,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_T_MAX_C,
@@ -337,7 +338,7 @@ def _with_and_without_run(monkeypatch, options):
 def test_due_day_draw_carries_the_extra_energy(monkeypatch) -> None:
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
     assert sum(with_run.draw_kwh_th) - sum(no_run.draw_kwh_th) == pytest.approx(
-        1.6 * COP
+        1.6 * r.BOILER_ELEMENT_EFFICIENCY
     )
     due = _due_steps()
     # Only the steps of the local due day carry the extra energy.
@@ -391,3 +392,67 @@ def test_due_in_horizon_flag_and_no_setpoint_above_60(monkeypatch) -> None:
     raw = build_and_solve(problem)
     n = load.steps
     assert all(t <= 60.0 + 1e-6 for t in raw.load_values[load.name][n : 2 * n + 1])
+
+
+def _band_coord(low, high, conf=1.0, high_conf=None):
+    coord = _coord(TANK)
+    coord.ems_learned = SimpleNamespace(
+        extra={
+            "boiler_heatup_bands": {
+                "split_c": 55.0,
+                "low": {"heat_kwh_el_per_k": low, "episodes": 10, "confidence": conf},
+                "high": {
+                    "heat_kwh_el_per_k": high,
+                    "episodes": 10,
+                    "confidence": conf if high_conf is None else high_conf,
+                },
+            }
+        }
+    )
+    return coord
+
+
+def _planned_factor(coord) -> float:
+    """Factor of the load that the real runner and bridge path build."""
+    inp = r.boiler_from_options(coord, SIGNAL)
+    (load,) = _loads(_snap(boiler=inp)).loads
+    return load.above_band_factor
+
+
+def test_learned_above_band_factor_reaches_the_lp_load() -> None:
+    # 0.0625 / 0.05 - 1 = 0.25, not the default 0.03.
+    coord = _band_coord(0.05, 0.0625)
+    assert r.boiler_from_options(coord, SIGNAL).above_band_factor == pytest.approx(0.25)
+    assert _planned_factor(coord) == pytest.approx(0.25)
+
+
+def test_dropped_pass_through_in_boiler_load_is_detected() -> None:
+    inp = b.BoilerInputs(**{**_boiler().__dict__, "above_band_factor": 0.4})
+    load = b._boiler_load(inp, 192)
+    assert load.above_band_factor == pytest.approx(0.4)
+    assert b._boiler_load(_boiler(), 192).above_band_factor == (
+        BOILER_ABOVE_BAND_DEFAULT_FACTOR
+    )
+
+
+@pytest.mark.parametrize(
+    "coord",
+    [
+        _coord(TANK),
+        _band_coord(None, 0.06),
+        _band_coord(0.05, None),
+        _band_coord(0.05, 0.06, conf=0.4),
+        _band_coord(0.05, 0.06, high_conf=0.1),
+        _band_coord(0, 0.06),
+    ],
+)
+def test_default_factor_without_data_or_confidence(coord) -> None:
+    assert r.boiler_from_options(coord, SIGNAL).above_band_factor is None
+    assert _planned_factor(coord) == BOILER_ABOVE_BAND_DEFAULT_FACTOR
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "expected"), [(0.05, 0.2, 1.0), (0.05, 0.04, 0.0)]
+)
+def test_learned_above_band_factor_is_clamped(low, high, expected) -> None:
+    assert _planned_factor(_band_coord(low, high)) == expected

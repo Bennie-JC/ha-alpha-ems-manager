@@ -330,6 +330,7 @@ async def test_a_hole_is_filled_from_a_complete_store_day_and_seals(
     assert coordinator.day_finalizable(yesterday, today) == (False, "price_hole")
 
     coordinator.price_store = _FakeStore({yesterday: _store_day(yesterday, set())})
+    coordinator.price_service = object()  # the own source is on (store is read)
 
     assert coordinator.day_finalizable(yesterday, today) == (True, "finalizable")
     buy, sell, basis = coordinator._prices_for_day(yesterday, 96)

@@ -5,7 +5,9 @@ from __future__ import annotations
 import ast
 import importlib
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -418,3 +420,92 @@ def test_timed_out_takes_precedence_over_recovering_in_the_model():
     for component in ("battery", "ev", "boiler", "airco"):
         assert f"{component}.recovery_timed_out" in found
         assert f"{component}.recovering" not in found
+
+
+# -- boiler ownership (#3874) -------------------------------------------------
+
+_NOW = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+_OWNERSHIP_KEYS = {"owner", "yield_until", "last_status", "last_reason"}
+
+
+def _ownership_coordinator(yield_until=None, result=None, *, with_runner=True):
+    from custom_components.alpha_ems_manager.ems.execution.ownership import (
+        OwnershipState,
+    )
+
+    runner = SimpleNamespace(
+        boiler_ownership=OwnershipState(yield_until=yield_until),
+        boiler_write=SimpleNamespace(last_written_at=None, last_result=result),
+        ev_write=None,
+        airco_units={},
+    )
+    return SimpleNamespace(
+        ems_shadow=runner if with_runner else None,
+        entry=SimpleNamespace(data={}, options={"permit_boiler": True}),
+        control_mode="active",
+    )
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    monkeypatch.setattr(ss.dt_util, "utcnow", lambda: _NOW)
+    return ss
+
+
+def test_boiler_entry_has_ownership_keys(frozen_now):
+    report = frozen_now.device_report(_ownership_coordinator())
+    assert set(report["boiler"]["ownership"]) == _OWNERSHIP_KEYS
+    assert all("ownership" not in v for k, v in report.items() if k != "boiler")
+
+
+def test_boiler_ownership_ems_when_no_window(frozen_now):
+    own = frozen_now.device_report(_ownership_coordinator())["boiler"]["ownership"]
+    assert own["owner"] == "ems"
+    assert own["yield_until"] is None
+
+
+def test_boiler_ownership_external_during_window(frozen_now):
+    until = _NOW + timedelta(hours=2)
+    own = frozen_now.device_report(_ownership_coordinator(until))["boiler"]["ownership"]
+    assert own["owner"] == "external"
+    assert own["yield_until"] == until.isoformat()
+
+
+def test_boiler_ownership_expired_window_is_ems(frozen_now):
+    until = _NOW - timedelta(minutes=1)
+    own = frozen_now.device_report(_ownership_coordinator(until))["boiler"]["ownership"]
+    assert own["owner"] == "ems"
+
+
+def test_boiler_ownership_reports_last_write_status(frozen_now):
+    result = SimpleNamespace(status="skipped", detail="external_change")
+    own = frozen_now.device_report(_ownership_coordinator(None, result))["boiler"][
+        "ownership"
+    ]
+    assert (own["last_status"], own["last_reason"]) == ("skipped", "external_change")
+
+
+def test_boiler_ownership_missing_runner_is_safe(frozen_now):
+    own = frozen_now._boiler_ownership(SimpleNamespace())
+    assert own == {
+        "owner": "ems",
+        "yield_until": None,
+        "last_status": None,
+        "last_reason": None,
+    }
+    assert frozen_now._boiler_ownership(None) == own
+    assert (
+        frozen_now._boiler_ownership(_ownership_coordinator(with_runner=False)) == own
+    )
+
+
+async def test_diagnostics_steering_boiler_has_ownership(hass, setup_integration):
+    from custom_components.alpha_ems_manager.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    own = payload["steering"]["devices"]["boiler"]["ownership"]
+    assert set(own) == _OWNERSHIP_KEYS

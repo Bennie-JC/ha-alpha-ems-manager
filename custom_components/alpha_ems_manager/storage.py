@@ -277,6 +277,16 @@ class DayRecord:
     #: Additive and optional: omitted from the document while it holds no value,
     #: so a record without a temperature sensor serialises exactly as before.
     boiler_temp_c: list[float | None] = field(default_factory=list)
+    #: Planned boiler energy in kWh per quarter, aligned with the quarter index
+    #: like :attr:`role_kwh`; ``None`` (the field) while no boiler plan was ever
+    #: stored for this day, ``None`` (an entry) for a quarter no plan covered.
+    #: The latest plan wins until a quarter has started, then the entry is
+    #: frozen (see :meth:`note_boiler_plan`). Input for a later planned versus
+    #: measured comparison; nothing reads it yet. Additive and optional: omitted
+    #: from the document while ``None``.
+    boiler_planned_kwh: list[float | None] | None = None
+    #: ISO timestamp of the last plan that wrote :attr:`boiler_planned_kwh`.
+    boiler_planned_at: str | None = None
     #: What the energy this civil day opened with was worth, **on the value curve
     #: that existed then**. Written once per day and never revised. beta.39.
     #:
@@ -362,6 +372,43 @@ class DayRecord:
             if len(series) < count:
                 series = series + [None] * (count - len(series))
             self.role_kwh[role] = series[:count]
+        if self.boiler_planned_kwh is not None:
+            planned = list(self.boiler_planned_kwh)
+            if len(planned) < count:
+                planned.extend([None] * (count - len(planned)))
+            self.boiler_planned_kwh = planned[:count]
+
+    def note_boiler_plan(
+        self, planned: Mapping[int, float], first_open_index: int, planned_at: str
+    ) -> bool:
+        """Store planned boiler kWh per quarter index; return True when changed.
+
+        Only quarters at or after ``first_open_index`` (the first quarter that
+        has not started) are written; an earlier quarter keeps its frozen value.
+        Indices outside the day are ignored. Nothing is stored for an empty
+        mapping, so a day without a boiler plan keeps ``None``.
+        """
+        count = max(1, self.interval_count)
+        usable = {
+            int(i): round(float(kwh), 4)
+            for i, kwh in planned.items()
+            if first_open_index <= int(i) < count and math.isfinite(float(kwh))
+        }
+        if not usable:
+            return False
+        series = self.boiler_planned_kwh
+        series = [None] * count if series is None else list(series)
+        series.extend([None] * (count - len(series)))
+        changed = False
+        for index, kwh in usable.items():
+            if series[index] != kwh:
+                series[index] = kwh
+                changed = True
+        if changed or self.boiler_planned_kwh is None:
+            self.boiler_planned_kwh = series[:count]
+            self.boiler_planned_at = planned_at
+            return True
+        return False
 
     # -- derived values --------------------------------------------------
 
@@ -708,6 +755,11 @@ class DayRecord:
             # Omitted while no temperature exists: a record without a boiler
             # temperature sensor serialises byte-identically to before.
             payload["bt"] = self.boiler_temp_c
+        if self.boiler_planned_kwh is not None:
+            # Omitted while no plan was stored: older documents stay identical.
+            payload["bp"] = self.boiler_planned_kwh
+            if self.boiler_planned_at is not None:
+                payload["bpa"] = self.boiler_planned_at
         if self.source_tag is not None:
             # Omitted while absent: an untagged record serialises as before.
             payload["st"] = dict(self.source_tag)
@@ -783,6 +835,13 @@ class DayRecord:
         record.source_tag = _source_tag(raw.get("st"))
         # Absent before the boiler temperature series existed; missing, never 0.
         record.boiler_temp_c = _numeric_list(raw.get("bt"), count)
+        # Absent before the planned boiler series existed; the field stays None.
+        if isinstance(raw.get("bp"), list):
+            record.boiler_planned_kwh = _numeric_list(raw.get("bp"), count)
+            planned_at = raw.get("bpa")
+            record.boiler_planned_at = (
+                planned_at if isinstance(planned_at, str) else None
+            )
         # Absent on every document written before the per-role series existed.
         for role, key in ROLE_KEYS.items():
             if key in raw:
@@ -1501,6 +1560,24 @@ class LearningStore:
             return False
         self.shadow_evidence_refreshes = int(refreshes)
         self.schedule_save()
+        return True
+
+    def note_boiler_plan(
+        self,
+        day: date,
+        tz: Any,
+        planned: Mapping[int, float],
+        first_open_index: int,
+        planned_at: str,
+    ) -> bool:
+        """Record planned boiler kWh for ``day`` and queue a debounced save."""
+        if not planned:
+            return False
+        record = self.get_or_create(day, tz, source_tag=None)
+        if not record.note_boiler_plan(planned, first_open_index, planned_at):
+            return False
+        if not self.corrupt:
+            self._store.async_delay_save(self.to_dict, STORE_SAVE_DELAY)
         return True
 
     def schedule_save(self) -> None:

@@ -38,7 +38,7 @@ from .conftest import (
     TEST_TIMEZONE,
 )
 
-PLATFORMS = ("sensor", "binary_sensor", "select", "switch")
+PLATFORMS = ("sensor", "binary_sensor", "select", "switch", "number", "time")
 
 #: Source entities the ``mock_config_entry`` fixture already carries in its data.
 _PV_BATTERY = {
@@ -89,6 +89,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "economic_action": (None, "enum", None),
             "economic_value": ("EUR", "monetary", None),
             "ev_decision_reason": (None, "enum", None),
+            "ev_status": (None, "enum", None),
             "expected_base_load": ("kWh", "energy", None),
             "expected_base_load_today": ("kWh", "energy", None),
             "expected_base_load_tomorrow": ("kWh", "energy", None),
@@ -126,7 +127,12 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "steering_status": (None, "enum", None),
             "solar_power": ("kW", "power", "measurement"),
         },
-        "switch": {"ev_charge_now": (None, None, None)},
+        "switch": {
+            "ev_charge_now": (None, None, None),
+            "climate_auto": (None, None, None),
+        },
+        "number": {"ev_target_soc": ("%", None, None)},
+        "time": {"ev_departure_time": (None, None, None)},
     },
     "pv_battery": {
         "binary_sensor": {
@@ -152,6 +158,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "economic_action": (None, "enum", None),
             "economic_value": ("EUR", "monetary", None),
             "ev_decision_reason": (None, "enum", None),
+            "ev_status": (None, "enum", None),
             "expected_base_load": ("kWh", "energy", None),
             "expected_base_load_today": ("kWh", "energy", None),
             "expected_base_load_tomorrow": ("kWh", "energy", None),
@@ -189,7 +196,12 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "steering_status": (None, "enum", None),
             "solar_power": ("kW", "power", "measurement"),
         },
-        "switch": {"ev_charge_now": (None, None, None)},
+        "switch": {
+            "ev_charge_now": (None, None, None),
+            "climate_auto": (None, None, None),
+        },
+        "number": {"ev_target_soc": ("%", None, None)},
+        "time": {"ev_departure_time": (None, None, None)},
     },
     "full": {
         "binary_sensor": {
@@ -223,6 +235,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "emergency_sources": ("sources", None, None),
             "emergency_weather_warnings": ("warnings", None, None),
             "ev_decision_reason": (None, "enum", None),
+            "ev_status": (None, "enum", None),
             "expected_base_load": ("kWh", "energy", None),
             "expected_base_load_today": ("kWh", "energy", None),
             "expected_base_load_tomorrow": ("kWh", "energy", None),
@@ -264,7 +277,12 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "steering_status": (None, "enum", None),
             "solar_power": ("kW", "power", "measurement"),
         },
-        "switch": {"ev_charge_now": (None, None, None)},
+        "switch": {
+            "ev_charge_now": (None, None, None),
+            "climate_auto": (None, None, None),
+        },
+        "number": {"ev_target_soc": ("%", None, None)},
+        "time": {"ev_departure_time": (None, None, None)},
     },
 }
 

@@ -72,8 +72,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
         ("purchase_markup", None): (0.02, "supplier_cost", True, True),
         # Source states neither VAT basis nor year; unconfirmed (#3188).
         ("fixed_monthly", None): (6.25, "fixed_cost", True, False),
-        # Only fixed feed-in costs are excluded explicitly: unconfirmed 0.0 (#3367).
-        ("feed_in_fee_per_kwh", None): (0.0, "cost", True, False),
+        # Supplier states it never charges feed-in costs: confirmed 0.0 (#3835).
+        ("feed_in_fee_per_kwh", None): (0.0, "cost", True, True),
     },
     ("tibber", D("2026-09-01")): {
         ("purchase_markup", None): (0.018, "supplier_cost", True, False),

@@ -24,6 +24,9 @@ from custom_components.alpha_ems_manager.airco_write import (
     async_write_airco_setpoint,
 )
 from custom_components.alpha_ems_manager.ems.execution.airco import AircoIntent
+from custom_components.alpha_ems_manager.ems.execution.airco_devices import (
+    read_airco_devices,
+)
 from custom_components.alpha_ems_manager.ems.execution.ownership import Decision
 
 SOURCE = Path("custom_components/alpha_ems_manager/airco_write.py")
@@ -41,9 +44,15 @@ def _hass() -> MagicMock:
     return hass
 
 
-def _options(**extra):
+def _options(stage="active", **extra):
+    """Options with every configured unit in a room at ``stage``."""
     base = {"airco_control_enabled": True, "airco_device": DEVICE}
     base.update(extra)
+    if "rooms" not in base:
+        base["rooms"] = [
+            {"airco_entity": d, "name": d, "stage": stage}
+            for d in read_airco_devices(base)
+        ]
     return base
 
 
@@ -58,6 +67,8 @@ def _write(
     now=NOW,
     base_c=21.0,
     violations=(),
+    room_stage="active",
+    room_block=None,
 ):
     state = state if state is not None else AircoWriteState()
     return asyncio.run(
@@ -71,6 +82,8 @@ def _write(
             now=now,
             base_c=base_c,
             violations=violations,
+            room_stage=room_stage,
+            room_block=room_block,
         )
     )
 
@@ -221,7 +234,12 @@ def test_timeout_and_failure_are_contained(monkeypatch):
 
 def test_ownership_decision_precedence():
     d = airco_write.airco_write_decision
-    kw = {"control_mode": "active", "ownership": Decision.YIELD, "base_c": 21.0}
+    kw = {
+        "control_mode": "active",
+        "ownership": Decision.YIELD,
+        "base_c": 21.0,
+        "room_stage": "active",
+    }
     assert d(_intent(), _options(), **kw).status == YIELD
     assert d(_intent(), _options(), violations=[1], **kw).status == YIELD
     assert d(_intent(offset=9.0), _options(), **kw).status == INVALID
@@ -506,6 +524,7 @@ def test_ttl_fallback_restores_that_units_base_setpoint():
                 now=late,
                 base_c=21.0,
                 device=unit,
+                room_stage="active",
             )
         )
     assert hass.calls == [{"device_id": UNIT_A, "temperature": 21.0}]
@@ -540,7 +559,7 @@ def test_unverified_write_is_not_remembered():
 def test_multi_unit_trial_off_or_no_permit_writes_nothing(mode, enabled):
     hass = _FakeClimates([UNIT_A, UNIT_B])
     runner = ems_runner.ShadowRunner()
-    opts = {"airco_control_enabled": enabled, "airco_devices": [UNIT_A, UNIT_B]}
+    opts = _options(airco_control_enabled=enabled, airco_devices=[UNIT_A, UNIT_B])
     coord = SimpleNamespace(
         hass=hass,
         control_mode=mode,
@@ -563,3 +582,221 @@ def test_snapshot_round_trip_keeps_every_unit():
     fresh: dict = {}
     airco_write.restore_airco_units(fresh, snap, NOW + timedelta(hours=1))
     assert fresh[UNIT_B].last_written == runner.airco_units[UNIT_B].last_written
+
+
+# --- per-room gate (stage and blocks) ----------------------------------------
+
+from custom_components.alpha_ems_manager import outage_write  # noqa: E402
+from custom_components.alpha_ems_manager.ems.execution.room_block import (  # noqa: E402
+    RoomBlock,
+    RoomBlockState,
+)
+
+PACKAGE = Path("custom_components/alpha_ems_manager")
+LATER = NOW + timedelta(hours=1)
+
+
+def _room_cycle(
+    options, block_state=None, runner=None, hass=None, now=NOW, units=(UNIT_A, UNIT_B)
+):
+    """One real runner cycle with a recording fake climate service."""
+    runner = runner or ems_runner.ShadowRunner()
+    hass = hass or _FakeClimates(units)
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode="active",
+        entry=SimpleNamespace(data={}, options=options),
+        airco_write_store=None,
+        room_block_state=block_state or RoomBlockState(),
+    )
+    airco = SimpleNamespace(
+        t_out_c=(5.0, 5.0), start_temp_c=21.0, heat_below_c=15.0, cool_above_c=22.0
+    )
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"airco": [2.0, 2.0]})
+    )
+    asyncio.run(runner._write_airco(coord, now, SimpleNamespace(airco=airco), outcome))
+    return runner, hass
+
+
+def _rooms(stage_a="active", stage_b="active"):
+    return _options(
+        airco_devices=[UNIT_A, UNIT_B],
+        rooms=[
+            {"id": "living", "airco_entity": UNIT_A, "stage": stage_a},
+            {"id": "bedroom", "airco_entity": UNIT_B, "stage": stage_b},
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("stage", "detail"),
+    [("off", "room_stage_off"), ("shadow", "room_stage_shadow")],
+)
+def test_stage_off_and_shadow_write_nothing_with_reason(stage, detail):
+    """AC-1."""
+    hass = _hass()
+    result = _write(hass, _intent(), room_stage=stage)
+    assert (result.status, result.detail) == (SKIPPED, detail)
+    hass.services.async_call.assert_not_called()
+
+
+def test_default_room_stage_is_shadow():
+    """AC-4 at the function level: no room information never writes."""
+    hass = _hass()
+    state = AircoWriteState()
+    result = asyncio.run(
+        async_write_airco_setpoint(
+            hass,
+            _intent(),
+            _options(),
+            control_mode="active",
+            ownership=Decision.WRITE,
+            state=state,
+            now=NOW,
+            base_c=21.0,
+        )
+    )
+    assert result.status == SKIPPED
+    hass.services.async_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "reason", ["central_off", "permanent_off", "override", "excluded"]
+)
+def test_blocked_room_writes_nothing_and_no_ttl_fallback(reason):
+    """AC-2: neither a fresh write nor the TTL fallback reaches the service."""
+    hass = _hass()
+    state = AircoWriteState()
+    assert _write(hass, _intent(), state=state).status == WRITTEN
+    hass.services.async_call.reset_mock()
+    # The TTL has passed and no intent arrives: unblocked this would write base.
+    result = _write(hass, None, state=state, now=LATER, room_block=reason)
+    assert (result.status, result.detail) == (SKIPPED, f"room_blocked_{reason}")
+    result = _write(hass, _intent(), state=state, now=LATER, room_block=reason)
+    assert result.status == SKIPPED
+    hass.services.async_call.assert_not_called()
+    # Control: without the block the same call falls back to base.
+    assert _write(hass, None, state=state, now=LATER).status == WRITTEN
+    assert hass.services.async_call.call_count == 1
+
+
+def test_active_unblocked_room_is_unchanged():
+    """AC-3."""
+    hass = _hass()
+    result = _write(hass, _intent(), room_stage="active", room_block=None)
+    assert result.status == WRITTEN
+    assert hass.services.async_call.call_args.args[2] == {
+        "device_id": DEVICE,
+        "temperature": 22.0,
+        "hvac_mode": "heat",
+    }
+
+
+def test_runner_stage_off_and_shadow_rooms_never_write_live_does():
+    """AC-1/AC-3 through the real write path; shadow differs from live."""
+    for stage in ("off", "shadow"):
+        runner, hass = _room_cycle(_rooms(stage_a=stage, stage_b="active"))
+        assert [c["device_id"] for c in hass.calls] == [UNIT_B]
+        assert runner.airco_units[UNIT_A].last_result.status == SKIPPED
+        assert runner.airco_units[UNIT_A].last_result.detail == f"room_stage_{stage}"
+        assert runner.airco_units[UNIT_B].last_result.status == WRITTEN
+    runner, hass = _room_cycle(_rooms("shadow", "shadow"))
+    assert hass.calls == []
+
+
+@pytest.mark.parametrize(
+    ("block", "reason"),
+    [
+        (RoomBlock(permanent_off=True), "permanent_off"),
+        (RoomBlock(override_until=NOW + timedelta(hours=2)), "override"),
+        (RoomBlock(auto_included=False), "excluded"),
+    ],
+)
+def test_runner_blocked_room_is_not_written_and_other_room_is(block, reason):
+    """AC-2 through the runner: only the blocked room is skipped."""
+    state = RoomBlockState(rooms={"living": block})
+    runner, hass = _room_cycle(_rooms(), state)
+    assert [c["device_id"] for c in hass.calls] == [UNIT_B]
+    result = runner.airco_units[UNIT_A].last_result
+    assert (result.status, result.detail) == (SKIPPED, f"room_blocked_{reason}")
+
+
+def test_runner_central_off_blocks_every_room():
+    runner, hass = _room_cycle(_rooms(), RoomBlockState(central_on=False))
+    assert hass.calls == []
+    assert {s.last_result.detail for s in runner.airco_units.values()} == {
+        "room_blocked_central_off"
+    }
+
+
+def test_runner_block_after_write_skips_ttl_fallback():
+    """AC-2: a room blocked after a write is never switched back by the EMS."""
+    runner, hass = _room_cycle(_rooms())
+    assert len(hass.calls) == 2
+    hass.calls.clear()
+    state = RoomBlockState(rooms={"living": RoomBlock(permanent_off=True)})
+    assert runner.airco_units[UNIT_A].last_written is not None
+    for unit in (UNIT_A, UNIT_B):
+        runner.airco_units[unit].last_written_at = NOW
+    # No fresh intent (kw=0) and the TTL has passed.
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode="active",
+        entry=SimpleNamespace(data={}, options=_rooms()),
+        room_block_state=state,
+    )
+    for unit in (UNIT_A, UNIT_B):
+        asyncio.run(runner._write_airco_unit(coord, unit, None, _rooms(), LATER, 21.0))
+    assert [c["device_id"] for c in hass.calls] == [UNIT_B]
+    assert hass.calls[0]["temperature"] == 21.0
+
+
+def test_unit_without_room_is_shadow():
+    """AC-4: the room list names only unit A; unit B has no room."""
+    options = _options(
+        airco_devices=[UNIT_A, UNIT_B],
+        rooms=[{"id": "living", "airco_entity": UNIT_A, "stage": "active"}],
+    )
+    runner, hass = _room_cycle(options)
+    assert [c["device_id"] for c in hass.calls] == [UNIT_A]
+    result = runner.airco_units[UNIT_B].last_result
+    assert (result.status, result.detail) == (SKIPPED, "room_stage_shadow")
+
+
+def test_fallback_rooms_from_airco_devices_are_shadow():
+    """AC-4: options without ``rooms`` write nothing by default."""
+    options = {"airco_control_enabled": True, "airco_devices": [UNIT_A, UNIT_B]}
+    _, hass = _room_cycle(options)
+    assert hass.calls == []
+
+
+def test_room_entity_is_the_readback_capability_and_payload_target():
+    """AC-6: one id for the capability check, the call and the read-back."""
+    hass = _FakeClimates([UNIT_A, UNIT_B], features={UNIT_B: 0})
+    runner, _ = _room_cycle(_rooms(), hass=hass)
+    assert [c["device_id"] for c in hass.calls] == [UNIT_A]
+    assert hass.temps[UNIT_A] == hass.calls[0]["temperature"]
+    assert runner.airco_units[UNIT_A].last_result.status == WRITTEN
+    assert runner.airco_units[UNIT_B].last_result.detail == "capability_not_available"
+    assert set(runner.airco_units) == {UNIT_A, UNIT_B}
+
+
+def _service_call_sites() -> dict[str, list[tuple[str, str]]]:
+    sites: dict[str, list[tuple[str, str]]] = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        for call in _async_calls(ast.parse(path.read_text("utf-8"))):
+            args = [a.value for a in call.args if isinstance(a, ast.Constant)]
+            if len(args) >= 2 and args[0] == "climate":
+                sites.setdefault(path.name, []).append((args[0], args[1]))
+    return sites
+
+
+def test_airco_write_py_is_the_only_literal_climate_caller():
+    """AC-5/AC-7: no new place calls ``climate.*``; the outage table is as it was."""
+    assert _service_call_sites() == {"airco_write.py": [("climate", "set_temperature")]}
+    climate = {k: v for k, v in outage_write._SERVICES.items() if v[0] == "climate"}
+    assert climate == {
+        "set_temperature": ("climate", "set_temperature", "temperature"),
+        "set_hvac_mode": ("climate", "set_hvac_mode", "hvac_mode"),
+    }

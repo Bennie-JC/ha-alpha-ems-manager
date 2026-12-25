@@ -86,6 +86,8 @@ def build_snapshot(
     recovery: RecoveryContext | None = None,
     net_today: NetReturn | None = None,
     net_month: NetReturn | None = None,
+    eta_discharge: float = 1.0,
+    wear_eur_per_dc_kwh: float = 0.0,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -133,6 +135,8 @@ def build_snapshot(
             0,
             import_price=import_price_now,
             export_price=export_price_now,
+            eta_discharge=eta_discharge,
+            wear_eur_per_dc_kwh=wear_eur_per_dc_kwh,
         )
         action = reason.action
         if recovery is not None:

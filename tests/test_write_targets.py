@@ -43,7 +43,7 @@ from tests.dispatch_labels import STANDARD_OPTIONS
 PKG = Path("custom_components/alpha_ems_manager")
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 SIM_POWER = "number.sim_inverter_dispatch_power"
-CHARGER_KEY = "easee.set_circuit_dynamic_limit"
+CHARGER_KEY = "easee.set_charger_dynamic_limit"
 
 
 def _arm() -> tuple[CommandStep, ...]:
@@ -81,9 +81,9 @@ def test_identity_without_markers() -> None:
         "set_value",
         DISPATCH_POWER,
     )
-    assert resolve_step("easee", "set_circuit_dynamic_limit", None) == (
+    assert resolve_step("easee", "set_charger_dynamic_limit", None) == (
         "easee",
-        "set_circuit_dynamic_limit",
+        "set_charger_dynamic_limit",
         None,
     )
 
@@ -148,9 +148,9 @@ def test_charger_override(monkeypatch) -> None:
         monkeypatch,
         {CHARGER_KEY: {"domain": "sim_inverter", "service": CHARGER_KEY.split(".")[1]}},
     )
-    assert resolve_step("easee", "set_circuit_dynamic_limit", None) == (
+    assert resolve_step("easee", "set_charger_dynamic_limit", None) == (
         "sim_inverter",
-        "set_circuit_dynamic_limit",
+        "set_charger_dynamic_limit",
         None,
     )
 
@@ -207,16 +207,16 @@ def test_charger_entry_with_entity_id_or_bad_service_is_ignored(monkeypatch) -> 
     for entry in (
         {
             "domain": "sim_inverter",
-            "service": "set_circuit_dynamic_limit",
+            "service": "set_charger_dynamic_limit",
             "entity_id": SIM_POWER,
         },
         {"domain": "sim_inverter", "service": "reload"},
-        {"domain": "easee", "service": "set_circuit_dynamic_limit"},
+        {"domain": "easee", "service": "set_charger_dynamic_limit"},
     ):
         _mark(monkeypatch, {CHARGER_KEY: entry})
-        assert resolve_step("easee", "set_circuit_dynamic_limit", None) == (
+        assert resolve_step("easee", "set_charger_dynamic_limit", None) == (
             "easee",
-            "set_circuit_dynamic_limit",
+            "set_charger_dynamic_limit",
             None,
         )
 
@@ -227,7 +227,7 @@ def test_five_services_exactly() -> None:
         "select_option",
         "turn_on",
         "turn_off",
-        "set_circuit_dynamic_limit",
+        "set_charger_dynamic_limit",
     } == write_targets.ALLOWED_SERVICES
 
 
@@ -396,7 +396,7 @@ def test_charger_default_and_override(monkeypatch) -> None:
     hass = _hass()
     _ev_write(hass)
     (domain, service, data) = _sent(hass)[0]
-    assert (domain, service) == ("easee", "set_circuit_dynamic_limit")
+    assert (domain, service) == ("easee", "set_charger_dynamic_limit")
     assert data["device_id"] == "synthetic-device"
 
     _mark(
@@ -404,14 +404,14 @@ def test_charger_default_and_override(monkeypatch) -> None:
         {
             CHARGER_KEY: {
                 "domain": "sim_inverter",
-                "service": "set_circuit_dynamic_limit",
+                "service": "set_charger_dynamic_limit",
             }
         },
     )
     hass2 = _hass()
     _ev_write(hass2)
     (domain2, service2, data2) = _sent(hass2)[0]
-    assert (domain2, service2) == ("sim_inverter", "set_circuit_dynamic_limit")
+    assert (domain2, service2) == ("sim_inverter", "set_charger_dynamic_limit")
     assert data2 == data
 
 
