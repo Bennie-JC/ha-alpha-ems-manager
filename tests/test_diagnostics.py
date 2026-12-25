@@ -2212,6 +2212,99 @@ async def test_production_wiring_has_no_shadow_evidence_so_the_flag_is_closed(
     assert (gate.open, gate.reason) == (False, "shadow_evidence_missing")
 
 
+def _recognition_report(*failed: tuple[str, str]) -> Any:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        CheckResult,
+        RecognitionReport,
+    )
+
+    checks = [CheckResult("registry_identity", True, "informational")]
+    checks += [CheckResult(name, False, detail) for name, detail in failed]
+    return RecognitionReport(tuple(checks), not failed)
+
+
+def _planned(coordinator: Any) -> None:
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+    coordinator.ems_shadow.last_outcome = PlannerOutcome(None, "ok", 1.0, "quarter")
+
+
+async def test_shadow_evidence_lists_the_failed_recognition_checks(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A failing check is named in the shadow_evidence diagnostics section."""
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = _recognition_report(
+        ("helpers_present", "2 of 9 helpers missing")
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_evaluated"] is True
+    assert evidence["recognition_failed_checks"] == [
+        {"name": "helpers_present", "detail": "2 of 9 helpers missing"}
+    ]
+
+
+async def test_shadow_evidence_lists_no_failure_when_every_check_passes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Evaluated and recognised: the flag is true and the list is empty."""
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = _recognition_report()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_evaluated"] is True
+    assert evidence["recognition_failed_checks"] == []
+
+
+async def test_shadow_evidence_says_not_evaluated_before_the_first_run(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No report yet: not evaluated, and no failure list."""
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = None
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_evaluated"] is False
+    assert "recognition_failed_checks" not in evidence
+
+
+async def test_sync_shadow_evidence_hands_the_recognition_report_to_diagnostics(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The real gate + sync call path stores the report the diagnostics show."""
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+    from tests.test_dispatch_surface import _gate_snapshot
+
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = None
+    report = _recognition_report(("select_options", "EMS modes missing [1]"))
+    with patch.object(coord_mod, "recognise", return_value=report):
+        gate = coordinator._mode1_gate(_gate_snapshot())
+    coordinator._sync_shadow_evidence(gate.reason)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_failed_checks"] == [
+        {"name": "select_options", "detail": "EMS modes missing [1]"}
+    ]
+    assert coordinator.ems_shadow.recognition_ok is False
+    assert gate.reason == "not_recognised"
+
+
 async def test_installation_profile_is_set_by_setup_and_has_no_entity_ids(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

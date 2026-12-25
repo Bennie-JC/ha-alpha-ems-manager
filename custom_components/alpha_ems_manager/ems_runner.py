@@ -3715,6 +3715,9 @@ class ShadowRunner:
     #: Set by the coordinator from its mode-1 gate evaluation: whether the device
     #: was recognised. Closed (False) until it says otherwise.
     recognition_ok: bool = False
+    #: The last ``RecognitionReport`` the coordinator evaluated (``None`` before
+    #: the first run). Diagnostics only: it never feeds a gate or the counter.
+    recognition_report: Any = None
     #: Would-be ``pv_only_charge`` evidence from the shadow solve (diagnostics and
     #: the mode-1 flag only; nothing it sees is executed).
     shadow_evidence: ShadowEvidence = field(default_factory=ShadowEvidence)
@@ -6250,6 +6253,25 @@ class ShadowRunner:
             "price_event_to_replan_seconds": seconds,
         }
 
+    def _recognition_checks_block(self) -> dict[str, Any]:
+        """Which recognition checks failed, for a ``not_recognised`` verdict.
+
+        Names and count-only details (no entity id). Before the first recognition
+        run the flag is false and there is no failure list.
+        """
+        report = self.recognition_report
+        checks = getattr(report, "checks", None)
+        if checks is None:
+            return {"recognition_evaluated": False}
+        return {
+            "recognition_evaluated": True,
+            "recognition_failed_checks": [
+                {"name": check.name, "detail": check.detail}
+                for check in checks
+                if not check.ok
+            ],
+        }
+
     def diagnostics(self) -> dict[str, Any] | None:
         """Numbers and closed-enum strings only; ``None`` before any run."""
         outcome = self.last_outcome
@@ -6262,7 +6284,10 @@ class ShadowRunner:
                 "last_failure": self.last_failure,
             }
         return {
-            "shadow_evidence": self.shadow_evidence.as_dict(),
+            "shadow_evidence": {
+                **self.shadow_evidence.as_dict(),
+                **self._recognition_checks_block(),
+            },
             "shadow_value": self.shadow_value,
             "timings": self.timings.summary(),
             "last_status": outcome.status,

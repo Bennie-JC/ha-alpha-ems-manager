@@ -832,6 +832,12 @@ produced no plan: `at`, `status` (`skipped`, `timeout`, `infeasible`, `error` or
 `reason` and `input_reason`. It is `null` when no round failed since start and it is kept
 when later rounds succeed.
 
+`ems_shadow.shadow_evidence` also carries `recognition_evaluated` (`false` until the first
+AlphaESS recognition run; then `true`) and, once evaluated, `recognition_failed_checks`: a
+list of `{name, detail}` for each failed recognition check (for example `helpers_present`
+with a count of missing helpers, or `select_options` with the reason). It is empty when no
+check failed. Diagnostics only: `recognition_ok`, the counter and the gates are unchanged.
+
 ### Boiler ownership in `steering.devices.boiler`
 
 Besides the generic device fields, the `boiler` entry carries an `ownership` object (read-only, nothing is written): `owner` (`ems`, or `external` while a yield window is open because another writer changed the setpoint), `yield_until` (the ISO time the yield window ends; `null` when there is none; a window that has passed still shows its time but `owner` is `ems`), and `last_status` and `last_reason` (the status and reason of the last boiler write, for example `skipped` and `external_change`; `null` before any write). Other devices have no `ownership` object.
