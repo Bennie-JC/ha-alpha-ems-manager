@@ -2048,6 +2048,31 @@ def test_climate_rooms_planning_off_three_legacy_units() -> None:
     json.dumps(rooms)
 
 
+def test_climate_rooms_settlement_7d_planning_off_and_no_meter() -> None:
+    """#4093: every room reports settlement_7d; unknown values are None, never 0."""
+    coord = _room_coordinator(
+        [_shadow(f"r{i}", reason="planning_off") for i in range(3)]
+    )
+    coord.entry = SimpleNamespace(data={}, options={})
+    rooms = diagnostics_module._climate_rooms_report(coord)
+    for entry in rooms:
+        settle = entry["settlement_7d"]
+        assert tuple(settle) == (
+            "planned_kwh",
+            "measured_kwh",
+            "planned_eur",
+            "measured_eur",
+            "delta_eur",
+            "days_with_coverage",
+            "reasons",
+        )
+        assert settle["planned_kwh"] is None and settle["measured_kwh"] is None
+        assert settle["days_with_coverage"] == 0
+        assert "planning_off" in settle["reasons"]
+        assert "no_energy_meter" in settle["reasons"]
+    json.dumps(rooms)
+
+
 def test_climate_rooms_blocker_names_block_reason_and_unreadable() -> None:
     """AC-3: an active room block, an unreadable room and stage/control states."""
     from custom_components.alpha_ems_manager.ems.execution.room_block import (
@@ -2107,6 +2132,7 @@ def test_climate_room_keys_are_documented() -> None:
         "planned_kw",
         "would_write",
         "writes_sent",
+        "settlement_7d",
     )
     assert "`climate_rooms`" in text
     assert not [k for k in diagnostics_module.CLIMATE_ROOM_KEYS if f"`{k}`" not in text]

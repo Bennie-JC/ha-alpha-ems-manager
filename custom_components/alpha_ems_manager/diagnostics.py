@@ -38,6 +38,7 @@ from .const import (
     BOILER_HEATUP_BANDS_KEY,
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
+    CONF_AIRCO_PLANNING_ENABLED,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BOILER_POWER_MAX_KW,
     CONF_EMERGENCY_KNMI_API_KEY,
@@ -96,6 +97,7 @@ from .ems.emergency_reserve.runtime import (
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
+from .ems.execution.rooms import read_rooms
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
@@ -128,6 +130,7 @@ from .ems.insight.battery_inventory_buckets import (
     VALUATION_STORED_VALUE_RATE,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.climate_settlement import settle_room_window
 from .ems.insight.counter_side import (
     SIDE_UNDETERMINED,
     SOURCE_COUNTERS,
@@ -152,7 +155,7 @@ from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.return_levels import REALISED_SAVING_BASIS, return_levels
 from .ems.insight.shadow_joint_report import shadow_joint_block
-from .ems.insight.shadow_log import summarise
+from .ems.insight.shadow_log import COMPONENT_CLIMATE, summarise
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
@@ -1518,6 +1521,7 @@ CLIMATE_ROOM_KEYS = (
     "planned_kw",
     "would_write",
     "writes_sent",
+    "settlement_7d",
 )
 
 
@@ -1540,6 +1544,13 @@ def _climate_rooms_report(coordinator: AlphaEmsCoordinator) -> list[dict[str, An
     block_state = getattr(coordinator, "room_block_state", None)
     now = dt_util.utcnow()
     mode = getattr(coordinator, "control_mode", None)
+    log = getattr(coordinator, "shadow_log_store", None)
+    log_rows = [
+        r for r in (getattr(log, "rows", None) or []) if r.get("c") == COMPONENT_CLIMATE
+    ]
+    options = ev_options(coordinator)
+    planning_on = options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True
+    meters = {r.id: bool(r.energy_meter) for r in read_rooms(options)}
     rooms: list[dict[str, Any]] = []
     for entry in shadow or ():
         computed = entry.start_temp_c is not None
@@ -1565,6 +1576,11 @@ def _climate_rooms_report(coordinator: AlphaEmsCoordinator) -> list[dict[str, An
                 "planned_kw": entry.planned_kw,
                 "would_write": False,
                 "writes_sent": 0,
+                "settlement_7d": settle_room_window(
+                    [r for r in log_rows if r.get("rm") == entry.room_id],
+                    planning_on=planning_on,
+                    meter=meters.get(entry.room_id, False),
+                ).as_dict(),
             }
         )
     return rooms

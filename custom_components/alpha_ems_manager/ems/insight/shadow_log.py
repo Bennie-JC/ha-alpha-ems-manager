@@ -6,6 +6,8 @@ One compact row per quarter and component (``ev``, ``climate``, ``boiler``)::
      "wk": kWh the shadow would have used, "ak": kWh measured,
      "p": price EUR/kWh, "r": reason code or None}
 
+A climate row also carries ``"rm"``, the room id: one row per quarter and room.
+
 An unknown input is ``None`` and the reason names it, never 0. Derived values
 are computed at read time by :func:`expand` and stay ``None`` when an input is
 ``None``. Nothing here touches storage or Home Assistant.
@@ -60,6 +62,7 @@ def build_row(
     price_eur_per_kwh: Any,
     *,
     reasons: Mapping[str, str] | None = None,
+    room: str | None = None,
 ) -> dict[str, Any]:
     """Build one compact row; an unknown field is ``None`` and sets ``r``.
 
@@ -80,12 +83,20 @@ def build_row(
     codes = {given.get(f) or defaults[f] for f, v in values.items() if v is None}
     ordered = [c for c in _REASON_ORDER if c in codes]
     ordered += sorted(codes - set(_REASON_ORDER))
-    return {
+    row: dict[str, Any] = {
         "q": quarter_minutes(slot_start),
         "c": component,
         **values,
         "r": ",".join(ordered) or None,
     }
+    if room is not None:
+        row["rm"] = room
+    return row
+
+
+def row_key(row: Mapping[str, Any]) -> tuple[int, str, str]:
+    """Identity of a row: quarter, component and room (empty without a room)."""
+    return (row["q"], row["c"], row.get("rm") or "")
 
 
 def valid_row(row: Any) -> bool:
@@ -100,6 +111,7 @@ def valid_row(row: Any) -> bool:
             for k in ("wk", "ak", "p")
         )
         and (row.get("r") is None or isinstance(row.get("r"), str))
+        and (row.get("rm") is None or isinstance(row.get("rm"), str))
     )
 
 
@@ -108,7 +120,7 @@ def expand(row: Mapping[str, Any]) -> dict[str, Any]:
     wk, ak, price = row.get("wk"), row.get("ak"), row.get("p")
     would_cost = None if wk is None or price is None else wk * price
     actual_cost = None if ak is None or price is None else ak * price
-    return {
+    out = {
         "quarter_start_utc": datetime.fromtimestamp(row["q"] * 60, tz=_UTC).isoformat(),
         "component": row.get("c"),
         "would_kwh": wk,
@@ -125,13 +137,16 @@ def expand(row: Mapping[str, Any]) -> dict[str, Any]:
         ),
         "reason": row.get("r"),
     }
+    if row.get("rm") is not None:
+        out["room"] = row["rm"]
+    return out
 
 
 def summarise(
     rows: Iterable[Mapping[str, Any]], retention_days_effective: float
 ) -> dict[str, Any]:
     """Entries, days covered, unknown reasons and the last expanded rows."""
-    rows = sorted(rows, key=lambda r: (r["q"], r["c"]))
+    rows = sorted(rows, key=row_key)
     unknown: dict[str, int] = {}
     for row in rows:
         for code in (row.get("r") or "").split(","):

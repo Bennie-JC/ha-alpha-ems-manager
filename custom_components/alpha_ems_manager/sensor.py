@@ -4650,6 +4650,11 @@ def _reliability_window(
     return None
 
 
+#: What the reliability sensor measures; diagnostics ``confidence`` is a
+#: different figure (learning maturity x quality), see ``confidence.py``.
+FORECAST_RELIABILITY_BASIS = "100 - |load forecast bias %|"
+
+
 def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
     """100 minus the absolute bias % of the active load forecaster, 0-100.
 
@@ -4673,6 +4678,8 @@ def _forecast_reliability_attributes(
     if found is not None:
         attrs["samples"] = found[1]["n"]
         attrs["window"] = found[0]
+        attrs["bias_pct"] = found[1]["bias_pct"]
+    attrs["basis"] = FORECAST_RELIABILITY_BASIS
     active, per = _trend_quantity(coordinator, "load")
     windows = per.get(active) or {}
     for name in ("7d", "30d"):

@@ -352,7 +352,12 @@ from .ems.insight.recovery_label import (
     classify_recovery,
 )
 from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
-from .ems.insight.shadow_log import COMPONENT_BOILER, COMPONENT_EV, quarter_minutes
+from .ems.insight.shadow_log import (
+    COMPONENT_BOILER,
+    COMPONENT_CLIMATE,
+    COMPONENT_EV,
+    quarter_minutes,
+)
 from .ems.insight.shadow_log import build_row as build_shadow_row
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
@@ -1319,11 +1324,14 @@ def airco_room_shadow(
     *,
     now: datetime,
     tz: Any = None,
+    planned_kw: Mapping[str, float] | None = None,
 ) -> tuple[RoomShadow, ...]:
     """One ``RoomShadow`` per room (legacy fallback rooms included).
 
-    Reads sensors only. ``planned_kw`` stays ``None``: there is no LP load
-    here. ``reason`` is the blocker, ``planning_off`` while planning is off.
+    Reads sensors only. ``planned_kw`` is the room's executed LP load of the
+    current quarter (``planned_kw`` maps room id to kW) and exists only while
+    planning is on; with planning off it stays ``None``, never an estimate.
+    ``reason`` is the blocker, ``planning_off`` while planning is off.
     """
     source = "configured" if _rooms_configured(options) else "legacy_fallback"
     planning_on = options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True
@@ -1358,6 +1366,7 @@ def airco_room_shadow(
                 start_temp_c=inputs.start_temp_c,
                 band_min_c=lo,
                 band_max_c=hi,
+                planned_kw=(planned_kw or {}).get(room.id) if planning_on else None,
                 reason=None if planning_on else "planning_off",
             )
         )
@@ -3853,6 +3862,10 @@ class ShadowRunner:
     # Last observed HA state per room (manual change observer).
     _room_observed: dict[str, RoomObservation] = field(default_factory=dict)
     _room_shadow: tuple[RoomShadow, ...] = ()
+    # Executed plan kWh per room and quarter (epoch minutes), last 8 quarters.
+    _room_planned_kwh: dict[str, dict[int, float]] = field(default_factory=dict)
+    # Previous cumulative meter reading per room (kWh), for quarter deltas.
+    _room_meter_last: dict[str, float | None] = field(default_factory=dict)
 
     def sync_suspension(self, coordinator: Any) -> None:
         """Update ``suspended`` from the outage state.
@@ -4303,7 +4316,7 @@ class ShadowRunner:
             coordinator, now, inputs, outcome, fallback_only=suspended
         )
         await self._observe_rooms(coordinator, now)
-        self._compute_room_shadow(coordinator, now)
+        self._compute_room_shadow(coordinator, now, inputs, outcome)
         if not suspended:
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -5208,6 +5221,7 @@ class ShadowRunner:
                     self.evidence_sections_written += 1
             self.evidence_quarters_recorded += 1
             self._record_shadow_boiler_row(coordinator, trace, tz)
+            self._record_shadow_climate_rows(coordinator, trace, tz)
             self._record_shadow_ev_rows(coordinator)
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
@@ -5245,6 +5259,82 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Shadow boiler row failed", exc_info=True)
+
+    def _record_shadow_climate_rows(
+        self, coordinator: Any, trace: Any, tz: Any
+    ) -> None:
+        """Put one climate shadow row per room for a closed quarter (never raises).
+
+        Measured kWh is the delta of the room's cumulative energy meter since the
+        previous quarter close (``None`` without a meter, on the first reading or
+        after a reset). Planned kWh is the executed LP load of that quarter and
+        exists only while planning was on. The price is the day's import price.
+        Rooms sharing one meter each report that meter. Nothing is written to a
+        climate entity.
+        """
+        try:
+            log = getattr(coordinator, "shadow_log_store", None)
+            if log is None:
+                return
+            options = ev_options(coordinator)
+            day = trace.slot_start.astimezone(tz).date()
+            record = getattr(getattr(coordinator, "store", None), "days", {}).get(day)
+            price = None
+            try:
+                count = record.interval_count if record is not None else 96
+                prices = coordinator._prices_for_day(day, count)
+                series = prices[0] if prices else None
+                index = index_for_start_utc(day, trace.slot_start, tz)
+                if isinstance(series, list) and 0 <= index < len(series):
+                    price = series[index]
+            except Exception:
+                price = None
+            quarter = quarter_minutes(trace.slot_start)
+            for room in read_rooms(options):
+                if room.stage == ROOM_STAGE_OFF:
+                    continue
+                measured, meter_reason = self._room_meter_delta(coordinator, room)
+                planned = self._room_planned_kwh.get(room.id, {}).get(quarter)
+                reasons = {"ak": meter_reason}
+                if planned is None:
+                    reasons["wk"] = "planning_off"
+                log.put(
+                    build_shadow_row(
+                        trace.slot_start,
+                        COMPONENT_CLIMATE,
+                        planned,
+                        measured,
+                        price,
+                        reasons=reasons,
+                        room=room.id,
+                    )
+                )
+        except Exception:
+            _LOGGER.debug("Shadow climate rows failed", exc_info=True)
+
+    def _room_meter_delta(
+        self, coordinator: Any, room: Room
+    ) -> tuple[float | None, str]:
+        """kWh used since the previous call from the room's energy meter."""
+        if not room.energy_meter:
+            return None, "no_energy_meter"
+        value = None
+        try:
+            state = coordinator.hass.states.get(room.energy_meter)
+            if state is not None:
+                value = float(state.state)
+                unit = (state.attributes or {}).get("unit_of_measurement")
+                if unit == "Wh":
+                    value /= 1000.0
+                if not math.isfinite(value) or value < 0:
+                    value = None
+        except (AttributeError, TypeError, ValueError):
+            value = None
+        previous = self._room_meter_last.get(room.id)
+        self._room_meter_last[room.id] = value
+        if value is None or previous is None or value < previous:
+            return None, "no_measured_series"
+        return value - previous, "no_measured_series"
 
     @staticmethod
     def _record_shadow_ev_rows(coordinator: Any) -> None:
@@ -6032,11 +6122,47 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("Room observer failed", exc_info=True)
 
-    def _compute_room_shadow(self, coordinator: Any, now: datetime) -> None:
+    def _room_plan_kw(self, inputs: Any, outcome: Any) -> dict[str, float]:
+        """Executed airco kW of this quarter per room from the fresh plan."""
+        plan = getattr(outcome, "plan", None)
+        loads = getattr(plan, "loads", None)
+        ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
+        if getattr(outcome, "status", None) != STATUS_OK or not isinstance(
+            loads, Mapping
+        ):
+            return {}
+        out: dict[str, float] = {}
+        for room_id, name in airco_load_names(ids).items():
+            series = loads.get(name)
+            if series is not None and len(series):
+                kw = float(series[0])
+                if math.isfinite(kw):
+                    out[room_id] = kw
+        return out
+
+    def _compute_room_shadow(
+        self,
+        coordinator: Any,
+        now: datetime,
+        inputs: Any = None,
+        outcome: Any = None,
+    ) -> None:
         """Store the read-only per-room shadow values; never raises."""
         try:
+            options = ev_options(coordinator)
+            kw = (
+                self._room_plan_kw(inputs, outcome)
+                if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True
+                else {}
+            )
+            quarter = quarter_minutes(_quarter_floor(now))
+            for room_id, value in kw.items():
+                per_room = self._room_planned_kwh.setdefault(room_id, {})
+                per_room[quarter] = value * 0.25
+                for old in [q for q in per_room if q <= quarter - 8 * 15]:
+                    del per_room[old]
             self._room_shadow = airco_room_shadow(
-                coordinator, ev_options(coordinator), now=now
+                coordinator, options, now=now, planned_kw=kw
             )
         except Exception:
             _LOGGER.debug("Room shadow failed", exc_info=True)

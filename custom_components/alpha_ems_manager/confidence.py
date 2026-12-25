@@ -38,6 +38,10 @@ from .const import (
 )
 from .storage import DayRecord
 
+#: Label for ``percent``: learning maturity, not forecast error (the forecast
+#: reliability sensor is a separate figure, 100 - |load forecast bias %|).
+CONFIDENCE_BASIS = "learning maturity x quality"
+
 
 @dataclass(slots=True)
 class ConfidenceBreakdown:
@@ -55,10 +59,11 @@ class ConfidenceBreakdown:
     #: be attributed to the right source; not part of the weighted score.
     measured_coverage: float | None = None
 
-    def as_dict(self) -> dict[str, float | int | None]:
+    def as_dict(self) -> dict[str, float | int | str | None]:
         """Return a plain mapping for the diagnostics payload."""
         return {
             "percent": round(self.percent, 1),
+            "basis": CONFIDENCE_BASIS,
             "learned_days": self.learned_days,
             "maturity": round(self.maturity, 4),
             "coverage": None if self.coverage is None else round(self.coverage, 4),

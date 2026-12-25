@@ -136,3 +136,41 @@ def test_shadow_failure_never_raises():
 
 
 pytestmark = pytest.mark.usefixtures("confirmed_tariffs", "no_registry_cache")
+
+
+def _planned_rig(planning_on):
+    opts = {
+        "airco_planning_enabled": planning_on,
+        "airco_outdoor_temperature_entity": "sensor.out",
+        "rooms": [
+            {"id": "a", "airco_entity": "climate.a", "temperature_sensor": "sensor.a"},
+            {"id": "b", "airco_entity": "climate.b", "temperature_sensor": "sensor.b"},
+        ],
+    }
+    coord = _coord(opts)
+    coord.hass.states = _Hass(
+        {"sensor.out": "5", "sensor.a": "19", "sensor.b": "20"}
+    ).states
+    inputs = SimpleNamespace(airco_room_ids=("a", "b"))
+    plan = SimpleNamespace(loads={"airco": [1.5, 0.0], "airco_2": [0.0, 2.0]})
+    outcome = SimpleNamespace(status=r.STATUS_OK, plan=plan)
+    runner = r.ShadowRunner()
+    runner._compute_room_shadow(coord, T0, inputs, outcome)
+    return runner
+
+
+def test_planned_kw_is_the_executed_load_when_planning_is_on():
+    """AC-1: numeric planned_kw per room and the quarter's planned kWh kept."""
+    runner = _planned_rig(True)
+    by_room = {s.room_id: s for s in runner._room_shadow}
+    assert by_room["a"].planned_kw == 1.5 and by_room["b"].planned_kw == 0.0
+    assert by_room["a"].reason is None
+    assert list(runner._room_planned_kwh["a"].values()) == [0.375]
+
+
+def test_planned_kw_stays_none_with_planning_off_even_with_a_plan():
+    """AC-1: no estimate and no planned quarter while planning is off."""
+    runner = _planned_rig(False)
+    assert all(s.planned_kw is None for s in runner._room_shadow)
+    assert all(s.reason == "planning_off" for s in runner._room_shadow)
+    assert runner._room_planned_kwh == {}
