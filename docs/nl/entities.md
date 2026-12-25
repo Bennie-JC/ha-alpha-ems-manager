@@ -4,7 +4,7 @@
 
 **In één zin:** Alpha EMS maakt **53 sensoren, twee binaire sensoren, één keuze-entiteit, één getal, één tijd en twee schakelaars** aan — samen 60 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 60 -->
 
 ## Waarom dit belangrijk is
 
