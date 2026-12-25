@@ -186,6 +186,9 @@ SUM_CHECK_OK = "ok"
 SUM_CHECK_FAILED = "failed"
 REASON_SUM_CHECK_FAILED = "sum_check_failed"
 REASON_NO_INPUT = "no_input"
+#: Reasons of an open ``planned_net_cost_eur`` (the regret ``issued`` step).
+REASON_REGRET_NOT_STORED = "regret_not_stored"
+REASON_ISSUED_STEP_MISSING = "issued_step_missing"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
     "baseline_gap_eur",
@@ -645,6 +648,28 @@ def day_path_gap(
     return net_result + actual_net_cost
 
 
+def planned_cost_from_regret(
+    regret: Mapping[str, Any] | None,
+) -> tuple[float | None, str]:
+    """The regret ``issued`` step value and, when absent, why (never 0).
+
+    ``regret_not_stored``: the day has no regret section yet (it is written
+    after the day closes, so the row may be sealed first).
+    ``issued_step_missing``: the section has no usable ``issued`` step.
+    Otherwise the stored reason of the step (for example ``no_issued_plan``).
+    """
+    if not isinstance(regret, Mapping):
+        return None, REASON_REGRET_NOT_STORED
+    steps = regret.get("steps")
+    step = steps.get("issued") if isinstance(steps, Mapping) else None
+    if not isinstance(step, Mapping):
+        return None, REASON_ISSUED_STEP_MISSING
+    value = _finite(step.get("value"))
+    if value is not None:
+        return value, ""
+    return None, str(step.get("reason") or REASON_ISSUED_STEP_MISSING)
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -672,6 +697,7 @@ def build_day_row(
     net_result_eur: float | None = None,
     fault_causes: Mapping[str, Any] | None = None,
     fault_causes_reason: str = "",
+    plan_cost_reason: str = "",
     boiler_kwh: float | None = None,
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
@@ -701,6 +727,8 @@ def build_day_row(
     ``no_input`` when unknown, never 0.
     ``fault_causes`` (see ``fault_causes_from_sections``) is kept as the known
     codes with finite values; ``fault_causes_reason`` is recorded when empty.
+    ``plan_cost_reason`` (see ``planned_cost_from_regret``) replaces ``no_input``
+    for an open ``planned_net_cost_eur``.
     """
     values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
@@ -715,6 +743,8 @@ def build_day_row(
     ):
         values[name] = _finite(raw)
         reasons[name] = "" if values[name] is not None else "no_input"
+    if values["planned_net_cost_eur"] is None and plan_cost_reason:
+        reasons["planned_net_cost_eur"] = plan_cost_reason
 
     extras: dict[str, Any] = {
         "conversion_loss_eur": _finite(conversion_loss_eur),

@@ -699,6 +699,7 @@ from .ems.insight.day_history import (
     build_day_row,
     encode_row,
     fault_causes_from_sections,
+    planned_cost_from_regret,
 )
 from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
@@ -18546,9 +18547,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sections = evidence.get_day(iso)
             evaluation = read_evaluation_record(sections)
             regret = (sections or {}).get("regret")
-            steps = regret.get("steps") if isinstance(regret, dict) else None
-            issued = steps.get("issued") if isinstance(steps, dict) else None
-            plan_cost = issued.get("value") if isinstance(issued, dict) else None
+            plan_cost, plan_cost_reason = planned_cost_from_regret(regret)
             no_battery_cost, no_battery_reason = self._no_battery_cost(
                 record, day, limits
             )
@@ -18589,7 +18588,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 evaluation,
                 no_battery_cost,
                 no_battery_reason,
-                plan_cost if isinstance(plan_cost, (int, float)) else None,
+                plan_cost,
                 wear,
                 equivalent_cycles(
                     throughput, getattr(self.config, "battery_capacity_kwh", None)
@@ -18612,6 +18611,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 battery_standby_eur=standby_eur,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
+                plan_cost_reason=plan_cost_reason,
                 boiler_kwh=boiler[0],
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
@@ -18624,6 +18624,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_price_coverage(self, iso)
             insight_missed.apply_shadow_missed(self, iso)
             insight_missed.apply_missed_split(self, iso)
+            insight_missed.apply_planned_cost(self, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
 
