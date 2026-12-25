@@ -239,3 +239,16 @@ def test_model_has_no_integer_variables_and_solves_fast() -> None:
 
     src = (BOILER_SOURCE.parents[1] / "optimizer/model.py").read_text()
     assert not re.search(r"integrality|HighsVarType\.kInteger|setIntegrality", src)
+
+
+def test_element_deadline_eight_quarters_reaches_sixty() -> None:
+    load = boiler(
+        start_temp_c=47.0,
+        legionella_by_step=8,
+        legionella_min_c=60.0,
+        element_steps=frozenset(range(8)),
+    )
+    raw = solve(load)
+    assert raw.status.lower() == "optimal"
+    _, temp, _ = split(raw)
+    assert temp[8] >= 60.0 - 1e-6
