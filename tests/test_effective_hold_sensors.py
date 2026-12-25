@@ -118,3 +118,33 @@ def test_label_reads_only_the_readback_never_a_floor(state):
     # ... and a read-back below the SoC stays None even above both floors.
     coord.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: soc - 1.0)
     assert _planned(coord)["effective_hold"] is None
+
+
+def _held_coordinator(readback, soc, at_floor):
+    coord = _coordinator(readback, soc)
+    coord.battery_held_at_floor = lambda: at_floor
+    return coord
+
+
+@pytest.mark.parametrize(
+    ("readback", "soc", "at_floor", "expected"),
+    [
+        (46.0, 46.4, False, True),  # AC-1: hold above a lower floor
+        (45.0, 46.4, True, False),  # AC-2: read-back below floor(SoC)
+        (None, 46.4, True, True),  # AC-3: unknown falls back to the floor
+        (None, 46.4, False, False),
+    ],
+)
+def test_held_at_reserve_is_one_decision_for_both_sensors(
+    monkeypatch, readback, soc, at_floor, expected
+):
+    coord = _held_coordinator(readback, soc, at_floor)
+    row = SimpleNamespace(action="discharge")
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: False)
+    monkeypatch.setattr(sensor_module, "_lp_current_row", lambda *_a: row)
+    monkeypatch.setattr(sensor_module, "_modelled_display_action", lambda _c: None)
+    monkeypatch.setattr(sensor_module, "advice_action", lambda _a: "discharge")
+    assert sensor_module._ng_next_action_held(coord) is expected
+    assert (
+        sensor_module._reason_held_at_reserve(coord, "discharge_high_price") is expected
+    )

@@ -680,9 +680,17 @@ def _lp_row_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _held_overrides(coordinator: AlphaEmsCoordinator, action: str | None) -> bool:
-    """True when the battery is held at the reserve and ``action`` is a discharge."""
+    """True when the battery is held at the reserve and ``action`` is a discharge.
+
+    Shared by ``next_action`` and ``next_planned_action``; both judge the
+    current quarter. The verdict is the reserve read-back (``_reserve_held``);
+    only an unknown read-back falls back to ``battery_held_at_floor``.
+    """
     if action not in {a.value for a in HELD_OVERRIDE_ACTIONS}:
         return False
+    verdict = _reserve_held(coordinator)
+    if verdict is not None:
+        return verdict
     held = getattr(coordinator, "battery_held_at_floor", None)
     return callable(held) and held() is True
 
