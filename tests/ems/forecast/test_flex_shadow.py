@@ -1,0 +1,132 @@
+"""Pure flex-route shadow factor (no LP wiring)."""
+
+from __future__ import annotations
+
+import ast
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+    BIAS_MAX_DEVIATION,
+    BIAS_MAX_STEP,
+    BIAS_MIN_EVIDENCE_DAYS,
+    BIAS_TTL_DAYS,
+)
+
+START = date(2026, 1, 1)
+PKG = Path(fs.__file__).resolve().parents[2]
+
+
+def _rows(n, bias, eligible=True):
+    return [
+        {
+            "day": (START + timedelta(days=i)).isoformat(),
+            "eligible": eligible,
+            "bias_pct": bias,
+        }
+        for i in range(n)
+    ]
+
+
+def _today(n):
+    return START + timedelta(days=n)
+
+
+def test_ac1_no_rows_and_below_minimum_and_malformed():
+    assert fs.shadow_factor([], _today(1)) == 1.0
+    n = BIAS_MIN_EVIDENCE_DAYS - 1
+    assert fs.shadow_factor(_rows(n, 20.0), _today(n)) == 1.0
+    bad = [
+        {"eligible": True, "bias_pct": 20.0},
+        {"day": "x", "eligible": True},
+        {"day": START.isoformat(), "eligible": "yes", "bias_pct": 20.0},
+        5,
+    ]
+    assert fs.shadow_factor(bad * 10, _today(1)) == 1.0
+    assert fs.shadow_factor(_rows(30, 20.0, eligible=False), _today(30)) == 1.0
+
+
+def test_ac2_positive_bias_steps_down_and_caps():
+    n = BIAS_MIN_EVIDENCE_DAYS
+    f = fs.shadow_factor(_rows(n, 50.0), _today(n))
+    assert f == pytest.approx(1.0 - BIAS_MAX_STEP)
+    f2 = fs.shadow_factor(_rows(n + 1, 50.0), _today(n + 1))
+    assert f2 == pytest.approx(1.0 - 2 * BIAS_MAX_STEP)
+    assert fs.shadow_factor(_rows(30, 50.0), _today(30)) == pytest.approx(
+        1.0 - BIAS_MAX_DEVIATION
+    )
+
+
+def test_ac2_negative_bias_steps_up_and_caps():
+    n = BIAS_MIN_EVIDENCE_DAYS
+    assert fs.shadow_factor(_rows(n, -30.0), _today(n)) == pytest.approx(
+        1.0 + BIAS_MAX_STEP
+    )
+    assert fs.shadow_factor(_rows(30, -30.0), _today(30)) == pytest.approx(
+        1.0 + BIAS_MAX_DEVIATION
+    )
+
+
+def test_ac2_row_order_does_not_matter():
+    rows = _rows(12, 50.0)
+    assert fs.shadow_factor(rows[::-1], _today(12)) == fs.shadow_factor(
+        rows, _today(12)
+    )
+
+
+def test_ac3_expires_after_ttl():
+    rows = _rows(12, 50.0)
+    last = START + timedelta(days=11)
+    assert fs.shadow_factor(rows, last + timedelta(days=BIAS_TTL_DAYS)) < 1.0
+    assert fs.shadow_factor(rows, last + timedelta(days=BIAS_TTL_DAYS + 1)) == 1.0
+
+
+def test_ac4_series_scales_base_only_without_mutation():
+    base, add = [1.0, 2.0, 3.0], [0.5, 0.0, 1.5]
+    b0, a0 = list(base), list(add)
+    out = fs.shadow_series(base, add, 0.9)
+    assert out == pytest.approx([0.9 * b + a for b, a in zip(base, add, strict=True)])
+    assert out is not base and base == b0 and add == a0
+    assert fs.shadow_series(base, add, 5.0) == pytest.approx(
+        [(1 + BIAS_MAX_DEVIATION) * b + a for b, a in zip(base, add, strict=True)]
+    )
+    assert fs.shadow_series(base, add, 0.0) == pytest.approx(
+        [(1 - BIAS_MAX_DEVIATION) * b + a for b, a in zip(base, add, strict=True)]
+    )
+
+
+def test_ac5_lp_path_does_not_reference_flex_shadow():
+    # Allowed importers (later issues): ems_runtime/learned.py and diagnostics.py.
+    runner = (PKG / "ems_runner.py").read_text()
+    assert "flex_shadow" not in runner
+    tree = ast.parse(runner)
+    fn = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name == "_bias_scaled"
+    )
+    assert "flex_shadow" not in ast.get_source_segment(runner, fn)
+    allowed = {
+        Path("ems_runtime/learned.py"),
+        Path("diagnostics.py"),
+        Path("ems/forecast/flex_shadow.py"),
+    }
+    for path in PKG.rglob("*.py"):
+        rel = path.relative_to(PKG)
+        if rel not in allowed and "flex_shadow" in path.read_text():
+            raise AssertionError(f"{rel} references flex_shadow")
+
+
+def test_ac6_no_runtime_or_homeassistant_imports():
+    tree = ast.parse(Path(fs.__file__).read_text())
+    mods = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            mods += [a.name for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            mods.append(("." * n.level) + (n.module or ""))
+    assert mods
+    assert not [m for m in mods if "ems_runtime" in m or "homeassistant" in m]
