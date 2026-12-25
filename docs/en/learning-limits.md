@@ -94,6 +94,20 @@ threshold gives no row. Partial rows count as valid rows.
 The verdict uses the median, so one outlier day cannot flip it; the mean is only reported.
 `suspect` states a measurement, not a cause. The check changes no limit, factor or forecast.
 
+## Skipped flex add-back on immature learner buckets (diagnostics)
+
+When flexible sub-meters (airco, boiler) are classified, the learner trains on base load
+and the planner adds the role means back. A learner bucket with fewer than 8 samples
+(neither the day-of-week nor the weekday/weekend bucket) still returns the uncorrected
+total, which already contains those roles, so the add-back is skipped for such quarters.
+Mature buckets keep the add-back unchanged.
+
+`forecast_history.provenance.load_components.addback_skipped_immature` shows how often this
+happens: `quarters` and `kwh` for the current plan (the add-back that was not added), and
+`per_day`, a persistent counter per local day with the distinct quarters and kWh (a later
+plan overwrites the same quarter, so a day never counts twice). The counter survives a
+restart and a load-basis change and keeps the last 7 days.
+
 ## Load forecast metric (diagnostics)
 
 `load_forecast_metric` names one leading consumption-forecast metric: the base load
@@ -194,3 +208,16 @@ diagnostics block `boiler_plan.draw_profile` shows `source` (`learned` or
 `flat`), `days_used` and the daily total. The electricity lags the draw (the tank
 is heated after the use), so the profile is a proxy for when water is drawn;
 the smoothing softens that lag but does not remove it.
+
+## Legionella cycle energy (planning)
+
+The shadow plan adds the electric energy of the device's own legionella run to
+the due day. It used a fixed 1.6 kWh. Now the energy is learned: for each
+recorded legionella run window the stored boiler role quarters (electric kWh)
+inside the window are summed, and the median of the newest three complete
+windows is used, clamped to 0.5 to 6 kWh. A window with a missing quarter is
+not used. Without a complete window the planner keeps 1.6 kWh. The sum also
+contains normal heating inside the window, so it is an upper estimate. The
+value is stored in the learned state (`boiler_legionella_learned`). Nothing is
+written to the boiler. The diagnostics block `boiler_legionella.extra_kwh`
+shows `learned`, `default` and `used`.

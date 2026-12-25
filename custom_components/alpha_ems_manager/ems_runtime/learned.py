@@ -667,6 +667,12 @@ ALIGNMENT_KEY = "load_alignment"
 _QUARTER = timedelta(minutes=15)
 
 
+# Quarters whose flex add-back was skipped (immature learner bucket), kept
+# beside the alignment state so it survives a restart and a basis change.
+ADDBACK_SKIPPED_KEY = "addback_skipped"
+ADDBACK_SKIPPED_CAP = 7 * 100
+
+
 def _empty_alignment(basis: str | None) -> dict[str, Any]:
     return {"basis": basis, "acc": None, "buffer": {}, "rows": []}
 
@@ -694,6 +700,13 @@ def restore_load_alignment(coord: Any) -> dict[str, Any]:
             if isinstance(rows, list)
             else [],
         }
+        skipped = stored.get(ADDBACK_SKIPPED_KEY)
+        if isinstance(skipped, dict):
+            state[ADDBACK_SKIPPED_KEY] = {
+                str(k): float(v)
+                for k, v in skipped.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
     coord.load_alignment = state
     return state
 
@@ -715,11 +728,57 @@ def _alignment_for_basis(coord: Any, basis: str) -> dict[str, Any]:
     state = restore_load_alignment(coord)
     if state.get("basis") != basis:
         had = state.get("basis") is not None
+        skipped = state.get(ADDBACK_SKIPPED_KEY)
         state.clear()
         state.update(_empty_alignment(basis))
+        if skipped:  # the skip counter must outlive the basis change it measures
+            state[ADDBACK_SKIPPED_KEY] = skipped
         if had:
             _persist_alignment(coord, state)
     return state
+
+
+def record_addback_skipped(coord: Any, skipped: dict[str, float]) -> None:
+    """Remember per quarter (UTC ISO start -> kWh) the skipped add-back; never raises.
+
+    A later plan overwrites the same quarter, so the daily count never inflates.
+    """
+    try:
+        if not skipped:
+            return
+        state = restore_load_alignment(coord)
+        buffer = state.setdefault(ADDBACK_SKIPPED_KEY, {})
+        changed = False
+        for key, kwh in skipped.items():
+            if buffer.get(key) != kwh:
+                buffer[key] = kwh
+                changed = True
+        while len(buffer) > ADDBACK_SKIPPED_CAP:
+            del buffer[min(buffer)]
+            changed = True
+        if changed:
+            _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.debug("EMS add-back skip not recorded (%s)", err)
+
+
+def addback_skipped_per_day(coord: Any, tz: tzinfo) -> dict[str, dict[str, Any]]:
+    """Skipped quarters and kWh per local day (oldest first); never raises."""
+    try:
+        buffer = restore_load_alignment(coord).get(ADDBACK_SKIPPED_KEY) or {}
+        days: dict[str, dict[str, Any]] = {}
+        for key in sorted(buffer):
+            row = days.setdefault(
+                _local_day(key, tz).isoformat(), {"quarters": 0, "kwh": 0.0}
+            )
+            row["quarters"] += 1
+            row["kwh"] += float(buffer[key])
+        return {
+            d: {"quarters": r["quarters"], "kwh": round(r["kwh"], 4)}
+            for d, r in days.items()
+        }
+    except Exception:
+        return {}
 
 
 def _local_day(key: str, tz: tzinfo) -> date:

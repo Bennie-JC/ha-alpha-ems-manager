@@ -6,6 +6,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.alpha_ems_manager import ems_runner
 
 from .test_ems_shadow_runner import NOW, _coordinator, _view
@@ -221,3 +223,59 @@ def test_suspended_without_outage_block_makes_no_ev_write(monkeypatch):
     for state in ("normal", None):
         ev_write, _ = _suspended_run(monkeypatch, state)
         ev_write.assert_not_awaited()
+
+
+def _limit_run(limit_raw, unit, *, soc="50", extra=None):
+    """One runner cycle with a car limit entity; return the shadow and its plan."""
+    from datetime import UTC, datetime
+
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    opts = {
+        **OPTS,
+        "ev_soc_entity": "sensor.soc",
+        "ev_charge_limit_entity": "number.car_limit",
+        "ev_battery_kwh": 50.0,
+        "ev_charge_efficiency": 1.0,
+        **(extra or {}),
+    }
+    coord, _ = _ev_coordinator("on", opts)
+    base = _entity_states(
+        {
+            "binary_sensor.stub_charger": ("on", now),
+            "sensor.soc": (soc, now),
+            "number.car_limit": (limit_raw, now),
+        }
+    )
+
+    def get(entity_id):
+        got = base(entity_id)
+        if got is not None and entity_id == "number.car_limit" and unit:
+            got.attributes = {"unit_of_measurement": unit}
+        return got
+
+    coord.hass.states.get.side_effect = get
+    asyncio.run(coord.ems_shadow.async_run(coord, now, _view()))
+    return coord.ems_shadow
+
+
+def test_car_charge_limit_is_the_target_through_the_runner():
+    # AC-1: limit 80 %, SoC 50 %, 50 kWh battery -> 15 kWh to 80 %.
+    shadow = _limit_run("80", "%", extra={"ev_target_soc": 0.9})
+    assert shadow._ev_spec.soft_target_kwh == pytest.approx(15.0)
+    # A different limit moves the target: the wiring really reads the entity.
+    assert _limit_run("60", "%")._ev_spec.soft_target_kwh == pytest.approx(5.0)
+
+
+def test_car_charge_limit_fraction_and_clamp_through_the_runner():
+    assert _limit_run("0.7", None)._ev_spec.soft_target_kwh == pytest.approx(10.0)
+    # With a % unit, 1 is one percent (below the SoC: nothing to charge).
+    assert _limit_run("1", "%")._ev_spec.soft_target_kwh == 0.0
+    # Above 100 is clamped to 100 %.
+    assert _limit_run("150", "%")._ev_spec.soft_target_kwh == pytest.approx(25.0)
+
+
+def test_unreadable_car_charge_limit_falls_back_with_reason_through_the_runner():
+    for raw in ("unavailable", "unknown", "abc", "0", "-5"):
+        shadow = _limit_run(raw, "%", extra={"ev_target_soc": 0.6})
+        assert shadow._ev_spec.soft_target_kwh == pytest.approx(5.0)  # stored 60 %
+        assert shadow.ev_reason == "car_limit_unavailable"

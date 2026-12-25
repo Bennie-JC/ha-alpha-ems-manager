@@ -52,6 +52,9 @@ from .const import (
     BOILER_HEAT_KWH_EL_PER_K_MIN,
     BOILER_HEATUP_BANDS_KEY,
     BOILER_LEGIONELLA_EXTRA_KWH,
+    BOILER_LEGIONELLA_LEARNED_KEY,
+    BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    BOILER_LEGIONELLA_LEARNED_MIN_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_LOSS_PER_STEP_MAX,
@@ -124,7 +127,16 @@ from .const import (
     canonical_reserve_reason,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
-from .easee_write import SKIPPED, EvWriteState, WriteResult, async_write_ev_limit
+from .easee_write import (
+    EV_LIMIT_TOLERANCE_A,
+    SESSION_ADOPTED,
+    SESSION_LEFT_RUNNING,
+    SESSION_NONE,
+    SKIPPED,
+    EvWriteState,
+    WriteResult,
+    async_write_ev_limit,
+)
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
@@ -218,6 +230,7 @@ from .ems.forecast.device_demand_resolve import (
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
+from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.load_components import (
     BOILER_OK,
     FALLBACK_NO_HEATING,
@@ -423,6 +436,7 @@ from .ems_bridge import (
     usage_ratio_for,
 )
 from .ems_history import (
+    FixedSeriesForecaster,
     add_back_flexible,
     base_quarter_kwh,
     corrected_pv_series,
@@ -638,6 +652,29 @@ def _learned_heat_pump_kw(coordinator: Any) -> float | None:
     return float(value) if math.isfinite(value) and value > 0 else None
 
 
+def learned_legionella_kwh(coordinator: Any) -> float | None:
+    """Learned electric energy (kWh) of a legionella cycle, ``None`` when unknown."""
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = (
+        extra.get(BOILER_LEGIONELLA_LEARNED_KEY) if isinstance(extra, dict) else None
+    )
+    value = entry.get("kwh") if isinstance(entry, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return min(
+        max(float(value), BOILER_LEGIONELLA_LEARNED_MIN_KWH),
+        BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    )
+
+
+def legionella_extra_kwh(coordinator: Any) -> float:
+    """Planned electric legionella energy: learned when known, else the default."""
+    learned = learned_legionella_kwh(coordinator)
+    return BOILER_LEGIONELLA_EXTRA_KWH if learned is None else learned
+
+
 def _learned_element_peak_kw(coordinator: Any) -> float | None:
     """Measured element peak (kW) of the boiler, ``None`` when unknown."""
     extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
@@ -829,7 +866,7 @@ def _boiler_build(
     )
     # The extra energy is electric: the buffer model counts thermal draw, so
     # it is scaled by the heating COP the LP uses at the ambient temperature.
-    extra_th = BOILER_LEGIONELLA_EXTRA_KWH * cop_heating(
+    extra_th = legionella_extra_kwh(coordinator) * cop_heating(
         BOILER_AMBIENT_C, DEFAULT_COP_HEATING
     )
     for i in due_steps:
@@ -914,6 +951,11 @@ def boiler_legionella_report(
         "peak_c": _tracker(coordinator).peak_c,
         "window_count": len(_tracker(coordinator).windows),
         "by_step": inputs.legionella_by_step if inputs else None,
+        "extra_kwh": {
+            "learned": learned_legionella_kwh(coordinator),
+            "default": BOILER_LEGIONELLA_EXTRA_KWH,
+            "used": legionella_extra_kwh(coordinator),
+        },
     }
 
 
@@ -1210,6 +1252,7 @@ _EV_CONNECTED = frozenset(
         "awaiting_start",
         "ready_to_charge",
         "completed",
+        "awaiting_authorization",
     }
 )
 _EV_DISCONNECTED = frozenset(
@@ -1226,6 +1269,8 @@ def _ev_word(hass: Any, entity_id: Any) -> str:
 
 def _ev_running(hass: Any, entity_id: Any, word: str) -> dict[str, Any]:
     """``charging_now`` and ``running_since`` of the status entity's word."""
+    if word == "awaiting_authorization":
+        return {"awaiting_authorization": True}
     if word != "charging":
         return {}
     changed = getattr(hass.states.get(entity_id), "last_changed", None)
@@ -1282,6 +1327,30 @@ def _read_entity(
     if kind == "power" and unit == "W":
         value /= 1000.0
     return value, health
+
+
+def _car_charge_limit_pct(hass: Any, options: Mapping[str, Any]) -> float | None:
+    """The car's own charge limit in percent, or None when unset or unreadable.
+
+    A unit of ``%`` is taken as percent; without it a value in (0, 1] is a
+    fraction. Values above 100 are clamped to 100; zero, negative, non-numeric
+    and ``unavailable``/``unknown`` states are unreadable. Read-only.
+    """
+    entity_id = options.get("ev_charge_limit_entity")
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    raw = getattr(state, "state", None)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0.0:
+        return None
+    unit = (getattr(state, "attributes", None) or {}).get("unit_of_measurement")
+    if unit != "%" and value <= 1.0:
+        value *= 100.0
+    return min(value, 100.0)
 
 
 _SOC_AGE_UNIT_MIN = {"min": 1.0, "h": 60.0, "s": 1.0 / 60.0}
@@ -1374,6 +1443,7 @@ def read_ev_state(
         "soc_health": soc_health,
         "soc_age_min": soc_age_min,
         "soc_age_source": soc_age_source,
+        "car_limit": _car_charge_limit_pct(hass, options),
         "power_kw": power,
         "power_health": power_health,
         "energy_kwh": energy,
@@ -2280,6 +2350,56 @@ def _record_alignment(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
+def _skip_immature_addback(
+    coordinator: Any,
+    state: dict[str, Any],
+    base: ForecastSeries,
+    lifted: ForecastSeries,
+    tz: Any,
+) -> ForecastSeries:
+    """Keep the add-back only for quarters whose learner bucket is mature.
+
+    An immature bucket returns the uncorrected legacy total, which still
+    contains the flexible roles; adding their mean again would count them
+    twice. Mature quarters keep ``lifted`` exactly. The skipped quarters and
+    kWh of this plan go to ``coordinator._ems_addback_skipped`` (and, per day,
+    to the persistent counter).
+    """
+    learner = BiasCorrectedLoadForecaster.from_state(
+        state, FixedSeriesForecaster(None), min_samples=8
+    )
+    step = timedelta(minutes=base.step_minutes)
+    keep = [
+        learner.is_mature((base.start + i * step).astimezone(tz))
+        for i in range(len(base.p50))
+    ]
+    skipped: dict[str, float] = {}
+    for i, mature in enumerate(keep):
+        if not mature:
+            key = (base.start + i * step).astimezone(UTC).isoformat()
+            skipped[key] = lifted.p50[i] - base.p50[i]
+
+    def _pick(raw: Sequence[float], up: Sequence[float]) -> tuple[float, ...]:
+        return tuple(u if m else r for r, u, m in zip(raw, up, keep, strict=True))
+
+    coordinator._ems_addback_skipped = skipped
+    try:
+        # Imported here: ems_runtime imports this module at load time.
+        from .ems_runtime.learned import record_addback_skipped
+
+        record_addback_skipped(coordinator, skipped)
+    except Exception as err:
+        _LOGGER.debug("EMS add-back skip not recorded (%s)", err)
+    if not skipped:
+        return lifted
+    return replace(
+        lifted,
+        p10=_pick(base.p10, lifted.p10),
+        p50=_pick(base.p50, lifted.p50),
+        p90=_pick(base.p90, lifted.p90),
+    )
+
+
 def _load_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
@@ -2318,7 +2438,13 @@ def _load_series_unscaled(
             # as an LP asset plus a base model the airco is never added back;
             # the add-back below skips every modelled role either way.
             if choice.variant != VARIANT_AIRCO_BASE or flex - {"airco"}:
-                learned = _add_back(coordinator, learned, flex, view.tz)
+                learned = _skip_immature_addback(
+                    coordinator,
+                    state,
+                    learned_base,
+                    _add_back(coordinator, learned, flex, view.tz),
+                    view.tz,
+                )
         _record_alignment(coordinator, learned_base, learned, flex, view.tz)
     except Exception as err:
         _LOGGER.warning(
@@ -4119,6 +4245,7 @@ class ShadowRunner:
             )
             self.recovery_plan = _recovery_plan_block(recovery_steps)
             strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
+            discharge_segments = problem.battery.discharge_segments(problem.step_h)
             coordinator.insight = build_snapshot(
                 outcome.plan,
                 plan_start=_quarter_floor(now),
@@ -4142,6 +4269,10 @@ class ShadowRunner:
                 horizon_limit_reason=problem.horizon_limit_reason,
                 day2_pv_used=problem.day2_pv_used,
                 recovery=recovery_ctx,
+                eta_discharge=(
+                    discharge_segments[0].eta_discharge if discharge_segments else 1.0
+                ),
+                wear_eur_per_dc_kwh=problem.battery.wear_eur_per_dc_kwh,
                 **self.net_return.snapshot_fields(),
             )
             self._set_decision_explanation(
@@ -5065,6 +5196,7 @@ class ShadowRunner:
         shadow = self.ev_plan
         if shadow is None:
             return
+        held = self._ev_session_note(datetime.now(UTC))
         if not ev_write_allowed(
             ev_options(coordinator), self._ev_readback(coordinator)
         ):
@@ -5072,6 +5204,56 @@ class ShadowRunner:
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self.write_attempts_blocked += 1
             return
+        if held and not self._ev_session_adopt(coordinator, shadow):
+            self.ev_write.last_result = WriteResult(SKIPPED, "session_left_running")
+            return
+        await self._write_ev_gated(coordinator, shadow)
+        if held and self._ev_holds_write():
+            self._ev_session_set(SESSION_ADOPTED, datetime.now(UTC))
+            result = self.ev_write.last_result
+            if result is not None and not result.detail:
+                self.ev_write.last_result = replace(result, detail="session_adopted")
+
+    def _ev_holds_write(self) -> bool:
+        """Whether the EMS has written a charger limit it still tracks."""
+        return (
+            self.ev_write.last_written is not None
+            or self.ev_adapter.own_last_write() is not None
+        )
+
+    def _ev_session_set(self, decision: str, now: datetime) -> None:
+        self.ev_write.session_decision = decision
+        self.ev_write.session_since = None if decision == SESSION_NONE else now
+
+    def _ev_session_note(self, now: datetime) -> bool:
+        """Update the in-memory session decision; True while a session is left.
+
+        A session already drawing power while the EMS holds no written limit is
+        left running. A session the EMS started has a written limit, so it is
+        never marked. The decision resets when the session ends.
+        """
+        state = self.ev_write
+        if not self._ev_charging:
+            if state.session_decision != SESSION_NONE:
+                self._ev_session_set(SESSION_NONE, now)
+            return False
+        if self._ev_holds_write():
+            return False
+        if state.session_decision == SESSION_NONE:
+            self._ev_session_set(SESSION_LEFT_RUNNING, now)
+        return state.session_decision == SESSION_LEFT_RUNNING
+
+    def _ev_session_adopt(self, coordinator: Any, shadow: EvDevicePlan) -> bool:
+        """True when the plan wants a limit other than the running session's."""
+        if not shadow.intent.on:
+            return False
+        read = _ev_limit_now(coordinator)
+        if read is None:
+            return False
+        return abs(read[0] - shadow.intent.limit_a) > EV_LIMIT_TOLERANCE_A
+
+    async def _write_ev_gated(self, coordinator: Any, shadow: EvDevicePlan) -> None:
+        """Pass the cycle's EV intent to the write paths; never raises."""
         before = (self.ev_write.last_written, self.ev_write.written_at)
         owner_state = getattr(
             getattr(coordinator, "battery_owner", None), "state", None

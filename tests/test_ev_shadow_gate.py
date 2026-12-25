@@ -373,3 +373,19 @@ async def test_unload_in_shadow_sends_nothing(
     assert result is True
     assert calls == []
     assert coordinator.ems_shadow.ev_write.last_written == (10.0, 10.0, 10.0)
+
+
+def test_session_decision_in_shadow_sends_nothing():
+    from types import SimpleNamespace
+
+    coord = _coordinator(_shadow(_easee_options()), "active")
+    coord.hass.states.get = lambda eid: SimpleNamespace(state="6.0", attributes={})
+    runner = _runner(_easee_intent(10.0))
+    runner._ev_charging = True
+    for _ in range(3):
+        asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_written is None
+    assert runner.ev_write.last_result.detail == "ev_shadow"
+    assert runner.ev_write.session_decision == "left_running"
+    assert runner.write_attempts_blocked == 3

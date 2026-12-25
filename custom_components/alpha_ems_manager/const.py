@@ -839,6 +839,10 @@ DEFAULT_EV_PLANNING_ENABLED: Final = False
 #: Advanced option: switches on the separate EV shadow joint solve (battery,
 #: boiler, EV, export). Off by default, stored only when the EV options page is
 #: saved, and never read by the EV write gate (``ev_write_allowed``).
+#: Optional car-integration charge limit entity and the explicit target override
+#: (same keys as ``ems/ev/const.py``, which the planner reads).
+CONF_EV_CHARGE_LIMIT_ENTITY: Final = "ev_charge_limit_entity"
+CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
 CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
 DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
@@ -1412,6 +1416,11 @@ BOILER_LEGIONELLA_MIN_C: Final = 60.0
 #: Estimated extra thermal energy of the device's own legionella run, planned
 #: on its due day so the LP pre-heats in the cheapest or sunniest steps.
 BOILER_LEGIONELLA_EXTRA_KWH: Final = 1.6
+#: Clamp (kWh, electric) of the learned legionella cycle energy.
+BOILER_LEGIONELLA_LEARNED_MIN_KWH: Final = 0.5
+BOILER_LEGIONELLA_LEARNED_MAX_KWH: Final = 6.0
+#: Number of newest complete cycles whose median is learned.
+BOILER_LEGIONELLA_LEARNED_CYCLES: Final = 3
 #: ``heat_up_reason`` attribute value while the plan horizon holds the due day.
 BOILER_HEAT_UP_REASON_LEGIONELLA: Final = "legionella"
 BOILER_LOSS_PER_STEP: Final = 0.002
@@ -6476,6 +6485,9 @@ FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 
 #: Key of the learned boiler power levels in ``LearnedState.extra``.
 BOILER_POWER_LEVELS_KEY = "boiler_power_levels"
+
+#: Key of the learned legionella cycle energy in ``LearnedState.extra``.
+BOILER_LEGIONELLA_LEARNED_KEY = "boiler_legionella_learned"
 
 #: Key of the learned boiler heat-up values per temperature band in
 #: ``LearnedState.extra``.

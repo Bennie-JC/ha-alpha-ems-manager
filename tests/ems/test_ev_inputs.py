@@ -339,3 +339,74 @@ def test_fallback_never_exceeds_target_soc_and_skips_implausible():
     assert r.spec.soft_target_kwh == pytest.approx(40.0)  # target 0.8 * 50
     st = EvState(True, soc_health="implausible", connected_since=_since(60))
     assert ev_spec_from_state(FALLBACK_OPTS, st, NOW).reason == "soc_implausible"
+
+
+def _limit_opts(**extra):
+    return {**SOC_OPTS, "ev_charge_limit_entity": "number.car_limit", **extra}
+
+
+def _need(opts, car_limit, soc=50.0):
+    st = EvState(True, soc=soc, soc_health="ok", car_limit=car_limit)
+    return ev_spec_from_state(opts, st, NOW)
+
+
+def test_car_limit_is_the_target_soc():  # AC-1
+    opts = {k: v for k, v in _limit_opts().items() if k != "ev_target_soc"}
+    r = _need(opts, 80.0)
+    assert r.reason is None and r.target_source == "car_limit"
+    assert r.spec.soft_target_kwh == pytest.approx(15.0)  # (0.8 - 0.5) * 50
+
+
+def test_override_decides_between_car_limit_and_stored_target():  # AC-2
+    stored = {"ev_target_soc": 0.6}
+    on = _need(_limit_opts(**stored, ev_target_soc_override=True), 80.0)
+    assert on.target_source == "override"
+    assert on.spec.soft_target_kwh == pytest.approx(5.0)
+    for off in ({}, {"ev_target_soc_override": False}):
+        r = _need(_limit_opts(**stored, **off), 80.0)
+        assert r.target_source == "car_limit"
+        assert r.spec.soft_target_kwh == pytest.approx(15.0)
+
+
+def test_charge_limit_still_caps_the_car_limit():  # AC-3
+    r = _need(_limit_opts(ev_charge_limit=0.8), 90.0)
+    assert r.spec.soft_target_kwh == pytest.approx(15.0)  # capped at 80 %
+
+
+@pytest.mark.parametrize("car_limit", [None, 0.0, -3.0, float("nan")])
+def test_unreadable_car_limit_falls_back_with_reason(car_limit):  # AC-4
+    r = _need(_limit_opts(ev_target_soc=0.6), car_limit)
+    assert r.reason == "car_limit_unavailable"
+    assert r.target_source == "option"
+    assert r.spec.soft_target_kwh == pytest.approx(5.0)
+
+
+def test_unreadable_soc_still_reports_its_reason_with_a_car_limit():  # AC-4
+    r = _need(_limit_opts(), 80.0, soc=None)
+    assert r.spec is None and r.reason == "soc_unavailable"
+
+
+def test_unknown_soc_fallback_is_capped_by_the_car_limit():
+    opts = _limit_opts(
+        ev_unknown_soc_min_target=0.9, ev_unknown_soc_wait_min=0.0, ev_battery_kwh=50.0
+    )
+    st = EvState(
+        True,
+        soc=None,
+        soc_health="stale",
+        car_limit=70.0,
+        connected_since=NOW - timedelta(hours=1),
+    )
+    r = ev_spec_from_state(opts, st, NOW)
+    assert r.reason == "soc_fallback_min_target"
+    assert r.spec.soft_target_kwh == pytest.approx(0.7 * 50.0)
+
+
+def test_without_the_new_options_results_are_unchanged():  # AC-6
+    st = EvState(True, soc=20.0, soc_health="ok", car_limit=30.0)
+    r = ev_spec_from_state(SOC_OPTS, st, NOW)
+    assert r.reason is None and r.target_source == "option"
+    assert r.spec.soft_target_kwh == pytest.approx(30.0)
+    # The override alone, without an entity, changes nothing either.
+    r2 = ev_spec_from_state({**SOC_OPTS, "ev_target_soc_override": True}, st, NOW)
+    assert r2.spec.soft_target_kwh == pytest.approx(30.0)

@@ -13,7 +13,8 @@ mirror ``BoilerBufferLoad._next_temp``; a consistency test guards against drift.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+import statistics
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 
 from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
@@ -155,6 +156,46 @@ def window_dates(
 def in_window(windows: Sequence[dict[str, object]] | None, when: datetime) -> bool:
     """Whether ``when`` lies inside a run window (start and end inclusive)."""
     return any(start <= when <= end for start, end in window_bounds(windows))
+
+
+def learn_legionella_kwh(
+    windows: Sequence[dict[str, object]] | None,
+    quarter_kwh: Mapping[datetime, float | None],
+    *,
+    cycles: int,
+    min_kwh: float,
+    max_kwh: float,
+) -> tuple[float, int] | None:
+    """Median electric energy of the newest ``cycles`` complete run windows.
+
+    ``quarter_kwh`` maps the UTC start of a quarter to the boiler energy of
+    that quarter. A window counts only when every quarter from its start (floored
+    to a quarter) up to its end is present and not ``None``; a partial window is
+    ignored. The energy includes normal heating inside the window, so it is an
+    upper estimate. Returns ``(clamped median, windows used)`` or ``None``.
+    """
+    step = timedelta(minutes=15)
+    energies: list[float] = []
+    for start, end in sorted(window_bounds(windows), key=lambda w: w[0]):
+        first = datetime.fromtimestamp(
+            start.timestamp() // step.total_seconds() * step.total_seconds(),
+            start.tzinfo,
+        )
+        total, at, complete = 0.0, first, end > start
+        while at < end and complete:
+            value = quarter_kwh.get(at)
+            if value is None or not math.isfinite(value) or value < 0:
+                complete = False
+            else:
+                total += value
+            at += step
+        if complete:
+            energies.append(total)
+    energies = energies[-cycles:]
+    if not energies:
+        return None
+    median = statistics.median(energies)
+    return min(max(median, min_kwh), max_kwh), len(energies)
 
 
 class LegionellaTracker:

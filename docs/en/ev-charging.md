@@ -32,6 +32,8 @@ page, so existing installations keep working unchanged.
 | Net battery size | `ev_battery_kwh` | Usable battery capacity in kWh. |
 | Minimum SoC | `ev_min_soc` | The charge you always want at departure (hard minimum, default 20 %). |
 | Target SoC | `ev_target_soc` | The charge you would like at departure (soft target, default 80 %). |
+| Car charge limit sensor | `ev_charge_limit_entity` | Optional number or sensor of the car integration with the car's own charge limit (percent; a value of 1 or less without a `%` unit counts as a fraction; above 100 is clamped to 100). When readable it is the target SoC, so there is nothing to set per session. When it is set but unreadable, `ev_target_soc` is used and the plan reason is `car_limit_unavailable`. Read only: nothing is ever written to the car. |
+| Use target instead of car limit | `ev_target_soc_override` | Off by default. When on, `ev_target_soc` wins over the car's limit. |
 | Charge limit | `ev_charge_limit` | Highest SoC the plan may charge to (default 100 %). |
 | Charger window | `ev_window_start`, `ev_window_end` | Optional local times. When both are set, the shadow plan schedules charging steps only inside the window (it may run past midnight). With none or only one set there is no window. `ev_shadow` diagnostics show `window_source` (`option` or `none`). A window with too little room gives the `capped` reason. |
 | Departure times | `ev_departure_mon` … `ev_departure_sun` | One optional time per weekday. A day without a time falls back to `ev_departure_time`, and without that there is no departure. |
@@ -147,6 +149,18 @@ They are unknown while planning is off. Example cards are on the
   unavailable entity is not trusted; the plan reports the reason instead of guessing.
 - **Conflicts.** If the charger charges when no charge was planned, or someone changes it
   by hand, Alpha EMS does not write over it. After an external change it yields for 4 hours.
+- **A session that is already running.** If the car is already charging when Alpha EMS
+  first sees it (or after a restart) and Alpha EMS has no limit of its own on the charger,
+  the session is **left running** untouched (`session_left_running`, nothing is written).
+  Only when the plan wants a different limit than the charger shows, and the ownership
+  gate allows a write, is the session **adopted** (`session_adopted`) and one write is
+  sent. A session Alpha EMS started itself is never reported as adopted. If the charger
+  limit cannot be read, the session stays left running. The decision is in the diagnostics
+  as `ev_write.session` (`decision`: `none`, `left_running` or `adopted`, plus `since`);
+  it lives in memory only. In the shadow stage it is reported but nothing is sent.
+- **Waiting for authorization.** A car whose charger reports `awaiting_authorization` counts
+  as connected but not charging; the plan reason is `awaiting_authorization` and nothing is
+  written.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.

@@ -75,6 +75,7 @@ class _P:
     step_h: float = 0.25
     loads: tuple = ()
     max_import_kw: float | None = None
+    discharge_house_only_steps: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -161,3 +162,72 @@ def test_new_coordinator_defaults_off():
     assert "self.ev_charge_now: bool = False" in __import__("inspect").getsource(
         AlphaEmsCoordinator.__init__
     )
+
+
+def _restored_switch(last_state):
+    """A fresh coordinator and switch, as after a restart, with a stored state."""
+    from homeassistant.core import State
+
+    coordinator = SimpleNamespace(
+        ev_charge_now=False,
+        entry=SimpleNamespace(entry_id="e1", title="t"),
+        async_add_listener=lambda *a, **k: lambda: None,
+        data=None,
+        hass=None,
+    )
+    switch = AlphaEmsEvChargeNowSwitch(coordinator)
+    switch.async_write_ha_state = lambda: None
+    switch.async_on_remove = lambda *a: None
+
+    async def _last():
+        return None if last_state is None else State("switch.x", last_state)
+
+    switch.async_get_last_state = _last
+    return coordinator, switch
+
+
+async def _restore(switch):
+    await switch.async_added_to_hass()
+
+
+def test_ac1_on_before_restart_is_on_after_restart_while_connected(monkeypatch):
+    coordinator, switch = _restored_switch("on")
+    asyncio.run(_restore(switch))
+    assert coordinator.ev_charge_now is True and switch.is_on is True
+    runner, _ = _runner(monkeypatch, connected=True)
+    runner._with_ev(coordinator, NOW, _Inp(_P()))
+    assert coordinator.ev_charge_now is True
+
+
+def test_ac2_unplugged_during_downtime_is_off_on_first_cycle(monkeypatch):
+    coordinator, switch = _restored_switch("on")
+    asyncio.run(_restore(switch))
+    assert coordinator.ev_charge_now is True
+    runner, _ = _runner(monkeypatch, connected=False)
+    runner._with_ev(coordinator, NOW, _Inp(_P()))
+    assert coordinator.ev_charge_now is False and switch.is_on is False
+
+
+@pytest.mark.parametrize("last", ["off", "unavailable", None])
+def test_ac3_off_before_restart_stays_off(last):
+    coordinator, switch = _restored_switch(last)
+    asyncio.run(_restore(switch))
+    assert coordinator.ev_charge_now is False and switch.is_on is False
+
+
+def test_ac4_shadow_restored_on_makes_zero_service_calls(monkeypatch):
+    coordinator, switch = _restored_switch("on")
+    asyncio.run(_restore(switch))
+    calls = []
+    coordinator.hass = SimpleNamespace(
+        services=SimpleNamespace(async_call=lambda *a, **k: calls.append(a))
+    )
+    coordinator.data = {"outage": {"state": "normal"}}
+    options = {**OPTS, "ev_control_stage": "shadow"}
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
+    monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: EvState(True, soc=None))
+    runner = ems_runner.ShadowRunner()
+    result = runner._with_ev(coordinator, NOW, _Inp(_P()))
+    assert result.problem.loads == ()
+    assert calls == []
+    assert runner._ev_device_plan(NOW, SimpleNamespace(plan=None)).intent.on is False

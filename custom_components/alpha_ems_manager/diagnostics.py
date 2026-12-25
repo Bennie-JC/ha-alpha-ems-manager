@@ -186,6 +186,7 @@ from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import (
     SCORE_KEY,
     TREND_DAY_KEY,
+    addback_skipped_per_day,
     bias_evidence_block,
     load_alignment_rows,
 )
@@ -1066,8 +1067,21 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
         )
     except Exception:
         flex_names = []
+    current = getattr(coordinator, "_ems_addback_skipped", None)
+    current = current if isinstance(current, dict) else {}
+    try:
+        per_day = addback_skipped_per_day(coordinator, dt_util.get_default_time_zone())
+    except Exception:
+        per_day = {}
     return {
         "fallback_reason": fallback,
+        # Flex add-back skipped on immature learner buckets: this plan, then a
+        # persistent per-day counter (distinct quarters, kWh not added).
+        "addback_skipped_immature": {
+            "quarters": len(current),
+            "kwh": round(sum(float(v) for v in current.values()), 4),
+            "per_day": per_day,
+        },
         "mean_forecast_kw_next_24h": mean_kw,
         "base_profile": {
             "learned_days": learned_days,
@@ -4332,6 +4346,14 @@ async def async_get_config_entry_diagnostics(
     report["ev_write"] = {
         "contract": easee_contract_report(hass, ev_options(coordinator)),
     }
+    if isinstance(ev_write, EvWriteState):
+        # What the EMS does with a session that was already running: left
+        # running untouched or adopted by its first write (memory only).
+        since = ev_write.session_since
+        report["ev_write"]["session"] = {
+            "decision": ev_write.session_decision,
+            "since": since.isoformat() if since else None,
+        }
     if last is not None:
         report["ev_write"].update(
             {
