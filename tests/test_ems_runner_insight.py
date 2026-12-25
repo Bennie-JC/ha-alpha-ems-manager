@@ -627,3 +627,43 @@ def test_apply_totals_sets_net_objects_and_tolerates_no_snapshot():
     ems_runner._apply_totals(coord, today, month, (0.0, 0.0), acc.snapshot_fields())
     assert coord.insight.net_today.throughput_dc_kwh == pytest.approx(0.25)
     assert coord.insight.net_month.throughput_dc_kwh == pytest.approx(0.25)
+
+
+def test_terminal_share_and_breakeven_reach_the_diagnostics_insight_block(
+    monkeypatch,
+):
+    """Real runner cycle into the real diagnostics block (non-default wear)."""
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.diagnostics import _insight_report
+
+    seen: dict = {}
+    real = ems_runner.build_snapshot
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ems_runner, "build_snapshot", spy)
+    coord = _live_coordinator("ems_lp")
+    coord.config.battery_throughput_cost_eur_per_kwh = 0.05
+    _cycle(coord)
+    slope = coord.insight.plan_terminal_slope_eur_kwh
+    assert slope is not None
+    # The runner forwards non-default efficiency and wear to the snapshot.
+    assert seen["wear_eur_per_dc_kwh"] > 0
+    assert 0 < seen["eta_discharge"] < 1.0
+    # The fixture plan ends with a zero terminal value, so set one by hand; the
+    # gain is read by diagnostics from the runner's stored reports.
+    coord.insight = replace(coord.insight, plan_terminal_value_eur=3.0)
+    coord.insight_reports = {"trading_gain": 0.25}
+    block = _insight_report(coord)
+    expected = (slope + seen["wear_eur_per_dc_kwh"]) / seen["eta_discharge"]
+    assert block["plan_terminal_breakeven_avoided_ac_eur_kwh"] == pytest.approx(
+        expected, abs=1e-6
+    )
+    assert block["plan_terminal_share"] == pytest.approx(12.0)
+    assert block["plan_terminal_share_explanation"] is not None
+    # Without a gain in the stored reports the share is absent.
+    coord.insight_reports = {}
+    assert _insight_report(coord)["plan_terminal_share"] is None
