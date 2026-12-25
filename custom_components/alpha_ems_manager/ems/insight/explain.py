@@ -42,6 +42,8 @@ REASON_KEYS: tuple[str, ...] = (
     "lp_not_steering",
     "holding_benefit",
     "held_at_reserve",
+    # Plan-side: a planned hold that is not executed (worth nothing or refused).
+    "hold_not_executed_no_benefit",
 )
 
 

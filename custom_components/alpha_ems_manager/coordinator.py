@@ -390,6 +390,7 @@ from .const import (
     GAP_REASON_CAMPAIGN_ENDED_NO_START,
     GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
     GAP_REASON_RESTORED_RUN_NOT_STARTED,
+    HOLD_NOT_EXECUTED_NO_BENEFIT,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -768,6 +769,7 @@ from .ems_plan_view import (
     iso_utc,
     lp_plan_projection,
     lp_series_rows,
+    quarter_floor,
 )
 from .ems_price_backfill import REASON_SUPPLIER_SERIES_NOT_MARKET, PriceBackfill
 from .ems_price_client import PriceHttpClient
@@ -4031,6 +4033,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The hold-execution decision for the current plan quarter; ``None``
         #: when the current row is not a hold. Not persisted.
         self._hold_execution_record: HoldExecutionRecord | None = None
+        #: A planned hold that is not executed (write gate refused, or worth
+        #: nothing and nothing to protect), over its whole window. Set by the
+        #: backup reserve step every refresh, never persisted.
+        self._hold_not_executed_record: HoldExecutionRecord | None = None
         #: Executed explicit hold quarters, at most 96, diagnostics only.
         #: The dispatch mode register as the physical tick last read it (shown
         #: read-only on the reserve status card; never used to decide anything).
@@ -4352,13 +4358,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer is not None:
             writer.last_slot_worthy = worthy
             writer.would_be_worthy_observation = observation
-        if (
+        gate_refused = bool(
             writer is not None
             and not writer.financial_raise_allowed(worthy, now.timestamp())
             and not writer.financial_restore_available(now.timestamp())
             and not restoration
             and writer.financial_target_needs_write(target, soc)
-        ):
+        )
+        _needs_fn = getattr(writer, "financial_target_needs_write", None)
+        needs_write = gate_refused or bool(
+            not restoration and callable(_needs_fn) and _needs_fn(target, soc)
+        )
+        if needs_write and not protects and (gate_refused or not worthy):
+            # Display only: the hold is not written, so the plan shows the
+            # battery covering the house over the window.
+            self._hold_not_executed_record = HoldExecutionRecord(
+                quarter_start=str(iso_utc(quarter_floor(now))),
+                decision=DECISION_MODEL_SELF_CONSUME,
+                reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+                window_end=str(iso_utc(until)),
+            )
+        if gate_refused:
             # Only the last slot is withheld when the generic cap is not spent;
             # otherwise the budget is spent and the hold is lost.
             writer.note_hold_skip(
@@ -4494,8 +4514,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         The target is the emergency-reserve component, not the effective minimum
         SoC. Armed only with the option on and a probe hub set.
         """
+        # The not-executed hold verdict is derived anew every refresh: reset it
+        # before any early return so a stale record never survives.
+        before = self._hold_record_identity()
+        self._hold_not_executed_record = None
         writer = self._bind_backup_reserve_writer()
         if writer is None:
+            self._notify_if_hold_record_changed(before)
             return
         try:
             try:
@@ -4505,6 +4530,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # must never keep the emergency reserve from being written.
                 _LOGGER.debug("Financial reserve handover failed", exc_info=True)
                 financial = {}
+            self._notify_if_hold_record_changed(before)
             # A restored hold waits for the SoC in the writer: hand it the SoC
             # when known in every branch (gated, plan-less, ended), never a
             # target, so the writer can judge the stored end (no write here).
@@ -11353,6 +11379,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the hold-execution decision of the current plan quarter, if any."""
         return getattr(self, "_hold_execution_record", None)
 
+    @property
+    def hold_not_executed_record(self) -> HoldExecutionRecord | None:
+        """Return the not-executed hold window (gate refused or worth 0 EUR)."""
+        return getattr(self, "_hold_not_executed_record", None)
+
     @callback
     def hold_executable(self, now: datetime, snapshot: Any = None) -> bool:
         """Return whether a hold row could be written now: never.
@@ -11413,14 +11444,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._notify_if_hold_record_changed(before)
 
-    def _hold_record_identity(self) -> tuple[str, str] | None:
-        """Identity of the hold execution record: None or (quarter, decision)."""
-        record = getattr(self, "_hold_execution_record", None)
-        if record is None:
-            return None
-        return (record.quarter_start, record.decision)
+    def _hold_record_identity(self) -> tuple[Any, ...]:
+        """Identity of both hold records: (quarter, decision, reason, window end)."""
+        return tuple(
+            None
+            if record is None
+            else (
+                record.quarter_start,
+                record.decision,
+                record.reason,
+                record.window_end,
+            )
+            for record in (
+                getattr(self, "_hold_execution_record", None),
+                getattr(self, "_hold_not_executed_record", None),
+            )
+        )
 
-    def _notify_if_hold_record_changed(self, before: tuple[str, str] | None) -> None:
+    def _notify_if_hold_record_changed(self, before: tuple[Any, ...]) -> None:
         """Notify listeners once when the record identity changed (next_action)."""
         if self._hold_record_identity() != before:
             self.async_update_listeners()

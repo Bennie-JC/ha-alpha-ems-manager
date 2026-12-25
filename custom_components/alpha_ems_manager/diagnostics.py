@@ -1544,6 +1544,9 @@ def _lp_intent(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return {
         "basis": LP_INTENT_BASIS_FORECAST if row is None else LP_INTENT_BASIS_LP,
         "row_action": row_action,
+        # Additive: the LP row action before any display rewrite (a hold shown
+        # as self_consume keeps ``hold`` here); monitoring reads this key.
+        "lp_intent_raw": row_action,
         "advice_action": None if row is None else advice_action(row_action),
         "ng_next_action": _ng_next_action_value(coordinator),
     }
