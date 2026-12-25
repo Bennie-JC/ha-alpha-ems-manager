@@ -372,3 +372,59 @@ def test_seal_deferral_cap_boundary_refreshes_11_12_13():
     assert days
     assert all(d.wear_inputs["cpy_known"] is False for d in days)
     assert {d.wear_rate_eur_per_dc_kwh for d in days} == {prior.eur_per_dc_kwh}
+
+
+# --- Month value keeps the sealed wear of each day (#4130) -------------------
+
+
+def _month_vs_parts(day_rates):
+    """Feed one day per rate; the last day stays open (8 quarters).
+
+    A day is sealed by the first refresh of the next day, with that refresh's
+    rate, so the sealed rates are ``day_rates[1:]`` and the open day uses the
+    last rate.
+    """
+    acc = NetReturnAccumulator()
+    flows = PowerFlows(
+        house_load_w=1000.0, pv_w=0.0, battery_charge_w=0.0,
+        battery_discharge_w=1000.0, grid_import_w=0.0, grid_export_w=0.0,
+    )  # fmt: skip
+    start = datetime(2026, 3, 1, 0, 0, tzinfo=TZ)
+    for index, rate in enumerate(day_rates):
+        now = start + timedelta(days=index)
+        steps = 8 if index == len(day_rates) - 1 else 96
+        for _ in range(steps):
+            today, month = acc.add(now, flows, 5.0, (0.30, 0.10), TZ, rate, None, None)
+            now += timedelta(minutes=15)
+    sealed = acc.sealed_days()
+    sealed_real = sum(
+        d.import_saving_eur + d.export_gain_eur + d.wear_eur for d in sealed
+    )
+    return acc, sealed, sealed_real, today, month
+
+
+def test_month_wear_is_stored_sealed_wear_plus_open_days_at_current_rate():
+    acc, sealed, sealed_real, today, month = _month_vs_parts([0.05, 0.02, 0.07, 0.09])
+    assert len(sealed) == 3
+    assert sealed[0].wear_eur / sealed[1].wear_eur == pytest.approx(0.02 / 0.07)
+    assert month == pytest.approx(sealed_real + today)
+    net = acc._net[1]
+    assert net.wear_eur == pytest.approx(
+        sum(d.wear_eur for d in sealed) + acc._net[0].wear_eur
+    )
+
+
+def test_month_value_is_unchanged_for_a_constant_rate():
+    acc, _sealed, sealed_real, today, month = _month_vs_parts([0.05, 0.05, 0.05])
+    assert month == pytest.approx(sealed_real + today)
+    # no differing sealed day: the aggregate value is returned as is
+    direct = acc._net[1]
+    assert direct.realized_eur == pytest.approx(month)
+
+
+def test_month_sensor_exposes_the_wear_basis_attribute():
+    from custom_components.alpha_ems_manager import sensor
+
+    assert sensor.NET_RETURN_MONTH_WEAR_BASIS == "sealed_per_day+current_rate_open_days"
+    src = Path(sensor.__file__).read_text(encoding="utf-8")
+    assert '"wear_basis": NET_RETURN_MONTH_WEAR_BASIS' in src
