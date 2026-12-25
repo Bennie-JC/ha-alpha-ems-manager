@@ -52,6 +52,8 @@ def _ours(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
 DASHBOARD_EV_SUFFIXES = {
     "ev_decision_reason",
     "ev_charge_now",
+    "ev_target_soc",
+    "ev_departure_time",
 }
 
 
@@ -150,7 +152,8 @@ async def test_entity_and_unique_ids_are_stable_across_a_reload(
 
     assert _ours(hass, stored) == first
     # This entry names no supplier, so the tariffs updated sensor stays (unknown).
-    assert len(first) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES) + 1
+    # Plus the EV target SoC number and departure time entities.
+    assert len(first) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES) + 1 + 2
     assert set(first) >= INSIGHT_ENTITIES
     assert "sensor.alpha_ems_tariffs_updated" in first
     assert not any("_2" in entity_id for entity_id in first)
