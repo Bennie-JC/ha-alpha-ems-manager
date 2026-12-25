@@ -1388,7 +1388,15 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     confidence = coordinator.confidence
     source = _source_attributes(coordinator, 0)
     if forecast is None or baseline is None:
-        return source if source["source"] == "lp" else {}
+        if source["source"] != "lp":
+            return {}
+        # No baseline to publish, but the plan still has a whole-day total: the
+        # attribute follows the state.
+        return {
+            "forecast_total_kwh": _today_value(coordinator),
+            "baseline_forecast_total_kwh": None,
+            **source,
+        }
     data = coordinator.data or {}
     # The same gate the state uses. Without it an unavailable forecast still
     # published `forecast_total_kwh: 0.0`, so a template reading the attribute
@@ -1402,7 +1410,11 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "forecast_remaining_kwh": (
             _round(forecast.forecast_remaining_kwh) if predicted else None
         ),
-        "forecast_total_kwh": (
+        # Same basis as the state: whole-day house load as the planner uses it
+        # (measured so far plus the plan remainder, EV included).
+        "forecast_total_kwh": _today_value(coordinator),
+        # The learned baseline alone, EV excluded.
+        "baseline_forecast_total_kwh": (
             _round(forecast.forecast_total_kwh) if predicted else None
         ),
         # Measured ground truth, shown alongside so the two never get confused.
@@ -1438,7 +1450,13 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     confidence = coordinator.confidence
     source = _source_attributes(coordinator, 1)
     if forecast is None:
-        return source if source["source"] == "lp" else {}
+        if source["source"] != "lp":
+            return {}
+        return {
+            "forecast_total_kwh": _tomorrow_value(coordinator),
+            "baseline_forecast_total_kwh": None,
+            **source,
+        }
     # The same gate today's attributes use. Without it a withheld forecast still
     # published the look-back windows and a day-type decision, so a
     # template reading the attributes saw a fully described model behind a
@@ -1446,7 +1464,12 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     # question in opposite directions.
     predicted = forecast.available
     return {
-        "forecast_total_kwh": _round(forecast.total_kwh),
+        # Same basis as the state: whole-day house load as the planner uses it.
+        "forecast_total_kwh": _tomorrow_value(coordinator),
+        # The learned baseline alone, EV excluded and unadapted.
+        "baseline_forecast_total_kwh": (
+            _round(forecast.total_kwh) if predicted else None
+        ),
         "model_days": forecast.source_days,
         "day_type": forecast.day_type,
         "day_type_pooled": forecast.day_type_pooled if predicted else None,

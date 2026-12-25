@@ -37,6 +37,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md`](docs/ems-ng/
 - Financial hold: valued against direct discharge (#3964), label compares like with like (#3966), and the plan and dashboard no longer show a hold the write gate refuses or that is worth 0 EUR (#3965).
 - LP load series no longer adds back flex roles on immature learner buckets (#3970); load alignment accepts restart days with enough quarters (#3941).
 - Price watch no longer creates a PriceWatch on Frank entities (#3889); price backfill guards against consumer prices stored as market prices (#3904).
+- Display fix, no effect on planning: `forecast_total_kwh` on the expected house load today and tomorrow sensors now equals the sensor state (whole-day house load incl. EV); the EV-excluded baseline moves to the new `baseline_forecast_total_kwh` attribute. (#3986)
 
 ### Tests and CI
 
