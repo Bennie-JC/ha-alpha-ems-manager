@@ -75,6 +75,7 @@ from .ems.insight.self_consumption_compare import (
     simulate_self_consumption,
 )
 from .ems.insight.wear_exposure import cycles_per_year_estimate
+from .ems.optimizer.hold_value import hold_value_eur
 from .ems.optimizer.margins import (
     charge_net_benefit_eur,
     charge_net_benefit_ok,
@@ -1675,6 +1676,16 @@ def _action_cost(name: str, r: StrategyResult) -> ActionCost:
     )
 
 
+def hold_run_value_eur(problem: Problem, plan: PlanResult) -> float | None:
+    """Sum of ``hold_value_eur`` over the plain-hold quarters of ``plan``.
+
+    ``None`` when no quarter has a value (no plain hold, or no later step).
+    """
+    values = [hold_value_eur(problem, plan, k) for k in range(len(plan.steps))]
+    found = [v for v in values if v is not None]
+    return sum(found) if found else None
+
+
 def holding_benefit_report(
     problem: Problem,
     plan: PlanResult,
@@ -1690,6 +1701,9 @@ def holding_benefit_report(
     battery, battery discharged straight into the house, no trading), with the
     flexible loads of ``plan.loads`` as given. It is not a second LP solve: an
     LP would defer discharge to the same expensive hours and show about 0.
+    ``benefit_eur`` is the value of the hold itself (``hold_run_value_eur``);
+    the whole-plan difference against this reference is published separately as
+    ``plan_vs_self_consumption_eur``.
     ``solve`` and ``time_limit_s`` are accepted for existing callers and unused.
     Both plans are valued by the same accountant on the same ``problem`` prices.
     """
@@ -1710,7 +1724,7 @@ def holding_benefit_report(
         [_action_cost("self_consumption", alt)],
         assessment,
     )
-    return holding_payload(benefit)
+    return holding_payload(benefit, hold_run_value_eur(problem, plan))
 
 
 CURTAIL_ALLOWED = "allowed"

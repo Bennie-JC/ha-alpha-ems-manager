@@ -309,11 +309,10 @@ def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str
         return text
     amount = _euro(benefit_eur, lang)
     note = (
-        f"Vasthouden levert geschat {amount} op ten opzichte van direct "
-        "eigen verbruik (schatting)."
+        f"Vasthouden levert geschat {amount} op ten opzichte van nu "
+        "ontladen (schatting)."
         if lang == "nl"
-        else f"Holding is estimated to earn {amount} versus plain "
-        "self-consumption (estimate)."
+        else f"Holding is estimated to earn {amount} versus discharging now (estimate)."
     )
     room = MAX_STATE_CHARS - len(note) - 1
     if room <= 0:

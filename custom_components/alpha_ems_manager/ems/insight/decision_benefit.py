@@ -78,16 +78,31 @@ def decision_benefit(
 
 
 PLAIN_SELF_CONSUMPTION = "self_consumption"
+#: ``benefit_eur`` is the value of the plain-hold quarters themselves.
+HOLD_RUN_BASIS = "hold_run"
+NO_HOLD_RUN_REASON = "no_hold_run_value"
 
 
-def holding_payload(benefit: DecisionBenefit) -> dict[str, object]:
-    """The ``what_if.holding`` sub-dict: at most three scalar keys, no series."""
+def holding_payload(
+    benefit: DecisionBenefit, hold_run_eur: float | None = None
+) -> dict[str, object]:
+    """The ``what_if.holding`` sub-dict: scalar keys only, no series.
+
+    ``benefit_eur`` is the value of the hold itself (``hold_run_eur``, the sum of
+    the plain-hold quarter values; a screening value that ignores later discharge
+    capacity limits). ``plan_vs_self_consumption_eur`` is the whole plan against
+    plain self-consumption, kept as its own figure. ``reasons`` appears when
+    ``benefit_eur`` is ``None``.
+    """
+    plan_vs = benefit.benefit_eur
+    # No claim on unconfirmed tariffs, same as the plan figure.
+    hold = hold_run_eur if plan_vs is not None else None
     out: dict[str, object] = {
-        "benefit_eur": None
-        if benefit.benefit_eur is None
-        else round(benefit.benefit_eur, 2),
-        "basis": benefit.alternative or PLAIN_SELF_CONSUMPTION,
+        "benefit_eur": None if hold is None else round(hold, 2),
+        "plan_vs_self_consumption_eur": None if plan_vs is None else round(plan_vs, 2),
+        "basis": HOLD_RUN_BASIS,
     }
-    if benefit.benefit_eur is None:
-        out["reasons"] = ",".join(benefit.reasons)
+    if hold is None:
+        reasons = benefit.reasons if plan_vs is None else (NO_HOLD_RUN_REASON,)
+        out["reasons"] = ",".join(reasons)
     return out
