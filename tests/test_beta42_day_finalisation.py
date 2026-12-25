@@ -1582,9 +1582,13 @@ async def test_sealing_settles_planned_against_measured_boiler(sealable) -> None
     buy, _sell, _ = coordinator._prices_for_day(yesterday, n)
 
     # No plan stored: no settlement, a measured series alone is not enough.
+    # Since #4120 the row states why (reason, no figures) instead of None.
     record.role_kwh["boiler"] = [0.5] * n
     assert await coordinator.async_seal_finalizable_days(plan, today) == 1
-    assert store.get_row(iso).get("boiler_settlement") is None
+    assert store.get_row(iso).get("boiler_settlement") == {
+        "coverage": None,
+        "reason": "no_plan",
+    }
 
     record.boiler_planned_kwh = [0.25] * n
     record.final_benefit = None

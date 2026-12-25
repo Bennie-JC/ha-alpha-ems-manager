@@ -186,7 +186,10 @@ async def test_sensors_show_the_contract_values_from_the_engine(
     entry = await _setup(hass, mock_config_entry, freezer, NOW)
     await _refresh(hass, entry, NOW)
     coordinator = entry.runtime_data
-    assert set(sources.calls) == {"nordpool"}
+    # The second source is fetched once per newly stored day for the
+    # plausibility cross-check (#4104); nordpool stays the active source.
+    assert set(sources.calls) == {"nordpool", "energycharts"}
+    assert coordinator.price_service.active_source == "nordpool"
     assert coordinator.price_store.days() == [TODAY, TOMORROW]
     rows = _contract(coordinator)
     assert len(rows) == 192
