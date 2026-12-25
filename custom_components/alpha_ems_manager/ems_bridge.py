@@ -181,6 +181,8 @@ class BoilerInputs:
     heat_kwh_el_per_k: float | None = None
     # Learned extra electricity share per K above the band; ``None`` keeps the default.
     above_band_factor: float | None = None
+    # Steps heated by the resistive element (efficiency 1.0); empty = none.
+    element_steps: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -1241,6 +1243,7 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
                 else tuple(boiler.power_max_kw_by_step[:steps])
             ),
             heat_kwh_el_per_k=boiler.heat_kwh_el_per_k,
+            element_steps=boiler.element_steps,
             **extra,
         )
     except ValueError:

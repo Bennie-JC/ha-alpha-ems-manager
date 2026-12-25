@@ -41,10 +41,14 @@ Example (synthetic values)::
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 
-from ...const import BOILER_ABOVE_BAND_DEFAULT_FACTOR, BOILER_EFFICIENT_BAND_C
+from ...const import (
+    BOILER_ABOVE_BAND_DEFAULT_FACTOR,
+    BOILER_EFFICIENT_BAND_C,
+    BOILER_ELEMENT_EFFICIENCY,
+)
 from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 from .load import LoadRow, LoadSpec, _finite
 
@@ -76,6 +80,9 @@ class BoilerBufferLoad:
     #: (element runs) and the reachability check keep the old formula.
     heat_kwh_el_per_k: float | None = None
     cop_heating_params: CopParams = DEFAULT_COP_HEATING
+    #: Steps heated by the resistive element (efficiency
+    #: ``BOILER_ELEMENT_EFFICIENCY``, never the learned rate); empty = none.
+    element_steps: Collection[int] = frozenset()
     #: Extra electricity share per K stored above ``efficient_band_c``; 0 = off.
     above_band_factor: float = BOILER_ABOVE_BAND_DEFAULT_FACTOR
     efficient_band_c: float = BOILER_EFFICIENT_BAND_C
@@ -149,6 +156,7 @@ class BoilerBufferLoad:
                 f"legionella_by_step must be an integer in [1, {self.steps}], got {k!r}"
             )
         cop = tuple(cop_heating(t, self.cop_heating_params) for t in amb)
+        object.__setattr__(self, "element_steps", frozenset(self.element_steps))
         object.__setattr__(self, "spec", spec)
         object.__setattr__(self, "t_amb_c", amb)
         object.__setattr__(self, "draw_kwh_th", draw)
@@ -168,7 +176,11 @@ class BoilerBufferLoad:
         """Heat-pump step with a learned rate; element steps before the legionella
         deadline keep the COP formula."""
         k = self.legionella_by_step
-        return self.heat_kwh_el_per_k is not None and (k is None or t >= k)
+        return (
+            self.heat_kwh_el_per_k is not None
+            and t not in self.element_steps
+            and (k is None or t >= k)
+        )
 
     def _next_temp(
         self, t: int, temp: float, p_el_kw: float, learned: bool = True
@@ -177,7 +189,8 @@ class BoilerBufferLoad:
             heat = p_el_kw * self.step_hours / self.heat_kwh_el_per_k
             heat_k = heat - self.draw_kwh_th[t] / self.heat_capacity_kwh_per_k
             return temp - self.loss_per_step * (temp - self.t_amb_c[t]) + heat_k
-        heat_kwh = self.cop[t] * p_el_kw * self.step_hours - self.draw_kwh_th[t]
+        eff = BOILER_ELEMENT_EFFICIENCY if t in self.element_steps else self.cop[t]
+        heat_kwh = eff * p_el_kw * self.step_hours - self.draw_kwh_th[t]
         return (
             temp
             - self.loss_per_step * (temp - self.t_amb_c[t])
@@ -198,7 +211,8 @@ class BoilerBufferLoad:
         """Degrees of water rise per kW of electric power in step ``t``."""
         if self._uses_learned_rate(t):
             return self.step_hours / self.heat_kwh_el_per_k
-        return self.cop[t] * self.step_hours / self.heat_capacity_kwh_per_k
+        eff = BOILER_ELEMENT_EFFICIENCY if t in self.element_steps else self.cop[t]
+        return eff * self.step_hours / self.heat_capacity_kwh_per_k
 
     # Column layout: p_el[0..n-1], T[0..n], s[0..n], E[0..n-1].
     def _temp(self, n: int, t: int) -> int:

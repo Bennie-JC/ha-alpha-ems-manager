@@ -48,6 +48,7 @@ from .const import (
     BOILER_DAILY_DRAW_KWH_TH,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
+    BOILER_ELEMENT_EFFICIENCY,
     BOILER_HEAT_KWH_EL_PER_K_MAX,
     BOILER_HEAT_KWH_EL_PER_K_MIN,
     BOILER_HEATUP_BANDS_KEY,
@@ -867,16 +868,24 @@ def _boiler_build(
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
-    # The extra energy is electric: the buffer model counts thermal draw, so
-    # it is scaled by the heating COP the LP uses at the ambient temperature.
-    extra_th = legionella_extra_kwh(coordinator) * cop_heating(
-        BOILER_AMBIENT_C, DEFAULT_COP_HEATING
-    )
+    # The extra energy is electric and runs on the element: the buffer model
+    # counts thermal draw, so it is scaled by the element efficiency.
+    extra_th = legionella_extra_kwh(coordinator) * BOILER_ELEMENT_EFFICIENCY
     for i in due_steps:
         draw[i] += extra_th / len(due_steps)
     check_draw = (draw + full[horizon_steps:])[:BOILER_LEGIONELLA_CHECK_STEPS]
+    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
+    loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
     configured_power = power
     power = boiler_effective_power_kw(coordinator, configured_power)
+
+    # Element steps for the reachability check: the due day, or (overdue or
+    # unknown last cycle: the rule step is 1) every step up to the deadline.
+    due = next_cycle_due(_tracker(coordinator).last_cycle)
+    overdue = len(due_steps) == 0 and (due is None or due <= now)
+    check_element: Collection[int] = (
+        due_steps if not overdue else range(BOILER_LEGIONELLA_CHECK_STEPS)
+    )
 
     def _reachable(power_kw: float) -> int | None:
         return earliest_reachable_step(
@@ -885,9 +894,10 @@ def _boiler_build(
             step_hours=STEP_H,
             power_max_kw=power_kw,
             volume_l=volume,
-            loss_per_step=BOILER_LOSS_PER_STEP,
+            loss_per_step=loss_per_step,
             t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
             draw_kwh_th=check_draw,
+            element_steps=check_element,
         )
 
     reachable = _reachable(power)
@@ -899,6 +909,13 @@ def _boiler_build(
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
     by_step = legionella_by_step(
         _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
+    )
+    element_steps = (
+        frozenset(due_steps)
+        if len(due_steps) > 0
+        else frozenset(range(by_step))
+        if overdue and by_step is not None
+        else frozenset()
     )
     # Legionella steps (the due day and every step up to the deadline, which
     # the hard target needs at full power) keep the effective maximum (the
@@ -917,14 +934,13 @@ def _boiler_build(
             for i in range(horizon_steps)
         )
     )
-    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
         t_min_c=t_min,
         t_max_c=t_max,
         start_temp_c=start,
-        loss_per_step=BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss,
+        loss_per_step=loss_per_step,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
@@ -932,6 +948,7 @@ def _boiler_build(
         power_max_kw_by_step=by_power,
         heat_kwh_el_per_k=learned_heat,
         above_band_factor=_learned_above_band_factor(coordinator),
+        element_steps=element_steps,
     )
 
 
