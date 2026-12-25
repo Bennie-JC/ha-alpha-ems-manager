@@ -151,6 +151,55 @@ def test_no_ev_spec_skips(monkeypatch):
     assert not [p for p in calls if _has_ev(p)]
 
 
+def test_not_connected_names_the_real_ev_reason(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(ON, state="off")
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.reason, res.ev_reason) == ("no_ev_spec", "not_connected")
+    assert not [p for p in calls if _has_ev(p)]
+
+
+@pytest.mark.parametrize("cause", ["soc_stale", "disabled", "state_unknown"])
+def test_ev_reason_passes_the_ev_inputs_reason_on(monkeypatch, cause):
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import EvInputs
+
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_spec_from_state",
+        lambda *a, **k: EvInputs(spec=None, reason=cause),
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert (res.reason, res.ev_reason) == ("no_ev_spec", cause)
+
+
+def test_missing_spec_without_reason_leaves_ev_reason_none(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.insight.shadow_joint_report import (
+        shadow_joint_block,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import EvInputs
+
+    monkeypatch.setattr(
+        ems_runner,
+        "ev_spec_from_state",
+        lambda *a, **k: EvInputs(spec=None, reason=None),
+    )
+    coord, _ = _coord(ON)
+    _run(coord)
+    res = coord.ems_shadow.shadow_joint
+    assert res.reason == "no_ev_spec" and res.ev_reason is None
+    assert "ev_reason" not in shadow_joint_block(res)
+
+
+def test_recognition_not_ok_skip_has_no_ev_reason():
+    coord, _ = _coord(ON, state="off")
+    coord.ems_shadow.recognition_ok = False
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.ev_reason is None
+
+
 def test_ev_plan_and_pv_only_counter_are_separate_attributes():
     coord, _ = _coord(ON)
     _run(coord)

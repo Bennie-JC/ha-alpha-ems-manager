@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -83,6 +84,19 @@ async def test_option_on_skipped_carries_reason(
             "unknown_reason": "joint_not_run",
         },
     }
+
+
+async def test_option_on_skipped_with_ev_reason_carries_the_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await _payload(
+        hass,
+        setup_integration,
+        True,
+        replace(sj.skipped(sj.REASON_NO_EV_SPEC), ev_reason="not_connected"),
+    )
+    assert payload["ev_shadow_joint"]["reason"] == "no_ev_spec"
+    assert payload["ev_shadow_joint"]["ev_reason"] == "not_connected"
 
 
 async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(

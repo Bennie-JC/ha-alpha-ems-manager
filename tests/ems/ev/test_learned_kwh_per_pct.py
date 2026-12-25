@@ -222,7 +222,7 @@ def test_runner_live_lp_ignores_learned_value(monkeypatch):
 def test_shadow_joint_spec_reports_learned_source(monkeypatch):
     runner, coordinator = _runner(monkeypatch, "shadow", _learned_sessions())
     monkeypatch.setattr(runner, "_learned_ev_kwh", lambda *a: 0.0)
-    spec, _, _, source = runner._shadow_joint_spec(coordinator, NOW, _P())
+    spec, _, _, source, _ = runner._shadow_joint_spec(coordinator, NOW, _P())
     assert source == "learned_efficiency"
     assert spec.soft_target_kwh == pytest.approx(60 * 0.977 * 0.9)
     runner2, coord2 = _runner(monkeypatch, "shadow", [])
