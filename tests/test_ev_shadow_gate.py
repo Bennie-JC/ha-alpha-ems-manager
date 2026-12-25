@@ -261,6 +261,14 @@ def _is_gate(stmt: ast.stmt) -> bool:
     if not isinstance(stmt, ast.If):
         return False
     test = stmt.test
+    if (
+        isinstance(test, ast.BoolOp)
+        and isinstance(test.op, ast.And)
+        and len(test.values) == 2
+        and ast.unparse(test.values[0]) == "not manual"
+    ):
+        # The one manual bypass (#4038): only the stage check is skipped.
+        test = test.values[1]
     if not (isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)):
         return False
     call = test.operand
