@@ -197,6 +197,7 @@ from .ems.execution.decision import (
 )
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.ev_executor import (
+    REPLAN_DEVIATION,
     REPLAN_NONE,
     executor_decision,
     planned_kwh_since,
@@ -390,7 +391,13 @@ from .ems.planner.fallback import (
     FallbackReason,
     choose,
 )
-from .ems.planner.loop import PRICE_SET, SEASON, PlannerLoop, PlannerOutcome
+from .ems.planner.loop import (
+    EV_DEVIATION,
+    PRICE_SET,
+    SEASON,
+    PlannerLoop,
+    PlannerOutcome,
+)
 from .ems.planner.restart_marker import (
     PLAN_SLOT,
     FirstActionGate,
@@ -3706,6 +3713,11 @@ class ShadowRunner:
     #: Last side plan: (plan time, kW per quarter, price signature, spec key,
     #: delivered kWh at plan time); reused until a replan trigger fires.
     _ev_side_cache: tuple[Any, ...] | None = None
+    #: Delivered EV kWh of the current session as read this cycle (None unknown).
+    _ev_delivered_kwh: float | None = None
+    #: Delivered kWh when the live LP plan in ``_ev_plan`` was solved; set only
+    #: for a live (LP) plan, never for the shadow side plan.
+    _ev_live_delivered0: float | None = None
     #: How often the side planner ran, and why the last replan happened.
     ev_planner_calls: int = 0
     ev_last_replan: str | None = None
@@ -3779,6 +3791,42 @@ class ShadowRunner:
         if last is not None and now - last < RiskConfig().min_dwell:
             return ()
         return (SEASON,)
+
+    def _ev_live_events_safe(self, coordinator: Any, now: datetime) -> tuple[str, ...]:
+        try:
+            return self._ev_live_events(coordinator, now)
+        except Exception:
+            _LOGGER.debug("EV live deviation check failed", exc_info=True)
+            return ()
+
+    def _ev_live_events(self, coordinator: Any, now: datetime) -> tuple[str, ...]:
+        """``(EV_DEVIATION,)`` when the live EV plan and delivered energy diverge.
+
+        Same rule and threshold as the shadow side plan (``replan_reason`` with
+        ``REPLAN_DEVIATION_KWH``). Only for a plan solved by the live LP.
+        """
+        plan = self._ev_plan
+        start = self._ev_live_delivered0
+        delivered = self._ev_delivered_kwh
+        if (
+            plan is None
+            or start is None
+            or delivered is None
+            or delivered < start  # a new session restarted the counter
+            or self._ev_spec is None
+            or not ev_write_allowed(ev_options(coordinator))
+        ):
+            return ()
+        at, kw = plan
+        reason = replan_reason(
+            have_plan=True,
+            prices_changed=False,
+            spec_changed=False,
+            exhausted=False,
+            planned_kwh=planned_kwh_since(kw, at, now, _STEP.total_seconds()),
+            delivered_kwh=delivered - start,
+        )
+        return (EV_DEVIATION,) if reason == REPLAN_DEVIATION else ()
 
     def _persist_boiler_plan(
         self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
@@ -4018,7 +4066,10 @@ class ShadowRunner:
             result.inputs.problem, "recovery_soc0_kwh", None
         )
         season = self._current_season(coordinator)
-        events = self._season_events(season, now)
+        events = (
+            *self._season_events(season, now),
+            *self._ev_live_events_safe(coordinator, now),
+        )
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs, *((events,) if events else ())
         )
@@ -5793,8 +5844,10 @@ class ShadowRunner:
         loads = getattr(getattr(outcome, "plan", None), "loads", None)
         if self._ev_side is not None:
             self._ev_plan = (now, self._ev_side[0])
+            self._ev_live_delivered0 = None
         elif isinstance(loads, Mapping) and spec.name in loads:
             self._ev_plan = (now, tuple(float(v) for v in loads[spec.name]))
+            self._ev_live_delivered0 = self._ev_delivered_kwh
         planned = 0.0
         if self._ev_plan is not None:
             at, kw = self._ev_plan
@@ -5991,6 +6044,13 @@ class ShadowRunner:
                         state.soc_age_min,
                     ),
                 )
+            raw_delivered = getattr(state, "delivered_kwh", None)
+            self._ev_delivered_kwh = (
+                float(raw_delivered)
+                if isinstance(raw_delivered, int | float)
+                and not isinstance(raw_delivered, bool)
+                else None
+            )
             self._ev_charging = state is not None and state.charging_now
             self._ev_running_since = state.running_since if self._ev_charging else None
             self._ev_connected_source = (

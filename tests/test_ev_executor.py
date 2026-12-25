@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,9 +22,11 @@ from custom_components.alpha_ems_manager.ems.execution.ev_executor import (
     price_signature,
     replan_reason,
 )
+from custom_components.alpha_ems_manager.ems.planner import loop as planner_loop
+from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
 
 from .test_ems_shadow_runner import NOW, _view
-from .test_ev_shadow import _coord, _run
+from .test_ev_shadow import OPTS, _coord, _run
 
 KW = {"min_kw": 1.4, "max_kw": 11.0}
 
@@ -213,3 +216,61 @@ def test_prices_changed_compares_only_the_overlapping_quarters():
     assert ev_executor.prices_changed(old, (0.3, 0.5, 0.9), 2)
     assert ev_executor.prices_changed(old, (0.1, 0.2, 0.3, 0.4, 0.5), 0) is False
     assert ev_executor.prices_changed(old, (0.1, 0.2, 0.35, 0.4), 0)
+
+
+def _live_coord(monkeypatch, kw):
+    solved: list = []
+
+    def solver(problem, seconds):
+        solved.append(problem)
+        return SimpleNamespace(steps=problem.steps, loads={"ev": (kw,) * problem.steps})
+
+    # The test view's forecast stamp moves with the clock; keep only the
+    # quarter boundary and the externally passed events (the EV deviation).
+    monkeypatch.setattr(planner_loop, "_detect_events", lambda *a: [])
+    coord = _coord(options={**OPTS, "ev_control_stage": "live"})
+    coord.ems_shadow.loop = PlannerLoop(solver, 10.0, lambda: 0.0, lambda: True)
+    return coord, solved
+
+
+@pytest.mark.parametrize(
+    ("delivered", "extra_solves"),
+    [(0.5, 1), (0.8, 0)],  # planned 2.2 kWh in 12 min at 11 kW: dev 1.7 / 1.4
+)
+def test_live_deviation_replans_through_the_runner(
+    monkeypatch, delivered, extra_solves
+):
+    start = NOW.replace(minute=0)
+    coord, solved = _live_coord(monkeypatch, 11.0)
+    runner = coord.ems_shadow
+    deliv = {"v": 0.0}
+    monkeypatch.setattr(
+        ems_runner.RunningEnergy, "update", lambda self, *a, **k: deliv["v"]
+    )
+    _run(coord, start)
+    assert len(solved) == 1 and runner._ev_live_delivered0 == 0.0
+    deliv["v"] = delivered
+    # same quarter, past the debounce: only the deviation can fire a solve
+    _run(coord, start + timedelta(minutes=12))
+    assert len(solved) == 1 + extra_solves
+    if extra_solves:
+        assert runner.last_outcome.trigger == "ev_deviation"
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_live_deviation_threshold_is_the_shared_constant(monkeypatch):
+    start = NOW.replace(minute=0)
+    coord, solved = _live_coord(monkeypatch, 11.0)
+    deliv = {"v": 0.0}
+    monkeypatch.setattr(
+        ems_runner.RunningEnergy, "update", lambda self, *a, **k: deliv["v"]
+    )
+    _run(coord, start)
+    planned = 11.0 * 12 / 60  # kWh after 12 minutes
+    # just inside the threshold does not replan; just beyond it does
+    deliv["v"] = planned - ev_executor.REPLAN_DEVIATION_KWH + 0.01
+    _run(coord, start + timedelta(minutes=12))
+    assert len(solved) == 1
+    deliv["v"] = planned - ev_executor.REPLAN_DEVIATION_KWH - 0.01
+    _run(coord, start + timedelta(minutes=12, seconds=5))
+    assert len(solved) == 2
