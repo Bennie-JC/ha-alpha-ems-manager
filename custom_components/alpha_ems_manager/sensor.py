@@ -233,9 +233,12 @@ from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
-from .ems.execution.decision import QuarterDecision, signed_power_kw
+from .ems.execution.decision import (
+    QuarterDecision,
+    effective_hold_label,
+    signed_power_kw,
+)
 from .ems.execution.decision import as_view as decision_view
-from .ems.execution.decision import effective_hold_label
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
