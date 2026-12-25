@@ -17,8 +17,10 @@ The walk only observes. It never sets a discharge cutoff or floor.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from datetime import date
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -81,6 +83,7 @@ WALKED_STEPS = frozenset(
         "grid",
         "outage_priorities",
         "preferences",
+        "room_settings",
         "solar",
         "supplier",
         "supplier_advanced",
@@ -88,6 +91,31 @@ WALKED_STEPS = frozenset(
         "supplier_terms_next",
     }
 )
+
+#: ``{step: reason}`` for steps the unchanged-save walk cannot cover. The room
+#: steps came with #3957 (ded3ed3); each one is proven in
+#: ``tests/test_config_flow_rooms.py`` instead. A new step still fails the
+#: coverage guard until it is walked or listed here with a reason.
+NOT_WALKED_STEPS: dict[str, str] = {
+    "rooms": "a menu, not a form (test_the_rooms_menu_lists_add_edit_remove)",
+    "room_add": (
+        "submitting the shown form unchanged has no name and is refused; a "
+        "save always adds a room (test_add_room_needs_a_name, "
+        "test_add_room_stores_every_field_and_keeps_other_options)"
+    ),
+    "room_edit": (
+        "needs a stored room, else it returns to the rooms menu "
+        "(test_edit_and_remove_without_rooms_return_to_the_menu)"
+    ),
+    "room_edit_details": (
+        "only reachable after room_edit picked a stored room "
+        "(test_edit_changes_one_room_and_leaves_the_rest_identical)"
+    ),
+    "room_remove": (
+        "needs a stored room and a save always removes one "
+        "(test_remove_keeps_the_other_rooms)"
+    ),
+}
 
 #: Aliases that hand over to another page; they are walked too.
 ALIAS_STEPS = ("heating", "ev_vehicle")
@@ -164,8 +192,8 @@ def derive_steps(flow_cls: type) -> set[str]:
 
 
 def uncovered_steps(flow_cls: type) -> set[str]:
-    """Steps of ``flow_cls`` that the walk does not cover."""
-    return derive_steps(flow_cls) - WALKED_STEPS
+    """Steps of ``flow_cls`` that the walk does not cover nor lists as unwalkable."""
+    return derive_steps(flow_cls) - WALKED_STEPS - set(NOT_WALKED_STEPS)
 
 
 def _is_empty(value: Any) -> bool:
@@ -362,6 +390,22 @@ async def test_options_step_saves_stably_and_writes_nothing(
 def test_walk_covers_every_step_of_the_flow() -> None:
     assert uncovered_steps(AlphaEmsOptionsFlow) == set()
     assert derive_steps(AlphaEmsOptionsFlow) >= WALKED_STEPS
+
+
+def test_unwalked_steps_exist_and_are_not_walked() -> None:
+    # A stale entry (a removed step) or one that is also walked is a mistake.
+    assert derive_steps(AlphaEmsOptionsFlow) >= set(NOT_WALKED_STEPS)
+    assert not WALKED_STEPS & set(NOT_WALKED_STEPS)
+
+
+def test_unwalked_steps_name_tests_that_exist() -> None:
+    # Every reason points at the tests that prove the step instead.
+    source = (Path(__file__).parent / "test_config_flow_rooms.py").read_text()
+    for step, reason in NOT_WALKED_STEPS.items():
+        names = re.findall(r"test_\w+", reason)
+        assert names, step
+        for name in names:
+            assert f"def {name}(" in source, (step, name)
 
 
 def test_coverage_guard_reports_a_new_step() -> None:
