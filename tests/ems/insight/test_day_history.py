@@ -61,6 +61,33 @@ def _row(day, version="1", **kw):
     )
 
 
+def _source_row(assumptions):
+    return build_day_row(
+        date(2026, 3, 1),
+        "1",
+        assumptions=assumptions,
+        evaluation=_ev(),
+        no_battery_cost=2.0,
+        no_battery_reason="",
+        plan_cost=1.5,
+        wear=0.2,
+        cycles=0.8,
+        **_extras(),
+    )
+
+
+def test_efficiency_source_from_real_settlement_shape():
+    row = _source_row({"round_trip_source": "learned", "wear_source": "option"})
+    assert row.efficiency_source == "learned"
+
+
+def test_efficiency_source_key_wins_and_none_without_keys():
+    both = {"efficiency_source": "measured", "round_trip_source": "learned"}
+    assert _source_row(both).efficiency_source == "measured"
+    assert _source_row({"wear_source": "option"}).efficiency_source is None
+    assert _source_row(None).efficiency_source is None
+
+
 def test_build_day_row_fields():
     row = _row(date(2026, 3, 1))
     assert row.date == "2026-03-01"

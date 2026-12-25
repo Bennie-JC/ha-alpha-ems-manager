@@ -59,6 +59,51 @@ def _rows(n: int, **kw) -> list[FinanceDay]:
     return [_row(a, **kw) for a in range(1, n + 1)]
 
 
+def test_days_built_from_real_settlement_shape_form_a_window() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.day_history import (
+        build_day_row,
+    )
+
+    ev = {
+        k: {"value": v, "label": "derived"}
+        for k, v in {
+            "realised_cost_eur": 2.0,
+            "baseline_cost_eur": 3.0,
+            "regret_eur": 0.5,
+            "hindsight_cost_eur": 1.5,
+        }.items()
+    }
+    real_shape = {
+        "round_trip_percent": 88.0,
+        "round_trip_source": "learned",
+        "wear_eur_per_dc_kwh": 0.031,
+        "wear_source": "option",
+    }
+    rows = [
+        build_day_row(
+            TODAY - timedelta(days=a),
+            "1",
+            assumptions=real_shape,
+            evaluation=ev,
+            no_battery_cost=2.0,
+            no_battery_reason="",
+            plan_cost=1.5,
+            wear=0.2,
+            cycles=0.8,
+            wear_rate=0.031,
+            stored_value_rate_eur_kwh=0.117,
+            conversion_loss_eur=0.5,
+            cash_saving_eur=2.0,
+            stored_value_eur=0.1,
+            net_result_eur=1.9,
+        )
+        for a in (1, 2, 3)
+    ]
+    out = build_performance_windows(rows, TODAY)["7"]
+    assert out["days_with_data"] >= 3
+    assert out["kpis"]["regret_eur_per_day"]["value"] is not None
+
+
 def test_empty_history_is_unknown_everywhere() -> None:
     out = build_performance_windows([], TODAY)
     assert set(out) == {"7", "14", "30"}

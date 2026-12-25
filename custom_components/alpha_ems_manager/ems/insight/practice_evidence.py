@@ -1,0 +1,190 @@
+"""Proven practice events for the diagnostics block ``practice_evidence``.
+
+Pure and read only: the builder gets the plain snapshot dict of the managed
+backup reserve writer, plain quarter dicts and ``now``; it never reads a writer
+object and never writes. The block is derived at diagnostics time, so
+``events`` holds only what the current inputs prove. Unmeasured or missing
+values are never success. Field reference: docs/ems-ng/PRACTICE_EVIDENCE_FIELDS.md.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from datetime import datetime
+from typing import Any, Final
+from zoneinfo import ZoneInfo
+
+from ..execution.translate import ACTION_CHARGE, ACTION_DISCHARGE
+
+SCHEMA: Final = 1
+TIMEZONE: Final = "Europe/Amsterdam"
+#: Upper bound of ``events``; newest kept.
+MAX_EVENTS: Final = 50
+
+KIND_HOLD_KEPT = "hold_kept_after_restart"
+KIND_READBACK_MATCHES = "reserve_readback_matches_write"
+KIND_DISCHARGE_EXECUTED = "planned_discharge_executed"
+KIND_CHARGE_CONFIRMED = "charge_confirmed_by_soc"
+KINDS: Final = (
+    KIND_HOLD_KEPT,
+    KIND_READBACK_MATCHES,
+    KIND_DISCHARGE_EXECUTED,
+    KIND_CHARGE_CONFIRMED,
+)
+
+#: Value of ``restored_hold_state`` that proves a restored hold is kept
+#: (``backup_reserve.RESTORED_KEPT``; ``waiting`` and ``ended`` prove nothing).
+RESTORED_KEPT: Final = "kept"
+#: A read-back older than this (seconds) is not evidence.
+PRACTICE_READBACK_MAX_AGE_S: Final = 600.0
+#: Allowed difference (percentage points) between written level and read-back.
+PRACTICE_READBACK_TOLERANCE_PCT: Final = 0.5
+#: Measured battery energy per quarter (kWh) that counts as an executed
+#: discharge; same size as ``plan_execution.HOLD_BATTERY_THRESHOLD_KWH``.
+PRACTICE_DISCHARGE_MIN_KWH: Final = 0.1
+#: SoC rise per quarter (percentage points) that confirms a charge.
+PRACTICE_CHARGE_SOC_RISE_MIN_PCT: Final = 0.5
+_QUARTER_HOURS: Final = 0.25
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value == value else None
+
+
+def _fresh_readback(inputs: Mapping[str, Any]) -> float | None:
+    readback = _num(inputs.get("readback_pct"))
+    age = _num(inputs.get("readback_age_s"))
+    if readback is None or age is None or not 0 <= age <= PRACTICE_READBACK_MAX_AGE_S:
+        return None
+    return readback
+
+
+def _reserve_events(inputs: Mapping[str, Any], now: datetime) -> list[dict[str, Any]]:
+    readback = _fresh_readback(inputs)
+    written = _num(inputs.get("last_written_pct"))
+    if readback is None or written is None:
+        return []
+    age = _num(inputs.get("readback_age_s")) or 0.0
+    at = (now.timestamp() - age, now.tzinfo)
+    read_at = datetime.fromtimestamp(at[0], tz=at[1]).isoformat()
+    events = []
+    if inputs.get("restored_hold_state") == RESTORED_KEPT and readback >= written:
+        events.append(
+            {
+                "kind": KIND_HOLD_KEPT,
+                "at": read_at,
+                "evidence": {
+                    "restored_hold_state": RESTORED_KEPT,
+                    "held_pct": written,
+                    "readback_pct": readback,
+                    "readback_age_s": age,
+                },
+            }
+        )
+    if abs(readback - written) <= PRACTICE_READBACK_TOLERANCE_PCT:
+        events.append(
+            {
+                "kind": KIND_READBACK_MATCHES,
+                "at": read_at,
+                "evidence": {
+                    "last_written_pct": written,
+                    "readback_pct": readback,
+                    "readback_age_s": age,
+                    "last_write_at": inputs.get("last_write_at"),
+                    "tolerance_pct": PRACTICE_READBACK_TOLERANCE_PCT,
+                },
+            }
+        )
+    return events
+
+
+def _discharge_kwh(trace: Mapping[str, Any]) -> float | None:
+    """Measured discharge energy of the quarter in kWh (positive), or None."""
+    kwh = _num(trace.get("measured_battery_kwh"))
+    if kwh is None:
+        kw = _num(trace.get("measured_battery_kw"))
+        kwh = None if kw is None else kw * _QUARTER_HOURS
+    return None if kwh is None else -kwh
+
+
+def _trace_events(traces: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    events = []
+    for trace in traces:
+        at = trace.get("slot_start")
+        if at is None:
+            continue
+        soc_start = _num(trace.get("soc_start_pct"))
+        soc_end = _num(trace.get("soc_end_pct"))
+        action = trace.get("planned_action")
+        if action == ACTION_DISCHARGE and not trace.get("measured_reason"):
+            discharged = _discharge_kwh(trace)
+            if discharged is not None and discharged >= PRACTICE_DISCHARGE_MIN_KWH:
+                events.append(
+                    {
+                        "kind": KIND_DISCHARGE_EXECUTED,
+                        "at": at,
+                        "evidence": {
+                            "planned_kwh": _num(trace.get("planned_battery_kwh")),
+                            "measured_kwh": round(-discharged, 4),
+                            "soc_start_pct": soc_start,
+                            "soc_end_pct": soc_end,
+                            "min_kwh": PRACTICE_DISCHARGE_MIN_KWH,
+                        },
+                    }
+                )
+        commanded = _num(trace.get("commanded_battery_kw"))
+        charge_plan = action == ACTION_CHARGE or (
+            commanded is not None and commanded > 0 and trace.get("command_written")
+        )
+        if charge_plan and soc_start is not None and soc_end is not None:
+            rise = soc_end - soc_start
+            if rise >= PRACTICE_CHARGE_SOC_RISE_MIN_PCT:
+                events.append(
+                    {
+                        "kind": KIND_CHARGE_CONFIRMED,
+                        "at": at,
+                        "evidence": {
+                            "planned_kwh": _num(trace.get("planned_battery_kwh")),
+                            "soc_start_pct": soc_start,
+                            "soc_end_pct": soc_end,
+                            "soc_rise_pct": round(rise, 4),
+                            "min_rise_pct": PRACTICE_CHARGE_SOC_RISE_MIN_PCT,
+                        },
+                    }
+                )
+    return events
+
+
+def build_practice_evidence(
+    inputs: Mapping[str, Any],
+    now: datetime,
+    traces: Iterable[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """Return ``{schema, day, events, counts_today, last_by_kind}``."""
+    tz = ZoneInfo(TIMEZONE)
+    day = now.astimezone(tz).date()
+    events = _reserve_events(inputs, now) + _trace_events(traces)
+    events.sort(key=lambda e: str(e["at"]))
+    events = events[-MAX_EVENTS:]
+    counts = dict.fromkeys(KINDS, 0)
+    last: dict[str, str | None] = dict.fromkeys(KINDS)
+    for event in events:
+        kind = event["kind"]
+        last[kind] = event["at"]
+        try:
+            local = datetime.fromisoformat(str(event["at"]))
+            if local.tzinfo is None:
+                local = local.replace(tzinfo=tz)
+            if local.astimezone(tz).date() == day:
+                counts[kind] += 1
+        except ValueError:
+            continue
+    return {
+        "schema": SCHEMA,
+        "day": day.isoformat(),
+        "events": events,
+        "counts_today": counts,
+        "last_by_kind": last,
+    }

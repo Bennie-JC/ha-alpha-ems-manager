@@ -153,6 +153,8 @@ async def test_diagnostics_report_every_documented_section(
         "register_probe",
         # Managed backup reserve writer: intent and counters (disabled, no write).
         "backup_reserve",
+        # Proven practice events, observe only (P-2017/P-2018).
+        "practice_evidence",
     }
 
 

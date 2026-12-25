@@ -330,7 +330,7 @@ De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen *
 | Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | afgesloten dagen met een basistotaal (`sealed_days`, `period`) |
 | Sensor `net_return_after_wear` | `after_wear` | nee | inbegrepen | bewaarde afgesloten dagen (`sealed_days`, `period`) |
 | `finance_days`-aggregaat `net_result_eur` | `realised_incl_stored_value` | ja | inbegrepen | de aggregatieperiode (week, maand, jaar, versie) |
-| `finance_days.return_levels` `realised_saving_eur` | `realised_cash` | nee | geen aparte term | bereik `day`, `last_7_days` of `month` (`days`, `window`) |
+| `finance_days.return_levels` `realised_saving_eur` | `realised_cash` (alleen label) | ja | inbegrepen (netto) | bereik `day`, `last_7_days` of `month` (`days`, `window`) |
 
 De niveaus: `realised_cash` is geld dat werkelijk bewoog, `realised_incl_stored_value` voegt de waarde van de verandering in opgeslagen energie toe, en `after_wear` is importbesparing plus exportopbrengst min batterijslijtage. Een cijfer over 6 afgesloten dagen en een over 10 dagen zijn niet vergelijkbaar; vergelijk eerst `days` en `window`. Geen enkel cijfer wordt van een ander afgeleid.
 
