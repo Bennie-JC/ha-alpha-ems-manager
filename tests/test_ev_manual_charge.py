@@ -422,8 +422,13 @@ def test_cycle_ac1_shadow_no_plan_planning_off_writes_13_amps_once():
     assert len(calls.await_args_list) == 1
 
 
-def test_cycle_ac7a_unplug_with_planning_on_and_failed_plan_stops():
-    coord, word, calls = _cycle_coord(planning=True, solver_fails=True)
+def test_cycle_ac7a_unplug_with_planning_on_and_failed_plan_stops(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("plan failed")
+
+    # A failed EV plan leaves ``ev_plan`` None while planning is on.
+    monkeypatch.setattr(ems_runner.ShadowRunner, "_ev_device_plan", boom)
+    coord, word, calls = _cycle_coord(planning=True)
     _round(coord)
     assert coord.ems_shadow.ev_plan is None
     assert [c.args[2]["current"] for c in calls.await_args_list] == [13.0]
