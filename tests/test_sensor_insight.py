@@ -923,6 +923,14 @@ def test_discharge_reason_is_held_at_reserve_while_held() -> None:
     assert attrs["price"] == 0.3
 
 
+def test_flat_price_discharge_reason_is_held_at_reserve_while_held() -> None:
+    sensor = _held_sensor("ng_decision_reason", True, "self_consume_flat_price")
+    assert sensor.native_value == "held_at_reserve"
+    assert sensor.extra_state_attributes["original_reason"] == "self_consume_flat_price"
+    sensor = _held_sensor("ng_decision_reason", False, "self_consume_flat_price")
+    assert sensor.native_value == "self_consume_flat_price"
+
+
 @pytest.mark.parametrize("held", [False, None])
 def test_discharge_reason_unchanged_when_not_held(held) -> None:
     sensor = _held_sensor("ng_decision_reason", held)
