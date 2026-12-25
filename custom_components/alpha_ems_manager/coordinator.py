@@ -3370,6 +3370,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.outage_status: dict[str, Any] | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
         self._shadow_evidence_restored = False
+        self._last_recognition_report: Any = None
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
@@ -15062,6 +15063,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             recognition = recognise(read_recognition_inputs(self.hass, snapshot))
         except Exception:  # pragma: no cover - read_recognition_inputs never raises
             recognition = None
+        # Kept for the shadow-evidence diagnostics only (never read by a gate).
+        self._last_recognition_report = recognition
         evidence = getattr(getattr(self, "ems_shadow", None), "shadow_evidence", None)
         return mode1_gate(
             recognition,
@@ -15085,6 +15088,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         runner.recognition_ok = gate_reason is not None and gate_reason != (
             "not_recognised"
         )
+        runner.recognition_report = getattr(self, "_last_recognition_report", None)
         if not self._shadow_evidence_restored:
             self._shadow_evidence_restored = True
             runner.shadow_evidence.restore(

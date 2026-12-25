@@ -805,6 +805,13 @@ prijsgebeurtenis tot de herplanning; alleen gezet bij een `price_set`-herplannin
 `infeasible`, `error` of `no_solver`), `reason` en `input_reason`. Het is `null` als sinds de
 start geen ronde mislukte en blijft staan als latere rondes slagen.
 
+`ems_shadow.shadow_evidence` bevat ook `recognition_evaluated` (`false` tot de eerste
+AlphaESS-herkenningsrun; daarna `true`) en, zodra beoordeeld, `recognition_failed_checks`:
+een lijst `{name, detail}` per mislukte herkenningscontrole (bijvoorbeeld `helpers_present`
+met het aantal ontbrekende helpers, of `select_options` met de reden). De lijst is leeg als
+geen enkele controle mislukte. Alleen diagnose: `recognition_ok`, de teller en de poorten
+blijven ongewijzigd.
+
 ### Boilereigenaarschap in `steering.devices.boiler`
 
 Naast de algemene apparaatvelden heeft het `boiler`-item een `ownership`-object (alleen lezen, er wordt niets geschreven): `owner` (`ems`, of `external` zolang een toegevingsvenster open staat omdat een andere schrijver de setpoint wijzigde), `yield_until` (ISO-tijdstip waarop het toegevingsvenster eindigt; `null` zonder venster; een verlopen venster toont nog zijn tijd maar `owner` is `ems`) en `last_status` en `last_reason` (status en reden van de laatste boilerschrijfactie, bijvoorbeeld `skipped` en `external_change`; `null` vóór de eerste schrijfactie). Andere apparaten hebben geen `ownership`-object.
