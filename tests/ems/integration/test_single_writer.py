@@ -299,12 +299,13 @@ def test_ems_steps_stay_inside_the_capability_barrier():
 
 def test_write_site_ids_match_the_writers_driven_here():
     listed = {i for i, _c in parse_block(CHECKLIST.read_text(encoding="utf-8"))}
-    for module, func in (
-        ("boiler_write.py", "async_write_boiler_setpoint"),
-        ("airco_write.py", "async_write_airco_setpoint"),
-        ("easee_write.py", "async_write_ev_limit.call"),
+    # (module, driven writer, function that holds the literal service call)
+    for module, func, site in (
+        ("boiler_write.py", "async_write_boiler_setpoint", "_call_set_temperature"),
+        ("airco_write.py", "async_write_airco_setpoint", "async_write_airco_setpoint"),
+        ("easee_write.py", "async_write_ev_limit", "async_write_ev_limit.call"),
     ):
-        assert f"{module}::{func}::async_call" in listed
+        assert f"{module}::{site}::async_call" in listed
         assert callable(
             getattr(
                 {
