@@ -446,3 +446,42 @@ def test_window_source_reaches_the_diagnostics_block_through_a_runner_round(
     coord = _coord()
     _run(coord)
     assert coord.ems_shadow.ev_shadow_diagnostics(coord)["window_source"] == "none"
+
+
+def _awaiting(stage, monkeypatch=None):
+    options = {**OPTS, "ev_control_stage": stage}
+    coord = _coord("awaiting_authorization", options=options)
+    _run(coord)
+    return coord
+
+
+def test_shadow_stage_plans_while_awaiting_authorization():
+    coord = _awaiting("shadow")
+    runner = coord.ems_shadow
+    assert runner.ev_planner_calls >= 1
+    assert runner._ev_spec is not None
+    assert runner.ev_reason is None
+    view = runner._ev_plan_view(coord, NOW)
+    assert view.reason == "awaiting_authorization"
+    assert view.detail == "awaiting_authorization"
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_live_stage_keeps_the_executed_path_closed_while_awaiting():
+    coord = _awaiting("live")
+    runner = coord.ems_shadow
+    assert runner.ev_reason == "awaiting_authorization"
+    assert runner._ev_spec is None
+    assert not runner.ev_plan.intent.on
+    view = runner._ev_plan_view(coord, NOW)
+    assert view.reason == "awaiting_authorization"
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_shadow_plans_while_awaiting_with_a_learned_efficiency(monkeypatch):
+    monkeypatch.setattr(
+        ems_runner.ShadowRunner, "_learned_kwh_per_pct", lambda *a, **k: 0.6
+    )
+    coord = _awaiting("shadow")
+    assert coord.ems_shadow._ev_spec is not None

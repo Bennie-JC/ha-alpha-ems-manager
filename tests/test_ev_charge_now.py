@@ -358,3 +358,27 @@ def test_3950_ac5_target_reached_turns_charge_now_off(monkeypatch):
     assert runner._ev_spec.required_kwh == 0.0
     shadow = runner._ev_device_plan(NOW, SimpleNamespace(plan=None))
     assert shadow.intent.on is False
+
+
+def test_manual_charge_now_is_unchanged_while_awaiting_authorization():
+    import asyncio
+
+    from .test_ems_ev_bridge import OPTS as BRIDGE_OPTS
+    from .test_ev_shadow import _coord
+
+    outcomes = []
+    for state in ("on", "awaiting_authorization"):
+        coord = _coord(state, options={**BRIDGE_OPTS, "ev_control_stage": "shadow"})
+        coord.control_mode = "active"
+        coord.own_contexts = None
+        coord.ev_charge_now = True
+        runner = coord.ems_shadow
+        assert asyncio.run(runner._write_ev_manual(coord)) is True
+        outcomes.append(
+            (
+                runner.ev_write.last_result,
+                coord.hass.services.async_call.call_count,
+                runner._ev_manual_active,
+            )
+        )
+    assert outcomes[0] == outcomes[1]

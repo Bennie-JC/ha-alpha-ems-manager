@@ -929,3 +929,13 @@ def test_shadow_only_test_goes_red_when_the_diagnostic_steers(monkeypatch):
 
     _, seen, _ = _shadow_only_round(monkeypatch, limit, leaky)
     assert seen[0].problem != ref_seen[0].problem
+
+
+def test_joint_solve_runs_while_awaiting_authorization(monkeypatch):
+    calls = _spy(monkeypatch)
+    coord, _ = _coord(
+        {**ON, "ev_control_stage": "shadow"}, state="awaiting_authorization"
+    )
+    _run(coord)
+    assert coord.ems_shadow.shadow_joint.status != "skipped"
+    assert [p for p in calls if _has_ev(p)]
