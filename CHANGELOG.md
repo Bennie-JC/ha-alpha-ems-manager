@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.102]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.102.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.102.md). Published as a full release (Latest) with the new `release.yml` default.
+
+### Changed
+
+- Climate automation switches (central and per room) moved from the device controls to configuration; they are not removed. Control Mode and the EV controls stay in the controls (#4040).
+
+### Fixed
+
+- Release workflow: full release (Latest) by default, explicit `prerelease` input and a `promote_existing` mode (#4034).
+- Backup reserve: a financial charge slot is protected only up to the next local midnight, because the budget resets daily (#4035).
+
 ## [1.0.0-beta.101]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.101.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.101.md). All proof is synthetic; nothing in this release is proven on the installation yet. Everything new is shadow or diagnostics only; there is no new automatic control.
