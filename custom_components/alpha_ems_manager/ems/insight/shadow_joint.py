@@ -89,6 +89,9 @@ class ShadowJointResult:
     #: never executable, never read by an LP, plan or actuator.
     surplus_routed_kwh: float | None = None
     surplus_export_after_kwh: float | None = None
+    #: Real EV cause (``EvInputs.reason``, e.g. ``not_connected``) beside
+    #: ``reason == no_ev_spec``; ``None`` otherwise. Set by the runner.
+    ev_reason: str | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:

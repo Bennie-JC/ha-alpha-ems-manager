@@ -1338,7 +1338,9 @@ def _ev_schema(
                     _ev_entity_field(
                         CONF_EV_CHARGE_LIMIT_ENTITY, current, hints, "number", "sensor"
                     ),
-                    _ev_entity_field(CONF_EV_PLUG_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(
+                        CONF_EV_PLUG_ENTITY, current, hints, "sensor", "binary_sensor"
+                    ),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
                     ),
@@ -5613,7 +5615,11 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return {}
 
     async def _ev_read_suggestions(self) -> dict[str, Any]:
-        """Return discovered EV SoC, plug and charger power; {} on failure."""
+        """Return discovered EV read sources; {} on failure.
+
+        SoC, plug, charger power from discovery; car charge limit, plug state,
+        SoC age and session energy from the name matcher. Form defaults only.
+        """
         entry = self.config_entry
         try:
             from .ems.discovery.classify import run_classifiers
