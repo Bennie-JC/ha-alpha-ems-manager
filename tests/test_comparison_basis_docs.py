@@ -51,9 +51,14 @@ def test_no_owner_measurements_in_section():
 
 def test_economics_return_levels_row_agrees_with_comparison_basis():
     """The older four-figures tables must not contradict the new section."""
-    for page, yes in (("en", "| yes | included (net) |"), ("nl", "| ja | inbegrepen (netto) |")):
+    for page, yes in (
+        ("en", "| yes | included (net) |"),
+        ("nl", "| ja | inbegrepen (netto) |"),
+    ):
         text = (ROOT / f"docs/{page}/economics.md").read_text()
         rows = [
-            ln for ln in text.splitlines() if ln.startswith("| `finance_days.return_levels`")
+            ln
+            for ln in text.splitlines()
+            if ln.startswith("| `finance_days.return_levels`")
         ]
         assert len(rows) == 1 and yes in rows[0], page
