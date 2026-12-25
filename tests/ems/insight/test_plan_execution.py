@@ -1098,7 +1098,9 @@ def test_resolve_stores_source_info_and_defaults_to_none() -> None:
     )
     last_at = t0 + timedelta(minutes=20)
     info = ("sensor.battery_power_placeholder", -42.0, last_at)
-    resolved = trace.resolve(t0, None, None, None, "low_coverage", 0.1, None, None, info)
+    resolved = trace.resolve(
+        t0, None, None, None, "low_coverage", 0.1, None, None, info
+    )
     assert resolved is not None
     assert resolved.source_entity_id == "sensor.battery_power_placeholder"
     assert resolved.last_value == -42.0 and resolved.last_value_at == last_at

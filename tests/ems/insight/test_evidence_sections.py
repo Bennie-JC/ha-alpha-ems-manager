@@ -670,7 +670,10 @@ _SRC = {
 @pytest.mark.parametrize("reason", ["low_coverage", "no_samples"])
 def test_unmeasured_quarter_names_the_source_sensor_and_last_value(reason) -> None:
     trace = _trace(
-        measured_battery_kwh=None, measured_battery_kw=None, measured_reason=reason, **_SRC
+        measured_battery_kwh=None,
+        measured_battery_kw=None,
+        measured_reason=reason,
+        **_SRC,
     )
     row = history_entry(trace)
     assert row["measured_reason"] == reason

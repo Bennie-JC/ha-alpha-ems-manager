@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -206,7 +207,11 @@ def test_both_orders_resolve_the_same_value_from_the_meter(meter_first) -> None:
 def test_both_orders_give_identical_traces() -> None:
     first, _ = _metered_quarter(True)
     after, _ = _metered_quarter(False)
-    assert first.plan_execution.traces[-1] == after.plan_execution.traces[-1]
+    # The meter's last sample depends on when the quarter resolved (documented).
+    no_source = {"last_value": None, "last_value_at": None}
+    assert replace(first.plan_execution.traces[-1], **no_source) == replace(
+        after.plan_execution.traces[-1], **no_source
+    )
 
 
 @pytest.mark.parametrize("meter_first", [True, False])
