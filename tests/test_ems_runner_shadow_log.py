@@ -86,3 +86,102 @@ async def test_missing_day_record_gives_all_reasons(hass: Any) -> None:
     (row,) = log.rows
     assert row["r"] == "no_plan,no_measured_series,no_prices"
     assert row["wk"] is row["ak"] is row["p"] is None
+
+
+# --- climate rows (#4093) ---------------------------------------------------
+
+ROOM_OPTIONS = {
+    "airco_planning_enabled": True,
+    "rooms": [
+        {"id": "a", "airco_entity": "climate.a", "energy_meter": "sensor.a_kwh"},
+        {"id": "b", "airco_entity": "climate.b"},
+    ],
+}
+
+
+class _States:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.writes = 0
+
+    def get(self, entity_id: str) -> Any:
+        if entity_id not in self.values:
+            return None
+        return SimpleNamespace(state=self.values[entity_id], attributes={})
+
+
+def _room_coordinator(log: Any, options: dict[str, Any], states: _States) -> Any:
+    coordinator = _coordinator(None, log)
+    coordinator.entry = SimpleNamespace(data={}, options=options)
+    coordinator.hass = SimpleNamespace(states=states)
+    return coordinator
+
+
+async def _climate_run(hass: Any, options: dict[str, Any], planned_kw: float | None):
+    log = ShadowLogStore(hass, "e")
+    await log.async_load()
+    states = _States()
+    coordinator = _room_coordinator(log, options, states)
+    runner = ShadowRunner()
+    for n in range(49):
+        slot = T0 + timedelta(minutes=15 * n)
+        if planned_kw is not None:
+            runner._room_planned_kwh.setdefault("a", {})[
+                int(slot.timestamp() // 60)
+            ] = planned_kw * 0.25
+        states.values["sensor.a_kwh"] = str(10 + 0.3 * n)
+        runner._record_shadow_climate_rows(coordinator, _trace(slot_start=slot), UTC)
+    return log, states
+
+
+async def test_climate_rows_per_room_with_plan_meter_and_price(hass: Any) -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _climate_rooms_report
+
+    log, _ = await _climate_run(hass, ROOM_OPTIONS, planned_kw=1.2)
+    rows = [r for r in log.rows if r["c"] == "climate"]
+    assert {r["rm"] for r in rows} == {"a", "b"}
+    assert len(rows) == 98  # one row per room and quarter, none overwritten
+    last_a = [r for r in rows if r["rm"] == "a"][-1]
+    assert last_a["wk"] == pytest.approx(0.3) and last_a["ak"] == pytest.approx(0.3)
+    assert last_a["p"] == 0.2 and last_a["r"] is None
+    first_a = next(r for r in rows if r["rm"] == "a")
+    assert first_a["ak"] is None  # no previous meter reading yet
+    room_b = [r for r in rows if r["rm"] == "b"][-1]
+    assert room_b["ak"] is None and "no_energy_meter" in room_b["r"]
+    assert room_b["wk"] is None  # no plan quarter recorded for room b
+
+    coordinator = _room_coordinator(log, ROOM_OPTIONS, _States())
+    coordinator.ems_shadow = SimpleNamespace(
+        _room_shadow=tuple(
+            SimpleNamespace(
+                room_id=i,
+                source="configured",
+                stage="shadow",
+                start_temp_c=20.0,
+                band_min_c=19.0,
+                band_max_c=23.0,
+                planned_kw=1.2,
+                reason=None,
+            )
+            for i in ("a", "b")
+        )
+    )
+    a, b = _climate_rooms_report(coordinator)
+    assert a["settlement_7d"]["measured_kwh"] == pytest.approx(48 * 0.3)
+    assert a["settlement_7d"]["planned_kwh"] == pytest.approx(49 * 0.3)
+    assert a["settlement_7d"]["days_with_coverage"] >= 1
+    assert a["settlement_7d"]["measured_eur"] == pytest.approx(48 * 0.3 * 0.2)
+    assert b["settlement_7d"]["measured_kwh"] is None
+    assert "no_energy_meter" in b["settlement_7d"]["reasons"]
+    assert a["writes_sent"] == 0 and a["would_write"] is False
+
+
+async def test_climate_rows_without_planning_have_measured_side_only(
+    hass: Any,
+) -> None:
+    log, _ = await _climate_run(
+        hass, {**ROOM_OPTIONS, "airco_planning_enabled": False}, None
+    )
+    last_a = [r for r in log.rows if r.get("rm") == "a"][-1]
+    assert last_a["wk"] is None and last_a["ak"] == pytest.approx(0.3)
+    assert last_a["r"] == "planning_off"
