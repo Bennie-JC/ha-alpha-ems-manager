@@ -6787,7 +6787,7 @@ async def async_clear_ev_limit_on_unload(coordinator: Any) -> None:
                 options,
                 control_mode=coordinator.control_mode,
                 state=state,
-                context_registry=getattr(coordinator, "own_contexts", None),
+                context_registry=coordinator.own_contexts,
                 owner_state=owner_state if isinstance(owner_state, str) else None,
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=now,

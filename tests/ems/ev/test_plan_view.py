@@ -80,7 +80,8 @@ def test_decision_reason_mapping():
     assert decision_reason(False, "x", "soc_stale") == ("input_problem", "soc_stale")
     assert decision_reason(False, None, "brand_new_code")[0] == "input_problem"
     assert decision_reason(False, None, None) == ("input_problem", None)
-    assert len(DECISION_REASONS) <= 8
+    # 9 since #3969 (db50d70) added awaiting_authorization
+    assert len(DECISION_REASONS) == 9
 
 
 def test_charging_hides_next_start_and_keeps_the_charging_reason():
