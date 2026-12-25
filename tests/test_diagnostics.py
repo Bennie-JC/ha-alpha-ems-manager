@@ -42,6 +42,7 @@ async def test_diagnostics_report_every_documented_section(
     assert set(payload) == {
         "ems_shadow",
         "ev_sessions",
+        "climate_rooms",
         "ev_write",
         "entry",
         "options",
@@ -1977,6 +1978,119 @@ async def test_control_device_falls_back_to_stored_block_with_age(
 
     assert device["read_at"] == read_at.isoformat()
     assert 480.0 <= device["age_s"] < 540.0
+
+
+def _room_coordinator(shadow, block_state=None, mode="active") -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(_room_shadow=tuple(shadow)),
+        room_block_state=block_state,
+        control_mode=mode,
+    )
+
+
+def _shadow(room_id: str, **kw: Any) -> Any:
+    from custom_components.alpha_ems_manager.ems_runner import RoomShadow
+
+    base = {"start_temp_c": 20.5, "band_min_c": 19.0, "band_max_c": 23.0}
+    return RoomShadow(
+        room_id,
+        kw.pop("source", "legacy_fallback"),
+        kw.pop("stage", "active"),
+        **{**base, **kw},
+    )
+
+
+def test_climate_rooms_planning_off_three_legacy_units() -> None:
+    """AC-1, AC-2, AC-6: three entries, exact fields, JSON serialisable."""
+    coord = _room_coordinator(
+        [_shadow(f"r{i}", reason="planning_off") for i in range(3)]
+    )
+    rooms = diagnostics_module._climate_rooms_report(coord)
+    assert len(rooms) == 3
+    for entry in rooms:
+        assert tuple(entry) == diagnostics_module.CLIMATE_ROOM_KEYS
+        assert set(entry["comfort_band_c"]) == {"min", "max"}
+        assert entry["computed"] is True
+        assert entry["writes_sent"] == 0 and entry["would_write"] is False
+        assert entry["planned_kw"] is None
+        assert entry["blocker"] == "planning_off"
+        assert entry["source"] == "legacy_fallback"
+    json.dumps(rooms)
+
+
+def test_climate_rooms_blocker_names_block_reason_and_unreadable() -> None:
+    """AC-3: an active room block, an unreadable room and stage/control states."""
+    from custom_components.alpha_ems_manager.ems.execution.room_block import (
+        REASON_CENTRAL_OFF,
+        RoomBlockState,
+    )
+
+    blocked = RoomBlockState(central_on=False)
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a")], blocked)
+    )
+    assert rooms[0]["blocker"] == REASON_CENTRAL_OFF
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator(
+            [_shadow("a", start_temp_c=None, reason="no_indoor_signal")], blocked
+        )
+    )
+    assert rooms[0]["blocker"] == "no_indoor_signal"
+    assert rooms[0]["computed"] is False
+    free = RoomBlockState()
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a", stage="shadow")], free)
+    )
+    assert rooms[0]["blocker"] == "stage_shadow"
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a")], free, mode="shadow")
+    )
+    assert rooms[0]["blocker"] == "control_off"
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a")], free)
+    )
+    assert rooms[0]["blocker"] is None
+
+
+def test_climate_rooms_empty_without_rooms() -> None:
+    """AC-4: no rooms (or no runner) gives an empty list."""
+    from types import SimpleNamespace
+
+    assert diagnostics_module._climate_rooms_report(_room_coordinator([])) == []
+    assert diagnostics_module._climate_rooms_report(SimpleNamespace()) == []
+
+
+def test_climate_room_keys_are_documented() -> None:
+    """AC-5: every field is in docs/ARCHITECTURE.md; renaming one fails here."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / "ARCHITECTURE.md").read_text(
+        encoding="utf-8"
+    )
+    assert tuple(diagnostics_module.CLIMATE_ROOM_KEYS) == (
+        "room_id",
+        "source",
+        "stage",
+        "computed",
+        "blocker",
+        "comfort_band_c",
+        "planned_kw",
+        "would_write",
+        "writes_sent",
+    )
+    assert "`climate_rooms`" in text
+    assert not [k for k in diagnostics_module.CLIMATE_ROOM_KEYS if f"`{k}`" not in text]
+
+
+async def test_climate_rooms_key_present_in_report(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-4/AC-6 through the real report: the key exists and serialises."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert isinstance(payload["climate_rooms"], list)
+    json.dumps(payload["climate_rooms"])
 
 
 async def test_control_device_keys_and_no_writes(

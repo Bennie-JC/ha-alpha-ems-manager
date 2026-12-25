@@ -3990,3 +3990,25 @@ the off and trial modes nothing is written at all.
 
 The scenarios are in `tests/test_emergency_dispatch_scenarios.py`, parametrised
 over reserve off, on-not-raised and on-raised.
+
+## Climate rooms in the diagnostics report
+
+The top-level `climate_rooms` list has one entry per room (legacy airco units
+included), taken from the read-only room shadow. It is an empty list when there
+are no rooms. Nothing in it writes to a device. The field names are a contract:
+
+- `room_id`: the room id.
+- `source`: `configured` (rooms option) or `legacy_fallback` (legacy unit list).
+- `stage`: the room stage (`off`, `shadow` or `active`).
+- `computed`: true when the room's indoor temperature was readable and its
+  comfort band was computed.
+- `blocker`: why the room is not controlled, or null. One of `stage_off`,
+  `no_outdoor_signal`, `no_indoor_signal`, `planning_off`, a room block reason,
+  `control_off` or `stage_shadow`, in that priority.
+- `comfort_band_c`: object with `min` and `max`, the comfort band in degrees
+  Celsius for the current step (null values when not computed).
+- `planned_kw`: planned electrical power; null when the room is not planned
+  (blocker `planning_off`).
+- `would_write`: whether the plan holds a command for the room; false while no
+  per-room write outcome exists.
+- `writes_sent`: number of writes sent for the room; 0 in the shadow.
