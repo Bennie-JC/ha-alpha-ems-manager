@@ -135,26 +135,57 @@ def _async_calls(tree: ast.AST) -> list[ast.Call]:
     ]
 
 
+SEAMS = {
+    "_call_limit": ("easee", "set_charger_dynamic_limit", None),
+    "_call_action": ("easee", "action_command", None),
+}
+
+
 def _check_easee_source(source: str) -> None:
-    calls = _async_calls(ast.parse(source))
-    assert len(calls) == 1, "exactly one async_call"
-    # The call takes its target from the test-only seam, fed with the literals.
-    assert [ast.unparse(a) for a in calls[0].args[:2]] == ["domain", "service"]
-    seams = [
-        n
-        for n in ast.walk(ast.parse(source))
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Name)
-        and n.func.id == "resolve_step"
-    ]
-    assert len(seams) == 1
-    assert [
-        a.value if isinstance(a, ast.Constant) else None for a in seams[0].args
-    ] == [
-        "easee",
-        "set_charger_dynamic_limit",
-        None,
-    ]
+    tree = ast.parse(source)
+    helpers = {
+        n.name: n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef) and n.name in SEAMS
+    }
+    assert set(helpers) == set(SEAMS), "both helpers exist"
+    total = _async_calls(tree)
+    assert len(total) == 2, "exactly two async_calls"
+    for name, helper in helpers.items():
+        calls = _async_calls(helper)
+        assert len(calls) == 1, f"one async_call in {name}"
+        # The call takes its target from the test-only seam, fed with literals.
+        assert [ast.unparse(a) for a in calls[0].args[:2]] == ["domain", "service"]
+        seams = [
+            n
+            for n in ast.walk(helper)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "resolve_step"
+        ]
+        assert len(seams) == 1
+        assert (
+            tuple(
+                a.value if isinstance(a, ast.Constant) else None for a in seams[0].args
+            )
+            == SEAMS[name]
+        )
+    # Callers of _call_action pass only the literal ``resume``.
+    for n in ast.walk(tree):
+        if (
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "_call_action"
+        ):
+            body = n.args[1] if len(n.args) > 1 else None
+            assert isinstance(body, ast.Dict), "literal action body"
+            pairs = {
+                k.value: v
+                for k, v in zip(body.keys, body.values, strict=True)
+                if isinstance(k, ast.Constant)
+            }
+            action = pairs.get("action_command")
+            assert isinstance(action, ast.Constant) and action.value == "resume"
 
 
 def _callers() -> set[str]:
@@ -169,7 +200,7 @@ def test_async_call_only_in_the_three_reviewed_modules():
     assert _callers() == ALLOWED
 
 
-def test_easee_write_has_one_literal_call():
+def test_easee_write_has_two_literal_calls():
     _check_easee_source((COMPONENT_DIR / "easee_write.py").read_text("utf-8"))
 
 
@@ -180,28 +211,61 @@ def test_coordinator_and_runner_have_no_async_call():
 
 
 GOOD = (
-    "async def f(hass, data):\n"
+    "async def _call_limit(hass, body, extra):\n"
     "    domain, service, _ = "
     "resolve_step('easee', 'set_charger_dynamic_limit', None)\n"
-    "    await hass.services.async_call(domain, service, data)\n"
+    "    await hass.services.async_call(domain, service, body, **extra)\n"
+    "\n"
+    "async def _call_action(hass, body, extra):\n"
+    "    domain, service, _ = resolve_step('easee', 'action_command', None)\n"
+    "    await hass.services.async_call(domain, service, body, **extra)\n"
+    "\n"
+    "async def f(hass, d):\n"
+    "    await _call_action(hass, {'device_id': d, 'action_command': 'resume'}, {})\n"
 )
 
 
 @pytest.mark.parametrize(
     "mutated",
     [
-        GOOD + GOOD.split("\n", 2)[2],
-        GOOD.replace("set_charger_dynamic_limit", "set_circuit_dynamic_limit"),
-        GOOD.replace("'easee'", "pick()"),
-        GOOD.replace("'set_charger_dynamic_limit'", "name"),
-        GOOD.replace("async_call(domain, service", "async_call('easee', 'x'"),
+        GOOD + "async def g(hass):\n    await hass.services.async_call('a', 'b', {})\n",
+        GOOD
+        + "async def g(hass, s):\n    await hass.services.async_call('easee', s, {})\n",
+        GOOD.replace("'action_command', None", "'set_circuit_dynamic_limit', None"),
+        GOOD.replace("'set_charger_dynamic_limit', None", "name, None"),
+        GOOD.replace("'action_command', None", "name, None"),
+        GOOD.replace("'action_command': 'resume'", "'action_command': act"),
+        GOOD.replace("'action_command': 'resume'", "'action_command': 'stop'"),
+        GOOD.replace(
+            "async def f",
+            "async def _call_limit2(hass, b):\n"
+            "    domain, service, _ = "
+            "resolve_step('easee', 'set_charger_dynamic_limit', None)\n"
+            "    await hass.services.async_call(domain, service, b)\n\nasync def f",
+        ),
+        GOOD.replace(
+            "    await hass.services.async_call(domain, service, body, **extra)\n\n"
+            "async def _call_action",
+            "    await hass.services.async_call(domain, service, body, **extra)\n"
+            "    await hass.services.async_call(domain, service, body, **extra)\n\n"
+            "async def _call_action",
+        ),
+        GOOD.replace(
+            "async_call(domain, service, body, **extra)",
+            "async_call('easee', 'x', body)",
+        ),
         "x = 1\n",
     ],
     ids=[
-        "second_call",
-        "other_service",
-        "computed_domain",
-        "computed_service",
+        "call_outside_helpers",
+        "computed_call_outside_helpers",
+        "circuit_service",
+        "computed_limit_service",
+        "computed_action_service",
+        "computed_action_value",
+        "other_action_value",
+        "third_service_helper",
+        "second_call_of_same_service",
         "literal_call",
         "none",
     ],

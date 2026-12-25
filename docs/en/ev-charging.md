@@ -114,6 +114,17 @@ cable is removed (always), and a restored on after a restart writes only once th
 connected. With EV planning off the charge runs until you switch off, the cable is removed
 or the limit's time to live is no longer renewed.
 
+**Resume and confirmation.** When the Easee charger status is `paused` or `awaiting_start`,
+the switch first sends the Easee `action_command` with the action `resume` (through the same
+gates as the limit write, never from the automatic plan), then the limit. The status comes
+from the charger device's Easee status sensor (found through the entity registry). Within
+300 seconds the charger must really charge (status `charging` and power above 0). If not, the
+EMS writes limit 0 and turns the switch off. The switch attribute `takeover_failure` and the
+last EV write result show the reason: `takeover_failed` (it did not start charging, or the
+limit write failed after the resume) or `status_unavailable` (the status could not be read at
+the deadline). If the status is unknown at switch-on, no resume is sent and the limit is
+written.
+
 ---
 
 ## Target SoC and departure time entities

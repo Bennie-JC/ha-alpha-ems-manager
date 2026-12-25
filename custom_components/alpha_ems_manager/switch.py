@@ -118,6 +118,17 @@ class AlphaEmsEvChargeNowSwitch(
         """Return whether charge-now is requested."""
         return bool(self.coordinator.ev_charge_now)
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Why the runner switched charge-now off after a failed takeover.
+
+        ``takeover_failed`` (the charger did not start charging within the
+        confirmation window) or ``status_unavailable`` (its status could not be
+        read); ``None`` otherwise.
+        """
+        runner = getattr(self.coordinator, "ems_shadow", None)
+        return {"takeover_failure": getattr(runner, "ev_takeover_failure", None)}
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Request charge-now; the next LP run plans it."""
         self.coordinator.ev_charge_now = True

@@ -1,8 +1,10 @@
 """The one reviewed write path for the EV charger (opt-in, default off).
 
 Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
-:class:`EvIntent` into exactly one service call, ``easee.set_charger_dynamic_limit``,
-and only when ALL of these hold:
+:class:`EvIntent` into one limit call, ``easee.set_charger_dynamic_limit``
+(``_call_limit``), preceded only for the manual "charge now" switch by one
+``easee.action_command`` with the action ``resume`` (``_call_action``) when the
+charger is paused or awaiting start. Both calls need ALL of these:
 
 * the option ``ev_control_stage`` is exactly ``live`` (default ``shadow``: the
   hard shadow gate, nothing is sent, the result is ``skipped``/``ev_shadow``);
@@ -61,6 +63,7 @@ from .ev_adapter import (
     ev_permit,
     ev_write_allowed,
 )
+from .easee_status import STATUS_RESUMABLE, read_easee_status
 from .log_throttle import ThrottledLogger
 from .own_context import OwnContextRegistry
 from .write_targets import resolve_step
@@ -85,6 +88,9 @@ FALLBACK = "fallback"
 EV_LIMIT_TOLERANCE_A = 0.5
 #: How long the EMS leaves the charger alone after an external change.
 EV_YIELD_FOR = timedelta(hours=4)
+
+#: Seconds after a manual switch-on within which the charger must really charge.
+EV_TAKEOVER_CONFIRM_S = 300
 
 #: Below this current (A) the charger pauses: a smaller planned value is sent as 0.
 EV_MIN_CHARGE_A = 6.0
@@ -134,6 +140,9 @@ class EvWriteState:
     #: The last limit read back from the charger and when; memory only.
     last_readback: float | None = None
     readback_at: datetime | None = None
+    #: A resume command was sent for the manual switch-on and no stop (limit 0)
+    #: has been written since; memory only.
+    resume_sent: bool = False
 
     def record_write(self, current: float, now: datetime) -> None:
         """Count one successful write in the evidence counters."""
@@ -195,6 +204,56 @@ class EvWriteState:
         self.written_at = written_at
         self.restored_at = written_at
         return True
+
+
+async def _call_limit(hass: Any, body: dict[str, Any], extra: dict[str, Any]) -> None:
+    """The one ``set_charger_dynamic_limit`` write site."""
+    # Test-only seam: identity in production.
+    domain, service, _ = resolve_step("easee", "set_charger_dynamic_limit", None)
+    try:
+        async with asyncio.timeout(WRITE_TIMEOUT_S):
+            await hass.services.async_call(
+                domain, service, body, blocking=True, **extra
+            )
+        if _WRITE_LOG.clear("limit_write"):
+            _LOGGER.info("EV charger limit write works again")
+    except TimeoutError:
+        _WRITE_LOG.warning("limit_write", "EV charger limit write timed out")
+        raise
+    except Exception as err:  # never raise out of the cycle
+        _WRITE_LOG.warning(
+            "limit_write",
+            "EV charger limit write failed: %s",
+            type(err).__name__,
+        )
+        raise
+
+
+async def _call_action(hass: Any, body: dict[str, Any], extra: dict[str, Any]) -> None:
+    """The one ``action_command`` write site (callers pass only ``resume``)."""
+    # Test-only seam: identity in production.
+    domain, service, _ = resolve_step("easee", "action_command", None)
+    try:
+        async with asyncio.timeout(WRITE_TIMEOUT_S):
+            await hass.services.async_call(
+                domain, service, body, blocking=True, **extra
+            )
+        if _WRITE_LOG.clear("resume_write"):
+            _LOGGER.info("EV charger resume command works again")
+    except TimeoutError:
+        _WRITE_LOG.warning("resume_write", "EV charger resume command timed out")
+        raise
+    except Exception as err:  # never raise out of the cycle
+        _WRITE_LOG.warning(
+            "resume_write",
+            "EV charger resume command failed: %s",
+            type(err).__name__,
+        )
+        raise
+
+
+def _context(registry: OwnContextRegistry | None) -> dict[str, Any]:
+    return {} if registry is None else {"context": registry.new_context()}
 
 
 def _result(state: EvWriteState, result: WriteResult) -> WriteResult:
@@ -283,7 +342,7 @@ async def async_write_ev_limit(
             renew = age >= _TTL / 2
     if current == state.last_written and not renew:
         return _result(state, WriteResult(UNCHANGED))
-    if state.last_written is None and not intent.on:
+    if state.last_written is None and not intent.on and not state.resume_sent:
         # Nothing (live) was written: an off intent leaves the charger alone.
         return _result(state, WriteResult(UNCHANGED, "never_written"))
     written = state.last_written
@@ -308,33 +367,27 @@ async def async_write_ev_limit(
         "time_to_live": EV_WRITE_TIME_TO_LIVE_MINUTES,
     }
 
+    if manual and intent.on:
+        # Resume a paused charger first; the limit write follows. The status is
+        # read only here, after every gate and skip check has passed.
+        status = read_easee_status(hass, options)
+        if status in STATUS_RESUMABLE:
+            if not hass.services.has_service("easee", "action_command"):
+                return _result(state, WriteResult(SKIPPED, "resume_unavailable"))
+            try:
+                await _call_action(
+                    hass,
+                    {"device_id": data["device_id"], "action_command": "resume"},
+                    _context(context_registry),
+                )
+            except Exception:
+                return _result(state, WriteResult(FAILED, "resume_failed"))
+            state.resume_sent = True
+
     async def call(_index: int, command: Command) -> None:
         body = dict(data)
         body["current"] = command.value
-        extra: dict[str, Any] = (
-            {}
-            if context_registry is None
-            else {"context": context_registry.new_context()}
-        )
-        # Test-only seam: identity in production.
-        domain, service, _ = resolve_step("easee", "set_charger_dynamic_limit", None)
-        try:
-            async with asyncio.timeout(WRITE_TIMEOUT_S):
-                await hass.services.async_call(
-                    domain, service, body, blocking=True, **extra
-                )
-            if _WRITE_LOG.clear("limit_write"):
-                _LOGGER.info("EV charger limit write works again")
-        except TimeoutError:
-            _WRITE_LOG.warning("limit_write", "EV charger limit write timed out")
-            raise
-        except Exception as err:  # never raise out of the cycle
-            _WRITE_LOG.warning(
-                "limit_write",
-                "EV charger limit write failed: %s",
-                type(err).__name__,
-            )
-            raise
+        await _call_limit(hass, body, _context(context_registry))
 
     async def read_one() -> float:
         read = await read_limit()
@@ -365,6 +418,8 @@ async def async_write_ev_limit(
         state.last_written = current
         state.written_at = now
         state.record_write(current, now)
+        if not intent.on:
+            state.resume_sent = False
     return _result(state, WriteResult(status, detail, data))
 
 

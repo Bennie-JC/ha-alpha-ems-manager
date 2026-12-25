@@ -117,6 +117,17 @@ als de kabel eruit gaat (altijd); een herstelde aan-stand na een herstart schrij
 kabel verbonden is. Met EV-planning uit loopt het laden door tot je uitzet, de kabel eruit gaat
 of de limiet niet meer wordt verlengd (time to live).
 
+**Hervatten en bevestiging.** Staat de Easee-laderstatus op `paused` of `awaiting_start`, dan
+stuurt de schakelaar eerst de Easee-`action_command` met actie `resume` (door dezelfde poorten
+als het schrijven van de limiet, nooit vanuit het automatische plan) en daarna de limiet. De
+status komt van de Easee-statussensor van het laaddevice (via het entiteitenregister). Binnen
+300 seconden moet de lader echt laden (status `charging` en vermogen boven 0). Anders schrijft
+de EMS limiet 0 en gaat de schakelaar uit. Het schakelaarattribuut `takeover_failure` en het
+laatste EV-schrijfresultaat tonen de reden: `takeover_failed` (laden startte niet, of het
+schrijven van de limiet mislukte na het hervatten) of `status_unavailable` (de status was op
+de deadline niet leesbaar). Is de status bij het aanzetten onbekend, dan volgt geen hervatten
+en wordt alleen de limiet geschreven.
+
 ---
 
 ## Doel-SoC- en vertrektijdentiteiten
