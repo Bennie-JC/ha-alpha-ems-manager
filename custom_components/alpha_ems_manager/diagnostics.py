@@ -3502,6 +3502,14 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         except Exception:
             pass
     return {
+        "post_write_peak": {
+            "peak_kw": None,
+            "window_start_at": None,
+            "write_level": None,
+            "ceiling_kw": None,
+            "above_ceiling": False,
+            "window_closed": False,
+        },
         "reserve_guard": "ems_fallback",
         "reserve_guard_reason": "writer_not_armed",
         "resolved_level": None,

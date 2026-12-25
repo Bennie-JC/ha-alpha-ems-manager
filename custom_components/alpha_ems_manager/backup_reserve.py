@@ -45,6 +45,8 @@ from typing import Any, Final
 from . import alphaess_device as device
 from .register_probe import PROBE_INTERVAL_SECONDS
 
+POST_WRITE_WINDOW_S: Final = 60.0
+
 _LOGGER = logging.getLogger(__name__)
 
 MAX_WRITES_PER_DAY: Final = 6
@@ -412,6 +414,14 @@ class BackupReserveWriter:
         # Real writes (persisted) and the simulated intents of an unarmed writer
         # (memory only), so an unarmed writer still shows one intent per change.
         self._real = _Ledger()
+        # Observe-only post-write peak window (diagnostics; never persisted).
+        self._ceiling_kw: float | None = None
+        self._ppw_start: float | None = None
+        self._ppw_start_at: str | None = None
+        self._ppw_level: int | None = None
+        self._ppw_ceiling: float | None = None
+        self._ppw_peak: float | None = None
+        self._ppw_closed = False
         #: Benefit handed over this cycle (log and counter only, never a decision).
         self._write_benefit_eur: float | None = None
         #: Windows whose skip was already counted: ``(reason, window)``.
@@ -976,12 +986,18 @@ class BackupReserveWriter:
         financial_benefit_eur: float | None = None,
         charge_ahead: bool | None = None,
         protects_charge: bool | None = None,
+        battery_power_kw: float | None = None,
+        ceiling_kw: float | None = None,
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back.
 
         ``financial_benefit_eur`` is only recorded in the write log and the
-        low-benefit counter; no write decision reads it.
+        low-benefit counter; no write decision reads it. ``battery_power_kw``
+        (positive = discharging) and ``ceiling_kw`` only feed the observe-only
+        ``post_write_peak`` diagnostics field.
         """
+        self._ceiling_kw = ceiling_kw
+        self._fold_post_write_sample(now, battery_power_kw)
         self._write_benefit_eur = financial_benefit_eur
         if charge_ahead is not None:
             self.charge_ahead = charge_ahead
@@ -1416,6 +1432,7 @@ class BackupReserveWriter:
             self._write_source(kind),
             self._write_benefit_eur,
         )
+        self._open_post_write_window(now, level)
         try:
             await self._write(register, level)
         except Exception:
@@ -1625,6 +1642,50 @@ class BackupReserveWriter:
             "steers_nothing": True,
         }
 
+    def _open_post_write_window(self, now: float, level: int) -> None:
+        """Start the observe-only peak window for a real write (display only)."""
+        self._ppw_start = now
+        self._ppw_start_at = datetime.now(UTC).isoformat()
+        self._ppw_level = level
+        self._ppw_ceiling = self._ceiling_kw
+        self._ppw_peak = None
+        self._ppw_closed = False
+
+    def _fold_post_write_sample(self, now: float, power_kw: float | None) -> None:
+        """Fold one discharge sample into the open window; never decides."""
+        if self._ppw_start is None or self._ppw_closed:
+            return
+        if now - self._ppw_start > POST_WRITE_WINDOW_S:
+            self._ppw_closed = True
+            return
+        if (
+            isinstance(power_kw, int | float)
+            and not isinstance(power_kw, bool)
+            and math.isfinite(power_kw)
+            and power_kw > 0
+            and (self._ppw_peak is None or power_kw > self._ppw_peak)
+        ):
+            self._ppw_peak = float(power_kw)
+
+    def _post_write_peak(self, ref: float | None) -> dict[str, Any]:
+        closed = self._ppw_closed or bool(
+            self._ppw_start is not None
+            and ref is not None
+            and ref - self._ppw_start > POST_WRITE_WINDOW_S
+        )
+        peak = self._ppw_peak
+        ceiling = self._ppw_ceiling
+        return {
+            "peak_kw": peak,
+            "window_start_at": self._ppw_start_at,
+            "write_level": self._ppw_level,
+            "ceiling_kw": ceiling,
+            "above_ceiling": bool(
+                peak is not None and ceiling is not None and peak > ceiling
+            ),
+            "window_closed": closed,
+        }
+
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         """The ``backup_reserve`` diagnostics block (no entity ids, no secrets)."""
         ref = now if now is not None else self._now
@@ -1650,6 +1711,7 @@ class BackupReserveWriter:
             and self._real.last_level > self._emergency_level
         )
         return {
+            "post_write_peak": self._post_write_peak(now),
             "reserve_guard": guard,
             "reserve_guard_reason": guard_reason,
             "resolved_level": self.resolved_level,
