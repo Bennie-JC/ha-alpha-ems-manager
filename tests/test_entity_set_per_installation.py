@@ -38,7 +38,7 @@ from .conftest import (
     TEST_TIMEZONE,
 )
 
-PLATFORMS = ("sensor", "binary_sensor", "select", "switch")
+PLATFORMS = ("sensor", "binary_sensor", "select", "switch", "number", "time")
 
 #: Source entities the ``mock_config_entry`` fixture already carries in its data.
 _PV_BATTERY = {
@@ -126,7 +126,12 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "steering_status": (None, "enum", None),
             "solar_power": ("kW", "power", "measurement"),
         },
-        "switch": {"ev_charge_now": (None, None, None)},
+        "switch": {
+            "ev_charge_now": (None, None, None),
+            "climate_auto": (None, None, None),
+        },
+        "number": {"ev_target_soc": ("%", None, None)},
+        "time": {"ev_departure_time": (None, None, None)},
     },
     "pv_battery": {
         "binary_sensor": {
@@ -189,7 +194,12 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "steering_status": (None, "enum", None),
             "solar_power": ("kW", "power", "measurement"),
         },
-        "switch": {"ev_charge_now": (None, None, None)},
+        "switch": {
+            "ev_charge_now": (None, None, None),
+            "climate_auto": (None, None, None),
+        },
+        "number": {"ev_target_soc": ("%", None, None)},
+        "time": {"ev_departure_time": (None, None, None)},
     },
     "full": {
         "binary_sensor": {
@@ -264,7 +274,12 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "steering_status": (None, "enum", None),
             "solar_power": ("kW", "power", "measurement"),
         },
-        "switch": {"ev_charge_now": (None, None, None)},
+        "switch": {
+            "ev_charge_now": (None, None, None),
+            "climate_auto": (None, None, None),
+        },
+        "number": {"ev_target_soc": ("%", None, None)},
+        "time": {"ev_departure_time": (None, None, None)},
     },
 }
 

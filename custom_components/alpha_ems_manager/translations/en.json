@@ -468,6 +468,8 @@
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
           "ev_soc_age_entity": "Car data age sensor",
+          "ev_charge_limit_entity": "Car charge limit sensor",
+          "ev_target_soc_override": "Target overrides car limit",
           "ev_plug_entity": "Car plug sensor",
           "ev_energy_added_entity": "Energy added sensor",
           "ev_control_stage": "Control stage",
@@ -522,6 +524,8 @@
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
           "ev_soc_age_entity": "Optional. Sensor with the age of the car's own data (timestamp or minutes/hours/seconds).",
+          "ev_charge_limit_entity": "Optional. The car's own charge limit (number or sensor, in %). When readable it is the target.",
+          "ev_target_soc_override": "Off by default. When on, the target below wins over the car's own charge limit.",
           "ev_plug_entity": "Optional. The car's own plug state; only compared in diagnostics, never used for control.",
           "ev_energy_added_entity": "Optional. The sensor with the energy added in the current session, in kWh.",
           "ev_control_stage": "Shadow only records what EV control would do. Real control is a separate decision.",
@@ -1754,6 +1758,12 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
+      },
+      "climate_auto": {
+        "name": "Automatic climate control"
+      },
+      "room_auto": {
+        "name": "{room} auto control"
       }
     },
     "select": {
@@ -1868,6 +1878,7 @@
           "waiting": "Waiting for a cheaper slot",
           "after_departure": "After departure",
           "not_connected": "Not connected",
+          "awaiting_authorization": "Waiting for authorization",
           "disabled": "EV planning off",
           "at_target": "Already at target",
           "capped": "Capped (charger or import limit)",

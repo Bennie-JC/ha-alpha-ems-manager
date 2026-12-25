@@ -77,8 +77,14 @@ def explain_step(
     spread_eps: float = 0.005,
     eps_kwh: float = 1e-3,
     recovery_mode: str | None = None,
+    eta_discharge: float = 1.0,
+    wear_eur_per_dc_kwh: float = 0.0,
 ) -> Explanation:
     """Explain why ``result.steps[step]`` does what it does (first match wins).
+
+    ``eta_discharge`` and ``wear_eur_per_dc_kwh`` convert the AC import price to
+    the DC basis of the stored-energy value for the hold label; the defaults
+    keep the unconverted comparison.
 
     With ``recovery_mode`` set, the step is a recovery row: a grid charge is
     ``reserve_recovery_buy`` carrying that mode, never ``charge_cheap_vs_future``.
@@ -113,9 +119,12 @@ def explain_step(
         return out("discharge_high_price", price)
     if "soc_max" in binding or "soc_min" in binding:
         return out("limited_by_soc_bound")
-    if abs(import_price - lam) <= spread_eps:
+    # lam is a DC value (includes discharge efficiency and wear); compare it
+    # with the import price converted to the same DC basis.
+    price_dc = import_price * eta_discharge - wear_eur_per_dc_kwh
+    if abs(price_dc - lam) <= spread_eps:
         return out("hold_no_spread", price)
-    if lam > import_price:
+    if lam > price_dc:
         return out("hold_value_above_price", price)
     return out("hold_no_spread", price)
 

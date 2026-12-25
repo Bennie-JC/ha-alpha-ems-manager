@@ -45,4 +45,6 @@ INSIGHT_ENTITIES = frozenset(
 # 43 -> 42: the total payback sensor needs two devices with an amount.
 # 42 -> 43: re-pinned to the registry count after later sensors (e.g. battery owner).
 # 43 -> 44 with the always-present grid outage binary sensor (#2806).
-LEGACY_ENTITY_COUNT = 44
+# 44 -> 45 with the central automatic climate control switch (#3932).
+# 45 -> 47 with the EV target SoC number and departure time entities (#3880).
+LEGACY_ENTITY_COUNT = 47

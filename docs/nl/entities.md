@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **52 sensoren, twee binaire sensoren, één keuze-entiteit, één getal, één tijd en twee schakelaars** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 59 -->
 
 ## Waarom dit belangrijk is
 
@@ -542,6 +542,20 @@ als haalbaar is (reden `charge_now_partial`). De schakelaar verandert alleen de 
 plan: elke schrijfactie gaat nog steeds langs de bestaande schrijfpoorten en laden blijft
 geblokkeerd zolang de storingstoestand niet `normal` is. Hij gaat zelf uit bij de doel-SoC of als
 de kabel wordt losgekoppeld, en staat na een herstart uit (de status staat alleen in het geheugen).
+
+---
+
+## Klimaat-automaatschakelaars
+
+`switch.alpha_ems_automatic_climate_control` is de centrale schakelaar voor automatische
+klimaatregeling; uit blokkeert elke ruimte. Elke ingestelde ruimte krijgt ook een eigen
+automaatschakelaar (`switch.alpha_ems_<ruimte>_auto_control`, uniek id
+`<entry_id>_room_auto_<room_id>`); uit sluit die ruimte uit en aan heft de uitsluiting weer op.
+Beide worden opgeslagen en blijven na een herstart bewaard, en handmatig gebruik van de airco
+blijft mogelijk. Ze hebben geen effect op het plan voor batterij, boiler of EV. Een ruimte die
+in de opties wordt verwijderd, verliest na het herladen zijn schakelaar. Alleen de centrale
+schakelaar hoort bij de vaste entiteitenset; de ruimteschakelaars hangen af van de ingestelde
+ruimtes.
 
 ---
 

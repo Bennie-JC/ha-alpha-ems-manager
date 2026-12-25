@@ -97,6 +97,11 @@ class WriteResult:
 
 _TTL = timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES)
 
+#: Values of ``EvWriteState.session_decision`` (shown in diagnostics).
+SESSION_NONE = "none"
+SESSION_LEFT_RUNNING = "left_running"
+SESSION_ADOPTED = "adopted"
+
 
 @dataclass
 class EvWriteState:
@@ -110,6 +115,11 @@ class EvWriteState:
     restored_at: datetime | None = None
     #: Ownership (yield window); in memory only, not persisted.
     ownership: OwnershipState = field(default_factory=OwnershipState)
+    #: What the EMS does with a session that was already running when it first
+    #: saw it: ``none``, ``left_running`` or ``adopted``; in memory only.
+    session_decision: str = SESSION_NONE
+    #: When ``session_decision`` last changed to a non-``none`` value.
+    session_since: datetime | None = None
 
     def snapshot(self) -> dict[str, Any]:
         """The persisted form: the last written limit and when it was written."""

@@ -14,10 +14,14 @@ from ..const import (
     AIRCO_LEARNED_A_MIN,
     AIRCO_THERMAL_B,
     BOILER_HEATUP_BANDS_KEY,
+    BOILER_LEGIONELLA_LEARNED_CYCLES,
+    BOILER_LEGIONELLA_LEARNED_KEY,
+    BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    BOILER_LEGIONELLA_LEARNED_MIN_KWH,
     BOILER_POWER_LEVELS_KEY,
     BOILER_THERMAL_KEY,
 )
-from ..ems.assets.boiler_legionella import in_window
+from ..ems.assets.boiler_legionella import in_window, learn_legionella_kwh
 from ..ems.energy.load_flow import LoadFlow, separate
 from ..ems.forecast.boiler_power_levels import (
     element_peak_kw,
@@ -227,6 +231,42 @@ def teach_boiler_power_levels(
         )
 
 
+def teach_boiler_legionella_energy(
+    coord: Any, records: list[DayRecord], tz: tzinfo
+) -> None:
+    """Store the median boiler energy of the newest complete legionella windows.
+
+    Sums the stored boiler quarters inside each tracker window (an upper
+    estimate: normal heating in the window counts too). Windows with a missing
+    quarter are not used. Without any complete window the stored value is kept.
+    """
+    windows = getattr(getattr(coord, "legionella_tracker", None), "windows", None)
+    if not windows:
+        return
+    quarters: dict[datetime, float | None] = {}
+    for rec in records:
+        series = rec.role_kwh.get("boiler")
+        if not series:
+            continue
+        for i in range(min(rec.interval_count, len(series))):
+            quarters[interval_start_utc(rec.day, i, tz)] = series[i]
+    got = learn_legionella_kwh(
+        windows,
+        quarters,
+        cycles=BOILER_LEGIONELLA_LEARNED_CYCLES,
+        min_kwh=BOILER_LEGIONELLA_LEARNED_MIN_KWH,
+        max_kwh=BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    )
+    if got is None:
+        return
+    state = coord.ems_learned
+    entry = {"kwh": got[0], "cycles": got[1]}
+    if state.extra.get(BOILER_LEGIONELLA_LEARNED_KEY) != entry:
+        coord.ems_learned = dataclasses.replace(
+            state, extra={**state.extra, BOILER_LEGIONELLA_LEARNED_KEY: entry}
+        )
+
+
 def teach_boiler_thermal(
     coord: Any,
     records: list[DayRecord],
@@ -332,6 +372,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         if isinstance(previous, dict) and previous.get("last_day") == newest:
             teach_device_demand(coord, records, flex, newest, tz)
             teach_boiler_power_levels(coord, records, tz)
+            teach_boiler_legionella_energy(coord, records, tz)
             teach_boiler_thermal(coord, records, tz)
             return
         obs = ObsBuffer.from_state(coord.ems_learned.weather.get("obs"))
@@ -342,6 +383,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         coord.ems_cop_samples = cop_samples(days)
         teach_device_demand(coord, records, flex, newest, tz)
         teach_boiler_power_levels(coord, records, tz)
+        teach_boiler_legionella_energy(coord, records, tz)
         teach_boiler_thermal(coord, records, tz)
         apply_cop_gate(coord)
         if learn_rc(coord):

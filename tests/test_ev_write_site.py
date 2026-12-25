@@ -891,3 +891,53 @@ def test_easee_live_path_permit_ev_true_alone_writes(released):
     options = _options(permit_ev=True)
     del options["ev_control_enabled"]
     assert _write(hass, _intent(10.0), options).status == "written"
+
+
+def test_awaiting_authorization_sends_no_write(released):
+    from .test_ev_shadow import _coord, _run
+
+    coord = _coord("awaiting_authorization")
+    coord.entry = SimpleNamespace(
+        data={}, options={**coord.entry.options, **_options()}
+    )
+    coord.control_mode = "active"
+    coord.own_contexts = None
+    _run(coord)
+    plan = coord.ems_shadow.ev_plan
+    assert plan.plan_reason == "awaiting_authorization"
+    assert plan.reason_off != "state_unknown"
+    assert not plan.intent.on
+    asyncio.run(coord.ems_shadow._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    view = coord.ems_shadow._ev_plan_view(coord, NOW)
+    assert view.reason == "awaiting_authorization"
+    assert view.detail == "awaiting_authorization"
+
+
+async def test_diagnostics_shows_session_decision(hass, setup_integration):
+    from custom_components.alpha_ems_manager.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    runner = setup_integration.runtime_data.ems_shadow
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["ev_write"]["session"] == {"decision": "none", "since": None}
+    runner._ev_charging = True
+    runner.ev_plan = ems_runner.EvDevicePlan(_intent(10.0), 2.0, 2000.0, None, 1)
+    await runner._write_ev(setup_integration.runtime_data)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    session = payload["ev_write"]["session"]
+    assert session["decision"] == "left_running"
+    assert isinstance(session["since"], str)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_ev_docs_state_adopt_rule(lang):
+    text = Path(f"docs/{lang}/ev-charging.md").read_text(encoding="utf-8")
+    for word in (
+        "session_left_running",
+        "session_adopted",
+        "awaiting_authorization",
+        "ev_write.session",
+    ):
+        assert word in text

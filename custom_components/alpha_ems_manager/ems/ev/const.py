@@ -19,6 +19,11 @@ CONF_EV_UNKNOWN_SOC_WAIT_MIN: Final = "ev_unknown_soc_wait_min"
 DEFAULT_EV_UNKNOWN_SOC_WAIT_MIN: Final = 30.0
 CONF_EV_TARGET_SOC: Final = "ev_target_soc"
 CONF_EV_CHARGE_LIMIT: Final = "ev_charge_limit"
+#: Optional car-integration entity with the car's own charge limit (percent).
+CONF_EV_CHARGE_LIMIT_ENTITY: Final = "ev_charge_limit_entity"
+#: Explicit switch: the Alpha EMS ``ev_target_soc`` wins over the car's limit.
+CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
+DEFAULT_EV_TARGET_SOC_OVERRIDE: Final = False
 CONF_EV_CHARGE_EFFICIENCY: Final = "ev_charge_efficiency"
 CONF_EV_PHASES: Final = "ev_phases"
 CONF_EV_MANUAL_KWH: Final = "ev_manual_kwh"
@@ -123,6 +128,12 @@ REASON_SOC_FALLBACK_MIN_TARGET: Final = "soc_fallback_min_target"
 SOURCE_UNKNOWN_SOC_MIN_TARGET: Final = "unknown_soc_min_target"
 REASON_SOC_IMPLAUSIBLE: Final = "soc_implausible"
 REASON_SOC_UNAVAILABLE: Final = "soc_unavailable"
+#: ``ev_charge_limit_entity`` is set but unreadable: ``ev_target_soc`` is used.
+REASON_CAR_LIMIT_UNAVAILABLE: Final = "car_limit_unavailable"
+#: Where the target SoC came from.
+TARGET_SOURCE_OPTION: Final = "option"
+TARGET_SOURCE_OVERRIDE: Final = "override"
+TARGET_SOURCE_CAR_LIMIT: Final = "car_limit"
 REASON_CAPPED_BY_IMPORT_LIMIT: Final = "capped_by_import_limit"
 
 # Price (EUR per delivered kWh) of missing the soft target; high enough that the

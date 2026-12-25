@@ -752,6 +752,7 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
+    "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
     "heating_status",
@@ -804,6 +805,52 @@ async def test_load_components_block_reports_every_state(
     assert block["mean_forecast_kw_next_24h"] == 0.6
     assert "load_bias" not in block
     assert "entity" not in json.dumps(block)
+
+
+async def test_load_components_reports_the_skipped_immature_add_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The skipped add-back (this plan and the persistent per-day counter)."""
+    from datetime import UTC, datetime, timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2027, 1, 5, 11, 0, tzinfo=UTC)
+    keys = [(t0 + timedelta(minutes=15 * i)).isoformat() for i in range(4)]
+    coordinator._ems_addback_skipped = dict.fromkeys(keys, 0.15)
+    coordinator.load_alignment = None
+    coordinator.runtime_store = None
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    state = learned.restore_load_alignment(coordinator)
+    state["addback_skipped"] = dict.fromkeys(keys, 0.15)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+    day = dt_util.as_local(t0).date().isoformat()
+    assert block["addback_skipped_immature"] == {
+        "quarters": 4,
+        "kwh": 0.6,
+        "per_day": {day: {"quarters": 4, "kwh": 0.6}},
+    }
+
+
+async def test_load_components_skipped_add_back_is_empty_without_data(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Nothing skipped (or unreadable counter state) reports zeros, never raises."""
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_addback_skipped = "garbage"
+    coordinator.load_alignment = {"addback_skipped": "garbage"}
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+    assert block["addback_skipped_immature"] == {
+        "quarters": 0,
+        "kwh": 0.0,
+        "per_day": {},
+    }
 
 
 async def test_load_components_mean_kw_and_missing_inputs(

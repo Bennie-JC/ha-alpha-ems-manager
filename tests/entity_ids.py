@@ -36,6 +36,9 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "switch.alpha_ems_ev_charge_now",  # #1009
+    "switch.alpha_ems_automatic_climate_control",  # #3932
+    "number.alpha_ems_ev_target_state_of_charge",  # #3880
+    "time.alpha_ems_ev_departure_time",  # #3880
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
