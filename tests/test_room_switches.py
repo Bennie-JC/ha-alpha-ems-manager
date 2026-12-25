@@ -370,3 +370,37 @@ async def test_climate_page_defaults_and_save_agree_everywhere(
     assert hass.states.get(CENTRAL).state == "on"
     assert hass.states.get(LIVING).state == "off"
     assert hass.states.get(BEDROOM).state == "on"
+
+
+async def test_climate_page_save_leaves_control_mode_permits_and_plan_inputs(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    """#4036 AC-8: saving the page changes only the room block state."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    await _setup(hass, mock_config_entry, ROOMS)
+    coordinator = mock_config_entry.runtime_data
+    options = {**mock_config_entry.data, **mock_config_entry.options}
+
+    def inputs() -> dict[str, Any]:
+        return {
+            "boiler": ems_runner.boiler_planning_state(coordinator, options),
+            "airco": ems_runner.airco_planning_state(coordinator, options),
+            "ev_charge_now": coordinator.ev_charge_now,
+        }
+
+    before = _snapshot(hass, mock_config_entry)
+    plan_before = inputs()
+    permits = {k: v for k, v in before["options"].items() if "permit" in k}
+    page = await _open_page(hass, mock_config_entry)
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"], {"central_on": False, "auto_rooms": []}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] == "create_entry"
+    assert coordinator.room_block_state.central_on is False
+    after = _snapshot(hass, mock_config_entry)
+    assert after == before
+    assert after["control_mode"] == before["control_mode"]
+    assert {k: v for k, v in after["options"].items() if "permit" in k} == permits
+    assert inputs() == plan_before

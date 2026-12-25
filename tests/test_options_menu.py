@@ -676,3 +676,77 @@ async def test_supplier_choice_continues_to_the_terms_step(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "supplier_terms"
+
+
+async def test_ev_page_defaults_and_saves_match_the_entities(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    full_profile: InstallationProfile,
+) -> None:
+    """#4036 AC-4: target (percent) and departure time are edited on the EV page."""
+    from custom_components.alpha_ems_manager.const import CONF_EV_DEPARTURE_TIME
+    from custom_components.alpha_ems_manager.ems.ev.const import CONF_EV_TARGET_SOC
+
+    entry_id = setup_integration.entry_id
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_EV_TARGET_SOC: 0.8,
+            CONF_EV_DEPARTURE_TIME: "06:45:00",
+        },
+    )
+    await hass.async_block_till_done()
+    page = await _page(hass, entry_id, "ev")
+    defaults = {
+        str(m): m.default()
+        for m in page["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    assert defaults[CONF_EV_TARGET_SOC] == 80.0
+    assert defaults[CONF_EV_DEPARTURE_TIME] == "06:45:00"
+    hass.config_entries.options.async_abort(page["flow_id"])
+
+    result = await _submit(
+        hass,
+        entry_id,
+        "ev",
+        {CONF_EV_TARGET_SOC: 85.0, CONF_EV_DEPARTURE_TIME: "07:30:00"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    from_flow = {
+        k: setup_integration.options[k]
+        for k in (CONF_EV_TARGET_SOC, CONF_EV_DEPARTURE_TIME)
+    }
+    assert from_flow == {CONF_EV_TARGET_SOC: 0.85, CONF_EV_DEPARTURE_TIME: "07:30:00"}
+
+    # Move both away, then write the same inputs through the entities.
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_EV_TARGET_SOC: 0.7,
+            CONF_EV_DEPARTURE_TIME: "05:00:00",
+        },
+    )
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": "number.alpha_ems_ev_target_state_of_charge", "value": 85},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "time",
+        "set_value",
+        {"entity_id": "time.alpha_ems_ev_departure_time", "time": "07:30:00"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    from_entities = {
+        k: setup_integration.options[k]
+        for k in (CONF_EV_TARGET_SOC, CONF_EV_DEPARTURE_TIME)
+    }
+    assert from_entities == from_flow
