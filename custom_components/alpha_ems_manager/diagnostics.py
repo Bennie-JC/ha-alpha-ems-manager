@@ -120,6 +120,10 @@ from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.attribution_summary import day_summary, recurring_categories
+from .ems.insight.battery_inventory_buckets import (
+    VALUATION_INVENTORY_AVERAGE_COST,
+    VALUATION_STORED_VALUE_RATE,
+)
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import (
     SIDE_UNDETERMINED,
@@ -1410,6 +1414,33 @@ def _stored_evaluation(
     return None, None, None
 
 
+def _valuation_basis_block() -> dict[str, Any]:
+    """Name the valuation behind each financial figure (ids and booleans only).
+
+    Purchase value (shadow inventory) and stored value (realised accounting)
+    are never mixed or added together. Conversion loss sits inside the net
+    flows and wear is a separate term; each is counted once in the net result.
+    """
+    realised = VALUATION_STORED_VALUE_RATE
+    shadow = VALUATION_INVENTORY_AVERAGE_COST
+    return {
+        "figures": {
+            "stored_value_eur": realised,
+            "stored_value_rate_eur_kwh": realised,
+            "net_result_eur": realised,
+            "net_incl_stored_value_today_eur": realised,
+            "grid_bucket_value_eur": shadow,
+            "pv_bucket_value_eur": shadow,
+            "cycle_settlement_purchase_value_eur": shadow,
+        },
+        "authoritative_for_realised": realised,
+        "inventory_in_realised_sum": False,
+        "valuations_added_together": False,
+        "conversion_loss_counted_once": True,
+        "wear_counted_once": True,
+    }
+
+
 def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the insight block; every source may be absent (then ``None``)."""
     reports = getattr(coordinator, "insight_reports", None)
@@ -1434,6 +1465,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             else None
         ),
     )
+    block["valuation_basis"] = _valuation_basis_block()
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["year_totals"] = _year_totals(coordinator)
     block["netting_headroom"] = _netting_headroom_block(coordinator)

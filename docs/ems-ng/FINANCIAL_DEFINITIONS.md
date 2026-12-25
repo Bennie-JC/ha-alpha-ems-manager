@@ -66,6 +66,16 @@ subtracted again. The label `realised_cash` is carried by both `savings_vs_no_ba
 and `return_levels_*_realised_saving`, but they have different baselines and different
 wear and stored-value terms: read the table, not the label.
 
+Two valuations exist side by side and are never mixed or added together. Purchase
+value is the average-cost shadow inventory (`inventory_average_cost`,
+`battery_inventory_buckets`): display and shadow use only. Stored value is the sealed
+rate of the day row (`stored_value_rate`, field `stored_value_rate_eur_kwh`, derived by
+`accounting.stored_value_eur_kwh`). The stored-value rate is authoritative for every
+realised figure (`stored_value_eur`, `net_result_eur`); no realised sum or day-row total
+reads the inventory. Conversion loss is inside the net flows and wear is its own term,
+so each is counted once in `net_result_eur`. The diagnostics block
+`insight.valuation_basis` names the valuation per figure.
+
 Rule: a cash level (`cost_without_battery_eur`) and a return (every other figure above)
 are never subtracted from one another, and two returns are compared only when their
 baseline, wear and stored-value columns agree. The bridge between the two zero-lines
