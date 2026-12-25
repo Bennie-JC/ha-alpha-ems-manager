@@ -1,6 +1,6 @@
 # Release notes 1.0.0-beta.104
 
-This release contains the practice-evidence diagnostics, a fail-closed hold write gate, clearer savings figures per scope and the load forecast gap breakdown with its backtest.
+This release contains the practice-evidence diagnostics, a fail-closed hold write gate, clearer savings figures per scope, the load forecast gap breakdown with its backtest, EV status, discovery and shadow improvements, the shadow quarter log with EV, climate and boiler settlement, and several diagnostics and reserve fixes.
 
 1.0.0-beta.104 is a full release (Latest, prerelease false). That keeps the Home Assistant update entity from offering an older version as an update.
 
@@ -33,6 +33,13 @@ other. `release.yml` is dispatched only when they are green.
 - **Settlement tests (#4071, #4072):** a 2027 day-settlement test without netting and a test across the 31-12 to 1-1 transition.
 - **Performance windows (#4074):** each excluded day reports the assumption field or tuple mismatch.
 - **Load forecast (#4076, #4077, #4078, #4079):** a gap breakdown of champion, legacy total and actual base load; a backtest against a base-load-native profile; a base-load-native issued series recorded in shadow (diagnostics only); the double-count check names its rejection reasons and gives a labelled provisional verdict.
+- **Reserve recovery (#4122):** a sub-1-point shortfall that is only the rounding gap above the device stop level is ignored.
+- **EV status and charge now (#4098, #4100, #4101, #4103):** `awaiting_authorization` is its own state; `ev_status` exposes target SoC source and need source; `ev_required_energy_kwh` is an optional fallback hidden when an EV SoC sensor is linked; Charge now reports `authorization_required` at the deadline.
+- **EV discovery (#4097):** suggests car charge limit, plug, SoC age and energy counter entities.
+- **EV shadow (#4096, #4099, #4102):** the charge is planned while authorization is awaited; the real EV reason is shown beside `no_ev_spec`; the side plan replans on a new SoC.
+- **Shadow quarter log and settlement (#4091, #4092, #4093, #4088):** persistent per-quarter store; measured EV session charge and session rows; measured airco energy and EUR per room; boiler settlement gaps explained and reported in `settlement_7d`.
+- **Diagnostics and sensors (#4128, #4129, #4131):** the economic action sensor ignores a stale `stop_reason`; reliability and confidence figures label their basis; `finance_days` reports a missing day as a gap.
+- **Prices and tariffs (#4090, #4089):** the second price source is cross-checked once per newly stored day; an end-to-end test covers a supplier switch.
 
 ## Install steps
 
