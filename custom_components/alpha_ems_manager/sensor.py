@@ -314,6 +314,7 @@ from .sensor_provider import (
     _applied_wear_rate_now,
     battery_efficiency,
     device_investments,
+    ev_not_connected,
     household_load_today,
     measured_sealed_days,
     net_return_after_wear_reading,
@@ -4821,6 +4822,8 @@ def _ev_expected_value(
     day_offset: int,
 ) -> Callable[[AlphaEmsCoordinator], float | None]:
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        if ev_not_connected(coordinator):
+            return None
         result = _ev_expectation(coordinator, day_offset)
         if result.reason == REASON_PATTERN_UNRELIABLE:
             return None
@@ -4836,6 +4839,8 @@ def _ev_expected_attributes(
     value_fn = _ev_expected_value(day_offset)
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        if ev_not_connected(coordinator):
+            return _with_value_reason(coordinator, key, {}, value_fn)
         result = _ev_expectation(coordinator, day_offset)
         attrs = {
             "source": result.source,

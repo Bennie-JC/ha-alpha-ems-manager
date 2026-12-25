@@ -4138,6 +4138,7 @@ class ShadowRunner:
             self.ev_reason = None
             self.ev_source = None
             self.ev_plan = None
+            self._ev_plan = None
             self.ev_view = None
             self.would_write.clear()
             return None
