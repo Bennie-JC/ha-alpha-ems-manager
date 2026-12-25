@@ -2984,6 +2984,15 @@ def _execution_view(coordinator: AlphaEmsCoordinator) -> ExecutionView | None:
         closing = dt_util.parse_datetime(closes)
         if closing is not None:
             end_utc = dt_util.as_utc(closing)
+    stop_reason = (report.get("result") or {}).get("stop_reason")
+    # The run the reason belongs to: the controller publishes it for the last run
+    # that ended, and a reason that is not that run's own names no run.
+    last_ended = (report.get("carried") or {}).get("last_ended") or {}
+    stop_run_id = (
+        last_ended.get("run_id")
+        if stop_reason is not None and last_ended.get("reason") == stop_reason
+        else None
+    )
     return ExecutionView(
         identity=identity,
         # **The lifecycle anchor.** Stage A's planned run and Stage B's admitted
@@ -2999,7 +3008,8 @@ def _execution_view(coordinator: AlphaEmsCoordinator) -> ExecutionView | None:
         objective_target_kwh=objective_target,
         objective_realized_kwh=objective_realized,
         intent=intent,
-        stop_reason=(report.get("result") or {}).get("stop_reason"),
+        stop_reason=stop_reason,
+        stop_run_id=stop_run_id,
         inhibit_reason=(report.get("result") or {}).get("inhibit_reason"),
         # The run identity, which is what the lifecycle is deduplicated on. Taken
         # from the carried run rather than from the publication: ``plan_id`` churns
