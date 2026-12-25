@@ -1905,7 +1905,8 @@
           "charging": "Charging now",
           "target_reached": "Target reached",
           "fault": "Fault or block",
-          "not_configured": "Not configured"
+          "not_configured": "Not configured",
+          "no_plan": "No plan yet"
         }
       },
       "economic_action": {

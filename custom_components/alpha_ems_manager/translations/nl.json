@@ -1905,7 +1905,8 @@
           "charging": "Laadt nu",
           "target_reached": "Doel bereikt",
           "fault": "Storing of blokkade",
-          "not_configured": "Niet ingesteld"
+          "not_configured": "Niet ingesteld",
+          "no_plan": "Nog geen plan"
         }
       },
       "economic_action": {
