@@ -101,6 +101,10 @@ class WriteResult:
 
 _TTL = timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES)
 
+#: Writes above this current (A) are counted in the diagnostics evidence; with
+#: the default ``ev_max_current_a`` (16 A) the count must stay 0.
+EV_EVIDENCE_LIMIT_A = 16.0
+
 #: Values of ``EvWriteState.session_decision`` (shown in diagnostics).
 SESSION_NONE = "none"
 SESSION_LEFT_RUNNING = "left_running"
@@ -124,22 +128,54 @@ class EvWriteState:
     session_decision: str = SESSION_NONE
     #: When ``session_decision`` last changed to a non-``none`` value.
     session_since: datetime | None = None
+    #: Evidence counters (read-only diagnostics); persisted.
+    max_written: float | None = None
+    writes_over_limit: int = 0
+    #: The last limit read back from the charger and when; memory only.
+    last_readback: float | None = None
+    readback_at: datetime | None = None
+
+    def record_write(self, current: float, now: datetime) -> None:
+        """Count one successful write in the evidence counters."""
+        if self.max_written is None or current > self.max_written:
+            self.max_written = current
+        if current > EV_EVIDENCE_LIMIT_A:
+            self.writes_over_limit += 1
 
     def snapshot(self) -> dict[str, Any]:
-        """The persisted form: the last written limit and when it was written."""
+        """The persisted form: the last written limit, its time and the counters."""
+        data: dict[str, Any] = {}
+        if self.max_written is not None or self.writes_over_limit:
+            data["max_written"] = self.max_written
+            data["writes_over_limit"] = self.writes_over_limit
         if self.last_written is None or self.written_at is None:
-            return {}
-        return {
-            "last_written": [self.last_written],
-            "written_at": self.written_at.isoformat(),
-        }
+            return data
+        data["last_written"] = [self.last_written]
+        data["written_at"] = self.written_at.isoformat()
+        return data
+
+    def _restore_counters(self, data: Any) -> None:
+        """Restore the evidence counters; malformed values are ignored."""
+        if not isinstance(data, dict):
+            return
+        try:
+            over = int(data.get("writes_over_limit", 0))
+            peak = data.get("max_written")
+            peak = None if peak is None else float(peak)
+        except (TypeError, ValueError):
+            return
+        if over < 0 or (peak is not None and (not math.isfinite(peak) or peak < 0.0)):
+            return
+        self.writes_over_limit = over
+        self.max_written = peak
 
     def restore(self, data: Any, now: datetime) -> bool:
         """Restore a persisted entry that has not expired; never writes.
 
         Returns whether an entry is now held. Anything malformed or expired
-        leaves the state empty.
+        leaves the state empty. The evidence counters are restored regardless.
         """
+        self._restore_counters(data)
         try:
             written_at = datetime.fromisoformat(data["written_at"])
             raw = data["last_written"]
@@ -299,6 +335,8 @@ async def async_write_ev_limit(
         read = await read_limit()
         if read is None:
             raise ValueError("charger limit unreadable")
+        state.last_readback = float(read)
+        state.readback_at = now
         return read
 
     def observe(_: Any, observed: Any) -> list[float]:
@@ -321,6 +359,7 @@ async def async_write_ev_limit(
     if status == WRITTEN:
         state.last_written = current
         state.written_at = now
+        state.record_write(current, now)
     return _result(state, WriteResult(status, detail, data))
 
 

@@ -1176,6 +1176,29 @@ async def test_insight_reconciliation_with_data(
     json.dumps(payload["insight"])
 
 
+async def test_ev_write_evidence_block_reaches_the_diagnostics_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The read-only evidence of the EV write path is in ``ev_write``."""
+    ev_write = setup_integration.runtime_data.ems_shadow.ev_write
+    now = dt_util.utcnow()
+    ev_write.last_written = 12.0
+    ev_write.written_at = now - timedelta(minutes=10)
+    ev_write.max_written = 14.0
+    ev_write.writes_over_limit = 3
+    ev_write.last_readback = 12.0
+    ev_write.readback_at = now
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    evidence = payload["ev_write"]["evidence"]
+    assert evidence["max_written_a"] == 14.0
+    assert evidence["writes_over_16a"] == 3
+    assert evidence["last_written_a"] == 12.0
+    assert evidence["last_readback_a"] == 12.0
+    assert evidence["readback_matches_write"] is True
+    assert 9.5 <= evidence["ttl_age_min"] <= 10.5
+    assert evidence["ttl_min"] == const.EV_WRITE_TIME_TO_LIVE_MINUTES
+
+
 async def test_insight_year_totals_show_source_and_flag(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.diagnostics import ev_write_evidence
+from custom_components.alpha_ems_manager.easee_write import EvWriteState
 from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 from custom_components.alpha_ems_manager.ev_adapter import (
     READBACK_OK,
@@ -149,3 +151,45 @@ def test_runner_writes_with_a_readback_source():
 
 def test_default_stage_stays_shadow():  # AC-6
     assert ev_write_allowed({}) is False
+
+
+def test_evidence_counters_survive_snapshot_restore():
+    state = EvWriteState()
+    state.last_written, state.written_at = 10.0, NOW
+    state.record_write(10.0, NOW)
+    state.record_write(18.0, NOW)
+    fresh = EvWriteState()
+    # The limit entry is expired after a long stop; the counters still restore.
+    assert fresh.restore(state.snapshot(), NOW + timedelta(hours=5)) is False
+    assert (fresh.max_written, fresh.writes_over_limit) == (18.0, 1)
+    assert EvWriteState().snapshot() == {}
+    bad = EvWriteState()
+    bad.restore({"max_written": "x", "writes_over_limit": 2}, NOW)
+    assert (bad.max_written, bad.writes_over_limit) == (None, 0)
+
+
+def test_diagnostics_show_the_evidence_counters():
+    state = EvWriteState()
+    state.last_written, state.written_at = 10.0, NOW
+    state.record_write(10.0, NOW)
+    state.last_readback, state.readback_at = 10.0, NOW
+    block = ev_write_evidence(state, NOW + timedelta(minutes=12))
+    assert block["max_written_a"] == 10.0
+    assert block["writes_over_16a"] == 0
+    assert block["last_written_a"] == 10.0
+    assert block["last_readback_a"] == 10.0
+    assert block["readback_matches_write"] is True
+    assert block["ttl_age_min"] == 12.0
+    state.last_readback = 7.0
+    assert ev_write_evidence(state, NOW)["readback_matches_write"] is False
+    empty = ev_write_evidence(EvWriteState(), NOW)
+    assert empty["ttl_age_min"] is None and empty["readback_matches_write"] is None
+
+
+def test_a_real_write_records_the_readback_and_the_counters():
+    runner = _runner()
+    coord = _coord(_live(ev_limit_readback_entity=READBACK), {READBACK: _attrs(10)})
+    asyncio.run(runner._write_ev(coord))
+    state = runner.ev_write
+    assert state.max_written == 10.0 and state.writes_over_limit == 0
+    assert state.last_readback == 10.0 and state.readback_at is not None

@@ -1082,3 +1082,12 @@ def test_ev_docs_state_adopt_rule(lang):
         "ev_write.session",
     ):
         assert word in text
+
+
+def test_write_above_max_current_is_clamped_and_counter_stays_zero(released):
+    hass = _hass()
+    state = EvWriteState()
+    _write(hass, _intent(20.0), _options(), state=state)
+    assert hass.services.async_call.call_args.args[2]["current"] == 16
+    assert state.max_written == 16.0
+    assert state.writes_over_limit == 0
