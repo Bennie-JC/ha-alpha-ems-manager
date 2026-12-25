@@ -349,6 +349,8 @@ from .ems.insight.recovery_label import (
     classify_recovery,
 )
 from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
+from .ems.insight.shadow_log import COMPONENT_BOILER
+from .ems.insight.shadow_log import build_row as build_shadow_row
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.surplus_routing import route_surplus
@@ -5202,9 +5204,43 @@ class ShadowRunner:
                 if store.merge_section(day, section, merged):
                     self.evidence_sections_written += 1
             self.evidence_quarters_recorded += 1
+            self._record_shadow_boiler_row(coordinator, trace, tz)
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
+
+    @staticmethod
+    def _record_shadow_boiler_row(coordinator: Any, trace: Any, tz: Any) -> None:
+        """Put the boiler shadow row of a closed quarter in the log (never raises).
+
+        Plan and measurement come from the day record, the price from the day's
+        price series; an unknown input stays ``None`` with a reason.
+        """
+        try:
+            log = getattr(coordinator, "shadow_log_store", None)
+            if log is None:
+                return
+            day = trace.slot_start.astimezone(tz).date()
+            record = getattr(getattr(coordinator, "store", None), "days", {}).get(day)
+            planned = measured = price = None
+            if record is not None:
+                index = index_for_start_utc(day, trace.slot_start, tz)
+
+                def _at(series: Any) -> Any:
+                    ok = isinstance(series, list) and 0 <= index < len(series)
+                    return series[index] if ok else None
+
+                planned = _at(record.boiler_planned_kwh)
+                measured = _at((record.role_kwh or {}).get("boiler"))
+                prices = coordinator._prices_for_day(day, record.interval_count)
+                price = _at(prices[0]) if prices else None
+            log.put(
+                build_shadow_row(
+                    trace.slot_start, COMPONENT_BOILER, planned, measured, price
+                )
+            )
+        except Exception:
+            _LOGGER.debug("Shadow boiler row failed", exc_info=True)
 
     def _fill_history_gaps(self, store: Any, trace: Any, day: str, tz: Any) -> None:
         """Give every elapsed quarter a history row; never overwrite one.

@@ -98,6 +98,7 @@ from .ems_runtime.dashboard_sync import (
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.health_notices import clear_health_issues
 from .ems_runtime.missed import complete_open_finance_rows
+from .ems_shadow_log_store import ShadowLogStore
 from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
@@ -740,6 +741,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     finance_day_store = FinanceDayStore(hass, entry.entry_id)
     await finance_day_store.async_load()
     coordinator.finance_day_store = finance_day_store
+    shadow_log_store = ShadowLogStore(hass, entry.entry_id)
+    await shadow_log_store.async_load()
+    coordinator.shadow_log_store = shadow_log_store
     decision_day_store = DecisionDayStore(hass, entry.entry_id)
     await decision_day_store.async_load()
     coordinator.decision_day_store = decision_day_store
@@ -1016,6 +1020,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
     await FinanceDayStore(hass, entry.entry_id).async_remove()
+    await ShadowLogStore(hass, entry.entry_id).async_remove()
     await DecisionDayStore(hass, entry.entry_id).async_remove()
     await PurchaseValueStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
