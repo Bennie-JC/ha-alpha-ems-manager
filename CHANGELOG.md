@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased] - 1.0.0-beta.100 (programme line)
 
 - Programme line opened from main.
+- `expected_house_load_today/tomorrow`: `forecast_total_kwh` now equals the state
+  (whole-day house load as the planner uses it, EV included), also when the
+  forecast or baseline is missing under an LP plan. The former EV-excluded
+  baseline is published as `baseline_forecast_total_kwh` (None, never 0.0, while
+  the forecast is withheld).
 
 ## [1.0.0-beta.99]
 

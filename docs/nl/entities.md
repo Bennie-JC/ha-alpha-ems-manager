@@ -106,7 +106,10 @@ het energiedashboard te staan.
 
 Hetzelfde, voor morgen.
 
-**Attributen:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled` (of
+**Attributen:** `forecast_total_kwh` (altijd gelijk aan de status: het huisverbruik
+van de hele dag zoals de planner het gebruikt, tot nu toe gemeten plus de rest van het
+plan, inclusief EV), `baseline_forecast_total_kwh` (alleen de geleerde basislijn,
+zonder EV; leeg zolang de voorspelling wordt achtergehouden), `model_days`, `day_type`, `day_type_pooled` (of
 werkdagen en weekenddagen nog samengenomen worden bij gebrek aan gegevens),
 `windows_used_days`, `intervals_tomorrow`, `confidence_percent`.
 

@@ -122,7 +122,10 @@ _Shown as "Expected House Load Tomorrow (incl. EV)"; total = base + EV, `include
 The same, for tomorrow (EV included), with the shares `base_kwh`, `ev_kwh` and
 `components`.
 
-**Attributes:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled`
+**Attributes:** `forecast_total_kwh` (always equal to the state: the whole-day house
+load as the planner uses it, measured so far plus the plan remainder, EV included),
+`baseline_forecast_total_kwh` (the learned baseline alone, EV excluded; empty while
+the forecast is withheld or unavailable), `model_days`, `day_type`, `day_type_pooled`
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
 `intervals_tomorrow`, `confidence_percent`.
 
