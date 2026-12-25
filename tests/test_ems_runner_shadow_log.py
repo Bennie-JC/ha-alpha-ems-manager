@@ -220,3 +220,17 @@ async def test_closed_ev_session_gives_one_row_and_no_duplicate(hass: Any) -> No
     coordinator.ev_sessions[0].start = start + timedelta(hours=3)
     ShadowRunner()._record_closed_quarter(coordinator, _trace(slot_start=T0), UTC)
     assert len([r for r in log.rows if r["c"] == "ev"]) == 1
+
+
+async def test_closed_quarter_hook_writes_the_climate_rows(hass: Any) -> None:
+    """The real quarter-close path (not the helper) puts one row per room."""
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    log = ShadowLogStore(hass, "e")
+    await log.async_load()
+    states = _States()
+    states.values["sensor.a_kwh"] = "10"
+    coordinator = _room_coordinator(log, ROOM_OPTIONS, states)
+    coordinator.evidence_store = store
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(slot_start=T0), UTC)
+    assert {r["rm"] for r in log.rows if r["c"] == "climate"} == {"a", "b"}
