@@ -52,6 +52,8 @@ def _ours(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
 DASHBOARD_EV_SUFFIXES = {
     "ev_decision_reason",
     "ev_charge_now",
+    "ev_target_soc",
+    "ev_departure_time",
 }
 
 
@@ -184,6 +186,14 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
     for entity_id, unique_id in _ours(hass, stored).items():
         if _is_ev(unique_id):
             expected = "off" if entity_id.startswith("switch.") else "unknown"
+            if entity_id.startswith(("number.", "time.")):
+                # The EV target and departure time entities show the stored
+                # option (#3880), not "unknown".
+                assert hass.states.get(entity_id).state not in (
+                    "unavailable",
+                    "unknown",
+                )
+                continue
             if unique_id.endswith("ev_decision_reason"):
                 expected = "disabled"
             assert hass.states.get(entity_id).state == expected
