@@ -38,6 +38,7 @@ New and shadow items (synthetic proof only):
 - **Planner and insight:** LP cost per load (#3959), surplus-export missed value and shadow routing rule (#3953, #3975), per-phase grid connection limit in the planner problem, shadow first (#3915), shadow check of the connection limit (#3920).
 - **Holds and load:** hold valued against direct discharge and shown consistently (#3964, #3965, #3966); no add-back of flex roles on immature buckets (#3970); restart days accepted in load alignment (#3941).
 - **Diagnostics, data and tests:** forecast load evidence (#3895), weather backtest diagnosis (#3960), price backfill guard (#3904), EV power cap fix (#3902), boiler energy counted once (#3868), tariff catalogue 2027 for Zonneplan and Tibber (#3867, #3888), tests for the year boundary and for stale prices (#3883, #3843), aarch64 wheel check instead of arm-runner jobs (#3972).
+- **Display fix (#3986):** `forecast_total_kwh` on the expected house load today and tomorrow sensors now equals the sensor state, and the EV-excluded baseline is the new `baseline_forecast_total_kwh` attribute. Synthetic proof only; display only, no effect on planning.
 
 ## Install steps
 

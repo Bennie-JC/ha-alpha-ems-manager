@@ -7,12 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- `expected_house_load_today/tomorrow`: `forecast_total_kwh` now equals the state
-  (whole-day house load as the planner uses it, EV included), also when the
-  forecast or baseline is missing under an LP plan. The former EV-excluded
-  baseline is published as `baseline_forecast_total_kwh` (None, never 0.0, while
-  the forecast is withheld).
-
 ## [1.0.0-beta.100]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md). All proof is synthetic; nothing in this release is proven on the installation yet. Install with a full Home Assistant restart. EV, boiler and room control stay in shadow mode unless stated otherwise below: nothing new is sent to the charger, the car, the boiler or an airco. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the managed backup reserve writer.
@@ -43,6 +37,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md`](docs/ems-ng/
 - Financial hold: valued against direct discharge (#3964), label compares like with like (#3966), and the plan and dashboard no longer show a hold the write gate refuses or that is worth 0 EUR (#3965).
 - LP load series no longer adds back flex roles on immature learner buckets (#3970); load alignment accepts restart days with enough quarters (#3941).
 - Price watch no longer creates a PriceWatch on Frank entities (#3889); price backfill guards against consumer prices stored as market prices (#3904).
+- Display fix, no effect on planning: `forecast_total_kwh` on the expected house load today and tomorrow sensors now equals the sensor state (whole-day house load incl. EV); the EV-excluded baseline moves to the new `baseline_forecast_total_kwh` attribute. (#3986)
 
 ### Tests and CI
 
