@@ -383,7 +383,7 @@ def test_runner_keeps_the_legacy_path_for_the_brand_device_option(monkeypatch):
 
     spy = AsyncMock()
     monkeypatch.setattr(ems_runner, "async_write_ev_limit", spy)
-    monkeypatch.setattr(ems_runner, "_ev_limit_now", lambda _c: (6.0, 6.0, 6.0))
+    monkeypatch.setattr(ems_runner, "_ev_limit_now", lambda _c: 6.0)
     options = {
         "ev_control_enabled": True,
         "ev_control_stage": "live",
@@ -607,7 +607,7 @@ async def test_unload_clear_for_disabled_entry(
     await hass.async_block_till_done()
     assert setup_integration.state is ConfigEntryState.NOT_LOADED
     assert len(calls) == 1
-    assert calls[0]["current_p1"] == 0.0
+    assert calls[0]["current"] == 0.0
 
 
 # -- A session that is already running: left running, then adopted -----------
@@ -620,7 +620,7 @@ def _running_session(limit_a: float = 6.0):
 
     coord = site_coordinator(site_options(), "active")
     # The charger obeys writes; before any write it holds ``limit_a``.
-    coord.hass.limit = (limit_a,) * 3
+    coord.hass.limit = limit_a
     runner = ems_runner.ShadowRunner()
     runner._ev_charging = True
     return runner, coord
@@ -668,7 +668,7 @@ def test_running_session_is_adopted_on_first_write():
     _plan(runner, 10.0)
     asyncio.run(runner._write_ev(coord))
     assert coord.hass.services.async_call.await_count == 1
-    assert runner.ev_write.last_written == (10.0, 10.0, 10.0)
+    assert runner.ev_write.last_written == 10.0
     assert runner.ev_write.last_result.status == "written"
     assert runner.ev_write.last_result.detail == "session_adopted"
     assert runner.ev_write.session_decision == "adopted"

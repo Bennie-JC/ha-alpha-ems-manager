@@ -1,7 +1,7 @@
 """The one reviewed write path for the EV charger (opt-in, default off).
 
 Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
-:class:`EvIntent` into exactly one service call, ``easee.set_circuit_dynamic_limit``,
+:class:`EvIntent` into exactly one service call, ``easee.set_charger_dynamic_limit``,
 and only when ALL of these hold:
 
 * the option ``ev_control_stage`` is exactly ``live`` (default ``shadow``: the
@@ -22,11 +22,14 @@ entry past its time to live is expired (the charger dropped it), so an off
 intent sends nothing and the entry is cleared. Restoring never writes: every
 write, a clear included, still needs all three gates.
 
-The service contract (circuit rather than charger limit, payload keys) is the
-open point that the owner confirms before any live use; the target device and the
-current ceiling are options with safe defaults. This module is the only place
-that may name the service, and it names it with string literals so that
-``tests/test_ev_write_site.py`` can check the call site by AST.
+The service is the charger-level dynamic limit (the circuit limit that Easee load
+balancing uses is never written). One value is sent: the maximum of the planned
+phase currents, capped at the current ceiling; a value below ``EV_MIN_CHARGE_A``
+becomes 0 (hold). The service contract (payload keys ``device_id``, ``current``,
+``time_to_live``) is the open point that the owner confirms before any live use;
+the target device and the current ceiling are options with safe defaults. This
+module is the only place that may name the service, and it names it with string
+literals so that ``tests/test_ev_write_site.py`` can check the call site by AST.
 """
 
 from __future__ import annotations
@@ -78,12 +81,13 @@ FAILED = "failed"
 TIMEOUT = "timeout"
 FALLBACK = "fallback"
 
-#: A read-back further than this (A, any phase) from the last write is external.
+#: A read-back further than this (A) from the last write is external.
 EV_LIMIT_TOLERANCE_A = 0.5
 #: How long the EMS leaves the charger alone after an external change.
 EV_YIELD_FOR = timedelta(hours=4)
 
-_PHASE_KEYS = ("current_p1", "current_p2", "current_p3")
+#: Below this current (A) the charger pauses: a smaller planned value is sent as 0.
+EV_MIN_CHARGE_A = 6.0
 
 
 @dataclass(frozen=True)
@@ -107,7 +111,7 @@ SESSION_ADOPTED = "adopted"
 class EvWriteState:
     """The last successfully written payload; owned by the runner."""
 
-    last_written: tuple[float, float, float] | None = None
+    last_written: float | None = None
     last_result: WriteResult | None = None
     #: When ``last_written`` was written; ``None`` when unknown.
     written_at: datetime | None = None
@@ -126,7 +130,7 @@ class EvWriteState:
         if self.last_written is None or self.written_at is None:
             return {}
         return {
-            "last_written": list(self.last_written),
+            "last_written": [self.last_written],
             "written_at": self.written_at.isoformat(),
         }
 
@@ -138,18 +142,20 @@ class EvWriteState:
         """
         try:
             written_at = datetime.fromisoformat(data["written_at"])
-            currents = tuple(float(v) for v in data["last_written"])
+            raw = data["last_written"]
+            # An old three-phase entry has no known single value: nothing is held.
+            if not isinstance(raw, list | tuple) or len(raw) != 1:
+                return False
+            current = float(raw[0])
         except (KeyError, TypeError, ValueError):
             return False
         if written_at.tzinfo is None:
             written_at = written_at.replace(tzinfo=UTC)
-        if len(currents) != 3 or not all(
-            math.isfinite(v) and v >= 0.0 for v in currents
-        ):
+        if not math.isfinite(current) or current < 0.0:
             return False
         if now - written_at >= _TTL:
             return False
-        self.last_written = (currents[0], currents[1], currents[2])
+        self.last_written = current
         self.written_at = written_at
         self.restored_at = written_at
         return True
@@ -160,33 +166,36 @@ def _result(state: EvWriteState, result: WriteResult) -> WriteResult:
     return result
 
 
-def _currents(intent: EvIntent, max_a: float) -> tuple[float, float, float] | None:
-    """The per-phase currents of ``intent`` clamped to [0, max_a], or ``None``."""
+def _charger_current(intent: EvIntent, max_a: float) -> float | None:
+    """The one charger-level current for ``intent``, or ``None`` when invalid.
+
+    Clamped to [0, max_a]; a value in (0, ``EV_MIN_CHARGE_A``) is sent as 0.
+    """
     raw = intent.limit_a if intent.on else 0.0
     if not isinstance(raw, int | float) or isinstance(raw, bool):
         return None
     if not math.isfinite(raw) or raw < 0.0:
         return None
     value = round(min(float(raw), max_a), 1)
-    return (value, value, value)
+    if 0.0 < value < EV_MIN_CHARGE_A:
+        return 0.0
+    return value
 
 
-#: Reads the charger's present per-phase limit (A); ``None`` when unknown.
-ReadLimit = Callable[[], Awaitable[tuple[float, float, float] | None]]
+#: Reads the charger's present dynamic limit (A); ``None`` when unknown.
+ReadLimit = Callable[[], Awaitable[float | None]]
 
 
-async def _read_scalar(read_limit: ReadLimit, written: float) -> float | None:
-    """The read-back limit furthest from ``written``, or ``None`` (fail closed)."""
+async def _read_scalar(read_limit: ReadLimit) -> float | None:
+    """The read-back limit (A), or ``None`` (fail closed)."""
     try:
         read = await read_limit()
-        if read is None or len(read) != 3:
+        if read is None:
             return None
-        values = [float(v) for v in read]
+        value = float(read)
     except Exception:
         return None
-    if not all(math.isfinite(v) for v in values):
-        return None
-    return max(values, key=lambda v: abs(v - written))
+    return value if math.isfinite(value) else None
 
 
 async def async_write_ev_limit(
@@ -219,8 +228,8 @@ async def async_write_ev_limit(
         return _result(state, WriteResult(INVALID, "bad_max_current"))
     if not math.isfinite(max_a) or max_a <= 0.0:
         return _result(state, WriteResult(INVALID, "bad_max_current"))
-    currents = _currents(intent, max_a)
-    if currents is None:
+    current = _charger_current(intent, max_a)
+    if current is None:
         return _result(state, WriteResult(INVALID, "bad_current"))
     renew = False
     if state.last_written is not None and state.written_at is not None:
@@ -231,15 +240,15 @@ async def async_write_ev_limit(
             state.written_at = None
         else:
             renew = age >= _TTL / 2
-    if currents == state.last_written and not renew:
+    if current == state.last_written and not renew:
         return _result(state, WriteResult(UNCHANGED))
     if state.last_written is None and not intent.on:
         # Nothing (live) was written: an off intent leaves the charger alone.
         return _result(state, WriteResult(UNCHANGED, "never_written"))
-    written = None if state.last_written is None else state.last_written[0]
+    written = state.last_written
     read = None
     if written is not None and state.ownership.yield_until is None:
-        read = await _read_scalar(read_limit, written)
+        read = await _read_scalar(read_limit)
         if read is None:
             return _result(state, WriteResult(SKIPPED, "read_failed"))
     decision, state.ownership = decide(
@@ -252,27 +261,22 @@ async def async_write_ev_limit(
     )
     if decision is Decision.YIELD:
         return _result(state, WriteResult(SKIPPED, "yield_external"))
-    data: dict[str, Any] = {"device_id": device_id.strip()}
-    data.update(zip(_PHASE_KEYS, currents, strict=True))
-    data["time_to_live"] = EV_WRITE_TIME_TO_LIVE_MINUTES
+    data: dict[str, Any] = {
+        "device_id": device_id.strip(),
+        "current": current,
+        "time_to_live": EV_WRITE_TIME_TO_LIVE_MINUTES,
+    }
 
-    clamped = [0.0, 0.0, 0.0]
-
-    async def call(index: int, command: Command) -> None:
-        # One service call carries all three phases: it is sent with the
-        # (clamped) values once the last phase command arrives.
-        clamped[index] = command.value
-        if index < len(_PHASE_KEYS) - 1:
-            return
+    async def call(_index: int, command: Command) -> None:
         body = dict(data)
-        body.update(zip(_PHASE_KEYS, clamped, strict=True))
+        body["current"] = command.value
         extra: dict[str, Any] = (
             {}
             if context_registry is None
             else {"context": context_registry.new_context()}
         )
         # Test-only seam: identity in production.
-        domain, service, _ = resolve_step("easee", "set_circuit_dynamic_limit", None)
+        domain, service, _ = resolve_step("easee", "set_charger_dynamic_limit", None)
         try:
             async with asyncio.timeout(WRITE_TIMEOUT_S):
                 await hass.services.async_call(
@@ -291,33 +295,31 @@ async def async_write_ev_limit(
             )
             raise
 
-    async def read_all() -> tuple[float, float, float]:
+    async def read_one() -> float:
         read = await read_limit()
-        if read is None or len(read) != 3:
+        if read is None:
             raise ValueError("charger limit unreadable")
         return read
 
     def observe(_: Any, observed: Any) -> list[float]:
-        values = [float(v) for v in observed]
-        if not all(math.isfinite(v) for v in values):
+        value = float(observed)
+        if not math.isfinite(value):
             raise ValueError("charger limit not finite")
-        return values
+        return [value]
 
-    commands_sent = [
-        Command(key, c) for key, c in zip(_PHASE_KEYS, currents, strict=True)
-    ]
+    commands_sent = [Command("current", current)]
     actuator = ChargerActuator(
         loop=asyncio.get_running_loop(),
         capabilities_=Capabilities(0.0, max_a),
         commands=commands_sent,
         call=call,
-        read=read_all,
+        read=read_one,
         observe=observe,
     )
     result = await async_actuate(actuator, intent, permission, EV_LIMIT_TOLERANCE_A)
     status, detail = actuation_outcome(result, actuator)
     if status == WRITTEN:
-        state.last_written = currents
+        state.last_written = current
         state.written_at = now
     return _result(state, WriteResult(status, detail, data))
 
@@ -340,12 +342,12 @@ def easee_contract_report(hass: Any, options: Any) -> dict[str, Any]:
     gives ``checked: false`` with the exception type name.
     """
     try:
-        found = bool(hass.services.has_service("easee", "set_circuit_dynamic_limit"))
+        found = bool(hass.services.has_service("easee", "set_charger_dynamic_limit"))
         keys: set[str] | None = None
         if found:
             entry = (hass.services.async_services() or {}).get("easee", {})
-            keys = _schema_keys(entry.get("set_circuit_dynamic_limit"))
-        needed = ("device_id", *_PHASE_KEYS, "time_to_live")
+            keys = _schema_keys(entry.get("set_charger_dynamic_limit"))
+        needed = ("device_id", "current", "time_to_live")
         missing = [] if keys is None else [k for k in needed if k not in keys]
         device_id = (options or {}).get(CONF_EV_CHARGER_DEVICE)
         device = None

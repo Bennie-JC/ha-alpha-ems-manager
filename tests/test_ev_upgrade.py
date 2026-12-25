@@ -370,7 +370,7 @@ async def test_restart_restores_without_writing_and_drops_expired(
     async def record(call) -> None:
         calls.append(dict(call.data))
 
-    hass.services.async_register("easee", "set_circuit_dynamic_limit", record)
+    hass.services.async_register("easee", "set_charger_dynamic_limit", record)
     options = {
         "ev_control_enabled": True,
         "ev_control_stage": "live",
@@ -381,13 +381,13 @@ async def test_restart_restores_without_writing_and_drops_expired(
     mock_config_entry.add_to_hass(hass)
     await EvWriteStore(hass, mock_config_entry.entry_id).async_save(
         {
-            "last_written": [10.0, 10.0, 10.0],
+            "last_written": [10.0],
             "written_at": (now - timedelta(minutes=age_minutes)).isoformat(),
         }
     )
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     state = mock_config_entry.runtime_data.ems_shadow.ev_write
-    assert (state.last_written == (10.0, 10.0, 10.0)) is restored
+    assert (state.last_written == 10.0) is restored
     assert (state.last_written is None) is (not restored)
     assert calls == []

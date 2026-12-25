@@ -42,7 +42,7 @@ ALLOWED_SERVICES = frozenset(
         "select_option",
         "turn_on",
         "turn_off",
-        "set_circuit_dynamic_limit",
+        "set_charger_dynamic_limit",
     }
 )
 

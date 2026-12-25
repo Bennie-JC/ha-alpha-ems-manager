@@ -88,7 +88,7 @@ def service_recorder() -> ServiceCallRecorder:
     return recorder
 
 
-def _cycle(hass, now=NOW, *, ev_read=(6.0, 6.0, 6.0), ev_state=None):
+def _cycle(hass, now=NOW, *, ev_read=6.0, ev_state=None):
     """One cycle: every device writer once, plus the battery steps."""
     ev_state = ev_state if ev_state is not None else easee_write.EvWriteState()
 
@@ -233,7 +233,7 @@ def test_ev_yields_to_an_external_change_until_the_window_passes(service_recorde
     def write(now, read):
         async def read_limit():
             # After the EMS wrote its 8 A the charger reports that value.
-            return (8.0, 8.0, 8.0) if service_recorder.calls else read
+            return 8.0 if service_recorder.calls else read
 
         return asyncio.run(
             easee_write.async_write_ev_limit(
@@ -247,7 +247,7 @@ def test_ev_yields_to_an_external_change_until_the_window_passes(service_recorde
             )
         )
 
-    external = (10.0, 10.0, 10.0)
+    external = 10.0
     assert write(NOW, external).detail == "yield_external"
     assert state.ownership.yield_until == NOW + easee_write.EV_YIELD_FOR
     inside = NOW + easee_write.EV_YIELD_FOR - timedelta(minutes=1)
