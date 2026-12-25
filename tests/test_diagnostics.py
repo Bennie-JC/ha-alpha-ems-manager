@@ -4837,6 +4837,7 @@ def test_diagnostics_finance_days_rows() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
@@ -5066,6 +5067,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
@@ -5190,6 +5192,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
@@ -5718,3 +5721,29 @@ async def test_shadow_log_block_shape_in_report(
     assert block["entries"] == 0 and block["unknown"] == {}
     assert block["retention_days_effective"] == 14
     json.dumps(block)
+
+
+def test_diagnostics_finance_days_missing_days() -> None:
+    """A calendar day without a row between first and last is listed."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _missing_finance_days,
+    )
+
+    def block(days):
+        rows = [_finance_row(d, "v1", 1.0) for d in days]
+        return _finance_days_block(
+            SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+        )
+
+    gap = block(["2026-12-01", "2026-12-02", "2026-12-04"])
+    assert gap["missing_days"] == ["2026-12-03"]
+    assert gap["seal_gap_days"] == []
+    assert block(["2026-12-01", "2026-12-02"])["missing_days"] == []
+    assert block(["2026-12-01"])["missing_days"] == []
+    empty = block([])
+    assert empty["missing_days"] == []
+    assert empty["reason"] == "no sealed finance days stored yet"
+    assert _missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
