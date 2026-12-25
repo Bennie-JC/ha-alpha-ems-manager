@@ -555,3 +555,56 @@ def test_adapter_live_path_permit_ev_true_alone_writes():
     result, _ = _write(hass, {**options, "permit_ev": True})
     assert result.detail != "not_permitted"
     assert _calls(hass)
+
+
+# -- unload: best effort, never blocks ----------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["raises", "hangs"])
+async def test_unload_clear_failure_does_not_block_unload(
+    hass, setup_integration, monkeypatch, failure
+):
+    import asyncio
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.const import RELOAD_TOKEN_DATA_KEY
+
+    from .test_ev_write_site import run_real_unload
+
+    async def handler(call):
+        if failure == "raises":
+            raise RuntimeError("service down")
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(ems_runner, "EV_UNLOAD_CLEAR_TIMEOUT_S", 0.05)
+    calls, _, result = await run_real_unload(
+        hass, setup_integration, monkeypatch, handler=handler
+    )
+    assert result is True
+    assert len(calls) == 1
+    # A later step of the unload still ran.
+    assert setup_integration.entry_id in hass.data[RELOAD_TOKEN_DATA_KEY]
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_unload_clear_for_disabled_entry(
+    hass, setup_integration, monkeypatch, failure
+):
+    from homeassistant.config_entries import ConfigEntryState
+
+    from .test_ev_write_site import run_real_unload
+
+    async def handler(call):
+        raise RuntimeError("service down")
+
+    calls, _, _ = await run_real_unload(
+        hass,
+        setup_integration,
+        monkeypatch,
+        handler=handler if failure else None,
+        disable=True,
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.state is ConfigEntryState.NOT_LOADED
+    assert len(calls) == 1
+    assert calls[0]["current_p1"] == 0.0

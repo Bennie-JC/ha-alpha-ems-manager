@@ -891,3 +891,115 @@ def test_easee_live_path_permit_ev_true_alone_writes(released):
     options = _options(permit_ev=True)
     del options["ev_control_enabled"]
     assert _write(hass, _intent(10.0), options).status == "written"
+
+
+# -- unload clears the written limit (best effort) ---------------------------
+
+
+def _ev_unload_options(**extra):
+    return _options(permit_ev=True, **extra)
+
+
+async def run_real_unload(
+    hass,
+    entry,
+    monkeypatch,
+    *,
+    options=None,
+    mode="active",
+    written=True,
+    handler=None,
+    disable=False,
+):
+    """Unload ``entry`` through the real ``async_unload_entry``.
+
+    A recording fake registered as the Easee service sees every call; the
+    runner holds a written limit (10 A) unless ``written`` is False.
+    Returns ``(calls, coordinator, unload_result)``.
+    """
+    from homeassistant.config_entries import ConfigEntryDisabler
+
+    from custom_components.alpha_ems_manager import async_unload_entry
+
+    calls: list[dict] = []
+
+    async def record(call):
+        calls.append(dict(call.data))
+        if handler is not None:
+            await handler(call)
+        # The charger obeys: its read-back follows the written limit.
+        hass.states.async_set(READBACK, str(call.data["current_p1"]))
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", record)
+    options = _ev_unload_options() if options is None else options
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
+    coordinator = entry.runtime_data
+    coordinator.control_mode = mode
+    state = coordinator.ems_shadow.ev_write
+    if written:
+        state.last_written = (10.0, 10.0, 10.0)
+        state.written_at = datetime.now(UTC)
+        hass.states.async_set(READBACK, "10.0")
+    if disable:
+        await hass.config_entries.async_set_disabled_by(
+            entry.entry_id, ConfigEntryDisabler.USER
+        )
+        return calls, coordinator, True
+    result = await async_unload_entry(hass, entry)
+    return calls, coordinator, result
+
+
+async def test_unload_clears_written_limit(hass, setup_integration, monkeypatch):
+    calls, coordinator, result = await run_real_unload(
+        hass, setup_integration, monkeypatch
+    )
+    assert result is True
+    assert len(calls) == 1
+    assert calls[0]["device_id"] == DEVICE
+    assert [calls[0][k] for k in ("current_p1", "current_p2", "current_p3")] == [
+        0.0,
+        0.0,
+        0.0,
+    ]
+    assert coordinator.ems_shadow.ev_write.last_written == (0.0, 0.0, 0.0)
+
+
+async def test_unload_without_written_limit_sends_nothing(
+    hass, setup_integration, monkeypatch
+):
+    calls, _, result = await run_real_unload(
+        hass, setup_integration, monkeypatch, written=False
+    )
+    assert result is True
+    assert calls == []
+
+
+@pytest.mark.parametrize("mode", ["shadow", "off"])
+async def test_unload_with_other_gates_closed_sends_nothing(
+    hass, setup_integration, monkeypatch, mode
+):
+    calls, _, _ = await run_real_unload(hass, setup_integration, monkeypatch, mode=mode)
+    assert calls == []
+
+
+async def test_unload_skips_the_generic_adapter_path(
+    hass, setup_integration, monkeypatch
+):
+    options = _ev_unload_options(ev_current_number_entity="number.synthetic_current")
+    assert options["ev_charger_device"] == DEVICE
+    calls, _, result = await run_real_unload(
+        hass, setup_integration, monkeypatch, options=options
+    )
+    assert result is True
+    assert calls == []
+
+
+def test_ev_docs_describe_unload_clear():
+    en = Path("docs/en/ev-charging.md").read_text(encoding="utf-8").lower()
+    nl = Path("docs/nl/ev-charging.md").read_text(encoding="utf-8").lower()
+    for text in (en, nl):
+        assert "30 min" in text
+    assert "unload clears the limit" in en and "never written at startup" in en
+    assert (
+        "uitladen wist de limiet" in nl and "nooit geschreven bij het opstarten" in nl
+    )

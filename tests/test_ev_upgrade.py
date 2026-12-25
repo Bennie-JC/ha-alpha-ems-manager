@@ -328,3 +328,52 @@ async def test_expected_ev_need_follows_ev_planning(
     await hass.async_block_till_done()
     expected = {EV_NEED_SUFFIX, *EV_DAY_SUFFIXES} if planning is not True else set()
     assert _plan_unique_ids(hass, stored) - EV_PLAN_SUFFIXES == expected
+
+
+@pytest.mark.parametrize(
+    ("age_minutes", "restored"), [(10, True), (29, True), (30, False), (45, False)]
+)
+async def test_restart_restores_without_writing_and_drops_expired(
+    hass: HomeAssistant,
+    source_entities: None,
+    mock_config_entry: MockConfigEntry,
+    monkeypatch,
+    freezer,
+    age_minutes: int,
+    restored: bool,
+) -> None:
+    """A real setup restores a young persisted entry, drops an old one, never writes."""
+    from datetime import UTC, datetime, timedelta
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems_store import EvWriteStore
+
+    now = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+    freezer.move_to(now)
+    await hass.config.async_set_time_zone(TEST_TIMEZONE)
+    calls: list[dict] = []
+
+    async def record(call) -> None:
+        calls.append(dict(call.data))
+
+    hass.services.async_register("easee", "set_circuit_dynamic_limit", record)
+    options = {
+        "ev_control_enabled": True,
+        "ev_control_stage": "live",
+        "ev_charger_device": "synthetic-device-id",
+        "permit_ev": True,
+    }
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
+    mock_config_entry.add_to_hass(hass)
+    await EvWriteStore(hass, mock_config_entry.entry_id).async_save(
+        {
+            "last_written": [10.0, 10.0, 10.0],
+            "written_at": (now - timedelta(minutes=age_minutes)).isoformat(),
+        }
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    state = mock_config_entry.runtime_data.ems_shadow.ev_write
+    assert (state.last_written == (10.0, 10.0, 10.0)) is restored
+    assert (state.last_written is None) is (not restored)
+    assert calls == []

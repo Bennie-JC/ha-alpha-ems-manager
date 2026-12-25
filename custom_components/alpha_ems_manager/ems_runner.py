@@ -7,6 +7,7 @@ import of, and no path to, the dispatch, adapter or control modules.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
@@ -6273,6 +6274,47 @@ def lp_campaign_id(window_start: datetime, intent: str = LP_INTENT) -> str:
         f"lp-campaign|{intent}|{window_start.isoformat()}".encode()
     ).hexdigest()
     return digest[:16]
+
+
+EV_UNLOAD_CLEAR_TIMEOUT_S = 5.0
+
+
+async def async_clear_ev_limit_on_unload(coordinator: Any) -> None:
+    """Best effort: clear the Easee limit the EMS last wrote; never raises.
+
+    Reuses ``async_write_ev_limit`` with an off intent, so every gate (stage,
+    enabled, active mode, owner, yield) still applies and no new service call
+    site exists. Easee path only; the generic adapter path is left alone.
+    """
+    try:
+        async with asyncio.timeout(EV_UNLOAD_CLEAR_TIMEOUT_S):
+            runner = coordinator.ems_shadow
+            state = runner.ev_write
+            if state.last_written is None:
+                return
+            options = ev_options(coordinator)
+            if choose_control(ev_capabilities(options)) != CONTROL_NONE:
+                return
+            owner_state = getattr(
+                getattr(coordinator, "battery_owner", None), "state", None
+            )
+            now = datetime.now(UTC)
+            before = (state.last_written, state.written_at)
+            await async_write_ev_limit(
+                coordinator.hass,
+                EvIntent(False, 0.0, 0.0, now),
+                options,
+                control_mode=coordinator.control_mode,
+                state=state,
+                context_registry=getattr(coordinator, "own_contexts", None),
+                owner_state=owner_state if isinstance(owner_state, str) else None,
+                read_limit=lambda: _read_ev_limit(coordinator),
+                now=now,
+            )
+            if before != (state.last_written, state.written_at):
+                await runner._persist_ev_write(coordinator)
+    except Exception:
+        _LOGGER.debug("EV limit not cleared on unload", exc_info=True)
 
 
 @dataclass(frozen=True)
