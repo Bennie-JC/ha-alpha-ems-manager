@@ -51,6 +51,7 @@ from .const import (
     DECISION_DAY_MIN_RETENTION_DAYS,
     DECISION_DAY_RETENTION_DAYS,
     DEFAULT_BOILER_POWER_MAX_KW,
+    EV_WRITE_TIME_TO_LIVE_MINUTES,
     FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -76,7 +77,11 @@ from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
-from .easee_write import EvWriteState, easee_contract_report
+from .easee_write import (
+    EV_LIMIT_TOLERANCE_A,
+    EvWriteState,
+    easee_contract_report,
+)
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -3586,6 +3591,33 @@ def _add_backup_config(block: dict[str, Any], config: object) -> None:
         block["backup_hash"] = None
 
 
+def ev_write_evidence(ev_write: EvWriteState, now: datetime) -> dict[str, Any]:
+    """Read-only evidence of the EV write path; nothing here steers a write."""
+    written_at = ev_write.written_at
+    readback = ev_write.last_readback
+    written = ev_write.last_written
+    return {
+        "max_written_a": ev_write.max_written,
+        "writes_over_16a": ev_write.writes_over_limit,
+        "last_written_a": written,
+        "last_readback_a": readback,
+        "readback_at": (
+            ev_write.readback_at.isoformat() if ev_write.readback_at else None
+        ),
+        "readback_matches_write": (
+            None
+            if written is None or readback is None
+            else abs(readback - written) <= EV_LIMIT_TOLERANCE_A
+        ),
+        "ttl_age_min": (
+            None
+            if written_at is None
+            else round((now - written_at).total_seconds() / 60, 1)
+        ),
+        "ttl_min": EV_WRITE_TIME_TO_LIVE_MINUTES,
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -4361,6 +4393,7 @@ async def async_get_config_entry_diagnostics(
             "decision": ev_write.session_decision,
             "since": since.isoformat() if since else None,
         }
+        report["ev_write"]["evidence"] = ev_write_evidence(ev_write, dt_util.utcnow())
     if last is not None:
         report["ev_write"].update(
             {
