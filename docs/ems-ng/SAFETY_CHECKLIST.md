@@ -81,6 +81,8 @@ ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing
 ems_store.py::BoilerWriteStore.async_save::async_save storage writes our own last-written boiler setpoint store; restoring it never writes to the boiler
 ems_store.py::AircoWriteStore.async_remove::async_remove storage method sharing the name; deletes our own airco write-state store on entry removal
 ems_store.py::AircoWriteStore.async_save::async_save storage writes our own last-written airco setpoint store; restoring it never writes to the airco
+ems_store.py::RoomControlStore.async_remove::async_remove storage method sharing the name; deletes our own room control block store on entry removal
+ems_store.py::RoomControlStore.async_save::async_save storage writes our own manual room block store; restoring it never writes to the airco
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
 ems/tariffs/registry_source.py::async_check_registry_update::async_save storage hands the last attempt day and a validated candidate to our own registry-cache store; the candidate is never applied, no actuator effect
 ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect

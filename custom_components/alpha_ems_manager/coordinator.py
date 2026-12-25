@@ -667,6 +667,7 @@ from .ems.execution.financial_reserve_target import (
     next_hold_window,
     next_value_discharge,
 )
+from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
@@ -861,6 +862,7 @@ from .ems_store import (
     EmsLearnedStore,
     EvSessionStore,
     EvWriteStore,
+    RoomControlStore,
 )
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -3287,6 +3289,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.outage_approval: dict[str, Any] = {"simulation_approved": False}
         self.boiler_write_store: BoilerWriteStore | None = None
         self.airco_write_store: AircoWriteStore | None = None
+        self.room_control_store: RoomControlStore | None = None
+        self.room_block_state: RoomBlockState = RoomBlockState()
         self.ems_learned: LearnedState = LearnedState()
         self.ems_cop_samples: tuple = ()
         #: Memory-only candidate series and the resolved measurement source per
