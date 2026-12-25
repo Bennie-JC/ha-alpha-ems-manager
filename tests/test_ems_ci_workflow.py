@@ -702,8 +702,17 @@ def _async_call_sites(path: Path) -> tuple[set[tuple[str, str]], int]:
     literal: set[tuple[str, str]] = set()
     dynamic = 0
     tree = ast.parse(path.read_text())
-    seam = _seam_bindings(tree)
+    # One seam map per function: two functions may bind the same names to
+    # different literals (easee_write: ``_call_limit`` and ``_call_action``).
+    seam_of: dict[int, dict[tuple[str, str], tuple[str, str]]] = {}
+    for func in ast.walk(tree):
+        if isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
+            local = _seam_bindings(func)
+            for inner in ast.walk(func):
+                seam_of[id(inner)] = local
+    seam_default = _seam_bindings(tree)
     for node in ast.walk(tree):
+        seam = seam_of.get(id(node), seam_default)
         if not (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)

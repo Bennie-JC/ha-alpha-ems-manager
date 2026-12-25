@@ -107,10 +107,10 @@ def _write_calls(filename: str, name: str) -> list[ast.Call]:
 
 
 def test_every_call_site_passes_a_context_registry() -> None:
-    # 2 call sites: live write and unload clear (#3974)
+    # 3 call sites: live write, manual (charge now) call and unload clear
     expected = {
         ("coordinator.py", "async_execute", "self.own_contexts", 3),
-        ("ems_runner.py", "async_write_ev_limit", "coordinator.own_contexts", 2),
+        ("ems_runner.py", "async_write_ev_limit", "coordinator.own_contexts", 3),
     }
     for filename, name, value, count in expected:
         calls = _write_calls(filename, name)

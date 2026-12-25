@@ -417,6 +417,7 @@ async def test_the_options_flow_still_opens_normally(
         "ev",
         "boiler",
         "airco",
+        "climate_automation",
         "outage_priorities",
         "emergency",
         "supplier",
