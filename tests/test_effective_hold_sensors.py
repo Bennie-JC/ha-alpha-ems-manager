@@ -89,3 +89,32 @@ def test_both_sensor_sites_agree(monkeypatch):
         == _explanation(coord, monkeypatch)["effective_hold"]
         == "hold_by_reserve"
     )
+
+
+# (policy floor %, write floor %, read-back %, SoC %) per emergency-reserve state.
+RESERVE_STATES = {
+    "off": (20.0, 20.0, 35.0, 30.0),
+    "on_not_raised": (20.0, 25.0, 45.0, 30.0),
+    "on_raised": (20.0, 60.0, 40.0, 50.0),
+}
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+def test_label_reads_only_the_readback_never_a_floor(state):
+    policy, write, readback, soc = RESERVE_STATES[state]
+    assert len({policy, write, readback}) == 3 or state == "off"
+    coord = _coordinator(readback, soc)
+    coord.effective_min_soc_percent = policy
+    coord.reserve = SimpleNamespace(
+        write_floor_percent=write, effective_min_soc_percent=policy
+    )
+    # Held: the read-back is at or above the SoC, whatever the floors say.
+    assert _planned(coord)["effective_hold"] == (
+        "hold_by_reserve" if readback >= soc else None
+    )
+    # The floors alone (read-back missing) never produce the label ...
+    coord.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: None)
+    assert _planned(coord)["effective_hold"] is None
+    # ... and a read-back below the SoC stays None even above both floors.
+    coord.backup_reserve = SimpleNamespace(fresh_readback_pct=lambda: soc - 1.0)
+    assert _planned(coord)["effective_hold"] is None

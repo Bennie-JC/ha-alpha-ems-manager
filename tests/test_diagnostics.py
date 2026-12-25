@@ -4136,7 +4136,16 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
     assert "decision" not in block
     assert block["executed_decision_key"] == "quarter_decision"
     assert payload[block["executed_decision_key"]]["action"] == "hold"
-    assert "effective_hold" in payload["quarter_decision"]
+    assert set(payload["quarter_decision"]) == {
+        "start",
+        "action",
+        "power_kw",
+        "reason",
+        "refusal",
+        "hold_reason",
+        "effective_hold",
+        "plan_id",
+    }
     assert payload["quarter_decision"]["effective_hold"] is None
     # Nothing in the report names a discharge as an action value.
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
