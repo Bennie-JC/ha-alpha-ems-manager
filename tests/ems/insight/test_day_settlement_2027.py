@@ -9,11 +9,13 @@ the tariff registry is touched or downgraded.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.comparison.netting import netting_credit
 from custom_components.alpha_ems_manager.ems.insight import (
     battery_inventory_buckets as buckets,
 )
@@ -31,6 +33,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.gate import (
     REGIME_POST_NETTING,
     build_tariff_gate,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.rules import netting_active_at
 
 AMS = ZoneInfo("Europe/Amsterdam")
 DAY_2027 = date(2027, 3, 15)
@@ -111,18 +114,26 @@ def _regime_of_day(starts: list[datetime]) -> tuple[str, str]:
     return gate.regime_start, gate.regime_end
 
 
-def _billed_import_kwh(regime: str, flows: list[StepFlow]) -> float:
-    """Import kWh the supplier bills: under netting the day's export offsets it."""
-    imported = math.fsum(f.grid_import_kwh for f in flows)
-    exported = math.fsum(f.grid_export_kwh for f in flows)
-    if regime == REGIME_NETTING:
-        return max(0.0, imported - exported)
-    return imported
+def _netting_credit_eur(
+    starts: list[datetime], flows: list[StepFlow], prices: list[tuple[float, float]]
+) -> float:
+    """Production netting credit of the day, masked like the simulator does.
 
+    Only quarters before ``netting_ends`` are netted (``netting_active_at`` on
+    the local date); ``netting_credit`` then offsets export against import.
+    """
+    keep = [netting_active_at(s.astimezone(AMS).date()) for s in starts]
 
-def _assert_no_netting(regime: str, flows: list[StepFlow]) -> None:
-    imported = math.fsum(f.grid_import_kwh for f in flows)
-    assert _billed_import_kwh(regime, flows) == pytest.approx(imported)
+    def masked(values):
+        return [v for v, k in zip(values, keep, strict=True) if k]
+
+    return netting_credit(
+        masked([s.astimezone(AMS).year for s in starts]),
+        masked([f.grid_import_kwh for f in flows]),
+        masked([f.grid_export_kwh for f in flows]),
+        masked([p[0] for p in prices]),
+        masked([p[1] for p in prices]),
+    )
 
 
 def _settle(day: date):
@@ -185,7 +196,6 @@ def test_2027_day_is_settled_without_netting_and_sum_check_is_ok() -> None:
     assert "sum_check" not in row.reasons
 
     # AC-3: import at the import price, export at the export price, no offset.
-    _assert_no_netting(REGIME_POST_NETTING, flows)
     import_cost = math.fsum(
         p[0] * f.grid_import_kwh for f, p in zip(flows, prices, strict=True)
     )
@@ -195,14 +205,11 @@ def test_2027_day_is_settled_without_netting_and_sum_check_is_ok() -> None:
     assert import_cost > 0 and export_revenue > 0
     assert row.actual_net_cost_eur == pytest.approx(import_cost - export_revenue)
     assert actual == pytest.approx(import_cost - export_revenue)
-    assert result.export_gain_eur == pytest.approx(
-        export_revenue
-        - 0.0
-        - math.fsum(
-            p[1] * max(0.0, f.pv_kwh - f.load_kwh)
-            for f, p in zip(flows, prices, strict=True)
-        )
-    )
+    # Hand-computed: midday exports 0.6 kWh per quarter against a no-battery
+    # surplus of 1.4 kWh, at 0.08 EUR/kWh, over 4 quarters.
+    assert result.export_gain_eur == pytest.approx(-0.256)
+    # AC-3: production netting gives no credit on this 2027 day.
+    assert _netting_credit_eur(starts, flows, prices) == 0.0
 
 
 def test_2027_grid_and_solar_stock_are_separate_and_sum_to_stored_value() -> None:
@@ -221,15 +228,18 @@ def test_2027_grid_and_solar_stock_are_separate_and_sum_to_stored_value() -> Non
     assert grid_value + solar_value == pytest.approx(row.stored_value_eur)
 
 
-def test_counter_proof_netting_2026_fails_the_no_netting_assertion() -> None:
-    starts, flows, *_ = _settle_inputs(DAY_2026)
+def test_counter_proof_netting_2026_gives_a_credit_on_the_same_flows() -> None:
+    starts26, flows26, prices26, *_ = _settle_inputs(DAY_2026)
+    starts27, flows27, prices27, *_ = _settle_inputs(DAY_2027)
 
-    # AC-5: forced to the 2026 regime, export offsets import and the check trips.
-    regime = _regime_of_day(starts)[0]
-    assert regime == REGIME_NETTING
+    # AC-5: the same flows on a 2026 date are netted by production code, so the
+    # zero-credit assertion of the 2027 test fails there.
+    assert _regime_of_day(starts26)[0] == REGIME_NETTING
+    credit = _netting_credit_eur(starts26, flows26, prices26)
+    assert credit > 0.0
     with pytest.raises(AssertionError):
-        _assert_no_netting(regime, flows)
-    # The 2027 day on the same flows passes it.
-    _assert_no_netting(REGIME_POST_NETTING, flows)
-    with pytest.raises(AssertionError):
-        _assert_no_netting(REGIME_NETTING, flows)
+        assert credit == 0.0
+    assert flows26 == [
+        replace(f, start=g.start) for f, g in zip(flows27, flows26, strict=True)
+    ]
+    assert _netting_credit_eur(starts27, flows27, prices27) == 0.0
