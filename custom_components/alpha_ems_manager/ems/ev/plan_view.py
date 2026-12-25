@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-#: Decision-reason states of the ``ev_decision_reason`` sensor (at most eight; the
+#: Decision-reason states of the ``ev_decision_reason`` sensor (a fixed catalogue; the
 #: raw reason code stays available as the ``detail`` attribute).
 REASON_CHARGING = "charging"
 REASON_WAITING = "waiting"
