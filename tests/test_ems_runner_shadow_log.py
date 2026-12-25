@@ -86,3 +86,38 @@ async def test_missing_day_record_gives_all_reasons(hass: Any) -> None:
     (row,) = log.rows
     assert row["r"] == "no_plan,no_measured_series,no_prices"
     assert row["wk"] is row["ak"] is row["p"] is None
+
+
+async def test_closed_ev_session_gives_one_row_and_no_duplicate(hass: Any) -> None:
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    log = ShadowLogStore(hass, "e")
+    await log.async_load()
+    coordinator = _coordinator(store, log)
+    start = datetime(2030, 1, 1, 8, 5, tzinfo=UTC)
+    coordinator.ev_sessions = [
+        SimpleNamespace(
+            start=start,
+            run_end=start + timedelta(minutes=30),
+            kwh=6.0,
+            charging_min=30.0,
+            quarter_kwh=(4.0, 2.0),
+            plan={"kwh": 7.0},
+        )
+    ]
+    coordinator.price_history = {
+        start: 0.2,
+        start + timedelta(minutes=15): 0.4,
+    }
+    for _ in range(2):
+        ShadowRunner()._record_closed_quarter(coordinator, _trace(slot_start=T0), UTC)
+    ev = [r for r in log.rows if r["c"] == "ev"]
+    assert len(ev) == 1
+    assert ev[0]["wk"] == 7.0 and ev[0]["ak"] == 6.0
+    assert ev[0]["p"] == pytest.approx((4.0 * 0.2 + 2.0 * 0.4) / 6.0, abs=1e-5)
+    assert ev[0]["r"] is None
+    # an open session (no run_end) gives no row
+    coordinator.ev_sessions[0].run_end = None
+    coordinator.ev_sessions[0].start = start + timedelta(hours=3)
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(slot_start=T0), UTC)
+    assert len([r for r in log.rows if r["c"] == "ev"]) == 1
