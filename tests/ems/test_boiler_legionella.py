@@ -255,5 +255,5 @@ def test_helper_agrees_with_buffer_reachability():
         assert k is not None
         assert _element_load(k, mask).is_reachable()
         if k > 1:
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match="not reachable"):
                 _element_load(k - 1, mask)

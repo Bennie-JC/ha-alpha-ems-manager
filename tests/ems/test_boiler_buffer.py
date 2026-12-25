@@ -181,9 +181,7 @@ def test_element_step_uses_efficiency_one_others_keep_cop():
 
 def test_non_element_steps_are_unchanged_with_and_without_learned_rate():
     plain, with_el = make(), make(element_steps={1})
-    assert [r.coeffs for r in plain.rows(3, 0)][0] == [
-        r.coeffs for r in with_el.rows(3, 0)
-    ][0]
+    assert plain.rows(3, 0)[0].coeffs == with_el.rows(3, 0)[0].coeffs
     learned = make(heat_kwh_el_per_k=0.05, element_steps={1})
     base = make(heat_kwh_el_per_k=0.05)
     rl = [r for r in learned.rows(3, 0) if r.lower == r.upper]

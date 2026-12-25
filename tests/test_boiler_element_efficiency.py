@@ -141,7 +141,9 @@ def test_due_day_extra_energy_over_due_steps_only_and_in_check_draw(monkeypatch)
     with_run = _build(DUE_IN_HORIZON, monkeypatch, extra=1.6)
     no_run = _build(DUE_IN_HORIZON, monkeypatch, extra=0.0)
     due = r._legionella_due_steps(DUE_IN_HORIZON, T0, N)
-    diff = [a - b for a, b in zip(with_run.draw_kwh_th, no_run.draw_kwh_th)]
+    diff = [
+        a - b for a, b in zip(with_run.draw_kwh_th, no_run.draw_kwh_th, strict=True)
+    ]
     assert sum(diff) == pytest.approx(1.6 / BOILER_ELEMENT_EFFICIENCY)
     assert [i for i, d in enumerate(diff) if d > 0] == list(due)
     # by_step is computed on the draw that already includes the extra energy.
