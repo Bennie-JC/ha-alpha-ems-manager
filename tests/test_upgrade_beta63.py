@@ -112,7 +112,9 @@ async def test_every_options_page_opens_after_the_upgrade(
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": page}
         )
-        assert result["type"] is FlowResultType.FORM, (page, result)
+        # The rooms page is a menu (add, edit, remove) rather than a form.
+        expected = FlowResultType.MENU if page == "rooms" else FlowResultType.FORM
+        assert result["type"] is expected, (page, result)
         assert result["step_id"] == page
         opened.append(page)
         hass.config_entries.options.async_abort(result["flow_id"])

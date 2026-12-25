@@ -154,7 +154,8 @@
       "phase_voltages_incomplete": "Choose three different voltage sensors, one per phase, or leave all three empty.",
       "ev_min_soc_above_target": "The minimum state of charge cannot be higher than the target.",
       "ev_target_soc_above_limit": "The target state of charge cannot be higher than the car's charge limit.",
-      "ev_consumption_required": "Enter the consumption in kWh/100 km when you enter a distance."
+      "ev_consumption_required": "Enter the consumption in kWh/100 km when you enter a distance.",
+      "room_name_required": "Give the room a name."
     },
     "step": {
       "init": {
@@ -876,7 +877,8 @@
           "advanced": "Advanced: learned and overrides",
           "supplier_advanced": "Supplier: statutory values",
           "control_targets": "Advanced: control targets",
-          "dashboard_rebuild": "Advanced: rebuild dashboard"
+          "dashboard_rebuild": "Advanced: rebuild dashboard",
+          "rooms": "Advanced: rooms"
         }
       },
       "dashboard_rebuild": {
@@ -999,6 +1001,111 @@
           "clear_airco_indoor_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_weather_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_weather_fallback_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
+        }
+      },
+      "rooms": {
+        "title": "Rooms",
+        "description": "Manage the climate rooms: add a room, edit one or remove one.",
+        "menu_options": {
+          "room_add": "Add a room",
+          "room_edit": "Edit a room",
+          "room_remove": "Remove a room"
+        }
+      },
+      "room_add": {
+        "title": "Add a room",
+        "description": "A new room starts in shadow: it is observed and logged, nothing is sent to the airco.\n\n{origins}",
+        "data": {
+          "name": "Name",
+          "airco_entity": "Airco entity",
+          "temperature_sensor": "External temperature sensor",
+          "internal_sensor": "Internal sensor (optional)",
+          "presence_sensor": "Presence sensor",
+          "energy_meter": "Energy meter",
+          "comfort_temperature_c": "Comfort temperature",
+          "away_temperature_c": "Away temperature",
+          "day_profile": "Day profile",
+          "night_profile": "Night profile",
+          "mode": "Heating/cooling mode",
+          "stage": "Stage"
+        },
+        "data_description": {
+          "name": "Shown in lists and diagnostics.",
+          "airco_entity": "The climate entity of this room's airco.",
+          "temperature_sensor": "Room temperature measured outside the airco. Optional.",
+          "internal_sensor": "The airco's own sensor, used as a fallback. Optional.",
+          "presence_sensor": "Tells whether someone is in the room. Optional.",
+          "energy_meter": "The room's own meter, or one shared with other rooms. Optional.",
+          "comfort_temperature_c": "Target when the room is in use.",
+          "away_temperature_c": "Target when nobody is there.",
+          "day_profile": "Name of the daytime profile. Optional.",
+          "night_profile": "Name of the night-time profile. Optional.",
+          "mode": "Heat, cool or automatic.",
+          "stage": "Off, shadow (default) or active. Active still needs airco control allowed and mode active."
+        }
+      },
+      "room_edit": {
+        "title": "Edit which room?",
+        "description": "Pick the room to edit.\n\n{origins}",
+        "data": {
+          "room": "Room"
+        },
+        "data_description": {
+          "room": "Pick the room to edit."
+        }
+      },
+      "room_edit_details": {
+        "title": "Edit a room",
+        "description": "Change the room. Tick a clear box to drop an optional link.\n\n{origins}",
+        "data": {
+          "name": "Name",
+          "airco_entity": "Airco entity",
+          "temperature_sensor": "External temperature sensor",
+          "internal_sensor": "Internal sensor (optional)",
+          "presence_sensor": "Presence sensor",
+          "energy_meter": "Energy meter",
+          "comfort_temperature_c": "Comfort temperature",
+          "away_temperature_c": "Away temperature",
+          "day_profile": "Day profile",
+          "night_profile": "Night profile",
+          "mode": "Heating/cooling mode",
+          "stage": "Stage",
+          "clear_temperature_sensor": "Clear: External temperature sensor",
+          "clear_internal_sensor": "Clear: Internal sensor (optional)",
+          "clear_presence_sensor": "Clear: Presence sensor",
+          "clear_energy_meter": "Clear: Energy meter",
+          "clear_day_profile": "Clear: Day profile",
+          "clear_night_profile": "Clear: Night profile"
+        },
+        "data_description": {
+          "name": "Shown in lists and diagnostics.",
+          "airco_entity": "The climate entity of this room's airco.",
+          "temperature_sensor": "Room temperature measured outside the airco. Optional.",
+          "internal_sensor": "The airco's own sensor, used as a fallback. Optional.",
+          "presence_sensor": "Tells whether someone is in the room. Optional.",
+          "energy_meter": "The room's own meter, or one shared with other rooms. Optional.",
+          "comfort_temperature_c": "Target when the room is in use.",
+          "away_temperature_c": "Target when nobody is there.",
+          "day_profile": "Name of the daytime profile. Optional.",
+          "night_profile": "Name of the night-time profile. Optional.",
+          "mode": "Heat, cool or automatic.",
+          "stage": "Off, shadow (default) or active. Active still needs airco control allowed and mode active.",
+          "clear_temperature_sensor": "Clear: External temperature sensor.",
+          "clear_internal_sensor": "Clear: Internal sensor (optional).",
+          "clear_presence_sensor": "Clear: Presence sensor.",
+          "clear_energy_meter": "Clear: Energy meter.",
+          "clear_day_profile": "Clear: Day profile.",
+          "clear_night_profile": "Clear: Night profile."
+        }
+      },
+      "room_remove": {
+        "title": "Remove a room",
+        "description": "Pick the room to remove. Other options, including the airco device list, stay as they are.\n\n{origins}",
+        "data": {
+          "room": "Room"
+        },
+        "data_description": {
+          "room": "Pick the room to remove. Other options, including the airco device list, stay as they are."
         }
       }
     }
@@ -1159,6 +1266,20 @@
         "off": "Off",
         "trial": "Trial",
         "active": "Live"
+      }
+    },
+    "room_mode": {
+      "options": {
+        "auto": "Automatic",
+        "heat": "Heating",
+        "cool": "Cooling"
+      }
+    },
+    "room_stage": {
+      "options": {
+        "off": "Off",
+        "shadow": "Shadow (record only)",
+        "active": "Active"
       }
     }
   },
