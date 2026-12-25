@@ -72,6 +72,16 @@ and is not touched by an update. Your settings are kept too.
 After an update it is worth reading the release notes: occasionally the meaning of a
 published value changes, or a new setting appears.
 
+### Updates through HACS
+
+This integration has no update entity of its own: the "update available" notice comes
+from HACS. HACS offers only the latest *full* release unless you enable showing
+pre-releases, and GitHub never marks a pre-release as Latest. So every release must be
+published as a full release (the `release.yml` default, `prerelease=false`), or an
+existing pre-release must be promoted by running `release.yml` with
+`promote_existing=true` and its `version`. Otherwise HACS keeps naming an older full
+release as latest and can offer a downgrade.
+
 ---
 
 ## Upgrading from 0.1.0
