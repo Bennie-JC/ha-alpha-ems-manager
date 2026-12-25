@@ -267,3 +267,56 @@ def test_start_at_floor_is_unchanged_by_the_window():
 def test_soc_below_zero_is_rejected():
     with pytest.raises(ValueError, match=r"soc0_kwh must lie"):
         m.build_and_solve(_below(soc0_kwh=-0.5))
+
+
+# --- rounding tolerance: a sub-point gap is not a shortfall (#4122) ----------
+
+
+def _tolerance_problem(soc_pct: float) -> Problem:
+    # Rounded floor 41 % of a synthetic 10 kWh pack, as for a 40 % reserve.
+    p = _shortfall_problem(recovery_floor_frac=(0.41,) * N)
+    return dataclasses.replace(p, soc0_kwh=soc_pct / 100.0 * 10.0)
+
+
+def test_gap_inside_rounding_tolerance_is_no_shortfall():
+    assert m.recovery_shortfall_kwh(_tolerance_problem(40.4)) == 0.0
+
+
+def test_real_shortfall_is_recovered_in_full():
+    assert m.recovery_shortfall_kwh(_tolerance_problem(39.5)) == pytest.approx(0.15)
+
+
+def test_tolerance_boundary_is_exclusive_of_the_gap():
+    # gap exactly 1 point of capacity -> 0.0; just above -> the full gap.
+    assert m.recovery_shortfall_kwh(_tolerance_problem(40.0)) == 0.0
+    assert m.recovery_shortfall_kwh(_tolerance_problem(39.9)) == pytest.approx(0.11)
+
+
+def _solve_like_runtime(soc_pct: float):
+    """Size the budget as ``emergency_reserve/runtime.py`` does, then solve."""
+    p = _tolerance_problem(soc_pct)
+    p = dataclasses.replace(
+        p,
+        emergency_floor_frac=(0.41,) * N,
+        recovery_grid_charge_kwh=m.recovery_shortfall_kwh(p),
+        load_kwh=[0.0] * N,
+        import_price=[0.4, 0.4, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4],
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    return p, raw
+
+
+def test_no_recovery_buy_is_planned_inside_the_tolerance():
+    p, raw = _solve_like_runtime(40.4)
+    assert p.recovery_grid_charge_kwh == 0.0
+    assert not m._recovery_open(p)
+    assert float(raw.charge_ac_kwh.max()) < 1e-9
+
+
+def test_recovery_buy_is_planned_for_a_real_shortfall():
+    p, raw = _solve_like_runtime(39.5)
+    assert p.recovery_grid_charge_kwh == pytest.approx(0.15)
+    assert m._recovery_open(p)
+    assert float(raw.charge_ac_kwh.sum()) > 1e-6
+    assert raw.soc_kwh[-1] > 3.95 + 1e-3
