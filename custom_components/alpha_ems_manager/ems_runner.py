@@ -873,6 +873,8 @@ def _boiler_build(
     for i in due_steps:
         draw[i] += extra_th / len(due_steps)
     check_draw = (draw + full[horizon_steps:])[:BOILER_LEGIONELLA_CHECK_STEPS]
+    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
+    loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
     configured_power = power
     power = boiler_effective_power_kw(coordinator, configured_power)
 
@@ -891,7 +893,7 @@ def _boiler_build(
             step_hours=STEP_H,
             power_max_kw=power_kw,
             volume_l=volume,
-            loss_per_step=BOILER_LOSS_PER_STEP,
+            loss_per_step=loss_per_step,
             t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
             draw_kwh_th=check_draw,
             element_steps=check_element,
@@ -931,14 +933,13 @@ def _boiler_build(
             for i in range(horizon_steps)
         )
     )
-    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
         t_min_c=t_min,
         t_max_c=t_max,
         start_temp_c=start,
-        loss_per_step=BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss,
+        loss_per_step=loss_per_step,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
