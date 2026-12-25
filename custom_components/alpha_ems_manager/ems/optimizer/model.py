@@ -232,6 +232,11 @@ class Problem:
     # load_forecast_short) and whether day+2 PV fed the plan.
     horizon_limit_reason: str = "none"
     day2_pv_used: bool = False
+    # One flag per step: True limits the battery discharge of that step to the
+    # house load without the flexible loads (``load_kwh``). Set by the joint
+    # builder for the steps where the EV can charge; None (default) adds no row.
+    # Only lowers discharge: reserve floors and the inverter cutoff are untouched.
+    discharge_house_only_steps: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +278,9 @@ class RawSolution:
     # Shortfall (kWh) left at the end of the recovery window; 0.0 when the
     # floor is reached or no window applies.
     recovery_slack_kwh: float = 0.0
+    # LP cost per load name plus "battery" (EUR); empty without loads. See
+    # ``_per_load_costs`` for the allocation rule.
+    per_load_eur: dict[str, float] = field(default_factory=dict)
     # Unmet soft comfort energy (kWh) per load name; empty without requirements.
     comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
 
@@ -765,6 +773,53 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     }
 
 
+def _per_load_costs(
+    problem: Problem,
+    idx: dict,
+    x: np.ndarray,
+    terms: dict[str, np.ndarray],
+    cost: np.ndarray,
+) -> dict[str, float]:
+    """LP cost per load name and for the battery; empty without loads.
+
+    A load gets its own column cost (price penalties) and its comfort-slack
+    penalty, plus its pro-rata share of the grid import cost per step (its
+    draw over the AC supply import + PV used + battery discharge, priced at
+    the quarter price). The battery gets the same import share for its
+    charging plus wear, grid-charge margin and terminal value. Export revenue
+    and the rest of the import stay with the house (the remainder in
+    ``PlanResult``).
+    """
+    if not problem.loads:
+        return {}
+    imp = x[idx["import"]]
+    supply = imp + x[idx["pv_used"]] + x[idx["discharge_ac"]].sum(axis=0)
+    safe = np.where(supply > 1e-9, supply, 1.0)
+    import_cost = imp * np.asarray(problem.import_price, dtype=float)
+
+    def share(draw: np.ndarray) -> float:
+        frac = np.clip(np.where(supply > 1e-9, draw / safe, 0.0), 0.0, 1.0)
+        return float(frac @ import_cost)
+
+    out: dict[str, float] = {}
+    for load in problem.loads:
+        cols = idx[_load_key(load)]
+        draw = np.maximum(
+            np.asarray(load.contribution_kwh(list(x[cols])), dtype=float), 0.0
+        )
+        out[load.spec.name] = float(cost[cols] @ x[cols]) + share(draw)
+    for k, req in enumerate(problem.comfort):
+        if req.load in out:
+            out[req.load] += float(req.slack_eur_per_kwh * x[idx["comfort_slack"][k]])
+    out["battery"] = (
+        share(x[idx["charge_ac"]].sum(axis=0))
+        + float(terms["wear"] @ x)
+        + float(terms["margin"] @ x)
+        + float(terms["terminal"] @ x)
+    )
+    return out
+
+
 def _add_phase_rows(h, problem: Problem, idx: dict, load_coeffs: list) -> None:
     """Per phase and step: load power + household base load <= phase limit."""
     limits = problem.phase_limit_kw
@@ -945,6 +1000,11 @@ def build_and_solve(
         price = getattr(load, "costs", None)
         if price is not None:
             cost[idx[_load_key(load)]] += np.asarray(price(n), dtype=float)
+        priced = getattr(load, "price_costs", None)
+        if priced is not None:
+            cost[idx[_load_key(load)]] += np.asarray(
+                priced(n, problem.import_price), dtype=float
+            )
 
     cost[idx["recovery_slack"]] = slack_price
     for k, req in enumerate(problem.comfort):
@@ -985,6 +1045,16 @@ def build_and_solve(
                     cols.append(int(c))
                     vals.append(float(coef[j, t]))
         h.addRow(-load[t], -load[t], len(cols), cols, vals)
+        if (
+            problem.discharge_house_only_steps is not None
+            and t < len(problem.discharge_house_only_steps)
+            and problem.discharge_house_only_steps[t]
+        ):
+            # EV quarter: discharge <= house load without the EV (rhs >= 0, so
+            # the row never makes the problem infeasible; import covers the EV)
+            h.addRow(
+                -inf, max(float(load[t]), 0.0), len(dcols), dcols, [1.0] * len(dcols)
+            )
         if problem.hurdle_eur_kwh > 0 or not step_grid_ok[t] or flagged[t] or recovery:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
@@ -1189,6 +1259,7 @@ def build_and_solve(
         curtailed_kwh=x[idx["curtail"]],
         forced_spill_kwh=x[idx["spill"]],
         term_values={k: float(v @ x) for k, v in terms.items()},
+        per_load_eur=_per_load_costs(problem, idx, x, terms, cost),
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
         soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
         load_kw={

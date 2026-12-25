@@ -1,0 +1,200 @@
+"""``boiler_plan`` diagnostics: why the plan holds no boiler row (#3847)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from custom_components.alpha_ems_manager import ems_runner as r
+from custom_components.alpha_ems_manager.const import (
+    CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_BOILER_VOLUME_L,
+)
+from custom_components.alpha_ems_manager.diagnostics import _boiler_plan_report
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+from .test_ems_shadow_runner import (  # noqa: F401
+    NOW,
+    _coordinator,
+    _view,
+    no_registry_cache,
+)
+
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs", "no_registry_cache")
+
+ON = {CONF_BOILER_PLANNING_ENABLED: True}
+SIGNAL = {**ON, CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank"}
+INVALID = {**ON, r.CONF_BOILER_T_MIN_C: 80.0, r.CONF_BOILER_T_MAX_C: 40.0}
+UNREACHABLE = {
+    **SIGNAL,
+    r.CONF_BOILER_POWER_MAX_KW: r.MIN_BOILER_POWER_MAX_KW,
+    CONF_BOILER_VOLUME_L: r.MAX_BOILER_VOLUME_L,
+}
+NUMERIC = ("rows", "first_quarter", "last_quarter", "planned_kwh")
+
+
+def _plan(count: int, boiler: list[float] | None) -> SimpleNamespace:
+    step = SimpleNamespace(import_kwh=0.0, export_kwh=0.0)
+    loads = {} if boiler is None else {"boiler_buffer": boiler}
+    return SimpleNamespace(steps=(step,) * count, loads=loads)
+
+
+def _coord(options: dict, boiler=None, solver=None):
+    coord = _coordinator(solver or (lambda p, s: _plan(p.steps, boiler)))
+    coord.entry.options = options
+    coord.hass.states = SimpleNamespace(
+        get=lambda eid: (
+            SimpleNamespace(state="30.0", attributes={})
+            if eid == "sensor.tank"
+            else None
+        )
+    )
+    return coord
+
+
+def _solve(coord) -> None:
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_tracker(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.assets.boiler_legionella import (
+        LegionellaTracker,
+    )
+
+    monkeypatch.setattr(r, "_legionella_tracker", LegionellaTracker())
+
+
+@pytest.mark.parametrize(
+    ("options", "state", "reason"),
+    [
+        ({}, "off", "planning_off"),
+        (INVALID, "invalid_options", "invalid_options"),
+        (ON, "no_temperature_signal", "no_temperature_signal"),
+        (UNREACHABLE, "legionella_unreachable", "legionella_unreachable"),
+        (SIGNAL, "active", "no_solve_yet"),
+    ],
+)
+def test_each_planning_state_gives_its_own_state_and_reason(
+    options, state, reason
+) -> None:
+    block = _boiler_plan_report(_coord(options))
+    assert block["state"] == state
+    assert block["reason"] == reason
+    assert all(block[k] is None for k in NUMERIC)
+    assert block["solver_status"] is None
+
+
+def test_active_plan_with_rows_is_planned_through_the_real_solve() -> None:
+    coord = _coord(SIGNAL, boiler=[0.0, 2.0, 2.0, 0.0] + [0.0] * 92)
+    _solve(coord)
+    block = _boiler_plan_report(coord)
+    assert block["state"] == "active"
+    assert block["reason"] == "planned"
+    assert block["rows"] == 2
+    assert block["planned_kwh"] == pytest.approx(1.0)
+    assert block["solver_status"] == "ok"
+    assert block["first_quarter"] < block["last_quarter"]
+    json.dumps(block)
+
+
+def test_plan_without_boiler_row_is_zero_rows_with_none_numbers() -> None:
+    for boiler in (None, [0.0] * 96):
+        coord = _coord(SIGNAL, boiler=boiler)
+        _solve(coord)
+        block = _boiler_plan_report(coord)
+        assert block["reason"] == "zero_rows"
+        assert block["solver_status"] == "ok"
+        assert all(block[k] is None for k in NUMERIC)
+
+
+def test_failed_solve_is_solver_failed_with_none_numbers() -> None:
+    def boom(problem, seconds):
+        raise RuntimeError("no solution")
+
+    coord = _coord(SIGNAL, solver=boom)
+    _solve(coord)
+    block = _boiler_plan_report(coord)
+    assert block["reason"] == "solver_failed"
+    assert block["solver_status"] not in (None, "ok")
+    assert all(block[k] is None for k in NUMERIC)
+
+
+def test_planning_state_wins_over_a_stored_summary() -> None:
+    coord = _coord(SIGNAL, boiler=[2.0] * 96)
+    _solve(coord)
+    coord.entry.options = {}
+    assert _boiler_plan_report(coord)["reason"] == "planning_off"
+    assert _boiler_plan_report(coord)["rows"] is None
+
+
+def test_accessor_returns_a_copy_and_block_has_no_entity_id() -> None:
+    coord = _coord(SIGNAL, boiler=[2.0] * 96)
+    _solve(coord)
+    copy = coord.ems_shadow.last_boiler_plan_summary()
+    copy["rows"] = -1
+    assert coord.ems_shadow.last_boiler_plan_summary()["rows"] == 96
+    assert r.ShadowRunner().last_boiler_plan_summary() == {}
+    text = json.dumps(_boiler_plan_report(coord))
+    assert "sensor." not in text and "tank" not in text
+
+
+def test_runner_without_solve_loop_is_no_solve_yet() -> None:
+    coord = _coord(SIGNAL)
+    coord.ems_shadow = None
+    assert _boiler_plan_report(coord)["reason"] == "no_solve_yet"
+
+
+def _settlement(planned: float, measured: float) -> dict:
+    return {
+        "planned_kwh": planned,
+        "measured_kwh": measured,
+        "planned_eur": planned * 0.2,
+        "measured_eur": measured * 0.2,
+        "delta_kwh": measured - planned,
+        "delta_eur": (measured - planned) * 0.2,
+        "overlap_kwh": min(planned, measured),
+        "coverage": 1.0,
+        "reference": "reference_measured",
+    }
+
+
+def _with_store(coord, rows: dict):
+    days = sorted(rows)
+    coord.finance_day_store = SimpleNamespace(
+        days=lambda: days, get_row=lambda d: rows.get(d)
+    )
+    return coord
+
+
+def test_settlement_7d_averages_only_days_with_coverage() -> None:
+    rows = {
+        f"2026-12-0{i}": {"boiler_settlement": _settlement(2.0, 3.0)} for i in (1, 2)
+    }
+    rows["2026-12-03"] = {"boiler_settlement": None}
+    rows["2026-12-04"] = {}
+    coord = _with_store(_coord(SIGNAL), rows)
+    block = _boiler_plan_report(coord)["settlement_7d"]
+    assert block["days_with_coverage"] == 2
+    assert block["planned_kwh_avg"] == pytest.approx(2.0)
+    assert block["measured_kwh_avg"] == pytest.approx(3.0)
+    assert block["delta_eur_avg"] == pytest.approx(0.2)
+    assert block["overlap_kwh_avg"] == pytest.approx(2.0)
+    assert "saving" not in json.dumps(block)
+
+
+def test_settlement_7d_window_is_last_seven_days_and_none_without_data() -> None:
+    rows = {
+        f"2026-12-{i:02d}": {"boiler_settlement": _settlement(1.0 + i, 1.0)}
+        for i in range(1, 10)
+    }
+    block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    assert block["days_with_coverage"] == 7
+    assert block["planned_kwh_avg"] == pytest.approx(1.0 + 6.0)
+    empty = _boiler_plan_report(_coord(SIGNAL))["settlement_7d"]
+    assert empty["days_with_coverage"] == 0
+    assert empty["planned_kwh_avg"] is None and empty["delta_eur_avg"] is None

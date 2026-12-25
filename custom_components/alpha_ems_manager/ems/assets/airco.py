@@ -93,6 +93,11 @@ class AircoLoad:
     cool_allowed: tuple[bool, ...] | None = None
     # Optional per-step additive gain (degrees C per step), e.g. solar gain.
     gain_c: tuple[float, ...] | None = None
+    # Optional per-step comfort band (one entry per step); when set it replaces
+    # the scalar ``t_min_c``/``t_max_c``. The band of step ``t`` bounds the
+    # temperature at the end of that step; the start state uses step 0's band.
+    t_min_by_step: tuple[float, ...] | None = None
+    t_max_by_step: tuple[float, ...] | None = None
     spec: LoadSpec = field(init=False)
     cop_heat: tuple[float, ...] = field(init=False)
     cop_cool: tuple[float, ...] = field(init=False)
@@ -132,6 +137,22 @@ class AircoLoad:
             object.__setattr__(self, "gain_c", gain)
         for nm in ("start_temp_c", "a", "b", "c", "t_min_c", "t_max_c"):
             _finite(nm, getattr(self, nm))
+        if (self.t_min_by_step is None) != (self.t_max_by_step is None):
+            raise ValueError("t_min_by_step and t_max_by_step go together")
+        if self.t_min_by_step is not None and self.t_max_by_step is not None:
+            lows = tuple(self.t_min_by_step)
+            highs = tuple(self.t_max_by_step)
+            for nm, band in (("t_min_by_step", lows), ("t_max_by_step", highs)):
+                if len(band) != self.steps:
+                    raise ValueError(
+                        f"{nm} must have {self.steps} entries, got {len(band)}"
+                    )
+                for i, v in enumerate(band):
+                    _finite(f"{nm}[{i}]", v)
+            if any(lo > hi for lo, hi in zip(lows, highs, strict=True)):
+                raise ValueError("t_min_by_step must be <= t_max_by_step")
+            object.__setattr__(self, "t_min_by_step", lows)
+            object.__setattr__(self, "t_max_by_step", highs)
         _finite("slack_penalty_eur_per_c", self.slack_penalty_eur_per_c)
         if self.t_min_c > self.t_max_c:
             raise ValueError("t_min_c must be <= t_max_c")
@@ -216,8 +237,12 @@ class AircoLoad:
             )
         for t in range(n + 1):
             cols = (offset + self._temp(n, t), offset + self._slack(n, t))
-            rows.append(LoadRow(cols, (1.0, 1.0), self.t_min_c, float("inf")))
-            rows.append(LoadRow(cols, (1.0, -1.0), -float("inf"), self.t_max_c))
+            lo, hi = self.t_min_c, self.t_max_c
+            if self.t_min_by_step is not None and self.t_max_by_step is not None:
+                k = max(t - 1, 0)
+                lo, hi = self.t_min_by_step[k], self.t_max_by_step[k]
+            rows.append(LoadRow(cols, (1.0, 1.0), lo, float("inf")))
+            rows.append(LoadRow(cols, (1.0, -1.0), -float("inf"), hi))
         return rows
 
     def costs(self, n: int) -> list[float]:

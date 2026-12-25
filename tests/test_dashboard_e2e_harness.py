@@ -414,7 +414,6 @@ def test_view_title_comes_from_the_title_table() -> None:
 def test_both_scenarios_enable_the_plan_inputs() -> None:
     for scenario in expect.SCENARIOS:
         options = seed.entry_options(scenario)
-        assert options["own_price_source_enabled"] is True
         assert options["use_pv_forecast"] is True
 
 
@@ -715,7 +714,6 @@ def test_write_scenario_leaves_the_price_service_no_source_to_call() -> None:
     from custom_components.alpha_ems_manager.ems_price_service import PriceService
 
     options = seed.entry_options(seed.WRITE_SCENARIO)
-    assert options["own_price_source_enabled"] is True
     order = _price_source_order(options["own_price_source_order"])
     # The seeded order is accepted as is (not replaced by the networked default)
     # and, without an ENTSO-E token, resolves to no source at all.

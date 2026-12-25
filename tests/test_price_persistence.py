@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -40,6 +41,9 @@ from .forecast_helpers import NORMAL, local, refresh_at
 from .frank_capture import synthetic_block, synthetic_day
 from .test_frank_contract import build
 from .test_price_capability import TOMORROW, drive
+
+pytestmark = pytest.mark.usefixtures("supplier_price_path")
+
 
 ISSUED = datetime(2026, 8, 19, 9, 5, tzinfo=UTC)
 

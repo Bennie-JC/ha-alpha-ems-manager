@@ -30,6 +30,8 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.realized import _basis_map
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("supplier_price_path")
+
 
 def test_the_seventh_word_separates_a_forecast_from_a_valuation() -> None:
     """**``planner_derived`` was carrying two different claims.**

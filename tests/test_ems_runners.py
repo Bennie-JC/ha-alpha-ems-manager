@@ -38,10 +38,8 @@ LIGHT_JOBS = {
     ("ems-ng-highspy-smoke.yml", "impact"),
     ("ems-ng-highspy-smoke.yml", "gate"),
 }
-# The aarch64 musl smoke test needs a GitHub-hosted arm64 runner (the pool has
-# none); it runs only on release events (PR to main, push, dispatch) and no
-# untrusted fork code with secrets (permissions: contents read).
-ARM_RUNNER = "ubuntu-24.04-arm"
+# No arm runner is used anywhere (W14): the aarch64 install path is checked
+# statically by scripts/aarch64_wheel_check.py on the guarded pool.
 POOL = '${{ fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment"}
 
@@ -80,7 +78,7 @@ def check_workflow(wf: dict, filename: str = "") -> list[str]:
             problems.append(f"{name}: no runs-on")
             continue
         runs_on = _norm(job["runs-on"])
-        allowed = {_norm(GUARD), _norm(ARM_RUNNER)}
+        allowed = {_norm(GUARD)}
         if not has_pr:
             allowed.add(_norm(POOL))
         if (filename, name) in LIGHT_JOBS:
@@ -141,7 +139,7 @@ def test_guard_in_real_workflows_is_the_exact_expression():
         for name, job in _load(path)["jobs"].items():
             if str(job.get("uses", "")).startswith("./"):
                 continue  # local reusable-workflow call: the callee carries runs-on
-            allowed = {_norm(GUARD), _norm(ARM_RUNNER)}
+            allowed = {_norm(GUARD)}
             if (path.name, name) in LIGHT_JOBS:
                 allowed.add(_norm(LIGHT_GUARD))
             assert _norm(job["runs-on"]) in allowed, f"{path.name}:{name}"
@@ -497,24 +495,12 @@ PROGRAMME_BRANCHES = (
 )
 
 
-def test_arm_jobs_are_not_reachable_from_programme_branch_prs():
-    # There is no aarch64 pool (W14 exception): ARM jobs run on GitHub-hosted
-    # runners, so only release events may reach them.
-    seen = 0
+def test_no_workflow_has_an_arm_job_and_the_wheel_check_jobs_exist():
     for path in WORKFLOW_FILES:
-        wf = _load(path)
-        if not _arm_jobs(wf):
-            continue
-        seen += 1
-        for pattern in _pull_request_branches(wf):
-            for branch in PROGRAMME_BRANCHES:
-                assert not _branch_pattern_matches(pattern, branch), path.name
-    assert seen == 2  # ci.yml and ems-ng-highspy-smoke.yml
-
-
-def test_arm_runner_is_used_only_by_the_allow_listed_workflows():
-    users = {p.name for p in WORKFLOW_FILES if _arm_jobs(_load(p))}
-    assert users == {"ci.yml", "ems-ng-highspy-smoke.yml"}
+        assert _arm_jobs(_load(path)) == [], path.name
+    jobs = {p.name: set(_load(p)["jobs"]) for p in WORKFLOW_FILES}
+    assert "aarch64_wheel_check" in jobs["ci.yml"]
+    assert "aarch64-wheel-check" in jobs["ems-ng-highspy-smoke.yml"]
 
 
 def test_branch_pattern_matcher():

@@ -133,6 +133,10 @@ staan tot Alpha EMS een nieuwe waarde schrijft.
 - Stopt Home Assistant zonder nette unload, of laadt de integratie niet, dan wordt er niets
   geschreven en blijft de verhoging staan tot Alpha EMS weer draait en het niveau schrijft.
 
+## Boilersetpoint tijdens een netuitval
+
+Terwijl de planner tijdens een netuitval is opgeschort, krijgt de boiler geen nieuwe geplande setpoints. Als de EMS het laatst een setpoint boven het basissetpoint schreef, draait de gebruikelijke terugval na een uur nog steeds: één schrijfactie terug naar het basissetpoint, nooit hoger en nooit boven 60 °C. Dezelfde poorten gelden als bij elke boilerschrijfactie (toestemming, regelmodus, eigenaarschap, capaciteit). Er wordt niets geschreven als de EMS niets schreef of het uur nog niet voorbij is.
+
 ## Standaard schaduw
 
 De schaduwstand staat standaard aan. In de schaduwstand herkent Alpha EMS een storing,

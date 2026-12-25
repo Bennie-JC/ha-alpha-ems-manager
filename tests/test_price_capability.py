@@ -76,6 +76,9 @@ from .frank_capture import (
 )
 from .live_capability import assert_charge_only_capability
 
+pytestmark = pytest.mark.usefixtures("supplier_price_path")
+
+
 TOMORROW = NORMAL + timedelta(days=1)
 
 
@@ -913,6 +916,9 @@ class _OwnStore:
 
 
 def _lead_with_own_store(coordinator, price: float = 0.10) -> None:
+    from types import SimpleNamespace
+
+    coordinator.price_service = SimpleNamespace(sources=(), last_status=None)
     days = [
         build_price_day(d, "nordpool", dict.fromkeys(market_day_quarters(d), price), [])
         for d in (NORMAL, TOMORROW)

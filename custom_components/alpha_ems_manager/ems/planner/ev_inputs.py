@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -30,6 +30,7 @@ from ..ev.need import required_energy_kwh
 REASON_DISABLED = "disabled"
 REASON_STATE_UNKNOWN = "state_unknown"
 REASON_NOT_CONNECTED = "not_connected"
+REASON_AWAITING_AUTHORIZATION = "awaiting_authorization"
 REASON_CAPPED = "capped"
 REASON_CHARGE_NOW_PARTIAL = "charge_now_partial"
 
@@ -54,6 +55,11 @@ _STEP = timedelta(minutes=15)
 DEFAULT_MIN_CURRENT_A = 6.0
 DEFAULT_VOLTS = 230.0
 DEFAULT_PHASES = 3
+DEFAULT_MAX_CURRENT_A = 16.0
+
+#: The plan horizon starts at plug-in and lasts this long unless a departure
+#: time shortens it.
+PLAN_HORIZON = timedelta(hours=24)
 
 
 def charger_power_kw(
@@ -78,12 +84,17 @@ class EvState:
     power_health: str | None = None
     #: Median of the recent measured car power (kW) while a session runs.
     power_median_kw: float | None = None
+    #: The EMS itself wrote a charger limit below the configured maximum, so the
+    #: measured power says nothing about what the car can take.
+    limit_lowered_by_ems: bool = False
     energy_kwh: float | None = None
     energy_health: str | None = None
     #: Manual "charge now": reach the target as soon as possible (see below).
     charge_now: bool = False
     #: Option key that decided ``connected`` (diagnostics), else None.
     connected_source: str | None = None
+    #: The status word is ``awaiting_authorization``: plugged in, not charging.
+    awaiting_authorization: bool = False
     #: Age of the SoC reading in minutes (from ``last_changed``), else None.
     soc_age_min: float | None = None
     #: Where ``soc_age_min`` came from: ``car`` (the age entity) or
@@ -98,6 +109,11 @@ class EvState:
     running_since: datetime | None = None
     #: Grid kWh delivered by the running session since the SoC reading.
     delivered_kwh: float = 0.0
+    #: When the car was first seen connected in this plug-in (runner), else None.
+    connected_since: datetime | None = None
+    #: The car's own charge limit in percent (0-100, normalised by the runner)
+    #: from ``ev_charge_limit_entity``; None when unset or unreadable.
+    car_limit: float | None = None
 
 
 @dataclass(frozen=True)
@@ -113,18 +129,46 @@ class EvInputs:
     window_source: str = ev_c.WINDOW_SOURCE_NONE
     #: Grid kWh per SoC point behind a SoC need (learned or modelled), else ``None``.
     need_kwh_per_pct: float | None = None
+    #: Where the target SoC came from (``ems.ev.const.TARGET_SOURCE_*``).
+    target_source: str | None = None
+
+
+def resolve_target_soc(
+    options: Mapping[str, Any], state: EvState
+) -> tuple[Any, str, str | None]:
+    """The target SoC (fraction), its source and the reason it fell back.
+
+    ``ev_target_soc_override`` true: the stored ``ev_target_soc``. Else a
+    readable car limit (``ev_charge_limit_entity``). Else the stored target; a
+    configured but unreadable entity then gives ``car_limit_unavailable``. The
+    ``ev_charge_limit`` cap is applied afterwards by the need model.
+    """
+    stored = options.get(ev_c.CONF_EV_TARGET_SOC, ev_c.DEFAULT_EV_TARGET_SOC)
+    if options.get(ev_c.CONF_EV_TARGET_SOC_OVERRIDE) is True:
+        return stored, ev_c.TARGET_SOURCE_OVERRIDE, None
+    if not options.get(ev_c.CONF_EV_CHARGE_LIMIT_ENTITY):
+        return stored, ev_c.TARGET_SOURCE_OPTION, None
+    limit = _number(state.car_limit)
+    if limit is None or not 0.0 < limit <= 100.0:
+        return stored, ev_c.TARGET_SOURCE_OPTION, ev_c.REASON_CAR_LIMIT_UNAVAILABLE
+    return limit / 100.0, ev_c.TARGET_SOURCE_CAR_LIMIT, None
 
 
 def effective_power_max_w(
-    options_max_w: float, min_w: float, median_kw: float | None
+    options_max_w: float,
+    min_w: float,
+    median_kw: float | None,
+    limit_lowered_by_ems: bool = False,
 ) -> tuple[float, str]:
     """Per-step maximum (W) and its source: ``option`` or ``measured``.
 
     A usable median caps the option but never goes below ``min_w``; the option
-    is never exceeded.
+    is never exceeded. When the EMS lowered the charger limit itself the median
+    is ignored (it would only reflect our own limit): the option applies.
     """
     if (
-        median_kw is None
+        limit_lowered_by_ems
+        or median_kw is None
         or isinstance(median_kw, bool)
         or not math.isfinite(median_kw)
         or median_kw <= 0
@@ -171,6 +215,29 @@ def departure_step(
     first = now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % step
     delta = local.astimezone(UTC) - first
     return max(0, min(steps, math.ceil(delta / step)))
+
+
+def horizon_steps(
+    now: datetime,
+    connected_since: datetime | None,
+    departure_steps: int | None,
+    steps: int,
+    step: timedelta = _STEP,
+) -> int:
+    """Plan horizon in steps: 24 h from plug-in, shortened by a departure.
+
+    ``connected_since`` unknown means the first observed cycle (``now``). The
+    result is at least one step (a car plugged in for over 24 h keeps a
+    one-step plan) and never longer than ``steps``; a departure only shortens.
+    """
+    start = connected_since if connected_since is not None else now
+    now_utc = now.astimezone(UTC)
+    first = now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % step
+    end = (start.astimezone(UTC) + PLAN_HORIZON - first) / step
+    horizon = max(1, min(steps, math.ceil(end - 1e-9)))
+    if departure_steps is not None:
+        horizon = min(horizon, max(1, departure_steps))
+    return horizon
 
 
 def window_mask(
@@ -232,6 +299,37 @@ def _soc_fraction(
     return state.soc / 100.0, None
 
 
+def _unknown_soc_fallback_kwh(
+    options: Mapping[str, Any],
+    state: EvState,
+    now: datetime,
+    soc_reason: str | None,
+    target_soc: Any,
+) -> float | None:
+    """Energy (kWh) of the minimum-target fallback, or ``None`` when not active.
+
+    Active only when the option is set, the SoC is stale or missing, the battery
+    size is known and the wait after plug-in has passed. The car is then assumed
+    empty and planned up to the minimum target (an upper bound on the need).
+    """
+    if soc_reason not in (ev_c.REASON_SOC_STALE, ev_c.REASON_SOC_UNAVAILABLE):
+        return None
+    target = _number(options.get(ev_c.CONF_EV_UNKNOWN_SOC_MIN_TARGET))
+    battery = _number(options.get(ev_c.CONF_EV_BATTERY_KWH))
+    if target is None or not 0 < target <= 1 or battery is None or battery <= 0:
+        return None
+    wait = _number(options.get(ev_c.CONF_EV_UNKNOWN_SOC_WAIT_MIN))
+    if wait is None or wait < 0:
+        wait = ev_c.DEFAULT_EV_UNKNOWN_SOC_WAIT_MIN
+    since = state.connected_since
+    if since is None or (now - since).total_seconds() < wait * 60.0:
+        return None
+    limit = _number(target_soc)
+    if limit is None:
+        limit = ev_c.DEFAULT_EV_TARGET_SOC
+    return min(target, limit) * battery
+
+
 def ev_spec_from_state(
     options: Mapping[str, Any],
     state: EvState | None,
@@ -252,22 +350,32 @@ def ev_spec_from_state(
         return EvInputs(None, REASON_STATE_UNKNOWN)
     if not state.connected:
         return EvInputs(None, REASON_NOT_CONNECTED)
+    if state.awaiting_authorization:
+        return EvInputs(None, REASON_AWAITING_AUTHORIZATION)
     from ..ev.departure import next_departure
 
-    dep_steps = next_departure(
-        now, _weekday_times(options), steps, timedelta(hours=step_hours)
+    step = timedelta(hours=step_hours)
+    dep_steps = horizon_steps(
+        now,
+        state.connected_since,
+        next_departure(now, _weekday_times(options), steps, step),
+        steps,
+        step,
     )
+    # Power settings are optional: unset falls back to the charger default
+    # (6 A x 3 phases minimum, 16 A x 3 phases maximum); a set but invalid
+    # value is still an unknown state.
     p_min = _number(options.get(KEY_POWER_MIN_W))
     p_max = _number(options.get(KEY_POWER_MAX_W))
-    if (
-        dep_steps is None
-        or p_min is None
-        or p_max is None
-        or p_min < 0
-        or p_max < p_min
-    ):
+    if p_min is None and options.get(KEY_POWER_MIN_W) is None:
+        p_min = charger_power_kw() * 1000.0
+    if p_max is None and options.get(KEY_POWER_MAX_W) is None:
+        p_max = max(charger_power_kw(DEFAULT_MAX_CURRENT_A) * 1000.0, p_min or 0.0)
+    if p_min is None or p_max is None or p_min < 0 or p_max < p_min:
         return EvInputs(None, REASON_STATE_UNKNOWN)
-    p_max, cap_source = effective_power_max_w(p_max, p_min, state.power_median_kw)
+    p_max, cap_source = effective_power_max_w(
+        p_max, p_min, state.power_median_kw, state.limit_lowered_by_ems
+    )
     limit = import_limit_kw(options)
     soc, soc_reason = _soc_fraction(options, state)
     manual = (
@@ -281,14 +389,18 @@ def ev_spec_from_state(
     source: str | None = None
     per_pct: float | None = None
     min_kwh = 0.0
+    fallback_kwh: float | None = None
+    target_soc, target_source, target_reason = resolve_target_soc(options, state)
     if soft_mode:
         if soc is None and not manual:
-            return EvInputs(None, soc_reason or ev_c.REASON_NO_INPUT)
+            fallback_kwh = _unknown_soc_fallback_kwh(
+                options, state, now, soc_reason, target_soc
+            )
+            if fallback_kwh is None:
+                return EvInputs(None, soc_reason or ev_c.REASON_NO_INPUT)
         need_args: dict[str, Any] = {
             "soc": soc,
-            "target_soc": options.get(
-                ev_c.CONF_EV_TARGET_SOC, ev_c.DEFAULT_EV_TARGET_SOC
-            ),
+            "target_soc": target_soc,
             "battery_kwh": options.get(ev_c.CONF_EV_BATTERY_KWH),
             "charge_limit": options.get(
                 ev_c.CONF_EV_CHARGE_LIMIT, ev_c.DEFAULT_EV_CHARGE_LIMIT
@@ -299,7 +411,13 @@ def ev_spec_from_state(
             "kwh_per_100km": options.get(ev_c.CONF_EV_KWH_PER_100KM),
             "kwh_per_pct": learned_kwh_per_pct,
         }
-        need = required_energy_kwh(**need_args)
+        if fallback_kwh is not None:
+            need = replace(
+                required_energy_kwh(**{**need_args, "manual_kwh": fallback_kwh}),
+                source=ev_c.SOURCE_UNKNOWN_SOC_MIN_TARGET,
+            )
+        else:
+            need = required_energy_kwh(**need_args)
         if need.source == ev_c.SOURCE_NONE or need.reason not in (
             ev_c.REASON_OK,
             ev_c.REASON_ALREADY_AT_TARGET,
@@ -385,10 +503,23 @@ def ev_spec_from_state(
         reason = REASON_CHARGE_NOW_PARTIAL
     elif by_limit:
         reason = ev_c.REASON_CAPPED_BY_IMPORT_LIMIT
+    elif fallback_kwh is not None:
+        reason = ev_c.REASON_SOC_FALLBACK_MIN_TARGET
     elif soc_reason is not None:
         reason = soc_reason
+    elif target_reason is not None:
+        reason = target_reason
     elif spec.infeasible_reason is not None:
         reason = REASON_CAPPED
     else:
         reason = None
-    return EvInputs(spec, reason, source, cap_source, p_max, window_source, per_pct)
+    return EvInputs(
+        spec,
+        reason,
+        source,
+        cap_source,
+        p_max,
+        window_source,
+        per_pct,
+        target_source if soft_mode else None,
+    )

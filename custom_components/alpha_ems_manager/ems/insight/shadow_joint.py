@@ -56,6 +56,10 @@ class ShadowJointResult:
     export_kwh: float | None = None
     dead_band_steps: int | None = None
     dead_band_kwh: float | None = None
+    #: Battery discharge above the house load without the EV, in EV quarters
+    #: (kWh and quarters); 0 for a plan that obeys the rule.
+    battery_to_car_kwh: float | None = None
+    battery_to_car_quarters: int | None = None
     need_source: str | None = None
     import_limit_kw: float | None = None
     import_limit_source: str | None = None
@@ -73,6 +77,18 @@ class ShadowJointResult:
     peak_sum_max_kw: float | None = None
     quarters_above_limit: int | None = None
     import_limit_hint: str | None = None
+    #: Quarters in which a phase row of the shadow problem binds (``None`` without
+    #: a per-phase connection value); set by the runner, never read by the live LP.
+    phase_limit_binding_quarters: int | None = None
+    #: LP cost per load, the battery and the house remainder (EUR); they add up
+    #: to the plan's ``total_eur``. ``None`` when the plan carries none.
+    per_load_eur: dict[str, float] | None = None
+    #: Shadow what-if (``surplus_routing``): surplus the battery cannot absorb,
+    #: routed boiler first and the car second, and the export left over, to
+    #: compare with ``export_kwh``. ``None`` without surplus data. Memory only,
+    #: never executable, never read by an LP, plan or actuator.
+    surplus_routed_kwh: float | None = None
+    surplus_export_after_kwh: float | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
@@ -107,12 +123,37 @@ def dead_band(plan: Any, step_h: float, min_kw: float) -> tuple[int, float]:
     return steps, kwh
 
 
+def battery_to_car(plan: Any, load_kwh: Any, ev_threshold_kw: float = 1e-6):
+    """``(kWh, quarters)`` of discharge above the house load in EV quarters.
+
+    Per quarter ``max(0, discharge - house load without the EV)``, summed over
+    the quarters where the plan charges the EV.
+    """
+    ev = [i.kw for i in plan.intents.values() if getattr(i, "kind", None) == "ev"]
+    if not ev:
+        return 0.0, 0
+    kwh = 0.0
+    quarters = 0
+    for t, sp in enumerate(plan.steps):
+        if t >= len(load_kwh) or sum(col[t] for col in ev) <= ev_threshold_kw:
+            continue
+        excess = sp.discharge_ac_kwh - float(load_kwh[t])
+        if excess > 1e-6:
+            kwh += excess
+            quarters += 1
+    return kwh, quarters
+
+
 def from_plan(
-    plan: Any, step_h: float, min_kw: float | None = None
+    plan: Any,
+    step_h: float,
+    min_kw: float | None = None,
+    load_kwh: Any = None,
 ) -> ShadowJointResult:
     """Summarise a solved joint ``PlanResult``."""
     b = plan.breakdown
     steps, kwh = (None, None) if not min_kw else dead_band(plan, step_h, min_kw)
+    b2c = battery_to_car(plan, load_kwh) if load_kwh is not None else (None, None)
     return ShadowJointResult(
         STATUS_OK,
         None,
@@ -124,6 +165,9 @@ def from_plan(
         export_kwh=float(sum(s.export_kwh for s in plan.steps)),
         dead_band_steps=steps,
         dead_band_kwh=kwh,
+        battery_to_car_kwh=b2c[0],
+        battery_to_car_quarters=b2c[1],
+        per_load_eur=dict(getattr(b, "per_load_eur", None) or {}) or None,
     )
 
 
@@ -181,3 +225,100 @@ def peak_sum(plan: Any, problem: Any, limit_kw: float | None) -> dict[str, Any]:
             else None
         ),
     }
+
+
+#: Causes reported with ``no_shadow`` by ``executed_import_check``.
+CAUSE_OPTION_OFF = "option_off"
+CAUSE_RECOGNITION_NOT_OK = "recognition_not_ok"
+CAUSE_NO_EV_SPEC = "no_ev_spec"
+
+EXECUTED_IMPORT_NO_LIMIT = "no_limit"
+EXECUTED_IMPORT_NO_SHADOW = "no_shadow"
+EXECUTED_IMPORT_INFEASIBLE = "infeasible"
+EXECUTED_IMPORT_BINDING = "binding"
+EXECUTED_IMPORT_OK = "ok"
+
+
+def executed_import_check(
+    plan: Any,
+    problem: Any,
+    limit_kw: float | None,
+    shadow: Any,
+    cause: str | None,
+) -> dict[str, Any]:
+    """Would the import limit bind the plan that is actually executed? Read-only.
+
+    The series is ``StepPlan.import_kwh / step_h`` of the executed plan (kW per
+    quarter-step): house load and battery grid charge, in shadow mode without
+    the EV. ``binding`` therefore never means "the EV causes it". Status, first
+    match wins: ``no_limit``; ``no_shadow`` (with ``cause``; the executed numbers
+    are still given); ``infeasible`` (the shadow solve failed with the limit
+    applied; its reason is passed on as is); ``binding``; ``ok``.
+    """
+    step_h = float(problem.step_h)
+    series = [float(step.import_kwh) / step_h for step in plan.steps]
+    over = (
+        []
+        if limit_kw is None
+        else [v - limit_kw for v in series if v > limit_kw + 1e-6]
+    )
+    out: dict[str, Any] = {
+        "source": "executed_plan",
+        "series_unit": "kW per quarter-step",
+        "series": series,
+        "limit_kw": limit_kw,
+        "quarters_over": len(over),
+        "max_excess_kw": max(over) if over else 0.0,
+    }
+    if limit_kw is None:
+        out["status"] = EXECUTED_IMPORT_NO_LIMIT
+    elif shadow is None or getattr(shadow, "status", None) == STATUS_SKIPPED:
+        out["status"] = EXECUTED_IMPORT_NO_SHADOW
+        out["cause"] = cause
+    elif getattr(shadow, "status", None) == STATUS_FAILED:
+        out["status"] = EXECUTED_IMPORT_INFEASIBLE
+        out["reason"] = getattr(shadow, "reason", None)
+    elif over:
+        out["status"] = EXECUTED_IMPORT_BINDING
+    else:
+        out["status"] = EXECUTED_IMPORT_OK
+    return out
+
+
+def phase_limit_binding(plan: Any, problem: Any) -> dict[str, Any]:
+    """Quarters in which a phase row of the shadow problem binds.
+
+    A phase binds when the flexible load on it plus the house load reaches the
+    phase limit while some flexible load is drawing. A load without
+    ``load_phases`` counts in full on every phase, as the LP rows do. The count is
+    ``None`` when the problem carries no phase limit.
+    """
+    limits = getattr(problem, "phase_limit_kw", None)
+    if limits is None:
+        return {"phase_limit_binding_quarters": None}
+    step_h = float(problem.step_h)
+    n = min(len(plan.steps), len(problem.load_kwh))
+    phases_of = getattr(problem, "load_phases", None) or {}
+    base_rows = getattr(problem, "phase_base_kw", None)
+    binding = 0
+    for t in range(n):
+        for p, limit in enumerate(limits):
+            house = (
+                float(problem.load_kwh[t]) / step_h
+                if base_rows is None
+                else float(base_rows[p][t])
+            )
+            flex = 0.0
+            for name, series in plan.loads.items():
+                on = phases_of.get(name)
+                if on is None:
+                    share = 1.0
+                elif p in on:
+                    share = 1.0 / len(set(on))
+                else:
+                    continue
+                flex += float(series[t]) * share if t < len(series) else 0.0
+            if flex > 1e-6 and house + flex >= float(limit) - 1e-6:
+                binding += 1
+                break
+    return {"phase_limit_binding_quarters": binding}

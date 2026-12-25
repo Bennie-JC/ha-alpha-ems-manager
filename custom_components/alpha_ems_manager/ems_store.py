@@ -28,6 +28,7 @@ from .const import (
     EV_SESSIONS_STORAGE_VERSION,
     EV_WRITE_STORAGE_KEY,
     OUTAGE_APPROVAL_STORAGE_KEY,
+    ROOM_CONTROL_STORAGE_KEY,
     STORAGE_VERSION_EMS,
 )
 from .ems.ev.sessions import (
@@ -37,6 +38,7 @@ from .ems.ev.sessions import (
     sessions_to_payload,
     sessions_tracker_from_payload,
 )
+from .ems.execution.room_block import RoomBlockState, from_payload, to_payload
 from .ems.forecast.state import LearnedState
 
 _LOGGER = logging.getLogger(__name__)
@@ -294,6 +296,41 @@ class AircoWriteStore:
     async def async_save(self, data: dict[str, Any]) -> None:
         """Write ``data`` (the entry of ``AircoWriteState.snapshot``) now."""
         await self._store.async_save(data)
+
+    async def async_remove(self) -> None:
+        """Delete the stored file."""
+        await self._store.async_remove()
+
+
+class RoomControlStore:
+    """Manual room blocks and the central switch, kept across restarts.
+
+    Its own ``.storage`` file. Restores only; a failed or corrupt load gives
+    an empty state. ``async_save`` runs on each change.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict[str, Any]] = Store(
+            hass,
+            STORAGE_VERSION_EMS,
+            ROOM_CONTROL_STORAGE_KEY.format(entry_id=entry_id),
+        )
+
+    async def async_load(self) -> RoomBlockState:
+        """Return the stored state, or an empty one when absent or unreadable."""
+        try:
+            raw = await self._store.async_load()
+            return from_payload(raw)
+        except Exception as err:
+            _LOGGER.warning(
+                "Room control store could not be read (%s); starting empty",
+                type(err).__name__,
+            )
+            return RoomBlockState()
+
+    async def async_save(self, state: RoomBlockState) -> None:
+        """Write ``state`` now."""
+        await self._store.async_save(to_payload(state))
 
     async def async_remove(self) -> None:
         """Delete the stored file."""

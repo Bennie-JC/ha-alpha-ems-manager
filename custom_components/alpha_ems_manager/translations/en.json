@@ -154,7 +154,8 @@
       "phase_voltages_incomplete": "Choose three different voltage sensors, one per phase, or leave all three empty.",
       "ev_min_soc_above_target": "The minimum state of charge cannot be higher than the target.",
       "ev_target_soc_above_limit": "The target state of charge cannot be higher than the car's charge limit.",
-      "ev_consumption_required": "Enter the consumption in kWh/100 km when you enter a distance."
+      "ev_consumption_required": "Enter the consumption in kWh/100 km when you enter a distance.",
+      "room_name_required": "Give the room a name."
     },
     "step": {
       "init": {
@@ -295,6 +296,7 @@
         "description": "What Alpha EMS should consider worth doing with your battery. These settings change the plan it publishes and the figures beside it -- they do not make anything happen. This release sends no command to your inverter, so an economic plan here is a recommendation you can watch, compare against your bill and disagree with.\n\n{origins}",
         "data": {
           "max_export_kw": "Site export limit (kW)",
+          "grid_connection_a_per_phase": "Grid connection per phase (A)",
           "allow_grid_charging": "Allow buying from the grid",
           "allow_battery_export": "Allow selling from the battery",
           "battery_investment_eur": "Battery investment (gross)",
@@ -311,6 +313,7 @@
           "pv_investment_eur": "Solar panels investment",
           "heat_pump_investment_eur": "Heat pump or air conditioner investment",
           "clear_max_export_kw": "Clear: Site export limit (kW)",
+          "clear_grid_connection_a_per_phase": "Clear: Grid connection per phase (A)",
           "clear_battery_investment_eur": "Clear: Battery investment (gross)",
           "clear_battery_subsidy_eur": "Clear: Subsidy received",
           "clear_other_one_time_credit_eur": "Clear: Other one-time credit",
@@ -321,6 +324,7 @@
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
+          "grid_connection_a_per_phase": "Optional. Main fuse per phase in A (230 V assumed). Shadow joint plan and diagnostics only. Empty: no limit.",
           "allow_grid_charging": "Lets the plan buy grid energy for the battery in cheap hours. Off by default. Own solar needs no permission.",
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
           "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
@@ -337,6 +341,7 @@
           "pv_investment_eur": "What the solar panels cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "clear_max_export_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_connection_a_per_phase": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_investment_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_battery_subsidy_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_other_one_time_credit_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -463,6 +468,8 @@
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
           "ev_soc_age_entity": "Car data age sensor",
+          "ev_charge_limit_entity": "Car charge limit sensor",
+          "ev_target_soc_override": "Target overrides car limit",
           "ev_plug_entity": "Car plug sensor",
           "ev_energy_added_entity": "Energy added sensor",
           "ev_control_stage": "Control stage",
@@ -488,6 +495,8 @@
           "ev_manual_km": "Manual distance need",
           "ev_kwh_per_100km": "Consumption",
           "ev_grid_import_limit_kw": "Grid import limit",
+          "ev_unknown_soc_min_target": "Minimum target when SoC unknown",
+          "ev_unknown_soc_wait_min": "Fresh-SoC wait after plug-in",
           "clear_ev_power_entity": "Clear: EV charger power (optional)",
           "clear_ev_departure_mon": "Clear: Departure Monday",
           "clear_ev_departure_tue": "Clear: Departure Tuesday",
@@ -501,7 +510,9 @@
           "clear_ev_manual_kwh": "Clear: Manual energy need",
           "clear_ev_manual_km": "Clear: Manual distance need",
           "clear_ev_kwh_per_100km": "Clear: Consumption",
-          "clear_ev_grid_import_limit_kw": "Clear: Grid import limit"
+          "clear_ev_grid_import_limit_kw": "Clear: Grid import limit",
+          "clear_ev_unknown_soc_min_target": "Clear: Minimum target when SoC unknown",
+          "clear_ev_unknown_soc_wait_min": "Clear: Fresh-SoC wait"
         },
         "data_description": {
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
@@ -513,6 +524,8 @@
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
           "ev_soc_age_entity": "Optional. Sensor with the age of the car's own data (timestamp or minutes/hours/seconds).",
+          "ev_charge_limit_entity": "Optional. The car's own charge limit (number or sensor, in %). When readable it is the target.",
+          "ev_target_soc_override": "Off by default. When on, the target below wins over the car's own charge limit.",
           "ev_plug_entity": "Optional. The car's own plug state; only compared in diagnostics, never used for control.",
           "ev_energy_added_entity": "Optional. The sensor with the energy added in the current session, in kWh.",
           "ev_control_stage": "Shadow only records what EV control would do. Real control is a separate decision.",
@@ -538,6 +551,8 @@
           "ev_manual_km": "Optional. Distance to be driven, used only when no state-of-charge sensor is set. Needs the consumption.",
           "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
           "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging.",
+          "ev_unknown_soc_min_target": "Optional, off by default. Stale or missing SoC after the wait: plan up to this % of the battery (assumes empty).",
+          "ev_unknown_soc_wait_min": "Optional. Minutes after plug-in to wait for a fresh state of charge before the minimum target applies. Default 30.",
           "clear_ev_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_departure_mon": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_departure_tue": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -551,7 +566,9 @@
           "clear_ev_manual_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_manual_km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_kwh_per_100km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
-          "clear_ev_grid_import_limit_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
+          "clear_ev_grid_import_limit_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_unknown_soc_min_target": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_unknown_soc_wait_min": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "energy": {
@@ -774,7 +791,6 @@
           "grid_charge_margin_eur_per_kwh": "Extra margin per grid-charged kWh",
           "min_charge_net_benefit_eur": "Minimum net benefit per grid charge",
           "minimum_trade_gain_eur": "Minimum gain per trade",
-          "own_price_source_enabled": "Use own price source",
           "own_price_source_order": "Price source order",
           "entsoe_token": "ENTSO-E token (optional)",
           "price_retention_days": "Keep price history (days)",
@@ -825,7 +841,6 @@
           "grid_charge_margin_eur_per_kwh": "Extra required gain in euros per kWh bought from the grid for charging (default 0.005 floor). Zero switches it off. Own solar, house supply and reserve charging are exempt.",
           "min_charge_net_benefit_eur": "Minimum expected net benefit in euros of one planned grid-charge run (discharge value minus charge cost, wear and conversion losses). Zero switches it off.",
           "minimum_trade_gain_eur": "Minimum gain in euros a single charge or discharge stretch must earn before it is planned. Zero takes every trade the prices justify. Reserve charging and own solar ignore it.",
-          "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
           "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
           "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
           "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400.",
@@ -866,7 +881,8 @@
           "advanced": "Advanced: learned and overrides",
           "supplier_advanced": "Supplier: statutory values",
           "control_targets": "Advanced: control targets",
-          "dashboard_rebuild": "Advanced: rebuild dashboard"
+          "dashboard_rebuild": "Advanced: rebuild dashboard",
+          "rooms": "Advanced: rooms"
         }
       },
       "dashboard_rebuild": {
@@ -887,6 +903,7 @@
           "boiler_device": "Boiler device",
           "ev_charger_device": "Charger device",
           "ev_charger_entity": "Charger entity",
+          "ev_limit_readback_entity": "Charger limit read-back entity",
           "ev_charge_switch_entity": "Charge switch",
           "ev_current_number_entity": "Charge current number",
           "ev_power_number_entity": "Charge power number",
@@ -895,8 +912,9 @@
         "data_description": {
           "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
           "boiler_device": "The boiler's water heater device. Optional; this release sends nothing.",
-          "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
+          "ev_charger_device": "The Easee charger device that receives the charger dynamic limit. Optional; without it nothing is sent.",
           "ev_charger_entity": "The entity that controls or represents your EV charger. Optional.",
+          "ev_limit_readback_entity": "Optional. Entity that reports the charger's current limit: attribute current (A), or a numeric state in A. Without it the EV write stays shadow.",
           "ev_charge_switch_entity": "Optional. A switch that starts and stops charging, for the generic adapter.",
           "ev_current_number_entity": "Optional. A number entity that sets the charge current, for the generic adapter.",
           "ev_power_number_entity": "Optional. A number entity that sets the charge power, for the generic adapter.",
@@ -987,6 +1005,122 @@
           "clear_airco_indoor_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_weather_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_weather_fallback_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
+        }
+      },
+      "rooms": {
+        "title": "Rooms",
+        "description": "Manage the climate rooms: add a room, edit one or remove one.",
+        "menu_options": {
+          "room_add": "Add a room",
+          "room_edit": "Edit a room",
+          "room_remove": "Remove a room",
+          "room_settings": "Room settings"
+        }
+      },
+      "room_add": {
+        "title": "Add a room",
+        "description": "A new room starts in shadow: it is observed and logged, nothing is sent to the airco.\n\n{origins}",
+        "data": {
+          "name": "Name",
+          "airco_entity": "Airco entity",
+          "temperature_sensor": "External temperature sensor",
+          "internal_sensor": "Internal sensor (optional)",
+          "presence_sensor": "Presence sensor",
+          "energy_meter": "Energy meter",
+          "comfort_temperature_c": "Comfort temperature",
+          "away_temperature_c": "Away temperature",
+          "day_profile": "Day profile",
+          "night_profile": "Night profile",
+          "mode": "Heating/cooling mode",
+          "stage": "Stage"
+        },
+        "data_description": {
+          "name": "Shown in lists and diagnostics.",
+          "airco_entity": "The climate entity of this room's airco.",
+          "temperature_sensor": "Room temperature measured outside the airco. Optional.",
+          "internal_sensor": "The airco's own sensor, used as a fallback. Optional.",
+          "presence_sensor": "Tells whether someone is in the room. Optional.",
+          "energy_meter": "The room's own meter, or one shared with other rooms. Optional.",
+          "comfort_temperature_c": "Target when the room is in use.",
+          "away_temperature_c": "Target when nobody is there.",
+          "day_profile": "Name of the daytime profile. Optional.",
+          "night_profile": "Name of the night-time profile. Optional.",
+          "mode": "Heat, cool or automatic.",
+          "stage": "Off, shadow (default) or active. Active still needs airco control allowed and mode active."
+        }
+      },
+      "room_edit": {
+        "title": "Edit which room?",
+        "description": "Pick the room to edit.\n\n{origins}",
+        "data": {
+          "room": "Room"
+        },
+        "data_description": {
+          "room": "Pick the room to edit."
+        }
+      },
+      "room_edit_details": {
+        "title": "Edit a room",
+        "description": "Change the room. Tick a clear box to drop an optional link.\n\n{origins}",
+        "data": {
+          "name": "Name",
+          "airco_entity": "Airco entity",
+          "temperature_sensor": "External temperature sensor",
+          "internal_sensor": "Internal sensor (optional)",
+          "presence_sensor": "Presence sensor",
+          "energy_meter": "Energy meter",
+          "comfort_temperature_c": "Comfort temperature",
+          "away_temperature_c": "Away temperature",
+          "day_profile": "Day profile",
+          "night_profile": "Night profile",
+          "mode": "Heating/cooling mode",
+          "stage": "Stage",
+          "clear_temperature_sensor": "Clear: External temperature sensor",
+          "clear_internal_sensor": "Clear: Internal sensor (optional)",
+          "clear_presence_sensor": "Clear: Presence sensor",
+          "clear_energy_meter": "Clear: Energy meter",
+          "clear_day_profile": "Clear: Day profile",
+          "clear_night_profile": "Clear: Night profile"
+        },
+        "data_description": {
+          "name": "Shown in lists and diagnostics.",
+          "airco_entity": "The climate entity of this room's airco.",
+          "temperature_sensor": "Room temperature measured outside the airco. Optional.",
+          "internal_sensor": "The airco's own sensor, used as a fallback. Optional.",
+          "presence_sensor": "Tells whether someone is in the room. Optional.",
+          "energy_meter": "The room's own meter, or one shared with other rooms. Optional.",
+          "comfort_temperature_c": "Target when the room is in use.",
+          "away_temperature_c": "Target when nobody is there.",
+          "day_profile": "Name of the daytime profile. Optional.",
+          "night_profile": "Name of the night-time profile. Optional.",
+          "mode": "Heat, cool or automatic.",
+          "stage": "Off, shadow (default) or active. Active still needs airco control allowed and mode active.",
+          "clear_temperature_sensor": "Clear: External temperature sensor.",
+          "clear_internal_sensor": "Clear: Internal sensor (optional).",
+          "clear_presence_sensor": "Clear: Presence sensor.",
+          "clear_energy_meter": "Clear: Energy meter.",
+          "clear_day_profile": "Clear: Day profile.",
+          "clear_night_profile": "Clear: Night profile."
+        }
+      },
+      "room_settings": {
+        "title": "Room settings",
+        "description": "Settings that apply to every room.\n\n{origins}",
+        "data": {
+          "room_override_minutes": "Manual override duration"
+        },
+        "data_description": {
+          "room_override_minutes": "Minutes automatic control leaves a room alone after a manual change. Switching off by hand blocks it until you lift it."
+        }
+      },
+      "room_remove": {
+        "title": "Remove a room",
+        "description": "Pick the room to remove. Other options, including the airco device list, stay as they are.\n\n{origins}",
+        "data": {
+          "room": "Room"
+        },
+        "data_description": {
+          "room": "Pick the room to remove. Other options, including the airco device list, stay as they are."
         }
       }
     }
@@ -1148,6 +1282,20 @@
         "off": "Off",
         "trial": "Trial",
         "active": "Live"
+      }
+    },
+    "room_mode": {
+      "options": {
+        "auto": "Automatic",
+        "heat": "Heating",
+        "cool": "Cooling"
+      }
+    },
+    "room_stage": {
+      "options": {
+        "off": "Off",
+        "shadow": "Shadow (record only)",
+        "active": "Active"
       }
     }
   },
@@ -1622,6 +1770,12 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
+      },
+      "climate_auto": {
+        "name": "Automatic climate control"
+      },
+      "room_auto": {
+        "name": "{room} auto control"
       }
     },
     "select": {
@@ -1704,6 +1858,7 @@
           "reserve_source_fallback": "Reserve floor from the configured normal reserve (fallback)",
           "lp_not_steering": "Not steering: the battery runs in its own mode",
           "held_at_reserve": "Held at the reserve: the planned discharge is not executed",
+          "hold_not_executed_no_benefit": "Not holding: holding earns nothing, the battery covers the house",
           "holding_benefit": "Holding: keeping the energy is worth more than plain self-consumption"
         }
       },
@@ -1735,10 +1890,24 @@
           "waiting": "Waiting for a cheaper slot",
           "after_departure": "After departure",
           "not_connected": "Not connected",
+          "awaiting_authorization": "Waiting for authorization",
           "disabled": "EV planning off",
           "at_target": "Already at target",
           "capped": "Capped (charger or import limit)",
           "input_problem": "Missing or invalid input"
+        }
+      },
+      "ev_status": {
+        "name": "EV Status",
+        "state": {
+          "no_car": "No car",
+          "waiting": "Waiting for a cheap moment",
+          "planned": "Planned charging",
+          "charging": "Charging now",
+          "target_reached": "Target reached",
+          "fault": "Fault or block",
+          "not_configured": "Not configured",
+          "no_plan": "No plan yet"
         }
       },
       "economic_action": {
@@ -2217,6 +2386,16 @@
             "name": "Reason"
           }
         }
+      }
+    },
+    "number": {
+      "ev_target_soc": {
+        "name": "EV target state of charge"
+      }
+    },
+    "time": {
+      "ev_departure_time": {
+        "name": "EV departure time"
       }
     }
   },

@@ -901,3 +901,101 @@ def test_base_load_sensors_stay_without_ev_when_tomorrow_has_an_ev_plan() -> Non
     # ... the base sensor stays the learned baseline only.
     assert sensor_module._base_tomorrow_value(coordinator) == pytest.approx(26.0)
     assert _value(coordinator, "expected_base_load_tomorrow") == pytest.approx(26.0)
+
+
+# --- forecast_total_kwh follows the state; baseline kept apart (#3986) ---------
+
+
+def _entity(coordinator, key: str):
+    """The real entity class around a description, no hass needed for reads."""
+    coordinator.last_update_success = True
+    coordinator.entry = SimpleNamespace(entry_id="e1", title="Alpha EMS")
+    entity = sensor_module.AlphaEmsSensor.__new__(sensor_module.AlphaEmsSensor)
+    entity.coordinator = coordinator
+    entity.entity_description = next(d for d in sensor_module.SENSORS if d.key == key)
+    return entity
+
+
+def _total_coordinator(view, *, available=True, baseline=True):
+    coordinator = _coordinator(view)
+    coordinator.today_forecast = SimpleNamespace(
+        actual_so_far_kwh=ACTUAL_SO_FAR,
+        forecast_remaining_kwh=3.0,
+        forecast_total_kwh=4.5,
+        adapted=False,
+        adaptation_ratio=1.0,
+    )
+    coordinator.tomorrow_forecast = SimpleNamespace(
+        available=available,
+        total_kwh=7.25,
+        source_days=5,
+        day_type="weekday",
+        day_type_pooled=False,
+        windows_used=(),
+        interval_count=96,
+    )
+    coordinator.confidence = None
+    coordinator.data = {
+        "today_baseline": (
+            SimpleNamespace(
+                available=available,
+                source_days=5,
+                day_type="weekday",
+                interval_count=96,
+            )
+            if baseline
+            else None
+        )
+    }
+    return coordinator
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_attribute_total_equals_state_under_an_lp_plan() -> None:
+    coordinator = _total_coordinator(_view())
+    for key, base in (
+        ("expected_house_load_today", 4.5),
+        ("expected_house_load_tomorrow", 7.25),
+    ):
+        entity = _entity(coordinator, key)
+        state = entity.native_value
+        attrs = entity.extra_state_attributes
+        assert state is not None
+        assert attrs["forecast_total_kwh"] == pytest.approx(state, abs=0.01)
+        assert attrs["forecast_total_kwh"] != base
+        assert attrs["baseline_forecast_total_kwh"] == base
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_baseline_attribute_is_none_when_the_forecast_is_withheld() -> None:
+    coordinator = _total_coordinator(None, available=False)
+    for key in ("expected_house_load_today", "expected_house_load_tomorrow"):
+        attrs = _entity(coordinator, key).extra_state_attributes
+        assert attrs["baseline_forecast_total_kwh"] is None
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_attribute_total_equals_state_without_a_plan(monkeypatch) -> None:
+    coordinator = _total_coordinator(None)
+    for key in ("expected_house_load_today", "expected_house_load_tomorrow"):
+        entity = _entity(coordinator, key)
+        assert entity.native_value is not None
+        attrs = entity.extra_state_attributes
+        assert attrs["forecast_total_kwh"] == entity.native_value
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_lp_early_return_total_follows_state_and_baseline_is_none() -> None:
+    today = _total_coordinator(_view(), baseline=False)
+    tomorrow = _total_coordinator(_view())
+    tomorrow.tomorrow_forecast = None
+    for coordinator, key in (
+        (today, "expected_house_load_today"),
+        (tomorrow, "expected_house_load_tomorrow"),
+    ):
+        entity = _entity(coordinator, key)
+        attrs = entity.extra_state_attributes
+        assert entity.native_value is not None
+        assert attrs["forecast_total_kwh"] == entity.native_value
+        assert attrs["baseline_forecast_total_kwh"] is None
+        assert attrs["source"] == "lp"

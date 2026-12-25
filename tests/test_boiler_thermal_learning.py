@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.const import (
     BOILER_AMBIENT_C,
     BOILER_HEAT_KWH_EL_PER_K_MAX,
     BOILER_HEAT_KWH_EL_PER_K_MIN,
+    BOILER_HEATUP_BANDS_KEY,
     BOILER_LOSS_PER_STEP,
     BOILER_LOSS_PER_STEP_MAX,
     BOILER_LOSS_PER_STEP_MIN,
@@ -372,7 +373,12 @@ def test_lp_at_the_clamp_bounds_is_optimal_and_follows_the_formula(heat, loss) -
     cap = inp.volume_l * WATER_KWH_PER_L_K
     k = inp.legionella_by_step
     for t in range(load.steps):
-        coeff = load.cop[t] * 0.25 / cap if k is not None and t < k else 0.25 / heat
+        if t in inp.element_steps:
+            coeff = 1.0 * 0.25 / cap
+        elif k is not None and t < k:
+            coeff = load.cop[t] * 0.25 / cap
+        else:
+            coeff = 0.25 / heat
         temp = (
             temp
             - loss * (temp - BOILER_AMBIENT_C)
@@ -434,3 +440,80 @@ def test_window_quarters_are_masked_in_the_teach_glue() -> None:
     other = plain.ems_learned.extra[BOILER_THERMAL_KEY]["heat_kwh_el_per_k"]
     assert got == pytest.approx(TRUE_HEAT, rel=0.05)
     assert other != pytest.approx(TRUE_HEAT, rel=0.05)
+
+
+# --- heat-up value per temperature band ---------------------------------------
+
+
+def _band_series(start, rate, episodes=8, quarters=3):
+    """Episodes from ``start`` C with a constant kWh per K; no loss term needed."""
+    out = []
+    for _ in range(episodes):
+        temp = start
+        out.append((None, None))
+        out.append((0.0, temp))
+        for _ in range(quarters):
+            out.append((HP_KWH, temp + HP_KWH / rate))
+            temp += HP_KWH / rate
+    return out
+
+
+def test_bands_give_two_values_with_the_expected_ratio() -> None:
+    series = _band_series(40.0, 0.05) + _band_series(58.0, 0.025)
+    bands = m.fit_heat_bands(series, loss=0.0)
+    assert bands["low"].heat_kwh_el_per_k == pytest.approx(0.05, rel=1e-3)
+    assert bands["high"].heat_kwh_el_per_k == pytest.approx(0.025, rel=1e-3)
+    ratio = bands["low"].heat_kwh_el_per_k / bands["high"].heat_kwh_el_per_k
+    assert ratio == pytest.approx(2.0, rel=1e-3)
+    assert bands["low"].episodes == bands["high"].episodes == 8
+
+
+def test_an_episode_crossing_the_split_is_ignored_for_the_bands() -> None:
+    # 52 C + 3 quarters at 0.05 kWh/K ends above 55 C: crossing.
+    bands = m.fit_heat_bands(_band_series(52.0, 0.05, episodes=8), loss=0.0)
+    assert bands["low"].episodes == 0 and bands["high"].episodes == 0
+    assert bands["low"].heat_kwh_el_per_k is None
+    assert bands["high"].heat_kwh_el_per_k is None
+    # The single pooled value still counts those episodes.
+    assert m.learn_boiler_thermal(_band_series(52.0, 0.05)).heating_episodes == 8
+
+
+def test_a_band_below_the_minimum_is_none_with_low_confidence() -> None:
+    few = m.MIN_HEATING_EPISODES - 1
+    bands = m.fit_heat_bands(_band_series(58.0, 0.03, episodes=few), loss=0.0)
+    assert bands["high"].heat_kwh_el_per_k is None
+    assert bands["high"].episodes == few
+    assert bands["high"].confidence < 0.5
+    assert bands["low"].confidence == 0.0
+
+
+def test_the_single_value_is_unchanged_by_the_bands() -> None:
+    series = _heating_series(0.05)
+    res = m.learn_boiler_thermal(series)
+    # Pinned from the pre-band algorithm (default loss added back to the rise).
+    assert res.heat_kwh_el_per_k == pytest.approx(0.0486166, rel=1e-5)
+    assert res.heating_episodes == 8
+    assert res.heat_confidence == round(8 / (2 * m.MIN_HEATING_EPISODES), 3)
+
+
+def test_band_values_survive_a_store_round_trip() -> None:
+    series = _band_series(40.0, 0.05) + _band_series(58.0, 0.025)
+    padded = series + [(None, None)] * (-len(series) % 96)
+    c = coord()
+    recs = [
+        record(
+            DAY0 + timedelta(days=i),
+            [k or 0.0 for k, _ in padded[i * 96 : (i + 1) * 96]],
+            [t if t is not None else 50.0 for _, t in padded[i * 96 : (i + 1) * 96]],
+        )
+        for i in range(len(padded) // 96)
+    ]
+    teach_boiler_thermal(c, recs, UTC)
+    got = c.ems_learned.extra[BOILER_HEATUP_BANDS_KEY]
+    assert got["split_c"] == m.BOILER_BAND_SPLIT_C
+    assert set(got) == {"split_c", "low", "high"}
+    again = LearnedState.from_dict(c.ems_learned.to_dict())
+    assert again.extra[BOILER_HEATUP_BANDS_KEY] == got
+    before = c.ems_learned
+    teach_boiler_thermal(c, recs, UTC)
+    assert c.ems_learned is before

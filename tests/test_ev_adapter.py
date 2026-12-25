@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from custom_components.alpha_ems_manager import ev_adapter
+from custom_components.alpha_ems_manager import ems_runner, ev_adapter
 from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 from custom_components.alpha_ems_manager.ev_adapter import (
     EV_YIELD_FOR,
@@ -383,6 +383,7 @@ def test_runner_keeps_the_legacy_path_for_the_brand_device_option(monkeypatch):
 
     spy = AsyncMock()
     monkeypatch.setattr(ems_runner, "async_write_ev_limit", spy)
+    monkeypatch.setattr(ems_runner, "_ev_limit_now", lambda _c: 6.0)
     options = {
         "ev_control_enabled": True,
         "ev_control_stage": "live",
@@ -554,3 +555,170 @@ def test_adapter_live_path_permit_ev_true_alone_writes():
     result, _ = _write(hass, {**options, "permit_ev": True})
     assert result.detail != "not_permitted"
     assert _calls(hass)
+
+
+# -- unload: best effort, never blocks ----------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["raises", "hangs"])
+async def test_unload_clear_failure_does_not_block_unload(
+    hass, setup_integration, monkeypatch, failure
+):
+    import asyncio
+
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.const import RELOAD_TOKEN_DATA_KEY
+
+    from .test_ev_write_site import run_real_unload
+
+    async def handler(call):
+        if failure == "raises":
+            raise RuntimeError("service down")
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(ems_runner, "EV_UNLOAD_CLEAR_TIMEOUT_S", 0.05)
+    calls, _, result = await run_real_unload(
+        hass, setup_integration, monkeypatch, handler=handler
+    )
+    assert result is True
+    assert len(calls) == 1
+    # A later step of the unload still ran.
+    assert setup_integration.entry_id in hass.data[RELOAD_TOKEN_DATA_KEY]
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_unload_clear_for_disabled_entry(
+    hass, setup_integration, monkeypatch, failure
+):
+    from homeassistant.config_entries import ConfigEntryState
+
+    from .test_ev_write_site import run_real_unload
+
+    async def handler(call):
+        raise RuntimeError("service down")
+
+    calls, _, _ = await run_real_unload(
+        hass,
+        setup_integration,
+        monkeypatch,
+        handler=handler if failure else None,
+        disable=True,
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.state is ConfigEntryState.NOT_LOADED
+    assert len(calls) == 1
+    assert calls[0]["current"] == 0.0
+
+
+# -- A session that is already running: left running, then adopted -----------
+
+
+def _running_session(limit_a: float = 6.0):
+    """Runner, coordinator and hass of a live Easee charger at ``limit_a``."""
+    from .test_ev_write_site import _coordinator as site_coordinator
+    from .test_ev_write_site import _options as site_options
+
+    coord = site_coordinator(site_options(), "active")
+    # The charger obeys writes; before any write it holds ``limit_a``.
+    coord.hass.limit = limit_a
+    runner = ems_runner.ShadowRunner()
+    runner._ev_charging = True
+    return runner, coord
+
+
+def _plan(runner, amps: float, on: bool = True) -> None:
+    runner.ev_plan = ems_runner.EvDevicePlan(_intent(amps, on), 2.0, 2000.0, None, 1)
+
+
+def test_running_session_is_left_running(monkeypatch):
+    runner, coord = _running_session(6.0)
+    _plan(runner, 6.0)
+    for _ in range(3):
+        asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_written is None
+    assert runner.ev_write.last_result.detail == "session_left_running"
+    assert runner.ev_write.session_decision == "left_running"
+    assert runner.ev_write.session_since is not None
+
+
+def test_running_session_with_unreadable_limit_is_left_running():
+    runner, coord = _running_session(6.0)
+    coord.hass.states.get = lambda eid: None
+    _plan(runner, 10.0)
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.session_decision == "left_running"
+
+
+def test_running_session_with_an_off_plan_is_left_running():
+    runner, coord = _running_session(6.0)
+    _plan(runner, 0.0, on=False)
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.session_decision == "left_running"
+
+
+def test_running_session_is_adopted_on_first_write():
+    runner, coord = _running_session(6.0)
+    _plan(runner, 6.0)
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.session_decision == "left_running"
+    since = runner.ev_write.session_since
+    _plan(runner, 10.0)
+    asyncio.run(runner._write_ev(coord))
+    assert coord.hass.services.async_call.await_count == 1
+    assert runner.ev_write.last_written == 10.0
+    assert runner.ev_write.last_result.status == "written"
+    assert runner.ev_write.last_result.detail == "session_adopted"
+    assert runner.ev_write.session_decision == "adopted"
+    assert runner.ev_write.session_since >= since
+    # The next cycle neither writes again nor turns it back into left_running.
+    asyncio.run(runner._write_ev(coord))
+    assert coord.hass.services.async_call.await_count == 1
+    assert runner.ev_write.session_decision == "adopted"
+
+
+def test_blocked_write_does_not_adopt():
+    runner, coord = _running_session(6.0)
+    coord.control_mode = "trial"  # the ownership gate refuses the write
+    _plan(runner, 10.0)
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.session_decision == "left_running"
+
+
+def test_own_session_is_not_adopted():
+    runner, coord = _running_session(6.0)
+    runner._ev_charging = False
+    _plan(runner, 10.0)
+    asyncio.run(runner._write_ev(coord))  # the EMS starts the session itself
+    assert coord.hass.services.async_call.await_count == 1
+    runner._ev_charging = True
+    _plan(runner, 12.0)
+    asyncio.run(runner._write_ev(coord))
+    assert coord.hass.services.async_call.await_count == 2
+    assert runner.ev_write.session_decision == "none"
+    assert runner.ev_write.session_since is None
+
+
+def test_session_decision_resets_when_the_session_ends():
+    runner, coord = _running_session(6.0)
+    _plan(runner, 6.0)
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.session_decision == "left_running"
+    runner._ev_charging = False
+    asyncio.run(runner._write_ev(coord))
+    assert runner.ev_write.session_decision == "none"
+    assert runner.ev_write.session_since is None
+
+
+def test_running_session_on_the_generic_adapter_is_left_running():
+    hass = _hass()
+    runner = _runner(_intent(10.0))
+    runner._ev_charging = True
+    coord = _coordinator(CURRENT, hass)
+    coord.hass.states.get = lambda eid: None
+    asyncio.run(runner._write_ev(coord))
+    assert _calls(hass) == []
+    assert runner.ev_write.session_decision == "left_running"

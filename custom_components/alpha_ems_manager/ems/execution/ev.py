@@ -8,6 +8,7 @@ Units: power kW (intent limit in W and A), time as aware datetimes, minutes.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -17,6 +18,11 @@ DEFAULT_MIN_DWELL_MINUTES = 5.0
 DEFAULT_HYSTERESIS_KW = 0.1
 DEFAULT_VOLTS = 230.0
 DEFAULT_PHASES = 3
+
+#: Hard charger limits: an intent never exceeds them, whatever the input.
+MAX_CHARGER_A = 16.0
+MIN_CHARGER_A = 6.0
+MAX_CHARGER_KW = 11.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,10 +34,16 @@ class EvIntent:
     limit_a: float
     since: datetime
 
+    @property
+    def hold(self) -> bool:
+        """Explicit hold state: the charger waits at 0 A."""
+        return not self.on
+
 
 def _make(kw: float, now: datetime, volts: float, phases: int) -> EvIntent:
     if kw <= 0.0:
         return EvIntent(False, 0.0, 0.0, now)
+    kw = min(kw, MAX_CHARGER_KW, MAX_CHARGER_A * volts * phases / 1000.0)
     watts = kw * 1000.0
     return EvIntent(True, watts, watts / (volts * phases), now)
 
@@ -59,10 +71,10 @@ def ev_intent(
     if min_kw <= 0.0 or max_kw < min_kw:
         raise ValueError("charger limits need 0 < min_kw <= max_kw")
     dwell = step_minutes if min_dwell_minutes is None else min_dwell_minutes
-    if planned_kw < min_kw:
+    if not math.isfinite(planned_kw) or planned_kw < min_kw:
         target = 0.0
     else:
-        target = min(planned_kw, max_kw)
+        target = min(planned_kw, max_kw, MAX_CHARGER_KW)
 
     if previous is None:
         return _make(target, now, volts, phases)

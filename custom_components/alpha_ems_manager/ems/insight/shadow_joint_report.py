@@ -29,6 +29,13 @@ REASON_NOT_COMPUTED = "not_computed"
 _KNOWN_REASONS = frozenset({"no_plan", "no_price", REASON_NOT_COMPUTED})
 
 
+def _per_load(raw: Any) -> dict[str, float | None] | None:
+    """Per-load LP cost in EUR (battery, loads, house); ``None`` when absent."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    return {str(k): _num(v) for k, v in raw.items()}
+
+
 def _variant(raw: Any) -> dict[str, Any]:
     """``cost_eur``/``kwh``/``quarters`` of one plan; null plus a closed reason."""
     if not isinstance(raw, dict):
@@ -111,12 +118,22 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
                 if isinstance(steps, int) and not isinstance(steps, bool)
                 else None
             ),
+            "battery_to_car_kwh": _num(getattr(result, "battery_to_car_kwh", None)),
+            "battery_to_car_quarters": getattr(result, "battery_to_car_quarters", None),
             "need_source": getattr(result, "need_source", None),
             "import_limit_kw": _num(getattr(result, "import_limit_kw", None)),
             "import_limit_source": getattr(result, "import_limit_source", None),
             "import_limit_hint": getattr(result, "import_limit_hint", None),
             "peak_sum_max_kw": _num(getattr(result, "peak_sum_max_kw", None)),
             "quarters_above_limit": getattr(result, "quarters_above_limit", None),
+            "phase_limit_binding_quarters": getattr(
+                result, "phase_limit_binding_quarters", None
+            ),
+            "per_load_eur": _per_load(getattr(result, "per_load_eur", None)),
+            "surplus_routed_kwh": _num(getattr(result, "surplus_routed_kwh", None)),
+            "surplus_export_after_kwh": _num(
+                getattr(result, "surplus_export_after_kwh", None)
+            ),
             "joint": _variant(getattr(result, "joint", None)),
             "side": _variant(getattr(result, "side", None)),
             "assumptions": _assumptions(getattr(result, "assumptions", None)),

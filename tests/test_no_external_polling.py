@@ -41,7 +41,7 @@ FORBIDDEN_IMPORTS = (
 )
 
 #: The only modules allowed to import an HTTP client: the opt-in own price
-#: source client (default off, option ``own_price_source_enabled``). It exists
+#: source client (always built, no off switch). It exists
 #: precisely to do HTTP. Every other module stays forbidden.
 HTTP_CLIENT_ALLOWLIST = frozenset({"ems_price_client.py"})
 

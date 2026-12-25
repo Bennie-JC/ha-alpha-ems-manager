@@ -5,7 +5,10 @@ Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 and only when ALL of these hold:
 
 * the option ``airco_control_enabled`` is true (default false);
-* the control mode is ``active``.
+* the control mode is ``active``;
+* the room of the unit is at stage ``active`` (a unit without a room counts as
+  ``shadow``) and is not blocked (central off, permanent off, override or
+  excluded from auto). A blocked room gets no write and no TTL fallback write.
 
 The payload carries the device, the temperature (the owner's base setpoint plus
 the intent offset) and, for a heat or cool intent, the ``hvac_mode``. An ``off``
@@ -30,7 +33,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from .const import CONF_AIRCO_CONTROL_ENABLED, CONTROL_MODE_ACTIVE
+from .const import (
+    CONF_AIRCO_CONTROL_ENABLED,
+    CONTROL_MODE_ACTIVE,
+    ROOM_STAGE_ACTIVE,
+    ROOM_STAGE_OFF,
+    ROOM_STAGE_SHADOW,
+)
 from .ems.execution.airco import (
     AIRCO_MAX_OFFSET_C,
     BASE_SETPOINT_MAX_C,
@@ -145,8 +154,21 @@ def airco_write_decision(
     base_c: Any,
     violations: Any = (),
     device: str | None = None,
+    room_stage: str | None = ROOM_STAGE_SHADOW,
+    room_block: str | None = None,
 ) -> AircoWriteDecision:
-    """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins."""
+    """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins.
+
+    ``room_stage`` is the stage of the unit's room (``None`` or anything but
+    ``active``: no write); ``room_block`` is the block reason of that room or
+    ``None`` when it is not blocked.
+    """
+    if room_stage == ROOM_STAGE_OFF:
+        return AircoWriteDecision(SKIPPED, "room_stage_off")
+    if room_stage != ROOM_STAGE_ACTIVE:
+        return AircoWriteDecision(SKIPPED, "room_stage_shadow")
+    if room_block:
+        return AircoWriteDecision(SKIPPED, f"room_blocked_{room_block}")
     if options.get(CONF_AIRCO_CONTROL_ENABLED) is not True:
         return AircoWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:
@@ -213,6 +235,8 @@ async def async_write_airco_setpoint(
     base_c: Any,
     violations: Any = (),
     device: str | None = None,
+    room_stage: str | None = ROOM_STAGE_SHADOW,
+    room_block: str | None = None,
 ) -> WriteResult:
     """Send the airco setpoint when every gate allows; never raises.
 
@@ -221,6 +245,8 @@ async def async_write_airco_setpoint(
     since the last write. ``violations`` is the (truthy when blocking) result of
     ``check_airco``, computed by the caller. ``device`` is the unit to write
     (default: the first configured one); ``state`` belongs to that unit only.
+    ``room_stage`` and ``room_block`` come from the unit's room; the defaults
+    (shadow) never write.
     """
     if device is None:
         devices = read_airco_devices(options)
@@ -233,6 +259,8 @@ async def async_write_airco_setpoint(
         base_c=base_c,
         violations=violations,
         device=device,
+        room_stage=room_stage,
+        room_block=room_block,
     )
     if decision.status != WRITE:
         return _result(state, WriteResult(decision.status, decision.reason))

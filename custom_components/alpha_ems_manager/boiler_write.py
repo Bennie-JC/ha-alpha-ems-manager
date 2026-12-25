@@ -221,18 +221,88 @@ class BoilerActuator:
         """No-op: the base setpoint is restored by the TTL path of the caller."""
 
 
+def read_setpoint_c(hass: Any, entity_id: str | None) -> float | None:
+    """The device setpoint (``temperature`` attribute only), or None; never raises.
+
+    Unlike ``BoilerActuator.verify`` there is no fallback to
+    ``current_temperature`` (the tank temperature). Read only: no service call.
+    """
+    try:
+        if entity_id is None:
+            return None
+        state = hass.states.get(entity_id)
+        if state is None or state.state in _UNAVAILABLE:
+            return None
+        return _num(state.attributes.get("temperature"))
+    except Exception:
+        return None
+
+
 def _result(state: BoilerWriteState, result: WriteResult) -> WriteResult:
     state.last_result = result
     return result
 
 
-def _fallback_due(state: BoilerWriteState, now: datetime, base_c: Any) -> bool:
-    """True when the last write is stale and differs from the base setpoint."""
+def _fallback_due(
+    state: BoilerWriteState, now: datetime, base_c: Any, force: bool = False
+) -> bool:
+    """True when the last write is stale and differs from the base setpoint.
+
+    ``force`` skips only the TTL check (a disabled entry never runs again).
+    """
     if state.last_written_c is None or state.last_written_at is None:
         return False
     if state.last_written_c == base_c:
         return False
+    if force:
+        return True
     return (now - state.last_written_at).total_seconds() >= BOILER_WRITE_TTL_S
+
+
+async def _call_set_temperature(
+    hass: Any, data: dict[str, Any]
+) -> tuple[str, str] | None:
+    """The one ``water_heater.set_temperature`` call; never raises.
+
+    Returns None on success, else ``(status, detail)``.
+    """
+    try:
+        async with asyncio.timeout(WRITE_TIMEOUT_S):
+            await hass.services.async_call(
+                "water_heater", "set_temperature", data, blocking=True
+            )
+    except TimeoutError:
+        _LOGGER.warning("Boiler setpoint write timed out")
+        return TIMEOUT, "timeout"
+    except Exception as err:  # never raise out of the cycle
+        _LOGGER.warning("Boiler setpoint write failed: %s", type(err).__name__)
+        return FAILED, type(err).__name__
+    return None
+
+
+async def async_send_base_setpoint(
+    hass: Any, entity_id: str | None, base_c: Any
+) -> WriteResult:
+    """Send the base setpoint once, for a removed entry; never raises.
+
+    Standalone (no write state: removal deletes it). The caller captured the
+    permission at unload. The value is capped at ``BOILER_SETPOINT_MAX_C``; an
+    unavailable or missing boiler skips the write. No read-back.
+    """
+    try:
+        if not entity_id or _num(base_c) is None:
+            return WriteResult(SKIPPED, "no_target")
+        actuator = BoilerActuator(hass, entity_id)
+        if not actuator.capability_available():
+            return WriteResult(SKIPPED, BLOCKER_CAPABILITY_NOT_AVAILABLE)
+        value = min(round(float(base_c) * 2.0) / 2.0, BOILER_SETPOINT_MAX_C)
+        data: dict[str, Any] = {"entity_id": entity_id, "temperature": value}
+    except Exception:
+        return WriteResult(SKIPPED, BLOCKER_CAPABILITY_NOT_AVAILABLE)
+    failure = await _call_set_temperature(hass, data)
+    if failure is not None:
+        return WriteResult(failure[0], failure[1], data)
+    return WriteResult(WRITTEN, None, data)
 
 
 async def async_write_boiler_setpoint(
@@ -246,15 +316,18 @@ async def async_write_boiler_setpoint(
     now: datetime,
     base_c: Any,
     violations: Any = (),
+    force: bool = False,
 ) -> WriteResult:
     """Send the boiler setpoint when every gate allows; never raises.
 
     ``value_c`` is ``None`` when no fresh intent arrived: the setpoint then falls
     back to ``base_c`` once ``BOILER_WRITE_TTL_S`` has passed since the last write.
     ``violations`` is the (truthy when blocking) result of ``check_boiler``.
+    ``force`` (only with ``value_c=None``) skips the TTL due check, so a stored
+    write above base is restored at once; every other gate is unchanged.
     """
     fallback = value_c is None
-    due = fallback and _fallback_due(state, now, base_c)
+    due = fallback and _fallback_due(state, now, base_c, force)
     target = base_c if fallback else value_c
     decision = boiler_write_decision(
         target, options, control_mode=control_mode, ownership=ownership
@@ -288,17 +361,9 @@ async def async_write_boiler_setpoint(
         return _result(state, WriteResult(SKIPPED, BLOCKER_CAPABILITY_NOT_AVAILABLE))
     rounded = command.value
     data: dict[str, Any] = {"entity_id": command.target, "temperature": rounded}
-    try:
-        async with asyncio.timeout(WRITE_TIMEOUT_S):
-            await hass.services.async_call(
-                "water_heater", "set_temperature", data, blocking=True
-            )
-    except TimeoutError:
-        _LOGGER.warning("Boiler setpoint write timed out")
-        return _result(state, WriteResult(TIMEOUT, "timeout", data))
-    except Exception as err:  # never raise out of the cycle
-        _LOGGER.warning("Boiler setpoint write failed: %s", type(err).__name__)
-        return _result(state, WriteResult(FAILED, type(err).__name__, data))
+    failure = await _call_set_temperature(hass, data)
+    if failure is not None:
+        return _result(state, WriteResult(failure[0], failure[1], data))
     try:
         observed = actuator.verify([command], actuator.read_state())
     except Exception:

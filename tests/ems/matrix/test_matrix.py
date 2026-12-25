@@ -302,7 +302,6 @@ async def _drive_charge_campaign(
         control_execution_enabled=True,
         allow_grid_charging=True,
         allow_battery_export=True,
-        own_price_source_enabled=True,
         supplier_id="frank-energie",
         contract_id="dynamic",
     )

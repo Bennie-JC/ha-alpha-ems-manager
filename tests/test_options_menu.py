@@ -51,22 +51,38 @@ async def _menu(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     return result
 
 
+#: ``rooms`` (#3957) is a sub-menu behind the advanced menu, not a form: its
+#: add and settings entries open forms directly; edit and remove need a stored
+#: room and fall back to the rooms menu without one.
+ROOMS_MENU = ["room_add", "room_edit", "room_remove", "room_settings"]
+ROOM_FORMS = ["room_add", "room_settings"]
+ADVANCED_FORMS = [s for s in ADVANCED_MENU_STEPS if s != "rooms"]
+
+
 def _expand(steps: list[str]) -> list[str]:
     """Replace the advanced menu entry by the pages behind it."""
     return [
         s
         for step in steps
-        for s in (ADVANCED_MENU_STEPS if step == "advanced_menu" else (step,))
+        for s in (
+            [*ADVANCED_FORMS, *ROOM_FORMS] if step == "advanced_menu" else (step,)
+        )
     ]
 
 
 async def _page(hass: HomeAssistant, entry_id: str, step: str) -> dict[str, Any]:
     result = await _menu(hass, entry_id)
-    if step in ADVANCED_MENU_STEPS:
+    if step in ADVANCED_MENU_STEPS or step in ROOM_FORMS:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": "advanced_menu"}
         )
         assert result["type"] is FlowResultType.MENU, result
+    if step in ROOM_FORMS:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "rooms"}
+        )
+        assert result["type"] is FlowResultType.MENU, result
+        assert result["menu_options"] == ROOMS_MENU
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
@@ -123,6 +139,7 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "supplier_advanced",
         "control_targets",
         "dashboard_rebuild",
+        "rooms",
     }
 
 
@@ -135,8 +152,26 @@ async def test_every_menu_item_opens_its_form(
     menu = await _menu(hass, setup_integration.entry_id)
     steps = menu["menu_options"]
     assert steps == [s for _c, _p, group in OPTIONS_CATEGORIES for s in group]
-    for step in [s for s in steps if s != "advanced_menu"] + list(ADVANCED_MENU_STEPS):
+    for step in [s for s in steps if s != "advanced_menu"] + ADVANCED_FORMS:
         await _page(hass, setup_integration.entry_id, step)
+    for step in ROOM_FORMS:
+        await _page(hass, setup_integration.entry_id, step)
+    # The rooms entry is a menu; edit and remove need a stored room.
+    result = await _menu(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "rooms"}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ROOMS_MENU
+    for step in ("room_edit", "room_remove"):
+        again = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": step}
+        )
+        assert again["type"] is FlowResultType.MENU
+        assert again["step_id"] == "rooms"
 
 
 def test_menu_steps_follow_the_profile() -> None:
@@ -395,6 +430,7 @@ async def test_moved_fields_live_on_their_new_page(
         "airco_device",
         "ev_charger_device",
         "ev_charger_entity",
+        "ev_limit_readback_entity",
         "ev_charge_switch_entity",
         "ev_current_number_entity",
         "ev_power_number_entity",

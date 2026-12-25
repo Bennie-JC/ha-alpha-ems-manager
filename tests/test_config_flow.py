@@ -40,7 +40,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
     CONF_HOUSE_LOAD_ENTITY,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_PV_POWER_ENTITY,
     CONF_SOLCAST_ENTRY_ID,
     CONF_USE_PV_FORECAST,
@@ -617,13 +616,12 @@ async def test_clearing_the_optional_validation_sensor_removes_it(
     await hass.async_block_till_done()
     assert setup_integration.options[CONF_DAILY_HOUSE_LOAD_ENTITY] == DAILY_HOUSE_LOAD
 
-    # A real advanced submit carries its other fields (here the own-price
-    # switch) and omits the cleared meter.
+    # A real advanced submit carries its other fields and omits
+    # the cleared meter.
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            CONF_OWN_PRICE_SOURCE_ENABLED: True,
             f"clear_{CONF_DAILY_HOUSE_LOAD_ENTITY}": True,
         },
     )
@@ -667,7 +665,6 @@ async def test_grid_import_counter_is_optional_stored_and_clearable(
     await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            CONF_OWN_PRICE_SOURCE_ENABLED: True,
             f"clear_{CONF_GRID_IMPORT_ENERGY_ENTITY}": True,
         },
     )

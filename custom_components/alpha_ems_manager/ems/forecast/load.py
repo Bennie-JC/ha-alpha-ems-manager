@@ -99,6 +99,18 @@ class BiasCorrectedLoadForecaster:
             return self._dow_ratio[d]
         return self._correction(_bucket(ts, self._is_holiday))
 
+    def is_mature(self, ts: datetime) -> bool:
+        """Whether ``_effective`` uses a learned ratio for ``ts`` (local time).
+
+        True when the day-of-week bucket or the weekday/weekend bucket holds at
+        least ``min_samples`` observations; otherwise the correction is 1.0 and
+        the series is still the uncorrected base forecast.
+        """
+        d = _dow_bucket(ts, self._is_holiday)
+        if d is not None and self._dow_count[d] >= self._min_samples:
+            return True
+        return self._count[_bucket(ts, self._is_holiday)] >= self._min_samples
+
     def correction_for(self, ts: datetime) -> float:
         """Bias correction for ``ts`` (local time), 1.0 when unlearned."""
         return self._effective(ts)

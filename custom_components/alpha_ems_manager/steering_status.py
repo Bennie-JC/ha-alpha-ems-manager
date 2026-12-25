@@ -422,6 +422,35 @@ def _device_entries(
     return entries
 
 
+def _boiler_ownership(coordinator: Any) -> dict[str, Any]:
+    """Return who owns the boiler setpoint and the state of its last write.
+
+    ``owner`` is ``external`` while the yield window is in the future, else
+    ``ems``. Read-only; never raises and falls back to the defaults.
+    """
+    out: dict[str, Any] = {
+        "owner": "ems",
+        "yield_until": None,
+        "last_status": None,
+        "last_reason": None,
+    }
+    try:
+        runner = getattr(coordinator, "ems_shadow", None)
+        until = getattr(getattr(runner, "boiler_ownership", None), "yield_until", None)
+        if isinstance(until, datetime):
+            out["yield_until"] = _iso(until)
+            if until > dt_util.utcnow():
+                out["owner"] = "external"
+        last = getattr(getattr(runner, "boiler_write", None), "last_result", None)
+        status = getattr(last, "status", None)
+        reason = getattr(last, "detail", None)
+        out["last_status"] = status if isinstance(status, str) else None
+        out["last_reason"] = reason if isinstance(reason, str) else None
+    except Exception:
+        pass
+    return out
+
+
 def device_report(
     coordinator: Any, texts: dict[str, str] | None = None
 ) -> dict[str, dict[str, Any]]:
@@ -463,6 +492,8 @@ def device_report(
                 "mode": device.mode,
                 "permit": device.permit,
             }
+            if key == COMPONENT_BOILER:
+                out[key]["ownership"] = _boiler_ownership(coordinator)
         return out
     except Exception:
         return {}
