@@ -813,3 +813,77 @@ async def test_ev_page_prefills_read_sources_and_writes_nothing(
     assert fields[CONF_EV_SOC_ENTITY] == "sensor.test_car_soc"
     assert fields[CONF_EV_STATE_ENTITY] == "binary_sensor.test_car_plug"
     assert dict(entry.options) == before
+
+
+def _ev_state(entity_id, **attrs):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(entity_id=entity_id, attributes=attrs)
+
+
+_EV_NEW_STATES = [
+    _ev_state("number.audi_a3_global_charge_target", unit_of_measurement="%"),
+    _ev_state("binary_sensor.audi_a3_plug_state", device_class="plug"),
+    _ev_state("sensor.audi_a3_vehicle_data_age", unit_of_measurement="min"),
+    _ev_state(
+        "sensor.easee_sessie_energie",
+        device_class="energy",
+        unit_of_measurement="kWh",
+    ),
+]
+_EV_NEW_KEYS = {
+    "ev_charge_limit_entity": "number.audi_a3_global_charge_target",
+    "ev_plug_entity": "binary_sensor.audi_a3_plug_state",
+    "ev_soc_age_entity": "sensor.audi_a3_vehicle_data_age",
+    "ev_energy_added_entity": "sensor.easee_sessie_energie",
+}
+
+
+def test_ev_fallback_suggests_limit_plug_age_and_energy() -> None:
+    got = suggest_ev_fallback_options(None, _EV_NEW_STATES, None, {}, {}, {})
+    assert {k: got[k] for k in _EV_NEW_KEYS} == _EV_NEW_KEYS
+
+
+def test_ev_fallback_skips_stored_new_keys_even_explicit_none() -> None:
+    got = suggest_ev_fallback_options(
+        None,
+        _EV_NEW_STATES,
+        None,
+        {"ev_charge_limit_entity": None, "ev_soc_age_entity": "sensor.x"},
+        {"ev_plug_entity": None},
+        {},
+    )
+    assert got["ev_energy_added_entity"] == "sensor.easee_sessie_energie"
+    assert not {"ev_charge_limit_entity", "ev_soc_age_entity", "ev_plug_entity"} & set(
+        got
+    )
+
+
+async def test_ev_page_prefills_new_keys_serialises_and_writes_nothing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    entry = setup_integration
+    keys = set(_EV_NEW_KEYS)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={k: v for k, v in entry.data.items() if k not in keys},
+        options={k: v for k, v in entry.options.items() if k not in keys},
+    )
+    before = dict(entry.options)
+    for state in _EV_NEW_STATES:
+        hass.states.async_set(state.entity_id, "0", state.attributes)
+    with patch(CLASSIFY, return_value=_synthetic()):
+        result = await open_options(hass, entry.entry_id, "ev")
+    fields = _fields(result)
+    for key, entity in _EV_NEW_KEYS.items():
+        assert fields[key] == entity
+    json_dumps(
+        voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    assert dict(entry.options) == before

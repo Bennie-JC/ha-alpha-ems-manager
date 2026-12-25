@@ -48,7 +48,7 @@ The charger itself is controlled through up to four entities, all optional: a ch
 switch (`ev_charge_switch_entity`), a current number (`ev_current_number_entity`), a power
 number (`ev_power_number_entity`) and a mode select (`ev_mode_select_entity`). Alpha EMS
 picks the finest control the entities allow: current, then power, then plain on/off.
-Suggestions for these entities are offered in the form; you can always change them.
+Suggestions for these entities are offered in the form; you can always change them. The car charge limit, plug state, SoC age and session energy entities are suggested from their names (for example `charge_target`, `plug_state`, `vehicle_data_age`, `sessie_energie`). A suggestion only pre-fills the form: nothing is saved until you submit, and a field you cleared is never suggested again.
 
 For a charger device (`ev_charger_device`, no generic entities) the EMS verifies each write
 by reading the charger's present per-phase limit back. `ev_limit_readback_entity` (optional,
