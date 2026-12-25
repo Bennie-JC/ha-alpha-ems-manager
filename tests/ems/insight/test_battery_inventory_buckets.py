@@ -137,9 +137,15 @@ def test_module_imports_nothing_forbidden():  # AC-5
 
 
 # The pure per-cycle settlement (#3791) and the display-only store that
-# persists the bucket state (#3790) are the allowed readers.
+# persists the bucket state (#3790) are the allowed readers; diagnostics reads
+# only the two valuation ids for the ``valuation_basis`` block.
 ALLOWED_READERS = frozenset(
-    {"cycle_settlement.py", "cycle_detection.py", "ems_purchase_value_store.py"}
+    {
+        "cycle_settlement.py",
+        "cycle_detection.py",
+        "ems_purchase_value_store.py",
+        "diagnostics.py",
+    }
 )
 
 
@@ -148,3 +154,57 @@ def test_no_other_module_imports_the_new_module():  # AC-6
         if path == MODULE or path.name in ALLOWED_READERS:
             continue
         assert "battery_inventory_buckets" not in "".join(_imports(path)), path
+
+
+# Modules that build the realised sum and the day-row totals (stored-value
+# valuation). None of them may read the purchase-value inventory.
+REALISED_MODULES = (
+    "ems/insight/day_history.py",
+    "ems/insight/accounting.py",
+    "net_return.py",
+    "ems/insight/return_levels.py",
+    "ems_finance_day_store.py",
+)
+INVENTORY_NAMES = (
+    "battery_inventory_buckets",
+    "charge_cost_inventory",
+    "cycle_settlement",
+    "BucketState",
+)
+
+
+def _reads_inventory(source: str) -> list[str]:
+    hits: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""] + [a.name for a in node.names]
+        elif isinstance(node, ast.Name):
+            names = [node.id]
+        elif isinstance(node, ast.Attribute):
+            names = [node.attr]
+        hits += [n for n in names if any(i in n for i in INVENTORY_NAMES)]
+    return hits
+
+
+def test_guard_detects_an_inventory_value_in_a_realised_sum():  # AC-2 counter-proof
+    bad = (
+        "from .battery_inventory_buckets import BucketState\n"
+        "def net(s, gross):\n    return gross + s.grid.value_eur\n"
+    )
+    assert _reads_inventory(bad)
+    assert not _reads_inventory("def net(g, w, sv):\n    return g - w + sv\n")
+
+
+def test_realised_sums_and_day_rows_never_read_the_inventory():  # AC-2
+    for rel in REALISED_MODULES:
+        path = PKG / rel
+        assert path.exists(), rel
+        assert _reads_inventory(path.read_text()) == [], rel
+
+
+def test_valuation_ids_are_distinct():  # AC-1
+    assert b.VALUATION_INVENTORY_AVERAGE_COST == "inventory_average_cost"
+    assert b.VALUATION_STORED_VALUE_RATE == "stored_value_rate"

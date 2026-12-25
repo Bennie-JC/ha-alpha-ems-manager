@@ -466,6 +466,8 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 
 Each scope also has `window`: the first and last date counted, as `YYYY-MM-DD/YYYY-MM-DD` (`null` without days).
 
+The `insight.valuation_basis` block names the valuation behind each financial figure: `figures` maps a figure to `stored_value_rate` (realised accounting, authoritative for realised figures) or `inventory_average_cost` (shadow purchase value, display only). It also has the booleans `inventory_in_realised_sum` and `valuations_added_together` (always false) and `conversion_loss_counted_once` and `wear_counted_once` (true). It holds ids and booleans only.
+
 The top-level `savings_definitions` block lists every savings figure of the sensors and of `finance_days` in `figures`, each with `level` (one of `realised_cash`, `realised_incl_stored_value`, `after_wear`, also listed in `levels`), `days`, `window` and `value`. It reads the existing readers and computes nothing new; see [Economics](economics.md).
 
 `finance_days.baseline_meter_basis_by_day` maps each sealed day to the meter basis of its no-battery baseline: `p1` (the P1 meter) for days sealed after the change, `null` for earlier days.

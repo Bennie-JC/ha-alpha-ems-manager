@@ -1082,6 +1082,7 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "missed",
         "price_fill",
         "curtailment",
+        "valuation_basis",
         "weekly_ledger",
         "year_totals",
         "netting_headroom",
@@ -1090,6 +1091,13 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "trading_gain_vs_self_consumption_eur",
         "trading_gain_explanation",
     }
+    basis = insight["valuation_basis"]
+    assert basis["figures"]["net_result_eur"] == "stored_value_rate"
+    assert basis["figures"]["grid_bucket_value_eur"] == "inventory_average_cost"
+    assert basis["authoritative_for_realised"] == "stored_value_rate"
+    assert basis["inventory_in_realised_sum"] is False
+    assert basis["conversion_loss_counted_once"] is True
+    assert basis["wear_counted_once"] is True
     assert insight["weather_quality"] is None
     assert insight["trading_gain_vs_self_consumption_eur"] is None
     assert insight["trading_gain_explanation"]["unit"] == "EUR"

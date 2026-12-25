@@ -469,6 +469,8 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 
 Elk bereik heeft ook `window`: de eerste en laatste getelde datum, als `JJJJ-MM-DD/JJJJ-MM-DD` (`null` zonder dagen).
 
+Het blok `insight.valuation_basis` benoemt de waardering achter elk financieel cijfer: `figures` koppelt een cijfer aan `stored_value_rate` (gerealiseerde boekhouding, leidend voor gerealiseerde cijfers) of `inventory_average_cost` (schaduw-inkoopwaarde, alleen weergave). Verder de booleans `inventory_in_realised_sum` en `valuations_added_together` (altijd false) en `conversion_loss_counted_once` en `wear_counted_once` (true). Alleen id's en booleans.
+
 Het bovenliggende blok `savings_definitions` toont elk besparingscijfer van de sensoren en van `finance_days` in `figures`, elk met `level` (een van `realised_cash`, `realised_incl_stored_value`, `after_wear`, ook vermeld in `levels`), `days`, `window` en `value`. Het leest de bestaande bronnen en rekent niets nieuws; zie [Economie](economics.md).
 
 `finance_days.baseline_meter_basis_by_day` koppelt elke verzegelde dag aan de meterbasis van de baseline zonder batterij: `p1` (de P1-meter) voor dagen die na de wijziging zijn verzegeld, `null` voor eerdere dagen.

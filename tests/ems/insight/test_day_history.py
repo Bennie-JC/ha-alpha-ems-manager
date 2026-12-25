@@ -1472,3 +1472,46 @@ def test_cost_without_battery_and_cash_saving_close_through_the_offset(
     assert (
         row.actual_net_cost_eur == _bridge_row(house, ac, realised).actual_net_cost_eur
     )
+
+
+def test_loss_and_wear_count_once_in_net_result():  # AC-3
+    # Synthetic day: gross 3.0, conversion loss 0.5, wear 0.2, stored value 0.1.
+    # The loss is already inside the net cash saving; wear and stored value are
+    # the only other terms: net = 3.0 - 0.5 - 0.2 + 0.1.
+    gross, loss, wear, stored = 3.0, 0.5, 0.2, 0.1
+    cash = gross - loss
+    net = cash - wear + stored
+    assert net == pytest.approx(2.4)
+    row = _row(
+        date(2026, 3, 1),
+        wear=wear,
+        **_extras(
+            conversion_loss_eur=loss,
+            cash_saving_eur=cash,
+            stored_value_eur=stored,
+            net_result_eur=net,
+        ),
+    )
+    assert row.sum_check == "ok"
+    assert row.net_result_eur == pytest.approx(gross - loss - wear + stored)
+    # The loss leg ties the gross saving to the cash saving exactly once.
+    assert sum_check(
+        cash, wear, stored, net, gross_cash_saving=gross, conversion_loss=loss
+    ) == ("ok", pytest.approx(0.0))
+    status, _ = sum_check(
+        cash, wear, stored, net, gross_cash_saving=gross, conversion_loss=2 * loss
+    )
+    assert status == "failed"
+    # Subtracting loss or wear a second time breaks the check.
+    for twice in (net - loss, net - wear):
+        bad = _row(
+            date(2026, 3, 1),
+            wear=wear,
+            **_extras(
+                conversion_loss_eur=loss,
+                cash_saving_eur=cash,
+                stored_value_eur=stored,
+                net_result_eur=twice,
+            ),
+        )
+        assert bad.sum_check == "failed"
