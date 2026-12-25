@@ -457,3 +457,81 @@ def test_shadow_recording_leaves_champion_and_plan_input_unchanged() -> None:
         learned_mod.record_issued_champion(without, issued, TZ)
     assert with_shadow._ems_issued_champion == without._ems_issued_champion
     assert with_shadow._ems_issued_load == without._ems_issued_load
+
+
+def _rejections(coord) -> list[dict]:
+    return learned_mod.load_alignment_rejections(coord)
+
+
+def test_day_without_enough_realised_quarters_records_no_actual() -> None:
+    coord = _prepared(True)
+    _refresh(coord)
+    _teach_day(coord, DAY, skip=range(9))
+    _close(coord, DAY)
+    assert _rejections(coord) == [{"day": DAY.isoformat(), "reason": "no_actual"}]
+    assert learned_mod.restore_load_alignment(coord)["rejected_days"] == _rejections(
+        coord
+    )
+
+
+def test_day_without_lp_quarters_records_no_plan() -> None:
+    coord = _prepared(True)  # no refresh: nothing in the alignment buffer
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    assert _rejections(coord) == [{"day": DAY.isoformat(), "reason": "no_plan"}]
+
+
+def _zero_actual_state(coord, skipped: bool):
+    start = _midnight(DAY)
+    keys = [(start + timedelta(minutes=15 * i)).isoformat() for i in range(96)]
+    state = learned_mod.restore_load_alignment(coord)
+    state.update(basis="total", buffer={k: [0.0, 0.0] for k in keys})
+    if skipped:
+        state[learned_mod.ADDBACK_SKIPPED_KEY] = {keys[0]: 0.1}
+    acc = {"day": DAY.isoformat(), "actual_kwh": 0.0, "n": 96, "quarters": {}}
+    acc["quarters"] = dict.fromkeys(keys, 0.0)
+    return state, acc
+
+
+@pytest.mark.parametrize(
+    ("skipped", "reason"),
+    [(True, "immature_addback"), (False, "non_positive_denominator")],
+)
+def test_day_with_no_positive_denominator_records_its_reason(skipped, reason) -> None:
+    coord = _prepared(False)
+    state, acc = _zero_actual_state(coord, skipped)
+    row = learned_mod._alignment_row(coord, state, acc, TZ)
+    assert row["lp_over_actual_plus_addback"] is None
+    assert _rejections(coord) == [{"day": DAY.isoformat(), "reason": reason}]
+
+
+def test_rejected_days_are_capped_and_old_state_restores_without_the_key() -> None:
+    coord = _prepared(False)
+    state = learned_mod.restore_load_alignment(coord)
+    for n in range(learned_mod.ALIGNMENT_ROWS + 3):
+        learned_mod._reject_day(state, DAY + timedelta(days=n), "no_plan")
+    assert len(_rejections(coord)) == learned_mod.ALIGNMENT_ROWS
+
+    store = _Store()
+    store.set_section(
+        learned_mod.ALIGNMENT_KEY,
+        {"basis": "total", "acc": None, "buffer": {}, "rows": []},
+    )
+    old = _prepared(False)
+    old.runtime_store = store
+    assert _rejections(old) == []
+    assert learned_mod.restore_load_alignment(old)["rejected_days"] == []
+
+
+def test_double_count_diagnostics_are_read_only_by_diagnostics_and_metric() -> None:
+    from pathlib import Path
+
+    root = Path(learned_mod.__file__).parents[1]
+    readers = {
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*.py")
+        if "provisional_verdict" in p.read_text()
+        or "load_double_count_check" in p.read_text()
+        or "double_count_verdict" in p.read_text()
+    }
+    assert readers == {"diagnostics.py", "ems/forecast/load_metric.py"}

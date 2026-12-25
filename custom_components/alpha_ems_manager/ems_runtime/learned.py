@@ -62,7 +62,7 @@ from ..ems.forecast.inverter_profiles import (
 )
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.load_components import ComponentBias
-from ..ems.forecast.load_metric import min_quarters_for_day
+from ..ems.forecast.load_metric import REJECTION_REASONS, min_quarters_for_day
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
@@ -791,9 +791,19 @@ _QUARTER = timedelta(minutes=15)
 ADDBACK_SKIPPED_KEY = "addback_skipped"
 ADDBACK_SKIPPED_CAP = 7 * 100
 
+# Closed days that gave no usable ratio, one reason each (diagnostics only).
+REJECTED_DAYS_KEY = "rejected_days"
+
 
 def _empty_alignment(basis: str | None) -> dict[str, Any]:
-    return {"basis": basis, "acc": None, "buffer": {}, "rows": [], SHADOW_KEY: {}}
+    return {
+        "basis": basis,
+        "acc": None,
+        "buffer": {},
+        "rows": [],
+        REJECTED_DAYS_KEY: [],
+        SHADOW_KEY: {},
+    }
 
 
 def restore_load_alignment(coord: Any) -> dict[str, Any]:
@@ -819,6 +829,18 @@ def restore_load_alignment(coord: Any) -> dict[str, Any]:
             if isinstance(rows, list)
             else [],
         }
+        rejected = stored.get(REJECTED_DAYS_KEY)
+        state[REJECTED_DAYS_KEY] = (
+            [
+                {"day": str(r["day"]), "reason": r["reason"]}
+                for r in rejected
+                if isinstance(r, dict)
+                and "day" in r
+                and r.get("reason") in REJECTION_REASONS
+            ][-ALIGNMENT_ROWS:]
+            if isinstance(rejected, list)
+            else []
+        )
         shadow = stored.get(SHADOW_KEY)
         state[SHADOW_KEY] = (
             {
@@ -952,10 +974,21 @@ def record_alignment_series(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
+def _reject_day(state: dict[str, Any], day: date, reason: str) -> None:
+    kept = state.get(REJECTED_DAYS_KEY)
+    kept = kept if isinstance(kept, list) else []
+    state[REJECTED_DAYS_KEY] = [*kept, {"day": day.isoformat(), "reason": reason}][
+        -ALIGNMENT_ROWS:
+    ]
+
+
 def _alignment_row(
     coord: Any, state: dict[str, Any], acc: dict[str, Any], tz: tzinfo
 ) -> dict[str, Any] | None:
-    """The row of the closed accumulator day, or None; drops that day's quarters."""
+    """The row of the closed accumulator day, or None; drops that day's quarters.
+
+    A day without a usable ratio records one reason in ``rejected_days``.
+    """
     day = date.fromisoformat(acc["day"])
     buffer = state["buffer"]
     taken = {k: buffer.pop(k) for k in list(buffer) if _local_day(k, tz) <= day}
@@ -967,15 +1000,20 @@ def _alignment_row(
         else {}
     )
     full = _full_day_quarters(day, tz)
+    if not mine:
+        _reject_day(state, day, "no_plan")
+        return None
     quarters = acc.get("quarters")
     if isinstance(quarters, dict):
         # Same-quarter comparison: a quarter seen on one side only is ignored.
         mine = {k: v for k, v in mine.items() if k in quarters}
         if len(mine) < min_quarters_for_day(full):
+            _reject_day(state, day, "no_actual")
             return None
         actual = sum(float(quarters[k]) for k in mine)
     else:  # accumulator from before the per-quarter map: strict full day
         if len(mine) != full or int(acc["n"]) != full:
+            _reject_day(state, day, "no_actual")
             return None
         actual = float(acc["actual_kwh"])
     lp = sum(v[0] for v in mine.values())
@@ -990,6 +1028,12 @@ def _alignment_row(
         else None
     )
     denominator = actual + addback
+    if denominator <= 0:
+        skipped = state.get(ADDBACK_SKIPPED_KEY) or {}
+        immature = any(_local_day(k, tz) == day for k in skipped)
+        _reject_day(
+            state, day, "immature_addback" if immature else "non_positive_denominator"
+        )
     return {
         "day": day.isoformat(),
         "lp_load_kwh": round(lp, 4),
@@ -1061,6 +1105,15 @@ def load_alignment_rows(coord: Any) -> list[dict[str, Any]]:
     """The closed-day rows (newest last) for diagnostics; never raises."""
     try:
         return [dict(r) for r in restore_load_alignment(coord)["rows"]]
+    except Exception:
+        return []
+
+
+def load_alignment_rejections(coord: Any) -> list[dict[str, Any]]:
+    """The rejected closed days (day, reason; newest last); never raises."""
+    try:
+        kept = restore_load_alignment(coord).get(REJECTED_DAYS_KEY)
+        return [dict(r) for r in kept if isinstance(r, dict)] if kept else []
     except Exception:
         return []
 

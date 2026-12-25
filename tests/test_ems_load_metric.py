@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 from datetime import date, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
     LOAD_CHAMPION_ID,
     ErrorTrend,
@@ -279,3 +281,66 @@ def test_shadow_base_native_uses_at_most_seven_rows_and_empty_is_none() -> None:
     empty = build_shadow_base_native([])
     assert empty["days"] == 0 and empty["bias_pct"] is None
     assert empty["mae_kwh_per_day"] is None
+
+
+def _ratio_rows(*ratios):
+    return [{"lp_over_actual_plus_addback": r} for r in ratios]
+
+
+@pytest.mark.parametrize(
+    ("ratios", "provisional", "verdict"),
+    [
+        ([], None, "unknown"),
+        ([1.0], "consistent", "unknown"),
+        ([1.4], "suspect", "unknown"),
+        ([1.0, 1.5], "suspect", "unknown"),
+        ([1.0, 1.01], "consistent", "unknown"),
+        ([1.0, 1.0, 1.0], None, "consistent"),
+        ([1.5, 1.5, 1.5], None, "suspect"),
+    ],
+)
+def test_provisional_verdict_only_for_one_or_two_valid_days(
+    ratios, provisional, verdict
+) -> None:
+    out = double_count_verdict(_ratio_rows(*ratios))
+    assert out["provisional_verdict"] == provisional
+    assert out["verdict"] == verdict
+    assert out["days_needed"] == 3
+    if verdict == "unknown":
+        assert out["reason"] == "insufficient_days"
+
+
+def test_rejections_are_counted_and_the_dominant_one_is_named() -> None:
+    reasons = ["no_plan", "no_actual", "no_plan", "immature_addback"]
+    out = double_count_verdict([], rejections=[{"reason": r} for r in reasons])
+    assert out["rejections"] == {
+        "no_actual": 1,
+        "no_plan": 2,
+        "immature_addback": 1,
+        "non_positive_denominator": 0,
+    }
+    assert out["dominant_rejection"] == "no_plan"
+
+
+def test_no_rejections_gives_all_zero_and_no_dominant() -> None:
+    out = double_count_verdict([])
+    assert set(out["rejections"]) == {
+        "no_actual",
+        "no_plan",
+        "immature_addback",
+        "non_positive_denominator",
+    }
+    assert not any(out["rejections"].values())
+    assert out["dominant_rejection"] is None
+
+
+def test_rejection_ties_resolve_in_the_documented_order() -> None:
+    out = double_count_verdict(
+        [],
+        rejections=[
+            {"reason": "non_positive_denominator"},
+            {"reason": "immature_addback"},
+            {"reason": "bogus"},
+        ],
+    )
+    assert out["dominant_rejection"] == "immature_addback"

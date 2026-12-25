@@ -683,7 +683,10 @@ async def test_diagnostics_double_count_check_uses_recorded_alignment_rows(
 
     report = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = report["load_double_count_check"]
-    assert block == double_count_verdict(rows)
+    assert block == double_count_verdict(
+        rows, rejections=learned.load_alignment_rejections(recorded)
+    )
+    assert block["days_needed"] == 3 and block["provisional_verdict"] is None
     assert block["days_valid"] == 3
     assert block["verdict"] in {"consistent", "suspect"}
     assert report["load_forecast_alignment"] == rows

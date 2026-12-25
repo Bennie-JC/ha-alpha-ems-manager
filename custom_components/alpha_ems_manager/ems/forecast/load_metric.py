@@ -30,6 +30,13 @@ DOUBLE_COUNT_RATIO_CENTRE = 1.0
 DOUBLE_COUNT_TOLERANCE = 0.05
 #: Fewest days with a ratio before the double-count check gives a verdict.
 DOUBLE_COUNT_MIN_DAYS = 3
+#: Reasons a closed day gives no ratio (ties resolve in this order).
+REJECTION_REASONS = (
+    "no_actual",
+    "no_plan",
+    "immature_addback",
+    "non_positive_denominator",
+)
 #: Fewest quarters, on a 96-quarter day, that LP and realised load must both
 #: cover before an alignment day counts (a restart gap may drop the rest).
 ALIGNMENT_MIN_COVERAGE_QUARTERS = 88
@@ -170,6 +177,7 @@ def double_count_verdict(
     rows: Iterable[Mapping[str, Any]],
     tolerance: float = DOUBLE_COUNT_TOLERANCE,
     min_days: int = DOUBLE_COUNT_MIN_DAYS,
+    rejections: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Summarise ``lp_over_actual_plus_addback`` of the alignment rows.
 
@@ -177,7 +185,17 @@ def double_count_verdict(
     median ratio lies outside ``1.0 +/- tolerance``. Rows without a usable
     ratio do not count. The mean is reported but the verdict uses the median,
     so one outlier day cannot flip it. Pure and read-only.
+
+    ``rejections`` (closed days without a usable ratio, one ``reason`` each)
+    only fill ``rejections`` and ``dominant_rejection``. With 1 to
+    ``min_days - 1`` valid days ``provisional_verdict`` gives the same median
+    reading, labelled provisional; ``verdict`` and ``reason`` never change.
     """
+    counts = dict.fromkeys(REJECTION_REASONS, 0)
+    for item in rejections or ():
+        reason = item.get("reason") if hasattr(item, "get") else None
+        if reason in counts:
+            counts[reason] += 1
     listed = list(rows)
     ratios: list[float] = []
     for row in listed:
@@ -194,9 +212,21 @@ def double_count_verdict(
         "ratio_mean": None,
         "ratio_median": None,
         "tolerance": {"centre": DOUBLE_COUNT_RATIO_CENTRE, "plus_minus": tolerance},
+        "days_needed": min_days,
+        "rejections": counts,
+        "dominant_rejection": (
+            max(counts, key=counts.__getitem__) if any(counts.values()) else None
+        ),
+        "provisional_verdict": None,
         "verdict": "unknown",
         "reason": "insufficient_days",
     }
+    if ratios and len(ratios) < max(1, min_days):
+        out["provisional_verdict"] = (
+            "suspect"
+            if abs(median(ratios) - DOUBLE_COUNT_RATIO_CENTRE) > tolerance
+            else "consistent"
+        )
     if len(ratios) < max(1, min_days):
         return out
     mid = median(ratios)

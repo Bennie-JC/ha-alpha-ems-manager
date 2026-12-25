@@ -205,6 +205,7 @@ from .ems_runtime.learned import (
     addback_skipped_per_day,
     bias_evidence_block,
     flex_shadow_block,
+    load_alignment_rejections,
     load_alignment_rows,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
@@ -4688,7 +4689,9 @@ async def async_get_config_entry_diagnostics(
     )
     alignment_rows = load_alignment_rows(coordinator)
     report["load_forecast_alignment"] = alignment_rows
-    report["load_double_count_check"] = double_count_verdict(alignment_rows)
+    report["load_double_count_check"] = double_count_verdict(
+        alignment_rows, rejections=load_alignment_rejections(coordinator)
+    )
     history_rows = getattr(getattr(coordinator, "history", None), "days", None)
     report["load_forecast_metric"] = build_load_forecast_metric(
         getattr(coordinator, "forecast_error_trend", None),
