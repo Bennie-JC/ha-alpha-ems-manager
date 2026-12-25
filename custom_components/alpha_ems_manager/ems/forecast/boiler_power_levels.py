@@ -66,3 +66,17 @@ def learn_boiler_power_levels(quarters: Iterable[float | None]) -> BoilerPowerLe
         heat_pump_quarters=len(hp),
         element_quarters=len(el),
     )
+
+
+def element_peak_kw(quarters: Iterable[float | None]) -> float | None:
+    """Highest quarter average (kW) above ``SPLIT_KW``, or ``None`` without one.
+
+    Meant for the unmasked quarters (legionella windows included), where the
+    element is the only thing that runs. A quarter average smooths the true
+    peak, so this is a lower bound of the element power.
+    """
+    kws = [
+        q / QUARTER_H for q in quarters if q is not None and math.isfinite(q) and q >= 0
+    ]
+    el = [k for k in kws if k > SPLIT_KW]
+    return round(max(el), 4) if el else None

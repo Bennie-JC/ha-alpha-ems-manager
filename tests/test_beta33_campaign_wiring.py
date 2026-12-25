@@ -39,7 +39,9 @@ from .frank_capture import synthetic_day
 from .test_control_modes import set_mode
 from .test_economic_published import allow_trading
 
-pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures(
+    "supplier_price_path", "control_surface", "confirmed_tariffs"
+)
 
 QUARTER = timedelta(minutes=15)
 EXPORT_INTENTS = frozenset({EXECUTION_INTENT_NET_EXPORT})

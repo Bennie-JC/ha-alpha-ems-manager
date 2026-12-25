@@ -68,9 +68,15 @@ def test_signature_and_call_site(monkeypatch):
         "horizon_steps",
         "now",
         "weather",
+        "room",
+        "step_times",
+        "tz",
     ]
     assert sig.parameters["now"].kind is inspect.Parameter.KEYWORD_ONLY
     assert sig.parameters["weather"].kind is inspect.Parameter.KEYWORD_ONLY
+    # room / step_times / tz: per-room airco inputs, added by #3962 (45a177b).
+    for extra in ("room", "step_times", "tz"):
+        assert sig.parameters[extra].kind is inspect.Parameter.KEYWORD_ONLY
 
     seen: dict = {}
 

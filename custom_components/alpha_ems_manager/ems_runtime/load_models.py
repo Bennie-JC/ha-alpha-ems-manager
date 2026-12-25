@@ -13,13 +13,25 @@ from ..const import (
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_THERMAL_B,
+    BOILER_HEATUP_BANDS_KEY,
+    BOILER_LEGIONELLA_LEARNED_CYCLES,
+    BOILER_LEGIONELLA_LEARNED_KEY,
+    BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    BOILER_LEGIONELLA_LEARNED_MIN_KWH,
     BOILER_POWER_LEVELS_KEY,
     BOILER_THERMAL_KEY,
 )
-from ..ems.assets.boiler_legionella import in_window
+from ..ems.assets.boiler_legionella import in_window, learn_legionella_kwh
 from ..ems.energy.load_flow import LoadFlow, separate
-from ..ems.forecast.boiler_power_levels import learn_boiler_power_levels
-from ..ems.forecast.boiler_thermal import learn_boiler_thermal
+from ..ems.forecast.boiler_power_levels import (
+    element_peak_kw,
+    learn_boiler_power_levels,
+)
+from ..ems.forecast.boiler_thermal import (
+    BOILER_BAND_SPLIT_C,
+    fit_heat_bands,
+    learn_boiler_thermal,
+)
 from ..ems.forecast.cop_learn import CopSample
 from ..ems.forecast.device_demand import learn_device_demand
 from ..ems.forecast.device_roles import resolve_device_roles
@@ -185,21 +197,25 @@ def teach_boiler_power_levels(
     """Store the learned heat-pump and element level in the learned extra.
 
     Only measured boiler quarters count; quarters inside a legionella run
-    window are left out. Nothing is stored without any boiler energy series.
+    window are left out of the levels but count for ``element_peak_kw``, the
+    highest quarter average above the split (the element only runs in a
+    legionella cycle in practice). Nothing is stored without any boiler energy series.
     """
     state = coord.ems_learned
     windows = getattr(getattr(coord, "legionella_tracker", None), "windows", None)
     masked = bool(windows) and tz is not None
     quarters: list[float | None] = []
+    all_quarters: list[float | None] = []
     for rec in records:
         series = rec.role_kwh.get("boiler")
         if not series:
             continue
         for i in range(min(rec.interval_count, len(series))):
+            all_quarters.append(series[i])
             if masked and in_window(windows, interval_start_utc(rec.day, i, tz)):
                 continue
             quarters.append(series[i])
-    if not quarters:
+    if not all_quarters:
         return
     lv = learn_boiler_power_levels(quarters)
     entry = {
@@ -207,10 +223,47 @@ def teach_boiler_power_levels(
         "element_kw": lv.element_kw,
         "heat_pump_quarters": lv.heat_pump_quarters,
         "element_quarters": lv.element_quarters,
+        "element_peak_kw": element_peak_kw(all_quarters),
     }
     if state.extra.get(BOILER_POWER_LEVELS_KEY) != entry:
         coord.ems_learned = dataclasses.replace(
             state, extra={**state.extra, BOILER_POWER_LEVELS_KEY: entry}
+        )
+
+
+def teach_boiler_legionella_energy(
+    coord: Any, records: list[DayRecord], tz: tzinfo
+) -> None:
+    """Store the median boiler energy of the newest complete legionella windows.
+
+    Sums the stored boiler quarters inside each tracker window (an upper
+    estimate: normal heating in the window counts too). Windows with a missing
+    quarter are not used. Without any complete window the stored value is kept.
+    """
+    windows = getattr(getattr(coord, "legionella_tracker", None), "windows", None)
+    if not windows:
+        return
+    quarters: dict[datetime, float | None] = {}
+    for rec in records:
+        series = rec.role_kwh.get("boiler")
+        if not series:
+            continue
+        for i in range(min(rec.interval_count, len(series))):
+            quarters[interval_start_utc(rec.day, i, tz)] = series[i]
+    got = learn_legionella_kwh(
+        windows,
+        quarters,
+        cycles=BOILER_LEGIONELLA_LEARNED_CYCLES,
+        min_kwh=BOILER_LEGIONELLA_LEARNED_MIN_KWH,
+        max_kwh=BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    )
+    if got is None:
+        return
+    state = coord.ems_learned
+    entry = {"kwh": got[0], "cycles": got[1]}
+    if state.extra.get(BOILER_LEGIONELLA_LEARNED_KEY) != entry:
+        coord.ems_learned = dataclasses.replace(
+            state, extra={**state.extra, BOILER_LEGIONELLA_LEARNED_KEY: entry}
         )
 
 
@@ -260,10 +313,22 @@ def teach_boiler_thermal(
         "heat_confidence": res.heat_confidence,
         "loss_confidence": res.loss_confidence,
     }
-    if state.extra.get(BOILER_THERMAL_KEY) != entry:
-        coord.ems_learned = dataclasses.replace(
-            state, extra={**state.extra, BOILER_THERMAL_KEY: entry}
-        )
+    bands = {
+        "split_c": BOILER_BAND_SPLIT_C,
+        **{
+            name: {
+                "heat_kwh_el_per_k": band.heat_kwh_el_per_k,
+                "episodes": band.episodes,
+                "confidence": band.confidence,
+            }
+            for name, band in fit_heat_bands(series, res.loss_per_step).items()
+        },
+    }
+    extra = dict(state.extra)
+    extra[BOILER_THERMAL_KEY] = entry
+    extra[BOILER_HEATUP_BANDS_KEY] = bands
+    if extra != state.extra:
+        coord.ems_learned = dataclasses.replace(state, extra=extra)
 
 
 def learn_rc(coord: Any) -> bool:
@@ -307,6 +372,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         if isinstance(previous, dict) and previous.get("last_day") == newest:
             teach_device_demand(coord, records, flex, newest, tz)
             teach_boiler_power_levels(coord, records, tz)
+            teach_boiler_legionella_energy(coord, records, tz)
             teach_boiler_thermal(coord, records, tz)
             return
         obs = ObsBuffer.from_state(coord.ems_learned.weather.get("obs"))
@@ -317,6 +383,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
         coord.ems_cop_samples = cop_samples(days)
         teach_device_demand(coord, records, flex, newest, tz)
         teach_boiler_power_levels(coord, records, tz)
+        teach_boiler_legionella_energy(coord, records, tz)
         teach_boiler_thermal(coord, records, tz)
         apply_cop_gate(coord)
         if learn_rc(coord):

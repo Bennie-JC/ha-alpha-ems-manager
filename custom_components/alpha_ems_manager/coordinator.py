@@ -208,6 +208,7 @@ from .const import (
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
+    CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_CALENDAR_LIFE_YEARS,
     CONF_CONTRACT_ID,
@@ -222,6 +223,7 @@ from .const import (
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
@@ -250,7 +252,6 @@ from .const import (
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
@@ -317,6 +318,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     DEFAULT_BATTERY_WEAR_BASIS,
+    DEFAULT_BOILER_POWER_MAX_KW,
     DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -332,7 +334,6 @@ from .const import (
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
-    DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
@@ -389,6 +390,7 @@ from .const import (
     GAP_REASON_CAMPAIGN_ENDED_NO_START,
     GAP_REASON_EARLY_STOP_QUARTER_EXPIRED,
     GAP_REASON_RESTORED_RUN_NOT_STARTED,
+    HOLD_NOT_EXECUTED_NO_BENEFIT,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -666,8 +668,10 @@ from .ems.execution.financial_reserve_target import (
     next_hold_window,
     next_value_discharge,
 )
+from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
+from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.inverter_profiles import InverterProfile
 from .ems.forecast.load import (
@@ -684,6 +688,7 @@ from .ems.insight.battery_flow_meter import (
     floor_battery_power_noise,
 )
 from .ems.insight.boiler_cost import BoilerDayCost, boiler_day_cost
+from .ems.insight.boiler_settlement import settle_boiler_day
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.cycle_detection import (
@@ -713,6 +718,7 @@ from .ems.insight.reconcile_campaign import (
 )
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
+from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
@@ -732,6 +738,7 @@ from .ems.outage.publisher import (
     outage_detection_configured,
 )
 from .ems.outage.state import OutageState
+from .ems.planner.ev_inputs import DEFAULT_MIN_CURRENT_A, charger_power_kw
 from .ems.planner.loop import _quarter_index
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
@@ -762,8 +769,9 @@ from .ems_plan_view import (
     iso_utc,
     lp_plan_projection,
     lp_series_rows,
+    quarter_floor,
 )
-from .ems_price_backfill import PriceBackfill
+from .ems_price_backfill import REASON_SUPPLIER_SERIES_NOT_MARKET, PriceBackfill
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PRICE_DAY_SOURCE_EXTERNAL, PriceStore
@@ -856,6 +864,7 @@ from .ems_store import (
     EmsLearnedStore,
     EvSessionStore,
     EvWriteStore,
+    RoomControlStore,
 )
 from .energy_balance import (
     COHERENCE_UNKNOWN,
@@ -868,6 +877,7 @@ from .energy_balance import (
     evaluate_balance,
     measure_coherence,
 )
+from .ev_adapter import ev_phase_count
 from .execution import (
     ADMISSION_REANCHORED_NEXT_QUARTER,
     ADMISSION_REFUSED_ABANDONED,
@@ -911,9 +921,7 @@ from .frank_source import (
     DayRead,
     FrankCapability,
     FrankOptions,
-    FrankPriceAdapter,
     read_current_prices,
-    read_frank_days,
     read_options,
     read_today,
     read_tomorrow,
@@ -1085,6 +1093,102 @@ def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
     except Exception as err:
         _LOGGER.debug("Boiler cost of day %s unavailable: %s", day, err)
         return None, None, None
+
+
+def _boiler_day_settlement(
+    coordinator: Any, record: Any, day: date
+) -> dict[str, Any] | None:
+    """Planned against measured boiler kWh and EUR of one day, or ``None``.
+
+    Prices come from the integration's own store (``_prices_for_day``), never a
+    supplier sensor. ``None`` without a plan, a boiler series, prices or
+    coverage. Never raises.
+    """
+    try:
+        resolved = coordinator._prices_for_day(day, record.interval_count)
+        measured = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        planned = getattr(record, "boiler_planned_kwh", None)
+        if resolved is None or measured is None or planned is None:
+            return None
+        result = settle_boiler_day(
+            planned, measured, resolved[0], record.interval_count
+        )
+        if result.coverage is None:
+            return None
+        return result.summary()
+    except Exception as err:
+        _LOGGER.debug("Boiler settlement of day %s unavailable: %s", day, err)
+        return None
+
+
+def _surplus_export_missed_day(
+    coordinator: Any, record: Any, day: date
+) -> dict[str, Any] | None:
+    """Measured export a car or boiler could have absorbed on one day, or ``None``.
+
+    Information only, in no sum and no plan. Inputs are the day's measured
+    export, the boiler plan and measured series, the EV quarters and the
+    integration's own prices. ``ev_connected`` is built from the stored EV
+    sessions (``plug_in``/``unplug``); a session without a plug-in time is
+    ignored, and without any session the quarters are ``None`` so only the
+    boiler part is reported. Never raises.
+    """
+    try:
+        count = record.interval_count
+        resolved = coordinator._prices_for_day(day, count)
+        if resolved is None:
+            return None
+        options = entry_options(coordinator)
+        tz = dt_util.get_default_time_zone()
+        midnight = utc_midnight(day, tz)
+        sessions = getattr(coordinator, "ev_sessions", None) or []
+        connected: list[bool | None] = [None] * count
+        if sessions:
+            connected = [False] * count
+            for session in sessions:
+                if session.plug_in is None:
+                    continue
+                end = session.unplug or session.run_end or session.plug_in
+                for i in range(count):
+                    q_start = midnight + timedelta(minutes=15 * i)
+                    if (
+                        session.plug_in < q_start + timedelta(minutes=15)
+                        and end > q_start
+                    ):
+                        connected[i] = True
+        try:
+            min_a = float(options.get("ev_min_current_a", DEFAULT_MIN_CURRENT_A))
+        except (TypeError, ValueError):
+            min_a = DEFAULT_MIN_CURRENT_A
+        phases = ev_phase_count(options)
+        max_a = options.get(CONF_EV_MAX_CURRENT_A)
+        max_kw = (
+            charger_power_kw(float(max_a), phases)
+            if isinstance(max_a, (int, float)) and not isinstance(max_a, bool)
+            else None
+        )
+        result = settle_surplus_export(
+            [record.grid_export_at(i) for i in range(count)],
+            getattr(record, "boiler_planned_kwh", None),
+            (getattr(record, "role_kwh", None) or {}).get("boiler"),
+            getattr(record, "ev", None),
+            connected,
+            resolved[0],
+            resolved[1],
+            count,
+            boiler_max_kw=float(
+                options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
+            ),
+            ev_min_current_a=min_a,
+            ev_phases=phases,
+            ev_max_kw=max_kw,
+        )
+        if result.coverage is None:
+            return None
+        return result.summary()
+    except Exception as err:
+        _LOGGER.debug("Surplus export of day %s unavailable: %s", day, err)
+        return None
 
 
 def _day_ev_kwh(record: Any) -> float | None:
@@ -1524,6 +1628,7 @@ def _price_source_order(raw: Any) -> tuple[str, ...]:
 
 #: Bound of the best-effort return to the emergency level on unload.
 _RELEASE_FINANCIAL_TIMEOUT_S = 15.0
+_RELEASE_BOILER_TIMEOUT_S = 10.0
 
 #: Upper bound for one probe round (eleven reads of 10 s each, plus slack).
 _REGISTER_PROBE_ROUND_TIMEOUT = 150.0
@@ -1963,8 +2068,7 @@ class SourceConfig:
     pv_power_alt_entity: str | None = None
     grid_source_override: str = SOURCE_OVERRIDE_AUTO
     pv_source_override: str = SOURCE_OVERRIDE_AUTO
-    #: Own price source (default off; read-only plumbing, no consumer yet).
-    own_price_source_enabled: bool = DEFAULT_OWN_PRICE_SOURCE_ENABLED
+    #: Own price source order (the own price service is always built).
     own_price_source_order: tuple[str, ...] = DEFAULT_OWN_PRICE_SOURCE_ORDER
     #: Secret: never log it or put it in diagnostics.
     entsoe_token: str = field(default="", repr=False)
@@ -2191,9 +2295,6 @@ class SourceConfig:
                 else None
             ),
             max_export_kw=export_limit,
-            own_price_source_enabled=bool(
-                value(CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED)
-            ),
             own_price_source_order=_price_source_order(
                 value(CONF_OWN_PRICE_SOURCE_ORDER)
             ),
@@ -3128,6 +3229,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._role_unmapped: tuple[str, ...] = ()
         #: Recognised legionella runs (restored from the runtime store).
         self.legionella_tracker = LegionellaTracker()
+        #: The one filter of the boiler temperature (sampling and planner).
+        self.boiler_temp_filter = BoilerTempFilter()
         self._role_accumulators: dict[str, QuarterAccumulator] = {}
         #: Measured battery power, integrated so Stage B can read delivered energy
         #: *within* a quarter rather than waiting for one to close.
@@ -3188,6 +3291,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.outage_approval: dict[str, Any] = {"simulation_approved": False}
         self.boiler_write_store: BoilerWriteStore | None = None
         self.airco_write_store: AircoWriteStore | None = None
+        self.room_control_store: RoomControlStore | None = None
+        self.room_block_state: RoomBlockState = RoomBlockState()
         self.ems_learned: LearnedState = LearnedState()
         self.ems_cop_samples: tuple = ()
         #: Memory-only candidate series and the resolved measurement source per
@@ -3928,6 +4033,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The hold-execution decision for the current plan quarter; ``None``
         #: when the current row is not a hold. Not persisted.
         self._hold_execution_record: HoldExecutionRecord | None = None
+        #: A planned hold that is not executed (write gate refused, or worth
+        #: nothing and nothing to protect), over its whole window. Set by the
+        #: backup reserve step every refresh, never persisted.
+        self._hold_not_executed_record: HoldExecutionRecord | None = None
         #: Executed explicit hold quarters, at most 96, diagnostics only.
         #: The dispatch mode register as the physical tick last read it (shown
         #: read-only on the reserve status card; never used to decide anything).
@@ -4249,13 +4358,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if writer is not None:
             writer.last_slot_worthy = worthy
             writer.would_be_worthy_observation = observation
-        if (
+        gate_refused = bool(
             writer is not None
             and not writer.financial_raise_allowed(worthy, now.timestamp())
             and not writer.financial_restore_available(now.timestamp())
             and not restoration
             and writer.financial_target_needs_write(target, soc)
-        ):
+        )
+        _needs_fn = getattr(writer, "financial_target_needs_write", None)
+        needs_write = gate_refused or bool(
+            not restoration and callable(_needs_fn) and _needs_fn(target, soc)
+        )
+        if needs_write and not protects and (gate_refused or not worthy):
+            # Display only: the hold is not written, so the plan shows the
+            # battery covering the house over the window.
+            self._hold_not_executed_record = HoldExecutionRecord(
+                quarter_start=str(iso_utc(quarter_floor(now))),
+                decision=DECISION_MODEL_SELF_CONSUME,
+                reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+                window_end=str(iso_utc(until)),
+            )
+        if gate_refused:
             # Only the last slot is withheld when the generic cap is not spent;
             # otherwise the budget is spent and the hold is lost.
             writer.note_hold_skip(
@@ -4391,8 +4514,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         The target is the emergency-reserve component, not the effective minimum
         SoC. Armed only with the option on and a probe hub set.
         """
+        # The not-executed hold verdict is derived anew every refresh: reset it
+        # before any early return so a stale record never survives.
+        before = self._hold_record_identity()
+        self._hold_not_executed_record = None
         writer = self._bind_backup_reserve_writer()
         if writer is None:
+            self._notify_if_hold_record_changed(before)
             return
         try:
             try:
@@ -4402,6 +4530,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # must never keep the emergency reserve from being written.
                 _LOGGER.debug("Financial reserve handover failed", exc_info=True)
                 financial = {}
+            self._notify_if_hold_record_changed(before)
             # A restored hold waits for the SoC in the writer: hand it the SoC
             # when known in every branch (gated, plan-less, ended), never a
             # target, so the writer can judge the stored end (no write here).
@@ -4450,6 +4579,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._persist_backup_reserve_section(writer)
         return True
+
+    async def async_release_boiler_setpoint(self) -> None:
+        """Restore the base boiler setpoint when the entry is being disabled.
+
+        Called on unload only when the config entry is disabled (a reload keeps
+        the last value and the TTL path takes over). Best effort and bounded: it
+        never raises, and sends nothing unless the EMS wrote a setpoint above
+        base and the usual boiler gates allow it.
+        """
+        try:
+            async with asyncio.timeout(_RELEASE_BOILER_TIMEOUT_S):
+                await self.ems_shadow.async_release_boiler_setpoint(self, dt_util.now())
+        except Exception as err:
+            _LOGGER.warning(
+                "Boiler setpoint release failed on unload (%s)", type(err).__name__
+            )
 
     async def async_release_financial_reserve(
         self, path: str = UNLOAD_RELEASED
@@ -4551,27 +4696,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "alpha_ems_wear_backfill",
         )
         # The store always exists: realized and external-sensor price days are
-        # persisted whatever the option says. Only the option decides whether
-        # stored days are read back into planning (see _own_prices_active).
+        # persisted whatever the option says. Whether
+        # stored days are read back into planning is _own_prices_active (always).
         self.price_store = PriceStore(
             self.hass, self.entry.entry_id, self.config.price_retention_days
         )
         await self.price_store.async_load()
         self.price_backfill = PriceBackfill(
-            self.hass, self.price_store, self._backfill_entity_id
+            self.hass,
+            self.price_store,
+            self._backfill_entity_id,
+            blocked_reason=self._backfill_blocked_reason,
         )
         # Background, bounded and read only: it never blocks or fails setup.
         self.entry.async_create_background_task(
             self.hass, self.price_backfill.async_run(), "alpha_ems_price_backfill"
         )
-        if self.config.own_price_source_enabled:
-            self.price_service = PriceService(
-                self.price_store,
-                PriceHttpClient(async_get_clientsession(self.hass)),
-                source_order=self.config.own_price_source_order,
-                entsoe_token=self.config.entsoe_token or None,
-            )
-            self._seed_own_prices()
+        # Always built: the own price service has no off switch.
+        self.price_service = PriceService(
+            self.price_store,
+            PriceHttpClient(async_get_clientsession(self.hass)),
+            source_order=self.config.own_price_source_order,
+            entsoe_token=self.config.entsoe_token or None,
+        )
+        self._seed_own_prices()
         # Revisions survive a restart; progress deliberately does not. A revision
         # is a statement about what Stage A published and must be continuous,
         # whereas progress must be re-measured from evidence rather than trusted
@@ -7662,6 +7810,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not isinstance(decisions, tuple):
             return None
         return decision_at(decisions, dt_util.utcnow() if now is None else now)
+
+    @callback
+    def display_quarter_decision(self, now: datetime | None = None) -> Any:
+        """The current quarter decision as displayed (never read by execution).
+
+        A hold that is not executed (write gate refused, or worth nothing) is
+        shown as ``self_consume`` with the reason ``hold_not_executed_no_benefit``
+        over its whole window. Every other decision is returned unchanged, and
+        :meth:`current_quarter_decision` itself is never rewritten.
+        """
+        decision = (
+            self.current_quarter_decision()
+            if now is None
+            else self.current_quarter_decision(now)
+        )
+        record = self.hold_not_executed_record
+        if (
+            decision is None
+            or record is None
+            or decision.action not in ("hold", "self_consume")
+            or not record.covers(iso_utc(decision.start))
+        ):
+            return decision
+        return replace(
+            decision,
+            action="self_consume",
+            reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+        )
 
     @callback
     def display_plan_view(self) -> LpPlanView | None:
@@ -11231,6 +11407,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the hold-execution decision of the current plan quarter, if any."""
         return getattr(self, "_hold_execution_record", None)
 
+    @property
+    def hold_not_executed_record(self) -> HoldExecutionRecord | None:
+        """Return the not-executed hold window (gate refused or worth 0 EUR)."""
+        return getattr(self, "_hold_not_executed_record", None)
+
     @callback
     def hold_executable(self, now: datetime, snapshot: Any = None) -> bool:
         """Return whether a hold row could be written now: never.
@@ -11291,14 +11472,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._notify_if_hold_record_changed(before)
 
-    def _hold_record_identity(self) -> tuple[str, str] | None:
-        """Identity of the hold execution record: None or (quarter, decision)."""
-        record = getattr(self, "_hold_execution_record", None)
-        if record is None:
-            return None
-        return (record.quarter_start, record.decision)
+    def _hold_record_identity(self) -> tuple[Any, ...]:
+        """Identity of both hold records: (quarter, decision, reason, window end)."""
+        return tuple(
+            None
+            if record is None
+            else (
+                record.quarter_start,
+                record.decision,
+                record.reason,
+                record.window_end,
+            )
+            for record in (
+                getattr(self, "_hold_execution_record", None),
+                getattr(self, "_hold_not_executed_record", None),
+            )
+        )
 
-    def _notify_if_hold_record_changed(self, before: tuple[str, str] | None) -> None:
+    def _notify_if_hold_record_changed(self, before: tuple[Any, ...]) -> None:
         """Notify listeners once when the record identity changed (next_action)."""
         if self._hold_record_identity() != before:
             self.async_update_listeners()
@@ -13166,9 +13357,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the configured boiler water temperature in Celsius, or ``None``.
 
         Unset entity, missing, unavailable, unknown, non-numeric or non-finite
-        state all give ``None``, never zero.
+        state all give ``None``, never zero. A lone false reading is rejected
+        by the shared filter.
         """
-        entity_id = getattr(self.config, "boiler_temperature_entity", None)
+        return self.filtered_boiler_temp_c(
+            getattr(self.config, "boiler_temperature_entity", None)
+        )
+
+    def filtered_boiler_temp_c(self, entity_id: Any) -> float | None:
+        """Read ``entity_id``, feed the shared filter, return the filtered value."""
         if not entity_id:
             return None
         state = self.hass.states.get(entity_id)
@@ -13178,7 +13375,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             value = float(state.state)
         except (TypeError, ValueError):
             return None
-        return value if math.isfinite(value) else None
+        if not math.isfinite(value):
+            return None
+        return self.boiler_temp_filter.update(
+            value, getattr(state, "last_updated", None)
+        )
 
     def _read_ev_power_w(self) -> float | None:
         """Return the current flexible-load reading in watts, or ``None``."""
@@ -18604,6 +18805,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 boiler_kwh=boiler[0],
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
+                boiler_settlement=_boiler_day_settlement(self, record, day),
+                surplus_export_missed=_surplus_export_missed_day(self, record, day),
                 flows=flows,
                 cycle_fields=_cycle_fields_for_day(self, iso),
                 **discharge,
@@ -20154,11 +20357,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         today: date,
         tz: tzinfo,
     ) -> dict[date, PriceForecast]:
-        """Lead with the own store; Frank stays only as the fallback.
+        """Price from the own store only; a supplier forecast is never a fallback.
 
         A plausible own day replaces whatever the Frank path produced. A day the
-        own store cannot price (missing, incomplete, rejected) keeps the Frank
-        result, available or not.
+        own store cannot price (missing, incomplete, rejected) becomes an
+        unavailable forecast, even when the Frank path produced a usable one.
         """
         merged = dict(forecasts)
         for day in (today, today + timedelta(days=1)):
@@ -20174,19 +20377,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 merged[day] = own
                 self.price_leading_source[day] = "own"
             else:
-                current = merged.get(day)
-                self.price_leading_source[day] = (
-                    "frank"
-                    if current is not None and current.available
-                    else "unavailable"
+                # Never fall back to a supplier forecast: the day is unavailable.
+                # price_own_rejected keeps the reason for diagnostics.
+                merged[day] = unavailable_price_forecast(
+                    tz_key=str(tz),
+                    reason="own_store_cannot_price_day",
+                    target_day=day,
+                    expected_intervals=expected_quarters_for(day, tz),
                 )
+                self.price_leading_source[day] = "unavailable"
         return merged
 
     def _own_prices_active(self) -> bool:
-        """Whether the own price source option is on (the service exists then).
-
-        The store exists whatever the option says, so consumers gate on this.
-        """
+        """Whether the own price service exists (always, once prepared)."""
         return self.price_service is not None
 
     def _persist_price_days(self, forecasts: Mapping[Any, Any], now: datetime) -> None:
@@ -20224,11 +20427,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("price day persistence failed", exc_info=True)
 
     def _backfill_entity_id(self) -> str | None:
-        """Return the Frank current-price sensor whose statistics feed the backfill."""
-        entry_id = self.config.frank_entry_id
-        if not entry_id:
-            return None
-        return discover_frank(self.hass, entry_id).current_price_entity_id
+        """Return the entity whose statistics feed the backfill.
+
+        None today: the only candidate, the Frank current-price sensor, is a
+        consumer price (see ``_backfill_blocked_reason``), not a market price.
+        """
+        return None
+
+    def _backfill_blocked_reason(self) -> str | None:
+        """Name why a configured supplier sensor is withheld from the backfill.
+
+        The Frank current-price sensor is compared with the all-in import price
+        by the price cross-check, so its hourly means include markup, energy tax
+        and VAT. Stored as market prices they would be taxed again. Unclear
+        documentation is treated the same way: the safe side.
+        """
+        if self.config.frank_entry_id:
+            return REASON_SUPPLIER_SERIES_NOT_MARKET
+        return None
 
     def _seed_past_price_days(self, now: datetime, today: date) -> None:
         """Load the complete past days of the store into the price history.
@@ -20282,7 +20498,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._price_refresh_debouncer.async_call()
 
     def _start_price_watch(self) -> None:
-        """Watch every price source: Frank entities and the own price store.
+        """Watch the own price store only; Frank entities are never watched.
 
         A changed per-day signature (a new day or a correction) requests one
         debounced refresh instead of waiting for the next quarter tick. The
@@ -20294,17 +20510,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.price_watches = []
         hass = self.hass
         try:
-            if self.config.frank_entry_id:
-                capability = discover_frank(hass, self.config.frank_entry_id)
-                watch = PriceWatch(
-                    hass,
-                    partial(read_frank_days, hass, capability),
-                    self._on_price_source_change,
-                    dt_util.utcnow,
-                    FrankPriceAdapter(capability),
-                )
-                self.price_watches.append(watch)
-                unsubs.append(watch.start())
             store = self.price_store
             if self.price_service is not None and store is not None:
                 own = PriceWatch(

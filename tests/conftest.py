@@ -388,6 +388,22 @@ def mock_config_entry(config_data: dict[str, object]) -> MockConfigEntry:
 
 
 @pytest.fixture
+def supplier_price_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt in to the supplier (Frank) price path for a suite that pins it.
+
+    The own price service is always built and never falls back to a supplier
+    forecast, so a suite that pins the supplier path must say so explicitly:
+    it is not built at setup (a test may still assign ``price_service`` itself).
+    """
+    from custom_components.alpha_ems_manager import coordinator as coordinator_module
+
+    monkeypatch.setattr(coordinator_module, "PriceService", lambda *a, **k: None)
+    monkeypatch.setattr(
+        coordinator_module.AlphaEmsCoordinator, "_seed_own_prices", lambda self: None
+    )
+
+
+@pytest.fixture
 async def setup_integration(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

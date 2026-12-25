@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Static aarch64 musl wheel check for the pinned ``highspy`` requirement.
+"""Static aarch64 musl wheel check for every native dependency.
 
 Proves the aarch64 install path without executing aarch64 code: for each Python
-version the ``musllinux_1_2_aarch64`` wheel is downloaded with ``pip download``
-and inspected (WHEEL tag, ELF machine, DT_NEEDED). It does NOT prove that the
-shared object loads, that ``libz`` exists in the Home Assistant image, or that
-the solver computes correctly.
+version the ``musllinux_1_2_aarch64`` wheel of every checked requirement is
+downloaded with ``pip download`` and inspected (WHEEL tag, ELF machine,
+DT_NEEDED). Checked: the pinned ``highspy`` (full check), ``numpy`` (shipped by
+the Home Assistant image, so unpinned: any wheel must exist) and every other
+requirement in the integration manifest (generic check: tag and ELF machine).
+A requirement without a matching aarch64 musl wheel fails hard. It does NOT
+prove that a shared object loads, that ``libz`` exists in the Home Assistant
+image, or that the solver computes correctly.
 
 Standard library only. Exit 0 only when every check passes for every version.
 """
@@ -34,6 +38,8 @@ MANIFEST = (
 DEFAULT_VERSIONS = ("3.13", "3.14")
 PLATFORM = "musllinux_1_2_aarch64"
 PACKAGE = "highspy"
+#: Compiled dependencies that are not manifest requirements (HA core ships them).
+EXTRA_NATIVE = ("numpy",)
 EM_AARCH64 = 183
 MUSL_LIBC = "libc.musl-aarch64.so.1"
 GLIBC = "libc.so.6"
@@ -65,6 +71,31 @@ def read_pin(manifest: Path = MANIFEST) -> str:
         if isinstance(req, str) and re.match(rf"{PACKAGE}\s*==", req):
             return req.replace(" ", "")
     raise ValueError(f"no {PACKAGE}== pin in {manifest}")
+
+
+def requirement_name(req: str) -> str:
+    """Return the normalised project name of a requirement string."""
+    match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", req)
+    if not match:
+        raise ValueError(f"cannot parse requirement {req!r}")
+    return re.sub(r"[-_.]+", "-", match.group(1)).lower()
+
+
+def read_requirements(manifest: Path = MANIFEST) -> list[str]:
+    """Return every requirement of the manifest, then the extra native ones.
+
+    The ``highspy`` pin comes first. A requirement is never listed twice.
+    """
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    reqs = [
+        r.replace(" ", "")
+        for r in data.get("requirements", [])
+        if isinstance(r, str) and r.strip()
+    ]
+    reqs.sort(key=lambda r: requirement_name(r) != PACKAGE)
+    seen = {requirement_name(r) for r in reqs}
+    reqs += [e for e in EXTRA_NATIVE if requirement_name(e) not in seen]
+    return reqs
 
 
 # --- ELF parsing (ELF64 little-endian) ---------------------------------------
@@ -217,6 +248,63 @@ def check_wheel(wheel: Path, python_version: str) -> dict[str, Any]:
     return result
 
 
+def check_generic_wheel(wheel: Path, python_version: str) -> dict[str, Any]:
+    """Statically check a non-highspy wheel: tags and ELF machine of every .so.
+
+    A pure Python wheel (``none-any``) passes; a compiled one must carry only
+    ``musllinux_*_aarch64`` tags for this Python and only aarch64, non-glibc ELF.
+    """
+    errors: list[str] = []
+    result: dict[str, Any] = {"wheel": wheel.name, "native": [], "needed": {}}
+    major, minor = python_version.split(".")
+    py_tags = {f"cp{major}{minor}", f"py{major}", f"py{major}{minor}"}
+    with zipfile.ZipFile(wheel) as zf:
+        names = zf.namelist()
+        tags: list[str] = []
+        for n in names:
+            if n.endswith(".dist-info/WHEEL"):
+                tags += [
+                    line.split(":", 1)[1].strip()
+                    for line in zf.read(n).decode("utf-8", "replace").splitlines()
+                    if line.startswith("Tag:")
+                ]
+        sos = [n for n in names if _is_so(n)]
+        result["native"] = sos
+        if not tags:
+            errors.append("WHEEL file has no Tag line")
+        for tag in sorted(set(tags)):
+            parts = tag.split("-")
+            if len(parts) != 3:
+                errors.append(f"unparsable WHEEL tag {tag}")
+            elif sos:
+                py, abi, plat = parts
+                if not (
+                    py in py_tags
+                    and abi in (f"cp{major}{minor}", "abi3", "none")
+                    and plat.startswith("musllinux_")
+                    and plat.endswith("_aarch64")
+                ):
+                    errors.append(
+                        f"WHEEL tag {tag} is not musllinux aarch64 for {python_version}"
+                    )
+        for member in sos:
+            try:
+                data = zf.read(member)
+                machine = elf_machine(data)
+                needed = elf_needed(data)
+            except ValueError as exc:
+                errors.append(f"{member}: {exc}")
+                continue
+            result["needed"][member] = needed
+            if machine != EM_AARCH64:
+                errors.append(f"{member}: e_machine {machine} != {EM_AARCH64}")
+            if GLIBC in needed:
+                errors.append(f"{member}: NEEDED {GLIBC} (glibc)")
+    result["errors"] = errors
+    result["ok"] = not errors
+    return result
+
+
 # --- download -----------------------------------------------------------------
 
 
@@ -275,7 +363,10 @@ def run_version(pin: str, python_version: str, **kwargs: Any) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         try:
             wheel = download_wheel(pin, python_version, Path(tmp), **kwargs)
-            entry.update(check_wheel(wheel, python_version))
+            checker = (
+                check_wheel if requirement_name(pin) == PACKAGE else check_generic_wheel
+            )
+            entry.update(checker(wheel, python_version))
         except (MissingWheelError, DownloadError) as exc:
             entry.update(ok=False, errors=[str(exc)])
         except (zipfile.BadZipFile, OSError) as exc:
@@ -290,21 +381,25 @@ def run_version(pin: str, python_version: str, **kwargs: Any) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--pin", help="requirement to check (default: manifest pin)")
+    parser.add_argument("--pin", help="highspy requirement (default: manifest pin)")
     parser.add_argument("--versions", nargs="+", default=list(DEFAULT_VERSIONS))
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
     args = parser.parse_args(argv)
     pin = args.pin or read_pin(args.manifest)
+    others = [
+        r for r in read_requirements(args.manifest) if requirement_name(r) != PACKAGE
+    ]
     failed = False
     for version in args.versions:
-        entry = run_version(pin, version)
-        print(json.dumps(entry, sort_keys=True))
-        if not entry["ok"]:
-            failed = True
-            print(
-                f"FAIL {pin} (Python {version}): {'; '.join(entry['errors'])}",
-                file=sys.stderr,
-            )
+        for req in [pin, *others]:
+            entry = run_version(req, version)
+            print(json.dumps(entry, sort_keys=True))
+            if not entry["ok"]:
+                failed = True
+                print(
+                    f"FAIL {req} (Python {version}): {'; '.join(entry['errors'])}",
+                    file=sys.stderr,
+                )
     return 1 if failed else 0
 
 

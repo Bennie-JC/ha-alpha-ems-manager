@@ -245,7 +245,7 @@ def test_ev_off_intent_counts_as_would_write_while_a_limit_is_in_force(
     coord.control_mode = "trial"
     _run(coord)
     assert coord.ems_shadow.would_write["ev"]["would_write"] is False
-    coord.ems_shadow.ev_write.last_written = (6.0, 6.0, 6.0)
+    coord.ems_shadow.ev_write.last_written = 6.0
     _run(coord)
     assert coord.ems_shadow.would_write["ev"]["would_write"] is True
 

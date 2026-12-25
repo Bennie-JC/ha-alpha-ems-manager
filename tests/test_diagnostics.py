@@ -42,6 +42,7 @@ async def test_diagnostics_report_every_documented_section(
     assert set(payload) == {
         "ems_shadow",
         "ev_sessions",
+        "ev_write",
         "entry",
         "options",
         "price_source",
@@ -59,6 +60,8 @@ async def test_diagnostics_report_every_documented_section(
         "storage",
         "forecast_history",
         "battery_plan",
+        # Why the expected-boiler sensor shows nothing while planning is on.
+        "boiler_plan",
         "battery_efficiency",
         "battery_capacity",
         "emergency_reserve_normal",
@@ -749,6 +752,9 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
+    "addback_skipped_immature",
+    "mean_forecast_kw_next_24h",
+    "base_profile",
     "heating_status",
     "heating_slope_kwh_per_k",
     "balance_temp_c",
@@ -795,7 +801,109 @@ async def test_load_components_block_reports_every_state(
     assert block["base"] == {"forecast_kwh_next_24h": 9.6, "bias": 1.0}
     assert block["heating"]["forecast_kwh_next_24h"] == 4.8
     assert block["boiler"]["bias"] == 1.0
+    # 96 counted quarters of 0.15 kWh over 24 h: 0.6 kW.
+    assert block["mean_forecast_kw_next_24h"] == 0.6
+    assert "load_bias" not in block
     assert "entity" not in json.dumps(block)
+
+
+async def test_load_components_reports_the_skipped_immature_add_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The skipped add-back (this plan and the persistent per-day counter)."""
+    from datetime import UTC, datetime, timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2027, 1, 5, 11, 0, tzinfo=UTC)
+    keys = [(t0 + timedelta(minutes=15 * i)).isoformat() for i in range(4)]
+    coordinator._ems_addback_skipped = dict.fromkeys(keys, 0.15)
+    coordinator.load_alignment = None
+    coordinator.runtime_store = None
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    state = learned.restore_load_alignment(coordinator)
+    state["addback_skipped"] = dict.fromkeys(keys, 0.15)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+    day = dt_util.as_local(t0).date().isoformat()
+    assert block["addback_skipped_immature"] == {
+        "quarters": 4,
+        "kwh": 0.6,
+        "per_day": {day: {"quarters": 4, "kwh": 0.6}},
+    }
+
+
+async def test_load_components_skipped_add_back_is_empty_without_data(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Nothing skipped (or unreadable counter state) reports zeros, never raises."""
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_addback_skipped = "garbage"
+    coordinator.load_alignment = {"addback_skipped": "garbage"}
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+    assert block["addback_skipped_immature"] == {
+        "quarters": 0,
+        "kwh": 0.0,
+        "per_day": {},
+    }
+
+
+async def test_load_components_mean_kw_and_missing_inputs(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Mean kW over four quarters; empty and missing inputs never raise."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    coordinator._ems_issued_components = {
+        t0 + timedelta(minutes=15 * i): (0.1, 0.05, 0.05) for i in range(4)
+    }
+    block = diagnostics_module._load_components_report(coordinator)
+    assert block["mean_forecast_kw_next_24h"] == 0.8
+
+    coordinator._ems_issued_components = {}
+    block = diagnostics_module._load_components_report(coordinator)
+    assert block["mean_forecast_kw_next_24h"] == 0.0
+
+    del coordinator._ems_issued_components
+    with (
+        patch.object(
+            diagnostics_module.storage_reader,
+            "learned_days",
+            side_effect=RuntimeError("boom"),
+        ),
+        patch.object(diagnostics_module, "entry_options", return_value={}),
+    ):
+        block = diagnostics_module._load_components_report(coordinator)
+    assert block["mean_forecast_kw_next_24h"] == 0.0
+    assert block["base_profile"] == {"learned_days": 0, "flex_roles_subtracted": []}
+
+
+async def test_load_components_base_profile_counts_full_days_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Only stored days with a full 96 quarters feed the base profile."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    n = diagnostics_module.SLOTS_PER_DAY
+    records = [SimpleNamespace(interval_count=n) for _ in range(3)] + [
+        SimpleNamespace(interval_count=n - 1)
+    ]
+    with patch.object(
+        diagnostics_module.storage_reader, "learned_days", return_value=records
+    ):
+        block = diagnostics_module._load_components_report(
+            setup_integration.runtime_data
+        )
+    assert block["base_profile"]["learned_days"] == 3
 
 
 async def test_bias_evidence_block_is_exposed_and_never_applied(
@@ -897,6 +1005,9 @@ async def test_load_components_boiler_status_names_the_cause(
 
     assert set(block) == LOAD_COMPONENT_KEYS
     assert block["boiler_status"] == expected
+    assert block["base_profile"]["flex_roles_subtracted"] == (
+        ["boiler"] if roles else []
+    )
     assert "sensor." not in json.dumps(block)
 
 
@@ -1063,6 +1174,29 @@ async def test_insight_reconciliation_with_data(
         "days": 7,
     }
     json.dumps(payload["insight"])
+
+
+async def test_ev_write_evidence_block_reaches_the_diagnostics_payload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The read-only evidence of the EV write path is in ``ev_write``."""
+    ev_write = setup_integration.runtime_data.ems_shadow.ev_write
+    now = dt_util.utcnow()
+    ev_write.last_written = 12.0
+    ev_write.written_at = now - timedelta(minutes=10)
+    ev_write.max_written = 14.0
+    ev_write.writes_over_limit = 3
+    ev_write.last_readback = 12.0
+    ev_write.readback_at = now
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    evidence = payload["ev_write"]["evidence"]
+    assert evidence["max_written_a"] == 14.0
+    assert evidence["writes_over_16a"] == 3
+    assert evidence["last_written_a"] == 12.0
+    assert evidence["last_readback_a"] == 12.0
+    assert evidence["readback_matches_write"] is True
+    assert 9.5 <= evidence["ttl_age_min"] <= 10.5
+    assert evidence["ttl_min"] == const.EV_WRITE_TIME_TO_LIVE_MINUTES
 
 
 async def test_insight_year_totals_show_source_and_flag(
@@ -2992,6 +3126,25 @@ async def test_wear_cost_floor_origin_for_a_stored_option(
     assert diag["wear_cost"]["source"] != "floor"
 
 
+def test_weather_diagnosis_block_has_pinned_keys() -> None:
+    """The weather backtest diagnosis keeps exactly these keys, even when empty."""
+    from custom_components.alpha_ems_manager.diagnostics import _weather_diagnosis
+
+    out = _weather_diagnosis(object(), {})
+    assert set(out) == {
+        "obs_hours_closed",
+        "obs_hours_with_value",
+        "obs_last_sample_age_min",
+        "obs_open_hour_samples",
+        "outdoor_entity_readable",
+        "heating_status",
+        "backtest_rows",
+        "backtest_scored_quarters",
+    }
+    assert out["outdoor_entity_readable"] is False
+    json.dumps(out)
+
+
 async def test_installation_profile_evidence_shape_is_pinned(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -4107,6 +4260,51 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
     assert payload[block["executed_decision_key"]]["action"] == "hold"
     # Nothing in the report names a discharge as an action value.
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
+
+
+async def test_diagnostics_show_a_not_executed_hold_and_keep_the_raw_action(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, freezer, monkeypatch
+) -> None:
+    """#3893: the real payload shows self_consume and keeps the LP action raw."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+    from custom_components.alpha_ems_manager.const import (
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+    )
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
+        build_plan_view,
+    )
+
+    from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
+
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: False)
+    freezer.move_to(START)
+    coordinator = setup_integration.runtime_data
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coordinator.lp_plan_view = lambda: view
+    coordinator.display_plan_view = lambda: view
+    coordinator._hold_not_executed_record = HoldExecutionRecord(
+        START.isoformat(),
+        "model_self_consume",
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+        window_end=(START + timedelta(hours=1)).isoformat(),
+    )
+    coordinator.current_quarter_decision = lambda: QuarterDecision(
+        START, "hold", 0.0, "lp_hold", None, 0.0, None
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    intent = payload["battery_plan"]["lp_intent"]
+    assert intent["lp_intent_raw"] == "hold"
+    assert intent["ng_next_action"] == "self_consume"
+    assert payload["quarter_decision"]["action"] == "self_consume"
+    assert payload["quarter_decision"]["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
 
 
 # -- persisted diagnostics counters (#2234) -----------------------------------

@@ -12,6 +12,13 @@ legionella run window); it also breaks any episode or idle stretch.
   rising temperature) the pooled electric kWh per K of rise, with the standing
   loss added back to the observed rise.
 
+* Heat-up rate per temperature band: the same episodes, pooled separately for
+  episodes at or below ``BOILER_BAND_SPLIT_C`` and above it. An episode that
+  crosses the split is ignored for the bands (it still counts in the single
+  pooled value), because its kWh cannot be assigned to one band. The upper tank
+  layer is what is measured, so the band values are rough and their confidence
+  stays low.
+
 Each value is ``None`` until its minimum counts are met, and is clamped to its
 physical bounds. The result is a pure function of the series, so re-running it
 over the same stored days gives the same values.
@@ -48,6 +55,9 @@ MIN_IDLE_TRANSITIONS = 40
 MIN_EPISODE_RISE_C = 1.0
 #: Heating episodes needed before the heat-up rate is reported.
 MIN_HEATING_EPISODES = 6
+
+#: Band split (C): episodes entirely at or below it are "low", entirely above "high".
+BOILER_BAND_SPLIT_C = 55.0
 
 Quarter = tuple[float | None, float | None]
 
@@ -127,19 +137,28 @@ def _fit_loss(quarters: list[Quarter]) -> tuple[float | None, int, int]:
     )
 
 
-def _fit_heat(quarters: list[Quarter], loss: float) -> tuple[float | None, int]:
-    """Pooled electric kWh per K of rise over heat-pump episodes, and the count."""
-    kwh_sum = rise_sum = 0.0
-    episodes = 0
+@dataclass(frozen=True)
+class HeatupBand:
+    """Heat-up value of one temperature band (``None`` below the minimum)."""
+
+    heat_kwh_el_per_k: float | None
+    episodes: int
+    confidence: float
+
+
+def _heat_episodes(
+    quarters: list[Quarter], loss: float
+) -> list[tuple[float, float, float, float]]:
+    """Valid heat-pump episodes as ``(kwh, rise, start_temp, end_temp)``."""
+    found: list[tuple[float, float, float, float]] = []
     ep_kwh = ep_rise = 0.0
+    start = end = 0.0
     open_ep = False
 
     def close() -> None:
-        nonlocal kwh_sum, rise_sum, episodes, ep_kwh, ep_rise, open_ep
+        nonlocal ep_kwh, ep_rise, open_ep
         if open_ep and ep_rise >= MIN_EPISODE_RISE_C and ep_kwh > 0:
-            kwh_sum += ep_kwh
-            rise_sum += ep_rise
-            episodes += 1
+            found.append((ep_kwh, ep_rise, start, end))
         ep_kwh = ep_rise = 0.0
         open_ep = False
 
@@ -156,20 +175,60 @@ def _fit_heat(quarters: list[Quarter], loss: float) -> tuple[float | None, int]:
         if not usable:
             close()
             continue
+        if not open_ep:
+            start = t0
         open_ep = True
+        end = t1
         ep_kwh += k1
         ep_rise += (t1 - t0) + loss * (t0 - BOILER_AMBIENT_C)
     close()
-    if episodes < MIN_HEATING_EPISODES or rise_sum <= 0:
-        return None, episodes
-    return (
-        _clamp(
-            kwh_sum / rise_sum,
-            BOILER_HEAT_KWH_EL_PER_K_MIN,
-            BOILER_HEAT_KWH_EL_PER_K_MAX,
-        ),
-        episodes,
+    return found
+
+
+def _pool(episodes: list[tuple[float, float, float, float]]) -> float | None:
+    """Pooled kWh per K, clamped; ``None`` below the episode minimum."""
+    rise_sum = sum(e[1] for e in episodes)
+    if len(episodes) < MIN_HEATING_EPISODES or rise_sum <= 0:
+        return None
+    return _clamp(
+        sum(e[0] for e in episodes) / rise_sum,
+        BOILER_HEAT_KWH_EL_PER_K_MIN,
+        BOILER_HEAT_KWH_EL_PER_K_MAX,
     )
+
+
+def _confidence(episodes: int) -> float:
+    return round(min(1.0, episodes / (2 * MIN_HEATING_EPISODES)), 3)
+
+
+def _fit_heat(quarters: list[Quarter], loss: float) -> tuple[float | None, int]:
+    """Pooled electric kWh per K of rise over heat-pump episodes, and the count."""
+    found = _heat_episodes(quarters, loss)
+    return _pool(found), len(found)
+
+
+def fit_heat_bands(
+    series: Sequence[Quarter], loss: float | None = None
+) -> dict[str, HeatupBand]:
+    """Heat-up value per band, ``{"low": ..., "high": ...}``.
+
+    ``low`` holds episodes with every temperature at or below
+    ``BOILER_BAND_SPLIT_C``, ``high`` episodes that start above it. An episode
+    that crosses the split is ignored. ``loss`` defaults to the fitted standing
+    loss, else the default.
+    """
+    quarters = _clean(series)
+    if loss is None:
+        loss = _fit_loss(quarters)[0]
+    if loss is None:
+        loss = BOILER_LOSS_PER_STEP
+    found = _heat_episodes(quarters, loss)
+    low = [e for e in found if e[3] <= BOILER_BAND_SPLIT_C]
+    high = [e for e in found if e[2] > BOILER_BAND_SPLIT_C]
+    return {
+        name: HeatupBand(_pool(eps), len(eps), _confidence(len(eps)))
+        for name, eps in (("low", low), ("high", high))
+    }
 
 
 def learn_boiler_thermal(series: Sequence[Quarter]) -> BoilerThermal:
@@ -183,6 +242,6 @@ def learn_boiler_thermal(series: Sequence[Quarter]) -> BoilerThermal:
         heating_episodes=episodes,
         idle_stretches=stretches,
         idle_transitions=transitions,
-        heat_confidence=round(min(1.0, episodes / (2 * MIN_HEATING_EPISODES)), 3),
+        heat_confidence=_confidence(episodes),
         loss_confidence=round(min(1.0, stretches / (2 * MIN_IDLE_STRETCHES)), 3),
     )

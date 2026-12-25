@@ -61,6 +61,7 @@ from ..ems.forecast.inverter_profiles import (
 )
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.load_components import ComponentBias
+from ..ems.forecast.load_metric import min_quarters_for_day
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
@@ -666,6 +667,12 @@ ALIGNMENT_KEY = "load_alignment"
 _QUARTER = timedelta(minutes=15)
 
 
+# Quarters whose flex add-back was skipped (immature learner bucket), kept
+# beside the alignment state so it survives a restart and a basis change.
+ADDBACK_SKIPPED_KEY = "addback_skipped"
+ADDBACK_SKIPPED_CAP = 7 * 100
+
+
 def _empty_alignment(basis: str | None) -> dict[str, Any]:
     return {"basis": basis, "acc": None, "buffer": {}, "rows": []}
 
@@ -693,6 +700,13 @@ def restore_load_alignment(coord: Any) -> dict[str, Any]:
             if isinstance(rows, list)
             else [],
         }
+        skipped = stored.get(ADDBACK_SKIPPED_KEY)
+        if isinstance(skipped, dict):
+            state[ADDBACK_SKIPPED_KEY] = {
+                str(k): float(v)
+                for k, v in skipped.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
     coord.load_alignment = state
     return state
 
@@ -714,11 +728,57 @@ def _alignment_for_basis(coord: Any, basis: str) -> dict[str, Any]:
     state = restore_load_alignment(coord)
     if state.get("basis") != basis:
         had = state.get("basis") is not None
+        skipped = state.get(ADDBACK_SKIPPED_KEY)
         state.clear()
         state.update(_empty_alignment(basis))
+        if skipped:  # the skip counter must outlive the basis change it measures
+            state[ADDBACK_SKIPPED_KEY] = skipped
         if had:
             _persist_alignment(coord, state)
     return state
+
+
+def record_addback_skipped(coord: Any, skipped: dict[str, float]) -> None:
+    """Remember per quarter (UTC ISO start -> kWh) the skipped add-back; never raises.
+
+    A later plan overwrites the same quarter, so the daily count never inflates.
+    """
+    try:
+        if not skipped:
+            return
+        state = restore_load_alignment(coord)
+        buffer = state.setdefault(ADDBACK_SKIPPED_KEY, {})
+        changed = False
+        for key, kwh in skipped.items():
+            if buffer.get(key) != kwh:
+                buffer[key] = kwh
+                changed = True
+        while len(buffer) > ADDBACK_SKIPPED_CAP:
+            del buffer[min(buffer)]
+            changed = True
+        if changed:
+            _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.debug("EMS add-back skip not recorded (%s)", err)
+
+
+def addback_skipped_per_day(coord: Any, tz: tzinfo) -> dict[str, dict[str, Any]]:
+    """Skipped quarters and kWh per local day (oldest first); never raises."""
+    try:
+        buffer = restore_load_alignment(coord).get(ADDBACK_SKIPPED_KEY) or {}
+        days: dict[str, dict[str, Any]] = {}
+        for key in sorted(buffer):
+            row = days.setdefault(
+                _local_day(key, tz).isoformat(), {"quarters": 0, "kwh": 0.0}
+            )
+            row["quarters"] += 1
+            row["kwh"] += float(buffer[key])
+        return {
+            d: {"quarters": r["quarters"], "kwh": round(r["kwh"], 4)}
+            for d, r in days.items()
+        }
+    except Exception:
+        return {}
 
 
 def _local_day(key: str, tz: tzinfo) -> date:
@@ -772,11 +832,19 @@ def _alignment_row(
     taken = {k: buffer.pop(k) for k in list(buffer) if _local_day(k, tz) <= day}
     mine = {k: v for k, v in taken.items() if _local_day(k, tz) == day}
     full = _full_day_quarters(day, tz)
-    if len(mine) != full or int(acc["n"]) != full:
-        return None
+    quarters = acc.get("quarters")
+    if isinstance(quarters, dict):
+        # Same-quarter comparison: a quarter seen on one side only is ignored.
+        mine = {k: v for k, v in mine.items() if k in quarters}
+        if len(mine) < min_quarters_for_day(full):
+            return None
+        actual = sum(float(quarters[k]) for k in mine)
+    else:  # accumulator from before the per-quarter map: strict full day
+        if len(mine) != full or int(acc["n"]) != full:
+            return None
+        actual = float(acc["actual_kwh"])
     lp = sum(v[0] for v in mine.values())
     addback = sum(v[1] for v in mine.values())
-    actual = float(acc["actual_kwh"])
     champions = getattr(coord, "_ems_issued_champion", {})
     values = [champions.get(datetime.fromisoformat(k)) for k in mine]
     champion = None if any(v is None for v in values) else sum(values)
@@ -786,7 +854,10 @@ def _alignment_row(
         "lp_load_kwh": round(lp, 4),
         "actual_base_kwh": round(actual, 4),
         "bias_pct": round(100 * (lp - actual) / actual, 2) if actual > 0 else None,
-        "n_quarters": full,
+        "n_quarters": len(mine),
+        "n_expected": full,
+        "coverage": round(len(mine) / full, 4),
+        "partial": len(mine) < full,
         "basis": state["basis"],
         "addback_kwh": round(addback, 4),
         "champion_kwh": None if champion is None else round(champion, 4),
@@ -824,9 +895,15 @@ def _accumulate_alignment(
                 "actual_kwh": 0.0,
                 "n": 0,
                 "last": None,
+                "quarters": {},
             }
+        elif "quarters" in acc and not isinstance(acc["quarters"], dict):
+            # malformed per-quarter map: restart this accumulator only
+            acc.update({"actual_kwh": 0.0, "n": 0, "quarters": {}})
         acc["actual_kwh"] = float(acc["actual_kwh"]) + float(actual)
         acc["n"] = int(acc["n"]) + 1
+        if isinstance(acc.get("quarters"), dict):  # legacy accumulators stay strict
+            acc["quarters"][start.isoformat()] = float(actual)
         acc["last"] = start.isoformat()
         _persist_alignment(coord, state)
     except Exception as err:

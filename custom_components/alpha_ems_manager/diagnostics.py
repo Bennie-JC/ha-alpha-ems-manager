@@ -20,6 +20,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Final
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -34,9 +35,11 @@ from .backup_reserve import (
 )
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
+    BOILER_HEATUP_BANDS_KEY,
     BOILER_THERMAL_KEY,
     CALENDAR_AGEING_SHARE,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BOILER_POWER_MAX_KW,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
@@ -47,6 +50,8 @@ from .const import (
     DECISION_DAY_MAX_BYTES,
     DECISION_DAY_MIN_RETENTION_DAYS,
     DECISION_DAY_RETENTION_DAYS,
+    DEFAULT_BOILER_POWER_MAX_KW,
+    EV_WRITE_TIME_TO_LIVE_MINUTES,
     FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -72,7 +77,11 @@ from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
-from .easee_write import EvWriteState
+from .easee_write import (
+    EV_LIMIT_TOLERANCE_A,
+    EvWriteState,
+    easee_contract_report,
+)
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -104,6 +113,7 @@ from .ems.forecast.load_metric import (
     double_count_verdict,
 )
 from .ems.forecast.state import LearnedState
+from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.attribution_summary import day_summary, recurring_categories
@@ -166,11 +176,14 @@ from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import (
+    _day_mean_temps,
     _planner_power_limits,
     airco_planning_state,
+    boiler_draw_profile_summary,
     boiler_legionella_report,
     boiler_planning_state,
     ev_options,
+    observed_outdoor_c,
 )
 from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
@@ -178,6 +191,7 @@ from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import (
     SCORE_KEY,
     TREND_DAY_KEY,
+    addback_skipped_per_day,
     bias_evidence_block,
     load_alignment_rows,
 )
@@ -813,7 +827,8 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
     try:
         today = dt_util.now().date()
         records = storage_reader.learned_days(coordinator, before=today)
-        key = (today, len(records), records[-1].day if records else None)
+        obs_hours = len(ObsBuffer.from_state(_obs_state(coordinator)).hourly())
+        key = (today, len(records), records[-1].day if records else None, obs_hours)
         cached = getattr(coordinator, "_ems_backtest_cache", None)
         if isinstance(cached, tuple) and cached[0] == key:
             report = cached[1]
@@ -828,7 +843,11 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
                     rec.measured[i], rec.ev[i], rec.ev_expected[i], roles, flex
                 )
 
-            days, skipped = build_days(records, _base)
+            tz = dt_util.DEFAULT_TIME_ZONE
+            temps = _day_mean_temps(
+                coordinator, records, SimpleNamespace(today=today, tz=tz)
+            )
+            days, skipped = build_days(records, _base, temps)
             report = run_backtest(days)
             report["days_skipped_not_96_quarters"] = skipped
             coordinator._ems_backtest_cache = (key, report)
@@ -839,6 +858,158 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
         **report,
         "live_scored_quarters": scored,
         "too_few_samples_reason": reason,
+        "weather_diagnosis": _weather_diagnosis(coordinator, report),
+    }
+
+
+def _obs_state(coordinator: Any) -> Any:
+    try:
+        return coordinator.ems_learned.weather.get("obs")
+    except AttributeError:
+        return None
+
+
+def _weather_diagnosis(coordinator: Any, report: Mapping[str, Any]) -> dict[str, Any]:
+    """Why the weather backtest or the COP gate may lack temperature history.
+
+    Counts, ages and flags only; never a value or an entity id. Never raises.
+    """
+    out: dict[str, Any] = {
+        "obs_hours_closed": 0,
+        "obs_hours_with_value": 0,
+        "obs_last_sample_age_min": None,
+        "obs_open_hour_samples": 0,
+        "outdoor_entity_readable": False,
+        "heating_status": None,
+        "backtest_rows": None,
+        "backtest_scored_quarters": None,
+    }
+    with contextlib.suppress(Exception):
+        out.update(
+            obs_summary(ObsBuffer.from_state(_obs_state(coordinator)), dt_util.utcnow())
+        )
+    with contextlib.suppress(Exception):
+        out["outdoor_entity_readable"] = (
+            observed_outdoor_c(coordinator, entry_options(coordinator)) is not None
+        )
+    try:
+        heating = coordinator.ems_learned.thermal.get("heating")
+        if isinstance(heating, Mapping):
+            out["heating_status"] = heating.get("status")
+    except AttributeError:
+        pass
+    window = ((report.get("sources") or {}).get("weather") or {}).get("28d")
+    if isinstance(window, Mapping):
+        out["backtest_scored_quarters"] = window.get("scored_quarters")
+        out["backtest_status"] = window.get("status")
+        out["backtest_zero_reason"] = window.get("zero_reason")
+    if "closed_days" in report:
+        out["backtest_rows"] = report["closed_days"]
+        out["days_with_temperature"] = report.get("days_with_temperature")
+    return out
+
+
+BOILER_SETTLEMENT_DAYS = 7
+
+
+def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
+    """Planned against measured boiler energy and cost, last 7 stored days.
+
+    Reads the ``boiler_settlement`` of the finance day rows. Only days with
+    coverage count; the averages are over those days, never over the window.
+    PLANNED is the frozen shadow plan, MEASURED the boiler role meter, both at
+    the day's own import prices. The reference is the owner's running
+    automation: ``delta_eur_avg`` is measured minus planned and is a
+    comparison, never a saving claim. Never raises; ``None`` (not 0) without
+    a covered day.
+    """
+    out: dict[str, Any] = {
+        "window_days": BOILER_SETTLEMENT_DAYS,
+        "days_with_coverage": 0,
+        "reference": "owner_running_automation_measured",
+        "planned_kwh_avg": None,
+        "measured_kwh_avg": None,
+        "planned_eur_avg": None,
+        "measured_eur_avg": None,
+        "delta_eur_avg": None,
+        "overlap_kwh_avg": None,
+    }
+    try:
+        store = getattr(coordinator, "finance_day_store", None)
+        if store is None:
+            return out
+        days = store.days()[-BOILER_SETTLEMENT_DAYS:]
+        covered = []
+        for iso in days:
+            row = store.get_row(iso) or {}
+            item = row.get("boiler_settlement")
+            if isinstance(item, dict) and item.get("coverage") is not None:
+                covered.append(item)
+        keys = {
+            "planned_kwh_avg": "planned_kwh",
+            "measured_kwh_avg": "measured_kwh",
+            "planned_eur_avg": "planned_eur",
+            "measured_eur_avg": "measured_eur",
+            "delta_eur_avg": "delta_eur",
+            "overlap_kwh_avg": "overlap_kwh",
+        }
+        usable = [
+            c
+            for c in covered
+            if all(
+                isinstance(c.get(k), (int, float))
+                and not isinstance(c.get(k), bool)
+                and math.isfinite(c[k])
+                for k in keys.values()
+            )
+        ]
+        if usable:
+            out["days_with_coverage"] = len(usable)
+            for name, key in keys.items():
+                out[name] = round(sum(c[key] for c in usable) / len(usable), 4)
+    except Exception:
+        return out
+    return out
+
+
+def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
+    """Why the plan does or does not hold a boiler row. Read only, no entity ids.
+
+    ``reason`` is exactly one of planning_off, invalid_options,
+    no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
+    zero_rows and planned. The numeric fields are ``None`` unless planned.
+    """
+    state = boiler_planning_state(coordinator, entry_options(coordinator))
+    runner = getattr(coordinator, "ems_shadow", None)
+    summary = runner.last_boiler_plan_summary() if runner is not None else {}
+    blocked = {
+        "off": "planning_off",
+        "invalid_options": "invalid_options",
+        "no_temperature_signal": "no_temperature_signal",
+        "legionella_unreachable": "legionella_unreachable",
+    }
+    rows = summary.get("rows")
+    if state in blocked:
+        reason = blocked[state]
+    elif not summary:
+        reason = "no_solve_yet"
+    elif summary.get("solver_status") != "ok":
+        reason = "solver_failed"
+    elif not rows:
+        reason = "zero_rows"
+    else:
+        reason = "planned"
+    planned = reason == "planned"
+    return {
+        "state": state,
+        "reason": reason,
+        "rows": rows if planned else None,
+        "first_quarter": summary.get("first_quarter") if planned else None,
+        "last_quarter": summary.get("last_quarter") if planned else None,
+        "planned_kwh": summary.get("planned_kwh") if planned else None,
+        "solver_status": summary.get("solver_status"),
+        "settlement_7d": _boiler_settlement_7d(coordinator),
+        "draw_profile": boiler_draw_profile_summary(),
     }
 
 
@@ -878,8 +1049,49 @@ def _load_components_report(coordinator: Any) -> dict[str, Any]:
         boiler_status = f"fallback_{fallback}"
     else:
         boiler_status = BOILER_NO_FORECAST
+    mean_kw = (
+        round(sum(sum(q[:3]) for q in quarters) / (len(quarters) * 0.25), 3)
+        if quarters
+        else 0.0
+    )
+    try:
+        learned_days = len(
+            [
+                r
+                for r in storage_reader.learned_days(
+                    coordinator, before=dt_util.now().date()
+                )
+                if r.interval_count == SLOTS_PER_DAY
+            ]
+        )
+    except Exception:
+        learned_days = 0
+    try:
+        flex_names = sorted(
+            flex_roles(resolve_device_roles(entry_options(coordinator)))
+        )
+    except Exception:
+        flex_names = []
+    current = getattr(coordinator, "_ems_addback_skipped", None)
+    current = current if isinstance(current, dict) else {}
+    try:
+        per_day = addback_skipped_per_day(coordinator, dt_util.get_default_time_zone())
+    except Exception:
+        per_day = {}
     return {
         "fallback_reason": fallback,
+        # Flex add-back skipped on immature learner buckets: this plan, then a
+        # persistent per-day counter (distinct quarters, kWh not added).
+        "addback_skipped_immature": {
+            "quarters": len(current),
+            "kwh": round(sum(float(v) for v in current.values()), 4),
+            "per_day": per_day,
+        },
+        "mean_forecast_kw_next_24h": mean_kw,
+        "base_profile": {
+            "learned_days": learned_days,
+            "flex_roles_subtracted": flex_names,
+        },
         "heating_status": status if isinstance(status, str) else HEATING_TOO_FEW_DAYS,
         "heating_slope_kwh_per_k": _num(heating.get("slope_kwh_per_k")),
         "balance_temp_c": _num(heating.get("t_heat")),
@@ -1351,6 +1563,9 @@ def _lp_intent(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return {
         "basis": LP_INTENT_BASIS_FORECAST if row is None else LP_INTENT_BASIS_LP,
         "row_action": row_action,
+        # Additive: the LP row action before any display rewrite (a hold shown
+        # as self_consume keeps ``hold`` here); monitoring reads this key.
+        "lp_intent_raw": row_action,
         "advice_action": None if row is None else advice_action(row_action),
         "ng_next_action": _ng_next_action_value(coordinator),
     }
@@ -1680,23 +1895,64 @@ def _measurement_source_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     return report
 
 
-def _boiler_power_levels_report(state: Any) -> dict[str, Any]:
-    """Learned boiler heat-pump and element level (kW) with quarter counts."""
+def _configured_boiler_power_kw(options: Any) -> float | None:
+    """Configured boiler maximum (kW), ``None`` when missing or invalid."""
+    value = options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def _boiler_power_levels_report(
+    state: Any, configured_kw: float | None = None
+) -> dict[str, Any]:
+    """Learned boiler heat-pump and element level (kW) with quarter counts.
+
+    With ``configured_kw`` it adds the configured maximum against the measured
+    element peak and a text advice line (the setting is never changed).
+    """
     raw = (
         state.extra.get("boiler_power_levels")
         if isinstance(state, LearnedState)
         else None
     )
     raw = raw if isinstance(raw, dict) else {}
-    return {
+    report = {
         key: raw.get(key)
         for key in (
             "heat_pump_kw",
             "element_kw",
             "heat_pump_quarters",
             "element_quarters",
+            "element_peak_kw",
         )
     }
+    if configured_kw is not None:
+        peak = report["element_peak_kw"]
+        measured = (
+            float(peak)
+            if isinstance(peak, (int, float))
+            and not isinstance(peak, bool)
+            and math.isfinite(peak)
+            and peak > 0
+            else None
+        )
+        report["configured_max_kw"] = configured_kw
+        report["measured_max_kw"] = measured
+        if measured is not None and measured < configured_kw:
+            report["advice"] = (
+                f"The measured element peak ({measured:g} kW) is below the "
+                f"configured maximum ({configured_kw:g} kW): planning uses the "
+                "measured value; consider lowering the setting."
+            )
+        elif measured is not None:
+            report["advice"] = (
+                f"The configured maximum ({configured_kw:g} kW) is at or below "
+                f"the measured element peak ({measured:g} kW): the setting is used."
+            )
+        else:
+            report["advice"] = "No measured element peak yet: the setting is used."
+    return report
 
 
 def _boiler_thermal_report(state: Any) -> dict[str, Any]:
@@ -1717,6 +1973,25 @@ def _boiler_thermal_report(state: Any) -> dict[str, Any]:
             "loss_confidence",
         )
     }
+
+
+def _boiler_heatup_bands_report(state: Any) -> dict[str, Any]:
+    """Learned heat-up kWh per K for the low and high tank temperature band."""
+    raw = (
+        state.extra.get(BOILER_HEATUP_BANDS_KEY)
+        if isinstance(state, LearnedState)
+        else None
+    )
+    raw = raw if isinstance(raw, dict) else {}
+    out: dict[str, Any] = {"split_c": raw.get("split_c")}
+    for name in ("low", "high"):
+        band = raw.get(name)
+        band = band if isinstance(band, dict) else {}
+        out[name] = {
+            key: band.get(key)
+            for key in ("heat_kwh_el_per_k", "episodes", "confidence")
+        }
+    return out
 
 
 def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -1775,8 +2050,11 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "boiler_legionella": boiler_legionella_report(
             coordinator, entry_options(coordinator)
         ),
-        "boiler_power_levels": _boiler_power_levels_report(state),
+        "boiler_power_levels": _boiler_power_levels_report(
+            state, _configured_boiler_power_kw(entry_options(coordinator))
+        ),
         "boiler_thermal": _boiler_thermal_report(state),
+        "boiler_heatup_bands": _boiler_heatup_bands_report(state),
         "role_sources_unmapped": list(getattr(coordinator, "_role_unmapped", ())),
         "boiler_role": boiler_role_evidence(
             _store_records(coordinator),
@@ -3313,6 +3591,33 @@ def _add_backup_config(block: dict[str, Any], config: object) -> None:
         block["backup_hash"] = None
 
 
+def ev_write_evidence(ev_write: EvWriteState, now: datetime) -> dict[str, Any]:
+    """Read-only evidence of the EV write path; nothing here steers a write."""
+    written_at = ev_write.written_at
+    readback = ev_write.last_readback
+    written = ev_write.last_written
+    return {
+        "max_written_a": ev_write.max_written,
+        "writes_over_16a": ev_write.writes_over_limit,
+        "last_written_a": written,
+        "last_readback_a": readback,
+        "readback_at": (
+            ev_write.readback_at.isoformat() if ev_write.readback_at else None
+        ),
+        "readback_matches_write": (
+            None
+            if written is None or readback is None
+            else abs(readback - written) <= EV_LIMIT_TOLERANCE_A
+        ),
+        "ttl_age_min": (
+            None
+            if written_at is None
+            else round((now - written_at).total_seconds() / 60, 1)
+        ),
+        "ttl_min": EV_WRITE_TIME_TO_LIVE_MINUTES,
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -3647,6 +3952,8 @@ async def async_get_config_entry_diagnostics(
         # concluded, which limit bound it, and what would have happened. Nothing
         # here is ever executed.
         "battery_plan": _battery_report(coordinator, tz),
+        # Why the expected-boiler sensor shows nothing while planning is on.
+        "boiler_plan": _boiler_plan_report(coordinator),
         # Configured, learned and effective round-trip efficiency (percent).
         "battery_efficiency": _battery_efficiency_report(coordinator),
         # Battery capacity: value, source, confidence and, when missing, why.
@@ -3961,8 +4268,12 @@ async def async_get_config_entry_diagnostics(
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
     # The frozen decision of the current quarter: what every consumer shows.
-    current_decision = getattr(coordinator, "current_quarter_decision", None)
-    decision_now = current_decision() if callable(current_decision) else None
+    decision_now = None
+    for name in ("display_quarter_decision", "current_quarter_decision"):
+        reader = getattr(coordinator, name, None)
+        decision_now = reader() if callable(reader) else None
+        if isinstance(decision_now, QuarterDecision):
+            break
     if isinstance(decision_now, QuarterDecision):
         report["quarter_decision"] = decision_view(decision_now)
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
@@ -4063,17 +4374,34 @@ async def async_get_config_entry_diagnostics(
         report["ev_shadow_joint"] = shadow_joint_block(
             getattr(ems_shadow, "shadow_joint", None)
         )
+    executed_import = getattr(ems_shadow, "executed_import", None)
+    if isinstance(executed_import, dict):
+        report["ev_executed_import"] = dict(executed_import)
     would_write = getattr(ems_shadow, "would_write", None)
     if isinstance(would_write, dict) and would_write:
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
     ev_write = getattr(ems_shadow, "ev_write", None)
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
-    if last is not None:
-        report["ev_write"] = {
-            "status": last.status,
-            "detail": last.detail,
-            "restored_at": (
-                ev_write.restored_at.isoformat() if ev_write.restored_at else None
-            ),
+    report["ev_write"] = {
+        "contract": easee_contract_report(hass, ev_options(coordinator)),
+    }
+    if isinstance(ev_write, EvWriteState):
+        # What the EMS does with a session that was already running: left
+        # running untouched or adopted by its first write (memory only).
+        since = ev_write.session_since
+        report["ev_write"]["session"] = {
+            "decision": ev_write.session_decision,
+            "since": since.isoformat() if since else None,
         }
+        report["ev_write"]["evidence"] = ev_write_evidence(ev_write, dt_util.utcnow())
+    if last is not None:
+        report["ev_write"].update(
+            {
+                "status": last.status,
+                "detail": last.detail,
+                "restored_at": (
+                    ev_write.restored_at.isoformat() if ev_write.restored_at else None
+                ),
+            }
+        )
     return report

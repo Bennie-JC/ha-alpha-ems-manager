@@ -318,8 +318,7 @@ PREVIEW_JOBS = {
     "hassfest",
     "hacs",
     "ha_smoke",
-    "ha_smoke_arm",
-    "highspy_smoke_314",
+    "aarch64_wheel_check",
     "twin",
     "install",
 }

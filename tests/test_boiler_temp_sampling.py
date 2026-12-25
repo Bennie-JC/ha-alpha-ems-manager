@@ -72,3 +72,18 @@ def test_backfilled_quarter_stores_no_temperature(
     record, i = _ingest(setup_integration.runtime_data, monkeypatch, "55", count=2)
     assert record.boiler_temp_c[i] is None
     assert record.boiler_temp_c[i + 1] == 55.0
+
+
+def test_sampling_rejects_a_lone_false_reading_through_the_shared_filter(
+    setup_integration: MockConfigEntry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = setup_integration.runtime_data
+    object.__setattr__(coordinator.config, "boiler_temperature_entity", SENSOR)
+    for value in ("48", "48.2", "47.9"):
+        coordinator.hass.states.async_set(SENSOR, value)
+        assert coordinator._read_boiler_temp_c() == float(value)
+    coordinator.hass.states.async_set(SENSOR, "60")
+    assert coordinator._read_boiler_temp_c() == 47.9
+    # the runner path reads the very same instance
+    assert coordinator.filtered_boiler_temp_c(SENSOR) == 47.9
+    assert coordinator.boiler_temp_filter.value == 47.9

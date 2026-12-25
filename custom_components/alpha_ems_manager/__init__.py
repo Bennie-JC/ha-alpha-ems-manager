@@ -22,18 +22,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .airco_write import restore_airco_units
 from .boiler_sources import mapped_role_boiler_sources
+from .boiler_write import async_send_base_setpoint
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_ENERGY_ENTITY,
@@ -41,7 +43,6 @@ from .const import (
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
     CONFIG_ENTRY_MINOR_VERSION,
@@ -54,6 +55,7 @@ from .const import (
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     LEGACY_UNTOUCHED_WEAR_DEFAULT,
+    PENDING_BOILER_RELEASE_KEY,
     PENDING_RELEASE_DATA_KEY,
     PLATFORMS,
     RELOAD_TOKEN_DATA_KEY,
@@ -76,6 +78,7 @@ from .ems_restart_marker_store import (
     async_load_reload_reason,
     async_save_reload_reason,
 )
+from .ems_runner import async_clear_ev_limit_on_unload
 from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
@@ -101,6 +104,7 @@ from .ems_store import (
     EmsLearnedStore,
     EvWriteStore,
     OutageApprovalStore,
+    RoomControlStore,
 )
 from .entity_cleanup import remove_sensor_registry_entries
 from .history_store import ForecastHistoryStore
@@ -113,6 +117,8 @@ from .migration import (
     map_control_mode,
     map_ev_control_stage,
     map_permit_options,
+    map_rooms,
+    pick_climate_entity,
 )
 from .reload_reason import (
     REASON_ENTRY_RELOAD,
@@ -268,7 +274,6 @@ def _migrate_2_3_to_2_4(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     chosen yet; the user confirms the terms in the options flow.
     """
     options = dict(entry.options)
-    options.setdefault(CONF_OWN_PRICE_SOURCE_ENABLED, True)
     has_frank = bool(
         entry.options.get(CONF_FRANK_ENTRY_ID) or entry.data.get(CONF_FRANK_ENTRY_ID)
     )
@@ -462,6 +467,21 @@ _RETIRED_OPTION_KEYS_2_9: tuple[str, ...] = (
 )
 
 
+def _device_climate_resolver(hass: HomeAssistant) -> Callable[[str], str | None]:
+    """Return a resolver from a device id to a climate entity id (registry)."""
+    registry = er.async_get(hass)
+
+    def resolve(device_id: str) -> str | None:
+        entries = er.async_entries_for_device(
+            registry, device_id, include_disabled_entities=True
+        )
+        return pick_climate_entity(
+            device_id, [(e.entity_id, e.disabled_by is not None) for e in entries]
+        )
+
+    return resolve
+
+
 def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
     """Add an empty ``value_origin`` and apply the retirement tables.
 
@@ -476,6 +496,7 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     options = map_permit_options(options)
     options = map_ev_control_stage(options)
     options = map_airco_devices(options)
+    options = map_rooms(options, _device_climate_resolver(hass))
     present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
     if present:
         dropped = [
@@ -580,6 +601,20 @@ def _migrate_2_12_to_2_13(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=13)
 
 
+def _migrate_2_13_to_2_14(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Drop the stored ``own_price_source_enabled``: the own price service is always on.
+
+    Removes the key from options and data; idempotent (an absent key is a no-op).
+    """
+    options = dict(entry.options)
+    data = dict(entry.data)
+    options.pop("own_price_source_enabled", None)
+    data.pop("own_price_source_enabled", None)
+    hass.config_entries.async_update_entry(
+        entry, data=data, options=options, minor_version=14
+    )
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -594,6 +629,7 @@ _MINOR_STEPS = {
     (2, 10): _migrate_2_10_to_2_11,
     (2, 11): _migrate_2_11_to_2_12,
     (2, 12): _migrate_2_12_to_2_13,
+    (2, 13): _migrate_2_13_to_2_14,
 }
 
 
@@ -603,6 +639,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     _clear_reserve_enforcement_notice(hass)
     # A reload must not leave a pending release behind.
     hass.data.get(PENDING_RELEASE_DATA_KEY, {}).pop(entry.entry_id, None)
+    # A reload never writes: drop the parked boiler release of this entry.
+    hass.data.get(PENDING_BOILER_RELEASE_KEY, {}).pop(entry.entry_id, None)
     attach_log_handler()
     config = SourceConfig.from_entry(entry)
 
@@ -668,6 +706,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     restore_airco_units(
         coordinator.ems_shadow.airco_units, airco_saved, dt_util.utcnow()
     )
+    # Manual room blocks are restored only; the EMS never lifts them.
+    room_control_store = RoomControlStore(hass, entry.entry_id)
+    coordinator.room_control_store = room_control_store
+    coordinator.room_block_state = await room_control_store.async_load()
 
     # The weekly shadow ledger has its own file; a missing or unreadable file
     # starts an empty ledger.
@@ -861,8 +903,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         kept = False
         if entry.disabled_by is not None:
             await coordinator.async_release_financial_reserve()
+            await coordinator.async_release_boiler_setpoint()
         else:
             kept = await coordinator.async_keep_financial_reserve() is True
+            # In memory only: a removal of this entry sends the base setpoint.
+            boiler_record = coordinator.ems_shadow.boiler_release_record(
+                coordinator, dt_util.now()
+            )
+            if boiler_record is not None:
+                hass.data.setdefault(PENDING_BOILER_RELEASE_KEY, {})[entry.entry_id] = (
+                    boiler_record
+                )
+        # Best effort and bounded: clear the Easee limit the EMS last wrote.
+        await async_clear_ev_limit_on_unload(coordinator)
         # Cheap insurance. Recent cores register this themselves, but on the
         # declared minimum a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
@@ -936,6 +989,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     if pending is not None:
         # Before any store removal; best effort, never raises.
         await pending.async_release_financial_reserve(path="released_on_remove")
+    boiler = hass.data.get(PENDING_BOILER_RELEASE_KEY, {}).pop(entry.entry_id, None)
+    if boiler is not None and boiler.get("permitted") is True:
+        # Best effort and bounded; never raises.
+        await async_send_base_setpoint(hass, boiler["entity"], boiler["base_c"])
     _clear_fqp_notice(hass)
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
@@ -943,6 +1000,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await OutageApprovalStore(hass, entry.entry_id).async_remove()
     await BoilerWriteStore(hass, entry.entry_id).async_remove()
     await AircoWriteStore(hass, entry.entry_id).async_remove()
+    await RoomControlStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()

@@ -27,6 +27,8 @@ from custom_components.alpha_ems_manager.const import (
     PRICE_BASIS_STORED_SNAPSHOT,
 )
 
+pytestmark = pytest.mark.usefixtures("supplier_price_path")
+
 
 def _measured_day(day: date):
     """Return one civil day of measured flows, filed the way production files them."""

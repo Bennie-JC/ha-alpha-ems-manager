@@ -11,7 +11,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import async_remove_entry
 from custom_components.alpha_ems_manager.const import (
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     PRICE_STORAGE_KEY,
 )
 from custom_components.alpha_ems_manager.ems.prices.types import PriceDay
@@ -44,32 +43,33 @@ async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await hass.async_block_till_done()
 
 
-def _with_option(entry: MockConfigEntry, on: bool) -> MockConfigEntry:
+def _with_option(entry: MockConfigEntry) -> MockConfigEntry:
     return MockConfigEntry(
         domain=entry.domain,
         title=entry.title,
         data=entry.data,
-        options={CONF_OWN_PRICE_SOURCE_ENABLED: on},
+        options={},
         version=entry.version,
         entry_id="own-price-entry",
     )
 
 
-async def test_option_off_builds_nothing(
+async def test_unset_option_builds_the_service(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     source_entities: None,
     hass_storage: dict[str, Any],
 ) -> None:
-    entry = _with_option(mock_config_entry, False)
+    entry = MockConfigEntry(
+        domain=mock_config_entry.domain,
+        title=mock_config_entry.title,
+        data=mock_config_entry.data,
+        options={},
+        version=mock_config_entry.version,
+        entry_id="own-price-entry",
+    )
     await _setup(hass, entry)
-    coordinator = entry.runtime_data
-    # the store always exists (realized days persist), the service does not
-    assert coordinator.price_store is not None
-    assert coordinator.price_service is None
-    # async_start ran with the option off: no refresh timer was armed
-    assert coordinator._own_price_unsub is None
-    assert PRICE_STORAGE_KEY.format(entry_id=entry.entry_id) not in hass_storage
+    assert isinstance(entry.runtime_data.price_service, PriceService)
 
 
 async def test_option_on_loads_saved_days_and_flushes_once(
@@ -78,7 +78,7 @@ async def test_option_on_loads_saved_days_and_flushes_once(
     source_entities: None,
     hass_storage: dict[str, Any],
 ) -> None:
-    entry = _with_option(mock_config_entry, True)
+    entry = _with_option(mock_config_entry)
     await _seed(hass, entry.entry_id)
     await _setup(hass, entry)
     coordinator = entry.runtime_data
@@ -95,7 +95,7 @@ async def test_corrupt_store_does_not_fail_setup(
     source_entities: None,
     hass_storage: dict[str, Any],
 ) -> None:
-    entry = _with_option(mock_config_entry, True)
+    entry = _with_option(mock_config_entry)
     hass_storage[PRICE_STORAGE_KEY.format(entry_id=entry.entry_id)] = {
         "version": 1,
         "minor_version": 1,

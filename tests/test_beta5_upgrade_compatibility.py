@@ -264,7 +264,11 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_campaign_starts_today": f"{entry_id}_campaign_starts_today",
         "switch.alpha_ems_ev_charge_now": f"{entry_id}_ev_charge_now",
+        "switch.alpha_ems_automatic_climate_control": f"{entry_id}_climate_auto",
+        "number.alpha_ems_ev_target_state_of_charge": f"{entry_id}_ev_target_soc",
+        "time.alpha_ems_ev_departure_time": f"{entry_id}_ev_departure_time",
         "sensor.alpha_ems_ev_decision_reason": f"{entry_id}_ev_decision_reason",
+        "sensor.alpha_ems_ev_status": f"{entry_id}_ev_status",  # #3952
         "sensor.alpha_ems_expected_base_load": f"{entry_id}_expected_base_load",
         "sensor.alpha_ems_expected_base_load_today_without_ev": (
             f"{entry_id}_expected_base_load_today"

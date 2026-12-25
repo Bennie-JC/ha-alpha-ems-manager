@@ -156,6 +156,16 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
         )
     # The outage blocks the EV, so its (off) intent is still written to stop a
     # running charge; boiler and airco stay silent while suspended.
-    ev_writes = 1
+    # The boiler is called in both states since #3899 (3a24ebe): suspended, it
+    # only gets the TTL fallback to its base setpoint (fallback_only=True, no
+    # intent computed); the airco stays silent while suspended.
+    expected = {
+        "_write_ev": 1,
+        "_write_boiler": 1,
+        "_write_airco": writes,
+    }
     for name, mock in mocks.items():
-        assert mock.await_count == (ev_writes if name == "_write_ev" else writes)
+        assert mock.await_count == expected[name], name
+    assert mocks["_write_boiler"].await_args.kwargs["fallback_only"] is (
+        state == "confirmed"
+    )

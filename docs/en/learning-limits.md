@@ -79,6 +79,13 @@ LP load with the realised base load plus the flex add-back. The block reports
 `days_requested`, `days_valid` (rows with a ratio), `ratio_mean`, `ratio_median`, the
 `tolerance` (1.0 +/- 0.05, tunable constant `DOUBLE_COUNT_TOLERANCE`), `verdict` and `reason`.
 
+Coverage rule: a day gives a row when at least `ALIGNMENT_MIN_COVERAGE_QUARTERS` (88 of 96,
+scaled to 85 of 92 and 92 of 100 on DST days) quarters are present in both the LP series and
+the realised load, for example after a Home Assistant restart. LP, add-back, champion and
+actual are summed over those shared quarters only. Each row reports `n_quarters`,
+`n_expected`, `coverage` and `partial` (true when quarters are missing). A day below the
+threshold gives no row. Partial rows count as valid rows.
+
 - `unknown` with reason `insufficient_days`: fewer than `DOUBLE_COUNT_MIN_DAYS` (3) days
   have a ratio; the ratios are then null.
 - `consistent`: the median ratio lies inside the tolerance.
@@ -86,6 +93,20 @@ LP load with the realised base load plus the flex add-back. The block reports
 
 The verdict uses the median, so one outlier day cannot flip it; the mean is only reported.
 `suspect` states a measurement, not a cause. The check changes no limit, factor or forecast.
+
+## Skipped flex add-back on immature learner buckets (diagnostics)
+
+When flexible sub-meters (airco, boiler) are classified, the learner trains on base load
+and the planner adds the role means back. A learner bucket with fewer than 8 samples
+(neither the day-of-week nor the weekday/weekend bucket) still returns the uncorrected
+total, which already contains those roles, so the add-back is skipped for such quarters.
+Mature buckets keep the add-back unchanged.
+
+`forecast_history.provenance.load_components.addback_skipped_immature` shows how often this
+happens: `quarters` and `kwh` for the current plan (the add-back that was not added), and
+`per_day`, a persistent counter per local day with the distinct quarters and kWh (a later
+plan overwrites the same quarter, so a day never counts twice). The counter survives a
+restart and a load-basis change and keeps the last 7 days.
 
 ## Load forecast metric (diagnostics)
 
@@ -163,3 +184,40 @@ is in no sum and does not change whether a row is complete.
 
 These records are information only. Nothing feeds back into dispatch, the bias
 correction, the 10 % floor or the reserve.
+
+## Planned boiler energy (storage only)
+
+After each solve whose plan holds a boiler row, the day record of today and of
+tomorrow stores the planned boiler kWh per quarter (`boiler_planned_kwh`, with
+`boiler_planned_at`). The latest plan wins for a quarter until it has started;
+from then on its value is frozen. Days of 92 and 100 quarters keep a list of
+that length. A day without a boiler plan stores nothing, and a record written
+before this field existed loads with the field empty. It is information only,
+kept for a later planned versus measured comparison: nothing reads it back.
+
+## Boiler draw profile (planning)
+
+The boiler planner no longer spreads the daily hot-water draw evenly over the
+96 quarters. From the stored boiler role series (electric kWh per quarter) it
+builds a profile per quarter of the local day: the mean per quarter over the
+complete days (at least 90 % of the quarters read), smoothed over about three
+hours and scaled so that one day sums to the learned daily draw. Days that
+overlap a legionella run window are left out. With fewer than 7 complete days,
+or without a learned or overridden daily demand, the draw stays flat. The
+diagnostics block `boiler_plan.draw_profile` shows `source` (`learned` or
+`flat`), `days_used` and the daily total. The electricity lags the draw (the tank
+is heated after the use), so the profile is a proxy for when water is drawn;
+the smoothing softens that lag but does not remove it.
+
+## Legionella cycle energy (planning)
+
+The shadow plan adds the electric energy of the device's own legionella run to
+the due day. It used a fixed 1.6 kWh. Now the energy is learned: for each
+recorded legionella run window the stored boiler role quarters (electric kWh)
+inside the window are summed, and the median of the newest three complete
+windows is used, clamped to 0.5 to 6 kWh. A window with a missing quarter is
+not used. Without a complete window the planner keeps 1.6 kWh. The sum also
+contains normal heating inside the window, so it is an upper estimate. The
+value is stored in the learned state (`boiler_legionella_learned`). Nothing is
+written to the boiler. The diagnostics block `boiler_legionella.extra_kwh`
+shows `learned`, `default` and `used`.

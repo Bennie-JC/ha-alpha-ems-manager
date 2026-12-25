@@ -22,6 +22,9 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.ems.ev.plan_view import (
+    DECISION_REASONS as EV_DECISION_REASONS,
+)
 from custom_components.alpha_ems_manager.steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
 )
@@ -76,6 +79,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "device_class": "enum",
         "state_class": None,
         "icon": "mdi:help-circle-outline",
+    },
+    # #3952: the combined EV status.
+    "sensor.alpha_ems_ev_status": {
+        "unique_id_suffix": "ev_status",
+        "name": "Alpha EMS EV Status",
+        "unit": None,
+        "device_class": "enum",
+        "state_class": None,
+        "icon": "mdi:ev-station",
     },
     "sensor.alpha_ems_planned_battery_power": {
         "unique_id_suffix": "battery_planned_power",
@@ -329,6 +341,33 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": None,
     },
+    # #3880: the EV target state of charge and departure time (new platforms).
+    "number.alpha_ems_ev_target_state_of_charge": {
+        "unique_id_suffix": "ev_target_soc",
+        "name": "Alpha EMS EV target state of charge",
+        "unit": "%",
+        "device_class": None,
+        "state_class": None,
+        "icon": None,
+    },
+    "time.alpha_ems_ev_departure_time": {
+        "unique_id_suffix": "ev_departure_time",
+        "name": "Alpha EMS EV departure time",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": None,
+    },
+    # #3932: the central automatic climate control switch (static; the per-room
+    # auto switches are dynamic and stay out of the contract).
+    "switch.alpha_ems_automatic_climate_control": {
+        "unique_id_suffix": "climate_auto",
+        "name": "Alpha EMS Automatic climate control",
+        "unit": None,
+        "device_class": None,
+        "state_class": None,
+        "icon": None,
+    },
 }
 
 
@@ -364,7 +403,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 51 -> 52 with the measured load so far sensor (#1176) and 52 -> 53 with the
     # decision explanation insight sensor (#1190), 53 -> 54 with the steering
     # status sensor (#1119), 54 -> 55 with the system status sensor (#1095) and
-    # 55 -> 56 with the battery efficiency sensor (#1138).
+    # 55 -> 56 with the battery efficiency sensor (#1138); the central climate
+    # switch (#3932) and the EV number and time entities (#3880) sit in CONTRACT.
     assert len(created) == (
         len(CONTRACT)
         + len(INSIGHT_ENTITIES)
@@ -382,8 +422,10 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 57 -> 56: the total payback sensor needs two devices with an amount.
     # 56 -> 55: the tariffs updated sensor needs a contract that can auto-confirm.
     # 55 -> 56 with the grid outage binary sensor (#2806), 56 -> 57 with the
-    # default battery payback sensor (#2818).
-    assert len(created) == 57
+    # default battery payback sensor (#2818), 57 -> 60 with the EV target SoC
+    # number, the departure time (#3880) and the central climate switch (#3932),
+    # 60 -> 61 with the EV status sensor (#3952).
+    assert len(created) == 61
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -486,7 +528,11 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "switch.alpha_ems_ev_charge_now",  # #1009
+    "switch.alpha_ems_automatic_climate_control",  # #3932
+    "number.alpha_ems_ev_target_state_of_charge",  # #3880
+    "time.alpha_ems_ev_departure_time",  # #3880
     "sensor.alpha_ems_ev_decision_reason",  # #1007
+    "sensor.alpha_ems_ev_status",  # #3952
     *BETA_THIRTY_SEVEN_ENTITIES,
 }
 
@@ -548,6 +594,7 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
         "sensor.alpha_ems_campaign_starts_today": (None, None, None),
         "sensor.alpha_ems_ev_decision_reason": (None, "enum", None),
+        "sensor.alpha_ems_ev_status": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (
             "kWh",
@@ -602,7 +649,15 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     # third platform appearing still fails. The control mode has to be a runtime
     # control rather than a configuration field -- a user stopping the
     # integration should not have to open a dialog to do it.
-    assert domains == {"sensor", "select", "binary_sensor", "switch"}
+    # ``number`` and ``time`` hold the EV target SoC and departure time (#3880).
+    assert domains == {
+        "sensor",
+        "select",
+        "binary_sensor",
+        "switch",
+        "number",
+        "time",
+    }
 
 
 @pytest.mark.parametrize("entity_id", sorted(CONTRACT))
@@ -689,11 +744,19 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
                 # Bounded by the fixed blocker catalogue (#1119): short strings.
                 assert len(value) <= len(STEERING_STATE_OPTIONS)
                 continue
+            if entity_id == "sensor.alpha_ems_ev_decision_reason" and key == "options":
+                # The enum's own state list, bounded by the fixed catalogue.
+                assert list(value) == list(EV_DECISION_REASONS)
+                continue
             if entity_id == "sensor.alpha_ems_steering_status" and key == "devices":
                 # One short entry per device kind (battery, EV, boiler, each
                 # air conditioner, PV curtail): bounded, no profile data.
                 assert len(value) <= 8
-                assert all(len(entry) == 7 for entry in value.values())
+                # The boiler entry also carries its ownership block (#3874).
+                assert all(
+                    len(entry) == (8 if "ownership" in entry else 7)
+                    for entry in value.values()
+                )
                 continue
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"

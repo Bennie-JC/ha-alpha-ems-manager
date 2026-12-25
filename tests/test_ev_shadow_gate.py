@@ -177,13 +177,13 @@ def test_site_async_write_ev_limit_restore_zero_amp_path_is_gated():
     # A restored entry in force and an off intent: the 0 A clear is gated too.
     hass = _hass()
     state = EvWriteState()
-    state.last_written = (10.0, 10.0, 10.0)
+    state.last_written = 10.0
     state.written_at = NOW
     options = _shadow(_easee_options())
     result = _write(hass, _easee_intent(0.0, on=False), options, state=state)
     assert (result.status, result.detail) == ("skipped", "ev_shadow")
     hass.services.async_call.assert_not_called()
-    assert state.last_written == (10.0, 10.0, 10.0)
+    assert state.last_written == 10.0
 
 
 def test_site_async_write_ev_blocks_shadow():
@@ -348,3 +348,44 @@ def test_device_constant_is_used():
     # Keeps the shared Easee helper import honest.
     assert DEVICE
     assert easee_write.SKIPPED == "skipped"
+
+
+# -- unload: the stage gate ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {k: v for k, v in _easee_options().items() if k != CONF_EV_CONTROL_STAGE},
+        _easee_options(ev_control_stage="shadow"),
+        _easee_options(ev_control_enabled=False),
+    ],
+    ids=["default_stage", "shadow_stage", "control_disabled"],
+)
+async def test_unload_in_shadow_sends_nothing(
+    hass, setup_integration, monkeypatch, options
+):
+    from .test_ev_write_site import run_real_unload
+
+    calls, coordinator, result = await run_real_unload(
+        hass, setup_integration, monkeypatch, options=options
+    )
+    assert result is True
+    assert calls == []
+    assert coordinator.ems_shadow.ev_write.last_written == 10.0
+
+
+def test_session_decision_in_shadow_sends_nothing():
+    from types import SimpleNamespace
+
+    coord = _coordinator(_shadow(_easee_options()), "active")
+    coord.hass.states.get = lambda eid: SimpleNamespace(state="6.0", attributes={})
+    runner = _runner(_easee_intent(10.0))
+    runner._ev_charging = True
+    for _ in range(3):
+        asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_written is None
+    assert runner.ev_write.last_result.detail == "ev_shadow"
+    assert runner.ev_write.session_decision == "left_running"
+    assert runner.write_attempts_blocked == 3

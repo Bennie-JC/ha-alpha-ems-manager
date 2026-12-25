@@ -418,6 +418,23 @@ def test_suspend_edge_reset_keeps_last_failure(monkeypatch):
     assert shadow.last_failure == failure
 
 
+@pytest.mark.parametrize("suspended", [True, False])
+def test_boiler_write_runs_in_the_cycle_fallback_only_while_suspended(
+    monkeypatch, suspended
+):
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    calls = []
+
+    async def spy(coordinator, now, inputs, outcome, fallback_only=False):
+        calls.append(fallback_only)
+
+    monkeypatch.setattr(shadow, "_write_boiler", spy)
+    monkeypatch.setattr(ems_runner, "lp_suspended_now", lambda c: suspended)
+    asyncio.run(shadow.async_run(coord, NOW, _view()))
+    assert calls == [suspended]
+
+
 def test_refresh_hook_is_wired_after_dispatch():
     src = Path(ems_runner.__file__).with_name("coordinator.py").read_text()
     assert "self.ems_shadow = ShadowRunner()" in src

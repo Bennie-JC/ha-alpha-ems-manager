@@ -132,6 +132,7 @@ from .const import (
     EXPORT_BASIS_MARGINAL_NETTING_BLEND,
     EXPORT_BASIS_NETTING_IMPORT_PRICE,
     EXPORT_BASIS_SUPPLIER_FEED_IN,
+    HOLD_NOT_EXECUTED_NO_BENEFIT,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     NAME,
@@ -166,6 +167,7 @@ from .const import (
     SENSOR_EV_DECISION_REASON,
     SENSOR_EV_EXPECTED_COST,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+    SENSOR_EV_STATUS,
     SENSOR_EXPECTED_BASE,
     SENSOR_EXPECTED_BASE_TODAY,
     SENSOR_EXPECTED_BASE_TOMORROW,
@@ -233,6 +235,11 @@ from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
+from .ems.ev.plan_view import SOC_FALLBACK_CODES as EV_SOC_FALLBACK_CODES
+from .ems.ev.plan_view import STATUS_NO_PLAN as EV_STATUS_NO_PLAN
+from .ems.ev.plan_view import STATUS_NOT_CONFIGURED as EV_STATUS_NOT_CONFIGURED
+from .ems.ev.plan_view import STATUS_STATES as EV_STATUS_STATES
+from .ems.ev.plan_view import derive_status as ev_derive_status
 from .ems.execution.decision import QuarterDecision, signed_power_kw
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.translate import (
@@ -546,11 +553,30 @@ def _reserve_held(coordinator: AlphaEmsCoordinator) -> bool | None:
     return reserve_holds_soc(getattr(coordinator, "backup_reserve", None), soc)
 
 
-def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
-    """``self_consume`` while the current quarter's hold is modelled, else None.
+def _hold_not_executed_now(coordinator: AlphaEmsCoordinator) -> Any:
+    """The not-executed hold record when it covers the current hold row, else None.
 
-    Display only: execution keeps reading the translated ``hold`` row.
+    Display only. The window check is by quarter, so a record whose window has
+    passed no longer covers the current quarter.
     """
+    record = getattr(coordinator, "hold_not_executed_record", None)
+    if record is None or record.decision != DECISION_MODEL_SELF_CONSUME:
+        return None
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    view = lp_view() if callable(lp_view) else None
+    k = _lp_current_index(view)
+    if k is None:
+        return None
+    if not record.covers(iso_utc(view.anchor + timedelta(hours=view.step_h * k))):
+        return None
+    row = _lp_current_row(coordinator, view)
+    if row is None or row.action != "hold":
+        return None
+    return record
+
+
+def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
+    """``self_consume`` while the outage/EPS record or the cap models the hold."""
     capped = _financial_cap_active(coordinator)
     record = getattr(coordinator, "hold_execution_record", None)
     if not capped and (
@@ -574,6 +600,20 @@ def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
     return ACTION_SELF_CONSUME
 
 
+def _modelled_display_action(coordinator: AlphaEmsCoordinator) -> str | None:
+    """``self_consume`` while the current quarter's hold is modelled, else None.
+
+    Display only: execution keeps reading the translated ``hold`` row. The
+    outage/EPS record and the not-executed window both give ``self_consume``.
+    """
+    modelled = _modelled_current_action(coordinator)
+    if modelled is not None:
+        return modelled
+    if _hold_not_executed_now(coordinator) is not None:
+        return ACTION_SELF_CONSUME
+    return None
+
+
 def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """The effective action: ``native`` while the LP does not steer.
 
@@ -590,7 +630,7 @@ def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
         return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
     if _refused_charge_decision(coordinator) is not None:
         return "hold"
-    modelled = _modelled_current_action(coordinator)
+    modelled = _modelled_display_action(coordinator)
     effective = modelled if modelled is not None else advice_action(row.action)
     if _held_overrides(coordinator, effective):
         return "hold"
@@ -651,6 +691,9 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     refused = _refused_charge_decision(coordinator)
     if refused is not None:
         return refused[1] if refused[1] in REASON_KEYS else None
+    not_executed = _hold_not_executed_now(coordinator)
+    if not_executed is not None:
+        return not_executed.reason
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
@@ -687,11 +730,29 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return attributes
 
 
+_HOLD_NOT_EXECUTED_TEXT_EN = (
+    "Now: the battery covers the house. Holding earns nothing, so the plan "
+    "does not hold the battery."
+)
+_HOLD_NOT_EXECUTED_TEXT_NL = (
+    "Nu: de batterij dekt het huis. Vasthouden levert niets op, dus het plan "
+    "houdt de batterij niet vast."
+)
+
+
 def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
     if _lp_not_steering(coordinator):
         return explain_native_mode(_reserve_held(coordinator))
     found = getattr(coordinator, "decision_explanation", None)
     found = found if isinstance(found, DecisionExplanation) else None
+    if found is not None and _hold_not_executed_now(coordinator) is not None:
+        return replace(
+            found,
+            action=ACTION_SELF_CONSUME,
+            text_en=_HOLD_NOT_EXECUTED_TEXT_EN,
+            text_nl=_HOLD_NOT_EXECUTED_TEXT_NL,
+            reasons=(*found.reasons, HOLD_NOT_EXECUTED_NO_BENEFIT),
+        )
     refused = _refused_charge_decision(coordinator)
     if refused is not None and found is not None:
         # Keep the reserve facts of the stored explanation: only the text,
@@ -736,7 +797,7 @@ def _ng_decision_explanation_attributes(
     found = _decision_explanation(coordinator)
     if found is None:
         return gate_attrs
-    decision = _quarter_decision(coordinator)
+    decision = _display_quarter_decision(coordinator)
     return {
         **gate_attrs,
         "purchase_value": purchase_value_view(coordinator),
@@ -1329,7 +1390,15 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     confidence = coordinator.confidence
     source = _source_attributes(coordinator, 0)
     if forecast is None or baseline is None:
-        return source if source["source"] == "lp" else {}
+        if source["source"] != "lp":
+            return {}
+        # No baseline to publish, but the plan still has a whole-day total: the
+        # attribute follows the state.
+        return {
+            "forecast_total_kwh": _today_value(coordinator),
+            "baseline_forecast_total_kwh": None,
+            **source,
+        }
     data = coordinator.data or {}
     # The same gate the state uses. Without it an unavailable forecast still
     # published `forecast_total_kwh: 0.0`, so a template reading the attribute
@@ -1343,7 +1412,11 @@ def _today_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "forecast_remaining_kwh": (
             _round(forecast.forecast_remaining_kwh) if predicted else None
         ),
-        "forecast_total_kwh": (
+        # Same basis as the state: whole-day house load as the planner uses it
+        # (measured so far plus the plan remainder, EV included).
+        "forecast_total_kwh": _today_value(coordinator),
+        # The learned baseline alone, EV excluded.
+        "baseline_forecast_total_kwh": (
             _round(forecast.forecast_total_kwh) if predicted else None
         ),
         # Measured ground truth, shown alongside so the two never get confused.
@@ -1379,7 +1452,13 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     confidence = coordinator.confidence
     source = _source_attributes(coordinator, 1)
     if forecast is None:
-        return source if source["source"] == "lp" else {}
+        if source["source"] != "lp":
+            return {}
+        return {
+            "forecast_total_kwh": _tomorrow_value(coordinator),
+            "baseline_forecast_total_kwh": None,
+            **source,
+        }
     # The same gate today's attributes use. Without it a withheld forecast still
     # published the look-back windows and a day-type decision, so a
     # template reading the attributes saw a fully described model behind a
@@ -1387,7 +1466,12 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     # question in opposite directions.
     predicted = forecast.available
     return {
-        "forecast_total_kwh": _round(forecast.total_kwh),
+        # Same basis as the state: whole-day house load as the planner uses it.
+        "forecast_total_kwh": _tomorrow_value(coordinator),
+        # The learned baseline alone, EV excluded and unadapted.
+        "baseline_forecast_total_kwh": (
+            _round(forecast.total_kwh) if predicted else None
+        ),
         "model_days": forecast.source_days,
         "day_type": forecast.day_type,
         "day_type_pooled": forecast.day_type_pooled if predicted else None,
@@ -1441,6 +1525,17 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             dt_util.utcnow() + timedelta(seconds=remaining)
         ).isoformat()
     return attributes
+
+
+def _display_quarter_decision(
+    coordinator: AlphaEmsCoordinator,
+) -> QuarterDecision | None:
+    """The quarter decision as shown: a not-executed hold reads self_consume."""
+    found = getattr(coordinator, "display_quarter_decision", None)
+    found = found() if callable(found) else None
+    return (
+        found if isinstance(found, QuarterDecision) else _quarter_decision(coordinator)
+    )
 
 
 def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | None:
@@ -1733,7 +1828,7 @@ def _ng_next_action_held(coordinator: AlphaEmsCoordinator) -> bool:
     row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
     if row is None:
         return False
-    modelled = _modelled_current_action(coordinator)
+    modelled = _modelled_display_action(coordinator)
     effective = modelled if modelled is not None else advice_action(row.action)
     return _held_overrides(coordinator, effective)
 
@@ -2293,6 +2388,64 @@ def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     return None
 
 
+REASON_NOT_CONFIGURED = "not_configured"
+#: The same code ev_decision_reason names while planning is on without a plan.
+REASON_NO_EV_PLAN = "no_ev_plan"
+
+
+def _ev_status_parts(coordinator: AlphaEmsCoordinator) -> tuple[str | None, str | None]:
+    """The combined EV state and reason code from the view and last write result."""
+    result = getattr(
+        getattr(getattr(coordinator, "ems_shadow", None), "ev_write", None),
+        "last_result",
+        None,
+    )
+    view = _ev_view(coordinator)
+    if view is None:
+        # Never ``unknown``: without a view the state says why there is none.
+        # Planning off is an install without an EV (like ev_decision_reason's
+        # ``disabled``); planning on means no plan yet or a failed EV cycle.
+        if entry_options(coordinator).get(CONF_EV_PLANNING_ENABLED, False) is True:
+            return EV_STATUS_NO_PLAN, REASON_NO_EV_PLAN
+        return EV_STATUS_NOT_CONFIGURED, REASON_NOT_CONFIGURED
+    return ev_derive_status(
+        view,
+        getattr(result, "status", None),
+        getattr(result, "detail", None),
+    )
+
+
+def _ev_status_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Return the combined EV state; never ``None``.
+
+    Without a plan view: ``not_configured`` when EV planning is off, ``no_plan``
+    while planning is on (first cycle after a restart, or a failed EV cycle).
+    """
+    return _ev_status_parts(coordinator)[0]
+
+
+def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Planned start, expected end, energy needed, expected cost and the reason."""
+    reason = _ev_status_parts(coordinator)[1]
+    view = _ev_view(coordinator)
+    if view is None:
+        return {"reason": reason, "soc_fallback": False}
+    attrs: dict[str, Any] = {
+        "reason": reason,
+        "soc_fallback": reason in EV_SOC_FALLBACK_CODES,
+        "planned_start": (
+            None if view.next_start is None else view.next_start.isoformat()
+        ),
+        "expected_end": None if view.plan_end is None else view.plan_end.isoformat(),
+        "energy_needed_kwh": view.total_kwh,
+        "expected_cost_eur": view.expected_cost_eur,
+        "running_since": (
+            None if view.running_since is None else view.running_since.isoformat()
+        ),
+    }
+    return _with_value_reason(coordinator, SENSOR_EV_STATUS, attrs, _ev_status_value)
+
+
 def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
     """Return when the active plan reaches the minimum SoC, or None (#529)."""
     raw = (coordinator.plan_projection() or {}).get("reserve_floor_reached_at")
@@ -2333,7 +2486,7 @@ def _lp_series(
     ``view`` overrides the coordinator's display view (the runner books the
     plan it just solved before the source is chosen, #3278).
 
-    Memoised per coordinator on all seven ``lp_series_rows`` inputs: the plan view
+    Memoised per coordinator on all eight ``lp_series_rows`` inputs: the plan view
     by identity (a new solve replaces it), the others by equality. Callers only
     read the returned list.
     """
@@ -2345,12 +2498,13 @@ def _lp_series(
     limits, floor = _plan_limits_and_executed_floor(coordinator)
     allow_grid = bool(getattr(config, "allow_grid_charging", True))
     hold = getattr(coordinator, "hold_execution_record", None)
+    not_executed = getattr(coordinator, "hold_not_executed_record", None)
     max_kw = getattr(config, "battery_max_discharge_kw", None)
     # Realised reserve (read-back, then last written level, then target_pct),
     # never the policy floor.
     reserve = _realised_reserve_percent(coordinator)
     cap = _financial_cap_active(coordinator)
-    inputs = (limits, allow_grid, hold, max_kw, floor, reserve, cap)
+    inputs = (limits, allow_grid, hold, not_executed, max_kw, floor, reserve, cap)
     try:
         cached = _LP_SERIES_MEMO.get(coordinator)
     except TypeError:  # not weak-referenceable (a bare stub): no memo
@@ -2362,6 +2516,7 @@ def _lp_series(
         limits,
         allow_grid,
         hold_execution=hold,
+        not_executed=not_executed,
         max_discharge_kw=max_kw,
         executed_floor_percent=floor,
         effective_reserve_percent=reserve,
@@ -3494,6 +3649,17 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_EV_DECISION_REASON,
         value_fn=_ev_decision_reason_value,
         attributes_fn=_ev_decision_reason_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_STATUS,
+        name="EV Status",
+        icon="mdi:ev-station",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(EV_STATUS_STATES),
+        translation_key=SENSOR_EV_STATUS,
+        value_fn=_ev_status_value,
+        attributes_fn=_ev_status_attributes,
         unrecorded=True,
     ),
     AlphaEmsSensorDescription(

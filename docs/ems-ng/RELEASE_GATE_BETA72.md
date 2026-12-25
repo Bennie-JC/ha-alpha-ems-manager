@@ -269,7 +269,7 @@ Practice evidence: not yet observed.
 
 Tests only, plus a None guard; no behaviour change. Synthetic evidence:
 
-- `tests/test_ems_ci_workflow.py::test_ci_highspy_smoke_314_pulls_mirror_with_retry`
+- `tests/test_ems_ci_workflow.py::test_ci_wheel_check_job_runs_the_static_check_script`
 - `tests/test_floor_yoyo_regression.py::test_winter_window_lifts_the_not_raised_reserve_to_the_winter_target`
 - `tests/test_ems_price_fill.py::test_runner_reports_price_fill_counts_and_enum`
 - `tests/ems/outage/test_lp_suspend.py`

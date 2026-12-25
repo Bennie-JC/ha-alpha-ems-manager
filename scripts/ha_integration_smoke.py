@@ -48,7 +48,7 @@ WRITE_SERVICES: tuple[tuple[str, str], ...] = (
     ("input_boolean", "turn_on"),
     ("input_boolean", "turn_off"),
     ("input_select", "select_option"),
-    ("easee", "set_circuit_dynamic_limit"),
+    ("easee", "set_charger_dynamic_limit"),
     ("climate", "set_temperature"),
     ("water_heater", "set_temperature"),
 )

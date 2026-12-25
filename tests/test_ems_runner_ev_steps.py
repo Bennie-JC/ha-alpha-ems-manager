@@ -94,6 +94,7 @@ def _with_ev(runner, coordinator):
         step_h: float = 0.25
         loads: tuple = ()
         max_import_kw: float | None = None
+        discharge_house_only_steps: tuple | None = None
 
     @dataclass(frozen=True)
     class Inp:

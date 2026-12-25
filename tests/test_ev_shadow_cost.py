@@ -102,7 +102,10 @@ def test_counter_proof_add_ev_in_shadow_changes_the_lp_input(monkeypatch):
     on, solved_on = _ev_coordinator("on")
     off, solved_off = _ev_coordinator("on", {**OPTS, "ev_planning_enabled": False})
     # The leak: the shadow runs as if live and feeds the EV load to the LP.
-    monkeypatch.setattr(ems_runner, "ev_write_allowed", lambda options: True)
+    # The stand-in takes the read-back argument the gate gained in #3896.
+    monkeypatch.setattr(
+        ems_runner, "ev_write_allowed", lambda options, readback=None: True
+    )
     _run(on)
     monkeypatch.undo()
     _run(off)

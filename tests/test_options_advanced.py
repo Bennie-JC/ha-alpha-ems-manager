@@ -27,7 +27,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.netting_period import (
     resolve_period_start,
@@ -74,7 +73,6 @@ async def test_advanced_page_has_only_optional_fields(
         "battery_export_margin_eur_per_kwh",
         "battery_hold_threshold_eur_per_kwh",
         "export_uncertainty_cap_eur_per_kwh",
-        "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
         "price_retention_days",
@@ -153,7 +151,6 @@ async def test_cleared_override_is_stored_as_none_and_learned_wins(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            CONF_OWN_PRICE_SOURCE_ENABLED: False,
             **{f"clear_{key}": True for key in _LEARNED_OVERRIDE_KEYS},
         },
     )
@@ -219,7 +216,6 @@ async def test_only_cleared_meter_is_cleared_when_other_field_present(
     await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
-            CONF_OWN_PRICE_SOURCE_ENABLED: False,
             f"clear_{CONF_DAILY_HOUSE_LOAD_ENTITY}": True,
         },
     )

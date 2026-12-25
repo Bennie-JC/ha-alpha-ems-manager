@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **53 sensoren, twee binaire sensoren, één keuze-entiteit, één getal, één tijd en twee schakelaars** aan — samen 60 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 60 -->
 
 ## Waarom dit belangrijk is
 
@@ -106,7 +106,10 @@ het energiedashboard te staan.
 
 Hetzelfde, voor morgen.
 
-**Attributen:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled` (of
+**Attributen:** `forecast_total_kwh` (altijd gelijk aan de status: het huisverbruik
+van de hele dag zoals de planner het gebruikt, tot nu toe gemeten plus de rest van het
+plan, inclusief EV), `baseline_forecast_total_kwh` (alleen de geleerde basislijn,
+zonder EV; leeg zolang de voorspelling wordt achtergehouden), `model_days`, `day_type`, `day_type_pooled` (of
 werkdagen en weekenddagen nog samengenomen worden bij gebrek aan gegevens),
 `windows_used_days`, `intervals_tomorrow`, `confidence_percent`.
 
@@ -359,6 +362,22 @@ Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` of `input_problem`. Het attribuut
 `detail` bevat de ruwe redencode.
 
+`sensor.alpha_ems_ev_status` — enum
+
+Eén gecombineerde status van het laden van de auto: `no_car`, `waiting` (wacht op een
+goedkoop moment), `planned` (laden gepland, de lader is nog niet gestart), `charging` (de
+lader meldt een lopende sessie), `target_reached`, `fault` (een blokkade of storing),
+`not_configured` (EV-plannen staat uit) of `no_plan` (plannen staat aan maar er is nog geen plan: de eerste ronde na een
+herstart, of een mislukte EV-planronde). De sensor bestaat altijd en is nooit onbekend.
+**Attributen:** `reason` (de ruwe redencode; `not_configured` of `no_ev_plan` zonder plan;
+bij `fault` de blokkade of de mislukte schrijfactie, bijvoorbeeld
+`awaiting_authorization`, `capped` of `soc_unavailable`), `soc_fallback` (waar als de reden
+een onleesbare, verouderde of onbruikbare SoC is en het plan het minimumdoel gebruikt),
+`planned_start`, `expected_end`, `energy_needed_kwh` (netenergie van het plan tot vertrek),
+`expected_cost_eur` (dezelfde waarde als `sensor.alpha_ems_ev_expected_cost`, leeg als een
+prijs onbekend is) en `running_since`. Zolang `ev_control_stage` op `shadow` staat (de
+standaard) toont de sensor alleen het plan en schrijft hij niets.
+
 ### Verwachtingssensoren
 
 Deze sensoren lezen alleen de centrale energieverwachting van het plan; ze rekenen niets uit.
@@ -521,6 +540,18 @@ voor de bronnen en attributen.
 
 ---
 
+## EV doel-SoC en vertrektijd
+
+`number.alpha_ems_ev_target_state_of_charge` — het EV-doelladingsniveau, 0-100 %.
+`time.alpha_ems_ev_departure_time` — de standaard EV-vertrektijd.
+
+Beide spiegelen de opties met dezelfde naam (`ev_target_soc`, `ev_departure_time`) en
+schrijven via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
+herlaadt eenmaal. Ze zitten niet in het aantal sensoren hierboven. Het doel wordt geweigerd
+als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet).
+
+---
+
 ## EV nu laden (schakelaar)
 
 `switch.alpha_ems_ev_charge_now` — zet een handmatige "nu laden" aan
@@ -530,6 +561,20 @@ als haalbaar is (reden `charge_now_partial`). De schakelaar verandert alleen de 
 plan: elke schrijfactie gaat nog steeds langs de bestaande schrijfpoorten en laden blijft
 geblokkeerd zolang de storingstoestand niet `normal` is. Hij gaat zelf uit bij de doel-SoC of als
 de kabel wordt losgekoppeld, en staat na een herstart uit (de status staat alleen in het geheugen).
+
+---
+
+## Klimaat-automaatschakelaars
+
+`switch.alpha_ems_automatic_climate_control` is de centrale schakelaar voor automatische
+klimaatregeling; uit blokkeert elke ruimte. Elke ingestelde ruimte krijgt ook een eigen
+automaatschakelaar (`switch.alpha_ems_<ruimte>_auto_control`, uniek id
+`<entry_id>_room_auto_<room_id>`); uit sluit die ruimte uit en aan heft de uitsluiting weer op.
+Beide worden opgeslagen en blijven na een herstart bewaard, en handmatig gebruik van de airco
+blijft mogelijk. Ze hebben geen effect op het plan voor batterij, boiler of EV. Een ruimte die
+in de opties wordt verwijderd, verliest na het herladen zijn schakelaar. Alleen de centrale
+schakelaar hoort bij de vaste entiteitenset; de ruimteschakelaars hangen af van de ingestelde
+ruimtes.
 
 ---
 
@@ -543,7 +588,7 @@ nooit `0`.
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | redensleutel; attributen `binding` en de uitlegparameters |
-| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (wat de batterij-inhoud oorspronkelijk kostte, alleen weergave; `null`-cijfers met een `reason` als onbekend, zie `purchase_value` in de diagnostics). Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar). Als de uitvoering een geplande lading weigerde (een kleine bijlading terwijl de reserve op peil is, of inkopen zonder financiële reden), melden de volgende actie en deze sensor `hold`, de economische actie `idle` en noemt de beslisreden de weigering; de ruwe planrij blijft zichtbaar in de attributen `lp_row_action` en `planned_top_up_kwh` |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | één zin (NL of EN, volgens de Home Assistant-taal, maximaal 255 tekens) over wat het plan nu doet, met het geschatte eurovoordeel ten opzichte van de batterij ongebruikt laten; toont geen eurobedrag bij onbevestigde tarieven. Attributen: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (wat de batterij-inhoud oorspronkelijk kostte, alleen weergave; `null`-cijfers met een `reason` als onbekend, zie `purchase_value` in de diagnostics). Zolang de batterij op de noodreserve staat, melden deze sensor, de volgende actie en de volgende geplande actie `hold` in plaats van ontladen (`held_at_reserve` is dan waar). Als de uitvoering een geplande lading weigerde (een kleine bijlading terwijl de reserve op peil is, of inkopen zonder financiële reden), melden de volgende actie en deze sensor `hold`, de economische actie `idle` en noemt de beslisreden de weigering; de ruwe planrij blijft zichtbaar in de attributen `lp_row_action` en `planned_top_up_kwh`. Een geplande hold die niet wordt uitgevoerd (de schrijfpoort weigerde hem, of hij levert niets op en beschermt geen lading) wordt over het hele venster als `self_consume` getoond, ook in de rijen van `lp_plan_series`, met de reden `hold_not_executed_no_benefit` ("vasthouden levert niets op; de batterij dekt het huis"); een waardevolle hold die wordt geschreven blijft `hold`. Het besluit in het attribuut `decision` en in de diagnostics `quarter_decision` toont `self_consume` met dezelfde reden; de uitvoering leest nog steeds het bevroren besluit. De diagnostics-sectie `battery_plan.lp_intent` bewaart de oorspronkelijke LP-actie in de extra sleutel `lp_intent_raw` |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | de gekozen bestemming van de volgende kWh (`battery`, `boiler`, `ev` of `export`) uit de EV-schaduwberekening; alleen aangemaakt met de optie EV-schaduw gezamenlijk, en onbekend (nooit 0) met de attributen `unavailable_reason` en `unavailable_reason_text` tenzij het schaduwresultaat `ok` is. Attributen: `reason_en`, `reason_nl`, `runner_up`, een waarde per kWh voor elk alternatief (de boilerwaarde is de ongestuurde boilerkosten per kWh van de nieuwste financiële dag, en `null` zonder boilerplanning of een geschikte dag) en de totalen van het schaduwplan; alle velden staan in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Geeft geen melding |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | lengte van het huidige plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | prognose over een schuivende horizon, geen state class |

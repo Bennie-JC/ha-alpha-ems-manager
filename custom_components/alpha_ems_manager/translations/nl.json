@@ -154,7 +154,8 @@
       "phase_voltages_incomplete": "Kies drie verschillende spanningssensoren, één per fase, of laat alle drie leeg.",
       "ev_min_soc_above_target": "Het minimale laadniveau mag niet hoger zijn dan het doel.",
       "ev_target_soc_above_limit": "Het doelniveau mag niet hoger zijn dan de laadlimiet van de auto.",
-      "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult."
+      "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult.",
+      "room_name_required": "Geef de ruimte een naam."
     },
     "step": {
       "init": {
@@ -295,6 +296,7 @@
         "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.\n\n{origins}",
         "data": {
           "max_export_kw": "Exportlimiet van de woning (kW)",
+          "grid_connection_a_per_phase": "Aansluitwaarde per fase (A)",
           "allow_grid_charging": "Inkopen vanaf het net toestaan",
           "allow_battery_export": "Verkopen uit de accu toestaan",
           "battery_investment_eur": "Investering batterij (bruto)",
@@ -311,6 +313,7 @@
           "pv_investment_eur": "Investering zonnepanelen",
           "heat_pump_investment_eur": "Investering warmtepomp of airco",
           "clear_max_export_kw": "Wissen: Exportlimiet van de woning (kW)",
+          "clear_grid_connection_a_per_phase": "Wissen: Aansluitwaarde per fase (A)",
           "clear_battery_investment_eur": "Wissen: Investering batterij (bruto)",
           "clear_battery_subsidy_eur": "Wissen: Ontvangen subsidie",
           "clear_other_one_time_credit_eur": "Wissen: Overige eenmalige vergoeding",
@@ -321,6 +324,7 @@
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
+          "grid_connection_a_per_phase": "Optioneel. Hoofdzekering per fase in A (230 V aangenomen). Alleen schaduwplan en diagnostiek. Leeg: geen limiet.",
           "allow_grid_charging": "Laat het plan in goedkope uren netenergie inkopen voor de accu. Standaard uit. Eigen zon vraagt geen toestemming.",
           "allow_battery_export": "Laat het plan opgeslagen energie aan het net verkopen. Standaard uit. Alleen bij een prijs boven de waarde voor je huis.",
           "battery_investment_eur": "Kosten van de batterij in euro voor subsidie. Optioneel. Voedt de slijtagekosten, niet direct de aansturing.",
@@ -337,6 +341,7 @@
           "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "clear_max_export_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_connection_a_per_phase": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_battery_subsidy_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_other_one_time_credit_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
@@ -463,6 +468,8 @@
           "ev_soc_entity": "Accuniveau-sensor",
           "ev_state_entity": "Laadstatus-sensor",
           "ev_soc_age_entity": "Leeftijd-sensor autodata",
+          "ev_charge_limit_entity": "Laadlimiet-sensor auto",
+          "ev_target_soc_override": "Doel gaat voor autolimiet",
           "ev_plug_entity": "Stekker-sensor auto",
           "ev_energy_added_entity": "Sensor toegevoegde energie",
           "ev_control_stage": "Regelstadium",
@@ -488,6 +495,8 @@
           "ev_manual_km": "Handmatige afstandsbehoefte",
           "ev_kwh_per_100km": "Verbruik",
           "ev_grid_import_limit_kw": "Netafnamelimiet",
+          "ev_unknown_soc_min_target": "Minimumdoel bij onbekend laadniveau",
+          "ev_unknown_soc_wait_min": "Wachttijd vers laadniveau",
           "clear_ev_power_entity": "Wissen: Laadvermogen auto (optioneel)",
           "clear_ev_departure_mon": "Wissen: Vertrek maandag",
           "clear_ev_departure_tue": "Wissen: Vertrek dinsdag",
@@ -501,7 +510,9 @@
           "clear_ev_manual_kwh": "Wissen: Handmatige energiebehoefte",
           "clear_ev_manual_km": "Wissen: Handmatige afstandsbehoefte",
           "clear_ev_kwh_per_100km": "Wissen: Verbruik",
-          "clear_ev_grid_import_limit_kw": "Wissen: Netafnamelimiet"
+          "clear_ev_grid_import_limit_kw": "Wissen: Netafnamelimiet",
+          "clear_ev_unknown_soc_min_target": "Wissen: Minimumdoel onbekend",
+          "clear_ev_unknown_soc_wait_min": "Wissen: Wachttijd laadniveau"
         },
         "data_description": {
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
@@ -513,6 +524,8 @@
           "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
           "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
           "ev_soc_age_entity": "Optioneel. Sensor met de leeftijd van de eigen autodata (tijdstip of minuten/uren/seconden).",
+          "ev_charge_limit_entity": "Optioneel. De eigen laadlimiet van de auto (number of sensor, in %). Als leesbaar is dit het doel.",
+          "ev_target_soc_override": "Standaard uit. Aan: het doel hieronder wint van de eigen laadlimiet van de auto.",
           "ev_plug_entity": "Optioneel. Stekkerstatus van de auto; alleen vergeleken in diagnostiek, nooit voor sturing.",
           "ev_energy_added_entity": "Optioneel. De sensor met de energie die in de huidige sessie is toegevoegd, in kWh.",
           "ev_control_stage": "Schaduw legt alleen vast wat de EV-regeling zou doen. Echte regeling is een aparte beslissing.",
@@ -538,6 +551,8 @@
           "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
           "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
           "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden.",
+          "ev_unknown_soc_min_target": "Optioneel, standaard uit. Laadniveau oud of weg na de wachttijd: plan tot dit % van de accu (uitgaand van leeg).",
+          "ev_unknown_soc_wait_min": "Optioneel. Minuten na aansluiten wachten op een vers laadniveau voor het minimumdoel geldt. Standaard 30.",
           "clear_ev_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_departure_mon": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_departure_tue": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
@@ -551,7 +566,9 @@
           "clear_ev_manual_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_manual_km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
           "clear_ev_kwh_per_100km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
-          "clear_ev_grid_import_limit_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
+          "clear_ev_grid_import_limit_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_unknown_soc_min_target": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_unknown_soc_wait_min": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "energy": {
@@ -774,7 +791,6 @@
           "grid_charge_margin_eur_per_kwh": "Extra marge per uit het net geladen kWh",
           "min_charge_net_benefit_eur": "Minimale netto winst per netlading",
           "minimum_trade_gain_eur": "Minimale opbrengst per handeling",
-          "own_price_source_enabled": "Eigen prijsbron gebruiken",
           "own_price_source_order": "Volgorde van prijsbronnen",
           "entsoe_token": "ENTSO-E-token (optioneel)",
           "price_retention_days": "Prijsgeschiedenis bewaren (dagen)",
@@ -825,7 +841,6 @@
           "grid_charge_margin_eur_per_kwh": "Extra vereiste winst in euro per kWh die voor laden van het net wordt gekocht (standaard 0,005 als ondergrens). Nul schakelt uit. Eigen zon, huisvoorziening en reserveladen zijn vrijgesteld.",
           "min_charge_net_benefit_eur": "Minimale verwachte netto winst in euro van één geplande netlading (ontlaadwaarde min laadkosten, slijtage en omzettingsverliezen). Nul schakelt uit.",
           "minimum_trade_gain_eur": "Minimale winst in euro die één laad- of ontlaadreeks moet opleveren om gepland te worden. Nul neemt elke trade die de prijzen rechtvaardigen. Reserveladen en eigen zon negeren dit.",
-          "own_price_source_enabled": "Standaard aan. Prijzen worden opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Zet het alleen uit om terug te vallen op een Frank-koppeling.",
           "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
           "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
           "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400.",
@@ -866,7 +881,8 @@
           "advanced": "Geavanceerd: geleerd en overrides",
           "supplier_advanced": "Leverancier: wettelijke waarden",
           "control_targets": "Geavanceerd: besturingsdoelen",
-          "dashboard_rebuild": "Geavanceerd: dashboard opnieuw"
+          "dashboard_rebuild": "Geavanceerd: dashboard opnieuw",
+          "rooms": "Geavanceerd: ruimtes"
         }
       },
       "dashboard_rebuild": {
@@ -887,6 +903,7 @@
           "boiler_device": "Boilerapparaat",
           "ev_charger_device": "Laderapparaat",
           "ev_charger_entity": "Laderentiteit",
+          "ev_limit_readback_entity": "Uitleesentiteit laderlimiet",
           "ev_charge_switch_entity": "Laadschakelaar",
           "ev_current_number_entity": "Laadstroom-nummer",
           "ev_power_number_entity": "Laadvermogen-nummer",
@@ -895,8 +912,9 @@
         "data_description": {
           "airco_device": "Het airco-apparaat (met een climate-entiteit) dat het setpoint ontvangt. Optioneel; zonder wordt niets verstuurd.",
           "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets.",
-          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische laderlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
           "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
+          "ev_limit_readback_entity": "Optioneel. Entiteit die de huidige limiet van de lader meldt: attribuut current (A), of een numerieke status in A. Zonder blijft EV-schrijven shadow.",
           "ev_charge_switch_entity": "Optioneel. Een schakelaar die het laden start en stopt, voor de generieke adapter.",
           "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
           "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",
@@ -987,6 +1005,122 @@
           "clear_airco_indoor_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_weather_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_weather_fallback_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
+        }
+      },
+      "rooms": {
+        "title": "Ruimtes",
+        "description": "Beheer de klimaatruimtes: voeg een ruimte toe, wijzig er een of verwijder er een.",
+        "menu_options": {
+          "room_add": "Ruimte toevoegen",
+          "room_edit": "Ruimte wijzigen",
+          "room_remove": "Ruimte verwijderen",
+          "room_settings": "Ruimte-instellingen"
+        }
+      },
+      "room_add": {
+        "title": "Ruimte toevoegen",
+        "description": "Een nieuwe ruimte start in schaduw: ze wordt gevolgd en vastgelegd, er gaat niets naar de airco.\n\n{origins}",
+        "data": {
+          "name": "Naam",
+          "airco_entity": "Airco-entiteit",
+          "temperature_sensor": "Externe temperatuursensor",
+          "internal_sensor": "Interne sensor (optioneel)",
+          "presence_sensor": "Aanwezigheidssensor",
+          "energy_meter": "Energiemeter",
+          "comfort_temperature_c": "Comforttemperatuur",
+          "away_temperature_c": "Afwezigheidstemperatuur",
+          "day_profile": "Dagprofiel",
+          "night_profile": "Nachtprofiel",
+          "mode": "Verwarmen/koelen",
+          "stage": "Fase"
+        },
+        "data_description": {
+          "name": "Getoond in lijsten en diagnostiek.",
+          "airco_entity": "De climate-entiteit van de airco in deze ruimte.",
+          "temperature_sensor": "Kamertemperatuur gemeten buiten de airco. Optioneel.",
+          "internal_sensor": "De eigen sensor van de airco, als terugval. Optioneel.",
+          "presence_sensor": "Geeft aan of er iemand in de ruimte is. Optioneel.",
+          "energy_meter": "De eigen meter van de ruimte, of een gedeelde meter. Optioneel.",
+          "comfort_temperature_c": "Streeftemperatuur als de ruimte in gebruik is.",
+          "away_temperature_c": "Streeftemperatuur als er niemand is.",
+          "day_profile": "Naam van het dagprofiel. Optioneel.",
+          "night_profile": "Naam van het nachtprofiel. Optioneel.",
+          "mode": "Verwarmen, koelen of automatisch.",
+          "stage": "Uit, schaduw (standaard) of actief. Actief vraagt nog airco-sturing toegestaan en stuurmodus actief."
+        }
+      },
+      "room_edit": {
+        "title": "Welke ruimte wijzigen?",
+        "description": "Kies de ruimte die je wilt wijzigen.\n\n{origins}",
+        "data": {
+          "room": "Ruimte"
+        },
+        "data_description": {
+          "room": "Kies de ruimte die je wilt wijzigen."
+        }
+      },
+      "room_edit_details": {
+        "title": "Ruimte wijzigen",
+        "description": "Wijzig de ruimte. Vink een wis-vak aan om een optionele koppeling te wissen.\n\n{origins}",
+        "data": {
+          "name": "Naam",
+          "airco_entity": "Airco-entiteit",
+          "temperature_sensor": "Externe temperatuursensor",
+          "internal_sensor": "Interne sensor (optioneel)",
+          "presence_sensor": "Aanwezigheidssensor",
+          "energy_meter": "Energiemeter",
+          "comfort_temperature_c": "Comforttemperatuur",
+          "away_temperature_c": "Afwezigheidstemperatuur",
+          "day_profile": "Dagprofiel",
+          "night_profile": "Nachtprofiel",
+          "mode": "Verwarmen/koelen",
+          "stage": "Fase",
+          "clear_temperature_sensor": "Wissen: Externe temperatuursensor",
+          "clear_internal_sensor": "Wissen: Interne sensor (optioneel)",
+          "clear_presence_sensor": "Wissen: Aanwezigheidssensor",
+          "clear_energy_meter": "Wissen: Energiemeter",
+          "clear_day_profile": "Wissen: Dagprofiel",
+          "clear_night_profile": "Wissen: Nachtprofiel"
+        },
+        "data_description": {
+          "name": "Getoond in lijsten en diagnostiek.",
+          "airco_entity": "De climate-entiteit van de airco in deze ruimte.",
+          "temperature_sensor": "Kamertemperatuur gemeten buiten de airco. Optioneel.",
+          "internal_sensor": "De eigen sensor van de airco, als terugval. Optioneel.",
+          "presence_sensor": "Geeft aan of er iemand in de ruimte is. Optioneel.",
+          "energy_meter": "De eigen meter van de ruimte, of een gedeelde meter. Optioneel.",
+          "comfort_temperature_c": "Streeftemperatuur als de ruimte in gebruik is.",
+          "away_temperature_c": "Streeftemperatuur als er niemand is.",
+          "day_profile": "Naam van het dagprofiel. Optioneel.",
+          "night_profile": "Naam van het nachtprofiel. Optioneel.",
+          "mode": "Verwarmen, koelen of automatisch.",
+          "stage": "Uit, schaduw (standaard) of actief. Actief vraagt nog airco-sturing toegestaan en stuurmodus actief.",
+          "clear_temperature_sensor": "Wissen: Externe temperatuursensor.",
+          "clear_internal_sensor": "Wissen: Interne sensor (optioneel).",
+          "clear_presence_sensor": "Wissen: Aanwezigheidssensor.",
+          "clear_energy_meter": "Wissen: Energiemeter.",
+          "clear_day_profile": "Wissen: Dagprofiel.",
+          "clear_night_profile": "Wissen: Nachtprofiel."
+        }
+      },
+      "room_settings": {
+        "title": "Ruimte-instellingen",
+        "description": "Instellingen die voor elke ruimte gelden.\n\n{origins}",
+        "data": {
+          "room_override_minutes": "Duur handmatige overname"
+        },
+        "data_description": {
+          "room_override_minutes": "Minuten dat de automatiek een ruimte met rust laat na een handmatige wijziging. Handmatig uit blokkeert tot je opheft."
+        }
+      },
+      "room_remove": {
+        "title": "Ruimte verwijderen",
+        "description": "Kies de ruimte die je wilt verwijderen. Andere opties, ook de airco-lijst, blijven zoals ze zijn.\n\n{origins}",
+        "data": {
+          "room": "Ruimte"
+        },
+        "data_description": {
+          "room": "Kies de ruimte die je wilt verwijderen. Andere opties, ook de airco-lijst, blijven zoals ze zijn."
         }
       }
     }
@@ -1147,6 +1281,20 @@
         "off": "Uit",
         "trial": "Proef",
         "active": "Live"
+      }
+    },
+    "room_mode": {
+      "options": {
+        "auto": "Automatisch",
+        "heat": "Verwarmen",
+        "cool": "Koelen"
+      }
+    },
+    "room_stage": {
+      "options": {
+        "off": "Uit",
+        "shadow": "Schaduw (alleen vastleggen)",
+        "active": "Actief"
       }
     }
   },
@@ -1621,6 +1769,12 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV nu laden"
+      },
+      "climate_auto": {
+        "name": "Automatische klimaatregeling"
+      },
+      "room_auto": {
+        "name": "{room} automatisch"
       }
     },
     "select": {
@@ -1703,6 +1857,7 @@
           "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)",
           "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus",
           "held_at_reserve": "Vastgehouden op de reserve: de geplande ontlading wordt niet uitgevoerd",
+          "hold_not_executed_no_benefit": "Niet vasthouden: vasthouden levert niets op; de batterij dekt het huis",
           "holding_benefit": "Vasthouden: de energie bewaren levert meer op dan direct eigen verbruik"
         }
       },
@@ -1734,10 +1889,24 @@
           "waiting": "Wacht op een goedkoper moment",
           "after_departure": "Na vertrek",
           "not_connected": "Niet aangesloten",
+          "awaiting_authorization": "Wacht op autorisatie",
           "disabled": "EV-planning uit",
           "at_target": "Al op doel",
           "capped": "Begrensd (lader of importlimiet)",
           "input_problem": "Ontbrekende of ongeldige invoer"
+        }
+      },
+      "ev_status": {
+        "name": "Status auto laden",
+        "state": {
+          "no_car": "Geen auto",
+          "waiting": "Wacht op een goedkoop moment",
+          "planned": "Laden gepland",
+          "charging": "Laadt nu",
+          "target_reached": "Doel bereikt",
+          "fault": "Storing of blokkade",
+          "not_configured": "Niet ingesteld",
+          "no_plan": "Nog geen plan"
         }
       },
       "economic_action": {
@@ -2216,6 +2385,16 @@
             "name": "Reden"
           }
         }
+      }
+    },
+    "number": {
+      "ev_target_soc": {
+        "name": "EV doelladingsniveau"
+      }
+    },
+    "time": {
+      "ev_departure_time": {
+        "name": "EV vertrektijd"
       }
     }
   },

@@ -72,6 +72,7 @@ EV_KEYS = {
     CONF_EV_POWER_MIN_W,
     CONF_EV_POWER_MAX_W,
     *NEW_ENTITY_KEYS,
+    "ev_charge_limit_entity",
     CONF_EV_CONTROL_STAGE,
     CONF_EV_SOC_MAX_AGE_MIN,
     *_EV_VEHICLE_KEYS,
@@ -411,3 +412,33 @@ async def test_shadow_joint_option_round_trips_and_serialises(
     await hass.async_block_till_done()
     assert setup_integration.options[CONF_EV_SHADOW_JOINT_ENABLED] is value
     assert setup_integration.options[CONF_EV_CONTROL_STAGE] == "shadow"
+
+
+async def test_car_limit_options_serialise_and_round_trip(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_ev(hass, setup_integration.entry_id)
+    # Serialise the form the way the frontend does (lesson 5eff5ec0).
+    serialised = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(serialised)
+    entity = next(f for f in serialised if f["name"] == "ev_charge_limit_entity")
+    assert entity["optional"] is True
+    flag = next(f for f in serialised if f["name"] == "ev_target_soc_override")
+    assert flag["required"] is True and flag["default"] is False
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_EV_PLANNING_ENABLED: False,
+            CONF_EV_POWER_MIN_W: 1400,
+            CONF_EV_POWER_MAX_W: 7400,
+            "ev_charge_limit_entity": "number.car_limit",
+            "ev_target_soc_override": True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options["ev_charge_limit_entity"] == "number.car_limit"
+    assert setup_integration.options["ev_target_soc_override"] is True

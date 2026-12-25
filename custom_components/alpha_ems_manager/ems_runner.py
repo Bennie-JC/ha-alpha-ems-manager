@@ -7,13 +7,14 @@ import of, and no path to, the dispatch, adapter or control modules.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
 import statistics
 from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from types import SimpleNamespace
 from typing import Any
@@ -29,23 +30,38 @@ from .airco_write import (
     snapshot_airco_units,
 )
 from .backup_reserve import reserve_holds_soc
-from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
+from .boiler_write import (
+    VERIFY_TOLERANCE_C,
+    WRITE,
+    BoilerWriteState,
+    async_write_boiler_setpoint,
+    boiler_write_decision,
+    read_setpoint_c,
+    resolve_boiler_entity,
+)
 from .const import (
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_OUTDOOR_RANGE_C,
+    BOILER_ABOVE_BAND_MIN_CONFIDENCE,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
     BOILER_DRAW_TH_CAP_KWH,
     BOILER_DRAW_TH_FLOOR_KWH,
+    BOILER_ELEMENT_EFFICIENCY,
     BOILER_HEAT_KWH_EL_PER_K_MAX,
     BOILER_HEAT_KWH_EL_PER_K_MIN,
+    BOILER_HEATUP_BANDS_KEY,
     BOILER_LEGIONELLA_EXTRA_KWH,
+    BOILER_LEGIONELLA_LEARNED_KEY,
+    BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    BOILER_LEGIONELLA_LEARNED_MIN_KWH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_LOSS_PER_STEP_MAX,
     BOILER_LOSS_PER_STEP_MIN,
     BOILER_POWER_LEVELS_KEY,
+    BOILER_READBACK_GRACE_S,
     BOILER_SETPOINT_MAX_C,
     BOILER_TEMP_RANGE_C,
     BOILER_THERMAL_KEY,
@@ -56,6 +72,7 @@ from .const import (
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_AIRCO_POWER_MAX_KW,
+    CONF_BOILER_DEVICE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
     CONF_BOILER_T_MAX_C,
@@ -64,9 +81,14 @@ from .const import (
     CONF_BOILER_VOLUME_L,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_STAGE,
+    CONF_EV_LIMIT_READBACK_ENTITY,
+    CONF_EV_MAX_CURRENT_A,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
+    CONF_ROOM_OVERRIDE_MINUTES,
+    CONF_ROOMS,
     CONF_STEERING,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_LOAD_ENABLED,
@@ -80,6 +102,7 @@ from .const import (
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
     DEFAULT_EV_CONTROL_STAGE,
+    DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
@@ -102,11 +125,22 @@ from .const import (
     QUARTER_MINUTES,
     RESERVE_REASONS,
     RESTART_GATE_PURCHASE_WINDOW_QUARTERS,
+    ROOM_STAGE_OFF,
+    ROOM_STAGE_SHADOW,
     PurchaseClass,
     canonical_reserve_reason,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
-from .easee_write import SKIPPED, EvWriteState, WriteResult, async_write_ev_limit
+from .easee_write import (
+    EV_LIMIT_TOLERANCE_A,
+    SESSION_ADOPTED,
+    SESSION_LEFT_RUNNING,
+    SESSION_NONE,
+    SKIPPED,
+    EvWriteState,
+    WriteResult,
+    async_write_ev_limit,
+)
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
@@ -162,17 +196,38 @@ from .ems.execution.decision import (
     mark_recovery_rows,
 )
 from .ems.execution.ev import EvIntent, ev_intent
+from .ems.execution.ev_executor import (
+    REPLAN_DEVIATION,
+    REPLAN_NONE,
+    executor_decision,
+    planned_kwh_since,
+    price_signature,
+    replan_reason,
+)
+from .ems.execution.ev_executor import (
+    prices_changed as _prices_changed,
+)
 from .ems.execution.executability import PlanLimits
 from .ems.execution.export_limit_shadow import (
     ExportLimitShadowTally,
     export_limit_decision,
 )
-from .ems.execution.ownership import OwnershipState, decide
+from .ems.execution.ownership import Decision, OwnershipState, decide
 from .ems.execution.purchase_class import (
     PurchaseMarket,
     classify_purchase,
     recovery_verdict,
 )
+from .ems.execution.room_block import RoomBlockState, block_reason
+from .ems.execution.room_observer import (
+    RoomObservation,
+    RoomWritten,
+    apply_verdict,
+    detect_manual_change,
+    observation_from_state,
+    override_duration,
+)
+from .ems.execution.rooms import Room, read_rooms, room_band, validate_room
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
@@ -189,6 +244,8 @@ from .ems.execution.translate import (
     step_has_no_battery_command,
 )
 from .ems.forecast.backtest import base_error_spread, build_days
+from .ems.forecast.boiler_draw_profile import BoilerDrawProfile, build_draw_profile
+from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import (
     SOURCE_LEARNED,
@@ -197,6 +254,7 @@ from .ems.forecast.device_demand_resolve import (
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
+from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.load_components import (
     BOILER_OK,
     FALLBACK_NO_HEATING,
@@ -280,6 +338,7 @@ from .ems.insight.recovery_label import (
 from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
+from .ems.insight.surplus_routing import route_surplus
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.hold_value import hold_value_eur
@@ -332,7 +391,13 @@ from .ems.planner.fallback import (
     FallbackReason,
     choose,
 )
-from .ems.planner.loop import PRICE_SET, SEASON, PlannerLoop, PlannerOutcome
+from .ems.planner.loop import (
+    EV_DEVIATION,
+    PRICE_SET,
+    SEASON,
+    PlannerLoop,
+    PlannerOutcome,
+)
 from .ems.planner.restart_marker import (
     PLAN_SLOT,
     FirstActionGate,
@@ -382,6 +447,7 @@ from .ems_bridge import (
     BridgeSnapshot,
     JointProblemBuilder,
     LaterOutlook,
+    airco_load_name,
     baseline_battery_spec,
     build_problem_inputs,
     capacity_raise_for,
@@ -391,6 +457,7 @@ from .ems_bridge import (
     ev_phase_indices,
     evidence_days_for,
     holding_benefit_report,
+    phase_limit_from_amps,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
     shadow_joint_problem,
@@ -400,6 +467,7 @@ from .ems_bridge import (
     usage_ratio_for,
 )
 from .ems_history import (
+    FixedSeriesForecaster,
     add_back_flexible,
     base_quarter_kwh,
     corrected_pv_series,
@@ -422,6 +490,7 @@ from .ev_adapter import (
     async_write_ev,
     ev_capabilities,
     ev_phase_count,
+    ev_readback_status,
     ev_write_allowed,
 )
 from .forecast import blend_slot
@@ -441,7 +510,7 @@ from .shadow_evidence import (
     judge_shadow_plan,
 )
 from .shadow_value import shadow_value_estimate
-from .storage import day_type_of, interval_start_utc
+from .storage import day_type_of, index_for_start_utc, interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
 from .year_stats import async_read_year_points
@@ -614,6 +683,55 @@ def _learned_heat_pump_kw(coordinator: Any) -> float | None:
     return float(value) if math.isfinite(value) and value > 0 else None
 
 
+def learned_legionella_kwh(coordinator: Any) -> float | None:
+    """Learned electric energy (kWh) of a legionella cycle, ``None`` when unknown."""
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = (
+        extra.get(BOILER_LEGIONELLA_LEARNED_KEY) if isinstance(extra, dict) else None
+    )
+    value = entry.get("kwh") if isinstance(entry, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    return min(
+        max(float(value), BOILER_LEGIONELLA_LEARNED_MIN_KWH),
+        BOILER_LEGIONELLA_LEARNED_MAX_KWH,
+    )
+
+
+def legionella_extra_kwh(coordinator: Any) -> float:
+    """Planned electric legionella energy: learned when known, else the default."""
+    learned = learned_legionella_kwh(coordinator)
+    return BOILER_LEGIONELLA_EXTRA_KWH if learned is None else learned
+
+
+def _learned_element_peak_kw(coordinator: Any) -> float | None:
+    """Measured element peak (kW) of the boiler, ``None`` when unknown."""
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_POWER_LEVELS_KEY) if isinstance(extra, dict) else None
+    value = entry.get("element_peak_kw") if isinstance(entry, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def boiler_effective_power_kw(coordinator: Any, power: float) -> float:
+    """``min(configured maximum, measured element peak)`` for planning.
+
+    The measured peak counts only when it is above the learned heat-pump level
+    (a peak at heat-pump level means the element was never seen). The option
+    itself is never changed.
+    """
+    peak = _learned_element_peak_kw(coordinator)
+    if peak is None or peak >= power:
+        return power
+    hp_kw = _learned_heat_pump_kw(coordinator)
+    if hp_kw is not None and peak <= hp_kw:
+        return power
+    return peak
+
+
 def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | None]:
     """Learned ``(heat_kwh_el_per_k, loss_per_step)``, each ``None`` when unknown.
 
@@ -638,6 +756,67 @@ def _learned_boiler_thermal(coordinator: Any) -> tuple[float | None, float | Non
         ),
         pick("loss_per_step", BOILER_LOSS_PER_STEP_MIN, BOILER_LOSS_PER_STEP_MAX),
     )
+
+
+def _learned_above_band_factor(coordinator: Any) -> float | None:
+    """Learned extra electricity share per K above the band, else ``None``.
+
+    ``high / low - 1`` of the learned band heat-up values, clamped to [0, 1];
+    ``None`` unless both values exist with enough confidence.
+    """
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    entry = extra.get(BOILER_HEATUP_BANDS_KEY) if isinstance(extra, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    values = []
+    for name in ("low", "high"):
+        band = entry.get(name)
+        if not isinstance(band, dict):
+            return None
+        value, conf = _num(band.get("heat_kwh_el_per_k")), _num(band.get("confidence"))
+        if value is None or value <= 0 or conf is None:
+            return None
+        if conf < BOILER_ABOVE_BAND_MIN_CONFIDENCE:
+            return None
+        values.append(value)
+    return min(1.0, max(0.0, values[1] / values[0] - 1))
+
+
+_last_draw_summary: dict[str, Any] = {}
+
+
+def _local_slot(now: datetime) -> int:
+    local = now.astimezone(dt_util.DEFAULT_TIME_ZONE)
+    return local.hour * 4 + local.minute // 15
+
+
+def _boiler_draw_profile(
+    coordinator: Any, daily_draw: float, now: datetime
+) -> BoilerDrawProfile:
+    """Learned per-quarter draw, flat on any failure; records a summary."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    try:
+        profile = build_draw_profile(
+            learned_days(coordinator, before=now.astimezone(tz).date()),
+            daily_draw,
+            window_dates(getattr(_tracker(coordinator), "windows", None), tz),
+        )
+    except Exception:
+        _LOGGER.debug("Boiler draw profile failed", exc_info=True)
+        profile = build_draw_profile((), daily_draw)
+    _last_draw_summary.clear()
+    _last_draw_summary.update(
+        source=profile.source,
+        days_used=profile.days_used,
+        daily_draw_kwh_th=round(sum(profile.draw), 3),
+        peak_quarter_kwh_th=round(max(profile.draw), 4),
+    )
+    return profile
+
+
+def boiler_draw_profile_summary() -> dict[str, Any]:
+    """Copy of the last draw profile summary (source learned or flat)."""
+    return dict(_last_draw_summary) if _last_draw_summary else {"source": None}
 
 
 def _boiler_build(
@@ -686,11 +865,16 @@ def _boiler_build(
             _boiler_invalid_logged = True
             _LOGGER.info("Boiler planning is on but its options are invalid")
         return BOILER_STATE_INVALID_OPTIONS, None
-    start = _temperature(
-        coordinator,
-        options.get(CONF_BOILER_TEMPERATURE_ENTITY),
-        bounds=BOILER_TEMP_RANGE_C,
-    )
+    boiler_entity = options.get(CONF_BOILER_TEMPERATURE_ENTITY)
+    start = _temperature(coordinator, boiler_entity, bounds=BOILER_TEMP_RANGE_C)
+    if start is not None and isinstance(
+        getattr(coordinator, "boiler_temp_filter", None), BoilerTempFilter
+    ):
+        # The coordinator's single filter drops a lone false reading.
+        start = _boiler_number(
+            coordinator.filtered_boiler_temp_c(boiler_entity),
+            *BOILER_TEMP_RANGE_C,
+        )
     if start is None:
         if not _boiler_no_signal_logged:
             _boiler_no_signal_logged = True
@@ -700,64 +884,98 @@ def _boiler_build(
         now = dt_util.utcnow()
     # Per-step thermal draw: the daily draw plus the run's extra energy on the
     # due day. The reachability check sees the same draw as the LP.
-    base_draw = _boiler_daily_draw_th(coordinator, t_min, t_max, volume) / 96
-    draw = [base_draw] * horizon_steps
+    daily_draw = _boiler_daily_draw_th(coordinator, t_min, t_max, volume)
+    profile = _boiler_draw_profile(coordinator, daily_draw, now)
+    slot0 = _local_slot(now)
+    full = [
+        profile.draw[(slot0 + i) % len(profile.draw)]
+        for i in range(horizon_steps + BOILER_LEGIONELLA_CHECK_STEPS)
+    ]
+    draw = full[:horizon_steps]
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
-    # The extra energy is electric: the buffer model counts thermal draw, so
-    # it is scaled by the heating COP the LP uses at the ambient temperature.
-    extra_th = BOILER_LEGIONELLA_EXTRA_KWH * cop_heating(
-        BOILER_AMBIENT_C, DEFAULT_COP_HEATING
-    )
+    # The extra energy is electric and runs on the element: the buffer model
+    # counts thermal draw, so it is scaled by the element efficiency.
+    extra_th = legionella_extra_kwh(coordinator) * BOILER_ELEMENT_EFFICIENCY
     for i in due_steps:
         draw[i] += extra_th / len(due_steps)
-    check_draw = (draw + [base_draw] * BOILER_LEGIONELLA_CHECK_STEPS)[
-        :BOILER_LEGIONELLA_CHECK_STEPS
-    ]
-    reachable = earliest_reachable_step(
-        start_temp_c=start,
-        target_c=BOILER_LEGIONELLA_MIN_C,
-        step_hours=STEP_H,
-        power_max_kw=power,
-        volume_l=volume,
-        loss_per_step=BOILER_LOSS_PER_STEP,
-        t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
-        draw_kwh_th=check_draw,
+    check_draw = (draw + full[horizon_steps:])[:BOILER_LEGIONELLA_CHECK_STEPS]
+    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
+    loss_per_step = BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss
+    configured_power = power
+    power = boiler_effective_power_kw(coordinator, configured_power)
+
+    # Element steps for the reachability check: the due day, or (overdue or
+    # unknown last cycle: the rule step is 1) every step up to the deadline.
+    due = next_cycle_due(_tracker(coordinator).last_cycle)
+    overdue = len(due_steps) == 0 and (due is None or due <= now)
+    check_element: Collection[int] = (
+        due_steps if not overdue else range(BOILER_LEGIONELLA_CHECK_STEPS)
     )
+
+    def _reachable(power_kw: float) -> int | None:
+        return earliest_reachable_step(
+            start_temp_c=start,
+            target_c=BOILER_LEGIONELLA_MIN_C,
+            step_hours=STEP_H,
+            power_max_kw=power_kw,
+            volume_l=volume,
+            loss_per_step=loss_per_step,
+            t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
+            draw_kwh_th=check_draw,
+            element_steps=check_element,
+        )
+
+    reachable = _reachable(power)
+    if reachable is None and power != configured_power:
+        # The measured peak must never switch planning off: fall back.
+        power = configured_power
+        reachable = _reachable(power)
     if reachable is None:
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
     by_step = legionella_by_step(
         _tracker(coordinator).last_cycle, now, STEP_H * 60, reachable, horizon_steps
     )
+    element_steps = (
+        frozenset(due_steps)
+        if len(due_steps) > 0
+        else frozenset(range(by_step))
+        if overdue and by_step is not None
+        else frozenset()
+    )
     # Legionella steps (the due day and every step up to the deadline, which
-    # the hard target needs at full power) keep the configured maximum; every
-    # other step is bounded by the learned heat-pump level.
+    # the hard target needs at full power) keep the effective maximum (the
+    # configured one, or the lower measured element peak); every other step is
+    # bounded by the learned heat-pump level.
     hp_kw = _learned_heat_pump_kw(coordinator)
     by_power = (
         None
-        if hp_kw is None
+        if hp_kw is None and power == configured_power
         else tuple(
             power
             if i in due_steps or (by_step is not None and i < by_step)
+            else power
+            if hp_kw is None
             else min(power, hp_kw)
             for i in range(horizon_steps)
         )
     )
-    learned_heat, learned_loss = _learned_boiler_thermal(coordinator)
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
         t_min_c=t_min,
         t_max_c=t_max,
         start_temp_c=start,
-        loss_per_step=BOILER_LOSS_PER_STEP if learned_loss is None else learned_loss,
+        loss_per_step=loss_per_step,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=tuple(draw),
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=by_step,
         power_max_kw_by_step=by_power,
         heat_kwh_el_per_k=learned_heat,
+        above_band_factor=_learned_above_band_factor(coordinator),
+        element_steps=element_steps,
     )
 
 
@@ -780,6 +998,11 @@ def boiler_legionella_report(
         "peak_c": _tracker(coordinator).peak_c,
         "window_count": len(_tracker(coordinator).windows),
         "by_step": inputs.legionella_by_step if inputs else None,
+        "extra_kwh": {
+            "learned": learned_legionella_kwh(coordinator),
+            "default": BOILER_LEGIONELLA_EXTRA_KWH,
+            "used": legionella_extra_kwh(coordinator),
+        },
     }
 
 
@@ -895,8 +1118,16 @@ def airco_from_options(
     *,
     now: datetime | None = None,
     weather: Any = None,
+    room: Room | None = None,
+    step_times: Sequence[datetime] | None = None,
+    tz: Any = None,
 ) -> AircoInputs | None:
     """Local airco inputs; ``None`` when off or a real reading is missing.
+
+    With ``room`` the start temperature is that room's external sensor, else
+    its internal sensor (``None`` when neither is readable), and ``step_times``
+    gives the per-step comfort band from ``room_band``; the outdoor series
+    stays the shared one. Without ``room`` the house-wide indoor sensor is used.
 
     Both the outdoor and the indoor temperature must be readable: there is no
     default indoor start temperature, so an unreadable indoor sensor means no
@@ -921,9 +1152,22 @@ def airco_from_options(
                 "Airco planning is on but the outdoor temperature is unreadable"
             )
         return None
-    indoor = _temperature(
-        coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
-    )
+    band: dict[str, Any] = {}
+    if room is not None:
+        indoor = _temperature(coordinator, room.temperature_sensor)
+        if indoor is None:
+            indoor = _temperature(coordinator, room.internal_sensor)
+        if indoor is not None and step_times:
+            presence = _room_presence(coordinator, room)
+            steps = room_band(room, step_times[:horizon_steps], presence, tz)
+            band = {
+                "t_min_c": tuple(lo for lo, _ in steps),
+                "t_max_c": tuple(hi for _, hi in steps),
+            }
+    else:
+        indoor = _temperature(
+            coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
+        )
     if indoor is None:
         if not _airco_no_indoor_logged:
             _airco_no_indoor_logged = True
@@ -964,7 +1208,77 @@ def airco_from_options(
         thermal=abc,
         cop_heating=cop_heating,
         cop_cooling=cop_cooling,
+        **band,
     )
+
+
+def _room_presence(coordinator: Any, room: Room) -> Any:
+    """State string of the room's presence sensor, ``None`` when unreadable."""
+    if not room.presence_sensor:
+        return None
+    try:
+        state = coordinator.hass.states.get(room.presence_sensor)
+        return None if state is None else state.state
+    except Exception:
+        return None
+
+
+def _read_room_observation(hass: Any, entity: str) -> RoomObservation:
+    """The climate entity's ``hvac_mode`` (its state) and ``temperature``."""
+    try:
+        return observation_from_state(hass.states.get(entity))
+    except Exception:
+        return RoomObservation()
+
+
+def _rooms_configured(options: Mapping[str, Any]) -> bool:
+    """True when the ``rooms`` option holds at least one usable room."""
+    raw = options.get(CONF_ROOMS)
+    return isinstance(raw, (list, tuple)) and any(
+        validate_room(entry) is not None for entry in raw
+    )
+
+
+def airco_room_inputs(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    horizon_steps: int = MAX_STEPS,
+    *,
+    now: datetime | None = None,
+    weather: Any = None,
+    step_times: Sequence[datetime] | None = None,
+    tz: Any = None,
+) -> tuple[tuple[str, AircoInputs], ...]:
+    """``(room id, AircoInputs)`` per planned room, in room order.
+
+    Only with a configured ``rooms`` option; fallback rooms (the old
+    house-wide sensors) return ``()`` and keep the single-input path. Rooms of
+    stage ``off`` and rooms without a readable temperature are skipped.
+    """
+    if not _rooms_configured(options):
+        return ()
+    out: list[tuple[str, AircoInputs]] = []
+    for room in read_rooms(options):
+        if room.stage == "off":
+            continue
+        inputs = airco_from_options(
+            coordinator,
+            options,
+            horizon_steps,
+            now=now,
+            weather=weather,
+            room=room,
+            step_times=step_times,
+            tz=tz,
+        )
+        if inputs is not None:
+            out.append((room.id, inputs))
+    return tuple(out)
+
+
+def airco_load_names(room_ids: Sequence[str]) -> dict[str, str]:
+    """Room id -> LP load name, in planned order (``airco``, ``airco_2``, ...)."""
+    return {rid: airco_load_name(i) for i, rid in enumerate(room_ids)}
 
 
 # Neutral placeholder (import = export = market). Never a supplier assumption:
@@ -993,6 +1307,7 @@ _EV_CONNECTED = frozenset(
         "awaiting_start",
         "ready_to_charge",
         "completed",
+        "awaiting_authorization",
     }
 )
 _EV_DISCONNECTED = frozenset(
@@ -1009,6 +1324,8 @@ def _ev_word(hass: Any, entity_id: Any) -> str:
 
 def _ev_running(hass: Any, entity_id: Any, word: str) -> dict[str, Any]:
     """``charging_now`` and ``running_since`` of the status entity's word."""
+    if word == "awaiting_authorization":
+        return {"awaiting_authorization": True}
     if word != "charging":
         return {}
     changed = getattr(hass.states.get(entity_id), "last_changed", None)
@@ -1065,6 +1382,30 @@ def _read_entity(
     if kind == "power" and unit == "W":
         value /= 1000.0
     return value, health
+
+
+def _car_charge_limit_pct(hass: Any, options: Mapping[str, Any]) -> float | None:
+    """The car's own charge limit in percent, or None when unset or unreadable.
+
+    A unit of ``%`` is taken as percent; without it a value in (0, 1] is a
+    fraction. Values above 100 are clamped to 100; zero, negative, non-numeric
+    and ``unavailable``/``unknown`` states are unreadable. Read-only.
+    """
+    entity_id = options.get("ev_charge_limit_entity")
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    raw = getattr(state, "state", None)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0.0:
+        return None
+    unit = (getattr(state, "attributes", None) or {}).get("unit_of_measurement")
+    if unit != "%" and value <= 1.0:
+        value *= 100.0
+    return min(value, 100.0)
 
 
 _SOC_AGE_UNIT_MIN = {"min": 1.0, "h": 60.0, "s": 1.0 / 60.0}
@@ -1157,6 +1498,7 @@ def read_ev_state(
         "soc_health": soc_health,
         "soc_age_min": soc_age_min,
         "soc_age_source": soc_age_source,
+        "car_limit": _car_charge_limit_pct(hass, options),
         "power_kw": power,
         "power_health": power_health,
         "energy_kwh": energy,
@@ -1219,6 +1561,7 @@ class EvDevicePlan:
             "plan_reason": self.plan_reason,
             "need_source": self.need_source,
             "conflict": self.conflict,
+            "executor": asdict(executor_decision(self.intent)),
         }
 
 
@@ -1626,7 +1969,9 @@ def _recovery_plan_block(
 def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[str]:
     """Roles the Problem models as an asset (never added back to the load)."""
     roles: set[str] = set()
-    if airco_from_options(coordinator, options) is not None:
+    if airco_from_options(coordinator, options) is not None or airco_room_inputs(
+        coordinator, options
+    ):
         roles.add("airco")
     if boiler_from_options(coordinator, options) is not None:
         roles.add("boiler")
@@ -2061,6 +2406,56 @@ def _record_alignment(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
+def _skip_immature_addback(
+    coordinator: Any,
+    state: dict[str, Any],
+    base: ForecastSeries,
+    lifted: ForecastSeries,
+    tz: Any,
+) -> ForecastSeries:
+    """Keep the add-back only for quarters whose learner bucket is mature.
+
+    An immature bucket returns the uncorrected legacy total, which still
+    contains the flexible roles; adding their mean again would count them
+    twice. Mature quarters keep ``lifted`` exactly. The skipped quarters and
+    kWh of this plan go to ``coordinator._ems_addback_skipped`` (and, per day,
+    to the persistent counter).
+    """
+    learner = BiasCorrectedLoadForecaster.from_state(
+        state, FixedSeriesForecaster(None), min_samples=8
+    )
+    step = timedelta(minutes=base.step_minutes)
+    keep = [
+        learner.is_mature((base.start + i * step).astimezone(tz))
+        for i in range(len(base.p50))
+    ]
+    skipped: dict[str, float] = {}
+    for i, mature in enumerate(keep):
+        if not mature:
+            key = (base.start + i * step).astimezone(UTC).isoformat()
+            skipped[key] = lifted.p50[i] - base.p50[i]
+
+    def _pick(raw: Sequence[float], up: Sequence[float]) -> tuple[float, ...]:
+        return tuple(u if m else r for r, u, m in zip(raw, up, keep, strict=True))
+
+    coordinator._ems_addback_skipped = skipped
+    try:
+        # Imported here: ems_runtime imports this module at load time.
+        from .ems_runtime.learned import record_addback_skipped
+
+        record_addback_skipped(coordinator, skipped)
+    except Exception as err:
+        _LOGGER.debug("EMS add-back skip not recorded (%s)", err)
+    if not skipped:
+        return lifted
+    return replace(
+        lifted,
+        p10=_pick(base.p10, lifted.p10),
+        p50=_pick(base.p50, lifted.p50),
+        p90=_pick(base.p90, lifted.p90),
+    )
+
+
 def _load_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
@@ -2099,7 +2494,13 @@ def _load_series_unscaled(
             # as an LP asset plus a base model the airco is never added back;
             # the add-back below skips every modelled role either way.
             if choice.variant != VARIANT_AIRCO_BASE or flex - {"airco"}:
-                learned = _add_back(coordinator, learned, flex, view.tz)
+                learned = _skip_immature_addback(
+                    coordinator,
+                    state,
+                    learned_base,
+                    _add_back(coordinator, learned, flex, view.tz),
+                    view.tz,
+                )
         _record_alignment(coordinator, learned_base, learned, flex, view.tz)
     except Exception as err:
         _LOGGER.warning(
@@ -2571,13 +2972,25 @@ def snapshot_from_refresh(
         market = []
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
-    airco = airco_from_options(
+    room_inputs = airco_room_inputs(
         coordinator,
         options,
         horizon_steps,
         now=now,
         weather=getattr(coordinator, "weather", None),
+        step_times=plan_starts,
+        tz=view.tz,
     )
+    if room_inputs:
+        airco = room_inputs[0][1]
+    else:
+        airco = airco_from_options(
+            coordinator,
+            options,
+            horizon_steps,
+            now=now,
+            weather=getattr(coordinator, "weather", None),
+        )
     # A reason of the window-wide assessment that no step carries covers every
     # quarter; otherwise a confirmed leading prefix is planned and steered alone.
     window_wide = bool(by_step.global_reasons) or bool(
@@ -2700,7 +3113,8 @@ def snapshot_from_refresh(
         is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco,
-        aircos=_airco_units(airco, options),
+        aircos=tuple(i for _, i in room_inputs) or _airco_units(airco, options),
+        airco_room_ids=tuple(r for r, _ in room_inputs),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
         later_outlook=outlook,
         day2_pv_used=outlook is not None or day2_appended,
@@ -2956,24 +3370,61 @@ def _start_advice(coordinator: Any, prices: Any) -> StartAdvice | None:
         return None
 
 
-async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
-    """The charger's present per-phase limit from its configured entity.
+def _limit_from_state(state: Any, *, numeric_ok: bool) -> float | None:
+    """The charger-level limit (A) from ``current``, or a numeric state.
 
-    Reads the attributes ``current_p1..3`` of the configured charger entity; when
-    the entity exposes no such limit this returns ``None`` and the write path
-    fails closed. The read-back source awaits the owner's confirmation.
+    A legacy ``current_p1..3`` read-back counts as its maximum, the value the
+    charger-level write sends.
     """
-    entity_id = ev_options(coordinator).get(CONF_EV_CHARGER_ENTITY)
-    if not isinstance(entity_id, str) or not entity_id:
-        return None
-    state = coordinator.hass.states.get(entity_id)
     attrs = getattr(state, "attributes", None)
-    if not attrs:
-        return None
-    values = tuple(attrs.get(k) for k in ("current_p1", "current_p2", "current_p3"))
-    if any(v is None for v in values):
-        return None
-    return (float(values[0]), float(values[1]), float(values[2]))
+    if attrs:
+        try:
+            if attrs.get("current") is not None:
+                value = float(attrs["current"])
+                if math.isfinite(value):
+                    return value
+            phases = [attrs.get(k) for k in ("current_p1", "current_p2", "current_p3")]
+            if all(v is not None for v in phases):
+                value = max(float(v) for v in phases)
+                if math.isfinite(value):
+                    return value
+        except (TypeError, ValueError):
+            pass
+    if numeric_ok:
+        try:
+            amps = float(getattr(state, "state", None))
+        except (TypeError, ValueError):
+            return None
+        if math.isfinite(amps):
+            return amps
+    return None
+
+
+def _ev_limit_now(coordinator: Any) -> float | None:
+    """The charger's present dynamic limit (A), or ``None``; never raises.
+
+    Reads the optional read-back entity first (attribute ``current``, or a numeric
+    state in A), then the attributes of the configured charger entity.
+    """
+    options = ev_options(coordinator)
+    for key, numeric_ok in (
+        (CONF_EV_LIMIT_READBACK_ENTITY, True),
+        (CONF_EV_CHARGER_ENTITY, False),
+    ):
+        entity_id = options.get(key)
+        if not isinstance(entity_id, str) or not entity_id:
+            continue
+        limit = _limit_from_state(
+            coordinator.hass.states.get(entity_id), numeric_ok=numeric_ok
+        )
+        if limit is not None:
+            return limit
+    return None
+
+
+async def _read_ev_limit(coordinator: Any) -> float | None:
+    """The charger's present dynamic limit; ``None`` fails the write closed."""
+    return _ev_limit_now(coordinator)
 
 
 def _outage_state_of(coordinator: Any) -> str | None:
@@ -3204,6 +3655,9 @@ class ShadowRunner:
     #: Outcome of the EV shadow joint solve (``ShadowJointResult``); ``None``
     #: while the option is off or it never ran. Memory only, never executed.
     shadow_joint: Any = None
+    #: Would the import limit bind the executed plan (``executed_import_check``
+    #: dict); ``None`` without a solved plan. Memory only, never executed.
+    executed_import: dict[str, Any] | None = None
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
@@ -3228,6 +3682,8 @@ class ShadowRunner:
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
+    #: First cycle of the current plug-in (``None`` while not connected).
+    _ev_connected_since: datetime | None = None
     _ev_soc_age_source: str | None = None
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
@@ -3254,6 +3710,17 @@ class ShadowRunner:
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
     #: Shadow side plan (kW, import price per quarter); never part of the LP.
     _ev_side: tuple[tuple[float, ...], tuple[float, ...]] | None = None
+    #: Last side plan: (plan time, kW per quarter, price signature, spec key,
+    #: delivered kWh at plan time); reused until a replan trigger fires.
+    _ev_side_cache: tuple[Any, ...] | None = None
+    #: Delivered EV kWh of the current session as read this cycle (None unknown).
+    _ev_delivered_kwh: float | None = None
+    #: Delivered kWh when the live LP plan in ``_ev_plan`` was solved; set only
+    #: for a live (LP) plan, never for the shadow side plan.
+    _ev_live_delivered0: float | None = None
+    #: How often the side planner ran, and why the last replan happened.
+    ev_planner_calls: int = 0
+    ev_last_replan: str | None = None
     # Weekly EV insight: one step per planned quarter, newest plan wins.
     ev_steps: deque[EvStep] = field(default_factory=lambda: deque(maxlen=672))
     ev_charger: Any = None
@@ -3265,6 +3732,11 @@ class ShadowRunner:
     boiler_write: BoilerWriteState = field(default_factory=BoilerWriteState)
     boiler_ownership: OwnershipState = field(default_factory=OwnershipState)
     _boiler_intent: BoilerIntent | None = None
+    #: Base setpoint (``t_min_c``) seen on the last boiler cycle; None until then.
+    _boiler_base_c: float | None = None
+    #: Summary of the boiler row of the last solve (memory only); see
+    #: ``last_boiler_plan_summary``.
+    _last_boiler_plan_summary: dict[str, Any] | None = None
     #: Last-written airco setpoint, the yield window (memory only) and intent.
     airco_write: AircoWriteState = field(default_factory=AircoWriteState)
     airco_ownership: OwnershipState = field(default_factory=OwnershipState)
@@ -3274,6 +3746,10 @@ class ShadowRunner:
     airco_ownerships: dict[str, OwnershipState] = field(default_factory=dict)
     _airco_primary: str | None = None
     _airco_intent: AircoIntent | None = None
+    # Previous intent per room (hysteresis state of the room-aware plan).
+    _airco_room_intents: dict[str, AircoIntent] = field(default_factory=dict)
+    # Last observed HA state per room (manual change observer).
+    _room_observed: dict[str, RoomObservation] = field(default_factory=dict)
 
     def sync_suspension(self, coordinator: Any) -> None:
         """Update ``suspended`` from the outage state.
@@ -3288,6 +3764,7 @@ class ShadowRunner:
             self.last_solved_at = None
             self.last_plan_view = None
             self.last_solve_status = None
+            self._last_boiler_plan_summary = None
             live = getattr(coordinator, "ems_live", None)
             if live is not None:
                 live.discard_plan()
@@ -3314,6 +3791,125 @@ class ShadowRunner:
         if last is not None and now - last < RiskConfig().min_dwell:
             return ()
         return (SEASON,)
+
+    def _ev_live_events_safe(self, coordinator: Any, now: datetime) -> tuple[str, ...]:
+        try:
+            return self._ev_live_events(coordinator, now)
+        except Exception:
+            _LOGGER.debug("EV live deviation check failed", exc_info=True)
+            return ()
+
+    def _ev_live_events(self, coordinator: Any, now: datetime) -> tuple[str, ...]:
+        """``(EV_DEVIATION,)`` when the live EV plan and delivered energy diverge.
+
+        Same rule and threshold as the shadow side plan (``replan_reason`` with
+        ``REPLAN_DEVIATION_KWH``). Only for a plan solved by the live LP.
+        """
+        plan = self._ev_plan
+        start = self._ev_live_delivered0
+        delivered = self._ev_delivered_kwh
+        if (
+            plan is None
+            or start is None
+            or delivered is None
+            or delivered < start  # a new session restarted the counter
+            or self._ev_spec is None
+            or not ev_write_allowed(ev_options(coordinator))
+        ):
+            return ()
+        at, kw = plan
+        reason = replan_reason(
+            have_plan=True,
+            prices_changed=False,
+            spec_changed=False,
+            exhausted=False,
+            planned_kwh=planned_kwh_since(kw, at, now, _STEP.total_seconds()),
+            delivered_kwh=delivered - start,
+        )
+        return (EV_DEVIATION,) if reason == REPLAN_DEVIATION else ()
+
+    def _persist_boiler_plan(
+        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+    ) -> None:
+        """Store the planned boiler kWh of the quarters that have not started.
+
+        Today and tomorrow, per civil day, in the learning store; never raises.
+        Nothing is stored without a boiler row in the plan (the LP only adds one
+        for an active boiler).
+        """
+        try:
+            loads = getattr(getattr(outcome, "plan", None), "loads", None)
+            if (
+                outcome.status != STATUS_OK
+                or not isinstance(loads, Mapping)
+                or "boiler_buffer" not in loads
+                or not len(loads["boiler_buffer"])
+            ):
+                return
+            step_h = float(inputs.problem.step_h)
+            per_step = max(1, round(step_h * 4))
+            anchor = _quarter_floor(now).astimezone(UTC)
+            tz = dt_util.get_default_time_zone()
+            by_day: dict[date, dict[int, float]] = {}
+            for k, value in enumerate(loads["boiler_buffer"]):
+                kwh = float(value) * step_h / per_step
+                for sub in range(per_step):
+                    start = anchor + timedelta(minutes=15 * (k * per_step + sub))
+                    if start <= anchor:
+                        continue  # the running quarter has started: frozen
+                    day = start.astimezone(tz).date()
+                    index = index_for_start_utc(day, start, tz)
+                    by_day.setdefault(day, {})[index] = kwh
+            today = now.astimezone(tz).date()
+            planned_at = dt_util.utcnow().isoformat()
+            for day, planned in by_day.items():
+                if day > today + timedelta(days=1):
+                    continue
+                first_open = max(
+                    0,
+                    index_for_start_utc(day, anchor + timedelta(minutes=15), tz),
+                )
+                coordinator.store.note_boiler_plan(
+                    day, tz, planned, first_open, planned_at
+                )
+        except Exception:
+            _LOGGER.debug("Boiler plan persistence failed", exc_info=True)
+
+    def _note_boiler_plan(self, now: datetime, inputs: Any, outcome: Any) -> None:
+        """Keep a small summary of the boiler row of this solve; never raises."""
+        summary: dict[str, Any] = {
+            "solver_status": str(outcome.status),
+            "solved_at": dt_util.utcnow().isoformat(),
+            "rows": None,
+            "first_quarter": None,
+            "last_quarter": None,
+            "planned_kwh": None,
+        }
+        try:
+            loads = getattr(getattr(outcome, "plan", None), "loads", None)
+            if outcome.status == STATUS_OK and isinstance(loads, Mapping):
+                kw = loads.get("boiler_buffer")
+                step_h = float(inputs.problem.step_h)
+                anchor = _quarter_floor(now)
+                used = [k for k, v in enumerate(kw or ()) if float(v) > 1e-9]
+                summary["rows"] = len(used)
+                if used:
+                    summary["first_quarter"] = (
+                        anchor + timedelta(hours=step_h * used[0])
+                    ).isoformat()
+                    summary["last_quarter"] = (
+                        anchor + timedelta(hours=step_h * used[-1])
+                    ).isoformat()
+                    summary["planned_kwh"] = round(
+                        sum(float(kw[k]) for k in used) * step_h, 3
+                    )
+        except Exception:
+            _LOGGER.debug("Boiler plan summary failed", exc_info=True)
+        self._last_boiler_plan_summary = summary
+
+    def last_boiler_plan_summary(self) -> dict[str, Any]:
+        """Copy of the boiler row summary of the last solve; empty before one."""
+        return dict(self._last_boiler_plan_summary or {})
 
     @property
     def last_round_at(self) -> datetime | None:
@@ -3470,7 +4066,10 @@ class ShadowRunner:
             result.inputs.problem, "recovery_soc0_kwh", None
         )
         season = self._current_season(coordinator)
-        events = self._season_events(season, now)
+        events = (
+            *self._season_events(season, now),
+            *self._ev_live_events_safe(coordinator, now),
+        )
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs, *((events,) if events else ())
         )
@@ -3489,6 +4088,8 @@ class ShadowRunner:
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
+            self._note_boiler_plan(now, inputs, outcome)
+            self._persist_boiler_plan(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK:
             self._solved_season = season
         await self._emergency.async_finish(coordinator, inputs, outcome)
@@ -3498,6 +4099,7 @@ class ShadowRunner:
             await self._async_shadow_joint(coordinator, now, shadow_base)
         else:
             self.shadow_joint = None
+        self._note_executed_import(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
                 outcome.plan,
@@ -3592,8 +4194,13 @@ class ShadowRunner:
             # Outage blocks the EV: its off intent must also stop a charge while
             # the LP is suspended (confirmed or recovering).
             await self._write_ev(coordinator)
+        # Suspended: boiler fallback only (no intent), so the TTL path still
+        # restores the base setpoint during an outage.
+        await self._write_boiler(
+            coordinator, now, inputs, outcome, fallback_only=suspended
+        )
+        await self._observe_rooms(coordinator, now)
         if not suspended:
-            await self._write_boiler(coordinator, now, inputs, outcome)
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self._record_ev_week(inputs, outcome.plan, snapshot.prices_start or now)
@@ -3754,6 +4361,7 @@ class ShadowRunner:
             )
             self.recovery_plan = _recovery_plan_block(recovery_steps)
             strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
+            discharge_segments = problem.battery.discharge_segments(problem.step_h)
             coordinator.insight = build_snapshot(
                 outcome.plan,
                 plan_start=_quarter_floor(now),
@@ -3777,6 +4385,10 @@ class ShadowRunner:
                 horizon_limit_reason=problem.horizon_limit_reason,
                 day2_pv_used=problem.day2_pv_used,
                 recovery=recovery_ctx,
+                eta_discharge=(
+                    discharge_segments[0].eta_discharge if discharge_segments else 1.0
+                ),
+                wear_eur_per_dc_kwh=problem.battery.wear_eur_per_dc_kwh,
                 **self.net_return.snapshot_fields(),
             )
             self._set_decision_explanation(
@@ -4533,6 +5145,7 @@ class ShadowRunner:
                 self.ev_plan = None
                 self._ev_intent = None
                 self._ev_plan = None
+                self._ev_side_cache = None
                 self.ev_view = None
                 return
             self._ev_cycles += 1
@@ -4632,6 +5245,22 @@ class ShadowRunner:
             expected_cost_eur=cost,
         )
 
+    def _ev_readback(self, coordinator: Any) -> str | None:
+        """Read-back status of the charger limit when the stage is live-eligible.
+
+        ``None`` when it does not apply (stage not live, or the generic adapter
+        verifies through its own entities).
+        """
+        try:
+            options = ev_options(coordinator)
+            if not ev_write_allowed(options):
+                return None
+            if choose_control(ev_capabilities(options)) != CONTROL_NONE:
+                return None
+            return ev_readback_status(_ev_limit_now(coordinator))
+        except Exception:
+            return None
+
     def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
         """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
 
@@ -4660,7 +5289,10 @@ class ShadowRunner:
         block.update(
             {
                 "mode": stage if isinstance(stage, str) else None,
+                "limit_readback": self._ev_readback(coordinator),
                 "write_attempts_blocked": self.write_attempts_blocked,
+                "planner_calls": self.ev_planner_calls,
+                "last_replan": self.ev_last_replan,
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
                 "power_cap_source": self._ev_power_cap_source,
@@ -4683,11 +5315,64 @@ class ShadowRunner:
         shadow = self.ev_plan
         if shadow is None:
             return
-        if not ev_write_allowed(ev_options(coordinator)):
+        held = self._ev_session_note(datetime.now(UTC))
+        if not ev_write_allowed(
+            ev_options(coordinator), self._ev_readback(coordinator)
+        ):
             self._note_would_write(coordinator, "ev", shadow.would_write)
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self.write_attempts_blocked += 1
             return
+        if held and not self._ev_session_adopt(coordinator, shadow):
+            self.ev_write.last_result = WriteResult(SKIPPED, "session_left_running")
+            return
+        await self._write_ev_gated(coordinator, shadow)
+        if held and self._ev_holds_write():
+            self._ev_session_set(SESSION_ADOPTED, datetime.now(UTC))
+            result = self.ev_write.last_result
+            if result is not None and not result.detail:
+                self.ev_write.last_result = replace(result, detail="session_adopted")
+
+    def _ev_holds_write(self) -> bool:
+        """Whether the EMS has written a charger limit it still tracks."""
+        return (
+            self.ev_write.last_written is not None
+            or self.ev_adapter.own_last_write() is not None
+        )
+
+    def _ev_session_set(self, decision: str, now: datetime) -> None:
+        self.ev_write.session_decision = decision
+        self.ev_write.session_since = None if decision == SESSION_NONE else now
+
+    def _ev_session_note(self, now: datetime) -> bool:
+        """Update the in-memory session decision; True while a session is left.
+
+        A session already drawing power while the EMS holds no written limit is
+        left running. A session the EMS started has a written limit, so it is
+        never marked. The decision resets when the session ends.
+        """
+        state = self.ev_write
+        if not self._ev_charging:
+            if state.session_decision != SESSION_NONE:
+                self._ev_session_set(SESSION_NONE, now)
+            return False
+        if self._ev_holds_write():
+            return False
+        if state.session_decision == SESSION_NONE:
+            self._ev_session_set(SESSION_LEFT_RUNNING, now)
+        return state.session_decision == SESSION_LEFT_RUNNING
+
+    def _ev_session_adopt(self, coordinator: Any, shadow: EvDevicePlan) -> bool:
+        """True when the plan wants a limit other than the running session's."""
+        if not shadow.intent.on:
+            return False
+        read = _ev_limit_now(coordinator)
+        if read is None:
+            return False
+        return abs(read - shadow.intent.limit_a) > EV_LIMIT_TOLERANCE_A
+
+    async def _write_ev_gated(self, coordinator: Any, shadow: EvDevicePlan) -> None:
+        """Pass the cycle's EV intent to the write paths; never raises."""
         before = (self.ev_write.last_written, self.ev_write.written_at)
         owner_state = getattr(
             getattr(coordinator, "battery_owner", None), "state", None
@@ -4782,28 +5467,57 @@ class ShadowRunner:
         return intent
 
     async def _write_boiler(
-        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+        self,
+        coordinator: Any,
+        now: datetime,
+        inputs: Any,
+        outcome: Any,
+        fallback_only: bool = False,
     ) -> None:
         """Pass the boiler intent to the gated write path; never raises.
 
         The asset trajectory is not part of the outcome, so ``check_boiler`` is
-        not run and no violations are passed. There is no boiler read-back, so
-        a yield happens only while a yield window is open.
+        not run and no violations are passed. The device ``temperature`` is read
+        back (after the grace time following an own write) so another writer's
+        change opens a yield window; the stored write is then cleared so the
+        next write after the window is not seen as unchanged.
+
+        ``fallback_only`` (LP suspended): no intent is computed or written; only
+        the TTL fallback to the base setpoint can send, through the same gates.
         """
         before = (self.boiler_write.last_written_c, self.boiler_write.last_written_at)
         try:
             boiler = getattr(inputs, "boiler", None)
             if boiler is None:
                 return
-            intent = self._boiler_intent_for(now, outcome, inputs)
-            self._note_would_write(coordinator, "boiler", intent is not None)
+            intent = (
+                None if fallback_only else self._boiler_intent_for(now, outcome, inputs)
+            )
+            self._boiler_base_c = boiler.t_min_c
+            if not fallback_only:
+                self._note_would_write(coordinator, "boiler", intent is not None)
+            written_at = self.boiler_write.last_written_at
+            read_c = None
+            if (
+                written_at is None
+                or (now - written_at).total_seconds() >= BOILER_READBACK_GRACE_S
+            ):
+                read_c = read_setpoint_c(
+                    coordinator.hass,
+                    resolve_boiler_entity(
+                        coordinator.hass,
+                        str(ev_options(coordinator).get(CONF_BOILER_DEVICE) or ""),
+                    ),
+                )
             decision, self.boiler_ownership = decide(
                 self.boiler_ownership,
                 self.boiler_write.last_written_c,
-                None,
+                read_c,
                 now,
-                tolerance=0.5,
+                tolerance=VERIFY_TOLERANCE_C,
             )
+            if decision is Decision.YIELD:
+                self.boiler_write.last_written_c = None
             await async_write_boiler_setpoint(
                 coordinator.hass,
                 None if intent is None else intent.setpoint_c,
@@ -4821,17 +5535,95 @@ class ShadowRunner:
         if before != after:
             await self._persist_boiler_write(coordinator)
 
+    async def async_release_boiler_setpoint(
+        self, coordinator: Any, now: datetime
+    ) -> None:
+        """Send the base setpoint once when the EMS left a higher one; never raises.
+
+        For a disabled entry, which never runs the TTL fallback again. Same
+        gates as every boiler write; the yield window is honoured.
+        """
+        try:
+            base_c = self._boiler_base_c
+            if base_c is None or self.boiler_write.last_written_c is None:
+                return
+            decision = (
+                Decision.YIELD
+                if self.boiler_ownership.yield_until is not None
+                and now < self.boiler_ownership.yield_until
+                else Decision.WRITE
+            )
+            await async_write_boiler_setpoint(
+                coordinator.hass,
+                None,
+                ev_options(coordinator),
+                control_mode=coordinator.control_mode,
+                ownership=decision,
+                state=self.boiler_write,
+                now=now,
+                base_c=base_c,
+                violations=(),
+                force=True,
+            )
+        except Exception:
+            _LOGGER.debug("Boiler setpoint release failed", exc_info=True)
+
+    def boiler_release_record(self, coordinator: Any, now: datetime) -> dict | None:
+        """Minimal in-memory record for a later removal of the entry, or None.
+
+        Only when the EMS last wrote a setpoint above base and the usual boiler
+        gates allow a write now (permission is captured here); never raises.
+        """
+        try:
+            base_c = self._boiler_base_c
+            written_c = self.boiler_write.last_written_c
+            if base_c is None or written_c is None or written_c <= base_c:
+                return None
+            options = ev_options(coordinator)
+            decision = boiler_write_decision(
+                base_c,
+                options,
+                control_mode=coordinator.control_mode,
+                ownership=Decision.WRITE,
+            )
+            if decision.status != WRITE:
+                return None
+            entity = resolve_boiler_entity(
+                coordinator.hass, options[CONF_BOILER_DEVICE]
+            )
+            if entity is None:
+                return None
+            return {
+                "entity": entity,
+                "base_c": base_c,
+                "permitted": True,
+                "written_c": written_c,
+            }
+        except Exception:
+            _LOGGER.debug("Boiler release record failed", exc_info=True)
+            return None
+
     def _airco_intent_for(
-        self, now: datetime, outcome: Any, inputs: Any
+        self, now: datetime, outcome: Any, inputs: Any, room_id: str | None = None
     ) -> AircoIntent | None:
         """Intent for this quarter from the fresh plan's airco row, or None.
 
         The plan carries only the total electrical kW. The mode is derived with
         the same predicates the bridge uses for the LP gating (step 0): the
         total goes to the allowed mode, 0 to the other. Both or neither allowed
-        gives an ``off`` intent.
+        gives an ``off`` intent. With ``room_id`` the room's own load and inputs
+        are read (``airco_room_ids`` maps room to load name); without it the
+        first airco load, as before.
         """
         airco = getattr(inputs, "airco", None)
+        name = "airco"
+        if room_id is not None:
+            ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
+            units = tuple(getattr(inputs, "aircos", ()) or ())
+            if room_id not in ids or len(units) != len(ids):
+                return None
+            name = airco_load_names(ids)[room_id]
+            airco = units[ids.index(room_id)]
         plan = getattr(outcome, "plan", None)
         loads = getattr(plan, "loads", None)
         t_out = getattr(airco, "t_out_c", None)
@@ -4840,23 +5632,72 @@ class ShadowRunner:
             or not t_out
             or getattr(outcome, "status", None) != STATUS_OK
             or not isinstance(loads, Mapping)
-            or "airco" not in loads
-            or not len(loads["airco"])
+            or name not in loads
+            or not len(loads[name])
         ):
             return None
         heat_allowed = t_out[0] < airco.heat_below_c
         cool_allowed = t_out[0] > airco.cool_above_c
-        kw = float(loads["airco"][0])
+        kw = float(loads[name][0])
         intent = airco_intent(
             kw if heat_allowed else 0.0,
             kw if cool_allowed else 0.0,
-            self._airco_intent,
+            self._airco_room_intents.get(room_id)
+            if room_id is not None
+            else self._airco_intent,
             now=now,
             heat_allowed=heat_allowed,
             cool_allowed=cool_allowed,
         )
-        self._airco_intent = intent
+        if room_id is not None:
+            self._airco_room_intents[room_id] = intent
+        else:
+            self._airco_intent = intent
         return intent
+
+    async def _observe_rooms(self, coordinator: Any, now: datetime) -> None:
+        """Turn manual airco changes seen in the HA state into room blocks.
+
+        Reads only; the one write is the room control store. Never raises.
+        """
+        try:
+            block_state = getattr(coordinator, "room_block_state", None)
+            if not isinstance(block_state, RoomBlockState):
+                return
+            options = ev_options(coordinator)
+            duration = override_duration(options.get(CONF_ROOM_OVERRIDE_MINUTES))
+            state = block_state
+            for room in read_rooms(options):
+                if room.stage == ROOM_STAGE_OFF:
+                    continue
+                observed = _read_room_observation(coordinator.hass, room.airco_entity)
+                unit = self.airco_units.get(room.airco_entity)
+                written = None
+                if unit is not None and unit.last_written is not None:
+                    written = RoomWritten(*unit.last_written)
+                verdict = detect_manual_change(
+                    self._room_observed.get(room.id), observed, written
+                )
+                if observed.hvac_mode is not None:
+                    self._room_observed[room.id] = observed
+                state = apply_verdict(state, room.id, verdict, now, duration)
+            if state is not block_state:
+                coordinator.room_block_state = state
+                await self._persist_room_control(coordinator, state)
+        except Exception:
+            _LOGGER.debug("Room observer failed", exc_info=True)
+
+    async def _persist_room_control(
+        self, coordinator: Any, state: RoomBlockState
+    ) -> None:
+        """Store the room block state after a manual change; best effort."""
+        store = getattr(coordinator, "room_control_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(state)
+        except Exception:
+            _LOGGER.debug("Room control state not persisted", exc_info=True)
 
     async def _write_airco(
         self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
@@ -4916,6 +5757,13 @@ class ShadowRunner:
     ) -> None:
         """Write one unit with its own state, yield window and read-back."""
         hass = coordinator.hass
+        room = next((r for r in read_rooms(options) if r.airco_entity == device), None)
+        room_stage = room.stage if room is not None else ROOM_STAGE_SHADOW
+        room_block = None
+        if room is not None:
+            block_state = getattr(coordinator, "room_block_state", None)
+            if isinstance(block_state, RoomBlockState):
+                room_block = block_reason(block_state, room.id, now)
         if device not in self.airco_units:
             if self._airco_primary is None:
                 self._airco_primary = device
@@ -4947,6 +5795,8 @@ class ShadowRunner:
             base_c=base_c,
             violations=(),
             device=device,
+            room_stage=room_stage,
+            room_block=room_block,
         )
 
     async def _persist_boiler_write(self, coordinator: Any) -> None:
@@ -4994,8 +5844,10 @@ class ShadowRunner:
         loads = getattr(getattr(outcome, "plan", None), "loads", None)
         if self._ev_side is not None:
             self._ev_plan = (now, self._ev_side[0])
+            self._ev_live_delivered0 = None
         elif isinstance(loads, Mapping) and spec.name in loads:
             self._ev_plan = (now, tuple(float(v) for v in loads[spec.name]))
+            self._ev_live_delivered0 = self._ev_delivered_kwh
         planned = 0.0
         if self._ev_plan is not None:
             at, kw = self._ev_plan
@@ -5024,6 +5876,68 @@ class ShadowRunner:
             self.ev_source,
         )
 
+    def _ev_side_plan(
+        self, spec: Any, prices: tuple[float, ...], state: Any, now: datetime
+    ) -> tuple[float, ...]:
+        """Side plan kW per quarter from ``now``; replans only on a trigger.
+
+        Triggers: no plan yet, a changed price series, a changed charger spec
+        or departure, an exhausted plan, or planned versus delivered energy
+        deviating beyond ``REPLAN_DEVIATION_KWH``. Otherwise the cached plan is
+        reused from the current quarter on.
+        """
+        raw = getattr(state, "delivered_kwh", None)
+        delivered = (
+            float(raw)
+            if isinstance(raw, int | float) and not isinstance(raw, bool)
+            else None
+        )
+        signature = price_signature(prices)
+        key = (spec.power_min_kw, spec.power_max_kw, spec.efficiency)
+        cache = self._ev_side_cache
+        planned = 0.0
+        index = 0
+        spec_changed = False
+        prices_changed = False
+        exhausted = False
+        if cache is not None:
+            at, kw, old_sig, old_key, old_dep, delivered0 = cache
+            index = max(0, int((now - at) / _STEP))
+            prices_changed = _prices_changed(old_sig, signature, index)
+            spec_changed = old_key != key or old_dep != spec.departure_step + index
+            exhausted = index >= len(kw)
+            if delivered is not None and delivered0 is not None:
+                if delivered < delivered0:
+                    spec_changed = True  # a new session restarted the counter
+                    delivered = None
+                else:
+                    delivered -= delivered0
+            else:
+                delivered = None
+            planned = planned_kwh_since(kw, at, now, _STEP.total_seconds())
+        reason = replan_reason(
+            have_plan=cache is not None,
+            prices_changed=prices_changed,
+            spec_changed=spec_changed,
+            exhausted=exhausted,
+            planned_kwh=planned,
+            delivered_kwh=delivered,
+        )
+        if reason == REPLAN_NONE and cache is not None:
+            return cache[1][index:]
+        self.ev_planner_calls += 1
+        self.ev_last_replan = reason
+        plan = shadow_side_plan(spec, prices)
+        self._ev_side_cache = (
+            now,
+            plan,
+            signature,
+            key,
+            spec.departure_step,
+            getattr(state, "delivered_kwh", None),
+        )
+        return plan
+
     def _ev_power_median(self, state: Any, options: Mapping[str, Any]) -> float | None:
         """Median of the last ``EV_POWER_SAMPLES`` running-session powers (kW).
 
@@ -5049,6 +5963,20 @@ class ShadowRunner:
         if len(samples) < EV_POWER_SAMPLES:
             return None
         return float(statistics.median(samples))
+
+    def _ev_limit_lowered_by_ems(self, options: Mapping[str, Any]) -> bool:
+        """The last limit the EMS wrote is below the configured maximum current.
+
+        Read from the write state, which is restored after a restart.
+        """
+        written = self.ev_write.last_written
+        if written is None:
+            return False
+        try:
+            max_a = float(options.get(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A))
+        except (TypeError, ValueError):
+            return False
+        return written < max_a
 
     def _observe_plug(self, state: Any, options: Any, now: datetime) -> None:
         """Compare the charger and the car plug state; informational only."""
@@ -5091,10 +6019,24 @@ class ShadowRunner:
                     record(now, state.connected, healthy_power, healthy_soc)
                 if state.connected is False:
                     coordinator.ev_charge_now = False
+                lowered = self._ev_limit_lowered_by_ems(options)
+                if lowered:
+                    # Our own lower limit shapes the measured power: forget it so
+                    # the median is measured afresh once the limit is raised.
+                    self._ev_power_samples.clear()
+                if state.connected is True:
+                    if self._ev_connected_since is None:
+                        self._ev_connected_since = now
+                elif state.connected is False:
+                    self._ev_connected_since = None
                 state = replace(
                     state,
+                    connected_since=self._ev_connected_since,
                     charge_now=bool(getattr(coordinator, "ev_charge_now", False)),
-                    power_median_kw=self._ev_power_median(state, options),
+                    limit_lowered_by_ems=lowered,
+                    power_median_kw=(
+                        None if lowered else self._ev_power_median(state, options)
+                    ),
                     delivered_kwh=self._ev_energy.update(
                         now,
                         state.running_since if state.charging_now else None,
@@ -5102,6 +6044,13 @@ class ShadowRunner:
                         state.soc_age_min,
                     ),
                 )
+            raw_delivered = getattr(state, "delivered_kwh", None)
+            self._ev_delivered_kwh = (
+                float(raw_delivered)
+                if isinstance(raw_delivered, int | float)
+                and not isinstance(raw_delivered, bool)
+                else None
+            )
             self._ev_charging = state is not None and state.charging_now
             self._ev_running_since = state.running_since if self._ev_charging else None
             self._ev_connected_source = (
@@ -5157,13 +6106,15 @@ class ShadowRunner:
             else None
         )
         if ev.spec is None:
+            self._ev_side_cache = None
             return inputs
         if not ev_write_allowed(options):
             # Shadow is LP-neutral (D-0435): plan beside the LP from a copy of
             # the prices, never add the EV load to the problem.
             try:
                 prices = tuple(float(v) for v in problem.import_price)
-                self._ev_side = (shadow_side_plan(ev.spec, prices), prices)
+                plan = self._ev_side_plan(ev.spec, prices, state, now)
+                self._ev_side = (plan, prices)
             except Exception:
                 _LOGGER.debug("EV side plan failed", exc_info=True)
             return inputs
@@ -5482,22 +6433,57 @@ class ShadowRunner:
                     import_limit_source=sj.limit_source(limit),
                 )
                 return
-            problem = shadow_joint_problem(base, spec, rows, limit)
+            phase_limit = phase_limit_from_amps(
+                ev_options(coordinator).get(CONF_GRID_CONNECTION_A_PER_PHASE)
+            )
+            problem = shadow_joint_problem(base, spec, rows, limit, phase_limit)
             plan = await coordinator.hass.async_add_executor_job(
                 lambda: solve_joint(problem, time_limit_s=10.0)
             )
             self.shadow_joint = replace(
-                sj.from_plan(plan, problem.step_h, spec.power_min_kw),
+                sj.from_plan(plan, problem.step_h, spec.power_min_kw, problem.load_kwh),
                 need_source=source,
                 import_limit_kw=limit,
                 import_limit_source=sj.limit_source(limit),
                 **self._shadow_comparison(plan, problem, spec),
                 **self._shadow_peak_sum(plan, problem, limit),
+                **self._shadow_phase_binding(plan, problem),
+                **self._surplus_routing(coordinator, now, plan, problem, spec),
                 actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
             _LOGGER.debug("shadow joint solve failed", exc_info=True)
             self.shadow_joint = sj.failed(exc)
+
+    def _note_executed_import(
+        self, coordinator: Any, inputs: Any, outcome: Any
+    ) -> None:
+        """Diagnostic: does the executed plan exceed the import limit? Never raises."""
+        self.executed_import = None
+        if outcome.status != STATUS_OK or outcome.plan is None:
+            return
+        try:
+            options = ev_options(coordinator)
+            if not options.get("ev_shadow_joint_enabled"):
+                cause = sj.CAUSE_OPTION_OFF
+            elif not self.recognition_ok:
+                cause = sj.CAUSE_RECOGNITION_NOT_OK
+            elif (
+                getattr(self.shadow_joint, "status", None) == sj.STATUS_SKIPPED
+                and getattr(self.shadow_joint, "reason", None) == sj.REASON_NO_EV_SPEC
+            ):
+                cause = sj.CAUSE_NO_EV_SPEC
+            else:
+                cause = None
+            self.executed_import = sj.executed_import_check(
+                outcome.plan,
+                inputs.problem,
+                import_limit_kw(options),
+                self.shadow_joint,
+                cause,
+            )
+        except Exception:  # a diagnostic never stops planning
+            _LOGGER.debug("executed import check failed", exc_info=True)
 
     @staticmethod
     def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:
@@ -5527,6 +6513,68 @@ class ShadowRunner:
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _surplus_routing(
+        coordinator: Any, now: datetime, plan: Any, problem: Any, spec: Any
+    ) -> dict[str, Any]:
+        """Shadow what-if routing of the surplus; memory only, never raises.
+
+        Surplus per quarter is what the joint plan exports plus what it already
+        gave the boiler and the car (the export without those loads).
+        """
+        try:
+            intents = [
+                i
+                for i in plan.intents.values()
+                if getattr(i, "kind", None) in ("boiler", "ev")
+            ]
+            surplus = [float(s.export_kwh) for s in plan.steps]
+            for i in intents:
+                for n, kw in enumerate(i.kw[: len(surplus)]):
+                    surplus[n] += float(kw) * problem.step_h
+            specs = {x.spec.name: x.spec for x in problem.loads}
+            room = [0.0] * len(surplus)
+            for i in intents:
+                lspec = specs.get(i.name)
+                if i.kind != "boiler" or lspec is None:
+                    continue
+                for n in range(len(room)):
+                    ok = lspec.allowed is None or lspec.allowed[n]
+                    room[n] += lspec.power_max_kw * problem.step_h if ok else 0.0
+            options = ev_options(coordinator)
+            connected = read_ev_state(coordinator.hass, options, now).connected is True
+            try:
+                amps = float(options.get("ev_min_current_a", DEFAULT_MIN_CURRENT_A))
+            except (TypeError, ValueError):
+                amps = DEFAULT_MIN_CURRENT_A
+            routed = route_surplus(
+                surplus,
+                room,
+                step_h=problem.step_h,
+                car_connected=connected,
+                ev_min_current_a=amps,
+                ev_phases=ev_phase_count(options),
+                ev_max_kw=getattr(spec, "power_max_kw", None),
+            )
+            if routed is None:
+                return {}
+            return {
+                "surplus_routed_kwh": routed.routed_kwh,
+                "surplus_export_after_kwh": routed.export_after_kwh,
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("surplus routing failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _shadow_phase_binding(plan: Any, problem: Any) -> dict[str, Any]:
+        """Quarters with a binding phase row; diagnostics only, never raises."""
+        try:
+            return sj.phase_limit_binding(plan, problem)
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("shadow phase binding failed", exc_info=True)
             return {}
 
     @staticmethod
@@ -5707,6 +6755,47 @@ def lp_campaign_id(window_start: datetime, intent: str = LP_INTENT) -> str:
         f"lp-campaign|{intent}|{window_start.isoformat()}".encode()
     ).hexdigest()
     return digest[:16]
+
+
+EV_UNLOAD_CLEAR_TIMEOUT_S = 5.0
+
+
+async def async_clear_ev_limit_on_unload(coordinator: Any) -> None:
+    """Best effort: clear the Easee limit the EMS last wrote; never raises.
+
+    Reuses ``async_write_ev_limit`` with an off intent, so every gate (stage,
+    enabled, active mode, owner, yield) still applies and no new service call
+    site exists. Easee path only; the generic adapter path is left alone.
+    """
+    try:
+        async with asyncio.timeout(EV_UNLOAD_CLEAR_TIMEOUT_S):
+            runner = coordinator.ems_shadow
+            state = runner.ev_write
+            if state.last_written is None:
+                return
+            options = ev_options(coordinator)
+            if choose_control(ev_capabilities(options)) != CONTROL_NONE:
+                return
+            owner_state = getattr(
+                getattr(coordinator, "battery_owner", None), "state", None
+            )
+            now = datetime.now(UTC)
+            before = (state.last_written, state.written_at)
+            await async_write_ev_limit(
+                coordinator.hass,
+                EvIntent(False, 0.0, 0.0, now),
+                options,
+                control_mode=coordinator.control_mode,
+                state=state,
+                context_registry=coordinator.own_contexts,
+                owner_state=owner_state if isinstance(owner_state, str) else None,
+                read_limit=lambda: _read_ev_limit(coordinator),
+                now=now,
+            )
+            if before != (state.last_written, state.written_at):
+                await runner._persist_ev_write(coordinator)
+    except Exception:
+        _LOGGER.debug("EV limit not cleared on unload", exc_info=True)
 
 
 @dataclass(frozen=True)
