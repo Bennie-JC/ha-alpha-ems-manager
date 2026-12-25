@@ -332,3 +332,49 @@ def test_ac5_registry_error_and_no_device_are_unavailable(monkeypatch):
         easee_status.read_easee_status(_hass("paused"), {"ev_charger_device": DEV})
         is None
     )
+
+
+def _auth_world(monkeypatch):
+    coord, live, calls = _world(monkeypatch, status="awaiting_authorization")
+    _round(coord, T0)
+    calls.reset_mock()
+    return coord, live, calls
+
+
+def test_authorization_at_299s_nothing_fails_yet(monkeypatch):
+    coord, _, calls = _auth_world(monkeypatch)
+    _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S - 1))
+    assert coord.ev_charge_now is True
+    assert coord.ems_shadow.ev_takeover_failure is None
+    assert calls.await_count == 0
+
+
+def test_authorization_at_301s_reports_authorization_required(monkeypatch):
+    coord, _, calls = _auth_world(monkeypatch)
+    _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S + 1))
+    runner = coord.ems_shadow
+    assert coord.ev_charge_now is False
+    assert runner.ev_takeover_failure == "authorization_required"
+    assert runner.ev_write.last_result.detail == "authorization_required"
+    sent = _sent(calls)
+    assert sent[-1][2]["current"] == 0.0
+    # No Easee action (resume/start) is sent for this state.
+    assert all(s[1] != "action_command" for s in sent)
+
+
+def test_authorization_required_reaches_switch_attribute(monkeypatch):
+    from custom_components.alpha_ems_manager.switch import AlphaEmsEvChargeNowSwitch
+
+    coord, _, _ = _auth_world(monkeypatch)
+    _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S + 1))
+    sw = AlphaEmsEvChargeNowSwitch.__new__(AlphaEmsEvChargeNowSwitch)
+    sw.coordinator = coord
+    assert sw.extra_state_attributes == {"takeover_failure": "authorization_required"}
+
+
+@pytest.mark.parametrize("word", ["error", "disconnected", "ready_to_charge"])
+def test_other_words_at_deadline_still_takeover_failed(monkeypatch, word):
+    coord, _, _ = _world(monkeypatch, status=word)
+    _round(coord, T0)
+    _round(coord, T0 + timedelta(seconds=EV_TAKEOVER_CONFIRM_S + 1))
+    assert coord.ems_shadow.ev_takeover_failure == "takeover_failed"

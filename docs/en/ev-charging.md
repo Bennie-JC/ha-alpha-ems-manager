@@ -121,7 +121,8 @@ from the charger device's Easee status sensor (found through the entity registry
 300 seconds the charger must really charge (status `charging` and power above 0). If not, the
 EMS writes limit 0 and turns the switch off. The switch attribute `takeover_failure` and the
 last EV write result show the reason: `takeover_failed` (it did not start charging, or the
-limit write failed after the resume) or `status_unavailable` (the status could not be read at
+limit write failed after the resume), `authorization_required` (the charger was still
+awaiting authorization at the deadline; authorize it with its RFID or app) or `status_unavailable` (the status could not be read at
 the deadline). If the status is unknown at switch-on, no resume is sent and the limit is
 written.
 

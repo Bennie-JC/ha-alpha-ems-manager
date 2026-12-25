@@ -124,7 +124,8 @@ status komt van de Easee-statussensor van het laaddevice (via het entiteitenregi
 300 seconden moet de lader echt laden (status `charging` en vermogen boven 0). Anders schrijft
 de EMS limiet 0 en gaat de schakelaar uit. Het schakelaarattribuut `takeover_failure` en het
 laatste EV-schrijfresultaat tonen de reden: `takeover_failed` (laden startte niet, of het
-schrijven van de limiet mislukte na het hervatten) of `status_unavailable` (de status was op
+schrijven van de limiet mislukte na het hervatten), `authorization_required` (de lader wachtte op de deadline nog
+op autorisatie; autoriseer met de RFID-pas of de app) of `status_unavailable` (de status was op
 de deadline niet leesbaar). Is de status bij het aanzetten onbekend, dan volgt geen hervatten
 en wordt alleen de limiet geschreven.
 
