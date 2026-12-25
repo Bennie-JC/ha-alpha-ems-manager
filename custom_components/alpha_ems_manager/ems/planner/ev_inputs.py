@@ -55,6 +55,11 @@ _STEP = timedelta(minutes=15)
 DEFAULT_MIN_CURRENT_A = 6.0
 DEFAULT_VOLTS = 230.0
 DEFAULT_PHASES = 3
+DEFAULT_MAX_CURRENT_A = 16.0
+
+#: The plan horizon starts at plug-in and lasts this long unless a departure
+#: time shortens it.
+PLAN_HORIZON = timedelta(hours=24)
 
 
 def charger_power_kw(
@@ -212,6 +217,29 @@ def departure_step(
     return max(0, min(steps, math.ceil(delta / step)))
 
 
+def horizon_steps(
+    now: datetime,
+    connected_since: datetime | None,
+    departure_steps: int | None,
+    steps: int,
+    step: timedelta = _STEP,
+) -> int:
+    """Plan horizon in steps: 24 h from plug-in, shortened by a departure.
+
+    ``connected_since`` unknown means the first observed cycle (``now``). The
+    result is at least one step (a car plugged in for over 24 h keeps a
+    one-step plan) and never longer than ``steps``; a departure only shortens.
+    """
+    start = connected_since if connected_since is not None else now
+    now_utc = now.astimezone(UTC)
+    first = now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % step
+    end = (start.astimezone(UTC) + PLAN_HORIZON - first) / step
+    horizon = max(1, min(steps, math.ceil(end - 1e-9)))
+    if departure_steps is not None:
+        horizon = min(horizon, max(1, departure_steps))
+    return horizon
+
+
 def window_mask(
     now: datetime,
     options: Mapping[str, Any],
@@ -326,18 +354,24 @@ def ev_spec_from_state(
         return EvInputs(None, REASON_AWAITING_AUTHORIZATION)
     from ..ev.departure import next_departure
 
-    dep_steps = next_departure(
-        now, _weekday_times(options), steps, timedelta(hours=step_hours)
+    step = timedelta(hours=step_hours)
+    dep_steps = horizon_steps(
+        now,
+        state.connected_since,
+        next_departure(now, _weekday_times(options), steps, step),
+        steps,
+        step,
     )
+    # Power settings are optional: unset falls back to the charger default
+    # (6 A x 3 phases minimum, 16 A x 3 phases maximum); a set but invalid
+    # value is still an unknown state.
     p_min = _number(options.get(KEY_POWER_MIN_W))
     p_max = _number(options.get(KEY_POWER_MAX_W))
-    if (
-        dep_steps is None
-        or p_min is None
-        or p_max is None
-        or p_min < 0
-        or p_max < p_min
-    ):
+    if p_min is None and options.get(KEY_POWER_MIN_W) is None:
+        p_min = charger_power_kw() * 1000.0
+    if p_max is None and options.get(KEY_POWER_MAX_W) is None:
+        p_max = max(charger_power_kw(DEFAULT_MAX_CURRENT_A) * 1000.0, p_min or 0.0)
+    if p_min is None or p_max is None or p_min < 0 or p_max < p_min:
         return EvInputs(None, REASON_STATE_UNKNOWN)
     p_max, cap_source = effective_power_max_w(
         p_max, p_min, state.power_median_kw, state.limit_lowered_by_ems

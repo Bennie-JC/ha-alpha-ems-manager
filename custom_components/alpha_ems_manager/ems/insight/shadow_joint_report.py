@@ -130,6 +130,10 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
                 result, "phase_limit_binding_quarters", None
             ),
             "per_load_eur": _per_load(getattr(result, "per_load_eur", None)),
+            "surplus_routed_kwh": _num(getattr(result, "surplus_routed_kwh", None)),
+            "surplus_export_after_kwh": _num(
+                getattr(result, "surplus_export_after_kwh", None)
+            ),
             "joint": _variant(getattr(result, "joint", None)),
             "side": _variant(getattr(result, "side", None)),
             "assumptions": _assumptions(getattr(result, "assumptions", None)),

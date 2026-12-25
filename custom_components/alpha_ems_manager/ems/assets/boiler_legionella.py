@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 
+from ...const import BOILER_ELEMENT_EFFICIENCY
 from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 
 LEGIONELLA_MIN_C = 60.0
@@ -37,11 +38,14 @@ def earliest_reachable_step(
     draw_kwh_th: Sequence[float],
     max_steps: int | None = None,
     cop_heating_params: CopParams = DEFAULT_COP_HEATING,
+    element_steps: Collection[int] = frozenset(),
 ) -> int | None:
     """First step k (1-based) where full power reaches ``target_c``, else None.
 
     Step 1 when the start temperature already meets the target. The search
-    covers ``max_steps`` steps (default: the length of ``t_amb_c``).
+    covers ``max_steps`` steps (default: the length of ``t_amb_c``). Steps
+    (0-based) in ``element_steps`` heat with the element at
+    ``BOILER_ELEMENT_EFFICIENCY``; every other step uses the heat-pump COP.
     """
     n = len(t_amb_c) if max_steps is None else min(max_steps, len(t_amb_c))
     n = min(n, len(draw_kwh_th))
@@ -50,10 +54,12 @@ def earliest_reachable_step(
     cap = volume_l * _WATER_KWH_PER_L_K
     temp = start_temp_c
     for t in range(n):
-        heat = (
-            cop_heating(t_amb_c[t], cop_heating_params) * power_max_kw * step_hours
-            - draw_kwh_th[t]
+        eff = (
+            BOILER_ELEMENT_EFFICIENCY
+            if t in element_steps
+            else cop_heating(t_amb_c[t], cop_heating_params)
         )
+        heat = eff * power_max_kw * step_hours - draw_kwh_th[t]
         temp = temp - loss_per_step * (temp - t_amb_c[t]) + heat / cap
         if temp >= target_c - _TOL:
             return t + 1
