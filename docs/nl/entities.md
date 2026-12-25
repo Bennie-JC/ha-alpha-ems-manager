@@ -267,6 +267,14 @@ Heeft het plan geen eerdere commando-campagne, dan toont de sensor de eerstvolge
 samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic Action*
 blijft `idle` tonen voor zo'n kwartier.
 
+De reeks meldt ook `price_eur_kwh` (de kWh-gewogen gemiddelde invoerprijs over de
+kwartieren die ontladen), `expected_value_eur` (de ontladen energie tegen de invoerprijs
+die zo niet hoeft te worden ingekocht) en `net_value_eur` (die waarde min batterijslijtage
+over de DC-energie; gelijk aan de verwachte waarde als er geen slijtagetarief is), met
+`net_value_basis` als uitleg. Dit zijn alleen waarden voor eigen verbruik, zonder
+eind- of houdwaarde. `planned_kwh` en de waarden gelden alleen voor de eerste aaneengesloten
+reeks. Is de volgende actie `idle`, dan blijven ze leeg.
+
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit.
 
