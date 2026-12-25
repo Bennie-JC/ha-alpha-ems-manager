@@ -763,3 +763,12 @@ def test_days_short_of_min(kept: int, short: int) -> None:
     w = build_performance_windows(_rows(kept), TODAY)["7"]
     assert w["days_with_data"] == kept
     assert w["exclusion_causes"]["days_short_of_min"] == short
+
+
+def test_building_windows_does_not_modify_the_input_rows() -> None:
+    import copy
+
+    rows = [*_rows(3), _row(4, stored_value_rate_eur_kwh=None)]
+    before = copy.deepcopy(rows)
+    build_performance_windows(rows, TODAY)
+    assert rows == before
