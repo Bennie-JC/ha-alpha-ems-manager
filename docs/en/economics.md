@@ -322,6 +322,8 @@ The sensors and diagnostics show several savings figures that differ **by defini
 | `finance_days` aggregate `net_result_eur` | `realised_incl_stored_value` | yes | included | the aggregate period (week, month, year, version) |
 | `finance_days.return_levels` `realised_saving_eur` | `realised_cash` (label only) | yes | included (net) | scope `day`, `last_7_days` or `month` (`days`, `window`) |
 
+Both savings sensors also carry `baseline`, `wear_included`, `stored_value_included`, `days` and `window` attributes.
+
 The levels: `realised_cash` is money that moved, `realised_incl_stored_value` adds the value of the change in stored energy, and `after_wear` is the import saving plus export gain minus battery wear. A figure over 6 sealed days and one over 10 days are not comparable; compare `days` and `window` first. No figure is derived from another.
 
 The diagnostics block `savings_definitions` lists every figure with `level`, `days`, `window` and `value`, read from the same readers as the sensors.
