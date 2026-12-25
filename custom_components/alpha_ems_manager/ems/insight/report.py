@@ -12,6 +12,11 @@ from typing import Any
 
 from .decision_text import TRADING_GAIN_TEXT_EN, TRADING_GAIN_TEXT_NL
 from .regret_drivers import planning_regret_drivers
+from .terminal_share import (
+    TERMINAL_SHARE_EXPLAIN_ABOVE,
+    terminal_share,
+    terminal_share_texts,
+)
 from .value_labels import VALUE_LABELS
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
@@ -415,6 +420,8 @@ def insight_report(
     stored_today = _num(snap("soc_revaluation_today_eur"))
     calibrated = getattr(quality, "calibrated", None)
     n = getattr(quality, "n", None)
+    share = _num(terminal_share(snap("plan_terminal_value_eur"), _num(trading_gain)))
+    breakeven = _num(snap("plan_terminal_breakeven_avoided_ac_eur_kwh"))
     return {
         "active_strategy": _enum(snap("active_strategy"), STRATEGIES),
         "fallback_reason": _enum(snap("fallback_reason"), FALLBACK_REASONS),
@@ -424,6 +431,13 @@ def insight_report(
         "plan_terminal_value_eur": _num(snap("plan_terminal_value_eur")),
         "plan_terminal_slope_eur_kwh": _num(snap("plan_terminal_slope_eur_kwh")),
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
+        "plan_terminal_share": share,
+        "plan_terminal_breakeven_avoided_ac_eur_kwh": breakeven,
+        "plan_terminal_share_explanation": (
+            {"unit": "ratio", **terminal_share_texts(share, breakeven)}
+            if share is not None and share > TERMINAL_SHARE_EXPLAIN_ABOVE
+            else None
+        ),
         "plan_horizon_steps": _num(snap("plan_horizon_steps")),
         "plan_horizon_limit_reason": _enum(
             snap("plan_horizon_limit_reason"), HORIZON_LIMIT_REASONS
