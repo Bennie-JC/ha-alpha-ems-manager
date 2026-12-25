@@ -280,6 +280,14 @@ discharging for your own consumption, no command) is shown as `discharge` with
 execution target is created for it. *Economic Action* keeps showing `idle` for such a
 quarter, because natural inverter self-consumption is not an economic execution.
 
+The stretch also reports `price_eur_kwh` (the kWh-weighted average import price over the
+quarters that discharge), `expected_value_eur` (the discharged energy at the import price
+it avoids buying) and `net_value_eur` (that value minus battery wear on the DC energy;
+equal to the expected value when no wear rate is available), with `net_value_basis`
+explaining this. These are own-use values only, with no terminal or hold value.
+`planned_kwh` and the values cover the first contiguous stretch only. When the next
+action is idle they stay empty.
+
 **About the next campaign:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is the AC energy taken from the grid (charge) or sent to the grid (export) over the action's own planned quarters, hold quarters excluded; `expected_value_eur` is that energy at the gross import price (a negative cost) or export price; `battery_kwh_dc` is the DC energy change of the battery over the same quarters; `energy_basis` explains this.
 

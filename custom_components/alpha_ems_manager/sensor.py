@@ -1947,6 +1947,20 @@ def _lp_next_target(
     return None if best is None else best[1]
 
 
+_SELF_CONSUME_NET_VALUE_BASIS = (
+    "own-use discharge: expected_value_eur is the discharged energy at the import "
+    "price it avoids buying (price_eur_kwh is the kWh-weighted average); "
+    "net_value_eur subtracts battery wear on the DC energy; no terminal or hold "
+    "value; planned_kwh covers the first contiguous stretch only; an estimate"
+)
+_SELF_CONSUME_NET_VALUE_BASIS_NO_WEAR = (
+    "own-use discharge: expected_value_eur is the discharged energy at the import "
+    "price it avoids buying (price_eur_kwh is the kWh-weighted average); no wear "
+    "rate is available, so net_value_eur equals expected_value_eur; no terminal "
+    "or hold value; planned_kwh covers the first contiguous stretch only; an estimate"
+)
+
+
 def _lp_next_self_consume(
     coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[datetime, dict[str, Any]] | None:
@@ -1998,13 +2012,37 @@ def _lp_next_self_consume(
     kwh = sum(
         float(view.plan.steps[i].discharge_ac_kwh) for i in range(first, last + 1)
     )
+    # Value of the stretch: the avoided grid purchase of the discharged energy,
+    # over the quarters that really discharge (hold rows add nothing).
+    steps_all = view.plan.steps
+    limit = min(last + 1, len(steps_all), len(view.import_price))
+    value = ac = dc = 0.0
+    first_price: float | None = None
+    for i in range(first, limit):
+        out = float(steps_all[i].discharge_ac_kwh)
+        if out <= 1e-9:
+            continue
+        if first_price is None:
+            first_price = float(view.import_price[i])
+        prev = float(view.soc0_kwh) if i == 0 else float(steps_all[i - 1].soc_kwh)
+        ac += out
+        value += out * float(view.import_price[i])
+        dc += max(0.0, prev - float(steps_all[i].soc_kwh))
+    if first_price is None and first < len(view.import_price):
+        first_price = float(view.import_price[first])
+    price = value / ac if ac > 1e-9 else first_price
+    wear = _applied_wear_rate_now(coordinator)
+    net = value if wear is None else value - float(wear) * dc
     return start, {
         "starts_at": iso_utc(start),
         "ends_at": iso_utc(view.anchor + step * (last + 1)),
         "planned_kwh": _round(kwh, BATTERY_KWH_PRECISION),
-        "price_eur_kwh": None,
-        "expected_value_eur": None,
-        "net_value_eur": None,
+        "price_eur_kwh": None if price is None else _round(price, 5),
+        "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
+        "net_value_eur": _round(net, ECONOMIC_EUR_PRECISION),
+        "net_value_basis": _SELF_CONSUME_NET_VALUE_BASIS
+        if wear is not None
+        else _SELF_CONSUME_NET_VALUE_BASIS_NO_WEAR,
         "reason": coordinator.ems_live.reason,
     }
 
