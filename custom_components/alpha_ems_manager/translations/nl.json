@@ -1920,6 +1920,7 @@
           "charging": "Laadt nu",
           "target_reached": "Doel bereikt",
           "fault": "Storing of blokkade",
+          "awaiting_authorization": "Wacht op autorisatie van de lader",
           "not_configured": "Niet ingesteld",
           "no_plan": "Nog geen plan"
         }

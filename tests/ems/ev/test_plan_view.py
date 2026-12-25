@@ -8,8 +8,10 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.ev.plan_view import (
     DECISION_REASONS,
+    STATUS_STATES,
     build_view,
     decision_reason,
+    derive_status,
     expected_soc_percent,
 )
 
@@ -97,3 +99,42 @@ def test_not_charging_view_is_unchanged_and_has_no_running_since():
     view = _view([0.0, 8.0, 8.0], running_since=START)
     assert view.next_start == START + timedelta(minutes=15)
     assert view.running_since is None
+
+
+SINCE = datetime(2027, 1, 5, 21, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("plan", [[0.0, 0.0], [0.0, 8.0, 8.0]])
+def test_awaiting_authorization_is_its_own_status(plan):
+    # With and without a planned start the reason maps to its own state.
+    view = _view(plan, reason="awaiting_authorization")
+    assert derive_status(view) == ("awaiting_authorization", "awaiting_authorization")
+    with_detail = _view(
+        plan, reason="awaiting_authorization", detail="awaiting_authorization"
+    )
+    assert derive_status(with_detail) == (
+        "awaiting_authorization",
+        "awaiting_authorization",
+    )
+
+
+def test_awaiting_authorization_state_is_listed_once():
+    assert STATUS_STATES.count("awaiting_authorization") == 1
+
+
+def test_real_faults_and_running_sessions_keep_their_status():
+    assert derive_status(_view([0.0], reason="input_problem", detail="no_input")) == (
+        "fault",
+        "no_input",
+    )
+    assert derive_status(_view([0.0], reason="capped")) == ("fault", "capped")
+    auth = _view([0.0], reason="awaiting_authorization")
+    assert derive_status(auth, "failed", "service_error") == (
+        "fault",
+        "service_error",
+    )
+    assert derive_status(auth, "invalid") == ("fault", "invalid")
+    running = _view(
+        [8.0], reason="awaiting_authorization", charging=True, running_since=SINCE
+    )
+    assert derive_status(running)[0] == "charging"

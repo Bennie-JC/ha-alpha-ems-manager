@@ -376,12 +376,12 @@ Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 
 Eén gecombineerde status van het laden van de auto: `no_car`, `waiting` (wacht op een
 goedkoop moment), `planned` (laden gepland, de lader is nog niet gestart), `charging` (de
-lader meldt een lopende sessie), `target_reached`, `fault` (een blokkade of storing),
+lader meldt een lopende sessie), `target_reached`, `awaiting_authorization` (de lader wacht op autorisatie), `fault` (een blokkade of storing),
 `not_configured` (EV-plannen staat uit) of `no_plan` (plannen staat aan maar er is nog geen plan: de eerste ronde na een
 herstart, of een mislukte EV-planronde). De sensor bestaat altijd en is nooit onbekend.
 **Attributen:** `reason` (de ruwe redencode; `not_configured` of `no_ev_plan` zonder plan;
 bij `fault` de blokkade of de mislukte schrijfactie, bijvoorbeeld
-`awaiting_authorization`, `capped` of `soc_unavailable`), `soc_fallback` (waar als de reden
+`capped` of `soc_unavailable`; bij `awaiting_authorization` dezelfde code), `soc_fallback` (waar als de reden
 een onleesbare, verouderde of onbruikbare SoC is en het plan het minimumdoel gebruikt),
 `planned_start`, `expected_end`, `energy_needed_kwh` (netenergie van het plan tot vertrek),
 `expected_cost_eur` (dezelfde waarde als `sensor.alpha_ems_ev_expected_cost`, leeg als een
