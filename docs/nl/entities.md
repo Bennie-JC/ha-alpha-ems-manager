@@ -469,7 +469,7 @@ prijs). Onbekend zonder prijzen.
 
 100 min de absolute 7-daagse afwijking (bias, %) van de actieve verbruiksverwachting, uit
 `forecast_error_trend_load`. Onbekend bij te weinig data (minder dan 96 metingen in het 7d-
-en 30d-venster). **Attributen:** `samples`, `window` (zolang bekend), `samples_7d`,
+en 30d-venster). **Attributen:** `samples`, `window`, `bias_pct` (zolang bekend), `basis` (`100 - |load forecast bias %|`; niet de `confidence.percent` van de diagnostiek, die rijpheid × kwaliteit is), `samples_7d`,
 `samples_30d` en `reason` (`too_few_samples`, `trend_bias_missing` of
 `active_predictor_missing` zolang onbekend). Dit is niet de op WAPE gebaseerde
 nauwkeurigheid in het kwaliteitsrapport van de diagnostiek, dus de twee cijfers verschillen. Tot er een challenger-voorspelling is uitgegeven blijft de sensor onbekend met `unavailable_reason` `no_challenger_forecast` (`comparison_disabled` als de vergelijking bewust uit staat).

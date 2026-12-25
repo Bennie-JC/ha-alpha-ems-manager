@@ -29,7 +29,7 @@ from .const import (
     SHADOW_LOG_STORAGE_KEY,
     SHADOW_LOG_STORAGE_VERSION,
 )
-from .ems.insight.shadow_log import summarise, valid_row
+from .ems.insight.shadow_log import row_key, summarise, valid_row
 
 _LOGGER = logging.getLogger(__name__)
 _MINUTES_PER_DAY = 1440
@@ -109,14 +109,14 @@ class ShadowLogStore:
                 err,
             )
             return
-        self._rows = {(r["q"], r["c"]): dict(r) for r in rows}
+        self._rows = {row_key(r): dict(r) for r in rows}
         self._trim()
 
     def put(self, row: dict[str, Any]) -> bool:
         """Add or replace a row; False when refused (read-only or malformed)."""
         if self._read_only or not valid_row(row):
             return False
-        self._rows[(row["q"], row["c"])] = dict(row)
+        self._rows[row_key(row)] = dict(row)
         self._trim()
         self._dirty = True
         self.schedule_save()
@@ -130,7 +130,7 @@ class ShadowLogStore:
         if not self._rows:
             self._effective = float(SHADOW_LOG_RETENTION_DAYS)
             return
-        newest = max(q for q, _ in self._rows)
+        newest = max(k[0] for k in self._rows)
         floor = newest - SHADOW_LOG_RETENTION_DAYS * _MINUTES_PER_DAY
         for key in [k for k in self._rows if k[0] < floor]:
             del self._rows[key]

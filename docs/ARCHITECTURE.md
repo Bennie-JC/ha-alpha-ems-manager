@@ -4012,3 +4012,11 @@ are no rooms. Nothing in it writes to a device. The field names are a contract:
 - `would_write`: whether the plan holds a command for the room; false while no
   per-room write outcome exists.
 - `writes_sent`: number of writes sent for the room; 0 in the shadow.
+- `settlement_7d`: shadow settlement of the room over the last 7 days, from the
+  climate rows of the shadow log: `planned_kwh`, `measured_kwh`, `planned_eur`,
+  `measured_eur`, `delta_eur` (measured minus planned), `days_with_coverage` and
+  `reasons`. Measured is the room's energy meter (kWh delta per quarter) at the
+  day's import price; planned is the executed plan load and exists only while
+  airco planning is on (otherwise null with `planning_off`; there is no estimate
+  and no extra solve). A room without a meter reports null and
+  `no_energy_meter`, never 0. Only days with enough covered quarters count.

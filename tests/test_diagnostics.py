@@ -2048,6 +2048,31 @@ def test_climate_rooms_planning_off_three_legacy_units() -> None:
     json.dumps(rooms)
 
 
+def test_climate_rooms_settlement_7d_planning_off_and_no_meter() -> None:
+    """#4093: every room reports settlement_7d; unknown values are None, never 0."""
+    coord = _room_coordinator(
+        [_shadow(f"r{i}", reason="planning_off") for i in range(3)]
+    )
+    coord.entry = SimpleNamespace(data={}, options={})
+    rooms = diagnostics_module._climate_rooms_report(coord)
+    for entry in rooms:
+        settle = entry["settlement_7d"]
+        assert tuple(settle) == (
+            "planned_kwh",
+            "measured_kwh",
+            "planned_eur",
+            "measured_eur",
+            "delta_eur",
+            "days_with_coverage",
+            "reasons",
+        )
+        assert settle["planned_kwh"] is None and settle["measured_kwh"] is None
+        assert settle["days_with_coverage"] == 0
+        assert "planning_off" in settle["reasons"]
+        assert "no_energy_meter" in settle["reasons"]
+    json.dumps(rooms)
+
+
 def test_climate_rooms_blocker_names_block_reason_and_unreadable() -> None:
     """AC-3: an active room block, an unreadable room and stage/control states."""
     from custom_components.alpha_ems_manager.ems.execution.room_block import (
@@ -2107,6 +2132,7 @@ def test_climate_room_keys_are_documented() -> None:
         "planned_kw",
         "would_write",
         "writes_sent",
+        "settlement_7d",
     )
     assert "`climate_rooms`" in text
     assert not [k for k in diagnostics_module.CLIMATE_ROOM_KEYS if f"`{k}`" not in text]
@@ -4837,6 +4863,7 @@ def test_diagnostics_finance_days_rows() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
@@ -5066,6 +5093,7 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
@@ -5190,6 +5218,7 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
@@ -5718,3 +5747,29 @@ async def test_shadow_log_block_shape_in_report(
     assert block["entries"] == 0 and block["unknown"] == {}
     assert block["retention_days_effective"] == 14
     json.dumps(block)
+
+
+def test_diagnostics_finance_days_missing_days() -> None:
+    """A calendar day without a row between first and last is listed."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _missing_finance_days,
+    )
+
+    def block(days):
+        rows = [_finance_row(d, "v1", 1.0) for d in days]
+        return _finance_days_block(
+            SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+        )
+
+    gap = block(["2026-12-01", "2026-12-02", "2026-12-04"])
+    assert gap["missing_days"] == ["2026-12-03"]
+    assert gap["seal_gap_days"] == []
+    assert block(["2026-12-01", "2026-12-02"])["missing_days"] == []
+    assert block(["2026-12-01"])["missing_days"] == []
+    empty = block([])
+    assert empty["missing_days"] == []
+    assert empty["reason"] == "no sealed finance days stored yet"
+    assert _missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []

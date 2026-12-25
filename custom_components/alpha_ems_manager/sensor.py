@@ -2989,6 +2989,15 @@ def _execution_view(coordinator: AlphaEmsCoordinator) -> ExecutionView | None:
         closing = dt_util.parse_datetime(closes)
         if closing is not None:
             end_utc = dt_util.as_utc(closing)
+    stop_reason = (report.get("result") or {}).get("stop_reason")
+    # The run the reason belongs to: the controller publishes it for the last run
+    # that ended, and a reason that is not that run's own names no run.
+    last_ended = (report.get("carried") or {}).get("last_ended") or {}
+    stop_run_id = (
+        last_ended.get("run_id")
+        if stop_reason is not None and last_ended.get("reason") == stop_reason
+        else None
+    )
     return ExecutionView(
         identity=identity,
         # **The lifecycle anchor.** Stage A's planned run and Stage B's admitted
@@ -3004,7 +3013,8 @@ def _execution_view(coordinator: AlphaEmsCoordinator) -> ExecutionView | None:
         objective_target_kwh=objective_target,
         objective_realized_kwh=objective_realized,
         intent=intent,
-        stop_reason=(report.get("result") or {}).get("stop_reason"),
+        stop_reason=stop_reason,
+        stop_run_id=stop_run_id,
         inhibit_reason=(report.get("result") or {}).get("inhibit_reason"),
         # The run identity, which is what the lifecycle is deduplicated on. Taken
         # from the carried run rather than from the publication: ``plan_id`` churns
@@ -4655,6 +4665,11 @@ def _reliability_window(
     return None
 
 
+#: What the reliability sensor measures; diagnostics ``confidence`` is a
+#: different figure (learning maturity x quality), see ``confidence.py``.
+FORECAST_RELIABILITY_BASIS = "100 - |load forecast bias %|"
+
+
 def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
     """100 minus the absolute bias % of the active load forecaster, 0-100.
 
@@ -4678,6 +4693,8 @@ def _forecast_reliability_attributes(
     if found is not None:
         attrs["samples"] = found[1]["n"]
         attrs["window"] = found[0]
+        attrs["bias_pct"] = found[1]["bias_pct"]
+    attrs["basis"] = FORECAST_RELIABILITY_BASIS
     active, per = _trend_quantity(coordinator, "load")
     windows = per.get(active) or {}
     for name in ("7d", "30d"):
