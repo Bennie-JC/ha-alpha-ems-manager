@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -100,3 +101,58 @@ def test_no_supplier_sensor_is_read() -> None:
     body = coordinator[start : coordinator.index("def _day_ev_kwh(", start)]
     assert "_prices_for_day" in body
     assert "hass.states" not in body and "async_get" not in body
+
+
+def _day_inputs(**record_over: Any) -> tuple[Any, Any]:
+    from types import SimpleNamespace
+
+    prices = [0.2] * 96
+    coord = SimpleNamespace(
+        _prices_for_day=lambda _d, count: (prices[:count], prices[:count], "s")
+    )
+    record = SimpleNamespace(
+        interval_count=96,
+        role_kwh={"boiler": [1.0] * 96},
+        boiler_planned_kwh=[0.5] * 96,
+    )
+    for key, value in record_over.items():
+        setattr(record, key, value)
+    return coord, record
+
+
+def test_day_settlement_reason_per_missing_input() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.coordinator import _boiler_day_settlement
+
+    day = date(2026, 12, 1)
+    coord, record = _day_inputs(role_kwh={})
+    assert _boiler_day_settlement(coord, record, day) == {
+        "coverage": None,
+        "reason": "no_measured_series",
+    }
+    coord, record = _day_inputs()
+    ok = _boiler_day_settlement(coord, record, day)
+    assert ok["coverage"] == 1.0 and "reason" not in ok
+
+
+def test_day_settlement_error_logs_class_only_once_per_day(caplog: Any) -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    def boom(*_a: Any) -> None:
+        raise ValueError("sensor.secret_boiler broke")
+
+    coord, record = _day_inputs()
+    coord._prices_for_day = boom
+    day = date(2026, 12, 2)
+    mod._BOILER_SETTLEMENT_WARNED.discard(day.isoformat())
+    with caplog.at_level("WARNING"):
+        first = mod._boiler_day_settlement(coord, record, day)
+        mod._boiler_day_settlement(coord, record, day)
+    assert first == {"coverage": None, "reason": "error"}
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "ValueError" in warnings[0].getMessage()
+    assert "sensor.secret_boiler" not in warnings[0].getMessage()

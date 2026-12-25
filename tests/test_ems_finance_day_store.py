@@ -389,6 +389,55 @@ async def test_seal_row_carries_soc_endpoints_and_rate(hass: HomeAssistant) -> N
     assert old["stored_value_rate_eur_kwh"] is None
 
 
+async def test_seal_row_boiler_settlement_coverage(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """A frozen plan, a measured series and prices give coverage on the seal path.
+
+    Seal order finding: the plan series is frozen on the day record before the
+    seal reads it, so the order is already correct (test only).
+    """
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.diagnostics import _boiler_settlement_7d
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    prices = [0.2] * 96
+    record = SimpleNamespace(
+        interval_count=96,
+        role_kwh={"boiler": [0.5] * 96},
+        boiler_planned_kwh=[0.25] * 96,
+    )
+    coord = _fake_coordinator(day, store)
+    coord._prices_for_day = lambda _d, count: (prices[:count], prices[:count], "s")
+    AlphaEmsCoordinator._seal_finance_row(coord, day, record, None)
+    item = store.get_row("2026-06-01")["boiler_settlement"]
+    assert item["coverage"] == 1.0 and "reason" not in item
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days_with_coverage"] >= 1
+    assert block["reasons"] == {} and block["last_reason"] is None
+    assert block["planned_kwh_avg"] == pytest.approx(24.0)
+
+    # The same seal without a plan stores the reason, never a coverage.
+    other = date(2026, 6, 2)
+    record.boiler_planned_kwh = None
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator_with_prices(other, store, prices), other, record, None
+    )
+    stored = store.get_row("2026-06-02")["boiler_settlement"]
+    assert stored == {"coverage": None, "reason": "no_plan"}
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days_with_coverage"] == 1
+    assert block["reasons"] == {"no_plan": 1} and block["last_reason"] == "no_plan"
+
+
+def _fake_coordinator_with_prices(day: date, store: Any, prices: list[float]) -> Any:
+    coord = _fake_coordinator(day, store)
+    coord._prices_for_day = lambda _d, count: (prices[:count], prices[:count], "s")
+    return coord
+
+
 async def test_seal_row_carries_end_inventory_comparison(
     hass: HomeAssistant,
 ) -> None:

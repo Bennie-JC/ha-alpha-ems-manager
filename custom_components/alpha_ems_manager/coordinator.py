@@ -1096,30 +1096,47 @@ def _boiler_day_cost(coordinator: Any, record: Any, day: date) -> BoilerDayCost:
         return None, None, None
 
 
-def _boiler_day_settlement(
-    coordinator: Any, record: Any, day: date
-) -> dict[str, Any] | None:
-    """Planned against measured boiler kWh and EUR of one day, or ``None``.
+_BOILER_SETTLEMENT_WARNED: set[str] = set()
+
+
+def _no_boiler_settlement(reason: str) -> dict[str, Any]:
+    """The stored stand-in of a day without settlement: no coverage, a reason."""
+    return {"coverage": None, "reason": reason}
+
+
+def _boiler_day_settlement(coordinator: Any, record: Any, day: date) -> dict[str, Any]:
+    """Planned against measured boiler kWh and EUR of one day.
 
     Prices come from the integration's own store (``_prices_for_day``), never a
-    supplier sensor. ``None`` without a plan, a boiler series, prices or
-    coverage. Never raises.
+    supplier sensor. A day that cannot be settled returns
+    ``{"coverage": None, "reason": ...}`` with ``reason`` one of ``no_prices``,
+    ``no_measured_series``, ``no_plan``, ``no_coverage`` or ``error``; the
+    reason is a label and never enters a sum or average. Never raises.
     """
     try:
         resolved = coordinator._prices_for_day(day, record.interval_count)
+        if resolved is None:
+            return _no_boiler_settlement("no_prices")
         measured = (getattr(record, "role_kwh", None) or {}).get("boiler")
+        if measured is None:
+            return _no_boiler_settlement("no_measured_series")
         planned = getattr(record, "boiler_planned_kwh", None)
-        if resolved is None or measured is None or planned is None:
-            return None
+        if planned is None:
+            return _no_boiler_settlement("no_plan")
         result = settle_boiler_day(
             planned, measured, resolved[0], record.interval_count
         )
         if result.coverage is None:
-            return None
+            return _no_boiler_settlement("no_coverage")
         return result.summary()
     except Exception as err:
-        _LOGGER.debug("Boiler settlement of day %s unavailable: %s", day, err)
-        return None
+        iso = day.isoformat()
+        if iso not in _BOILER_SETTLEMENT_WARNED:
+            _BOILER_SETTLEMENT_WARNED.add(iso)
+            _LOGGER.warning(
+                "Boiler settlement of day %s failed: %s", iso, type(err).__name__
+            )
+        return _no_boiler_settlement("error")
 
 
 def _surplus_export_missed_day(

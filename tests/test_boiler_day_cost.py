@@ -143,14 +143,23 @@ def test_coordinator_settlement_helper_uses_the_price_store() -> None:
     assert got["measured_eur"] == pytest.approx(sum(prices))
     assert got["delta_eur"] == pytest.approx(0.5 * sum(prices))
     assert got["reference"] == "reference_measured"
-    # Without a stored plan, prices or coverage there is nothing to settle.
+    # Without a stored plan, prices or coverage the day carries a reason.
     record.boiler_planned_kwh = None
-    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) is None
+    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) == {
+        "coverage": None,
+        "reason": "no_plan",
+    }
     record.boiler_planned_kwh = [None] * 96
-    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) is None
+    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) == {
+        "coverage": None,
+        "reason": "no_coverage",
+    }
     record.boiler_planned_kwh = [0.5] * 96
     coordinator._prices_for_day = lambda *_a: None
-    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) is None
+    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) == {
+        "coverage": None,
+        "reason": "no_prices",
+    }
 
 
 def test_settlement_dict_round_trips_through_the_day_row() -> None:
