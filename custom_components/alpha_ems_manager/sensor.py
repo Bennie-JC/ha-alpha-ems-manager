@@ -996,6 +996,16 @@ _NET_RETURN_AFTER_WEAR_BASIS_NOTE = (
 )
 
 
+_NG_WEAR_BASIS_NOTE = (
+    "wear_eur = wear rate x DC discharge kWh; equivalent cycles count charge "
+    "and discharge, so cost per cycle assumes an equal split"
+)
+
+
+def _round3(value: float | None) -> float | None:
+    return None if value is None else round(value, 3)
+
+
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -1038,6 +1048,9 @@ def _ng_net_return_attributes(
                 "wear_eur": net.wear_eur,
                 "soc_adjust_eur": net.soc_adjust_eur,
                 "total_eur": net.total_eur,
+                "discharge_dc_kwh": _round3(net.discharge_dc_kwh),
+                "throughput_dc_kwh": _round3(net.throughput_dc_kwh),
+                "wear_basis_note": _NG_WEAR_BASIS_NOTE,
             }
         return attrs | extra
 

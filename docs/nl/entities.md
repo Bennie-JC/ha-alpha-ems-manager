@@ -625,7 +625,7 @@ nooit `0`.
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
-`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
+`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`, plus `discharge_dc_kwh` (de DC-ontlading achter `wear_eur`), `throughput_dc_kwh` en `wear_basis_note` (kosten per cyclus gaan uit van een gelijke verdeling tussen laden en ontladen).
 
 Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.md).
 

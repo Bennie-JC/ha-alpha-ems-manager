@@ -3313,6 +3313,11 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "throughput_unit": WEAR_UNIT,
         "throughput_factor": 2,
         "eur_per_equivalent_full_cycle": cycle_cost,
+        "eur_per_equivalent_full_cycle_note": (
+            "Average: wear rate x used capacity; assumes equal charge and "
+            "discharge per cycle. Wear today is charged on DC discharge only, "
+            "so a discharge-heavy day deviates."
+        ),
         "source": wear.source,
         "capacity_source": inputs.get("capacity_source"),
         "warranty_basis": {

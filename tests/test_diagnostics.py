@@ -2548,6 +2548,7 @@ async def test_wear_cost_block_shape_and_value(
         "throughput_unit",
         "throughput_factor",
         "eur_per_equivalent_full_cycle",
+        "eur_per_equivalent_full_cycle_note",
         "trade_hurdle",
         "source",
         "capacity_source",
@@ -2834,6 +2835,7 @@ async def test_wear_cost_publishes_cost_per_equivalent_full_cycle(
         "wear_cost"
     ]
     used = block["inputs"]["used_capacity_kwh"]
+    assert "equal charge and discharge" in block["eur_per_equivalent_full_cycle_note"]
     assert block["eur_per_equivalent_full_cycle"] == pytest.approx(
         block["value"] * used
     )
