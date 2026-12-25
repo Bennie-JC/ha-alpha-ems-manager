@@ -3056,6 +3056,25 @@ async def test_wear_cost_floor_origin_for_a_stored_option(
     assert diag["wear_cost"]["source"] != "floor"
 
 
+def test_weather_diagnosis_block_has_pinned_keys() -> None:
+    """The weather backtest diagnosis keeps exactly these keys, even when empty."""
+    from custom_components.alpha_ems_manager.diagnostics import _weather_diagnosis
+
+    out = _weather_diagnosis(object(), {})
+    assert set(out) == {
+        "obs_hours_closed",
+        "obs_hours_with_value",
+        "obs_last_sample_age_min",
+        "obs_open_hour_samples",
+        "outdoor_entity_readable",
+        "heating_status",
+        "backtest_rows",
+        "backtest_scored_quarters",
+    }
+    assert out["outdoor_entity_readable"] is False
+    json.dumps(out)
+
+
 async def test_installation_profile_evidence_shape_is_pinned(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

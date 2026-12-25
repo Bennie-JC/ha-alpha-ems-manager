@@ -20,6 +20,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Final
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -107,6 +108,7 @@ from .ems.forecast.load_metric import (
     double_count_verdict,
 )
 from .ems.forecast.state import LearnedState
+from .ems.forecast.weather_obs import ObsBuffer, obs_summary
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.attribution_summary import day_summary, recurring_categories
@@ -169,12 +171,14 @@ from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_purchase_value_store import purchase_value_view
 from .ems_runner import (
+    _day_mean_temps,
     _planner_power_limits,
     airco_planning_state,
     boiler_draw_profile_summary,
     boiler_legionella_report,
     boiler_planning_state,
     ev_options,
+    observed_outdoor_c,
 )
 from .ems_runtime.boiler_evidence import boiler_role_evidence
 from .ems_runtime.dashboard_sync import dashboard_backup_store, dashboard_state
@@ -817,7 +821,8 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
     try:
         today = dt_util.now().date()
         records = storage_reader.learned_days(coordinator, before=today)
-        key = (today, len(records), records[-1].day if records else None)
+        obs_hours = len(ObsBuffer.from_state(_obs_state(coordinator)).hourly())
+        key = (today, len(records), records[-1].day if records else None, obs_hours)
         cached = getattr(coordinator, "_ems_backtest_cache", None)
         if isinstance(cached, tuple) and cached[0] == key:
             report = cached[1]
@@ -832,7 +837,11 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
                     rec.measured[i], rec.ev[i], rec.ev_expected[i], roles, flex
                 )
 
-            days, skipped = build_days(records, _base)
+            tz = dt_util.DEFAULT_TIME_ZONE
+            temps = _day_mean_temps(
+                coordinator, records, SimpleNamespace(today=today, tz=tz)
+            )
+            days, skipped = build_days(records, _base, temps)
             report = run_backtest(days)
             report["days_skipped_not_96_quarters"] = skipped
             coordinator._ems_backtest_cache = (key, report)
@@ -843,7 +852,55 @@ def _load_backtest_report(coordinator: Any) -> dict[str, Any]:
         **report,
         "live_scored_quarters": scored,
         "too_few_samples_reason": reason,
+        "weather_diagnosis": _weather_diagnosis(coordinator, report),
     }
+
+
+def _obs_state(coordinator: Any) -> Any:
+    try:
+        return coordinator.ems_learned.weather.get("obs")
+    except AttributeError:
+        return None
+
+
+def _weather_diagnosis(coordinator: Any, report: Mapping[str, Any]) -> dict[str, Any]:
+    """Why the weather backtest or the COP gate may lack temperature history.
+
+    Counts, ages and flags only; never a value or an entity id. Never raises.
+    """
+    out: dict[str, Any] = {
+        "obs_hours_closed": 0,
+        "obs_hours_with_value": 0,
+        "obs_last_sample_age_min": None,
+        "obs_open_hour_samples": 0,
+        "outdoor_entity_readable": False,
+        "heating_status": None,
+        "backtest_rows": None,
+        "backtest_scored_quarters": None,
+    }
+    with contextlib.suppress(Exception):
+        out.update(
+            obs_summary(ObsBuffer.from_state(_obs_state(coordinator)), dt_util.utcnow())
+        )
+    with contextlib.suppress(Exception):
+        out["outdoor_entity_readable"] = (
+            observed_outdoor_c(coordinator, entry_options(coordinator)) is not None
+        )
+    try:
+        heating = coordinator.ems_learned.thermal.get("heating")
+        if isinstance(heating, Mapping):
+            out["heating_status"] = heating.get("status")
+    except AttributeError:
+        pass
+    window = ((report.get("sources") or {}).get("weather") or {}).get("28d")
+    if isinstance(window, Mapping):
+        out["backtest_scored_quarters"] = window.get("scored_quarters")
+        out["backtest_status"] = window.get("status")
+        out["backtest_zero_reason"] = window.get("zero_reason")
+    if "closed_days" in report:
+        out["backtest_rows"] = report["closed_days"]
+        out["days_with_temperature"] = report.get("days_with_temperature")
+    return out
 
 
 BOILER_SETTLEMENT_DAYS = 7

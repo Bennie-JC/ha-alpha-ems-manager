@@ -31,6 +31,10 @@ STATUS_OK = "ok"
 STATUS_NO_CLOSED_DAYS = "no_closed_days"
 STATUS_FEW_QUARTERS = "fewer_than_96_scored_quarters"
 STATUS_NO_TEMPERATURE = "no_temperature_history"
+#: Why the weather source scored zero quarters (``zero_reason``).
+REASON_NO_DAY_TEMPERATURES = "no_day_temperatures"
+REASON_FEW_TEMPERATURE_DAYS = "fewer_than_7_prior_days_with_temperature"
+REASON_NO_FIT = "no_usable_temperature_fit"
 
 Slots = Sequence[float]
 #: Builds the forecast of one day from the (chronological) prior days.
@@ -199,6 +203,16 @@ def _score_day(
     return s_act, s_err, abs_b, cnt_b
 
 
+def _zero_reason(days: Sequence[BacktestDay]) -> str:
+    """First condition that leaves the weather source without a scored quarter."""
+    with_temp = sum(1 for d in days if d.temp_c is not None)
+    if with_temp == 0:
+        return REASON_NO_DAY_TEMPERATURES
+    if with_temp <= WEATHER_MIN_DAYS:
+        return REASON_FEW_TEMPERATURE_DAYS
+    return REASON_NO_FIT
+
+
 def _aggregate(rows: list[tuple], source: str) -> dict:
     scored = sum(sum(r[3]) for r in rows)
     s_act = sum(r[0] for r in rows)
@@ -269,10 +283,14 @@ def run_backtest(
                     "mae_kwh_by_6h_block": [None] * BLOCKS,
                 }
             else:
-                out[name][f"{w}d"] = _aggregate(rows, name)
+                agg = _aggregate(rows, name)
+                if agg["status"] == STATUS_NO_TEMPERATURE:
+                    agg["zero_reason"] = _zero_reason(days)
+                out[name][f"{w}d"] = agg
     return {
         "scope": "stored_days",
         "closed_days": len(days),
+        "days_with_temperature": sum(1 for d in days if d.temp_c is not None),
         "min_scored_quarters": MIN_SCORED_QUARTERS,
         "sources": out,
     }
