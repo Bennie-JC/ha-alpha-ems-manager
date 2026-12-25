@@ -180,3 +180,17 @@ from then on its value is frozen. Days of 92 and 100 quarters keep a list of
 that length. A day without a boiler plan stores nothing, and a record written
 before this field existed loads with the field empty. It is information only,
 kept for a later planned versus measured comparison: nothing reads it back.
+
+## Boiler draw profile (planning)
+
+The boiler planner no longer spreads the daily hot-water draw evenly over the
+96 quarters. From the stored boiler role series (electric kWh per quarter) it
+builds a profile per quarter of the local day: the mean per quarter over the
+complete days (at least 90 % of the quarters read), smoothed over about three
+hours and scaled so that one day sums to the learned daily draw. Days that
+overlap a legionella run window are left out. With fewer than 7 complete days,
+or without a learned or overridden daily demand, the draw stays flat. The
+diagnostics block `boiler_plan.draw_profile` shows `source` (`learned` or
+`flat`), `days_used` and the daily total. The electricity lags the draw (the tank
+is heated after the use), so the profile is a proxy for when water is drawn;
+the smoothing softens that lag but does not remove it.

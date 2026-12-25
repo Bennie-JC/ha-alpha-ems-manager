@@ -205,6 +205,7 @@ from .ems.execution.translate import (
     step_has_no_battery_command,
 )
 from .ems.forecast.backtest import base_error_spread, build_days
+from .ems.forecast.boiler_draw_profile import BoilerDrawProfile, build_draw_profile
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import (
@@ -709,6 +710,43 @@ def _learned_above_band_factor(coordinator: Any) -> float | None:
     return min(1.0, max(0.0, values[1] / values[0] - 1))
 
 
+_last_draw_summary: dict[str, Any] = {}
+
+
+def _local_slot(now: datetime) -> int:
+    local = now.astimezone(dt_util.DEFAULT_TIME_ZONE)
+    return local.hour * 4 + local.minute // 15
+
+
+def _boiler_draw_profile(
+    coordinator: Any, daily_draw: float, now: datetime
+) -> BoilerDrawProfile:
+    """Learned per-quarter draw, flat on any failure; records a summary."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    try:
+        profile = build_draw_profile(
+            learned_days(coordinator, before=now.astimezone(tz).date()),
+            daily_draw,
+            window_dates(getattr(_tracker(coordinator), "windows", None), tz),
+        )
+    except Exception:
+        _LOGGER.debug("Boiler draw profile failed", exc_info=True)
+        profile = build_draw_profile((), daily_draw)
+    _last_draw_summary.clear()
+    _last_draw_summary.update(
+        source=profile.source,
+        days_used=profile.days_used,
+        daily_draw_kwh_th=round(sum(profile.draw), 3),
+        peak_quarter_kwh_th=round(max(profile.draw), 4),
+    )
+    return profile
+
+
+def boiler_draw_profile_summary() -> dict[str, Any]:
+    """Copy of the last draw profile summary (source learned or flat)."""
+    return dict(_last_draw_summary) if _last_draw_summary else {"source": None}
+
+
 def _boiler_build(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -774,8 +812,14 @@ def _boiler_build(
         now = dt_util.utcnow()
     # Per-step thermal draw: the daily draw plus the run's extra energy on the
     # due day. The reachability check sees the same draw as the LP.
-    base_draw = _boiler_daily_draw_th(coordinator, t_min, t_max, volume) / 96
-    draw = [base_draw] * horizon_steps
+    daily_draw = _boiler_daily_draw_th(coordinator, t_min, t_max, volume)
+    profile = _boiler_draw_profile(coordinator, daily_draw, now)
+    slot0 = _local_slot(now)
+    full = [
+        profile.draw[(slot0 + i) % len(profile.draw)]
+        for i in range(horizon_steps + BOILER_LEGIONELLA_CHECK_STEPS)
+    ]
+    draw = full[:horizon_steps]
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
     )
@@ -786,9 +830,7 @@ def _boiler_build(
     )
     for i in due_steps:
         draw[i] += extra_th / len(due_steps)
-    check_draw = (draw + [base_draw] * BOILER_LEGIONELLA_CHECK_STEPS)[
-        :BOILER_LEGIONELLA_CHECK_STEPS
-    ]
+    check_draw = (draw + full[horizon_steps:])[:BOILER_LEGIONELLA_CHECK_STEPS]
     configured_power = power
     power = boiler_effective_power_kw(coordinator, configured_power)
 
