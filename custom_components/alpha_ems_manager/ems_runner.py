@@ -123,7 +123,16 @@ from .const import (
     canonical_reserve_reason,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
-from .easee_write import SKIPPED, EvWriteState, WriteResult, async_write_ev_limit
+from .easee_write import (
+    EV_LIMIT_TOLERANCE_A,
+    SESSION_ADOPTED,
+    SESSION_LEFT_RUNNING,
+    SESSION_NONE,
+    SKIPPED,
+    EvWriteState,
+    WriteResult,
+    async_write_ev_limit,
+)
 from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
@@ -1209,6 +1218,7 @@ _EV_CONNECTED = frozenset(
         "awaiting_start",
         "ready_to_charge",
         "completed",
+        "awaiting_authorization",
     }
 )
 _EV_DISCONNECTED = frozenset(
@@ -1225,6 +1235,8 @@ def _ev_word(hass: Any, entity_id: Any) -> str:
 
 def _ev_running(hass: Any, entity_id: Any, word: str) -> dict[str, Any]:
     """``charging_now`` and ``running_since`` of the status entity's word."""
+    if word == "awaiting_authorization":
+        return {"awaiting_authorization": True}
     if word != "charging":
         return {}
     changed = getattr(hass.states.get(entity_id), "last_changed", None)
@@ -5064,6 +5076,7 @@ class ShadowRunner:
         shadow = self.ev_plan
         if shadow is None:
             return
+        held = self._ev_session_note(datetime.now(UTC))
         if not ev_write_allowed(
             ev_options(coordinator), self._ev_readback(coordinator)
         ):
@@ -5071,6 +5084,56 @@ class ShadowRunner:
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self.write_attempts_blocked += 1
             return
+        if held and not self._ev_session_adopt(coordinator, shadow):
+            self.ev_write.last_result = WriteResult(SKIPPED, "session_left_running")
+            return
+        await self._write_ev_gated(coordinator, shadow)
+        if held and self._ev_holds_write():
+            self._ev_session_set(SESSION_ADOPTED, datetime.now(UTC))
+            result = self.ev_write.last_result
+            if result is not None and not result.detail:
+                self.ev_write.last_result = replace(result, detail="session_adopted")
+
+    def _ev_holds_write(self) -> bool:
+        """Whether the EMS has written a charger limit it still tracks."""
+        return (
+            self.ev_write.last_written is not None
+            or self.ev_adapter.own_last_write() is not None
+        )
+
+    def _ev_session_set(self, decision: str, now: datetime) -> None:
+        self.ev_write.session_decision = decision
+        self.ev_write.session_since = None if decision == SESSION_NONE else now
+
+    def _ev_session_note(self, now: datetime) -> bool:
+        """Update the in-memory session decision; True while a session is left.
+
+        A session already drawing power while the EMS holds no written limit is
+        left running. A session the EMS started has a written limit, so it is
+        never marked. The decision resets when the session ends.
+        """
+        state = self.ev_write
+        if not self._ev_charging:
+            if state.session_decision != SESSION_NONE:
+                self._ev_session_set(SESSION_NONE, now)
+            return False
+        if self._ev_holds_write():
+            return False
+        if state.session_decision == SESSION_NONE:
+            self._ev_session_set(SESSION_LEFT_RUNNING, now)
+        return state.session_decision == SESSION_LEFT_RUNNING
+
+    def _ev_session_adopt(self, coordinator: Any, shadow: EvDevicePlan) -> bool:
+        """True when the plan wants a limit other than the running session's."""
+        if not shadow.intent.on:
+            return False
+        read = _ev_limit_now(coordinator)
+        if read is None:
+            return False
+        return abs(read[0] - shadow.intent.limit_a) > EV_LIMIT_TOLERANCE_A
+
+    async def _write_ev_gated(self, coordinator: Any, shadow: EvDevicePlan) -> None:
+        """Pass the cycle's EV intent to the write paths; never raises."""
         before = (self.ev_write.last_written, self.ev_write.written_at)
         owner_state = getattr(
             getattr(coordinator, "battery_owner", None), "state", None

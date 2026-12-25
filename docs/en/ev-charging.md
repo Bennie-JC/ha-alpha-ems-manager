@@ -147,6 +147,18 @@ They are unknown while planning is off. Example cards are on the
   unavailable entity is not trusted; the plan reports the reason instead of guessing.
 - **Conflicts.** If the charger charges when no charge was planned, or someone changes it
   by hand, Alpha EMS does not write over it. After an external change it yields for 4 hours.
+- **A session that is already running.** If the car is already charging when Alpha EMS
+  first sees it (or after a restart) and Alpha EMS has no limit of its own on the charger,
+  the session is **left running** untouched (`session_left_running`, nothing is written).
+  Only when the plan wants a different limit than the charger shows, and the ownership
+  gate allows a write, is the session **adopted** (`session_adopted`) and one write is
+  sent. A session Alpha EMS started itself is never reported as adopted. If the charger
+  limit cannot be read, the session stays left running. The decision is in the diagnostics
+  as `ev_write.session` (`decision`: `none`, `left_running` or `adopted`, plus `since`);
+  it lives in memory only. In the shadow stage it is reported but nothing is sent.
+- **Waiting for authorization.** A car whose charger reports `awaiting_authorization` counts
+  as connected but not charging; the plan reason is `awaiting_authorization` and nothing is
+  written.
 - **Min on and min off.** A charge block is not switched off again within 5 minutes of
   starting, and not switched on within 2 minutes of stopping, to protect the car and relay.
 - **Writes on change only.** A value is sent only when it differs from the last one sent.
