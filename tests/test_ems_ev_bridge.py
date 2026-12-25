@@ -293,3 +293,46 @@ def test_3947_runner_horizon_is_24h_from_plug_in_without_departure():
     asyncio.run(runner.async_run(coord, later, _view()))
     # still the same plug-in: its 24 h end is 19 h 07 min from 15:00 -> 77.
     assert runner._ev_spec.departure_step == 77
+
+
+# --- #3948: no car connected means no plan and no EV load -------------------
+
+
+def _flip(coord, state):
+    coord.hass.states.get.return_value = SimpleNamespace(state=state)
+
+
+def test_3948_ac1_disconnected_has_empty_plan_and_lp_without_ev_load_rows():
+    for stage in ("live", "shadow"):
+        coord, solved = _ev_coordinator("off", {**OPTS, "ev_control_stage": stage})
+        _run(coord)
+        runner = coord.ems_shadow
+        assert runner.ev_reason == "not_connected"
+        assert runner._ev_spec is None and runner._ev_side is None
+        assert runner._ev_plan is None
+        assert all(p.loads == () for p in solved)  # the problem the bridge built
+
+
+def test_3948_ac2_ac3_unplug_drops_plan_and_load_same_cycle_reconnect_is_fresh():
+    from datetime import timedelta
+
+    coord, solved = _ev_coordinator("on", {**OPTS, "ev_control_stage": "live"})
+    runner = coord.ems_shadow
+    _run(coord)
+    assert len(solved[-1].loads) == 1
+    assert runner._ev_device_plan(NOW, SimpleNamespace(plan=None)) is not None
+    runner._ev_plan = (NOW, (4.0,) * 96)  # a stored plan from this session
+    stale = runner._ev_plan
+    _flip(coord, "off")
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW + timedelta(minutes=1), _view()))
+    assert solved[-1].loads == ()  # no EV load in the LP in the cycle after unplug
+    assert runner._ev_spec is None and runner._ev_plan is None
+    assert runner.ev_reason == "not_connected"
+    dp = runner._ev_device_plan(NOW + timedelta(minutes=1), SimpleNamespace(plan=None))
+    assert dp.intent.on is False
+    _flip(coord, "on")
+    later = NOW + timedelta(hours=5)
+    asyncio.run(coord.ems_shadow.async_run(coord, later, _view()))
+    assert len(solved[-1].loads) == 1
+    assert runner._ev_plan is None or runner._ev_plan != stale
+    assert runner._ev_connected_since == later  # horizon restarts at reconnect
