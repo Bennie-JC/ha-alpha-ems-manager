@@ -108,6 +108,7 @@ async def test_diagnostics_report_every_documented_section(
         # Bounded forecast bias correction per quantity (load, pv).
         "bias_correction",
         "bias_evidence",
+        "flex_bias_shadow",
         "load_forecast_alignment",
         # Seven-day double-counting verdict for the LP load series (#3658).
         "load_double_count_check",

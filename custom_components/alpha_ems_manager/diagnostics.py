@@ -179,6 +179,7 @@ from .ems_runtime.learned import (
     SCORE_KEY,
     TREND_DAY_KEY,
     bias_evidence_block,
+    flex_shadow_block,
     load_alignment_rows,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
@@ -4037,6 +4038,10 @@ async def async_get_config_entry_diagnostics(
         else None
     )
     report["bias_evidence"] = bias_evidence_block(
+        coordinator,
+        flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
+    )
+    report["flex_bias_shadow"] = flex_shadow_block(
         coordinator,
         flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
     )

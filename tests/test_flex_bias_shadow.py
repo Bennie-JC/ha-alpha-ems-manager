@@ -1,0 +1,107 @@
+"""Flex-route shadow-versus-actual recorder and restart round trip (#3999)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+
+from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
+from custom_components.alpha_ems_manager.ems_runtime_store import EmsRuntimeStore
+from tests.test_bias_evidence_flex import _all_regret, _flex_coord, _run_days
+from tests.test_ems_load_alignment import DAY, _close, _prepared, _refresh, _teach_day
+
+
+def test_recorder_stores_real_alignment_rows_once() -> None:
+    coord = _flex_coord(_all_regret(3))
+    _run_days(coord, 3)
+    rows = learned_mod.flex_shadow_days(coord)
+    align = {r["day"]: r for r in learned_mod.load_alignment_rows(coord)}
+    assert rows and {r["day"] for r in rows} <= set(align)
+    for r in rows:
+        a = align[r["day"]]
+        assert r["lp_kwh"] == a["lp_load_kwh"]
+        assert r["target_kwh"] == round(a["actual_base_kwh"] + a["addback_kwh"], 4)
+    assert coord.runtime_store.sections["flex_bias_shadow"] == {"v": 1, "days": rows}
+    before = [dict(r) for r in rows]
+    learned_mod._record_shadow_rows(coord)
+    learned_mod._record_shadow_rows(coord)
+    assert learned_mod.flex_shadow_days(coord) == before
+
+
+def test_recorder_skips_malformed_rows_and_never_raises(monkeypatch) -> None:
+    coord = SimpleNamespace(runtime_store=None)
+    bad = [
+        {
+            "day": "2027-01-01",
+            "lp_load_kwh": None,
+            "addback_kwh": 1,
+            "actual_base_kwh": 1,
+        },
+        "junk",
+        {
+            "day": "2027-01-02",
+            "lp_load_kwh": 5.0,
+            "addback_kwh": 1.0,
+            "actual_base_kwh": 3.0,
+        },
+    ]
+    monkeypatch.setattr(learned_mod, "load_alignment_rows", lambda c: bad)
+    learned_mod._record_shadow_rows(coord)
+    assert [r["day"] for r in learned_mod.flex_shadow_days(coord)] == ["2027-01-02"]
+    monkeypatch.setattr(learned_mod, "load_alignment_rows", lambda c: 1 / 0)
+    learned_mod._record_shadow_rows(coord)  # must not raise
+
+
+def test_recorder_keeps_at_most_thirty_rows(monkeypatch) -> None:
+    coord = SimpleNamespace(runtime_store=None)
+    rows = [
+        {
+            "day": (DAY + timedelta(days=i)).isoformat(),
+            "lp_load_kwh": 10.0,
+            "addback_kwh": 1.0,
+            "actual_base_kwh": 9.0,
+        }
+        for i in range(40)
+    ]
+    monkeypatch.setattr(learned_mod, "load_alignment_rows", lambda c: rows)
+    learned_mod._record_shadow_rows(coord)
+    stored = learned_mod.flex_shadow_days(coord)
+    assert len(stored) == 30
+    assert stored[-1]["day"] == rows[-1]["day"]
+
+
+def test_standard_route_stores_nothing() -> None:
+    coord = _prepared(False)
+    coord.runtime_store = SimpleNamespace(
+        get=lambda k: None,
+        set_section=lambda k, v: (_ for _ in ()).throw(AssertionError),
+    )
+    coord.evidence_store = SimpleNamespace(get_day=lambda d: None)
+    coord.ems_store = SimpleNamespace(async_save=lambda state: None)
+    _refresh(coord)
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    assert getattr(coord, "flex_bias_shadow_rows", []) == []
+    assert learned_mod.flex_shadow_block(coord, flex=False)["days"] == []
+    assert learned_mod.flex_shadow_block(coord, flex=False)["applied"] is False
+
+
+async def test_restart_round_trip(hass) -> None:
+    rows = [
+        {
+            "day": "2027-01-05",
+            "factor": 0.95,
+            "lp_kwh": 20.0,
+            "shadow_kwh": 19.0,
+            "target_kwh": 18.0,
+            "improvement_kwh": 1.0,
+        }
+    ]
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    store.set_section("flex_bias_shadow", {"v": 1, "days": rows})
+    await store.async_flush()
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("flex_bias_shadow") == {"v": 1, "days": rows}
+    assert learned_mod.flex_shadow_days(SimpleNamespace(runtime_store=reloaded)) == rows
