@@ -712,9 +712,11 @@ def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
 def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) -> None:
     """Store ``issued * bucket correction`` per quarter at issue time; never raises.
 
-    The issued load is always the base-load series under flexible roles (the
-    basis the learner trains on), so it is recorded on either basis. A value
-    stored earlier is kept, so the champion is the one issued before its quarter.
+    The issued load is the legacy baseline (``issued_base_by_quarter``: EV
+    removed only, so it still contains boiler and airco), scaled here by the
+    bucket correction of the learner, which is trained on the base load. It is
+    recorded on either basis. A value stored earlier is kept, so the champion
+    is the one issued before its quarter.
     """
     try:
         store = getattr(coord, "_ems_issued_champion", None)

@@ -14,6 +14,7 @@ from math import isfinite
 from statistics import median
 from typing import Any
 
+from ...ems_history import ISSUED_CAP
 from ...metrics import window_from_summaries
 from .error_trend import LOAD_CHAMPION_ID, ErrorTrend
 
@@ -208,3 +209,73 @@ def double_count_verdict(
         out["verdict"] = "consistent"
         out["reason"] = "median_ratio_within_tolerance"
     return out
+
+
+#: Retention of the per-quarter series: the in-memory champion store.
+GAP_RETENTION = "in_memory_capped"
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if isfinite(value) else None
+
+
+def build_gap_breakdown(
+    alignment_rows: Iterable[Mapping[str, Any]],
+    champion: Mapping[Any, float],
+    legacy: Mapping[Any, float],
+    learner_stats: Mapping[str, int] | None,
+    house_bias_pct: float | None = None,
+) -> dict[str, Any]:
+    """Gap between champion, legacy total and actual base load (observe-only).
+
+    Pure: reads copies of its inputs. ``per_quarter`` holds the quarters still
+    in memory; actuals exist only per day, in the alignment rows.
+    """
+    per_quarter = [
+        {
+            "quarter_utc": key.isoformat() if hasattr(key, "isoformat") else str(key),
+            "champion_kwh": round(float(champion[key]), 4) if key in champion else None,
+            "legacy_total_kwh": round(float(legacy[key]), 4) if key in legacy else None,
+        }
+        for key in sorted(set(champion) | set(legacy), key=str)
+    ]
+    per_day: list[dict[str, Any]] = []
+    skipped_total = 0
+    biases: list[float] = []
+    for row in alignment_rows:
+        expected, seen = _num(row.get("n_expected")), _num(row.get("n_quarters"))
+        skipped = (
+            int(expected - seen) if expected is not None and seen is not None else None
+        )
+        skipped_total += skipped or 0
+        bias = _num(row.get("bias_pct"))
+        if bias is not None:
+            biases.append(bias)
+        per_day.append(
+            {
+                "day": row.get("day"),
+                "champion_kwh": row.get("champion_kwh"),
+                "lp_load_kwh": row.get("lp_load_kwh"),
+                "addback_kwh": row.get("addback_kwh"),
+                "actual_base_kwh": row.get("actual_base_kwh"),
+                "bias_pct": row.get("bias_pct"),
+                "quarters_skipped": skipped,
+            }
+        )
+    delta = None
+    house = _num(house_bias_pct)
+    if biases and house is not None:
+        delta = round(sum(biases) / len(biases) - house, 2)
+    return {
+        "retention": GAP_RETENTION,
+        "retention_cap_quarters": ISSUED_CAP,
+        "per_quarter": per_quarter,
+        "per_day": per_day,
+        "counters": {
+            **dict(learner_stats or {}),
+            "quarters_skipped_total": skipped_total,
+        },
+        "delta_pct_points": delta,
+    }

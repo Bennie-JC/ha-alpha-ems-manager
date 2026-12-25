@@ -33,7 +33,10 @@ from custom_components.alpha_ems_manager.ems.tariffs.gate import (
     REGIME_POST_NETTING,
     build_tariff_gate,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.rules import netting_active_at
+from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+    DUTCH_RULES,
+    netting_active_at,
+)
 
 AMS = ZoneInfo("Europe/Amsterdam")
 DAY_2027 = date(2027, 3, 15)
@@ -60,13 +63,18 @@ def _phase(index: int) -> str:
     return "idle"
 
 
-def _settle_inputs(day: date):
-    """Flows, prices and the bucket state of one synthetic day."""
+def _settle_inputs(
+    day: date, soc0: float = 0.0, state0: buckets.BucketState | None = None
+):
+    """Flows, prices and the bucket state of one synthetic day.
+
+    ``soc0`` and ``state0`` carry the stock in from the previous day.
+    """
     starts = _quarter_starts(day)
     flows: list[StepFlow] = []
     prices: list[tuple[float, float]] = []
-    state = buckets.BucketState()
-    soc = 0.0
+    state = state0 if state0 is not None else buckets.BucketState()
+    soc = soc0
     grid_charged = pv_charged = discharged = 0.0
     for i, start in enumerate(starts):
         phase = _phase(i)
@@ -115,14 +123,17 @@ def _regime_of_day(starts: list[datetime]) -> tuple[str, str]:
 
 
 def _netting_credit_eur(
-    starts: list[datetime], flows: list[StepFlow], prices: list[tuple[float, float]]
+    starts: list[datetime],
+    flows: list[StepFlow],
+    prices: list[tuple[float, float]],
+    rules=DUTCH_RULES,
 ) -> float:
     """Production netting credit of the day, masked like the simulator does.
 
     Only quarters before ``netting_ends`` are netted (``netting_active_at`` on
     the local date); ``netting_credit`` then offsets export against import.
     """
-    keep = [netting_active_at(s.astimezone(AMS).date()) for s in starts]
+    keep = [netting_active_at(s.astimezone(AMS).date(), rules) for s in starts]
 
     def masked(values):
         return [v for v, k in zip(values, keep, strict=True) if k]
@@ -136,10 +147,10 @@ def _netting_credit_eur(
     )
 
 
-def _settle(day: date):
-    starts, flows, prices, state, soc, kwh = _settle_inputs(day)
+def _settle(day: date, soc0: float = 0.0, state0: buckets.BucketState | None = None):
+    starts, flows, prices, state, soc, kwh = _settle_inputs(day, soc0, state0)
     rate = stored_value_eur_kwh(EVENING[1], ROUND_TRIP, None)
-    result = net_return(flows, prices, WEAR, 0.0, rate)
+    result = net_return(flows, prices, WEAR, soc0, rate)
     cost_without = math.fsum(
         p[0] * max(0.0, f.load_kwh - f.pv_kwh) - p[1] * max(0.0, f.pv_kwh - f.load_kwh)
         for f, p in zip(flows, prices, strict=True)
@@ -164,7 +175,7 @@ def _settle(day: date):
         None,
         -result.wear_eur,
         result.throughput_dc_kwh / 2.4,
-        soc_start_kwh=0.0,
+        soc_start_kwh=soc0,
         soc_end_kwh=soc,
         stored_value_rate_eur_kwh=rate,
         conversion_loss_eur=0.0,
@@ -243,3 +254,115 @@ def test_counter_proof_netting_2026_gives_a_credit_on_the_same_flows() -> None:
         replace(f, start=g.start) for f, g in zip(flows27, flows26, strict=True)
     ]
     assert _netting_credit_eur(starts27, flows27, prices27) == 0.0
+
+
+NYE = date(2026, 12, 31)
+NEW_YEAR = date(2027, 1, 1)
+
+
+def _two_days():
+    """31-12 sealed with its end stock; 1-1 sealed from that carried stock."""
+    eve = _settle(NYE)
+    carried_soc, carried_state = eve[4], eve[3]
+    new = _settle(NEW_YEAR, carried_soc, carried_state)
+    return eve, new
+
+
+def test_year_change_days_settle_under_their_own_regime_with_sum_check() -> None:
+    eve, new = _two_days()
+
+    # AC-1: 31-12 is netted, 1-1 is not.
+    assert _regime_of_day(eve[0]) == (REGIME_NETTING, REGIME_NETTING)
+    assert _regime_of_day(new[0]) == (REGIME_POST_NETTING, REGIME_POST_NETTING)
+    assert _netting_credit_eur(eve[0], eve[1], eve[2]) > 0.0
+    assert _netting_credit_eur(new[0], new[1], new[2]) == 0.0
+
+    # AC-2: both days balance.
+    for row in (eve[8], new[8]):
+        assert row.sum_check == "ok"
+        assert abs(row.sum_check_diff_eur) <= 0.01
+        assert "sum_check" not in row.reasons
+
+
+def test_carried_stored_value_is_valued_once_over_midnight() -> None:
+    eve, new = _two_days()
+    rate_eve, rate_new = eve[6], new[6]
+    row_eve, row_new = eve[8], new[8]
+
+    # The 31-12 end stock is non-zero and is the 1-1 opening stock.
+    assert eve[4] > 0
+    assert row_eve.soc_end_kwh == row_new.soc_start_kwh == eve[4]
+    # AC-3: closing value of 31-12 == opening value of 1-1, the same number.
+    closing_eve = row_eve.soc_end_kwh * rate_eve
+    opening_new = row_new.soc_start_kwh * rate_new
+    assert closing_eve > 0
+    assert opening_new == closing_eve
+    # Valued once: the two day deltas telescope to the closing value of 1-1
+    # minus the empty start; the carried stock is not re-priced at midnight.
+    assert row_eve.stored_value_eur + row_new.stored_value_eur == pytest.approx(
+        row_new.soc_end_kwh * rate_new
+    )
+    assert row_new.stored_value_eur == pytest.approx(
+        (row_new.soc_end_kwh - row_new.soc_start_kwh) * rate_new
+    )
+
+
+def test_quarters_across_midnight_are_split_by_regime_without_double_count() -> None:
+    def flow(start, imp, exp):
+        return StepFlow(
+            start=start.astimezone(UTC),
+            dt_h=0.25,
+            load_kwh=imp,
+            pv_kwh=exp,
+            grid_import_kwh=imp,
+            grid_export_kwh=exp,
+            throughput_dc_kwh=0.0,
+            soc_end_kwh=1.0,
+            discharge_dc_kwh=0.0,
+        )
+
+    t = datetime(2026, 12, 31, 23, 30, tzinfo=AMS)
+    starts = [t + timedelta(minutes=15 * i) for i in range(4)]  # 23:30 .. 00:15
+    assert [s.date() for s in starts] == [NYE, NYE, NEW_YEAR, NEW_YEAR]
+    # Import first, then export: only that order earns a chronological credit.
+    flows = [
+        flow(starts[0], 1.0, 0.0),
+        flow(starts[1], 0.0, 1.0),
+        flow(starts[2], 1.0, 0.0),
+        flow(starts[3], 0.0, 1.0),
+    ]
+    prices = [(0.30, 0.10)] * 4
+
+    # The gate sees both regimes in one window that crosses midnight.
+    gate = build_tariff_gate(starts, AMS, {}, [], [False] * 4, False, None, True)
+    assert gate is not None
+    assert (gate.regime_start, gate.regime_end) == (REGIME_NETTING, REGIME_POST_NETTING)
+
+    # Each quarter is netted by its own local date: 2 quarters before, 2 after.
+    assert [netting_active_at(s.date()) for s in starts] == [True, True, False, False]
+    window = _netting_credit_eur(starts, flows, prices)
+    before = _netting_credit_eur(starts[:2], flows[:2], prices[:2])
+    after = _netting_credit_eur(starts[2:], flows[2:], prices[2:])
+    assert before > 0.0
+    assert after == 0.0
+    # No double count: the window credit is the 31-12 credit alone.
+    assert window == pytest.approx(before + after)
+    # Netting all four would also credit 1-1 (the 2027 quarters), which is wrong.
+    frozen = replace(DUTCH_RULES, netting_ends=date(2099, 1, 1))
+    assert _netting_credit_eur(starts, flows, prices, frozen) > window
+
+
+def test_counter_proof_frozen_regime_fails_the_new_year_assertions() -> None:
+    _eve, new = _two_days()
+    frozen = replace(DUTCH_RULES, netting_ends=date(2099, 1, 1))
+
+    # Under the production rules 1-1 gets no credit; with netting frozen at
+    # netting_2026 the same production netting_credit gives one, so the 1-1
+    # assertions of the tests above fail.
+    assert _netting_credit_eur(new[0], new[1], new[2]) == 0.0
+    frozen_credit = _netting_credit_eur(new[0], new[1], new[2], frozen)
+    assert frozen_credit > 0.0
+    with pytest.raises(AssertionError):
+        assert frozen_credit == 0.0
+    assert netting_active_at(NEW_YEAR, frozen)
+    assert not netting_active_at(NEW_YEAR)
