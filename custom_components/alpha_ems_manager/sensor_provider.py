@@ -425,6 +425,16 @@ CYCLES_KEY = "ng_equivalent_cycles_today"
 #: Realised savings keys: summed over the sealed days of the measured ledger.
 SAVINGS_NO_BATTERY_KEY = "savings_vs_no_battery"
 SAVINGS_SELF_CONSUMPTION_KEY = "savings_vs_self_consumption"
+# The three savings levels (docs/en/economics.md "Four savings figures"):
+# cash only, cash plus stored value, and the net return after wear.
+SAVINGS_LEVEL_REALISED_CASH = "realised_cash"
+SAVINGS_LEVEL_INCL_STORED_VALUE = "realised_incl_stored_value"
+SAVINGS_LEVEL_AFTER_WEAR = "after_wear"
+SAVINGS_LEVELS = (
+    SAVINGS_LEVEL_REALISED_CASH,
+    SAVINGS_LEVEL_INCL_STORED_VALUE,
+    SAVINGS_LEVEL_AFTER_WEAR,
+)
 REALISED_SAVINGS_KEYS = frozenset(
     {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
 )
@@ -1321,6 +1331,11 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     result = realised_savings(coordinator, key)
     rate_min, rate_max = sealed_wear_rate_range(days)
     return {
+        "level": (
+            SAVINGS_LEVEL_INCL_STORED_VALUE
+            if key == SAVINGS_SELF_CONSUMPTION_KEY
+            else SAVINGS_LEVEL_REALISED_CASH
+        ),
         "wear_rate_applied_now_eur_per_dc_kwh": _applied_wear_rate_now(coordinator),
         "wear_rate_min_eur_per_dc_kwh": rate_min,
         "wear_rate_max_eur_per_dc_kwh": rate_max,

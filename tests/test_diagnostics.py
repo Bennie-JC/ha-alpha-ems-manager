@@ -132,6 +132,7 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        "savings_definitions",
         # Most recent charge cycles with their settled net yield (display only).
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).

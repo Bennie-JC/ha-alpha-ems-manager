@@ -2479,6 +2479,77 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _savings_definitions_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Every savings figure with its level, days counted and window.
+
+    Reads the existing readers and the finance days block; computes nothing new.
+    ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
+    ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+    """
+    from .sensor_provider import (
+        SAVINGS_LEVEL_AFTER_WEAR,
+        SAVINGS_LEVEL_INCL_STORED_VALUE,
+        SAVINGS_LEVEL_REALISED_CASH,
+        SAVINGS_LEVELS,
+        SAVINGS_NO_BATTERY_KEY,
+        SAVINGS_SELF_CONSUMPTION_KEY,
+        measured_sealed_days,
+        net_return_after_wear_reading,
+        realised_savings,
+        realised_savings_attributes,
+    )
+
+    figures: dict[str, dict[str, Any]] = {}
+
+    def entry(level: str, days: Any, window: Any, value: Any = None) -> dict[str, Any]:
+        return {"level": level, "days": days or 0, "window": window, "value": value}
+
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        try:
+            attrs = realised_savings_attributes(coordinator, key)
+            value = realised_savings(coordinator, key).value
+            figures[f"sensor_{key}"] = entry(
+                attrs["level"], attrs["sealed_days"], attrs["period"], value
+            )
+        except Exception:
+            figures[f"sensor_{key}"] = entry(
+                SAVINGS_LEVEL_INCL_STORED_VALUE
+                if key == SAVINGS_SELF_CONSUMPTION_KEY
+                else SAVINGS_LEVEL_REALISED_CASH,
+                0,
+                None,
+            )
+    try:
+        wear = net_return_after_wear_reading(coordinator)
+        sealed = measured_sealed_days(coordinator) or ()
+        figures["sensor_net_return_after_wear"] = entry(
+            SAVINGS_LEVEL_AFTER_WEAR, len(sealed), wear.period, wear.value
+        )
+    except Exception:
+        figures["sensor_net_return_after_wear"] = entry(SAVINGS_LEVEL_AFTER_WEAR, 0, None)
+    levels = finance_days.get("return_levels") or {}
+    for scope, block in levels.items():
+        figures[f"return_levels_{scope}_realised_saving"] = entry(
+            SAVINGS_LEVEL_REALISED_CASH,
+            block.get("days"),
+            block.get("window"),
+            block.get("realised_saving_eur"),
+        )
+    month = (finance_days.get("aggregates") or {}).get("month") or {}
+    if month:
+        newest = max(month)
+        group = month[newest]
+        figures["finance_days_month_net_result"] = entry(
+            SAVINGS_LEVEL_INCL_STORED_VALUE,
+            group.get("days"),
+            newest,
+            group.get("net_result_eur"),
+        )
+    return {"levels": list(SAVINGS_LEVELS), "figures": figures}
+
+
 CYCLE_SETTLEMENTS_RECENT = 20
 
 
@@ -3919,6 +3990,9 @@ async def async_get_config_entry_diagnostics(
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["savings_definitions"] = _savings_definitions_block(
+        coordinator, report["finance_days"]
+    )
     report["cycle_settlements"] = _cycle_settlements_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
     report["hold_settlements"] = _hold_settlements_block(coordinator)
