@@ -1,0 +1,270 @@
+"""Central climate switch and per-room auto switches (#3932).
+
+They are backed by ``coordinator.room_block_state`` and persisted through the
+``RoomControlStore``. They must not touch battery, boiler, EV or any control mode.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.const import DOMAIN
+from custom_components.alpha_ems_manager.ems.execution.room_block import (
+    RoomBlockState,
+    set_auto_included,
+    set_central,
+    to_payload,
+)
+from custom_components.alpha_ems_manager.entity_cleanup import (
+    remove_sensor_registry_entries,
+    remove_switch_registry_entries,
+)
+
+ROOMS = [
+    {"id": "living", "name": "Living", "airco_entity": "climate.living"},
+    {"id": "bedroom", "name": "Bedroom", "airco_entity": "climate.bedroom"},
+]
+CENTRAL = "switch.alpha_ems_automatic_climate_control"
+LIVING = "switch.alpha_ems_living_auto_control"
+BEDROOM = "switch.alpha_ems_bedroom_auto_control"
+
+
+def _key(entry: MockConfigEntry) -> str:
+    return f"alpha_ems_manager.{entry.entry_id}.room_control"
+
+
+def _seed(hass_storage: dict, entry: MockConfigEntry, state: RoomBlockState) -> None:
+    key = _key(entry)
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": to_payload(state),
+    }
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry, rooms=None) -> None:
+    if entry.entry_id not in {e.entry_id for e in hass.config_entries.async_entries()}:
+        entry.add_to_hass(hass)
+    if rooms is not None:
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, "rooms": rooms}
+        )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _switch_ids(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
+    registry = er.async_get(hass)
+    return {
+        e.entity_id
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+        if e.domain == "switch"
+    }
+
+
+# -- AC-1 ---------------------------------------------------------------------
+
+
+async def test_setup_with_rooms_creates_central_and_room_switches(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    """Rooms configured: one central and one auto switch per room (option on)."""
+    await _setup(hass, mock_config_entry, ROOMS)
+    ids = _switch_ids(hass, mock_config_entry)
+    assert {CENTRAL, LIVING, BEDROOM} <= ids
+    registry = er.async_get(hass)
+    entry_id = mock_config_entry.entry_id
+    assert registry.async_get(CENTRAL).unique_id == f"{entry_id}_climate_auto"
+    assert registry.async_get(LIVING).unique_id == f"{entry_id}_room_auto_living"
+    for entity_id in (CENTRAL, LIVING, BEDROOM):
+        assert hass.states.get(entity_id).state == "on"
+
+
+async def test_setup_without_rooms_creates_only_the_central_switch(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    """No rooms configured (option off): the static switches only."""
+    await _setup(hass, mock_config_entry)
+    ids = _switch_ids(hass, mock_config_entry)
+    assert ids == {"switch.alpha_ems_ev_charge_now", CENTRAL}
+
+
+async def test_switches_reflect_the_stored_state(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    state = set_auto_included(set_central(RoomBlockState(), False), "bedroom", False)
+    _seed(hass_storage, mock_config_entry, state)
+    await _setup(hass, mock_config_entry, ROOMS)
+    assert hass.states.get(CENTRAL).state == "off"
+    assert hass.states.get(LIVING).state == "on"
+    assert hass.states.get(BEDROOM).state == "off"
+
+
+# -- AC-2 ---------------------------------------------------------------------
+
+
+async def test_toggle_persists_and_survives_a_rebuilt_coordinator(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    await _setup(hass, mock_config_entry, ROOMS)
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": CENTRAL}, blocking=True
+    )
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": BEDROOM}, blocking=True
+    )
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.room_block_state.central_on is False
+    assert coordinator.room_block_state.rooms["bedroom"].auto_included is False
+    saved = hass_storage[_key(mock_config_entry)]["data"]
+    assert saved["central_on"] is False
+    assert saved["rooms"]["bedroom"]["auto_included"] is False
+
+    # Restart: unload, then set up again, which builds a new coordinator.
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.runtime_data is not coordinator
+    assert hass.states.get(CENTRAL).state == "off"
+    assert hass.states.get(BEDROOM).state == "off"
+    assert hass.states.get(LIVING).state == "on"
+
+    # Turning back on (lifting the exclusion) persists too.
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": BEDROOM}, blocking=True
+    )
+    assert hass_storage[_key(mock_config_entry)]["data"]["rooms"]["bedroom"][
+        "auto_included"
+    ]
+
+
+# -- AC-3 ---------------------------------------------------------------------
+
+
+def _snapshot(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
+    """Everything that carries battery, boiler, EV state or a control mode."""
+    coordinator = entry.runtime_data
+    states = {
+        s.entity_id: (s.state, dict(s.attributes))
+        for s in hass.states.async_all()
+        if s.entity_id not in (CENTRAL, LIVING, BEDROOM)
+    }
+    return {
+        "states": states,
+        "ev_charge_now": coordinator.ev_charge_now,
+        "control_mode": hass.states.get("select.alpha_ems_control_mode").state,
+        "options": dict(entry.options),
+        "data": dict(entry.data),
+    }
+
+
+async def test_central_switch_leaves_battery_boiler_ev_and_modes_untouched(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    await _setup(hass, mock_config_entry, ROOMS)
+    coordinator = mock_config_entry.runtime_data
+    before = _snapshot(hass, mock_config_entry)
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": CENTRAL}, blocking=True
+    )
+    assert coordinator.room_block_state.central_on is False
+    after_off = _snapshot(hass, mock_config_entry)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": CENTRAL}, blocking=True
+    )
+    after_on = _snapshot(hass, mock_config_entry)
+    assert after_off == before
+    assert after_on == before
+    assert before["control_mode"] in ("off", "trial", "active")
+
+
+async def test_central_switch_does_not_change_the_plan_inputs(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    """The planner inputs built from the live coordinator are the same either way."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    await _setup(hass, mock_config_entry, ROOMS)
+    coordinator = mock_config_entry.runtime_data
+    options = {**mock_config_entry.data, **mock_config_entry.options}
+
+    def inputs() -> dict[str, Any]:
+        return {
+            "boiler": ems_runner.boiler_planning_state(coordinator, options),
+            "airco": ems_runner.airco_planning_state(coordinator, options),
+            "ev_charge_now": coordinator.ev_charge_now,
+        }
+
+    before = inputs()
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": CENTRAL}, blocking=True
+    )
+    assert inputs() == before
+
+
+# -- AC-4 ---------------------------------------------------------------------
+
+
+def _register(hass, entry, domain, unique_id, name):
+    return (
+        er.async_get(hass)
+        .async_get_or_create(
+            domain,
+            DOMAIN,
+            unique_id,
+            config_entry=entry,
+            suggested_object_id=name,
+        )
+        .entity_id
+    )
+
+
+async def test_remove_switch_registry_entries_is_scoped(hass: HomeAssistant):
+    one = MockConfigEntry(domain=DOMAIN, title="one")
+    two = MockConfigEntry(domain=DOMAIN, title="two")
+    one.add_to_hass(hass)
+    two.add_to_hass(hass)
+    gone = _register(hass, one, "switch", f"{one.entry_id}_room_auto_gone", "gone")
+    kept_room = _register(hass, one, "switch", f"{one.entry_id}_room_auto_kept", "kept")
+    other_switch = _register(hass, one, "switch", f"{one.entry_id}_ev_charge_now", "ev")
+    sensor = _register(hass, one, "sensor", f"{one.entry_id}_room_auto_gone", "s")
+    other_entry = _register(
+        hass, two, "switch", f"{two.entry_id}_room_auto_gone", "gone_two"
+    )
+    registry = er.async_get(hass)
+
+    remove_switch_registry_entries(hass, one, ("room_auto_gone",))
+    assert registry.async_get(gone) is None
+    for entity_id in (kept_room, other_switch, sensor, other_entry):
+        assert registry.async_get(entity_id) is not None
+
+    # The sensor helper keeps ignoring switches.
+    remove_sensor_registry_entries(hass, one, ("room_auto_kept",))
+    assert registry.async_get(kept_room) is not None
+    remove_switch_registry_entries(hass, one, ())
+    assert registry.async_get(other_switch) is not None
+
+
+async def test_setup_drops_the_switch_of_a_room_that_is_no_longer_configured(
+    hass, mock_config_entry, source_entities, hass_storage
+):
+    mock_config_entry.add_to_hass(hass)
+    stale = _register(
+        hass,
+        mock_config_entry,
+        "switch",
+        f"{mock_config_entry.entry_id}_room_auto_removed",
+        "removed",
+    )
+    await _setup(hass, mock_config_entry, ROOMS)
+    registry = er.async_get(hass)
+    assert registry.async_get(stale) is None
+    assert registry.async_get(LIVING) is not None
+    assert registry.async_get(BEDROOM) is not None
+    assert registry.async_get(CENTRAL) is not None
