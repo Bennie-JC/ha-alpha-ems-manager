@@ -473,6 +473,8 @@ Het bovenliggende blok `savings_definitions` toont elk besparingscijfer van de s
 
 `finance_days.baseline_meter_basis_by_day` koppelt elke verzegelde dag aan de meterbasis van de baseline zonder batterij: `p1` (de P1-meter) voor dagen die na de wijziging zijn verzegeld, `null` voor eerdere dagen.
 
+`finance_days.planned_cost_by_day` toont per verzegelde dag `planned_net_cost_eur`, `planned_cost_reason` (`null` als de dag een waarde heeft, anders de opgeslagen reden, bijvoorbeeld `regret_not_stored`, `no_issued_plan` of de naam van een uitzonderingstype zoals `RuntimeError`; `unrecorded` als de rij geen reden heeft) en `issued_plan` (`state`: `present`, `no_quarters`, `no_plans_section`, `no_evidence_day` of `evidence_store_unavailable`, en het aantal `quarters` met een geplande accuwaarde). `finance_days.planned_cost_reason_counts` telt de dagen per reden (`has_value` voor dagen met een waarde). Alleen diagnose: er verandert geen opgeslagen waarde.
+
 `finance_days.recurring_faults` markeert uitvoeringsfouten die terugkomen:
 
 | Veld | Betekenis |

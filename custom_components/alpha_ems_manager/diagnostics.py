@@ -2766,6 +2766,76 @@ def _unsealed_finance_days_detail(coordinator: Any) -> dict[str, Any]:
     return detail
 
 
+def _issued_plan_state(coordinator: Any, day: Any) -> dict[str, Any]:
+    """What the regret step finds in the stored ``plans`` section of ``day``.
+
+    ``state`` is ``present`` (with the count of quarters holding a planned
+    battery value), ``no_quarters``, ``no_plans_section``, ``no_evidence_day`` or
+    ``evidence_store_unavailable``. Read-only and total.
+    """
+    store = getattr(coordinator, "evidence_store", None)
+    if store is None:
+        return {"state": "evidence_store_unavailable", "quarters": None}
+    try:
+        sections = store.get_day(str(day))
+    except Exception:
+        return {"state": "evidence_store_unavailable", "quarters": None}
+    if not isinstance(sections, dict):
+        return {"state": "no_evidence_day", "quarters": None}
+    plans = sections.get("plans")
+    if not isinstance(plans, dict):
+        return {"state": "no_plans_section", "quarters": None}
+    quarters = plans.get("quarters")
+    count = (
+        sum(
+            1
+            for entry in quarters.values()
+            if isinstance(entry, dict)
+            and isinstance(entry.get("planned_battery_kwh"), dict)
+            and entry["planned_battery_kwh"].get("value") is not None
+        )
+        if isinstance(quarters, dict)
+        else 0
+    )
+    return {"state": "present" if count else "no_quarters", "quarters": count}
+
+
+def _planned_cost_diagnosis(
+    coordinator: Any, rows: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Per sealed day why ``planned_net_cost_eur`` is or is not set, plus counts.
+
+    ``planned_cost_reason`` is ``None`` when the day has a value, else the stored
+    reason (``unrecorded`` when the row holds none). The counts key is the reason,
+    or ``has_value``. Each entry also carries the issued-plan state the regret
+    step reads. Read-only; changes no stored figure.
+    """
+    per_day: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for row in rows:
+        value = row.get("planned_net_cost_eur")
+        reasons = row.get("reasons")
+        reason = None
+        if value is None:
+            stored = (
+                reasons.get("planned_net_cost_eur")
+                if isinstance(reasons, dict)
+                else None
+            )
+            reason = str(stored) if stored else "unrecorded"
+        key = reason or "has_value"
+        counts[key] = counts.get(key, 0) + 1
+        per_day.append(
+            {
+                "day": row.get("date"),
+                "planned_net_cost_eur": value,
+                "planned_cost_reason": reason,
+                "issued_plan": _issued_plan_state(coordinator, row.get("date")),
+            }
+        )
+    return per_day, counts
+
+
 def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     """The stored finance day rows and their week/month/year/version sums.
 
@@ -2782,6 +2852,8 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
         "recurring_faults": recurring_faults([]),
+        "planned_cost_by_day": [],
+        "planned_cost_reason_counts": {},
     }
     report_fn = getattr(coordinator, "_seal_pass_report", None)
     if callable(report_fn):
@@ -2812,6 +2884,9 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         block.update(_unsealed_finance_days_detail(coordinator))
         return block
     block["rows"] = rows
+    block["planned_cost_by_day"], block["planned_cost_reason_counts"] = (
+        _planned_cost_diagnosis(coordinator, rows)
+    )
     decoded = [d for d in map(decode_finance_row, rows) if d is not None]
     block["aggregates"] = {
         by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY

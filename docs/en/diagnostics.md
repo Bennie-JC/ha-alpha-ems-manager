@@ -470,6 +470,8 @@ The top-level `savings_definitions` block lists every savings figure of the sens
 
 `finance_days.baseline_meter_basis_by_day` maps each sealed day to the meter basis of its no-battery baseline: `p1` (the P1 meter) for days sealed after the change, `null` for earlier days.
 
+`finance_days.planned_cost_by_day` lists per sealed day `planned_net_cost_eur`, `planned_cost_reason` (`null` when the day has a value, otherwise the stored reason, for example `regret_not_stored`, `no_issued_plan` or an exception type name such as `RuntimeError`; `unrecorded` when the row holds none) and `issued_plan` (`state`: `present`, `no_quarters`, `no_plans_section`, `no_evidence_day` or `evidence_store_unavailable`, and the number of `quarters` with a planned battery value). `finance_days.planned_cost_reason_counts` counts the days per reason (`has_value` for days with a value). Diagnostic only: no stored figure changes.
+
 `finance_days.recurring_faults` flags execution fault causes that come back:
 
 | Field | Meaning |

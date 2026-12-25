@@ -1081,3 +1081,58 @@ def test_planned_cost_gets_the_stored_reason_when_no_plan_was_issued() -> None:
     row = _split_row(coord)
     assert row["planned_net_cost_eur"] is None
     assert row["reasons"]["planned_net_cost_eur"] == "no_issued_plan"
+
+
+def _planned_diag(coord: Any) -> dict[str, Any]:
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    block = _finance_days_block(coord)
+    return block["planned_cost_by_day"][0], block["planned_cost_reason_counts"]
+
+
+def test_planned_cost_diagnosis_issued_plan_present_shows_the_value() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _reseal_without_plan(coord)
+    day, counts = _planned_diag(coord)
+    assert day["planned_cost_reason"] == "regret_not_stored"
+    assert day["issued_plan"] == {"state": "present", "quarters": 6}
+    assert counts == {"regret_not_stored": 1}
+    _run(coord)
+    day, counts = _planned_diag(coord)
+    assert day["planned_net_cost_eur"] is not None
+    assert day["planned_cost_reason"] is None
+    assert counts == {"has_value": 1}
+    assert "planned_net_cost_eur" not in _split_row(coord)["reasons"]
+
+
+def test_planned_cost_diagnosis_no_issued_plan_shows_the_stored_reason() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {}}))
+    _reseal_without_plan(coord)
+    _run(coord)
+    assert _split_row(coord)["reasons"]["planned_net_cost_eur"] == "no_issued_plan"
+    day, counts = _planned_diag(coord)
+    assert day["planned_net_cost_eur"] is None
+    assert day["planned_cost_reason"] == "no_issued_plan"
+    assert day["issued_plan"]["state"] == "no_plans_section"
+    assert counts == {"no_issued_plan": 1}
+
+
+def test_planned_cost_diagnosis_regret_exception_shows_the_type_name() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}}))
+    _reseal_without_plan(coord)
+    with patch.object(missed_mod, "replay_issued", side_effect=RuntimeError("boom")):
+        _run(coord)
+    assert _split_row(coord)["reasons"]["planned_net_cost_eur"] == "RuntimeError"
+    day, counts = _planned_diag(coord)
+    assert day["planned_net_cost_eur"] is None
+    assert day["planned_cost_reason"] == "RuntimeError"
+    assert day["issued_plan"]["state"] == "present"
+    assert counts == {"RuntimeError": 1}
+
+
+def test_planned_cost_diagnosis_does_not_change_the_stored_row() -> None:
+    coord = _finance_coord(_Evidence({DAY.isoformat(): {}}))
+    _reseal_without_plan(coord)
+    before = repr(_split_row(coord))
+    _planned_diag(coord)
+    assert repr(_split_row(coord)) == before
