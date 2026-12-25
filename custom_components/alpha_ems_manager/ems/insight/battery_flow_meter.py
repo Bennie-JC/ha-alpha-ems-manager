@@ -56,8 +56,15 @@ class MeasuredQuarter:
 class BatteryFlowMeter:
     """Integrates battery charge and discharge power per quarter."""
 
-    def __init__(self, tz: tzinfo) -> None:
-        """Initialise the meter labelling quarters in timezone ``tz``."""
+    def __init__(self, tz: tzinfo, source_entity_id: str | None = None) -> None:
+        """Initialise the meter labelling quarters in timezone ``tz``.
+
+        ``source_entity_id`` names the sensor that feeds the meter; it is only
+        reported by ``source()``.
+        """
+        self._source_entity_id = source_entity_id
+        self.last_sample_w: float | None = None
+        self.last_sample_at: datetime | None = None
         self._charge = QuarterAccumulator(tz, sanitizer=sanitize_load_w)
         self._discharge = QuarterAccumulator(tz, sanitizer=sanitize_load_w)
         self._closed: dict[datetime, MeasuredQuarter] = {}
@@ -67,6 +74,10 @@ class BatteryFlowMeter:
     ) -> None:
         """Feed one reading; positive power charges, negative discharges."""
         power = power_w_charge_positive
+        if isinstance(power, int | float) and not isinstance(power, bool):
+            # The value the meter received (already noise-floored by the feeder).
+            self.last_sample_w = float(power)
+            self.last_sample_at = moment
         charge_w = None if power is None else max(0.0, power)
         discharge_w = None if power is None else max(0.0, -power)
         charged = {r.start_utc: r for r in self._charge.add_sample(moment, charge_w)}
@@ -76,6 +87,14 @@ class BatteryFlowMeter:
         for start in sorted(charged.keys() | discharged.keys()):
             self._closed[start] = _merge(charged.get(start), discharged.get(start))
         self._prune(moment)
+
+    def source(self) -> tuple[str | None, float | None, datetime | None]:
+        """Return ``(entity_id, last_value_w, last_value_at)``; None when unknown.
+
+        The last sample is the last one the meter received, which can be later
+        than the end of the quarter being resolved.
+        """
+        return (self._source_entity_id, self.last_sample_w, self.last_sample_at)
 
     def closed_quarter(self, start_utc: datetime) -> MeasuredQuarter | None:
         """Return the closed quarter starting at ``start_utc``, if kept."""

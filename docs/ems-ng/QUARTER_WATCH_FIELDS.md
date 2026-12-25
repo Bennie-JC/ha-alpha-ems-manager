@@ -103,6 +103,9 @@ separate and unchanged.
 | `quarters[].measured_source` | text | `counter` when both optional battery energy counters are configured and give a valid delta between the quarter boundaries (preferred); `integrated` when the values are the flow meter's integrated quarter; null when unmeasured. |
 | `quarters[].counter_reason` | text | Why a configured counter delta was not used and the integrated value was taken instead: `counter_reset` (negative delta) or `counter_missing` (a counter unavailable or no boundary reading); null otherwise and when no counters are configured. |
 | `quarters[].measured_reason` | text | Why the measured values are null: `no_meter` (no flow meter), `no_samples` (the meter still holds no closed quarter `MAX_SAMPLE_GAP_SECONDS` after the quarter end) or `low_coverage` (coverage below `MIN_QUARTER_COVERAGE`, for example after a gap over 300 s); null when measured. |
+| `quarters[].source_entity_id` | text | Entity id of the battery power sensor that feeds the flow meter; set only when `measured_reason` is set, else null (also null when unknown). |
+| `quarters[].last_value` | W | Last battery power value (noise-floored, charge positive) the meter received from that sensor; set only with `measured_reason`, else null. It can be later than the quarter end when the quarter resolves late. |
+| `quarters[].last_value_at` | ISO time (UTC) | Time of that last value; set only with `measured_reason`, else null. |
 | `quarters[].measured_coverage` | 0..1 | Coverage of the meter quarter; null when the meter did not hold it. |
 
 A closed quarter is resolved lazily: the runner keeps it pending until the flow

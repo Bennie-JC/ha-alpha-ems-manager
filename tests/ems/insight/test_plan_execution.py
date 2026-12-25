@@ -1081,3 +1081,24 @@ def test_hold_leak_keeps_at_most_seven_days_and_96_quarters() -> None:
     trace._hold_leaks[T0.date()] = [{"kwh_lost": 0.1}] * 96
     _leak(trace=trace)
     assert trace.hold_leak()["days"][T0.date().isoformat()]["count"] == 96
+
+
+def test_resolve_stores_source_info_and_defaults_to_none() -> None:
+    t0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    trace = PlanExecutionTrace()
+    trace.plan(t0, 0.5)
+    trace.sample(t0, 0.0, 1000.0)
+    trace.sample(t0 + timedelta(minutes=15), 0.0, 1000.0)
+    plain = trace.resolve(t0, None, None, None, "low_coverage", 0.1)
+    assert plain is not None
+    assert (plain.source_entity_id, plain.last_value, plain.last_value_at) == (
+        None,
+        None,
+        None,
+    )
+    last_at = t0 + timedelta(minutes=20)
+    info = ("sensor.battery_power_placeholder", -42.0, last_at)
+    resolved = trace.resolve(t0, None, None, None, "low_coverage", 0.1, None, None, info)
+    assert resolved is not None
+    assert resolved.source_entity_id == "sensor.battery_power_placeholder"
+    assert resolved.last_value == -42.0 and resolved.last_value_at == last_at

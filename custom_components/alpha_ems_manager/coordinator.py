@@ -4690,10 +4690,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Day-scoped measurement of charge and discharge per quarter, fed from
         # every ``_sample``. Deliberately not reset with the execution run.
         self.battery_flow_meter = (
-            BatteryFlowMeter(tz) if self.config.battery_power_entity else None
+            BatteryFlowMeter(tz, self.config.battery_power_entity)
+            if self.config.battery_power_entity
+            else None
         )
         self.raw_battery_flow_meter = (
-            BatteryFlowMeter(tz) if self.config.battery_power_entity else None
+            BatteryFlowMeter(tz, self.config.battery_power_entity)
+            if self.config.battery_power_entity
+            else None
         )
 
         # Home Assistant has not necessarily finished starting when this entry is

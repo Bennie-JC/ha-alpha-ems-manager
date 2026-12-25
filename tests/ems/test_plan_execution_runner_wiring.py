@@ -357,3 +357,27 @@ def test_3278_executing_the_modelled_energy_leaves_no_gap(monkeypatch) -> None:
     assert summary["quarters"] == 1
     assert summary["mean_abs_deviation_kwh"] <= 0.01
     assert abs(summary["mean_signed_bias_kwh"]) <= 0.01
+
+
+def test_resolved_quarter_carries_the_meter_source_info() -> None:
+    """The runner passes the meter's source() on; no meter gives None."""
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    coord.battery_flow_meter = BatteryFlowMeter(
+        SLOT.tzinfo, "sensor.battery_power_placeholder"
+    )
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    for minute in (8, 14, 16, 19, 20):
+        runner.feed_net_return(coord, SLOT + timedelta(minutes=minute), _view())
+    trace = runner.plan_execution.traces[-1]
+    assert trace.measured_reason == "no_samples"
+    assert trace.source_entity_id == "sensor.battery_power_placeholder"
+    assert trace.last_value is None and trace.last_value_at is None
+
+
+def test_no_meter_quarter_has_no_source_info() -> None:
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    trace = _feed_quarter(coord, runner, 40.0)
+    assert trace.source_entity_id is None and trace.last_value is None
