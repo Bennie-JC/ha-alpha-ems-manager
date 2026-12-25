@@ -145,9 +145,11 @@ Eén extra sensor combineert ze: `sensor.alpha_ems_ev_status` toont `no_car`, `w
 `planned`, `charging`, `target_reached` of `fault`, met geplande start, verwacht einde,
 benodigde energie en verwachte kosten als attributen. Een storing toont haar reden, ook de
 terugval op het minimumdoel als de SoC van de auto niet te lezen is. In de modus `shadow`
-toont de sensor alleen het plan en doet hij geen serviceaanroep.
+toont de sensor alleen het plan en doet hij geen serviceaanroep. Hij is nooit onbekend: hij
+toont `not_configured` zolang plannen uit staat en `no_plan` zolang plannen aan staat maar
+er nog geen plan is (de eerste ronde na een herstart, of een mislukte EV-planronde).
 
-Ze zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
+De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 [dashboardpagina](dashboard.md).
 
 ---

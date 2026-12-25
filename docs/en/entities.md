@@ -378,8 +378,10 @@ Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 
 One combined status of EV charging: `no_car`, `waiting` (for a cheap moment), `planned`
 (charging planned, the charger has not started yet), `charging` (the charger reports a
-running session), `target_reached` or `fault` (a block or fault). It is always created and
-unknown while there is no EV plan. **Attributes:** `reason` (the raw reason code; for
+running session), `target_reached`, `fault` (a block or fault), `not_configured` (EV
+planning is off) or `no_plan` (planning is on but there is no plan yet: the first cycle after a restart, or a
+failed EV planning cycle). It is always created and never unknown. **Attributes:**
+`reason` (the raw reason code; `not_configured` or `no_ev_plan` without a plan; for
 `fault` the block or the failed write, for example `awaiting_authorization`, `capped` or
 `soc_unavailable`), `soc_fallback` (true when the reason is an unreadable, stale or
 implausible SoC and the plan uses the minimum target), `planned_start`, `expected_end`,
