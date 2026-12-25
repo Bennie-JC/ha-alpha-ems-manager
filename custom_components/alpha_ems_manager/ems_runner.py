@@ -184,7 +184,7 @@ from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
 from .ems.ev.limits import max_deliverable_kwh
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
-from .ems.ev.plan_compare import plan_snapshot_from_side
+from .ems.ev.plan_compare import plan_snapshot_from_side, session_actual_cost
 from .ems.ev.plan_view import (
     NEED_SOURCE_ENERGY_OPTION,
     EvPlanView,
@@ -312,9 +312,12 @@ from .ems.insight.decision_text import (
     with_multiday_tradeoff,
 )
 from .ems.insight.ev_metrics import (
+    ACTUAL_NO_EV_SPEC,
+    ACTUAL_RECOGNITION_NOT_OK,
     EvStep,
     EvWeek,
     actual_session_charge_basis,
+    ev_session_shadow_row,
     merge_steps,
     newest_session_power_profile,
     price_plan_kw,
@@ -349,7 +352,12 @@ from .ems.insight.recovery_label import (
     classify_recovery,
 )
 from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
-from .ems.insight.shadow_log import COMPONENT_BOILER, COMPONENT_CLIMATE, quarter_minutes
+from .ems.insight.shadow_log import (
+    COMPONENT_BOILER,
+    COMPONENT_CLIMATE,
+    COMPONENT_EV,
+    quarter_minutes,
+)
 from .ems.insight.shadow_log import build_row as build_shadow_row
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
@@ -5214,6 +5222,7 @@ class ShadowRunner:
             self.evidence_quarters_recorded += 1
             self._record_shadow_boiler_row(coordinator, trace, tz)
             self._record_shadow_climate_rows(coordinator, trace, tz)
+            self._record_shadow_ev_rows(coordinator)
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
@@ -5326,6 +5335,38 @@ class ShadowRunner:
         if value is None or previous is None or value < previous:
             return None, "no_measured_series"
         return value - previous, "no_measured_series"
+
+    @staticmethod
+    def _record_shadow_ev_rows(coordinator: Any) -> None:
+        """Put one planned-versus-measured EV row per closed session (never raises).
+
+        Keyed by the quarter of the session start; a session already in the log
+        is skipped, so repeated calls add no duplicate.
+        """
+        try:
+            log = getattr(coordinator, "shadow_log_store", None)
+            if log is None:
+                return
+            history = getattr(coordinator, "price_history", None)
+            prices = history if isinstance(history, Mapping) else None
+            known = {(r["q"], r["c"]) for r in log.rows}
+            for session in getattr(coordinator, "ev_sessions", None) or []:
+                start = getattr(session, "start", None)
+                if not isinstance(start, datetime) or start.tzinfo is None:
+                    continue
+                if getattr(session, "run_end", None) is None:
+                    continue
+                slot = start.replace(
+                    minute=start.minute - start.minute % 15, second=0, microsecond=0
+                )
+                if (quarter_minutes(slot), COMPONENT_EV) in known:
+                    continue
+                cost, basis = session_actual_cost(session, prices)
+                row = ev_session_shadow_row(session, cost, basis)
+                if row is not None and log.put(row):
+                    known.add((row["q"], row["c"]))
+        except Exception:
+            _LOGGER.debug("Shadow EV rows failed", exc_info=True)
 
     def _fill_history_gaps(self, store: Any, trace: Any, day: str, tz: Any) -> None:
         """Give every elapsed quarter a history row; never overwrite one.
@@ -6907,7 +6948,12 @@ class ShadowRunner:
         ``status=failed`` on ``shadow_joint`` and nothing else.
         """
         if not self.recognition_ok:
-            self.shadow_joint = sj.skipped(sj.REASON_RECOGNITION_NOT_OK)
+            self.shadow_joint = replace(
+                sj.skipped(sj.REASON_RECOGNITION_NOT_OK),
+                actual=self._skipped_actual(
+                    coordinator, now, ACTUAL_RECOGNITION_NOT_OK
+                ),
+            )
             return
         try:
             spec, rows, limit, source, ev_reason = self._shadow_joint_spec(
@@ -6919,6 +6965,7 @@ class ShadowRunner:
                     ev_reason=ev_reason or None,
                     import_limit_kw=limit,
                     import_limit_source=sj.limit_source(limit),
+                    actual=self._skipped_actual(coordinator, now, ACTUAL_NO_EV_SPEC),
                 )
                 return
             phase_limit = phase_limit_from_amps(
@@ -6972,6 +7019,12 @@ class ShadowRunner:
             )
         except Exception:  # a diagnostic never stops planning
             _LOGGER.debug("executed import check failed", exc_info=True)
+
+    def _skipped_actual(
+        self, coordinator: Any, now: datetime, skip_reason: str
+    ) -> dict[str, Any]:
+        """Measured charge for a skipped joint; the skip reason when unreadable."""
+        return self._shadow_actual(coordinator, now) or {"unknown_reason": skip_reason}
 
     @staticmethod
     def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:

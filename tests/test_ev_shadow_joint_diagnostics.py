@@ -360,7 +360,14 @@ def test_block_actual_cost_unknown_keeps_kwh_and_has_no_reason() -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["no_energy_counter", "power_sensor_stale", "no_session"]
+    "reason",
+    [
+        "no_energy_counter",
+        "power_sensor_stale",
+        "no_session",
+        "no_ev_spec",
+        "recognition_not_ok",
+    ],
 )
 def test_block_actual_null_carries_its_reason(reason) -> None:
     block = shadow_joint_block(
