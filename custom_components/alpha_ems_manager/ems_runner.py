@@ -4277,9 +4277,11 @@ class ShadowRunner:
         meter = getattr(coordinator, "battery_flow_meter", None)
         keep: list[Any] = []
         for entry in self.pending_quarters:
+            source_info = None
             if not isinstance(meter, BatteryFlowMeter):
                 measured = no_meter_measurement()
             else:
+                source_info = meter.source()
                 held = meter.closed_quarter(entry.slot_start)
                 deadline = (
                     entry.slot_start
@@ -4311,6 +4313,7 @@ class ShadowRunner:
                 measured.coverage,
                 measured.abs_kw,
                 measured.counter_reason,
+                source_info,
             )
             if trace is None:
                 continue

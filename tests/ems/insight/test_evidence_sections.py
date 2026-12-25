@@ -219,6 +219,9 @@ HISTORY_FIELDS = {
     "measured_battery_kwh",
     "measured_source",
     "measured_reason",
+    "source_entity_id",
+    "last_value",
+    "last_value_at",
     "counter_reason",
     "measured_coverage",
     "soc_start_pct",
@@ -655,3 +658,46 @@ def test_charge_codes_unchanged_next_to_hold_leak() -> None:
         planned_action="lp", planned_battery_kwh=0.87, measured_battery_kwh=-0.15
     )
     assert execution_entry(charge)["execution_gap"] == "discharged_instead"
+
+
+_SRC = {
+    "source_entity_id": "sensor.battery_power_placeholder",
+    "last_value": -1234.0,
+    "last_value_at": T0 + timedelta(minutes=20),
+}
+
+
+@pytest.mark.parametrize("reason", ["low_coverage", "no_samples"])
+def test_unmeasured_quarter_names_the_source_sensor_and_last_value(reason) -> None:
+    trace = _trace(
+        measured_battery_kwh=None,
+        measured_battery_kw=None,
+        measured_reason=reason,
+        **_SRC,
+    )
+    row = history_entry(trace)
+    assert row["measured_reason"] == reason
+    assert row["source_entity_id"] == "sensor.battery_power_placeholder"
+    assert row["last_value"] == -1234.0
+    assert row["last_value_at"] == (T0 + timedelta(minutes=20)).isoformat()
+
+
+def test_no_samples_default_reason_also_names_the_source() -> None:
+    row = history_entry(_trace(measured_battery_kwh=None, measured_reason=None, **_SRC))
+    assert row["measured_reason"] == "no_samples"
+    assert row["source_entity_id"] == "sensor.battery_power_placeholder"
+
+
+def test_measured_quarter_carries_the_source_keys_as_none() -> None:
+    row = history_entry(_trace(measured_reason=None, **_SRC))
+    assert row["measured_reason"] is None
+    assert row["source_entity_id"] is None
+    assert row["last_value"] is None and row["last_value_at"] is None
+
+
+def test_unmeasured_quarter_without_source_info_is_none_not_invented() -> None:
+    row = history_entry(_trace(measured_battery_kwh=None, measured_reason="no_meter"))
+    assert row["source_entity_id"] is None and row["last_value"] is None
+    assert row["last_value_at"] is None
+    gap = no_trace_history_entry(T0)
+    assert gap["source_entity_id"] is None and gap["last_value_at"] is None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -206,7 +207,11 @@ def test_both_orders_resolve_the_same_value_from_the_meter(meter_first) -> None:
 def test_both_orders_give_identical_traces() -> None:
     first, _ = _metered_quarter(True)
     after, _ = _metered_quarter(False)
-    assert first.plan_execution.traces[-1] == after.plan_execution.traces[-1]
+    # The meter's last sample depends on when the quarter resolved (documented).
+    no_source = {"last_value": None, "last_value_at": None}
+    assert replace(first.plan_execution.traces[-1], **no_source) == replace(
+        after.plan_execution.traces[-1], **no_source
+    )
 
 
 @pytest.mark.parametrize("meter_first", [True, False])
@@ -357,3 +362,49 @@ def test_3278_executing_the_modelled_energy_leaves_no_gap(monkeypatch) -> None:
     assert summary["quarters"] == 1
     assert summary["mean_abs_deviation_kwh"] <= 0.01
     assert abs(summary["mean_signed_bias_kwh"]) <= 0.01
+
+
+def test_resolved_quarter_carries_the_meter_source_info() -> None:
+    """The runner puts the meter's real source() on the resolved trace."""
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo, "sensor.battery_power_placeholder")
+    coord.battery_flow_meter = meter
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    for minute in range(15):
+        moment = SLOT + timedelta(minutes=minute)
+        meter.add_sample(moment, -8000.0)
+        runner.feed_net_return(coord, moment, _view())
+    boundary = SLOT + timedelta(minutes=15)
+    meter.add_sample(boundary, -7500.0)
+    runner.feed_net_return(coord, boundary, _view())
+    trace = runner.plan_execution.traces[-1]
+    assert trace.slot_start == SLOT
+    assert trace.measured_reason is None
+    assert trace.source_entity_id == "sensor.battery_power_placeholder"
+    assert trace.last_value == -7500.0
+    assert trace.last_value_at == boundary
+
+
+def test_unfed_meter_quarter_keeps_entity_id_and_no_value() -> None:
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    coord.battery_flow_meter = BatteryFlowMeter(
+        SLOT.tzinfo, "sensor.battery_power_placeholder"
+    )
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    for minute in (8, 14, 16, 19, 20):
+        runner.feed_net_return(coord, SLOT + timedelta(minutes=minute), _view())
+    trace = runner.plan_execution.traces[-1]
+    assert trace.measured_reason == "no_samples"
+    assert trace.source_entity_id == "sensor.battery_power_placeholder"
+    assert trace.last_value is None and trace.last_value_at is None
+
+
+def test_no_meter_quarter_has_no_source_info() -> None:
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    trace = _feed_quarter(coord, runner, 40.0)
+    assert trace.source_entity_id is None and trace.last_value is None
