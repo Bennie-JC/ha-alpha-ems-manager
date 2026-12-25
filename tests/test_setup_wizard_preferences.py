@@ -417,3 +417,26 @@ async def test_options_supplier_dropdowns_show_labels_sorted_by_label(
             )
         keys = [(o["label"], o["value"]) for o in options]
         assert keys == sorted(keys)
+
+
+async def test_ev_energy_is_optional_in_the_wizard(hass) -> None:
+    """The fallback energy serialises with a suggestion; leaving it out is safe."""
+    import voluptuous_serialize
+    from homeassistant.helpers.json import json_dumps
+
+    result = await _to_supplier(hass, "grid", "ev")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    energy = next(f for f in fields if f["name"] == CONF_EV_REQUIRED_ENERGY_KWH)
+    assert energy["optional"] is True
+    assert energy["description"]["suggested_value"] == 10.0
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_EV_DEPARTURE_TIME: "07:00:00"}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_EV_REQUIRED_ENERGY_KWH not in result["data"]
+    assert result["data"][CONF_EV_DEPARTURE_TIME] == "07:00:00"

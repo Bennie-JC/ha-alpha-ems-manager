@@ -1269,6 +1269,22 @@ def _ev_schema(
     never starts anything by accident. The charger entity is optional.
     """
     hints = suggestions or {}
+    # The energy is only a fallback for a car without a SoC sensor: with a SoC
+    # entity linked the field is hidden (merge_options keeps the stored value).
+    energy_field: dict[Any, Any] = {}
+    if not current(CONF_EV_SOC_ENTITY, None):
+        energy_field[
+            vol.Optional(
+                CONF_EV_REQUIRED_ENERGY_KWH,
+                description={
+                    "suggested_value": current(
+                        CONF_EV_REQUIRED_ENERGY_KWH, DEFAULT_EV_REQUIRED_ENERGY_KWH
+                    )
+                },
+            )
+        ] = _number_selector(
+            minimum=0.0, maximum=MAX_EV_REQUIRED_ENERGY_KWH, step=0.5, unit="kWh"
+        )
     return vol.Schema(
         {
             vol.Required(
@@ -1298,14 +1314,7 @@ def _ev_schema(
                 CONF_EV_DEPARTURE_TIME,
                 default=current(CONF_EV_DEPARTURE_TIME, DEFAULT_EV_DEPARTURE_TIME),
             ): selector.TimeSelector(),
-            vol.Required(
-                CONF_EV_REQUIRED_ENERGY_KWH,
-                default=current(
-                    CONF_EV_REQUIRED_ENERGY_KWH, DEFAULT_EV_REQUIRED_ENERGY_KWH
-                ),
-            ): _number_selector(
-                minimum=0.0, maximum=MAX_EV_REQUIRED_ENERGY_KWH, step=0.5, unit="kWh"
-            ),
+            **energy_field,
             vol.Required(
                 CONF_EV_POWER_MIN_W,
                 default=current(CONF_EV_POWER_MIN_W, DEFAULT_EV_POWER_MIN_W),
@@ -2734,11 +2743,13 @@ def _preferences_schema(
             )
         ] = selector.TimeSelector()
         fields[
-            vol.Required(
+            vol.Optional(
                 CONF_EV_REQUIRED_ENERGY_KWH,
-                default=stored(
-                    CONF_EV_REQUIRED_ENERGY_KWH, DEFAULT_EV_REQUIRED_ENERGY_KWH
-                ),
+                description={
+                    "suggested_value": stored(
+                        CONF_EV_REQUIRED_ENERGY_KWH, DEFAULT_EV_REQUIRED_ENERGY_KWH
+                    )
+                },
             )
         ] = _number_selector(
             minimum=0.0, maximum=MAX_EV_REQUIRED_ENERGY_KWH, step=0.5, unit="kWh"
@@ -2961,7 +2972,7 @@ def _preference_data(present: set[str], user_input: dict[str, Any]) -> dict[str,
         name = str(key)
         if name == _SAVINGS_COMFORT:
             data[CONF_STEERING] = steering_for_slider(float(user_input[name]))
-        else:
+        elif name in user_input:
             data[name] = user_input[name]
     return data
 
