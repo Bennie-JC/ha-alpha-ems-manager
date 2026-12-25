@@ -152,6 +152,19 @@ Ze zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 - **Conflicten.** Laadt de lader terwijl er geen lading gepland was, of wijzigt iemand hem
   met de hand, dan schrijft Alpha EMS er niet overheen. Na een externe wijziging geeft het 4
   uur voorrang.
+- **Een sessie die al loopt.** Laadt de auto al als Alpha EMS hem voor het eerst ziet (of na
+  een herstart) en heeft Alpha EMS zelf geen limiet op de lader staan, dan wordt de sessie
+  **ongemoeid gelaten** (`session_left_running`, er wordt niets geschreven). Pas als het plan
+  een andere limiet wil dan de lader toont, en de eigenaarspoort een schrijfactie toestaat,
+  wordt de sessie **overgenomen** (`session_adopted`) en wordt één schrijfactie verstuurd.
+  Een sessie die Alpha EMS zelf startte wordt nooit als overgenomen gemeld. Kan de
+  laderlimiet niet worden gelezen, dan blijft de sessie ongemoeid. De keuze staat in de
+  diagnostiek als `ev_write.session` (`decision`: `none`, `left_running` of `adopted`, plus
+  `since`); ze leeft alleen in het geheugen. In de schaduwfase wordt ze gemeld maar niets
+  verstuurd.
+- **Wachten op autorisatie.** Een auto waarvan de lader `awaiting_authorization` meldt,
+  telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization` en er
+  wordt niets geschreven.
 - **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
   en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van
