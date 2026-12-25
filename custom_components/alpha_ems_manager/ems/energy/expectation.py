@@ -38,7 +38,10 @@ _CATEGORY = {
 
 
 def _category(key: str) -> str:
-    return _CATEGORY.get(key.lower(), "other")
+    low = key.lower()
+    if low.startswith("airco_") and low[6:].isdigit():
+        return "airco"
+    return _CATEGORY.get(low, "other")
 
 
 @dataclass(frozen=True)

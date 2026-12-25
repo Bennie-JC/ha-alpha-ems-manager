@@ -151,6 +151,10 @@ class AircoInputs:
     cop_cooling: CopParams | None = None
     # Solar gain: degrees C per step at peak PV; runtime default, nothing sets it.
     solar_gain_c_per_step: float = 0.0
+    # Comfort band: one value (scalar) or one per step; ``None`` keeps the
+    # ``AircoLoad`` default band (20-24 C).
+    t_min_c: float | tuple[float, ...] | None = None
+    t_max_c: float | tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -253,6 +257,8 @@ class BridgeSnapshot:
     airco: AircoInputs | None = None
     # Every airco unit; when set it takes the place of ``airco`` (one load each).
     aircos: tuple[AircoInputs, ...] = ()
+    # Room id per entry of ``aircos`` (same order); empty without rooms.
+    airco_room_ids: tuple[str, ...] = ()
     # Shadow-only boiler input; None (default) means no boiler.
     boiler: BoilerInputs | None = None
     # Aligned with ``import_prices``: True for a quarter filled from the local
@@ -1265,6 +1271,21 @@ def _airco_load(
         cop["cop_heating_params"] = airco.cop_heating
     if airco.cop_cooling is not None:
         cop["cop_cooling_params"] = airco.cop_cooling
+    band: dict[str, Any] = {}
+    lows, highs = airco.t_min_c, airco.t_max_c
+    if lows is not None and highs is not None:
+        if isinstance(lows, (int, float)) and isinstance(highs, (int, float)):
+            band = {"t_min_c": float(lows), "t_max_c": float(highs)}
+        elif (
+            not isinstance(lows, (int, float))
+            and not isinstance(highs, (int, float))
+            and len(lows) >= steps
+            and len(highs) >= steps
+        ):
+            band = {
+                "t_min_by_step": tuple(lows[:steps]),
+                "t_max_by_step": tuple(highs[:steps]),
+            }
     return AircoLoad(
         steps=steps,
         t_out_c=t_out,
@@ -1278,6 +1299,7 @@ def _airco_load(
         cool_allowed=tuple(t > airco.cool_above_c for t in t_out),
         gain_c=_solar_gain(pv_kwh, airco.solar_gain_c_per_step, steps),
         name=name,
+        **band,
         **cop,
     )
 
@@ -1316,6 +1338,11 @@ def ev_phase_indices(ev_phases: Any) -> tuple[int, ...] | None:
 _KIND_ORDER = {"airco": 0, "boiler": 1, "ev": 2}
 
 
+def airco_load_name(index: int) -> str:
+    """Load name of the ``index``-th planned airco (legacy: airco, airco_2)."""
+    return "airco" if index == 0 else f"airco_{index + 1}"
+
+
 def snapshot_devices(
     snap: BridgeSnapshot, steps: int, pv: Sequence[float] | None
 ) -> list[JointDevice]:
@@ -1323,7 +1350,7 @@ def snapshot_devices(
     units = snap.aircos or ((snap.airco,) if snap.airco is not None else ())
     devices: list[JointDevice] = []
     for i, unit in enumerate(units):
-        name = "airco" if i == 0 else f"airco_{i + 1}"
+        name = airco_load_name(i)
         load = _airco_load(unit, steps, pv, name)
         if load is not None:
             devices.append(JointDevice("airco", load))

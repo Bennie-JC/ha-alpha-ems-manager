@@ -82,6 +82,7 @@ from .const import (
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PV_CURTAIL_SUPPORTED,
+    CONF_ROOMS,
     CONF_STEERING,
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_LOAD_ENABLED,
@@ -189,6 +190,7 @@ from .ems.execution.purchase_class import (
     classify_purchase,
     recovery_verdict,
 )
+from .ems.execution.rooms import Room, read_rooms, room_band, validate_room
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
@@ -400,6 +402,7 @@ from .ems_bridge import (
     BridgeSnapshot,
     JointProblemBuilder,
     LaterOutlook,
+    airco_load_name,
     baseline_battery_spec,
     build_problem_inputs,
     capacity_raise_for,
@@ -1025,8 +1028,16 @@ def airco_from_options(
     *,
     now: datetime | None = None,
     weather: Any = None,
+    room: Room | None = None,
+    step_times: Sequence[datetime] | None = None,
+    tz: Any = None,
 ) -> AircoInputs | None:
     """Local airco inputs; ``None`` when off or a real reading is missing.
+
+    With ``room`` the start temperature is that room's external sensor, else
+    its internal sensor (``None`` when neither is readable), and ``step_times``
+    gives the per-step comfort band from ``room_band``; the outdoor series
+    stays the shared one. Without ``room`` the house-wide indoor sensor is used.
 
     Both the outdoor and the indoor temperature must be readable: there is no
     default indoor start temperature, so an unreadable indoor sensor means no
@@ -1051,9 +1062,22 @@ def airco_from_options(
                 "Airco planning is on but the outdoor temperature is unreadable"
             )
         return None
-    indoor = _temperature(
-        coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
-    )
+    band: dict[str, Any] = {}
+    if room is not None:
+        indoor = _temperature(coordinator, room.temperature_sensor)
+        if indoor is None:
+            indoor = _temperature(coordinator, room.internal_sensor)
+        if indoor is not None and step_times:
+            presence = _room_presence(coordinator, room)
+            steps = room_band(room, step_times[:horizon_steps], presence, tz)
+            band = {
+                "t_min_c": tuple(lo for lo, _ in steps),
+                "t_max_c": tuple(hi for _, hi in steps),
+            }
+    else:
+        indoor = _temperature(
+            coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
+        )
     if indoor is None:
         if not _airco_no_indoor_logged:
             _airco_no_indoor_logged = True
@@ -1094,7 +1118,69 @@ def airco_from_options(
         thermal=abc,
         cop_heating=cop_heating,
         cop_cooling=cop_cooling,
+        **band,
     )
+
+
+def _room_presence(coordinator: Any, room: Room) -> Any:
+    """State string of the room's presence sensor, ``None`` when unreadable."""
+    if not room.presence_sensor:
+        return None
+    try:
+        state = coordinator.hass.states.get(room.presence_sensor)
+        return None if state is None else state.state
+    except Exception:
+        return None
+
+
+def _rooms_configured(options: Mapping[str, Any]) -> bool:
+    """True when the ``rooms`` option holds at least one usable room."""
+    raw = options.get(CONF_ROOMS)
+    return isinstance(raw, (list, tuple)) and any(
+        validate_room(entry) is not None for entry in raw
+    )
+
+
+def airco_room_inputs(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    horizon_steps: int = MAX_STEPS,
+    *,
+    now: datetime | None = None,
+    weather: Any = None,
+    step_times: Sequence[datetime] | None = None,
+    tz: Any = None,
+) -> tuple[tuple[str, AircoInputs], ...]:
+    """``(room id, AircoInputs)`` per planned room, in room order.
+
+    Only with a configured ``rooms`` option; fallback rooms (the old
+    house-wide sensors) return ``()`` and keep the single-input path. Rooms of
+    stage ``off`` and rooms without a readable temperature are skipped.
+    """
+    if not _rooms_configured(options):
+        return ()
+    out: list[tuple[str, AircoInputs]] = []
+    for room in read_rooms(options):
+        if room.stage == "off":
+            continue
+        inputs = airco_from_options(
+            coordinator,
+            options,
+            horizon_steps,
+            now=now,
+            weather=weather,
+            room=room,
+            step_times=step_times,
+            tz=tz,
+        )
+        if inputs is not None:
+            out.append((room.id, inputs))
+    return tuple(out)
+
+
+def airco_load_names(room_ids: Sequence[str]) -> dict[str, str]:
+    """Room id -> LP load name, in planned order (``airco``, ``airco_2``, ...)."""
+    return {rid: airco_load_name(i) for i, rid in enumerate(room_ids)}
 
 
 # Neutral placeholder (import = export = market). Never a supplier assumption:
@@ -1756,7 +1842,9 @@ def _recovery_plan_block(
 def _modelled_roles(coordinator: Any, options: Mapping[str, Any]) -> frozenset[str]:
     """Roles the Problem models as an asset (never added back to the load)."""
     roles: set[str] = set()
-    if airco_from_options(coordinator, options) is not None:
+    if airco_from_options(coordinator, options) is not None or airco_room_inputs(
+        coordinator, options
+    ):
         roles.add("airco")
     if boiler_from_options(coordinator, options) is not None:
         roles.add("boiler")
@@ -2701,13 +2789,25 @@ def snapshot_from_refresh(
         market = []
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
-    airco = airco_from_options(
+    room_inputs = airco_room_inputs(
         coordinator,
         options,
         horizon_steps,
         now=now,
         weather=getattr(coordinator, "weather", None),
+        step_times=plan_starts,
+        tz=view.tz,
     )
+    if room_inputs:
+        airco = room_inputs[0][1]
+    else:
+        airco = airco_from_options(
+            coordinator,
+            options,
+            horizon_steps,
+            now=now,
+            weather=getattr(coordinator, "weather", None),
+        )
     # A reason of the window-wide assessment that no step carries covers every
     # quarter; otherwise a confirmed leading prefix is planned and steered alone.
     window_wide = bool(by_step.global_reasons) or bool(
@@ -2830,7 +2930,8 @@ def snapshot_from_refresh(
         is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco,
-        aircos=_airco_units(airco, options),
+        aircos=tuple(i for _, i in room_inputs) or _airco_units(airco, options),
+        airco_room_ids=tuple(r for r, _ in room_inputs),
         boiler=boiler_from_options(coordinator, options, horizon_steps),
         later_outlook=outlook,
         day2_pv_used=outlook is not None or day2_appended,
@@ -3444,6 +3545,8 @@ class ShadowRunner:
     airco_ownerships: dict[str, OwnershipState] = field(default_factory=dict)
     _airco_primary: str | None = None
     _airco_intent: AircoIntent | None = None
+    # Previous intent per room (hysteresis state of the room-aware plan).
+    _airco_room_intents: dict[str, AircoIntent] = field(default_factory=dict)
 
     def sync_suspension(self, coordinator: Any) -> None:
         """Update ``suspended`` from the outage state.
@@ -5199,16 +5302,26 @@ class ShadowRunner:
             return None
 
     def _airco_intent_for(
-        self, now: datetime, outcome: Any, inputs: Any
+        self, now: datetime, outcome: Any, inputs: Any, room_id: str | None = None
     ) -> AircoIntent | None:
         """Intent for this quarter from the fresh plan's airco row, or None.
 
         The plan carries only the total electrical kW. The mode is derived with
         the same predicates the bridge uses for the LP gating (step 0): the
         total goes to the allowed mode, 0 to the other. Both or neither allowed
-        gives an ``off`` intent.
+        gives an ``off`` intent. With ``room_id`` the room's own load and inputs
+        are read (``airco_room_ids`` maps room to load name); without it the
+        first airco load, as before.
         """
         airco = getattr(inputs, "airco", None)
+        name = "airco"
+        if room_id is not None:
+            ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
+            units = tuple(getattr(inputs, "aircos", ()) or ())
+            if room_id not in ids or len(units) != len(ids):
+                return None
+            name = airco_load_names(ids)[room_id]
+            airco = units[ids.index(room_id)]
         plan = getattr(outcome, "plan", None)
         loads = getattr(plan, "loads", None)
         t_out = getattr(airco, "t_out_c", None)
@@ -5217,22 +5330,27 @@ class ShadowRunner:
             or not t_out
             or getattr(outcome, "status", None) != STATUS_OK
             or not isinstance(loads, Mapping)
-            or "airco" not in loads
-            or not len(loads["airco"])
+            or name not in loads
+            or not len(loads[name])
         ):
             return None
         heat_allowed = t_out[0] < airco.heat_below_c
         cool_allowed = t_out[0] > airco.cool_above_c
-        kw = float(loads["airco"][0])
+        kw = float(loads[name][0])
         intent = airco_intent(
             kw if heat_allowed else 0.0,
             kw if cool_allowed else 0.0,
-            self._airco_intent,
+            self._airco_room_intents.get(room_id)
+            if room_id is not None
+            else self._airco_intent,
             now=now,
             heat_allowed=heat_allowed,
             cool_allowed=cool_allowed,
         )
-        self._airco_intent = intent
+        if room_id is not None:
+            self._airco_room_intents[room_id] = intent
+        else:
+            self._airco_intent = intent
         return intent
 
     async def _write_airco(
