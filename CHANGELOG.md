@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.104]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.104.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.104.md). Published as a full release (Latest) with `prerelease` set to false.
+
+### Changed
+
+- Reserve: the hold write gate resolves the benefit from the explanation, then the holding figure, and skips the write when it is unknown (fail-closed) (#4060).
+- Reserve: the hold label and the reserve-holds check compare the register read-back with floor(SoC) (#4061).
+- Reserve: `next_action` and `next_planned_action` use one shared held-at-reserve decision (#4064).
+- Finance: purchase value and stored value follow one valuation rule, shown in diagnostics (#4070).
+- Insight: the finance-day efficiency source is sealed from the key the settlement actually emits (#4075).
+
+### Added
+
+- Diagnostics: new `practice_evidence` block with schema, documentation and hold events (#4062), plus planned discharge executed and charge confirmed by SoC change (#4063).
+- Savings sensors expose baseline, level, wear and stored-value inclusion (#4066).
+- Saving versus no battery and versus plain self-consumption are shown separately per scope, and the zero-line bridge is pinned (#4067).
+- Payback time with a seasonal correction as a separate attribute (#4068).
+- Diagnostics explain why `planned_net_cost_eur` stays null on sealed day rows (#4069).
+- Performance windows report which assumption field or tuple mismatch excludes each day (#4074).
+- Load forecast: gap breakdown of champion, legacy total and actual base load, with clamp and maturity counters (#4076).
+- Backtest scores the champion as issued against a base-load-native profile on stored days (#4077).
+- A base-load-native issued series is recorded in shadow inside the load alignment state, diagnostics only (#4078).
+- Double-count check names its rejection reasons and gives a labelled provisional verdict (#4079).
+
+### Documentation and tests
+
+- One financial comparison basis documented in `FINANCIAL_DEFINITIONS.md` (#4065).
+- A 2027 day-settlement test without netting, with grid and solar stock value and `sum_check` (#4071).
+- Day settlement across the 31-12 to 1-1 transition, where netting ends (#4072).
+
 ## [1.0.0-beta.103]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md). Published as a full release (Latest) with the `release.yml` default.
