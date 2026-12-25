@@ -64,7 +64,7 @@ def _entry(hass, options, minor=10):
 async def test_migration_copies_the_boiler_pair(hass: HomeAssistant) -> None:
     entry = _entry(hass, OPTS)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 14
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 15
     assert entry.options[CONF_BOILER_ENERGY_ENTITY] == E_BOILER
     assert entry.options[CONF_BOILER_POWER_ENTITY] == P_BOILER
     rest = {
@@ -113,7 +113,7 @@ async def test_migration_leaves_other_entries_untouched(
 async def test_downgrade_is_left_as_is(hass: HomeAssistant) -> None:
     entry = _entry(hass, OPTS, minor=13)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 14
+    assert entry.minor_version == 15
     assert dict(entry.options) == OPTS
 
 
