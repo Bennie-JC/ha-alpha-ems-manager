@@ -47,6 +47,17 @@ uitgesplitst naar hoe ver vooruit ze werden gemaakt en naar tijdstip van de dag.
 
 ---
 
+## Waarom is de weer-backtest leeg? (`load_backtest.weather_diagnosis`)
+
+Het blok `load_backtest` scoort de weerbron op opgeslagen gesloten dagen. Staat de weerbron op `no_temperature_history`, dan staat er ook een `zero_reason` (`no_day_temperatures`, `fewer_than_7_prior_days_with_temperature` of `no_usable_temperature_fit`). Het blok `weather_diagnosis` ernaast toont alleen aantallen, leeftijden en vlaggen (geen temperaturen, geen entiteit-id's):
+
+- `obs_hours_closed`, `obs_hours_with_value`: gesloten uren in de buitentemperatuurbuffer en hoeveel daarvan een waarde hebben.
+- `obs_last_sample_age_min`: minuten sinds het laatste gesloten uur met een waarde (`null` zonder).
+- `obs_open_hour_samples`: samples in het nog open uur.
+- `outdoor_entity_readable`: of de buitentemperatuurbron (de airco-buitensensor, anders de weerentiteit) nu een geldige meting geeft.
+- `heating_status`: status van de verwarmingsfit; de airco-terugtelling vraagt `ok`.
+- `backtest_rows`, `days_with_temperature`, `backtest_scored_quarters`, `backtest_status`, `backtest_zero_reason`: gesloten dagen, dagen met een gemiddelde temperatuur en het 28-dagenresultaat van de weerbron.
+
 ## Waarom kocht Alpha EMS *niet*?
 
 **Kijk in:** `sensor.alpha_ems_economic_action` → `execution_blocked_reason`

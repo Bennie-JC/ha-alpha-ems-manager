@@ -128,3 +128,18 @@ class ObsBuffer:
 def _hour_index(moment: datetime) -> int:
     """Quarter index inside the hour (0-3); a repeat sample overwrites."""
     return moment.minute // 15
+
+
+def obs_summary(buf: ObsBuffer, now: datetime) -> dict[str, Any]:
+    """Counts and ages only (no values) to diagnose an empty temperature history."""
+    rows = buf.hourly()
+    with_value = [hour for hour, value in rows if value is not None]
+    age = None
+    if with_value:
+        age = max(0, round((now - with_value[-1]).total_seconds() / 60.0))
+    return {
+        "obs_hours_closed": len(rows),
+        "obs_hours_with_value": len(with_value),
+        "obs_last_sample_age_min": age,
+        "obs_open_hour_samples": len(buf._samples),
+    }
