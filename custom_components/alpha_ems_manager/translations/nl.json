@@ -1846,6 +1846,7 @@
           "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)",
           "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus",
           "held_at_reserve": "Vastgehouden op de reserve: de geplande ontlading wordt niet uitgevoerd",
+          "hold_not_executed_no_benefit": "Niet vasthouden: vasthouden levert niets op; de batterij dekt het huis",
           "holding_benefit": "Vasthouden: de energie bewaren levert meer op dan direct eigen verbruik"
         }
       },

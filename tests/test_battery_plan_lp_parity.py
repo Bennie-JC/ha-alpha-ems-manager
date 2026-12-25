@@ -16,7 +16,7 @@ from custom_components.alpha_ems_manager.ems_plan_view import (
 )
 
 ANCHOR = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
-KEYS = {"basis", "row_action", "advice_action", "ng_next_action"}
+KEYS = {"basis", "row_action", "lp_intent_raw", "advice_action", "ng_next_action"}
 
 
 def _view(triple: tuple[float, float, float]) -> LpPlanView:
@@ -92,6 +92,7 @@ def test_lp_intent_follows_the_real_lp_row(triple, allow, row_action, advice):
     assert intent == {
         "basis": "lp",
         "row_action": row_action,
+        "lp_intent_raw": row_action,
         "advice_action": advice,
         "ng_next_action": advice,
     }
@@ -124,6 +125,7 @@ def test_no_lp_row_is_forecast_not_lp(view, monkeypatch):
     assert intent == {
         "basis": "forecast_not_lp",
         "row_action": None,
+        "lp_intent_raw": None,
         "advice_action": None,
         # The insight fallback, not LP intent.
         "ng_next_action": "curtail",

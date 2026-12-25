@@ -4239,6 +4239,51 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 
 
+async def test_diagnostics_show_a_not_executed_hold_and_keep_the_raw_action(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, freezer, monkeypatch
+) -> None:
+    """#3893: the real payload shows self_consume and keeps the LP action raw."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+    from custom_components.alpha_ems_manager.const import (
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+    )
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
+        build_plan_view,
+    )
+
+    from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
+
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: False)
+    freezer.move_to(START)
+    coordinator = setup_integration.runtime_data
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coordinator.lp_plan_view = lambda: view
+    coordinator.display_plan_view = lambda: view
+    coordinator._hold_not_executed_record = HoldExecutionRecord(
+        START.isoformat(),
+        "model_self_consume",
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+        window_end=(START + timedelta(hours=1)).isoformat(),
+    )
+    coordinator.current_quarter_decision = lambda: QuarterDecision(
+        START, "hold", 0.0, "lp_hold", None, 0.0, None
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    intent = payload["battery_plan"]["lp_intent"]
+    assert intent["lp_intent_raw"] == "hold"
+    assert intent["ng_next_action"] == "self_consume"
+    assert payload["quarter_decision"]["action"] == "self_consume"
+    assert payload["quarter_decision"]["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
+
+
 # -- persisted diagnostics counters (#2234) -----------------------------------
 
 

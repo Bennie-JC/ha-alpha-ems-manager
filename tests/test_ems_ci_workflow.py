@@ -290,10 +290,11 @@ def test_smoke_triggers_and_permissions():
     assert wf["permissions"] == {"contents": "read"}
 
 
-LEGS = ("smoke-py313", "smoke-py314", "smoke-ha-core", "smoke-ha-integration-arm")
-#: The amd64 integration smoke: it runs on the guarded pool runner, not the arm one.
+#: The static aarch64 wheel check (no aarch64 code runs) and the amd64 integration
+#: smoke: both run on the guarded pool runner.
+WHEEL_LEG = "aarch64-wheel-check"
 INTEGRATION_LEG = "smoke-ha-integration"
-ALL_LEGS = (*LEGS[:3], INTEGRATION_LEG, LEGS[3])  # the order of gate.needs
+ALL_LEGS = (WHEEL_LEG, INTEGRATION_LEG)  # the order of gate.needs
 POOL_RUNS_ON = (
     "${{ github.event.pull_request && "
     "github.event.pull_request.head.repo.full_name != github.repository && "
@@ -307,17 +308,34 @@ HA_IMAGE_RE = r"ghcr\.io/home-assistant/home-assistant:2026\.11\.\d+"
 def test_smoke_legs_runner_timeout_and_needs():
     jobs = _smoke_wf()["jobs"]
     assert set(jobs) == {"impact", *ALL_LEGS, "gate"}
-    for leg in LEGS:
-        assert jobs[leg]["runs-on"] == "ubuntu-24.04-arm"
-        assert jobs[leg]["timeout-minutes"] == 20
+    for leg in ALL_LEGS:
+        assert jobs[leg]["runs-on"] == POOL_RUNS_ON, leg
         assert jobs[leg]["needs"] == "impact"
         assert "concurrency" not in jobs[leg]
-    integration = jobs[INTEGRATION_LEG]
-    assert integration["runs-on"] == POOL_RUNS_ON
-    assert integration["runs-on"] != "ubuntu-24.04-arm"
-    assert integration["timeout-minutes"] == 20
-    assert integration["needs"] == "impact"
-    assert "concurrency" not in integration
+    assert jobs[WHEEL_LEG]["timeout-minutes"] == 10
+    assert jobs[INTEGRATION_LEG]["timeout-minutes"] == 20
+
+
+def test_smoke_wheel_leg_runs_the_static_check_script():
+    steps = _smoke_wf()["jobs"][WHEEL_LEG]["steps"]
+    runs = [s["run"] for s in steps if "run" in s]
+    assert runs == ["python scripts/aarch64_wheel_check.py"]
+    assert any(s.get("uses", "").startswith("actions/checkout@") for s in steps)
+    assert any(s.get("uses", "").startswith("actions/setup-python@") for s in steps)
+
+
+def test_ci_wheel_check_job_runs_the_static_check_script():
+    job = _ci_wf()["jobs"]["aarch64_wheel_check"]
+    assert job["runs-on"] == POOL_RUNS_ON
+    assert job["timeout-minutes"] == 10
+    assert job["if"] == (
+        "github.event.action != 'labeled' || github.event.label.name == 'ci:heavy'"
+    )
+    runs = [s["run"] for s in job["steps"] if "run" in s]
+    assert runs == ["python scripts/aarch64_wheel_check.py"]
+    uses = [s.get("uses", "") for s in job["steps"]]
+    assert "./.github/actions/merge-main" in uses
+    assert any(u.startswith("actions/checkout@") for u in uses)
 
 
 def test_smoke_workflow_level_concurrency():
@@ -358,70 +376,6 @@ def _assert_mirror_pull_retry(runs: str, image: str) -> None:
     assert "exit 1" in runs and "sleep $((i * 15))" in runs
 
 
-def test_ci_highspy_smoke_314_pulls_mirror_with_retry():
-    job = yaml.safe_load(CI.read_text())["jobs"]["highspy_smoke_314"]
-    runs = "\n".join(s["run"] for s in job["steps"] if "run" in s)
-    _assert_mirror_pull_retry(runs, "python:3.14-alpine")
-    assert " python:3.14-alpine" not in runs.replace(MIRROR + "python:3.14-alpine", "")
-
-
-def test_smoke_legs_run_in_musl_containers_and_upload_always():
-    jobs = _smoke_wf()["jobs"]
-    expected = {
-        "smoke-py313": ("python:3.13-alpine", "highspy-smoke-3.13"),
-        "smoke-py314": ("python:3.14-alpine", "highspy-smoke-3.14"),
-        "smoke-ha-core": ('"$HA_IMAGE"', "highspy-smoke-ha-core"),
-    }
-    for leg, (image, artifact) in expected.items():
-        steps = jobs[leg]["steps"]
-        runs = "\n".join(s["run"] for s in steps if "run" in s)
-        assert image in runs
-        if leg != "smoke-ha-core":
-            _assert_mirror_pull_retry(runs, image)
-        assert "--only-binary=:all:" in runs
-        assert "custom_components/alpha_ems_manager/manifest.json" in runs
-        assert "scripts/highspy_smoke.py" in runs
-        assert "platform.machine()" in runs
-        upload = steps[-1]
-        assert upload["uses"].startswith("actions/upload-artifact@")
-        assert upload["if"] == "always()"
-        assert upload["with"]["path"] == "highspy-smoke.json"
-        assert upload["with"]["name"] == artifact
-
-
-def test_smoke_ha_core_leg_pins_image_and_bypasses_entrypoint():
-    steps = _smoke_wf()["jobs"]["smoke-ha-core"]["steps"]
-    run = "\n".join(s["run"] for s in steps if "run" in s)
-    job = _smoke_wf()["jobs"]["smoke-ha-core"]
-    assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
-    assert "home-assistant:latest" not in run
-    assert run.count("--entrypoint sh") == 2
-    assert "python3 -I" not in run
-    assert "bumped together with the Home Assistant version" in run
-
-
-def test_smoke_ha_core_job_uses_one_image_variable():
-    job = _smoke_wf()["jobs"]["smoke-ha-core"]
-    assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
-    docker_runs = [s["run"] for s in job["steps"] if "docker run" in s.get("run", "")]
-    assert len(docker_runs) == 2
-    assert all('"$HA_IMAGE"' in r for r in docker_runs)
-    # One pinned tag per job that runs the image: smoke-ha-core and both
-    # integration legs (a test below pins that the three tags are equal).
-    assert len(re.findall(r"home-assistant:2026\.11\.", SMOKE.read_text())) == 3
-
-
-def test_smoke_ha_core_runtime_check_step_and_artifact():
-    steps = _smoke_wf()["jobs"]["smoke-ha-core"]["steps"]
-    assert any("scripts/ha_runtime_install_check.py" in s.get("run", "") for s in steps)
-    upload = next(
-        s for s in steps if s.get("with", {}).get("name") == "ha-runtime-install-check"
-    )
-    assert upload["if"] == "always()"
-    assert upload["with"]["path"] == "ha-runtime-install.json"
-    assert steps[-1]["with"]["name"] == "highspy-smoke-ha-core"
-
-
 def test_smoke_gate_job():
     gate = _smoke_wf()["jobs"]["gate"]
     assert gate["name"] == "HiGHS smoke gate"
@@ -444,9 +398,7 @@ def test_smoke_gate_job():
 
 def _gate_passes(impact: str, relevant: str, legs: list[str], event: str) -> bool:
     run = _smoke_wf()["jobs"]["gate"]["steps"][0]["run"]
-    # The cases below list the three solver legs; the integration legs mirror the
-    # last of them unless the case names all of them.
-    legs = [*legs, *legs[-1:] * (len(ALL_LEGS) - len(legs))]
+    assert len(legs) == len(ALL_LEGS)
     env = {
         "IMPACT": impact,
         "RELEVANT": relevant,
@@ -461,30 +413,52 @@ def _gate_passes(impact: str, relevant: str, legs: list[str], event: str) -> boo
     ("event", "impact", "relevant", "legs", "ok"),
     [
         # PR to main, change not relevant: every leg skipped.
-        ("pull_request", "success", "false", ["skipped"] * 3, True),
+        ("pull_request", "success", "false", ["skipped"] * 2, True),
         # PR to main, change not relevant, but a leg ran or failed.
-        ("pull_request", "success", "false", ["success"] * 3, False),
-        ("pull_request", "success", "false", ["success", "failure", "skipped"], False),
-        # PR to main, relevant: every leg must succeed.
-        ("pull_request", "success", "true", ["success"] * 3, True),
-        ("pull_request", "success", "true", ["success", "skipped", "success"], False),
-        ("pull_request", "success", "true", ["skipped"] * 3, False),
-        ("pull_request", "success", "true", ["success", "success", "failure"], False),
-        ("pull_request", "success", "true", ["cancelled", "success", "success"], False),
+        ("pull_request", "success", "false", ["success"] * 2, False),
+        ("pull_request", "success", "false", ["success", "failure"], False),
+        # PR to main, relevant: every leg must succeed (the wheel leg first).
+        ("pull_request", "success", "true", ["success"] * 2, True),
+        ("pull_request", "success", "true", ["success", "skipped"], False),
+        ("pull_request", "success", "true", ["skipped", "success"], False),
+        ("pull_request", "success", "true", ["skipped"] * 2, False),
+        ("pull_request", "success", "true", ["failure", "success"], False),
+        ("pull_request", "success", "true", ["success", "failure"], False),
+        ("pull_request", "success", "true", ["cancelled", "success"], False),
         # impact itself did not succeed.
-        ("pull_request", "failure", "false", ["skipped"] * 3, False),
-        ("pull_request", "cancelled", "", ["skipped"] * 3, False),
+        ("pull_request", "failure", "false", ["skipped"] * 2, False),
+        ("pull_request", "cancelled", "", ["skipped"] * 2, False),
         # push (nightly) and dispatch: impact reports relevant=true.
-        ("push", "success", "true", ["success"] * 3, True),
-        ("workflow_dispatch", "success", "true", ["success"] * 3, True),
-        ("push", "success", "true", ["success", "skipped", "success"], False),
-        ("workflow_dispatch", "success", "true", ["skipped"] * 3, False),
-        ("push", "success", "true", ["success", "failure", "success"], False),
+        ("push", "success", "true", ["success"] * 2, True),
+        ("workflow_dispatch", "success", "true", ["success"] * 2, True),
+        ("push", "success", "true", ["skipped", "success"], False),
+        ("workflow_dispatch", "success", "true", ["skipped"] * 2, False),
+        ("push", "success", "true", ["failure", "success"], False),
         ("workflow_dispatch", "success", "true", ["cancelled", "success"], False),
     ],
 )
 def test_smoke_gate_pass_rule(event, impact, relevant, legs, ok):
     assert _gate_passes(impact, relevant, legs, event) is ok
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_smoke_gate_is_red_when_the_wheel_leg_is_not_green(result):
+    gate = _smoke_wf()["jobs"]["gate"]
+    ids = re.findall(r"needs\.([\w-]+)\.result", gate["steps"][0]["env"]["LEGS"])
+    assert WHEEL_LEG in gate["needs"] and WHEEL_LEG in ids
+    results = ["success"] * len(ids)
+    results[ids.index(WHEEL_LEG)] = result
+    assert _gate_passes("success", "true", results, "pull_request") is False
+    assert _gate_passes("success", "true", ["success"] * len(ids), "push") is True
+
+
+def test_smoke_gate_needs_and_legs_match_the_job_ids_in_the_yaml():
+    jobs = _smoke_wf()["jobs"]
+    gate = jobs["gate"]
+    legs = set(jobs) - {"impact", "gate"}
+    assert set(gate["needs"]) == {"impact", *legs}
+    env_ids = re.findall(r"needs\.([\w-]+)\.result", gate["steps"][0]["env"]["LEGS"])
+    assert sorted(env_ids) == sorted(legs)
 
 
 def test_smoke_gate_uses_the_w14_runs_on_guard():
@@ -543,8 +517,7 @@ def test_smoke_job_names_do_not_repeat_other_workflows():
     # main (issue #648); tests/test_ci_main_startup_jobs.py guards those names.
     on_main_prs = {
         "HA 2026.11 integration smoke",
-        "HA 2026.11 integration smoke (aarch64)",
-        "HiGHS smoke (aarch64 musl, 3.14)",
+        "aarch64 wheel check (static)",
     }
     others: set[str] = set()
     for path in SMOKE.parent.glob("*.yml"):
@@ -617,7 +590,7 @@ def _load_runner():
 
 def test_integration_legs_run_the_runner_in_the_pinned_image():
     jobs = _smoke_wf()["jobs"]
-    for leg in (INTEGRATION_LEG, "smoke-ha-integration-arm"):
+    for leg in (INTEGRATION_LEG,):
         job = jobs[leg]
         assert re.fullmatch(HA_IMAGE_RE, job["env"]["HA_IMAGE"])
         run = "\n".join(s["run"] for s in job["steps"] if "run" in s)
@@ -636,13 +609,7 @@ def test_integration_legs_run_the_runner_in_the_pinned_image():
     names = {
         jobs[leg]["steps"][-1]["with"]["name"] for leg in jobs if "integration" in leg
     }
-    assert names == {"ha-integration-smoke", "ha-integration-smoke-arm"}
-    # Both legs use the same image tag, the one smoke-ha-core pins.
-    images = {
-        jobs[leg]["env"]["HA_IMAGE"]
-        for leg in ("smoke-ha-core", INTEGRATION_LEG, "smoke-ha-integration-arm")
-    }
-    assert len(images) == 1
+    assert names == {"ha-integration-smoke"}
 
 
 def test_integration_runner_uses_the_shared_pytest_free_seed():
@@ -855,28 +822,46 @@ def _branch_matches(pattern: str, branch: str) -> bool:
     return re.fullmatch(regex, branch) is not None
 
 
-ARM_RUNNER = "ubuntu-24.04-arm"
-ARM_JOBS = {
-    "ci.yml": {"ha_smoke_arm", "highspy_smoke_314"},
-    "ems-ng-highspy-smoke.yml": {
-        "smoke-py313",
-        "smoke-py314",
-        "smoke-ha-core",
-        "smoke-ha-integration-arm",
-    },
-}
+def _all_workflow_jobs():
+    for path in sorted(WORKFLOW.parent.glob("*.yml")):
+        for job_id, job in yaml.safe_load(path.read_text())["jobs"].items():
+            yield path.name, job_id, job
 
 
-def test_w14_arm_jobs_run_on_arm_runner_and_amd64_leg_does_not():
+def test_w14_no_job_in_any_workflow_uses_an_arm_runner():
+    jobs = list(_all_workflow_jobs())
+    assert jobs
+    for name, job_id, job in jobs:
+        assert "arm" not in str(job.get("runs-on", "")).lower(), (name, job_id)
+    assert "24.04-arm" not in "".join(
+        p.read_text() for p in WORKFLOW.parent.rglob("*") if p.is_file()
+    )
+
+
+def test_w14_static_wheel_check_jobs_use_the_pool():
     wf_dir = WORKFLOW.parent
-    for name, ids in ARM_JOBS.items():
-        jobs = yaml.safe_load((wf_dir / name).read_text())["jobs"]
-        for job_id in ids:
-            assert jobs[job_id]["runs-on"] == ARM_RUNNER, (name, job_id)
-    smoke = yaml.safe_load((wf_dir / "ems-ng-highspy-smoke.yml").read_text())["jobs"]
-    amd = smoke["smoke-ha-integration"]["runs-on"]
-    assert ARM_RUNNER not in amd
-    assert "alpha-ems-ci" in amd
+    for name, job_id in (
+        ("ci.yml", "aarch64_wheel_check"),
+        ("ems-ng-highspy-smoke.yml", "aarch64-wheel-check"),
+    ):
+        job = yaml.safe_load((wf_dir / name).read_text())["jobs"][job_id]
+        assert "alpha-ems-ci" in job["runs-on"], (name, job_id)
+        assert isinstance(job["timeout-minutes"], int)
+        assert any(
+            "scripts/aarch64_wheel_check.py" in s.get("run", "") for s in job["steps"]
+        )
+
+
+def test_every_job_in_every_workflow_has_a_timeout():
+    for name, job_id, job in _all_workflow_jobs():
+        if "uses" in job:
+            continue  # a reusable-workflow call cannot set timeout-minutes
+        timeout = job.get("timeout-minutes")
+        # An int, or a matrix expression such as `${{ matrix.timeout }}`.
+        assert isinstance(timeout, int) or str(timeout).startswith("${{"), (
+            name,
+            job_id,
+        )
 
 
 def test_w4_pr_workflows_have_no_paths_filter():

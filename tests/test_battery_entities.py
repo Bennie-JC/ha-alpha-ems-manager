@@ -94,7 +94,13 @@ async def drive(coordinator, *, hour: int = 12) -> None:
     await refresh_at(coordinator, local(NORMAL, hour, 5))
 
 
-LP_INTENT_KEYS = {"basis", "row_action", "advice_action", "ng_next_action"}
+LP_INTENT_KEYS = {
+    "basis",
+    "row_action",
+    "lp_intent_raw",
+    "advice_action",
+    "ng_next_action",
+}
 
 
 def attributes_of(hass: HomeAssistant, entity_id: str) -> dict:
