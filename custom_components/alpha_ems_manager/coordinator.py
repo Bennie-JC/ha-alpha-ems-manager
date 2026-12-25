@@ -704,6 +704,7 @@ from .ems.insight.day_history import (
     build_day_row,
     encode_row,
     fault_causes_from_sections,
+    planned_cost_from_regret,
 )
 from .ems.insight.hold_value_shadow import worthy_shadow
 from .ems.insight.meter_basis import (
@@ -2817,19 +2818,25 @@ def _plan_floor_energy_kwh(plan: Any, limits: Any) -> float | None:
     return limits.energy_for_soc(reserve.write_floor_percent)
 
 
-def _projection_floor_energy_kwh(plan: Any, lp_state: Any) -> float | None:
+def _projection_floor_energy_kwh(
+    plan: Any, lp_state: Any, *, reserve_on: bool = False
+) -> float | None:
     """Return the floor energy the LP plans against, for the projection.
 
     Mirrors the LP floor of the reserve runtime: a write floor above the hard
     minimum is planned at its rounded cutoff, capped at the maximum SoC; a
-    floor at or below the hard minimum stays unrounded. Display only.
+    floor below the hard minimum stays unrounded. A floor equal to the hard
+    minimum is rounded too while the emergency reserve is on (the reserve
+    supplies that floor), and stays unrounded with the reserve off (the hard
+    minimum is the binding protection floor). Display only.
     ``None`` when the plan has no reserve or limits (the caller falls back).
     """
     limits = None if lp_state is None else lp_state.limits
     unrounded = _plan_floor_energy_kwh(plan, limits)
     if unrounded is None:
         return None
-    if unrounded <= lp_state.floor_energy_kwh:
+    hard = lp_state.floor_energy_kwh
+    if unrounded < hard or (unrounded == hard and not reserve_on):
         return unrounded
     rounded_percent = min(
         plan.reserve.rounded_write_floor_percent, limits.max_soc_percent
@@ -3363,6 +3370,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.outage_status: dict[str, Any] | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
         self._shadow_evidence_restored = False
+        self._last_recognition_report: Any = None
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
@@ -4831,10 +4839,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Day-scoped measurement of charge and discharge per quarter, fed from
         # every ``_sample``. Deliberately not reset with the execution run.
         self.battery_flow_meter = (
-            BatteryFlowMeter(tz) if self.config.battery_power_entity else None
+            BatteryFlowMeter(tz, self.config.battery_power_entity)
+            if self.config.battery_power_entity
+            else None
         )
         self.raw_battery_flow_meter = (
-            BatteryFlowMeter(tz) if self.config.battery_power_entity else None
+            BatteryFlowMeter(tz, self.config.battery_power_entity)
+            if self.config.battery_power_entity
+            else None
         )
 
         # Home Assistant has not necessarily finished starting when this entry is
@@ -7883,7 +7895,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             lp_state = None if plan is None else plan.state
             moment = dt_util.now() if now is None else now
             floor_energy_kwh = 0.0 if lp_state is None else lp_state.floor_energy_kwh
-            write_floor_kwh = _projection_floor_energy_kwh(plan, lp_state)
+            reserve_now = getattr(self, "_reserve_percent_now", None)
+            write_floor_kwh = _projection_floor_energy_kwh(
+                plan,
+                lp_state,
+                reserve_on=reserve_now is not None and reserve_now() is not None,
+            )
             # One floor: the plan's resolved write floor as the LP plans against
             # it (its rounded cutoff, see the helper). The LP-state hard
             # minimum is only the fallback while the plan has no reserve yet;
@@ -15046,6 +15063,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             recognition = recognise(read_recognition_inputs(self.hass, snapshot))
         except Exception:  # pragma: no cover - read_recognition_inputs never raises
             recognition = None
+        # Kept for the shadow-evidence diagnostics only (never read by a gate).
+        self._last_recognition_report = recognition
         evidence = getattr(getattr(self, "ems_shadow", None), "shadow_evidence", None)
         return mode1_gate(
             recognition,
@@ -15069,6 +15088,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         runner.recognition_ok = gate_reason is not None and gate_reason != (
             "not_recognised"
         )
+        runner.recognition_report = getattr(self, "_last_recognition_report", None)
         if not self._shadow_evidence_restored:
             self._shadow_evidence_restored = True
             runner.shadow_evidence.restore(
@@ -18736,9 +18756,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 sections = evidence.get_day(iso)
             evaluation = read_evaluation_record(sections)
             regret = (sections or {}).get("regret")
-            steps = regret.get("steps") if isinstance(regret, dict) else None
-            issued = steps.get("issued") if isinstance(steps, dict) else None
-            plan_cost = issued.get("value") if isinstance(issued, dict) else None
+            plan_cost, plan_cost_reason = planned_cost_from_regret(regret)
             no_battery_cost, no_battery_reason = self._no_battery_cost(
                 record, day, limits
             )
@@ -18779,7 +18797,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 evaluation,
                 no_battery_cost,
                 no_battery_reason,
-                plan_cost if isinstance(plan_cost, (int, float)) else None,
+                plan_cost,
                 wear,
                 equivalent_cycles(
                     throughput, getattr(self.config, "battery_capacity_kwh", None)
@@ -18802,6 +18820,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 battery_standby_eur=standby_eur,
                 fault_causes=fault_causes,
                 fault_causes_reason=fault_reason,
+                plan_cost_reason=plan_cost_reason,
                 boiler_kwh=boiler[0],
                 boiler_cost_eur=boiler[1],
                 boiler_flat_cost_eur=boiler[2],
@@ -18816,6 +18835,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             insight_missed.apply_price_coverage(self, iso)
             insight_missed.apply_shadow_missed(self, iso)
             insight_missed.apply_missed_split(self, iso)
+            insight_missed.apply_planned_cost(self, iso)
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
 

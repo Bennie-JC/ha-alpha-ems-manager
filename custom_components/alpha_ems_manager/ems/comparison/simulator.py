@@ -55,6 +55,9 @@ COMPARISON_UNCONFIRMED = "unconfirmed"
 
 BATTERY_CORRECTION = "battery_double_tax_correction"
 
+# A feed_in_bonus in this unit is a published cap, not a per-kWh price.
+BONUS_CAP_UNIT = "eur_per_contract_year_max"
+
 
 @dataclass(frozen=True, slots=True)
 class ComponentResult:
@@ -172,8 +175,12 @@ def _build(
     seen: dict[str, int] = {}
     imp, exp = sums["import"], sums["export"]
     for idx, comp in enumerate(profile.components):
-        if comp.value is None:
-            # A missing price: a zero-width, unconfirmed span (never invented).
+        if comp.value is None or (
+            comp.kind == "feed_in_bonus" and comp.unit == BONUS_CAP_UNIT
+        ):
+            # A missing price, or a bonus cap per contract year (not a per-kWh
+            # rate): a zero-width, unconfirmed span (never invented, never
+            # priced per kWh).
             seen[comp.kind] = seen.get(comp.kind, 0) + 1
             name = (
                 comp.kind if seen[comp.kind] == 1 else f"{comp.kind}#{seen[comp.kind]}"

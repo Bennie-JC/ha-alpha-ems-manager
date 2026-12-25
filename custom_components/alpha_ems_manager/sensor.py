@@ -240,7 +240,11 @@ from .ems.ev.plan_view import STATUS_NO_PLAN as EV_STATUS_NO_PLAN
 from .ems.ev.plan_view import STATUS_NOT_CONFIGURED as EV_STATUS_NOT_CONFIGURED
 from .ems.ev.plan_view import STATUS_STATES as EV_STATUS_STATES
 from .ems.ev.plan_view import derive_status as ev_derive_status
-from .ems.execution.decision import QuarterDecision, signed_power_kw
+from .ems.execution.decision import (
+    QuarterDecision,
+    effective_hold_label,
+    signed_power_kw,
+)
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.translate import (
     ACTION_CHARGE,
@@ -306,6 +310,7 @@ from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
+    SAVINGS_LEVEL_AFTER_WEAR,
     _applied_wear_rate_now,
     battery_efficiency,
     device_investments,
@@ -816,7 +821,15 @@ def _ng_decision_explanation_attributes(
         "reserve_level": found.reserve_level,
         "level_source": found.level_source,
         "held_at_reserve": found.held_at_reserve,
-        **({} if decision is None else {"decision": decision_view(decision)}),
+        **(
+            {}
+            if decision is None
+            else {
+                "decision": decision_view(
+                    decision, _effective_hold(coordinator, decision)
+                )
+            }
+        ),
     }
 
 
@@ -1545,6 +1558,20 @@ def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | Non
     return found if isinstance(found, QuarterDecision) else None
 
 
+def _effective_hold(
+    coordinator: AlphaEmsCoordinator, decision: QuarterDecision
+) -> str | None:
+    """Return ``hold_by_reserve`` when the read-back reserve holds the SoC."""
+    writer = getattr(coordinator, "backup_reserve", None)
+    readback = getattr(writer, "fresh_readback_pct", None)
+    read_soc = getattr(coordinator, "read_soc_percent", None)
+    return effective_hold_label(
+        decision.hold_reason,
+        readback() if callable(readback) else None,
+        read_soc() if callable(read_soc) else None,
+    )
+
+
 def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the frozen decision's battery power for the current quarter in kW.
 
@@ -1574,7 +1601,7 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         **_plan_meta(coordinator),
         "estimated_self_consume_kw": _self_consume_power_kw(coordinator),
         "estimated_self_consume_basis": _SELF_CONSUME_POWER_BASIS,
-        "decision": decision_view(decision),
+        "decision": decision_view(decision, _effective_hold(coordinator, decision)),
         **_display_only_meta(coordinator),
     }
 
@@ -2042,6 +2069,20 @@ def _lp_next_target(
     return None if best is None else best[1]
 
 
+_SELF_CONSUME_NET_VALUE_BASIS = (
+    "own-use discharge: expected_value_eur is the discharged energy at the import "
+    "price it avoids buying (price_eur_kwh is the kWh-weighted average); "
+    "net_value_eur subtracts battery wear on the DC energy; no terminal or hold "
+    "value; planned_kwh covers the first contiguous stretch only; an estimate"
+)
+_SELF_CONSUME_NET_VALUE_BASIS_NO_WEAR = (
+    "own-use discharge: expected_value_eur is the discharged energy at the import "
+    "price it avoids buying (price_eur_kwh is the kWh-weighted average); no wear "
+    "rate is available, so net_value_eur equals expected_value_eur; no terminal "
+    "or hold value; planned_kwh covers the first contiguous stretch only; an estimate"
+)
+
+
 def _lp_next_self_consume(
     coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[datetime, dict[str, Any]] | None:
@@ -2093,13 +2134,37 @@ def _lp_next_self_consume(
     kwh = sum(
         float(view.plan.steps[i].discharge_ac_kwh) for i in range(first, last + 1)
     )
+    # Value of the stretch: the avoided grid purchase of the discharged energy,
+    # over the quarters that really discharge (hold rows add nothing).
+    steps_all = view.plan.steps
+    limit = min(last + 1, len(steps_all), len(view.import_price))
+    value = ac = dc = 0.0
+    first_price: float | None = None
+    for i in range(first, limit):
+        out = float(steps_all[i].discharge_ac_kwh)
+        if out <= 1e-9:
+            continue
+        if first_price is None:
+            first_price = float(view.import_price[i])
+        prev = float(view.soc0_kwh) if i == 0 else float(steps_all[i - 1].soc_kwh)
+        ac += out
+        value += out * float(view.import_price[i])
+        dc += max(0.0, prev - float(steps_all[i].soc_kwh))
+    if first_price is None and first < len(view.import_price):
+        first_price = float(view.import_price[first])
+    price = value / ac if ac > 1e-9 else first_price
+    wear = _applied_wear_rate_now(coordinator)
+    net = value if wear is None else value - float(wear) * dc
     return start, {
         "starts_at": iso_utc(start),
         "ends_at": iso_utc(view.anchor + step * (last + 1)),
         "planned_kwh": _round(kwh, BATTERY_KWH_PRECISION),
-        "price_eur_kwh": None,
-        "expected_value_eur": None,
-        "net_value_eur": None,
+        "price_eur_kwh": None if price is None else _round(price, 5),
+        "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
+        "net_value_eur": _round(net, ECONOMIC_EUR_PRECISION),
+        "net_value_basis": _SELF_CONSUME_NET_VALUE_BASIS
+        if wear is not None
+        else _SELF_CONSUME_NET_VALUE_BASIS_NO_WEAR,
         "reason": coordinator.ems_live.reason,
     }
 
@@ -3448,6 +3513,7 @@ def _net_return_after_wear_attributes(
         "import_saving_eur": parts.get("import_saving_eur"),
         "export_gain_eur": parts.get("export_gain_eur"),
         "wear_eur": parts.get("wear_eur"),
+        "level": SAVINGS_LEVEL_AFTER_WEAR,
         "sealed_days": len(days),
         "period": result.period,
     }
@@ -4181,7 +4247,8 @@ def _mark_ev_shadow_only(
     """Say ``ev_shadow_only`` while EV is planned in the shadow stage only.
 
     Runs only after the reason is ``not_planned`` (EV configured, no live
-    value). The state stays unknown; the shadow total is an attribute.
+    value). The state stays unknown; the shadow total is an attribute. A total
+    of 0 keeps ``not_planned``.
     """
     try:
         stage = ev_options(coordinator).get(
@@ -4191,7 +4258,7 @@ def _mark_ev_shadow_only(
         total = None if view is None else view.total_kwh
     except Exception:  # an attribute never breaks the sensor
         return
-    if stage != EV_CONTROL_STAGE_SHADOW or total is None:
+    if stage != EV_CONTROL_STAGE_SHADOW or total is None or total <= 0:
         return
     _write_reason(attrs, reason_payload(REASON_EV_SHADOW_ONLY))
     attrs["shadow_planned_kwh"] = _round(total)

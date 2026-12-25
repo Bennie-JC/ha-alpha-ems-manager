@@ -107,6 +107,13 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
         # Set per customer in the contract confirmation (#2647): missing.
         ("purchase_markup", None): (None, "supplier_cost", False, False),
         ("fixed_monthly", None): (None, "fixed_cost", False, False),
+        # Unconfirmed Zonnebonus cap, EUR per contract year (#4019).
+        ("feed_in_bonus", "no_battery_v2g_wind"): (
+            75.0,
+            "conditional_bonus",
+            True,
+            False,
+        ),
     },
 }
 
@@ -330,3 +337,23 @@ def test_note_keywords_are_advisory_only(registry):
                     f"note mentions {hit}; the EXPECTED table decides the sign",
                     stacklevel=1,
                 )
+
+
+def test_nextenergy_2027_zonnebonus_is_an_unconfirmed_cap():
+    # Issue #4019: only the cap is published; it is never a confirmed rate.
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
+
+    prof = next(
+        p
+        for p in load_bundled().profiles
+        if p.supplier_id == "nextenergy" and p.valid_from.year == 2027
+    )
+    bonus = [c for c in prof.components if c.kind == "feed_in_bonus"]
+    assert len(bonus) == 1
+    c = bonus[0]
+    assert (c.value, c.unit, c.confirmed) == (75.0, "eur_per_contract_year_max", False)
+    assert c.status == "assumed"
+    assert c.source_url == "https://www.nextenergy.nl/2027"
+    assert "percentage" in c.note and "battery" in c.note
+    fee = next(x for x in prof.components if x.kind == "feed_in_fee_per_kwh")
+    assert "No feed_in_bonus" not in fee.note

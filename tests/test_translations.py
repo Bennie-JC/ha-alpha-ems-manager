@@ -1273,3 +1273,30 @@ def test_legacy_warranty_key_is_not_labelled_as_a_warranty() -> None:
         text = step["data_description"]["battery_warranty_cycles"].lower()
         assert banned not in label
         assert "battery_expected_life_cycles" in text
+
+
+@pytest.mark.parametrize(
+    ("lang", "expected"),
+    [
+        ("en", "- Feed-in bonus: 75 EUR per contract year (max) incl. VAT"),
+        ("nl", "- Terugleverbonus: 75 EUR per contractjaar (max.) incl. btw"),
+    ],
+)
+def test_contract_year_bonus_unit_is_rendered_readably(
+    lang: str, expected: str
+) -> None:
+    profile = next(
+        p
+        for p in _all_profiles()
+        if any(c.unit == "eur_per_contract_year_max" for c in p.components)
+    )
+    lines = _supplier_terms_placeholders(profile, UserTerms(), lang)[
+        "components_summary"
+    ].splitlines()
+    bonus = [
+        line
+        for line in lines
+        if "eur_per_contract_year_max" in line or expected in line
+    ]
+    assert any(line.startswith(expected) for line in bonus), lines
+    assert not any("eur_per_contract_year_max" in line for line in lines)

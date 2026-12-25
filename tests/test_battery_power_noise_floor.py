@@ -124,3 +124,20 @@ async def test_raw_meter_counts_below_floor_power_filtered_stays_zero(
     _, dis = _totals(meter, later, 1)
     assert raw_dis == pytest.approx(1.0 / 60, abs=1e-6)
     assert dis == pytest.approx(raw_dis)
+
+
+async def test_both_meters_name_the_configured_power_sensor_and_last_sample(
+    hass, config_data, source_entities, frank, live_surface, monkeypatch
+) -> None:
+    """The real coordinator hands the power entity to both flow meters."""
+    coordinator, meter, start = await _start(hass, config_data, frank, monkeypatch)
+    raw = coordinator.raw_battery_flow_meter
+    assert raw is not None
+    assert meter.source()[0] == BATTERY_POWER
+    assert raw.source()[0] == BATTERY_POWER
+    set_sensor(hass, BATTERY_POWER, -1234, "W", "power")
+    at = start + timedelta(minutes=1)
+    coordinator._sample(at)
+    # Both meters report the canonical (sign-resolved) sample fed through _sample.
+    assert meter.source() == (BATTERY_POWER, 1234.0, at)
+    assert raw.source() == (BATTERY_POWER, 1234.0, at)

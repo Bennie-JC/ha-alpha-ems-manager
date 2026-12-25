@@ -345,7 +345,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 8 fills source sensors that were never stored from discovery.
 #: Minor 12 stores ``ev_control_stage`` explicitly as shadow when absent.
 #: Minor 13 moves the unread ``control_horizon_minutes`` into ``_retired_options``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 14
+CONFIG_ENTRY_MINOR_VERSION: Final = 15
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.

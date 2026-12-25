@@ -593,3 +593,33 @@ def test_export_floor_applies_after_the_statutory_floor() -> None:
         pytest.approx(0.06),
         pytest.approx(0.07),
     ]
+
+
+# Issue #4019: the NextEnergy 2027 Zonnebonus cap (EUR per contract year) is
+# never priced per kWh and never widens the comparison range.
+def _cap_bonus(confirmed=False):
+    return replace(
+        comp("feed_in_bonus", 75.0, confirmed=confirmed),
+        unit="eur_per_contract_year_max",
+    )
+
+
+@pytest.mark.parametrize("double_tax", ["yes", "no", "unknown"])
+def test_bonus_cap_is_a_zero_width_unconfirmed_span(double_tax) -> None:
+    base = (comp("fixed_monthly", 5.0), comp("feed_in_fee_per_kwh", 0.01))
+    with_cap = run(profile(*base, _cap_bonus(), double_tax=double_tax))
+    without = run(profile(*base, double_tax=double_tax))
+    c = by_name(with_cap)["feed_in_bonus"]
+    assert c.low == c.high == 0.0
+    assert c.status == COMPARISON_UNCONFIRMED
+    assert with_cap.total_low == without.total_low
+    assert with_cap.total_high == without.total_high
+
+
+def test_bonus_cap_is_zero_for_both_battery_outcomes_and_the_merge() -> None:
+    # "yes" and "no" are the two outcomes; "unknown" is their _merge.
+    for state in ("yes", "no", "unknown"):
+        result = run(profile(_cap_bonus(), double_tax=state))
+        c = by_name(result)["feed_in_bonus"]
+        assert c.low == c.high == 0.0, state
+        assert c.status == COMPARISON_UNCONFIRMED, state

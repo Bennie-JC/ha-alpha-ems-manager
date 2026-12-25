@@ -53,6 +53,7 @@ from ..ems.forecast.error_trend import (
     collect_flex_evidence,
     forecast_day_eligible,
 )
+from ..ems.forecast.flex_shadow import shadow_day_row, shadow_gate
 from ..ems.forecast.indoor_obs import IndoorBuffer
 from ..ems.forecast.inverter_profiles import (
     SOURCE_DEFAULT,
@@ -579,6 +580,12 @@ def bias_evidence_days(coord: Any) -> list[dict[str, Any]]:
     return out
 
 
+BIAS_SIGN_CONVENTION = (
+    "bias_pct = 100 x (forecast - actual) / actual: positive means "
+    "over-forecast (forecast above actual)"
+)
+
+
 def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
     """Diagnostics view of the passive evidence; the correction is never applied."""
     rows = bias_evidence_days(coord)
@@ -586,6 +593,7 @@ def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
         "route": "flex" if flex else "standard",
         "evidence_days": sum(1 for r in rows if r.get("eligible") is True),
         "required_days": BIAS_MIN_EVIDENCE_DAYS,
+        "sign_convention": BIAS_SIGN_CONVENTION,
         "days": [dict(r) for r in rows],
         "applied": False,
     }
@@ -614,6 +622,69 @@ def _collect_flex_evidence(coord: Any, day: date) -> None:
             store.set_section(BIAS_EVIDENCE_KEY, {"v": 1, "days": rows})
     except Exception as err:
         _LOGGER.warning("EMS bias evidence failed (%s: %s)", type(err).__name__, err)
+
+
+FLEX_SHADOW_KEY = "flex_bias_shadow"
+FLEX_SHADOW_RETENTION = 30
+
+
+def flex_shadow_days(coord: Any) -> list[dict[str, Any]]:
+    """The stored shadow-versus-actual rows (oldest first), restored once."""
+    rows = getattr(coord, "flex_bias_shadow_rows", None)
+    if isinstance(rows, list):
+        return rows
+    store = getattr(coord, "runtime_store", None)
+    raw = None if store is None else store.get(FLEX_SHADOW_KEY)
+    items = raw.get("days") if isinstance(raw, Mapping) else None
+    out = [
+        dict(r)
+        for r in (items if isinstance(items, list) else ())
+        if isinstance(r, Mapping) and isinstance(r.get("day"), str)
+    ]
+    coord.flex_bias_shadow_rows = out = out[-FLEX_SHADOW_RETENTION:]
+    return out
+
+
+def flex_shadow_block(coord: Any, *, flex: bool) -> dict[str, Any]:
+    """Diagnostics view of the shadow measurement; never applied."""
+    rows = flex_shadow_days(coord) if flex else []
+    return {
+        "route": "flex" if flex else "standard",
+        "days": [dict(r) for r in rows],
+        "applied": False,
+        "gate": shadow_gate(rows),
+        "sign_convention": (
+            "improvement_kwh = |lp - target| - |shadow - target|: positive "
+            "means the shadow total was closer to actual base plus add-back"
+        ),
+    }
+
+
+def _record_shadow_rows(coord: Any) -> None:
+    """Store one shadow row per closed flex day, once; never raises."""
+    try:
+        rows = flex_shadow_days(coord)
+        known = {r.get("day") for r in rows}
+        evidence = bias_evidence_days(coord)
+        added = False
+        for alignment in load_alignment_rows(coord):
+            if not isinstance(alignment, Mapping) or alignment.get("day") in known:
+                continue
+            row = shadow_day_row(alignment, evidence)
+            if row is None:
+                continue
+            rows.append(row)
+            known.add(row["day"])
+            added = True
+        if not added:
+            return
+        rows.sort(key=lambda r: r["day"])
+        del rows[:-FLEX_SHADOW_RETENTION]
+        store = getattr(coord, "runtime_store", None)
+        if store is not None:
+            store.set_section(FLEX_SHADOW_KEY, {"v": 1, "days": rows})
+    except Exception as err:
+        _LOGGER.warning("EMS flex shadow failed (%s: %s)", type(err).__name__, err)
 
 
 def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> None:
@@ -1148,6 +1219,7 @@ def teach_load(
                     # The regret split of a day is written after it closes (async
                     # day close): read the day before, like the standard route.
                     _collect_flex_evidence(coord, before - timedelta(days=1))
+                    _record_shadow_rows(coord)
             return
         _score_quarter(coord, result, actual, tz)
     except Exception as err:

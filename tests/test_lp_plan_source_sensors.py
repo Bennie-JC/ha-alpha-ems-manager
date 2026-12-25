@@ -257,7 +257,9 @@ def test_net_value_of_charge_is_the_gross_value_and_idle_is_none():
     assert idle["net_value_eur"] is None and idle["expected_value_eur"] is None
     stretch = _sc_coord(_sc_view([0.1, 0, 0]))
     attrs = sensor_module._next_planned_action_attributes(stretch)
-    assert attrs["net_value_eur"] is None and attrs["expected_value_eur"] is None
+    assert attrs["expected_value_eur"] == pytest.approx(0.03, abs=1e-6)
+    assert attrs["net_value_eur"] == pytest.approx(0.03, abs=1e-6)
+    assert attrs["price_eur_kwh"] == pytest.approx(0.3)
 
 
 def test_net_value_with_real_lp_series_rows():
@@ -1592,6 +1594,59 @@ def test_next_planned_action_reports_the_next_self_consume_stretch(monkeypatch):
     assert attrs["plan_source"] == "lp"
     # No command was created for it.
     assert coord.execution_targets == ()
+
+
+def _stretch_attrs(monkeypatch, view, wear=None, at=5):
+    _at(monkeypatch, ANCHOR + timedelta(minutes=at))
+    monkeypatch.setattr(sensor_module, "_applied_wear_rate_now", lambda c: wear)
+    return sensor_module._next_planned_action_attributes(_sc_coord(view))
+
+
+def test_self_consume_stretch_values_sum_per_quarter_prices(monkeypatch):
+    prices = (0.3, 0.3, 0.2, 0.4, 0.3, 0.9)
+    view = dataclasses.replace(_sc_view([0, 0, 0.1, 0.2, 0, 0.5]), import_price=prices)
+    attrs = _stretch_attrs(monkeypatch, view)
+    # Only the first contiguous stretch (quarters 2-3) counts.
+    assert attrs["planned_kwh"] == pytest.approx(0.3)
+    assert attrs["expected_value_eur"] == round(
+        0.1 * 0.2 + 0.2 * 0.4, ECONOMIC_EUR_PRECISION
+    )
+    assert attrs["price_eur_kwh"] == pytest.approx(0.1 / 0.3, abs=1e-4)
+    assert attrs["net_value_eur"] == attrs["expected_value_eur"]
+    assert "no wear rate" in attrs["net_value_basis"]
+    assert "first contiguous stretch only" in attrs["net_value_basis"]
+
+
+def test_self_consume_stretch_net_value_subtracts_dc_wear(monkeypatch):
+    view = _sc_view([0, 0, 0.1, 0.1, 0])
+    steps = view.plan.steps
+    steps[1].soc_kwh = 3.0
+    steps[2].soc_kwh = 2.9
+    steps[3].soc_kwh = 2.78
+    attrs = _stretch_attrs(monkeypatch, view, wear=0.1)
+    assert attrs["expected_value_eur"] == round(0.06, ECONOMIC_EUR_PRECISION)
+    assert attrs["net_value_eur"] == round(0.06 - 0.1 * 0.22, ECONOMIC_EUR_PRECISION)
+    assert "no wear rate" not in attrs["net_value_basis"]
+
+
+def test_self_consume_stretch_of_hold_rows_has_zero_value(monkeypatch):
+    view = _sc_view([0, 0, 0, 0])
+    coord = _sc_coord(view)
+    monkeypatch.setattr(sensor_module, "_financial_cap_active", lambda c: True)
+    monkeypatch.setattr(sensor_module, "_applied_wear_rate_now", lambda c: 0.1)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    got = sensor_module._lp_next_self_consume(coord, view)
+    assert got is not None
+    attrs = got[1]
+    assert attrs["expected_value_eur"] == 0
+    assert attrs["net_value_eur"] == 0
+    assert attrs["price_eur_kwh"] == pytest.approx(0.3)
+
+
+def test_self_consume_stretch_with_short_price_list(monkeypatch):
+    view = dataclasses.replace(_sc_view([0, 0.1, 0.1, 0.1]), import_price=(0.3, 0.2))
+    attrs = _stretch_attrs(monkeypatch, view)
+    assert attrs["expected_value_eur"] == round(0.02, ECONOMIC_EUR_PRECISION)
 
 
 def test_next_planned_action_stretch_starts_now_in_a_self_consume_quarter(

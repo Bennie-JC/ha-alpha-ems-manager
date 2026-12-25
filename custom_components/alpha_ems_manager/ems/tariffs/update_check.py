@@ -41,6 +41,8 @@ VALUE_LIMITS: dict[tuple[str, str], tuple[float, float]] = {
     ("feed_in_markup", FRACTION_UNIT): (0.0, 1.0),
     ("feed_in_fee_per_kwh", "eur_per_kwh"): (0.0, 0.20),
     ("feed_in_bonus", "fraction"): (0.0, 0.20),
+    # Published cap per contract year (EUR), not a rate; never priced per kWh.
+    ("feed_in_bonus", "eur_per_contract_year_max"): (0.0, 500.0),
     ("feed_in_fee_fixed_month", "eur"): (0.0, 100.0),
     ("fixed_monthly", "eur"): (0.0, 100.0),
 }

@@ -1,0 +1,246 @@
+"""Pure flex-route shadow factor (no LP wiring)."""
+
+from __future__ import annotations
+
+import ast
+import re
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.forecast import flex_shadow as fs
+from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+    BIAS_MAX_DEVIATION,
+    BIAS_MAX_STEP,
+    BIAS_MIN_EVIDENCE_DAYS,
+    BIAS_TTL_DAYS,
+)
+
+START = date(2026, 1, 1)
+PKG = Path(fs.__file__).resolve().parents[2]
+
+
+def _rows(n, bias, eligible=True):
+    return [
+        {
+            "day": (START + timedelta(days=i)).isoformat(),
+            "eligible": eligible,
+            "bias_pct": bias,
+        }
+        for i in range(n)
+    ]
+
+
+def _today(n):
+    return START + timedelta(days=n)
+
+
+def test_ac1_no_rows_and_below_minimum_and_malformed():
+    assert fs.shadow_factor([], _today(1)) == 1.0
+    n = BIAS_MIN_EVIDENCE_DAYS - 1
+    assert fs.shadow_factor(_rows(n, 20.0), _today(n)) == 1.0
+    bad = [
+        {"eligible": True, "bias_pct": 20.0},
+        {"day": "x", "eligible": True},
+        {"day": START.isoformat(), "eligible": "yes", "bias_pct": 20.0},
+        5,
+    ]
+    assert fs.shadow_factor(bad * 10, _today(1)) == 1.0
+    assert fs.shadow_factor(_rows(30, 20.0, eligible=False), _today(30)) == 1.0
+
+
+def test_ac2_positive_bias_steps_down_and_caps():
+    n = BIAS_MIN_EVIDENCE_DAYS
+    f = fs.shadow_factor(_rows(n, 50.0), _today(n))
+    assert f == pytest.approx(1.0 - BIAS_MAX_STEP)
+    f2 = fs.shadow_factor(_rows(n + 1, 50.0), _today(n + 1))
+    assert f2 == pytest.approx(1.0 - 2 * BIAS_MAX_STEP)
+    assert fs.shadow_factor(_rows(30, 50.0), _today(30)) == pytest.approx(
+        1.0 - BIAS_MAX_DEVIATION
+    )
+
+
+def test_ac2_negative_bias_steps_up_and_caps():
+    n = BIAS_MIN_EVIDENCE_DAYS
+    assert fs.shadow_factor(_rows(n, -30.0), _today(n)) == pytest.approx(
+        1.0 + BIAS_MAX_STEP
+    )
+    assert fs.shadow_factor(_rows(30, -30.0), _today(30)) == pytest.approx(
+        1.0 + BIAS_MAX_DEVIATION
+    )
+
+
+def test_ac2_row_order_does_not_matter():
+    rows = _rows(12, 50.0)
+    assert fs.shadow_factor(rows[::-1], _today(12)) == fs.shadow_factor(
+        rows, _today(12)
+    )
+
+
+def test_ac3_expires_after_ttl():
+    rows = _rows(12, 50.0)
+    last = START + timedelta(days=11)
+    assert fs.shadow_factor(rows, last + timedelta(days=BIAS_TTL_DAYS)) < 1.0
+    assert fs.shadow_factor(rows, last + timedelta(days=BIAS_TTL_DAYS + 1)) == 1.0
+
+
+def test_ac4_series_scales_base_only_without_mutation():
+    base, add = [1.0, 2.0, 3.0], [0.5, 0.0, 1.5]
+    b0, a0 = list(base), list(add)
+    out = fs.shadow_series(base, add, 0.9)
+    assert out == pytest.approx([0.9 * b + a for b, a in zip(base, add, strict=True)])
+    assert out is not base and base == b0 and add == a0
+    assert fs.shadow_series(base, add, 5.0) == pytest.approx(
+        [(1 + BIAS_MAX_DEVIATION) * b + a for b, a in zip(base, add, strict=True)]
+    )
+    assert fs.shadow_series(base, add, 0.0) == pytest.approx(
+        [(1 - BIAS_MAX_DEVIATION) * b + a for b, a in zip(base, add, strict=True)]
+    )
+
+
+def test_ac5_lp_path_does_not_reference_flex_shadow():
+    # Allowed importers (later issues): ems_runtime/learned.py and diagnostics.py.
+    runner = (PKG / "ems_runner.py").read_text()
+    assert "flex_shadow" not in runner
+    tree = ast.parse(runner)
+    fn = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name == "_bias_scaled"
+    )
+    assert "flex_shadow" not in ast.get_source_segment(runner, fn)
+    allowed = {
+        Path("ems_runtime/learned.py"),
+        Path("diagnostics.py"),
+        Path("ems/forecast/flex_shadow.py"),
+    }
+    for path in PKG.rglob("*.py"):
+        rel = path.relative_to(PKG)
+        text = path.read_text()
+        if rel not in allowed and "flex_shadow" in text:
+            raise AssertionError(f"{rel} references flex_shadow")
+
+
+def test_gate_verdict_is_not_read_by_options_or_config():
+    for name in ("const.py", "config_flow.py", "coordinator.py", "ems_runner.py"):
+        path = PKG / name
+        if path.exists():
+            text = path.read_text()
+            assert "import shadow_gate" not in text
+            assert not re.search(
+                r"""\[\s*['"]gate['"]\s*\]|get\(\s*['"]gate['"]""", text
+            )
+
+
+def test_ac6_no_runtime_or_homeassistant_imports():
+    tree = ast.parse(Path(fs.__file__).read_text())
+    mods = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            mods += [a.name for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            mods.append(("." * n.level) + (n.module or ""))
+    assert mods
+    assert not [m for m in mods if "ems_runtime" in m or "homeassistant" in m]
+
+
+def _ev(day, bias=10.0, eligible=True):
+    return {"day": day, "eligible": eligible, "bias_pct": bias}
+
+
+def _align(**kw):
+    row = {
+        "day": "2026-01-20",
+        "lp_load_kwh": 20.0,
+        "addback_kwh": 4.0,
+        "actual_base_kwh": 14.0,
+    }
+    row.update(kw)
+    return row
+
+
+def _early(n=10):
+    return [_ev((START + timedelta(days=i)).isoformat()) for i in range(n)]
+
+
+def test_shadow_day_row_improvement_with_addback():
+    ev = _early()
+    row = fs.shadow_day_row(_align(), ev)
+    f = fs.shadow_factor(ev, date(2026, 1, 20))
+    assert f < 1.0
+    # base = 16, shadow = 16 f + 4, target = 18, lp = 20
+    assert row["target_kwh"] == 18.0
+    assert row["lp_kwh"] == 20.0
+    assert row["shadow_kwh"] == pytest.approx(16 * f + 4, abs=1e-4)
+    assert row["improvement_kwh"] == pytest.approx(2.0 - abs(16 * f + 4 - 18), abs=1e-3)
+    assert row["improvement_kwh"] > 0
+
+
+def test_shadow_day_row_without_evidence_has_zero_improvement():
+    row = fs.shadow_day_row(_align(), [])
+    assert row["factor"] == 1.0
+    assert row["shadow_kwh"] == 20.0
+    assert row["improvement_kwh"] == 0.0
+
+
+def test_shadow_day_row_ignores_same_day_and_later_evidence():
+    ev = _early()
+    base = fs.shadow_day_row(_align(), ev)
+    extra = [*ev, _ev("2026-01-20", 50.0), _ev("2026-01-21", 50.0)]
+    assert fs.shadow_day_row(_align(), extra) == base
+
+
+@pytest.mark.parametrize("key", ["lp_load_kwh", "addback_kwh", "actual_base_kwh"])
+def test_shadow_day_row_missing_input_is_none(key):
+    assert fs.shadow_day_row(_align(**{key: None}), []) is None
+    assert fs.shadow_day_row({"day": "bad"}, [None, 3]) is None
+
+
+def _gate_rows(imps, start=date(2026, 2, 1)):
+    return [
+        {"day": (start + timedelta(days=i)).isoformat(), "improvement_kwh": v}
+        for i, v in enumerate(imps)
+    ]
+
+
+def test_gate_passed_after_min_days():
+    g = fs.shadow_gate(_gate_rows([0.2] * 7))
+    assert g["status"] == "passed"
+    assert g["streak_days"] == 7 and g["required_days"] == 7
+    assert g["mean_improvement_kwh"] == 0.2 and g["worst_kwh"] == 0.2
+
+
+def test_gate_collecting_with_fewer_days_and_no_rows():
+    assert fs.shadow_gate(_gate_rows([0.2] * 6))["status"] == "collecting"
+    g = fs.shadow_gate([])
+    assert g["status"] == "collecting" and g["streak_days"] == 0
+
+
+def test_gate_missing_day_resets_streak():
+    rows = _gate_rows([0.2] * 10)
+    del rows[5]
+    g = fs.shadow_gate(rows)
+    assert g["streak_days"] == 4 and g["status"] == "collecting"
+
+
+@pytest.mark.parametrize("bad", [0.0, None])
+def test_gate_zero_or_none_day_resets_streak(bad):
+    g = fs.shadow_gate(_gate_rows([0.2] * 5 + [bad] + [0.2] * 3))
+    assert g["streak_days"] == 3 and g["status"] == "collecting"
+
+
+def test_gate_worse_than_bound_blocks():
+    g = fs.shadow_gate(_gate_rows([0.2] * 3 + [-0.6] + [0.2] * 2))
+    assert g["status"] == "blocked"
+    assert g["streak_days"] == 2 and g["worst_kwh"] == -0.6
+
+
+def test_gate_small_negative_resets_without_block():
+    g = fs.shadow_gate(_gate_rows([0.2] * 3 + [-0.4] + [0.2] * 2))
+    assert g["status"] == "collecting" and g["worst_kwh"] == 0.2
+
+
+def test_gate_sorts_rows_and_custom_thresholds():
+    rows = list(reversed(_gate_rows([0.3] * 3)))
+    assert fs.shadow_gate(rows, min_days=3)["status"] == "passed"
