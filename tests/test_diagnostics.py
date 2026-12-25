@@ -5391,7 +5391,16 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "hold_settlement",
             "cycles",
             "ev_sessions",
+            "exclusion_causes",
+            "reason_detail",
         } <= set(window)
+        assert set(window["exclusion_causes"]) == {
+            "missing_wear_rate_eur_per_dc_kwh",
+            "missing_stored_value_rate_eur_kwh",
+            "missing_efficiency_source",
+            "tuple_mismatch_days",
+            "days_short_of_min",
+        }
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
