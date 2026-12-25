@@ -191,8 +191,13 @@ def test_main_uses_manifest_pin(tmp_path: Path, monkeypatch, capsys) -> None:
 
     monkeypatch.setattr(chk, "run_version", fake_run)
     assert chk.main(["--manifest", str(manifest)]) == 0
-    assert seen == [("highspy==9.9.9", "3.13"), ("highspy==9.9.9", "3.14")]
-    assert len(capsys.readouterr().out.strip().splitlines()) == 2
+    assert seen == [
+        ("highspy==9.9.9", "3.13"),
+        ("numpy", "3.13"),
+        ("highspy==9.9.9", "3.14"),
+        ("numpy", "3.14"),
+    ]
+    assert len(capsys.readouterr().out.strip().splitlines()) == 4
 
 
 def test_main_exit_1_names_pin_and_version(monkeypatch, capsys) -> None:
@@ -271,3 +276,78 @@ def test_script_has_no_scanner_prefix() -> None:
     text = Path(chk.__file__).read_text()
     assert "ghs" + "_" not in text
     assert subprocess is not None
+
+
+def make_plain_wheel(tmp_path: Path, tag: str, members: dict[str, bytes]) -> Path:
+    path = tmp_path / "pkg-1.0.whl"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("pkg-1.0.dist-info/WHEEL", f"Wheel-Version: 1.0\nTag: {tag}\n")
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return path
+
+
+NUMPY_TAG = "cp314-cp314-musllinux_1_2_aarch64"
+NUMPY_SO = "numpy/_core/_multiarray_umath.cpython-314-aarch64-linux-musl.so"
+
+
+def test_requirements_cover_highspy_numpy_and_every_manifest_entry(
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"requirements": ["scipy>=1.0", "highspy==1.2.3"]}))
+    assert chk.read_requirements(manifest) == ["highspy==1.2.3", "scipy>=1.0", "numpy"]
+    manifest.write_text(json.dumps({"requirements": ["NumPy==2.5.5", "highspy==1"]}))
+    assert chk.read_requirements(manifest) == ["highspy==1", "NumPy==2.5.5"]
+    real = chk.read_requirements()
+    assert real[0] == chk.read_pin()
+    assert "numpy" in {chk.requirement_name(r) for r in real}
+
+
+def test_generic_wheel_good_and_pure_python(tmp_path: Path) -> None:
+    good = make_plain_wheel(
+        tmp_path, NUMPY_TAG, {NUMPY_SO: make_elf([MUSL, "libopenblas.so.0"])}
+    )
+    assert chk.check_generic_wheel(good, "3.14")["ok"] is True
+    pure = make_plain_wheel(tmp_path, "py3-none-any", {"pkg/__init__.py": b""})
+    assert chk.check_generic_wheel(pure, "3.14")["ok"] is True
+
+
+def test_generic_wheel_rejects_wrong_arch_glibc_and_tag(tmp_path: Path) -> None:
+    wrong_arch = make_plain_wheel(tmp_path, NUMPY_TAG, {NUMPY_SO: make_elf([MUSL], 62)})
+    errs = chk.check_generic_wheel(wrong_arch, "3.14")["errors"]
+    assert "e_machine" in "; ".join(errs)
+    glibc = make_plain_wheel(tmp_path, NUMPY_TAG, {NUMPY_SO: make_elf(["libc.so.6"])})
+    assert "glibc" in "; ".join(chk.check_generic_wheel(glibc, "3.14")["errors"])
+    manylinux = make_plain_wheel(
+        tmp_path, "cp314-cp314-manylinux_2_17_aarch64", {NUMPY_SO: make_elf([MUSL])}
+    )
+    assert not chk.check_generic_wheel(manylinux, "3.14")["ok"]
+    other_py = make_plain_wheel(tmp_path, NUMPY_TAG, {NUMPY_SO: make_elf([MUSL])})
+    assert not chk.check_generic_wheel(other_py, "3.13")["ok"]
+
+
+def test_run_version_uses_generic_check_for_numpy(tmp_path: Path, monkeypatch) -> None:
+    wheel = make_plain_wheel(tmp_path, NUMPY_TAG, {NUMPY_SO: make_elf([MUSL])})
+    monkeypatch.setattr(chk, "download_wheel", lambda *a, **k: wheel)
+    assert chk.run_version("numpy", "3.14")["ok"] is True
+    # highspy keeps the strict check: this wheel has no highspy main module.
+    assert chk.run_version("highspy==1.16.1", "3.14")["ok"] is False
+
+
+def test_main_fails_hard_when_numpy_has_no_aarch64_wheel(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"requirements": ["highspy==1.16.1"]}))
+    good = make_wheel(tmp_path, good_members())
+
+    def fake_download(pin, version, dest, **_kw):
+        if chk.requirement_name(pin) == "numpy":
+            raise chk.MissingWheelError(f"no wheel for {pin} on Python {version}")
+        return good
+
+    monkeypatch.setattr(chk, "download_wheel", fake_download)
+    assert chk.main(["--manifest", str(manifest), "--versions", "3.14"]) == 1
+    err = capsys.readouterr().err
+    assert "FAIL numpy" in err and "3.14" in err
