@@ -5443,7 +5443,9 @@ class ShadowRunner:
                     return True
                 connected = read_ev_state(coordinator.hass, options, now).connected
                 restored = bool(getattr(coordinator, "ev_charge_now_restored", False))
-                coordinator.ev_charge_now_restored = False
+                if connected is not None:
+                    # Keep the restore marker until the cable state is known.
+                    coordinator.ev_charge_now_restored = False
                 if connected is False and (self._ev_manual_active or restored):
                     coordinator.ev_charge_now = False
                     wants = False

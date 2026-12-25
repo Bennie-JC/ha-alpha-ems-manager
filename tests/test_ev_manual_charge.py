@@ -19,7 +19,7 @@ from custom_components.alpha_ems_manager.easee_write import (
 )
 from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 
-from .test_ev_write_site import READBACK, _coordinator, _options
+from .test_ev_write_site import DEVICE, READBACK, _coordinator, _options
 
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 PKG = Path(ems_runner.__file__).parent
@@ -354,3 +354,124 @@ def test_ac11_scan_detects_an_injected_second_caller(tmp_path):
         "async def go(h):\n    await async_write_ev_limit(h, manual=True)\n"
     )
     assert _manual_sites_in(tmp_path) == [("evil.py", "go")]
+
+
+# -- through the real runner cycle (ShadowRunner.async_run) --------------------
+def _cycle_coord(
+    *, planning: bool, plug: str = "on", on: bool = True, solver_fails=False, **extra
+):
+    """A real coordinator whose ``async_run`` cycle reaches ``_write_ev``."""
+    from .test_ems_ev_bridge import OPTS as BRIDGE_OPTS
+    from .test_ems_shadow_runner import _coordinator
+
+    def solver(problem, seconds):
+        if solver_fails:
+            raise RuntimeError("no plan")
+        return SimpleNamespace(steps=problem.steps, loads={})
+
+    coord = _coordinator(solver)
+    word = {"plug": plug, "limit": None}
+
+    def get(eid):
+        if eid == "binary_sensor.stub_charger":
+            return SimpleNamespace(state=word["plug"], attributes={})
+        if eid == READBACK:
+            limit = 6.0 if word["limit"] is None else word["limit"]
+            return SimpleNamespace(state=str(limit), attributes={})
+        return None
+
+    async def charger(domain, service, data, **_):
+        word["limit"] = data["current"]
+
+    coord.hass.states = SimpleNamespace(get=get)
+    calls = AsyncMock(side_effect=charger)
+    coord.hass.services = SimpleNamespace(async_call=calls)
+    options = {
+        **BRIDGE_OPTS,
+        "ev_planning_enabled": planning,
+        "ev_charger_device": DEVICE,
+        "permit_ev": True,
+        "ev_max_current_a": 13,
+        "ev_limit_readback_entity": READBACK,
+        **extra,
+    }
+    coord.entry = SimpleNamespace(entry_id="e", data={}, options=options)
+    coord.control_mode = "active"
+    coord.own_contexts = None
+    coord.battery_owner = None
+    coord.ev_charge_now = on
+    coord.ev_charge_now_restored = False
+    return coord, word, calls
+
+
+def _round(coord):
+    from .test_ems_shadow_runner import NOW as RUN_NOW
+    from .test_ems_shadow_runner import _view
+
+    asyncio.run(coord.ems_shadow.async_run(coord, RUN_NOW, _view()))
+
+
+def test_cycle_ac1_shadow_no_plan_planning_off_writes_13_amps_once():
+    coord, _, calls = _cycle_coord(planning=False)
+    _round(coord)
+    assert coord.ems_shadow.ev_plan is None
+    assert len(calls.await_args_list) == 1
+    body = calls.await_args_list[0].args[2]
+    assert body["current"] == 13.0 and body["time_to_live"]
+    _round(coord)  # unchanged next cycle: no repeat write
+    assert len(calls.await_args_list) == 1
+
+
+def test_cycle_ac7a_unplug_with_planning_on_and_failed_plan_stops():
+    coord, word, calls = _cycle_coord(planning=True, solver_fails=True)
+    _round(coord)
+    assert coord.ems_shadow.ev_plan is None
+    assert [c.args[2]["current"] for c in calls.await_args_list] == [13.0]
+    word["plug"] = "off"
+    _round(coord)  # _with_ev clears the flag, the manual branch writes 0
+    assert [c.args[2]["current"] for c in calls.await_args_list] == [13.0, 0.0]
+    assert coord.ev_charge_now is False
+
+
+def test_cycle_ac7a_target_reached_with_planning_on_stops():
+    coord, _, calls = _cycle_coord(planning=True)
+    _round(coord)
+    assert [c.args[2]["current"] for c in calls.await_args_list] == [13.0]
+    # The target is reached: nothing is left to charge (needs 0 kWh).
+    coord.entry.options["ev_required_energy_kwh"] = 0.0
+    _round(coord)
+    assert coord.ev_charge_now is False
+    assert [c.args[2]["current"] for c in calls.await_args_list] == [13.0, 0.0]
+
+
+def test_cycle_ac10_restored_on_unplugged_planning_on_writes_nothing():
+    coord, _, calls = _cycle_coord(planning=True, plug="off")
+    coord.ev_charge_now_restored = True
+    _round(coord)
+    assert calls.await_args_list == []
+    assert coord.ev_charge_now is False
+
+
+def test_cycle_ac10_restored_on_unplugged_planning_off_writes_nothing():
+    coord, _, calls = _cycle_coord(planning=False, plug="off")
+    coord.ev_charge_now_restored = True
+    _round(coord)
+    assert calls.await_args_list == []
+    assert coord.ev_charge_now is False
+
+
+def test_cycle_ac10_restored_on_connected_writes_on_first_cycle():
+    coord, _, calls = _cycle_coord(planning=True)
+    coord.ev_charge_now_restored = True
+    _round(coord)
+    assert len(calls.await_args_list) == 1
+
+
+def test_cycle_restored_on_with_unresolved_cable_still_stops_on_unplug():
+    coord, word, calls = _cycle_coord(planning=False, plug="unavailable")
+    coord.ev_charge_now_restored = True
+    _round(coord)
+    assert calls.await_args_list == [] and coord.ev_charge_now is True
+    word["plug"] = "off"
+    _round(coord)
+    assert calls.await_args_list == [] and coord.ev_charge_now is False
