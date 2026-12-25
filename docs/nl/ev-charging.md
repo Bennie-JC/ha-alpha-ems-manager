@@ -32,6 +32,8 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Netto accugrootte | `ev_battery_kwh` | Bruikbare accucapaciteit in kWh. |
 | Minimale SoC | `ev_min_soc` | De lading die je bij vertrek altijd wilt (harde ondergrens, standaard 20 %). |
 | Doel-SoC | `ev_target_soc` | De lading die je bij vertrek graag wilt (zacht doel, standaard 80 %). |
+| Laadlimiet-sensor auto | `ev_charge_limit_entity` | Optionele number of sensor van de auto-integratie met de eigen laadlimiet van de auto (procent; een waarde van 1 of lager zonder `%`-eenheid geldt als fractie; boven 100 wordt 100). Als die leesbaar is, is dit het doel-laadniveau, dus per sessie hoef je niets in te stellen. Is hij ingesteld maar onleesbaar, dan geldt `ev_target_soc` en is de planreden `car_limit_unavailable`. Alleen lezen: er wordt nooit iets naar de auto geschreven. |
+| Doel gebruiken i.p.v. autolimiet | `ev_target_soc_override` | Standaard uit. Als dit aan staat, wint `ev_target_soc` van de autolimiet. |
 | Laadlimiet | `ev_charge_limit` | Hoogste SoC waar het plan naartoe mag laden (standaard 100 %). |
 | Laadvenster | `ev_window_start`, `ev_window_end` | Optionele lokale tijden. Zijn beide ingesteld, dan plant het schaduwplan laadstappen alleen binnen het venster (ook over middernacht heen). Zonder of met slechts één grens is er geen venster. De `ev_shadow`-diagnostiek toont `window_source` (`option` of `none`). Een venster met te weinig ruimte geeft de reden `capped`. |
 | Vertrektijden | `ev_departure_mon` … `ev_departure_sun` | Eén optionele tijd per weekdag. Een dag zonder tijd valt terug op `ev_departure_time`, en zonder die is er geen vertrek. |

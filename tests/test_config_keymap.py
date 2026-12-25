@@ -91,3 +91,11 @@ def test_ev_control_stage_is_an_unchanged_key_that_migrates_to_shadow() -> None:
     assert const.CONF_EV_CONTROL_STAGE == "ev_control_stage"
     assert "ev_control_stage" in UNCHANGED_KEYS
     assert migration.map_ev_control_stage({}) == {"ev_control_stage": "shadow"}
+
+
+def test_ev_car_limit_keys_are_unchanged_and_match_the_planner_constants() -> None:
+    from custom_components.alpha_ems_manager.ems.ev import const as ev_const
+
+    for name in ("CONF_EV_CHARGE_LIMIT_ENTITY", "CONF_EV_TARGET_SOC_OVERRIDE"):
+        assert getattr(const, name) == getattr(ev_const, name)
+        assert getattr(const, name) in UNCHANGED_KEYS

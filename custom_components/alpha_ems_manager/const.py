@@ -839,6 +839,10 @@ DEFAULT_EV_PLANNING_ENABLED: Final = False
 #: Advanced option: switches on the separate EV shadow joint solve (battery,
 #: boiler, EV, export). Off by default, stored only when the EV options page is
 #: saved, and never read by the EV write gate (``ev_write_allowed``).
+#: Optional car-integration charge limit entity and the explicit target override
+#: (same keys as ``ems/ev/const.py``, which the planner reads).
+CONF_EV_CHARGE_LIMIT_ENTITY: Final = "ev_charge_limit_entity"
+CONF_EV_TARGET_SOC_OVERRIDE: Final = "ev_target_soc_override"
 CONF_EV_SHADOW_JOINT_ENABLED: Final = "ev_shadow_joint_enabled"
 DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
