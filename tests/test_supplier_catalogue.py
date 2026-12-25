@@ -147,7 +147,8 @@ def test_nextenergy_2027_feed_in_is_floored_at_half_the_bare_price() -> None:
         if p.supplier_id == "nextenergy" and p.valid_from == date(2027, 1, 1)
     )
     kinds = {c.kind for c in profile.components}
-    assert "feed_in_bonus" not in kinds
+    # The unconfirmed Zonnebonus cap (#4019) never enters the prices.
+    assert "feed_in_bonus" in kinds
     # Synthetic bare prices in EUR/kWh: high, low, zero and negative.
     market = [0.30, 0.04, 0.0, -0.05]
     starts = [datetime(2027, 3, 1, 12, 15 * i, tzinfo=UTC) for i in range(4)]
@@ -161,6 +162,34 @@ def test_nextenergy_2027_feed_in_is_floored_at_half_the_bare_price() -> None:
         energy_tax_excl=0.1,
         vat=0.21,
     )
+    import dataclasses
+
+    stripped = dataclasses.replace(
+        registry,
+        profiles=tuple(
+            dataclasses.replace(
+                p,
+                components=tuple(c for c in p.components if c.kind != "feed_in_bonus"),
+            )
+            if p is profile
+            else p
+            for p in registry.profiles
+        ),
+    )
+    without = supplier_quarter_tariffs(
+        market,
+        starts,
+        stripped,
+        "nextenergy",
+        "dynamic",
+        UTC,
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    prices = [(t.import_price, t.net_feed_in, t.earns) for t in tariffs]
+    assert prices == [
+        (t.import_price, t.net_feed_in, t.earns) for t in without
+    ]  # the cap never changes a quarter price (#4019)
     for m, t in zip(market, tariffs, strict=True):
         assert t is not None
         if m > 0:

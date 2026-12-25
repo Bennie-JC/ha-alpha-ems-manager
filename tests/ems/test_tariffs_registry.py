@@ -652,6 +652,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "feed_in_markup": 0.5,
         "purchase_markup": None,
         "fixed_monthly": None,
+        "feed_in_bonus": 75.0,  # unconfirmed cap per contract year (#4019)
     }
 
 
@@ -700,7 +701,7 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
 
 
 def test_bundled_data_version_is_twenty():
-    assert load_bundled().data_version == 21
+    assert load_bundled().data_version == 22
 
 
 @pytest.mark.parametrize("with_status", [False, True])

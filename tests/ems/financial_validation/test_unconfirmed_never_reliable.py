@@ -2,7 +2,7 @@
 
 Director rule: an unconfirmed tariff is never silently used as reliable. The
 calculator skips unconfirmed components and never reads a ``None`` value as 0.
-This module pins the six open components of the two suppliers in the bundled
+This module pins the seven open components of the two suppliers in the bundled
 registry and proves, per component, that
 
 * the bundled calculation excludes it (a profile copy with a confirmed, non-zero
@@ -56,6 +56,8 @@ PINNED_OPEN: dict[tuple[str, int, str], tuple[str, float | None]] = {
     ("nextenergy", 2026, "fixed_monthly"): ("assumed", 7.99),
     ("nextenergy", 2027, "purchase_markup"): ("missing", None),
     ("nextenergy", 2027, "fixed_monthly"): ("missing", None),
+    # Zonnebonus cap per contract year, unconfirmed (#4019).
+    ("nextenergy", 2027, "feed_in_bonus"): ("assumed", 75.0),
 }
 # Confirmed on purpose: "Nee, bij NextEnergy betaal je geen terugleverkosten".
 CONFIRMED_EXCEPTION = ("nextenergy", 2027, "feed_in_fee_per_kwh")
@@ -155,6 +157,9 @@ def assert_guard(registry: Registry) -> None:
         assert dataclasses.replace(base, unconfirmed_kinds=()) == dataclasses.replace(
             _tariff(registry, without), unconfirmed_kinds=()
         ), f"{key}: counted in the amounts"
+        if kind not in SENTINEL:
+            # The Zonnebonus cap (#4019) drives no quarter price at all.
+            continue
         sentinel = _with_component(
             p, kind, value=SENTINEL[kind], confirmed=True, status="confirmed"
         )
@@ -170,8 +175,8 @@ def test_guard_holds_for_bundled_registry():
     assert_guard(BUNDLED)
 
 
-def test_pins_cover_six_components_and_exception_is_confirmed():
-    assert len(PINNED_OPEN) == 6
+def test_pins_cover_seven_components_and_exception_is_confirmed():
+    assert len(PINNED_OPEN) == 7
     by_key = {key: c for key, _p, c in _components(BUNDLED)}
     c = by_key[CONFIRMED_EXCEPTION]
     assert c.confirmed and c.status == "confirmed" and c.value == 0.0
@@ -188,6 +193,9 @@ def test_open_component_excluded_listed_and_gated(key):
     ]
     base = _tariff(BUNDLED, profile)
     assert kind in base.unconfirmed_kinds
+    if kind not in SENTINEL:
+        # The Zonnebonus cap (#4019) drives no quarter price: only listed.
+        return
     sentinel = _with_component(
         profile, kind, value=SENTINEL[kind], confirmed=True, status="confirmed"
     )
