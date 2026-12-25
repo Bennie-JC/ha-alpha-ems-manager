@@ -47,6 +47,7 @@ from .const import (
     CONF_ENTSOE_TOKEN,
     CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
+    CONTROL_MODE_ACTIVE,
     DECISION_DAY_MAX_BYTES,
     DECISION_DAY_MIN_RETENTION_DAYS,
     DECISION_DAY_RETENTION_DAYS,
@@ -70,6 +71,7 @@ from .const import (
     PLANNING_BASIS_CONFIRMED_QUARTERS_ONLY,
     PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED,
     PRICE_MAPPING_VERSION,
+    ROOM_STAGE_SHADOW,
     SLOTS_PER_DAY,
     STORAGE_VERSION,
 )
@@ -90,8 +92,9 @@ from .ems.emergency_reserve.runtime import (
     resolve_normal_reserve,
     targets_from_options,
 )
-from .ems.execution.decision import QuarterDecision
+from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
+from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
@@ -193,6 +196,7 @@ from .ems_runtime.learned import (
     TREND_DAY_KEY,
     addback_skipped_per_day,
     bias_evidence_block,
+    flex_shadow_block,
     load_alignment_rows,
 )
 from .ems_runtime.load_challenge import LoadScoreDay
@@ -1453,6 +1457,60 @@ def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
 
 def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
+
+
+CLIMATE_ROOM_KEYS = (
+    "room_id",
+    "source",
+    "stage",
+    "computed",
+    "blocker",
+    "comfort_band_c",
+    "planned_kw",
+    "would_write",
+    "writes_sent",
+)
+
+
+def _climate_rooms_report(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
+    """One entry per climate room from the read-only room shadow (never writes).
+
+    ``blocker`` is the first of: unreadable temperature or stage off, planning
+    off, the room block reason, control not active, stage shadow. No per-room
+    write outcome exists yet, so ``would_write`` is false and ``writes_sent`` 0.
+    """
+    shadow = getattr(getattr(coordinator, "ems_shadow", None), "_room_shadow", ())
+    block_state = getattr(coordinator, "room_block_state", None)
+    now = dt_util.utcnow()
+    mode = getattr(coordinator, "control_mode", None)
+    rooms: list[dict[str, Any]] = []
+    for entry in shadow or ():
+        computed = entry.start_temp_c is not None
+        blocker = entry.reason
+        if blocker is None:
+            if blocker is None and isinstance(block_state, RoomBlockState):
+                blocker = block_reason(block_state, entry.room_id, now)
+            if blocker is None and mode is not None and mode != CONTROL_MODE_ACTIVE:
+                blocker = "control_off"
+            if blocker is None and entry.stage == ROOM_STAGE_SHADOW:
+                blocker = "stage_shadow"
+        rooms.append(
+            {
+                "room_id": entry.room_id,
+                "source": entry.source,
+                "stage": entry.stage,
+                "computed": computed,
+                "blocker": blocker,
+                "comfort_band_c": {
+                    "min": entry.band_min_c,
+                    "max": entry.band_max_c,
+                },
+                "planned_kw": entry.planned_kw,
+                "would_write": False,
+                "writes_sent": 0,
+            }
+        )
+    return rooms
 
 
 def _netting_headroom_block(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -2754,6 +2812,79 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     block["return_levels"] = return_levels(decoded)
     block["recurring_faults"] = recurring_faults(decoded)
     return block
+
+
+def _savings_definitions_block(
+    coordinator: Any, finance_days: dict[str, Any]
+) -> dict[str, Any]:
+    """Every savings figure with its level, days counted and window.
+
+    Reads the existing readers and the finance days block; computes nothing new.
+    ``figures`` is keyed by figure name; each entry has ``level``, ``days`` and
+    ``window`` (``days`` 0 and ``window`` None while nothing is counted).
+    """
+    from .sensor_provider import (
+        SAVINGS_LEVEL_AFTER_WEAR,
+        SAVINGS_LEVEL_INCL_STORED_VALUE,
+        SAVINGS_LEVEL_REALISED_CASH,
+        SAVINGS_LEVELS,
+        SAVINGS_NO_BATTERY_KEY,
+        SAVINGS_SELF_CONSUMPTION_KEY,
+        measured_sealed_days,
+        net_return_after_wear_reading,
+        realised_savings,
+        realised_savings_attributes,
+    )
+
+    figures: dict[str, dict[str, Any]] = {}
+
+    def entry(level: str, days: Any, window: Any, value: Any = None) -> dict[str, Any]:
+        return {"level": level, "days": days or 0, "window": window, "value": value}
+
+    for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
+        try:
+            attrs = realised_savings_attributes(coordinator, key)
+            value = realised_savings(coordinator, key).value
+            figures[f"sensor_{key}"] = entry(
+                attrs["level"], attrs["sealed_days"], attrs["period"], value
+            )
+        except Exception:
+            figures[f"sensor_{key}"] = entry(
+                SAVINGS_LEVEL_INCL_STORED_VALUE
+                if key == SAVINGS_SELF_CONSUMPTION_KEY
+                else SAVINGS_LEVEL_REALISED_CASH,
+                0,
+                None,
+            )
+    try:
+        wear = net_return_after_wear_reading(coordinator)
+        sealed = measured_sealed_days(coordinator) or ()
+        figures["sensor_net_return_after_wear"] = entry(
+            SAVINGS_LEVEL_AFTER_WEAR, len(sealed), wear.period, wear.value
+        )
+    except Exception:
+        figures["sensor_net_return_after_wear"] = entry(
+            SAVINGS_LEVEL_AFTER_WEAR, 0, None
+        )
+    levels = finance_days.get("return_levels") or {}
+    for scope, block in levels.items():
+        figures[f"return_levels_{scope}_realised_saving"] = entry(
+            SAVINGS_LEVEL_REALISED_CASH,
+            block.get("days"),
+            block.get("window"),
+            block.get("realised_saving_eur"),
+        )
+    month = (finance_days.get("aggregates") or {}).get("month") or {}
+    if month:
+        newest = max(month)
+        group = month[newest]
+        figures["finance_days_month_net_result"] = entry(
+            SAVINGS_LEVEL_INCL_STORED_VALUE,
+            group.get("days"),
+            newest,
+            group.get("net_result_eur"),
+        )
+    return {"levels": list(SAVINGS_LEVELS), "figures": figures}
 
 
 CYCLE_SETTLEMENTS_RECENT = 20
@@ -4225,6 +4356,9 @@ async def async_get_config_entry_diagnostics(
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["finance_days"] = _finance_days_block(coordinator)
+    report["savings_definitions"] = _savings_definitions_block(
+        coordinator, report["finance_days"]
+    )
     report["cycle_settlements"] = _cycle_settlements_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
     report["hold_settlements"] = _hold_settlements_block(coordinator)
@@ -4275,7 +4409,17 @@ async def async_get_config_entry_diagnostics(
         if isinstance(decision_now, QuarterDecision):
             break
     if isinstance(decision_now, QuarterDecision):
-        report["quarter_decision"] = decision_view(decision_now)
+        reserve_writer = getattr(coordinator, "backup_reserve", None)
+        readback_now = getattr(reserve_writer, "fresh_readback_pct", None)
+        soc_now = getattr(coordinator, "read_soc_percent", None)
+        report["quarter_decision"] = decision_view(
+            decision_now,
+            effective_hold_label(
+                decision_now.hold_reason,
+                readback_now() if callable(readback_now) else None,
+                soc_now() if callable(soc_now) else None,
+            ),
+        )
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
     if weather_status is not None:
         report["ems_weather"] = {
@@ -4351,6 +4495,10 @@ async def async_get_config_entry_diagnostics(
         coordinator,
         flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
     )
+    report["flex_bias_shadow"] = flex_shadow_block(
+        coordinator,
+        flex=bool(flex_roles(resolve_device_roles(entry_options(coordinator)))),
+    )
     alignment_rows = load_alignment_rows(coordinator)
     report["load_forecast_alignment"] = alignment_rows
     report["load_double_count_check"] = double_count_verdict(alignment_rows)
@@ -4377,6 +4525,7 @@ async def async_get_config_entry_diagnostics(
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)
+    report["climate_rooms"] = _climate_rooms_report(coordinator)
     would_write = getattr(ems_shadow, "would_write", None)
     if isinstance(would_write, dict) and would_write:
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}

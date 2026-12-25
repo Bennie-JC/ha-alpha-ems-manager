@@ -425,3 +425,58 @@ def test_feed_in_fee_may_lapse_to_zero_but_a_markup_may_not():
         _comp("feed_in_markup", 0.0, "eur_per_kwh"),
     )
     assert markup.reason == uc.REASON_JUMP
+
+
+# Issue #4019: the NextEnergy Zonnebonus cap has its own (kind, unit) limit.
+def _doc_with_cap(value):
+    doc = _doc()
+    doc["profiles"][0]["components"].append(
+        {
+            "kind": "feed_in_bonus",
+            "value": value,
+            "unit": "eur_per_contract_year_max",
+            "incl_vat": True,
+            "condition": "no_battery_v2g_wind",
+            "confirmed": False,
+            "status": "assumed",
+            "source_url": "https://www.nextenergy.nl/2027",
+            "source_date": "2026-12-25",
+        }
+    )
+    return doc
+
+
+def test_bonus_cap_pair_is_in_the_limits():
+    assert uc.VALUE_LIMITS[("feed_in_bonus", "eur_per_contract_year_max")] == (
+        0.0,
+        500.0,
+    )
+
+
+@pytest.mark.parametrize("value", [75.0, 500.0])
+def test_bonus_cap_within_limits_is_not_out_of_range(value):
+    assert _run(_doc_with_cap(value)).reason != uc.REASON_OUT_OF_RANGE
+
+
+def test_bonus_cap_above_limit_is_out_of_range():
+    assert _run(_doc_with_cap(500.01)).reason == uc.REASON_OUT_OF_RANGE
+
+
+def test_bonus_cap_negative_is_refused():
+    assert _run(_doc_with_cap(-1.0)).accepted is False
+
+
+def test_bundled_registry_passes_the_update_check():
+    root = Path(uc.__file__).parent / "data" / "registry.json"
+    raw = root.read_bytes()
+    bundled = load_registry(json.loads(raw))
+    doc = json.loads(raw)
+    doc["data_version"] = bundled.data_version + 1
+    out = validate_update(
+        json.dumps(doc).encode(),
+        hashlib.sha256(json.dumps(doc).encode()).hexdigest(),
+        bundled,
+        bundled.profiles,
+        TODAY,
+    )
+    assert out.accepted, out.reason

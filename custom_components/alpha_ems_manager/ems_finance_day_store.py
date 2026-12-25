@@ -70,6 +70,7 @@ WEAR_COMPLETION_FIELDS = (
 #: Every field that may differ between the sealed row and a completed row.
 _LATE_FIELDS = (
     "shadow_missed",
+    "planned_net_cost_eur",
     *CYCLE_FIELDS,
     *SPLIT_FIELDS,
     *WEAR_COMPLETION_FIELDS,
@@ -291,6 +292,40 @@ class FinanceDayStore:
             self._dirty = True
             self.schedule_save()
         return changed
+
+    def complete_planned_cost(
+        self, day: str, value: float | None, reason: str = ""
+    ) -> bool:
+        """Complete ``planned_net_cost_eur`` of an existing row once the regret exists.
+
+        A finite ``value`` is set only while the field is ``None`` (its reason is
+        removed). Without a value the reason replaces ``regret_not_stored`` only;
+        a figure already present and every other reason stay. Never writes 0.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or row.get("planned_net_cost_eur") is not None:
+            return False
+        reasons = row.setdefault("reasons", {})
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if not math.isfinite(value):
+                return False
+            row["planned_net_cost_eur"] = float(value)
+            reasons.pop("planned_net_cost_eur", None)
+        elif reason and reasons.get("planned_net_cost_eur") in (
+            None,
+            "no_input",
+            "regret_not_stored",
+        ):
+            if reasons.get("planned_net_cost_eur") == reason:
+                return False
+            reasons["planned_net_cost_eur"] = str(reason)
+        else:
+            return False
+        self._dirty = True
+        self.schedule_save()
+        return True
 
     def complete_extra_fields(
         self,

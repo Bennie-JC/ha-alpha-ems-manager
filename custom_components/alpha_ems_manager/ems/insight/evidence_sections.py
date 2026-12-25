@@ -200,6 +200,10 @@ def history_entry(
     value = (
         -measured * price + 0.0 if _is_number(measured) and _is_number(price) else None
     )
+    reason = trace.measured_reason or (
+        "no_samples" if trace.measured_battery_kwh is None else None
+    )
+    last_at = trace.last_value_at
     return {
         "quarter_start": trace.slot_start.astimezone(UTC).isoformat(),
         "planned_action": trace.planned_action,
@@ -209,8 +213,12 @@ def history_entry(
         "measured_battery_kw": trace.measured_battery_kw,
         "measured_battery_kwh": trace.measured_battery_kwh,
         "measured_source": trace.measured_source,
-        "measured_reason": trace.measured_reason
-        or ("no_samples" if trace.measured_battery_kwh is None else None),
+        "measured_reason": reason,
+        "source_entity_id": trace.source_entity_id if reason else None,
+        "last_value": trace.last_value if reason else None,
+        "last_value_at": (
+            last_at.astimezone(UTC).isoformat() if reason and last_at else None
+        ),
         "counter_reason": trace.counter_reason,
         "measured_coverage": trace.measured_coverage,
         "soc_start_pct": trace.soc_start_pct,
@@ -263,6 +271,9 @@ def no_trace_history_entry(
         "measured_battery_kwh": None,
         "measured_source": None,
         "measured_reason": NO_TRACE_REASON,
+        "source_entity_id": None,
+        "last_value": None,
+        "last_value_at": None,
         "counter_reason": None,
         "measured_coverage": None,
         "soc_start_pct": None,

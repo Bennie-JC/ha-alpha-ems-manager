@@ -42,6 +42,7 @@ async def test_diagnostics_report_every_documented_section(
     assert set(payload) == {
         "ems_shadow",
         "ev_sessions",
+        "climate_rooms",
         "ev_write",
         "entry",
         "options",
@@ -111,6 +112,7 @@ async def test_diagnostics_report_every_documented_section(
         # Bounded forecast bias correction per quantity (load, pv).
         "bias_correction",
         "bias_evidence",
+        "flex_bias_shadow",
         "load_forecast_alignment",
         # Seven-day double-counting verdict for the LP load series (#3658).
         "load_double_count_check",
@@ -134,6 +136,7 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        "savings_definitions",
         # Most recent charge cycles with their settled net yield (display only).
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
@@ -927,7 +930,32 @@ async def test_bias_evidence_block_is_exposed_and_never_applied(
     assert block["evidence_days"] == 1
     assert block["required_days"] == 5
     assert block["applied"] is False
+    assert "positive means over-forecast" in block["sign_convention"]
     assert block["days"][0]["day"] == "2027-01-05"
+
+
+async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The shadow block shows the read-only gate verdict (#4000)."""
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    coordinator.flex_bias_shadow_rows = [
+        {"day": f"2027-01-{d:02d}", "improvement_kwh": 0.3} for d in range(1, 8)
+    ]
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: {"sensor.synthetic_boiler": "boiler"}},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["flex_bias_shadow"]
+    assert block["route"] == "flex"
+    assert block["applied"] is False
+    assert block["gate"]["status"] == "passed"
+    assert block["gate"]["streak_days"] == 7
+    assert block["gate"]["required_days"] == 7
 
 
 async def test_bias_correction_load_reason_follows_flex_role_options(
@@ -954,8 +982,13 @@ async def test_bias_correction_load_reason_follows_flex_role_options(
     mapped = await _bias({"sensor.synthetic_boiler": "boiler"})
     assert mapped["load"]["reason"] == "flex_basis_not_supported"
     assert mapped["load"]["applied_factor"] == 1.0
+    assert mapped["load"]["evidence_block"] == "bias_evidence"
+    assert "not applied by design" in mapped["load"]["note"]
     assert mapped["pv"]["reason"] == "below_minimum_evidence"
+    assert "evidence_block" not in mapped["pv"]
     unmapped = await _bias({})
+    assert "evidence_block" not in unmapped["load"]
+    assert "note" not in unmapped["load"]
     assert unmapped["load"]["reason"] == "below_minimum_evidence"
 
 
@@ -1947,6 +1980,119 @@ async def test_control_device_falls_back_to_stored_block_with_age(
     assert 480.0 <= device["age_s"] < 540.0
 
 
+def _room_coordinator(shadow, block_state=None, mode="active") -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(_room_shadow=tuple(shadow)),
+        room_block_state=block_state,
+        control_mode=mode,
+    )
+
+
+def _shadow(room_id: str, **kw: Any) -> Any:
+    from custom_components.alpha_ems_manager.ems_runner import RoomShadow
+
+    base = {"start_temp_c": 20.5, "band_min_c": 19.0, "band_max_c": 23.0}
+    return RoomShadow(
+        room_id,
+        kw.pop("source", "legacy_fallback"),
+        kw.pop("stage", "active"),
+        **{**base, **kw},
+    )
+
+
+def test_climate_rooms_planning_off_three_legacy_units() -> None:
+    """AC-1, AC-2, AC-6: three entries, exact fields, JSON serialisable."""
+    coord = _room_coordinator(
+        [_shadow(f"r{i}", reason="planning_off") for i in range(3)]
+    )
+    rooms = diagnostics_module._climate_rooms_report(coord)
+    assert len(rooms) == 3
+    for entry in rooms:
+        assert tuple(entry) == diagnostics_module.CLIMATE_ROOM_KEYS
+        assert set(entry["comfort_band_c"]) == {"min", "max"}
+        assert entry["computed"] is True
+        assert entry["writes_sent"] == 0 and entry["would_write"] is False
+        assert entry["planned_kw"] is None
+        assert entry["blocker"] == "planning_off"
+        assert entry["source"] == "legacy_fallback"
+    json.dumps(rooms)
+
+
+def test_climate_rooms_blocker_names_block_reason_and_unreadable() -> None:
+    """AC-3: an active room block, an unreadable room and stage/control states."""
+    from custom_components.alpha_ems_manager.ems.execution.room_block import (
+        REASON_CENTRAL_OFF,
+        RoomBlockState,
+    )
+
+    blocked = RoomBlockState(central_on=False)
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a")], blocked)
+    )
+    assert rooms[0]["blocker"] == REASON_CENTRAL_OFF
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator(
+            [_shadow("a", start_temp_c=None, reason="no_indoor_signal")], blocked
+        )
+    )
+    assert rooms[0]["blocker"] == "no_indoor_signal"
+    assert rooms[0]["computed"] is False
+    free = RoomBlockState()
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a", stage="shadow")], free)
+    )
+    assert rooms[0]["blocker"] == "stage_shadow"
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a")], free, mode="shadow")
+    )
+    assert rooms[0]["blocker"] == "control_off"
+    rooms = diagnostics_module._climate_rooms_report(
+        _room_coordinator([_shadow("a")], free)
+    )
+    assert rooms[0]["blocker"] is None
+
+
+def test_climate_rooms_empty_without_rooms() -> None:
+    """AC-4: no rooms (or no runner) gives an empty list."""
+    from types import SimpleNamespace
+
+    assert diagnostics_module._climate_rooms_report(_room_coordinator([])) == []
+    assert diagnostics_module._climate_rooms_report(SimpleNamespace()) == []
+
+
+def test_climate_room_keys_are_documented() -> None:
+    """AC-5: every field is in docs/ARCHITECTURE.md; renaming one fails here."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / "ARCHITECTURE.md").read_text(
+        encoding="utf-8"
+    )
+    assert tuple(diagnostics_module.CLIMATE_ROOM_KEYS) == (
+        "room_id",
+        "source",
+        "stage",
+        "computed",
+        "blocker",
+        "comfort_band_c",
+        "planned_kw",
+        "would_write",
+        "writes_sent",
+    )
+    assert "`climate_rooms`" in text
+    assert not [k for k in diagnostics_module.CLIMATE_ROOM_KEYS if f"`{k}`" not in text]
+
+
+async def test_climate_rooms_key_present_in_report(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-4/AC-6 through the real report: the key exists and serialises."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert isinstance(payload["climate_rooms"], list)
+    json.dumps(payload["climate_rooms"])
+
+
 async def test_control_device_keys_and_no_writes(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -2064,6 +2210,99 @@ async def test_production_wiring_has_no_shadow_evidence_so_the_flag_is_closed(
         gate = coordinator._mode1_gate(_gate_snapshot())
 
     assert (gate.open, gate.reason) == (False, "shadow_evidence_missing")
+
+
+def _recognition_report(*failed: tuple[str, str]) -> Any:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        CheckResult,
+        RecognitionReport,
+    )
+
+    checks = [CheckResult("registry_identity", True, "informational")]
+    checks += [CheckResult(name, False, detail) for name, detail in failed]
+    return RecognitionReport(tuple(checks), not failed)
+
+
+def _planned(coordinator: Any) -> None:
+    from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+
+    coordinator.ems_shadow.last_outcome = PlannerOutcome(None, "ok", 1.0, "quarter")
+
+
+async def test_shadow_evidence_lists_the_failed_recognition_checks(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A failing check is named in the shadow_evidence diagnostics section."""
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = _recognition_report(
+        ("helpers_present", "2 of 9 helpers missing")
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_evaluated"] is True
+    assert evidence["recognition_failed_checks"] == [
+        {"name": "helpers_present", "detail": "2 of 9 helpers missing"}
+    ]
+
+
+async def test_shadow_evidence_lists_no_failure_when_every_check_passes(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Evaluated and recognised: the flag is true and the list is empty."""
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = _recognition_report()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_evaluated"] is True
+    assert evidence["recognition_failed_checks"] == []
+
+
+async def test_shadow_evidence_says_not_evaluated_before_the_first_run(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No report yet: not evaluated, and no failure list."""
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = None
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_evaluated"] is False
+    assert "recognition_failed_checks" not in evidence
+
+
+async def test_sync_shadow_evidence_hands_the_recognition_report_to_diagnostics(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The real gate + sync call path stores the report the diagnostics show."""
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+    from tests.test_dispatch_surface import _gate_snapshot
+
+    coordinator = setup_integration.runtime_data
+    _planned(coordinator)
+    coordinator.ems_shadow.recognition_report = None
+    report = _recognition_report(("select_options", "EMS modes missing [1]"))
+    with patch.object(coord_mod, "recognise", return_value=report):
+        gate = coordinator._mode1_gate(_gate_snapshot())
+    coordinator._sync_shadow_evidence(gate.reason)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["ems_shadow"]["shadow_evidence"]
+    assert evidence["recognition_failed_checks"] == [
+        {"name": "select_options", "detail": "EMS modes missing [1]"}
+    ]
+    assert coordinator.ems_shadow.recognition_ok is False
+    assert gate.reason == "not_recognised"
 
 
 async def test_installation_profile_is_set_by_setup_and_has_no_entity_ids(
@@ -3980,6 +4219,10 @@ def test_return_levels_and_recurring_faults_fields_are_documented(
             "discharge_value_eur",
             "discharge_wear_eur",
             "discharge_saving_eur",
+            "end_soc_hindsight_kwh",
+            "end_inventory_gap_kwh",
+            "end_inventory_unequal",
+            "regret_equal_inventory_eur",
         )
     )
     names.update(FAULT_CAUSES)
@@ -4258,6 +4501,17 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
     assert "decision" not in block
     assert block["executed_decision_key"] == "quarter_decision"
     assert payload[block["executed_decision_key"]]["action"] == "hold"
+    assert set(payload["quarter_decision"]) == {
+        "start",
+        "action",
+        "power_kw",
+        "reason",
+        "refusal",
+        "hold_reason",
+        "effective_hold",
+        "plan_id",
+    }
+    assert payload["quarter_decision"]["effective_hold"] is None
     # Nothing in the report names a discharge as an action value.
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 
@@ -4562,6 +4816,45 @@ def test_diagnostics_finance_days_rows() -> None:
     assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
+    json.dumps(block)
+
+
+def test_diagnostics_savings_definitions_block_key_set() -> None:
+    """One block lists every savings figure with level, days and window."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _savings_definitions_block,
+    )
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    block = _savings_definitions_block(coord, _finance_days_block(coord))
+    assert set(block) == {"levels", "figures"}
+    assert block["levels"] == [
+        "realised_cash",
+        "realised_incl_stored_value",
+        "after_wear",
+    ]
+    assert set(block["figures"]) == {
+        "sensor_savings_vs_no_battery",
+        "sensor_savings_vs_self_consumption",
+        "sensor_net_return_after_wear",
+        "return_levels_day_realised_saving",
+        "return_levels_last_7_days_realised_saving",
+        "return_levels_month_realised_saving",
+        "finance_days_month_net_result",
+    }
+    for entry in block["figures"].values():
+        assert set(entry) == {"level", "days", "window", "value"}
+        assert entry["level"] in block["levels"]
+    figures = block["figures"]
+    assert figures["sensor_net_return_after_wear"]["level"] == "after_wear"
+    assert figures["return_levels_day_realised_saving"]["window"] == (
+        "2027-01-05/2027-01-05"
+    )
+    assert figures["finance_days_month_net_result"]["window"] == "2027-01"
     json.dumps(block)
 
 
@@ -5310,3 +5603,44 @@ def test_regret_attribution_fields_are_documented(lang: str) -> None:
     )
     missing = sorted(n for n in names if f"`{n}`" not in text)
     assert not missing, missing
+
+
+@pytest.mark.parametrize(
+    ("readback", "expected"), [(50.0, "hold_by_reserve"), (40.0, None), (None, None)]
+)
+async def test_diagnostics_quarter_decision_shows_effective_hold(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, readback, expected
+) -> None:
+    """The diagnostics site passes the read-back and SoC to the decision view."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import HOLD_NOT_EXECUTABLE
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+
+    coordinator = setup_integration.runtime_data
+    held = QuarterDecision(
+        datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
+        "hold",
+        0.0,
+        "plan_hold",
+        None,
+        0.0,
+        None,
+        hold_reason=HOLD_NOT_EXECUTABLE,
+    )
+    coordinator.current_quarter_decision = lambda: held
+    coordinator.read_soc_percent = lambda: 50.0
+    real = coordinator.backup_reserve
+    coordinator.backup_reserve = SimpleNamespace(
+        fresh_readback_pct=lambda: readback,
+        **{k: getattr(real, k) for k in ()},
+    )
+    try:
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    finally:
+        coordinator.backup_reserve = real
+    assert payload["quarter_decision"]["effective_hold"] == expected
+    assert payload["quarter_decision"]["action"] == "hold"

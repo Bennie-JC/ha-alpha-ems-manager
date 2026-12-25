@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.101]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.101.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.101.md). All proof is synthetic; nothing in this release is proven on the installation yet. Everything new is shadow or diagnostics only; there is no new automatic control.
+
+### Added
+
+- Climate: per-room inputs computed read-only when airco planning is off (#4015-#4017, #4023); migration 2.14 to 2.15 maps `airco_devices` to a `rooms` option (#4022); stable `climate_rooms` diagnostics block per room (#4024).
+- Recognition diagnostics: the AlphaESS recognition checks behind `shadow_evidence` `not_recognised` (#4018, #4025).
+- NextEnergy 2027 catalogue: unconfirmed Zonnebonus component (max EUR 75 per contract year), no effect on planning or comparison (#4019, #4021).
+- Flex-route load bias shadow: shadow factor (#4001), daily shadow-versus-actual measurement (#4002), evidence gate verdict (#4005); `bias_correction` points at `bias_evidence` (#3997). Measure only.
+
+### Changed
+
+- Finance days compare the hindsight optimum and the realised day at equal end inventory (#4013); the achievable level is explained or filled (#4009).
+- Quarter record names the source sensor and last value for an M quarter (#4010); quarter decision shows the effective hold under the backup reserve (#4011).
+- Savings figures have one documented definition per level (#4012).
+- `next_planned_action` reports price, expected value and net value for a self-consumption discharge (#3996).
+- EV plan sensors report `not_connected` as the unknown reason (#3993); `minimum_soc_forecast` stays unknown while the plan holds the reserve floor (#3992).
+
 ## [1.0.0-beta.100]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.100.md). All proof is synthetic; nothing in this release is proven on the installation yet. Install with a full Home Assistant restart. EV, boiler and room control stay in shadow mode unless stated otherwise below: nothing new is sent to the charger, the car, the boiler or an airco. The 10 % inverter cutoff and the registers 0x0712 and 0x084F are untouched; 0x0850 is written only through the managed backup reserve writer.

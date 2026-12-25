@@ -1935,6 +1935,7 @@ _COMPONENT_TEXT: dict[str, dict[str, Any]] = {
         "excl": "excl. VAT",
         "month": "month",
         "of_tariff": "% of the supply tariff",
+        "per_contract_year_max": "EUR per contract year (max)",
         "needs": "applies if: {condition}",
         "source": "source: {source}",
     },
@@ -1957,6 +1958,7 @@ _COMPONENT_TEXT: dict[str, dict[str, Any]] = {
         "excl": "excl. btw",
         "month": "maand",
         "of_tariff": "% van het leveringstarief",
+        "per_contract_year_max": "EUR per contractjaar (max.)",
         "needs": "geldt als: {condition}",
         "source": "bron: {source}",
     },
@@ -1971,6 +1973,8 @@ def _component_unit(comp: Any, text: Mapping[str, Any]) -> str:
         return f"EUR/{text['month']}" if "fixed" in comp.kind else "EUR"
     if comp.unit == "fraction_of_supply_tariff":
         return text["of_tariff"]
+    if comp.unit == "eur_per_contract_year_max":
+        return text["per_contract_year_max"]
     return "%" if comp.unit == "fraction" else comp.unit
 
 

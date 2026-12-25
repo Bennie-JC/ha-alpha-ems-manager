@@ -243,6 +243,9 @@ def test_flex_basis_reports_its_own_reason_only_below_minimum_evidence():
     out = s.diagnostics(day, flex_load=True)
     assert out["load"]["reason"] == "flex_basis_not_supported"
     assert out["load"]["applied_factor"] == 1.0
+    assert out["load"]["evidence_block"] == "bias_evidence"
+    assert "not applied by design" in out["load"]["note"]
+    assert "evidence_block" not in out["pv"]
     assert out["pv"]["reason"] == "below_minimum_evidence"
     assert s.diagnostics(day)["load"]["reason"] == "below_minimum_evidence"
     assert s.effective("load", day)[2] == "below_minimum_evidence"

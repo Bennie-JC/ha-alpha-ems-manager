@@ -67,3 +67,25 @@ def test_languages_agree_in_structure() -> None:
         return [len(m) for m in re.findall(r"^(#+) ", text, re.MULTILINE)]
 
     assert headings("en") == headings("nl")
+
+
+@pytest.mark.parametrize("lang", sorted(PAGES))
+def test_ev_unknown_reasons_and_thresholds_are_documented(lang: str) -> None:
+    from custom_components.alpha_ems_manager.ems.ev import expectation
+
+    text = PAGES[lang].read_text(encoding="utf-8")
+    for code in (
+        "not_connected",
+        "not_planned",
+        "ev_shadow_only",
+        "pattern_unreliable",
+    ):
+        assert f"`{code}`" in text, f"{lang}: {code} missing"
+    spread = f"{expectation.MAX_SPREAD:g}"
+    if lang == "nl":
+        spread = spread.replace(".", ",")
+    assert f"{expectation.MIN_CHARGING_DAYS} laaddagen" in text or (
+        f"{expectation.MIN_CHARGING_DAYS} charging days" in text
+    )
+    assert f"{expectation.PATTERN_WINDOW_DAYS} " in text
+    assert spread in text

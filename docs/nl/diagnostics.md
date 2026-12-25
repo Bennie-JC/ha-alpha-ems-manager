@@ -427,7 +427,7 @@ blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
 Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at` (ISO-tijd met UTC-offset, het moment van de solve), `anchor` (start van het eerste planinterval) en `step_h`. Zonder plan is `generated_at` `null` en zegt `reason` waarom.
 
-Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `retention_days`, 400) en hun sommen. `rows` heeft één item per afgesloten dag: `date`, `version`, de geldvelden, `cycles`, `efficiency_source` en `reasons` (waarom een veld `null` is). `aggregates` heeft vier groepen, `week` (ISO), `month`, `year` en `version`, elk per periode of versie met opgetelde velden plus `days` en `complete_days`. Twee informatievelden, `meter_basis_diff_kwh` en `meter_basis_diff_eur` (de daggetallen van het kwartierverschil P1 min netregister omvormer), zitten in geen enkele som; ze zijn `null` zonder kwartierwaarden. Twee informatievelden meer, `battery_standby_kwh` en `battery_standby_eur` (het daggetal van de ruwe batterij-energie in kwartieren zonder EMS-commando; positieve EUR = kosten), zitten ook in geen enkele som en zijn `null` zonder ruwe waarden. Nog drie informatievelden, `discharge_value_eur` (de ontladen DC-energie van die dag tegen de importprijzen van zijn kwartieren), `discharge_wear_eur` (het vastgelegde slijtagetarief maal die ontladen energie, een positieve kost) en `discharge_saving_eur` (waarde min slijtage), zitten in geen enkele som en worden niet bij `net_result_eur` opgeteld, dat die slijtage al bevat; ze zijn `null` (met reden `no_input`) bij een dag zonder gemeten ontlading, een oudere rij of een onbekend slijtagetarief, nooit 0. Rijen bevatten geen entiteits-id's of adressen. Zonder store of zonder afgesloten dagen is `rows` leeg en zegt `reason` waarom.
+Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `retention_days`, 400) en hun sommen. `rows` heeft één item per afgesloten dag: `date`, `version`, de geldvelden, `cycles`, `efficiency_source` en `reasons` (waarom een veld `null` is). `aggregates` heeft vier groepen, `week` (ISO), `month`, `year` en `version`, elk per periode of versie met opgetelde velden plus `days` en `complete_days`. Twee informatievelden, `meter_basis_diff_kwh` en `meter_basis_diff_eur` (de daggetallen van het kwartierverschil P1 min netregister omvormer), zitten in geen enkele som; ze zijn `null` zonder kwartierwaarden. Twee informatievelden meer, `battery_standby_kwh` en `battery_standby_eur` (het daggetal van de ruwe batterij-energie in kwartieren zonder EMS-commando; positieve EUR = kosten), zitten ook in geen enkele som en zijn `null` zonder ruwe waarden. Nog drie informatievelden, `discharge_value_eur` (de ontladen DC-energie van die dag tegen de importprijzen van zijn kwartieren), `discharge_wear_eur` (het vastgelegde slijtagetarief maal die ontladen energie, een positieve kost) en `discharge_saving_eur` (waarde min slijtage), zitten in geen enkele som en worden niet bij `net_result_eur` opgeteld, dat die slijtage al bevat; ze zijn `null` (met reden `no_input`) bij een dag zonder gemeten ontlading, een oudere rij of een onbekend slijtagetarief, nooit 0. Vier informatievelden vergelijken het hindsight-optimum met de gerealiseerde dag bij de eindvoorraad: `end_soc_hindsight_kwh` (de eind-SoC van het optimum, uit het evaluatierecord), `end_inventory_gap_kwh` (`soc_end_kwh` min `end_soc_hindsight_kwh`; positief als de batterij voller eindigde dan het optimum), `end_inventory_unequal` (waar als het absolute verschil boven de tolerantie `END_INVENTORY_TOLERANCE_KWH` van 0,05 kWh ligt) en `regret_equal_inventory_eur` (`missed_eur` min `(soc_end_kwh` min de eigen gerealiseerde eind-SoC van de evaluatie`)` maal `stored_value_rate_eur_kwh`; gelijk aan `missed_eur` als beide gerealiseerde metingen overeenkomen). De gerealiseerde eind-SoC blijft `soc_end_kwh` en `missed_eur` is ongewijzigd. Elk veld is `null` (met reden `no_input`, of `no_soc` van de evaluatie) bij een onbekende invoer, nooit 0; rijen van dagen afgesloten voor deze velden hebben `null` zonder reden. Ze zitten in geen enkele som. `planned_net_cost_eur` (het haalbare niveau, de regret-stap `issued`) is `null` met een benoemde reden in plaats van het algemene `no_input`: `regret_not_stored` (de dag is afgesloten voor zijn regret-record; het wordt aangevuld zodra dat record er is), `issued_step_missing` (het regret-record heeft geen stap `issued`) of de opgeslagen reden van die stap, bijvoorbeeld `no_issued_plan`. `return_levels.reason` noemt deze redenen. Nooit 0. Rijen bevatten geen entiteits-id's of adressen. Zonder store of zonder afgesloten dagen is `rows` leeg en zegt `reason` waarom.
 
 
 Het blok `decision_days` toont de compacte beslisrijen van de nieuwste afgesloten dagen, één per dag, geschreven bij dagafsluiting en later aangevuld als er meer gegevens zijn (een gevuld veld wordt nooit overschreven). Velden: `schema` (nummer van de rij-indeling), `retention_days` (120, de store bewaart minstens `min_retention_days`, 90), `max_bytes` (maximale documentgrootte), `rows_stored`, `bytes_estimate`, `read_only` (het opgeslagen bestand was onleesbaar en blijft onaangeroerd), `refused_rows` (rijen geweigerd om de grootte), `rows` (de nieuwste 90 rijen) en `reason`. Elke rij heeft `date`, `schema`, `planned_charge_kwh`, `executed_charge_kwh`, `planned_discharge_kwh`, `executed_discharge_kwh` (kWh), `deviation_quarters`, `minutes_below_reserve`, `lowest_soc_pct`, `missed_eur`, `unnecessary_eur`, `cycles`, `wear_eur`, `net_result_eur`, `load_forecast_bias_pct`, `load_forecast_wape_pct`, `pv_forecast_bias_pct`, `pv_forecast_wape_pct` (bias en WAPE van verbruiks- en PV-voorspelling), `regime`, `tariff`, `signals`, `regret_categories`, `holds` (de afgerekende vasthoudbeslissingen van de dag: kwartiersleutels, SoC aan beide kanten, vastgehouden kWh, `realised_eur`, `counterfactual_eur`, `settlement_eur` en een `reason`; `null` zonder) en `reasons`. Een waarde zonder bron is `null` en `reasons` noemt de redencode; nooit 0. Rijen bevatten alleen datums, getallen en korte codes. Zonder store is `rows` leeg en zegt `reason` waarom.
@@ -460,6 +460,10 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 | `reason` | Wat ontbreekt, of `null` als niets ontbreekt. |
 
 `last_7_days` is een venster van 7 KALENDERdata dat eindigt op de nieuwste afgesloten dag: een datum zonder rij is een gat en telt niet mee. Een waarde die geen enkele dag kan geven is `null`, nooit 0.
+
+Elk bereik heeft ook `window`: de eerste en laatste getelde datum, als `JJJJ-MM-DD/JJJJ-MM-DD` (`null` zonder dagen).
+
+Het bovenliggende blok `savings_definitions` toont elk besparingscijfer van de sensoren en van `finance_days` in `figures`, elk met `level` (een van `realised_cash`, `realised_incl_stored_value`, `after_wear`, ook vermeld in `levels`), `days`, `window` en `value`. Het leest de bestaande bronnen en rekent niets nieuws; zie [Economie](economics.md).
 
 `finance_days.baseline_meter_basis_by_day` koppelt elke verzegelde dag aan de meterbasis van de baseline zonder batterij: `p1` (de P1-meter) voor dagen die na de wijziging zijn verzegeld, `null` voor eerdere dagen.
 
@@ -646,7 +650,12 @@ Het blok `battery_plan` bevat geen batterijadvies: er staan geen actie, gevraagd
 of gepubliceerd vermogen in. `quarter_decision` is de enige beslissing van het huidige
 kwartier, en `executed_decision_key` (`quarter_decision`) noemt die diagnostiek-sleutel.
 Het blok houdt de reserve, het model, de toestand, de prognose en de bruikbare energie
-onder `published`. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
+onder `published`. De beslissingsweergave (`quarter_decision`, en het attribuut `decision`
+van de sensoren voor gepland vermogen en beslissingsuitleg) bevat ook `effective_hold`:
+`hold_by_reserve` als `hold_reason` gelijk is aan `hold_not_executable` en de verse
+terugleeswaarde van de back-upreserve (procent) op of boven de SoC van de batterij (procent)
+ligt, anders `null`. Het is alleen een label voor wat de reserve al doet; `action` blijft
+ongewijzigd en er wordt niets geschreven. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
 ## Is de ondergrensvasthouding actief? (guardblok `backup_reserve`)
@@ -795,6 +804,13 @@ prijsgebeurtenis tot de herplanning; alleen gezet bij een `price_set`-herplannin
 `last_failure`-blok met de laatste ronde zonder plan: `at`, `status` (`skipped`, `timeout`,
 `infeasible`, `error` of `no_solver`), `reason` en `input_reason`. Het is `null` als sinds de
 start geen ronde mislukte en blijft staan als latere rondes slagen.
+
+`ems_shadow.shadow_evidence` bevat ook `recognition_evaluated` (`false` tot de eerste
+AlphaESS-herkenningsrun; daarna `true`) en, zodra beoordeeld, `recognition_failed_checks`:
+een lijst `{name, detail}` per mislukte herkenningscontrole (bijvoorbeeld `helpers_present`
+met het aantal ontbrekende helpers, of `select_options` met de reden). De lijst is leeg als
+geen enkele controle mislukte. Alleen diagnose: `recognition_ok`, de teller en de poorten
+blijven ongewijzigd.
 
 ### Boilereigenaarschap in `steering.devices.boiler`
 

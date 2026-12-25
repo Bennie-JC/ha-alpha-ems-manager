@@ -115,6 +115,12 @@ class QuarterTrace:
     #: Why a configured counter delta was not used (``counter_reset`` or
     #: ``counter_missing``); None otherwise.
     counter_reason: str | None = None
+    #: Entity id of the sensor that fed the flow meter, and the last value (W)
+    #: and time the meter received from it when the quarter resolved; None when
+    #: unknown. Reported in the quarter record only when ``measured_reason`` is set.
+    source_entity_id: str | None = None
+    last_value: float | None = None
+    last_value_at: datetime | None = None
     #: Who steered the battery in the quarter (``lp``, ``own_mode`` or
     #: ``recovery_gate``); None when unknown.
     steering: str | None = None
@@ -407,6 +413,7 @@ class PlanExecutionTrace:
         coverage: float | None,
         abs_kw: float | None = None,
         counter_reason: str | None = None,
+        source_info: tuple[str | None, float | None, datetime | None] | None = None,
     ) -> QuarterTrace | None:
         """Fill in the resolved battery values of a closed quarter.
 
@@ -414,9 +421,11 @@ class PlanExecutionTrace:
         no-command quarter, so the hold counters and ``summary`` read the
         resolved value. ``abs_kw`` is the mean absolute battery power (charge
         plus discharge over the quarter). Returns the corrected trace, or
-        ``None`` when the ring no longer holds the quarter.
+        ``None`` when the ring no longer holds the quarter. ``source_info`` is
+        the flow meter's ``(entity_id, last_value, last_value_at)``.
         """
         slot = _floor(slot_start)
+        entity_id, last_value, last_value_at = source_info or (None, None, None)
         corrected = None
         for i, trace in enumerate(self.traces):
             if trace.slot_start == slot:
@@ -429,6 +438,9 @@ class PlanExecutionTrace:
                     measured_reason=reason,
                     measured_coverage=coverage,
                     counter_reason=counter_reason,
+                    source_entity_id=entity_id,
+                    last_value=last_value,
+                    last_value_at=last_value_at,
                 )
                 self.traces[i] = corrected
                 break

@@ -615,6 +615,16 @@ def _migrate_2_13_to_2_14(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     )
 
 
+def _migrate_2_14_to_2_15(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Derive a ``rooms`` option from ``airco_devices`` for entries that skipped 2.9.
+
+    Reuses the idempotent ``map_rooms``: an existing ``rooms`` option is kept, an
+    entry without airco units gets no ``rooms`` key. Writes options only.
+    """
+    options = map_rooms(dict(entry.options), _device_climate_resolver(hass))
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=15)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -630,6 +640,7 @@ _MINOR_STEPS = {
     (2, 11): _migrate_2_11_to_2_12,
     (2, 12): _migrate_2_12_to_2_13,
     (2, 13): _migrate_2_13_to_2_14,
+    (2, 14): _migrate_2_14_to_2_15,
 }
 
 

@@ -83,7 +83,7 @@ async def test_fresh_entry_shows_ems_lp(
 ) -> None:
     # The fixture entry is at minor version 1, so setup migrates it to (2, 5),
     # which adds the defaulted option.
-    assert setup_integration.minor_version == 14
+    assert setup_integration.minor_version == 15
     assert setup_integration.options[CONF_STEERING] == DEFAULT_STEERING
     result = await open_options(hass, setup_integration.entry_id, "preferences")
     assert result["step_id"] == "preferences"

@@ -110,6 +110,23 @@ def test_net_return_after_wear_is_savings_minus_wear_without_a_plan():
     assert not any(isinstance(v, (dict, list)) for v in attrs.values())
 
 
+def test_savings_sensors_carry_a_level_next_to_days_and_period():
+    coord = _coordinator([_day(i) for i in range(3)])
+    expected = {
+        "savings_vs_no_battery": "realised_cash",
+        "savings_vs_self_consumption": "realised_incl_stored_value",
+        NET_RETURN_AFTER_WEAR_KEY: "after_wear",
+    }
+    for key, level in expected.items():
+        attrs = SENSOR_BY_KEY[key].attributes_fn(coord)
+        assert attrs["level"] == level
+        assert "sealed_days" in attrs
+        assert "period" in attrs
+    assert (
+        SENSOR_BY_KEY["savings_vs_no_battery"].attributes_fn(coord)["sealed_days"] == 3
+    )
+
+
 def test_wear_is_included_when_it_is_zero():
     net = net_return_after_wear_reading(_coordinator([_day(0, wear=0.0)]))
     assert net.value == pytest.approx(2.0)
@@ -273,7 +290,7 @@ def test_savings_and_net_return_report_sealing_pending_with_learned_history(
     coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
     coord.entry = SimpleNamespace(options={"steering": steering})
     assert net_return_after_wear_reading(coord).reason == "sealing_pending"
-    for key in ("savings_versus_no_battery", "savings_versus_self_consumption"):
+    for key in ("savings_vs_no_battery", "savings_versus_self_consumption"):
         assert realised_savings(coord, key).reason == "sealing_pending"
 
 
@@ -284,7 +301,7 @@ def test_savings_and_net_return_keep_first_day_without_learned_history(monkeypat
     )
     coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
     assert net_return_after_wear_reading(coord).reason == REASON_FIRST_DAY_IN_PROGRESS
-    for key in ("savings_versus_no_battery", "savings_versus_self_consumption"):
+    for key in ("savings_vs_no_battery", "savings_versus_self_consumption"):
         assert realised_savings(coord, key).reason == REASON_FIRST_DAY_IN_PROGRESS
 
 

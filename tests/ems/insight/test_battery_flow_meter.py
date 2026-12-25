@@ -196,3 +196,21 @@ def test_unfloored_meter_counts_50w_the_floored_meter_drops() -> None:
     assert q is not None and q.charge_kwh == pytest.approx(0.0125)
     f = floored.closed_quarter(Q0)
     assert f is not None and f.charge_kwh == 0.0
+
+
+def test_source_reports_entity_and_last_sample() -> None:
+    meter = BatteryFlowMeter(UTC, source_entity_id="sensor.battery_power_placeholder")
+    assert meter.source() == ("sensor.battery_power_placeholder", None, None)
+    t = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    meter.add_sample(t, -500.0)
+    meter.add_sample(t + timedelta(seconds=30), None)
+    meter.add_sample(t + timedelta(seconds=60), 250.0)
+    assert meter.source() == (
+        "sensor.battery_power_placeholder",
+        250.0,
+        t + timedelta(seconds=60),
+    )
+
+
+def test_source_without_entity_id_is_none() -> None:
+    assert BatteryFlowMeter(UTC).source() == (None, None, None)
