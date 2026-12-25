@@ -34,6 +34,8 @@ from .backup_reserve import (
     FINANCIAL_RESTORE_RESERVED_WRITES,
 )
 from .const import (
+    CONTROL_MODE_ACTIVE,
+    ROOM_STAGE_SHADOW,
     BATTERY_MAX_SOC_PERCENT,
     BOILER_HEATUP_BANDS_KEY,
     BOILER_THERMAL_KEY,
@@ -92,6 +94,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
+from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand import MIN_DAYS
@@ -1454,6 +1457,60 @@ def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
 
 def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
+
+
+CLIMATE_ROOM_KEYS = (
+    "room_id",
+    "source",
+    "stage",
+    "computed",
+    "blocker",
+    "comfort_band_c",
+    "planned_kw",
+    "would_write",
+    "writes_sent",
+)
+
+
+def _climate_rooms_report(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
+    """One entry per climate room from the read-only room shadow (never writes).
+
+    ``blocker`` is the first of: unreadable temperature or stage off, planning
+    off, the room block reason, control not active, stage shadow. No per-room
+    write outcome exists yet, so ``would_write`` is false and ``writes_sent`` 0.
+    """
+    shadow = getattr(getattr(coordinator, "ems_shadow", None), "_room_shadow", ())
+    block_state = getattr(coordinator, "room_block_state", None)
+    now = dt_util.utcnow()
+    mode = getattr(coordinator, "control_mode", None)
+    rooms: list[dict[str, Any]] = []
+    for entry in shadow or ():
+        computed = entry.start_temp_c is not None
+        blocker = entry.reason
+        if blocker is None:
+            if blocker is None and isinstance(block_state, RoomBlockState):
+                blocker = block_reason(block_state, entry.room_id, now)
+            if blocker is None and mode is not None and mode != CONTROL_MODE_ACTIVE:
+                blocker = "control_off"
+            if blocker is None and entry.stage == ROOM_STAGE_SHADOW:
+                blocker = "stage_shadow"
+        rooms.append(
+            {
+                "room_id": entry.room_id,
+                "source": entry.source,
+                "stage": entry.stage,
+                "computed": computed,
+                "blocker": blocker,
+                "comfort_band_c": {
+                    "min": entry.band_min_c,
+                    "max": entry.band_max_c,
+                },
+                "planned_kw": entry.planned_kw,
+                "would_write": False,
+                "writes_sent": 0,
+            }
+        )
+    return rooms
 
 
 def _netting_headroom_block(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -4468,6 +4525,7 @@ async def async_get_config_entry_diagnostics(
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)
+    report["climate_rooms"] = _climate_rooms_report(coordinator)
     would_write = getattr(ems_shadow, "would_write", None)
     if isinstance(would_write, dict) and would_write:
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
