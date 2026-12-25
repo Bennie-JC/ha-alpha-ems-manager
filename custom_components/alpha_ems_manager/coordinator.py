@@ -1677,6 +1677,23 @@ def _restore_backup_reserve(coordinator: Any) -> None:
             coordinator._financial_anchor_restored = True
 
 
+def _charge_protect_horizon_s(now: datetime) -> float:
+    """Seconds to look ahead for a charge: at most 24 h, never past local midnight.
+
+    The next local midnight is built zone-aware (a DST day is 23 or 25 h long)
+    and compared in UTC. ``charge_ahead`` includes its end, so one microsecond
+    is cut off: a charge starting exactly at 00:00 local is not ahead.
+    """
+    local_now = dt_util.as_local(now)
+    midnight = datetime.combine(
+        local_now.date() + timedelta(days=1),
+        datetime.min.time(),
+        tzinfo=local_now.tzinfo,
+    )
+    left = (midnight.astimezone(UTC) - local_now.astimezone(UTC)).total_seconds()
+    return max(0.0, min(FINANCIAL_CHARGE_PROTECT_HORIZON_S, left - 1e-6))
+
+
 def _keep_restored_anchor(coordinator: Any, now: datetime) -> bool:
     """True while a restored financial anchor is kept through a round without a plan.
 
@@ -3294,6 +3311,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ev_write_store: EvWriteStore | None = None
         #: Manual EV "charge now" switch. Memory only: off after a restart.
         self.ev_charge_now: bool = False
+        #: Set when the switch restores ON after a restart (runner: unplug => off).
+        self.ev_charge_now_restored: bool = False
         #: Owner approval of the outage simulation, loaded at setup.
         self.outage_approval: dict[str, Any] = {"simulation_approved": False}
         self.boiler_write_store: BoilerWriteStore | None = None
@@ -4252,7 +4271,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return kept
         # Tell the writer whether a charge lies ahead and whether a raise now
         # would protect it, so an intraday hold keeps a slot back for it.
-        ahead = charge_ahead(rows, now, FINANCIAL_CHARGE_PROTECT_HORIZON_S)
+        # The financial budget resets at local midnight: only a charge before
+        # the next local midnight needs a slot of today's budget.
+        ahead = charge_ahead(rows, now, _charge_protect_horizon_s(now))
         protects = ahead and hold_window_protects_charge(rows, now)
         flag_writer = getattr(self, "backup_reserve", None)
         if flag_writer is not None:

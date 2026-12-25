@@ -131,12 +131,19 @@ from .const import (
     canonical_reserve_reason,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
+from .easee_status import STATUS_CHARGING, read_easee_status
 from .easee_write import (
     EV_LIMIT_TOLERANCE_A,
+    EV_TAKEOVER_CONFIRM_S,
+    FAILED,
+    INVALID,
     SESSION_ADOPTED,
     SESSION_LEFT_RUNNING,
     SESSION_NONE,
     SKIPPED,
+    TIMEOUT,
+    UNCHANGED,
+    WRITTEN,
     EvWriteState,
     WriteResult,
     async_write_ev_limit,
@@ -3778,6 +3785,14 @@ class ShadowRunner:
     _ev_source_disagreement: bool | None = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
+    #: Manual charge-now: an on write was attempted / an off write must be retried.
+    _ev_manual_active: bool = False
+    _ev_manual_stop_pending: bool = False
+    #: When the manual switch-on started and whether charging was confirmed.
+    _ev_takeover_at: datetime | None = None
+    _ev_takeover_confirmed: bool = False
+    #: ``takeover_failed`` / ``status_unavailable`` after a failed takeover.
+    ev_takeover_failure: str | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
     #: Shadow side plan (kW, import price per quarter); never part of the LP.
@@ -5389,6 +5404,8 @@ class ShadowRunner:
 
     async def _write_ev(self, coordinator: Any) -> None:
         """Pass the cycle's EV intent to the gated write path; never raises."""
+        if await self._write_ev_manual(coordinator):
+            return
         shadow = self.ev_plan
         if shadow is None:
             return
@@ -5409,6 +5426,150 @@ class ShadowRunner:
             result = self.ev_write.last_result
             if result is not None and not result.detail:
                 self.ev_write.last_result = replace(result, detail="session_adopted")
+
+    async def _write_ev_manual(self, coordinator: Any) -> bool:
+        """The manual "EV charge now" switch writes the charger limit; never raises.
+
+        Independent of ``ev_plan``, of ``ev_planning_enabled`` and of the shadow
+        stage (the only path that bypasses it). On writes the configured maximum
+        current once the cable is connected; off (user, unplugged, target
+        reached) writes limit 0. Returns True when this branch handled the cycle.
+        """
+        wants = bool(getattr(coordinator, "ev_charge_now", False))
+        if not (wants or self._ev_manual_active or self._ev_manual_stop_pending):
+            return False
+        try:
+            now = datetime.now(UTC)
+            options = ev_options(coordinator)
+            self._ev_session_note(now)
+            unplugged = False
+            if wants:
+                if choose_control(ev_capabilities(options)) != CONTROL_NONE:
+                    self.ev_write.last_result = WriteResult(
+                        SKIPPED, "manual_unsupported"
+                    )
+                    return True
+                connected = read_ev_state(coordinator.hass, options, now).connected
+                restored = bool(getattr(coordinator, "ev_charge_now_restored", False))
+                if connected is not None:
+                    # Keep the restore marker until the cable state is known.
+                    coordinator.ev_charge_now_restored = False
+                if connected is False and (self._ev_manual_active or restored):
+                    coordinator.ev_charge_now = False
+                    wants = False
+                    unplugged = True
+                elif connected is not True:
+                    self.ev_write.last_result = WriteResult(SKIPPED, "ev_not_connected")
+                    return True
+            failure = (
+                self._ev_takeover_failure(coordinator, options, now) if wants else None
+            )
+            if failure is not None:
+                coordinator.ev_charge_now = False
+                wants = False
+            if wants:
+                if self._ev_takeover_at is None:
+                    self._ev_takeover_at = now
+                    self._ev_takeover_confirmed = False
+                    self.ev_takeover_failure = None
+                try:
+                    amps = float(
+                        options.get(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A)
+                    )
+                except (TypeError, ValueError):
+                    amps = float(DEFAULT_EV_MAX_CURRENT_A)
+                intent = EvIntent(True, amps * 690.0, amps, now)
+                self._ev_manual_active = True
+                self._ev_manual_stop_pending = False
+            else:
+                intent = EvIntent(False, 0.0, 0.0, now)
+                self._ev_manual_stop_pending = True
+            await self._write_ev_manual_call(coordinator, intent, options, now)
+            result = self.ev_write.last_result
+            if (
+                wants
+                and self.ev_write.resume_sent
+                and (result is None or result.status in (FAILED, TIMEOUT))
+            ):
+                # The charger was resumed but the limit did not land: failed.
+                failure = "takeover_failed"
+                coordinator.ev_charge_now = False
+                wants = False
+                intent = EvIntent(False, 0.0, 0.0, now)
+                self._ev_manual_stop_pending = True
+                await self._write_ev_manual_call(coordinator, intent, options, now)
+                result = self.ev_write.last_result
+            if wants:
+                if self._ev_holds_write():
+                    self._ev_session_set(SESSION_ADOPTED, now)
+            else:
+                self._ev_takeover_at = None
+                self._ev_takeover_confirmed = False
+                self._ev_manual_active = False
+                failed = result is None or (
+                    result.status not in (WRITTEN, UNCHANGED, SKIPPED, INVALID)
+                    or result.detail == "read_failed"
+                )
+                if not failed:
+                    self._ev_manual_stop_pending = False
+                if unplugged and result is not None and result.status == WRITTEN:
+                    self.ev_write.last_result = replace(result, detail="ev_unplugged")
+                if failure is not None:
+                    self.ev_takeover_failure = failure
+                    result = self.ev_write.last_result
+                    if result is not None and result.status == WRITTEN:
+                        self.ev_write.last_result = replace(result, detail=failure)
+        except Exception:
+            _LOGGER.debug("EV manual write failed", exc_info=True)
+        return True
+
+    def _ev_takeover_failure(
+        self, coordinator: Any, options: Any, now: datetime
+    ) -> str | None:
+        """Confirm that a manual switch-on really charges; fail closed.
+
+        Charging (status ``charging`` and power above 0) closes the check. At
+        the deadline an unreadable status is ``status_unavailable``, anything
+        else that is not charging ``takeover_failed``.
+        """
+        started = self._ev_takeover_at
+        if started is None or self._ev_takeover_confirmed:
+            return None
+        status = read_easee_status(coordinator.hass, options)
+        power = getattr(read_ev_state(coordinator.hass, options, now), "power_kw", None)
+        if status == STATUS_CHARGING and isinstance(power, int | float) and power > 0:
+            self._ev_takeover_confirmed = True
+            return None
+        if (now - started).total_seconds() < EV_TAKEOVER_CONFIRM_S:
+            return None
+        return "status_unavailable" if status is None else "takeover_failed"
+
+    async def _write_ev_manual_call(
+        self, coordinator: Any, intent: EvIntent, options: Any, now: datetime
+    ) -> None:
+        """The single ``manual=True`` call of the charger writer."""
+        before = (self.ev_write.last_written, self.ev_write.written_at)
+        owner_state = getattr(
+            getattr(coordinator, "battery_owner", None), "state", None
+        )
+        try:
+            await async_write_ev_limit(
+                coordinator.hass,
+                intent,
+                options,
+                control_mode=coordinator.control_mode,
+                state=self.ev_write,
+                context_registry=coordinator.own_contexts,
+                owner_state=owner_state if isinstance(owner_state, str) else None,
+                read_limit=lambda: _read_ev_limit(coordinator),
+                now=now,
+                manual=True,
+            )
+        except Exception:
+            _LOGGER.debug("EV manual write failed", exc_info=True)
+            self.ev_write.last_result = WriteResult(FAILED, "write_error")
+        if before != (self.ev_write.last_written, self.ev_write.written_at):
+            await self._persist_ev_write(coordinator)
 
     def _ev_holds_write(self) -> bool:
         """Whether the EMS has written a charger limit it still tracks."""

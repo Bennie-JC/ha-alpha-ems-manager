@@ -32,6 +32,25 @@ TRADING_GAIN_TEXT_NL = (
     "en omzettingsverliezen (schatting)."
 )
 
+#: Explanation of ``plan_terminal_share`` (placeholders: share, breakeven). The
+#: share is terminal value over plan gain; it does not say the gain is built
+#: from the terminal value (plan and reference use the same terminal value).
+TERMINAL_SHARE_TEXT_EN = (
+    "The end-of-horizon valuation is {share} times the plan gain. A share well "
+    "above 1 means a modest change in the assumed later prices could remove "
+    "the gain (the gain is not built from that valuation). A kWh stored at "
+    "the plan end breaks even at an avoided import price of {breakeven} EUR "
+    "per kWh AC (approximate)."
+)
+TERMINAL_SHARE_TEXT_NL = (
+    "De waardering aan het einde van de horizon is {share} keer de "
+    "planwinst. Een aandeel ruim boven 1 betekent dat een bescheiden "
+    "verandering in de aangenomen latere prijzen de winst kan wegnemen (de "
+    "winst is niet opgebouwd uit die waardering). Een kWh die aan het einde "
+    "van het plan is opgeslagen is quitte bij een vermeden inkoopprijs van "
+    "{breakeven} EUR per kWh AC (bij benadering)."
+)
+
 HOLD_ALTERNATIVE = "hold"
 _EPS_KWH = 1e-3
 
@@ -309,11 +328,10 @@ def with_holding_benefit(text: str, benefit_eur: float | None, lang: str) -> str
         return text
     amount = _euro(benefit_eur, lang)
     note = (
-        f"Vasthouden levert geschat {amount} op ten opzichte van direct "
-        "eigen verbruik (schatting)."
+        f"Vasthouden levert geschat {amount} op ten opzichte van nu "
+        "ontladen (schatting)."
         if lang == "nl"
-        else f"Holding is estimated to earn {amount} versus plain "
-        "self-consumption (estimate)."
+        else f"Holding is estimated to earn {amount} versus discharging now (estimate)."
     )
     room = MAX_STATE_CHARS - len(note) - 1
     if room <= 0:

@@ -582,7 +582,9 @@ for its sources and attributes.
 Both mirror the options of the same name (`ev_target_soc`, `ev_departure_time`) and write
 through the options update, so the options form shows the new value and the entry reloads
 once. They are not part of the sensor count above. The target is refused when it would
-break the form's rule (minimum SoC <= target <= charge limit).
+break the form's rule (minimum SoC <= target <= charge limit). Both are configuration
+entities (entity category `config`), so they are not on the controls card; the EV options page
+edits the same two values.
 
 ---
 
@@ -591,10 +593,16 @@ break the form's rule (minimum SoC <= target <= charge limit).
 `switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
 
 While on, the plan requires the EV target as early as it fits, or as much of it as is
-deliverable (reason `charge_now_partial`). The switch only changes the plan input: every
-write still passes the existing write gates, and charging stays blocked while the outage
-state is not `normal`. It turns itself off at the target SoC or when the cable is removed,
-and it is off after a restart (the state is kept in memory only).
+deliverable (reason `charge_now_partial`). The switch also writes the Easee charger limit
+at the configured maximum current while the cable is connected, even when `ev_control_stage`
+is `shadow` (it is the only manual bypass of the shadow stage); switching off writes limit 0.
+The other write gates still apply, and charging stays blocked while the outage state is not
+`normal`. It turns itself off at the target SoC (only while EV planning is on) or when the
+cable is removed, and a restored on after a restart writes only once the cable is connected.
+
+A paused or waiting Easee charger is resumed first, and charging must start within 300
+seconds, otherwise limit 0 is written and the switch turns off; the attribute
+`takeover_failure` shows `takeover_failed` or `status_unavailable`.
 
 ---
 
@@ -607,7 +615,11 @@ excludes that room, and turning it on lifts the exclusion again. Both are stored
 across restarts, and manual use of the airco stays possible. They have no effect on the
 battery, boiler or EV plan. A room that is removed in the options loses its switch after the
 reload. Only the central switch is part of the fixed entity set; the room switches depend on
-the configured rooms.
+the configured rooms. All of them are configuration entities (entity category `config`), not
+controls. The options menu has a Climate automation page with the same values: a central
+switch and a multi-select of the rooms in automatic control. Saving it updates the running
+state, the stored state and the switches together; it never enables live airco control. A room
+without a name is shown by the friendly name of its airco, else by its room id.
 
 ---
 
@@ -739,6 +751,9 @@ removed silently at setup; no repair notice is raised.
 ---
 
 ## Control
+
+The controls are Control Mode and the EV charge-now switch. The climate switches, the EV target
+state of charge and the EV departure time are configuration.
 
 ### Control Mode
 

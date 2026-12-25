@@ -162,8 +162,15 @@ def test_what_if_key_set_is_pinned_and_holding_is_optional() -> None:
     )
     plain = plan_as_dict(plan)["what_if"]
     assert "holding" not in plain
-    holding = {"benefit_eur": 0.42, "basis": "self_consumption"}
+    holding = {
+        "benefit_eur": 0.42,
+        "plan_vs_self_consumption_eur": 0.44,
+        "basis": "hold_run",
+    }
     pinned = plan_as_dict(plan, None, holding)["what_if"]
     assert set(pinned) == set(plain) | {"holding"}
     assert pinned["holding"] == holding
-    assert len(pinned["holding"]) <= 3
+    assert len(pinned["holding"]) <= 4
+    assert all(
+        not isinstance(v, (list, tuple, dict)) for v in pinned["holding"].values()
+    )

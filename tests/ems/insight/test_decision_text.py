@@ -219,3 +219,16 @@ def test_with_multiday_tradeoff_stays_within_the_state_limit() -> None:
     out = with_multiday_tradeoff("x" * MAX_STATE_CHARS, _line("en"))
     assert len(out) <= MAX_STATE_CHARS
     assert out.endswith("(estimate).")
+
+
+def test_terminal_share_texts_define_share_without_claiming_the_gain_is_built_from_it():
+    from custom_components.alpha_ems_manager.ems.insight.decision_text import (
+        TERMINAL_SHARE_TEXT_EN,
+        TERMINAL_SHARE_TEXT_NL,
+    )
+
+    for text in (TERMINAL_SHARE_TEXT_EN, TERMINAL_SHARE_TEXT_NL):
+        assert "{share}" in text and "{breakeven}" in text
+        text.format(share="6.1", breakeven="0.159")
+    assert "not built from" in TERMINAL_SHARE_TEXT_EN
+    assert "niet opgebouwd" in TERMINAL_SHARE_TEXT_NL

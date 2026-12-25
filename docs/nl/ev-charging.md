@@ -105,9 +105,28 @@ de beslisreden.
 
 `switch.alpha_ems_ev_charge_now` is een handmatige overrule. Zolang hij aan staat, eist het
 plan het doel zo vroeg als het past, of zoveel ervan als leverbaar is (reden
-`charge_now_partial`). Hij verandert alleen de invoer van het plan: dezelfde schrijfpoorten
-gelden, en laden blijft geblokkeerd zolang de storingsstatus niet `normal` is. Hij zet zichzelf
-uit bij de doel-SoC of als de kabel eruit gaat, en staat na een herstart uit.
+`charge_now_partial`). Hij is het enige handmatige pad dat de Easee-laadlimiet schrijft, ook
+als `ev_control_stage` op `shadow` staat: zolang hij aan staat en de kabel verbonden is,
+schrijft de EMS de ingestelde maximale stroom; bij uitgaan (door jou, doel bereikt, kabel eruit
+of schrijffout) schrijft hij limiet 0 en probeert een niet bevestigde stop opnieuw. Dit werkt
+met het plan en met plannen uit. Alle andere poorten blijven gelden (regelmodus actief,
+EV-toestemming, batterij-eigenaar automatisch, laaddevice) en laden blijft geblokkeerd zolang de
+storingsstatus niet `normal` is. Automatische EV-planning, boiler, airco en laderautomatisering
+blijven in shadow. Hij gaat uit bij de doel-SoC (alleen beoordeeld als EV-planning aan staat) of
+als de kabel eruit gaat (altijd); een herstelde aan-stand na een herstart schrijft pas als de
+kabel verbonden is. Met EV-planning uit loopt het laden door tot je uitzet, de kabel eruit gaat
+of de limiet niet meer wordt verlengd (time to live).
+
+**Hervatten en bevestiging.** Staat de Easee-laderstatus op `paused` of `awaiting_start`, dan
+stuurt de schakelaar eerst de Easee-`action_command` met actie `resume` (door dezelfde poorten
+als het schrijven van de limiet, nooit vanuit het automatische plan) en daarna de limiet. De
+status komt van de Easee-statussensor van het laaddevice (via het entiteitenregister). Binnen
+300 seconden moet de lader echt laden (status `charging` en vermogen boven 0). Anders schrijft
+de EMS limiet 0 en gaat de schakelaar uit. Het schakelaarattribuut `takeover_failure` en het
+laatste EV-schrijfresultaat tonen de reden: `takeover_failed` (laden startte niet, of het
+schrijven van de limiet mislukte na het hervatten) of `status_unavailable` (de status was op
+de deadline niet leesbaar). Is de status bij het aanzetten onbekend, dan volgt geen hervatten
+en wordt alleen de limiet geschreven.
 
 ---
 

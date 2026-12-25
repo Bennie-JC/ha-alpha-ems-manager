@@ -68,6 +68,7 @@ async def test_menu_lists_the_category_pages(
         "ev",
         "boiler",
         "airco",
+        "climate_automation",
         "supplier",
         "economics",
         "emergency",

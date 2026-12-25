@@ -167,6 +167,7 @@
           "solar": "Zon",
           "ev": "EV",
           "airco": "Airco",
+          "climate_automation": "Klimaatautomatisering",
           "supplier": "Leverancier en tarief",
           "economics": "Leverancier: handel en economie",
           "outage_priorities": "Noodstroom: prioriteiten",
@@ -919,6 +920,18 @@
           "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
           "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",
           "ev_mode_select_entity": "Optioneel. Een select-entiteit die de laadmodus van de lader instelt, voor de generieke adapter."
+        }
+      },
+      "climate_automation": {
+        "title": "Klimaatautomatisering",
+        "description": "Centrale schakelaar en kamers voor automatische klimaatregeling. Dit past alleen aan wat is toegestaan: de airco blijft in schaduwmodus en er wordt niets verstuurd. Opslaan verandert nooit de regelmodus of een toestemming.\n\n{origins}",
+        "data": {
+          "central_on": "Automatische klimaatregeling",
+          "auto_rooms": "Kamers in automatische regeling"
+        },
+        "data_description": {
+          "central_on": "Uit blokkeert automatische klimaatregeling in alle kamers.",
+          "auto_rooms": "De kamers die meedoen aan automatische regeling. Een kamer die je uitvinkt, wordt uitgesloten."
         }
       },
       "control_mode": {
@@ -1859,7 +1872,7 @@
           "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus",
           "held_at_reserve": "Vastgehouden op de reserve: de geplande ontlading wordt niet uitgevoerd",
           "hold_not_executed_no_benefit": "Niet vasthouden: vasthouden levert niets op; de batterij dekt het huis",
-          "holding_benefit": "Vasthouden: de energie bewaren levert meer op dan direct eigen verbruik"
+          "holding_benefit": "Vasthouden: de energie bewaren levert meer op dan nu ontladen"
         }
       },
       "control_state": {

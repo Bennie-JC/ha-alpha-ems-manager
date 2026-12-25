@@ -102,9 +102,28 @@ the decision reason.
 
 `switch.alpha_ems_ev_charge_now` is a manual override. While on, the plan requires the
 target as early as it fits, or as much of it as is deliverable (reason
-`charge_now_partial`). It changes only the plan input: the same write gates apply, and
-charging stays blocked while the outage state is not `normal`. It turns itself off at the
-target SoC or when the cable is removed, and it is off after a restart.
+`charge_now_partial`). It is the one manual path that writes the Easee charger limit even
+while `ev_control_stage` is `shadow`: while on and the cable is connected, the EMS writes the
+configured maximum current; when it goes off (you, target reached, cable removed or a write
+error) it writes limit 0 and retries a stop that could not be confirmed. This works with the
+plan or with planning off. Every other gate still applies (control mode active, EV permit,
+battery owner automatic, charger device) and charging stays blocked while the outage state is
+not `normal`. Automatic EV planning, boiler, airco and charger automation stay in shadow.
+It turns itself off at the target SoC (only evaluated while EV planning is on) or when the
+cable is removed (always), and a restored on after a restart writes only once the cable is
+connected. With EV planning off the charge runs until you switch off, the cable is removed
+or the limit's time to live is no longer renewed.
+
+**Resume and confirmation.** When the Easee charger status is `paused` or `awaiting_start`,
+the switch first sends the Easee `action_command` with the action `resume` (through the same
+gates as the limit write, never from the automatic plan), then the limit. The status comes
+from the charger device's Easee status sensor (found through the entity registry). Within
+300 seconds the charger must really charge (status `charging` and power above 0). If not, the
+EMS writes limit 0 and turns the switch off. The switch attribute `takeover_failure` and the
+last EV write result show the reason: `takeover_failed` (it did not start charging, or the
+limit write failed after the resume) or `status_unavailable` (the status could not be read at
+the deadline). If the status is unknown at switch-on, no resume is sent and the limit is
+written.
 
 ---
 

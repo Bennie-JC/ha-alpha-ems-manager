@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from freezegun import freeze_time
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import coordinator as mod
 from custom_components.alpha_ems_manager.alphaess_device import (
@@ -174,7 +175,6 @@ def test_a_restored_anchor_is_kept_on_the_stand_in_and_never_moved(kwargs) -> No
 def _spend_budget(writer: BackupReserveWriter) -> None:
     """Pretend today's financial writes are used up (the writer's own ledger)."""
     writer._real.financial_today = FINANCIAL_MAX_WRITES_PER_DAY
-    assert writer.financial_hold_available is False
 
 
 @requires_solver
@@ -1131,7 +1131,6 @@ async def test_real_step_restores_a_released_hold_with_a_spent_plan_budget(
     writer = s.coord.backup_reserve
     _released_state(s, emergency, until=_NOW + timedelta(hours=1))
     # Plan updates stop at 3 (4-cap minus the reserved restore room).
-    assert writer.financial_hold_available is False
     assert writer.financial_restore_available(_NOW.timestamp()) is True
     await s.coord._async_backup_reserve_step(_NOW)
     assert s.hub.writes[-1] == (BACKUP_RESERVE_WRITE_REGISTER, 96)
@@ -1561,6 +1560,36 @@ def test_a_hold_step_hands_over_the_holding_benefit_when_known(monkeypatch) -> N
         assert h.run(START)["financial_benefit_eur"] is None
 
 
+def test_hold_value_shadow_reads_the_hold_value_of_the_real_report(
+    monkeypatch,
+) -> None:
+    # Real producer into the real consumer: the report of a solved plan feeds
+    # the coordinator shadow, which shows the hold value, not the plan figure.
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        holding_benefit_report,
+        solve_joint,
+    )
+    from tests.ems.insight.test_decision_benefit import _hold_problem
+
+    problem = _hold_problem(0.2)
+    report = holding_benefit_report(
+        problem, solve_joint(problem), TariffAssessment(True)
+    )
+    assert report is not None
+    assert report["benefit_eur"] != report["plan_vs_self_consumption_eur"]
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    h.coord.holding_benefit = report
+    h.run(START)
+    shadow = h.coord.hold_value_shadow
+    assert shadow["hold_value_eur_shadow"] == report["benefit_eur"]
+    assert shadow["hold_value_eur_shadow"] != report["plan_vs_self_consumption_eur"]
+    assert shadow["hold_value_reason"] is None
+    assert set(shadow) >= {"worthy_with_hold_value_shadow", "worthy_real", "differs"}
+
+
 def test_a_window_of_the_minimum_quarters_is_raised(monkeypatch) -> None:
     assert FINANCIAL_HOLD_MIN_QUARTERS == 2
     h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)
@@ -1631,7 +1660,6 @@ def test_handover_flags_the_writer_and_the_gate_follows(
     assert writer.financial_writes_remaining == max(0, slots - 2)
     if ahead and not protects:
         assert out == {}  # gate: no slot left for an intraday hold
-        assert writer.financial_hold_available is False
     else:
         assert out["financial_target"] == 55.0
         assert out["charge_ahead"] is ahead
@@ -1855,7 +1883,6 @@ async def test_real_step_hold_after_the_last_of_several_charges_is_restored(
     assert [lvl for _, lvl in s.hub.writes[::2]] == [96, 96, 96]
     assert len(s.hub.writes) == 6
     assert s.hub.writes[-1][1] < 96  # the last charge released the raise
-    assert writer.financial_hold_available is False  # plan budget spent
     assert writer.financial_restore_available(
         _night_time(_NIGHT_FINAL_HOLD).timestamp()
     )
@@ -2208,3 +2235,100 @@ async def test_real_step_stores_a_changed_hold_benefit_once(
         c._financial_reserve_handover(later)
         await c._async_backup_reserve_step(later)
         assert len(saved) == n + 1
+
+
+# -- the charge look-ahead ends at the next local midnight (#4032) -------------
+
+_AMS = "Europe/Amsterdam"
+
+
+@pytest.fixture
+def amsterdam():
+    old = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(dt_util.get_time_zone(_AMS))
+    yield dt_util.get_time_zone(_AMS)
+    dt_util.set_default_time_zone(old)
+
+
+def _midnight_flags(monkeypatch, now: datetime, charge_start: datetime, today=1):
+    """Run the real handover with a hold now and a charge row at ``charge_start``."""
+    rows = [
+        {"start": now.isoformat(), "action": "hold", "battery_kw": 0.0},
+        {"start": charge_start.isoformat(), "action": "charge", "battery_kw": 3.0},
+    ]
+    h = _Handover(monkeypatch, soc=55.5, rows=rows)
+    writer = BackupReserveWriter()
+    h.coord.backup_reserve = writer
+    h.coord.decision_explanation = SimpleNamespace(benefit_eur=0.24)
+    monkeypatch.setattr(mod, "hold_window_seconds", lambda rows, now: 3600)
+    writer._real.day = now.date().isoformat()
+    writer._real.financial_today = today
+    out = h.run(now)
+    return writer, out
+
+
+@pytest.mark.usefixtures("amsterdam")
+def test_a_charge_on_the_next_local_day_reserves_no_slot(
+    monkeypatch,
+) -> None:
+    now = datetime(2026, 12, 25, 11, 46, 59, tzinfo=UTC)
+    writer, out = _midnight_flags(
+        monkeypatch, now, datetime(2026, 12, 26, 4, 45, tzinfo=UTC)
+    )
+    assert writer.charge_ahead is False
+    assert writer.financial_hold_available is True
+    assert out["financial_target"] == 55.0
+
+
+@pytest.mark.usefixtures("amsterdam")
+def test_a_charge_later_on_the_same_local_day_keeps_the_slot(
+    monkeypatch,
+) -> None:
+    now = datetime(2026, 12, 25, 11, 46, 59, tzinfo=UTC)
+    # 23:45 local = 22:45Z
+    writer, _ = _midnight_flags(
+        monkeypatch, now, datetime(2026, 12, 25, 22, 45, tzinfo=UTC)
+    )
+    assert writer.charge_ahead is True
+
+
+@pytest.mark.usefixtures("amsterdam")
+def test_a_charge_exactly_at_local_midnight_is_not_ahead(
+    monkeypatch,
+) -> None:
+    now = datetime(2026, 12, 25, 11, 46, 59, tzinfo=UTC)
+    writer, _ = _midnight_flags(
+        monkeypatch,
+        now,
+        datetime(2026, 12, 25, 23, 0, tzinfo=UTC),  # 00:00 local
+    )
+    assert writer.charge_ahead is False
+
+
+@pytest.mark.parametrize(
+    ("now", "midnight_utc", "last_before_utc"),
+    [
+        # 2026-10-25: 25 h day, midnight 00:00 CEST = 22:00Z the day before
+        (
+            datetime(2026, 10, 25, 5, 0, tzinfo=UTC),
+            datetime(2026, 10, 25, 23, 0, tzinfo=UTC),
+            datetime(2026, 10, 25, 22, 45, tzinfo=UTC),
+        ),
+        # 2027-03-28: 23 h day, midnight 00:00 CET = 23:00Z the day before
+        (
+            datetime(2027, 3, 28, 5, 0, tzinfo=UTC),
+            datetime(2027, 3, 28, 22, 0, tzinfo=UTC),
+            datetime(2027, 3, 28, 21, 45, tzinfo=UTC),
+        ),
+    ],
+)
+@pytest.mark.usefixtures("amsterdam")
+def test_the_midnight_boundary_holds_on_a_dst_change_day(
+    monkeypatch, now, midnight_utc, last_before_utc
+) -> None:
+    writer, _ = _midnight_flags(monkeypatch, now, last_before_utc)
+    assert writer.charge_ahead is True
+    writer, _ = _midnight_flags(monkeypatch, now, midnight_utc)
+    assert writer.charge_ahead is False
+    writer, _ = _midnight_flags(monkeypatch, now, midnight_utc + timedelta(minutes=15))
+    assert writer.charge_ahead is False

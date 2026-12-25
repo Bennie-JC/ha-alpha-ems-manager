@@ -221,13 +221,14 @@ def test_charger_entry_with_entity_id_or_bad_service_is_ignored(monkeypatch) -> 
         )
 
 
-def test_five_services_exactly() -> None:
+def test_six_services_exactly() -> None:
     assert {
         "set_value",
         "select_option",
         "turn_on",
         "turn_off",
         "set_charger_dynamic_limit",
+        "action_command",
     } == write_targets.ALLOWED_SERVICES
 
 
