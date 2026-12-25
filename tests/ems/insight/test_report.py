@@ -453,3 +453,26 @@ def test_report_shows_cash_stored_value_and_sum() -> None:
 def test_report_sum_is_none_without_stored_value() -> None:
     out = insight_report(SimpleNamespace(net_today_eur=-0.5), None, None)
     assert out["net_incl_stored_value_today_eur"] is None
+
+
+def test_terminal_share_and_breakeven_are_published_with_a_threshold() -> None:
+    snap = SimpleNamespace(
+        plan_terminal_value_eur=3.59,
+        plan_terminal_breakeven_avoided_ac_eur_kwh=0.159123,
+    )
+    out = insight_report(snap, None, None, trading_gain=0.59)
+    assert out["plan_terminal_share"] == pytest.approx(6.0847, abs=1e-3)
+    assert out["plan_terminal_breakeven_avoided_ac_eur_kwh"] == pytest.approx(0.159123)
+    expl = out["plan_terminal_share_explanation"]
+    assert expl["unit"] == "ratio"
+    assert "6.1" in expl["en"] and "0.159" in expl["nl"]
+    # Below the threshold the share is shown but not explained.
+    low = insight_report(snap, None, None, trading_gain=3.0)
+    assert low["plan_terminal_share"] == pytest.approx(1.1967, abs=1e-3)
+    assert low["plan_terminal_share_explanation"] is None
+    # No positive gain: no share, no explanation.
+    for gain in (None, 0.0, -1.0):
+        none = insight_report(snap, None, None, trading_gain=gain)
+        assert none["plan_terminal_share"] is None
+        assert none["plan_terminal_share_explanation"] is None
+    json.dumps(out)

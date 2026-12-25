@@ -125,13 +125,14 @@ def test_reset_and_soc_revaluation_fields_default_to_none_and_are_the_last() -> 
     )
 
     names = [f.name for f in fields(InsightSnapshot)]
-    assert names[-3:] == [
+    assert names[-1] == "plan_terminal_breakeven_avoided_ac_eur_kwh"
+    assert names[-4:-1] == [
         "plan_horizon_steps",
         "plan_horizon_limit_reason",
         "plan_day2_pv_used",
     ]
-    assert names[-5:-3] == ["plan_terminal_slope_eur_kwh", "plan_terminal_basis"]
-    assert names[-7:-5] == ["net_today_reset", "net_month_reset"]
+    assert names[-6:-4] == ["plan_terminal_slope_eur_kwh", "plan_terminal_basis"]
+    assert names[-8:-6] == ["net_today_reset", "net_month_reset"]
     snap = build_snapshot(
         None,
         plan_start=None,
@@ -214,3 +215,18 @@ def test_build_snapshot_forwards_hold_conversion_to_the_label():
     assert build(held, **kw).next_action_reason.reason_key == "hold_no_spread"
     converted = build(held, eta_discharge=0.94276, wear_eur_per_dc_kwh=0.01564, **kw)
     assert converted.next_action_reason.reason_key == "hold_value_above_price"
+
+
+def test_breakeven_avoided_price_is_computed_from_slope_wear_and_eta():
+    s = build(
+        plan(),
+        terminal_slope_eur_kwh=0.134,
+        wear_eur_per_dc_kwh=0.0157,
+        eta_discharge=0.9428,
+    )
+    assert s.plan_terminal_breakeven_avoided_ac_eur_kwh == pytest.approx(
+        0.159, abs=0.001
+    )
+    assert build(plan()).plan_terminal_breakeven_avoided_ac_eur_kwh is None
+    zero_eta = build(plan(), terminal_slope_eur_kwh=0.134, eta_discharge=0.0)
+    assert zero_eta.plan_terminal_breakeven_avoided_ac_eur_kwh is None

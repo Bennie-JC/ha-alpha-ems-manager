@@ -17,6 +17,7 @@ from .accounting import NetReturn
 from .explain import Action, Explanation, _action, explain_step
 from .recovery_label import RecoveryContext, classify_recovery
 from .start_advice import StartAdvice
+from .terminal_share import breakeven_avoided_ac
 
 Strategy = Literal["lp", "dp", "native", "off"]
 
@@ -58,6 +59,9 @@ class InsightSnapshot:
     plan_horizon_steps: int | None = None
     plan_horizon_limit_reason: str | None = None
     plan_day2_pv_used: bool | None = None
+    #: Avoided import price (EUR per kWh AC) at which a kWh stored at the plan
+    #: end breaks even: ``(slope + wear) / eta_d``; ``None`` without a slope.
+    plan_terminal_breakeven_avoided_ac_eur_kwh: float | None = None
 
 
 def build_snapshot(
@@ -167,5 +171,8 @@ def build_snapshot(
         plan_horizon_steps=len(result.steps),
         plan_horizon_limit_reason=horizon_limit_reason,
         plan_day2_pv_used=day2_pv_used,
+        plan_terminal_breakeven_avoided_ac_eur_kwh=breakeven_avoided_ac(
+            terminal_slope_eur_kwh, wear_eur_per_dc_kwh, eta_discharge
+        ),
         **common,
     )
