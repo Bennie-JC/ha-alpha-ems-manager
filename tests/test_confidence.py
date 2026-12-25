@@ -175,6 +175,7 @@ def test_the_breakdown_serialises_for_diagnostics() -> None:
 
     assert set(payload) == {
         "percent",
+        "basis",
         "learned_days",
         "maturity",
         "coverage",
@@ -184,5 +185,48 @@ def test_the_breakdown_serialises_for_diagnostics() -> None:
         "quality",
         "measured_coverage",
     }
-    for value in payload.values():
+    for key, value in payload.items():
+        if key == "basis":
+            continue
         assert value is None or isinstance(value, (int, float))
+
+
+def test_diagnostics_basis_names_maturity_and_percent_is_unchanged() -> None:
+    """AC-2/AC-3: the label is added; ``percent`` is still maturity x quality."""
+    breakdown = compute_confidence(perfect(10), REFERENCE)
+    payload = breakdown.as_dict()
+
+    assert "learning maturity" in payload["basis"]
+    assert payload["percent"] == round(breakdown.percent, 1)
+    assert breakdown.percent == pytest.approx(
+        100.0 * breakdown.maturity * breakdown.quality
+    )
+
+
+class _FakeTrend:
+    def __init__(self, windows):
+        self._windows = windows
+
+    def summary(self, _now):
+        return {"quantities": {"load": {"f": self._windows}}, "active": {"load": "f"}}
+
+
+def test_reliability_sensor_labels_its_basis_and_keeps_its_value() -> None:
+    """AC-1/AC-3: state = 100 - |bias_pct| of the named window; basis shown."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import sensor
+
+    n = sensor.FORECAST_RELIABILITY_MIN_SAMPLES
+    windows = {"7d": {"n": 1, "bias_pct": 5.0}, "30d": {"n": n, "bias_pct": -50.46}}
+    coord = SimpleNamespace(forecast_error_trend=_FakeTrend(windows))
+
+    attrs = sensor._forecast_reliability_attributes(coord)
+
+    assert attrs["window"] == "30d"
+    assert attrs["bias_pct"] == -50.46
+    assert attrs["basis"] == "100 - |load forecast bias %|"
+    assert sensor._forecast_reliability(coord) == round(
+        100.0 - abs(attrs["bias_pct"]), 1
+    )
+    assert sensor._forecast_reliability(coord) == 49.5
