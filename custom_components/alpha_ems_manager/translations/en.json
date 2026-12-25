@@ -1758,6 +1758,12 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV charge now"
+      },
+      "climate_auto": {
+        "name": "Automatic climate control"
+      },
+      "room_auto": {
+        "name": "{room} auto control"
       }
     },
     "select": {
@@ -1871,6 +1877,7 @@
           "waiting": "Waiting for a cheaper slot",
           "after_departure": "After departure",
           "not_connected": "Not connected",
+          "awaiting_authorization": "Waiting for authorization",
           "disabled": "EV planning off",
           "at_target": "Already at target",
           "capped": "Capped (charger or import limit)",

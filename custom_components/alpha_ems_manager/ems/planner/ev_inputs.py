@@ -30,6 +30,7 @@ from ..ev.need import required_energy_kwh
 REASON_DISABLED = "disabled"
 REASON_STATE_UNKNOWN = "state_unknown"
 REASON_NOT_CONNECTED = "not_connected"
+REASON_AWAITING_AUTHORIZATION = "awaiting_authorization"
 REASON_CAPPED = "capped"
 REASON_CHARGE_NOW_PARTIAL = "charge_now_partial"
 
@@ -87,6 +88,8 @@ class EvState:
     charge_now: bool = False
     #: Option key that decided ``connected`` (diagnostics), else None.
     connected_source: str | None = None
+    #: The status word is ``awaiting_authorization``: plugged in, not charging.
+    awaiting_authorization: bool = False
     #: Age of the SoC reading in minutes (from ``last_changed``), else None.
     soc_age_min: float | None = None
     #: Where ``soc_age_min`` came from: ``car`` (the age entity) or
@@ -319,6 +322,8 @@ def ev_spec_from_state(
         return EvInputs(None, REASON_STATE_UNKNOWN)
     if not state.connected:
         return EvInputs(None, REASON_NOT_CONNECTED)
+    if state.awaiting_authorization:
+        return EvInputs(None, REASON_AWAITING_AUTHORIZATION)
     from ..ev.departure import next_departure
 
     dep_steps = next_departure(

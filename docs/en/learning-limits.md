@@ -94,6 +94,20 @@ threshold gives no row. Partial rows count as valid rows.
 The verdict uses the median, so one outlier day cannot flip it; the mean is only reported.
 `suspect` states a measurement, not a cause. The check changes no limit, factor or forecast.
 
+## Skipped flex add-back on immature learner buckets (diagnostics)
+
+When flexible sub-meters (airco, boiler) are classified, the learner trains on base load
+and the planner adds the role means back. A learner bucket with fewer than 8 samples
+(neither the day-of-week nor the weekday/weekend bucket) still returns the uncorrected
+total, which already contains those roles, so the add-back is skipped for such quarters.
+Mature buckets keep the add-back unchanged.
+
+`forecast_history.provenance.load_components.addback_skipped_immature` shows how often this
+happens: `quarters` and `kwh` for the current plan (the add-back that was not added), and
+`per_day`, a persistent counter per local day with the distinct quarters and kWh (a later
+plan overwrites the same quarter, so a day never counts twice). The counter survives a
+restart and a load-basis change and keeps the last 7 days.
+
 ## Load forecast metric (diagnostics)
 
 `load_forecast_metric` names one leading consumption-forecast metric: the base load
