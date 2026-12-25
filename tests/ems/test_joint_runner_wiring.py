@@ -64,6 +64,7 @@ def test_ev_joins_the_same_plan_through_with_ev(monkeypatch):
             spec=ev,
             reason=None,
             source="soc",
+            target_source=None,
             power_cap_source=None,
             power_cap_w=None,
             window_source="none",
