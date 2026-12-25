@@ -114,6 +114,7 @@ from .ems.forecast.load_components import (
 from .ems.forecast.load_metric import (
     build_gap_breakdown,
     build_load_forecast_metric,
+    build_shadow_base_native,
     double_count_verdict,
 )
 from .ems.forecast.state import LearnedState
@@ -4710,6 +4711,9 @@ async def async_get_config_entry_diagnostics(
         dict(getattr(coordinator, "_ems_issued_load", None) or {}),
         learner_stats,
         report["load_forecast_metric"]["cross_check"].get("b_bias_pct"),
+    )
+    report["load_forecast_metric"]["shadow_base_native"] = build_shadow_base_native(
+        alignment_rows
     )
     ev_block = getattr(ems_shadow, "ev_shadow_diagnostics", None)
     ev_shadow = ev_block(coordinator) if callable(ev_block) else None

@@ -85,10 +85,11 @@ from ..ems_history import (
     flex_roles,
     load_basis,
     remember_issued,
+    role_quarter_means,
     teach_pv_quarter_closed,
 )
 from ..energy_balance import evaluate_balance
-from ..storage_reader import all_days
+from ..storage_reader import all_days, learned_days
 from .load_challenge import (
     LoadScoreDay,
     advance_gate,
@@ -734,9 +735,54 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
         _LOGGER.warning(
             "EMS champion load not recorded (%s: %s)", type(err).__name__, err
         )
+    _record_shadow_base_native(coord, issued, tz)
+
+
+def _record_shadow_base_native(
+    coord: Any, issued: Mapping[Any, float], tz: tzinfo
+) -> None:
+    """Shadow: issued legacy load minus the flexible role means, per quarter.
+
+    Diagnostics only, never feeds the plan. Floored at 0, first write wins,
+    kept in the alignment state (``shadow_base_native``: quarter UTC ISO ->
+    kWh). Without flexible roles nothing is recorded. Never raises.
+    """
+    try:
+        flex = flex_roles(resolve_device_roles(entry_options(coord)))
+        if not flex:
+            return
+        days = learned_days(coord)
+        means = {role: role_quarter_means(days, role) for role in sorted(flex)}
+        state = _alignment_for_basis(coord, load_basis(flex))
+        shadow = state.setdefault(SHADOW_KEY, {})
+        changed = False
+        for start, value in issued.items():
+            if value is None:
+                continue
+            key = start.astimezone(UTC).isoformat()
+            if key in shadow:
+                continue
+            local = start.astimezone(tz)
+            slot = local.hour * 4 + local.minute // 15
+            shadow[key] = max(
+                0.0, float(value) - sum(series[slot] for series in means.values())
+            )
+            changed = True
+        while len(shadow) > ALIGNMENT_BUFFER_CAP:
+            del shadow[min(shadow)]
+            changed = True
+        if changed:
+            _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS shadow base-native load not recorded (%s: %s)",
+            type(err).__name__,
+            err,
+        )
 
 
 ALIGNMENT_KEY = "load_alignment"
+SHADOW_KEY = "shadow_base_native"
 _QUARTER = timedelta(minutes=15)
 
 
@@ -747,7 +793,7 @@ ADDBACK_SKIPPED_CAP = 7 * 100
 
 
 def _empty_alignment(basis: str | None) -> dict[str, Any]:
-    return {"basis": basis, "acc": None, "buffer": {}, "rows": []}
+    return {"basis": basis, "acc": None, "buffer": {}, "rows": [], SHADOW_KEY: {}}
 
 
 def restore_load_alignment(coord: Any) -> dict[str, Any]:
@@ -773,6 +819,16 @@ def restore_load_alignment(coord: Any) -> dict[str, Any]:
             if isinstance(rows, list)
             else [],
         }
+        shadow = stored.get(SHADOW_KEY)
+        state[SHADOW_KEY] = (
+            {
+                str(k): float(v)
+                for k, v in shadow.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+            if isinstance(shadow, dict)
+            else {}
+        )
         skipped = stored.get(ADDBACK_SKIPPED_KEY)
         if isinstance(skipped, dict):
             state[ADDBACK_SKIPPED_KEY] = {
@@ -904,6 +960,12 @@ def _alignment_row(
     buffer = state["buffer"]
     taken = {k: buffer.pop(k) for k in list(buffer) if _local_day(k, tz) <= day}
     mine = {k: v for k, v in taken.items() if _local_day(k, tz) == day}
+    shadow_map = state.get(SHADOW_KEY)
+    shadow_taken = (
+        {k: shadow_map.pop(k) for k in list(shadow_map) if _local_day(k, tz) <= day}
+        if isinstance(shadow_map, dict)
+        else {}
+    )
     full = _full_day_quarters(day, tz)
     quarters = acc.get("quarters")
     if isinstance(quarters, dict):
@@ -921,6 +983,12 @@ def _alignment_row(
     champions = getattr(coord, "_ems_issued_champion", {})
     values = [champions.get(datetime.fromisoformat(k)) for k in mine]
     champion = None if any(v is None for v in values) else sum(values)
+    shadow_values = [shadow_taken.get(k) for k in mine]
+    shadow = (
+        sum(shadow_values)
+        if mine and all(isinstance(v, (int, float)) for v in shadow_values)
+        else None
+    )
     denominator = actual + addback
     return {
         "day": day.isoformat(),
@@ -936,6 +1004,12 @@ def _alignment_row(
         "champion_kwh": None if champion is None else round(champion, 4),
         "lp_over_actual_plus_addback": (
             round(lp / denominator, 4) if denominator > 0 else None
+        ),
+        "shadow_base_native_kwh": None if shadow is None else round(shadow, 4),
+        "shadow_bias_pct": (
+            round(100 * (shadow - actual) / actual, 2)
+            if shadow is not None and actual > 0
+            else None
         ),
     }
 
