@@ -326,6 +326,17 @@ The levels: `realised_cash` is money that moved, `realised_incl_stored_value` ad
 
 The diagnostics block `savings_definitions` lists every figure with `level`, `days`, `window` and `value`, read from the same readers as the sensors.
 
+### Comparison basis
+
+The authoritative table is "Comparison basis" in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`
+(basis of order O-0114). In short: `savings_vs_no_battery` and `cash_saving_eur` are
+gross of wear and exclude stored value; `savings_vs_self_consumption` and the
+diagnostics figures `return_levels_*_realised_saving` (plain self-consumption cost
+minus actual net cost) are net of wear and include stored value, although the latter
+carries the label `realised_cash`. `cost_without_battery_eur` is a cash level on the AC
+load and is never subtracted from a return; `load_basis_offset_eur` is the bridge
+between the house-load and AC-load zero-lines. No new formula is introduced.
+
 ---
 
 ---

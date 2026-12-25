@@ -1,0 +1,49 @@
+"""The "Comparison basis" section of FINANCIAL_DEFINITIONS.md (order O-0114)."""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DOC = (ROOT / "docs/ems-ng/FINANCIAL_DEFINITIONS.md").read_text()
+CODE = "\n".join(p.read_text() for p in (ROOT / "custom_components").rglob("*.py"))
+FIGURES = (
+    "savings_vs_no_battery",
+    "savings_vs_self_consumption",
+    "return_levels_*_realised_saving",
+    "cost_without_battery_eur",
+    "cash_saving_eur",
+    "plain_self_consumption_cost_eur",
+)
+
+
+def _section() -> str:
+    m = re.search(r"## Comparison basis\n(.*?)\n## ", DOC, re.S)
+    assert m, "section missing"
+    return m.group(1)
+
+
+def test_table_covers_all_figures_with_columns():
+    sec = _section()
+    assert "| Figure | Baseline | Kind | Wear included | Stored value included |" in sec
+    for fig in FIGURES:
+        assert re.search(rf"^\| `{re.escape(fig)}`", sec, re.M), fig
+
+
+def test_rule_and_bridge_and_order_cited():
+    sec = " ".join(_section().split())
+    assert "never subtracted from one another" in sec
+    assert "`load_basis_offset_eur`" in sec
+    assert "O-0114" in sec
+    assert "defines no new formula" in sec
+
+
+def test_quoted_fields_exist_in_code():
+    for name in re.findall(
+        r"`([a-z_]+_eur|baseline_meter_basis|baseline_step)`", _section()
+    ):
+        assert name in CODE, name
+    assert 'f"return_levels_{scope}_realised_saving"' in CODE
+
+
+def test_no_owner_measurements_in_section():
+    assert not re.search(r"\d+(\.\d+)?\s*(kWh|kWp|EUR)", _section())
