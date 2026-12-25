@@ -648,7 +648,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data. The load and COP sensors stay unknown with `unavailable_reason` `no_challenger_forecast` until a challenger forecast is issued (`comparison_disabled` when the comparison is off by design); the PV sensor stays unknown with `no_pv_forecast_issued` until a PV forecast is issued |
 
 The two net-return sensors carry the components as attributes: `import_saving_eur`,
-`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
+`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`, plus `discharge_dc_kwh` (the DC discharge behind `wear_eur`), `throughput_dc_kwh` and `wear_basis_note` (cost per cycle assumes an equal charge/discharge split).
 
 For a copy-paste Lovelace example, see [Dashboard example](dashboard.md).
 

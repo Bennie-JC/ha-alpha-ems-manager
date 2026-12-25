@@ -110,6 +110,14 @@ def test_wear_includes_gap_discharge_and_total_stays_the_sum():
     )
 
 
+def test_discharge_basis_includes_gap_and_reconciles_wear():
+    acc = NetReturnAccumulator()
+    _gap(acc, soc_before=5.0, soc_after=4.0)
+    net = _today(acc)
+    assert net.discharge_dc_kwh == pytest.approx(1.0)
+    assert net.wear_eur == pytest.approx(-WEAR * net.discharge_dc_kwh)
+
+
 def test_rise_counts_as_charge_without_wear():
     acc = NetReturnAccumulator()
     _gap(acc, soc_before=4.0, soc_after=5.0)
