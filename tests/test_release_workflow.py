@@ -15,6 +15,17 @@ RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 EMS_NG_CI = ROOT / ".github" / "workflows" / "ems-ng-ci.yml"
 
 PREFLIGHT, TAG, RELEASE_STEP = "Guard and preflight", "Tag", "Release"
+PROMOTE_GUARD, PROMOTE_STEP = "Promote guard", "Promote release"
+PROMOTE_IF = "${{ inputs.promote_existing }}"
+NOT_PROMOTE_IF = "${{ !inputs.promote_existing }}"
+CREATING_STEPS = (
+    PREFLIGHT,
+    "Dashboard export",
+    "Dashboard artifact",
+    TAG,
+    RELEASE_STEP,
+    "Release assets",
+)
 # Built from parts so this file never contains the banned sequence itself.
 BANNED_CLI = "g" + "h "
 PUSH_GATE = re.compile(r"""\[\s*["']push["']\s*\]|["']push["']\s+in\b|\.push\b""")
@@ -88,8 +99,15 @@ def check(
     if not (version.get("required") is True and version.get("type") == "string"):
         problems.append("version input")
     pre_in = (on.get("workflow_dispatch") or {}).get("inputs", {}).get("prerelease", {})
-    if not (pre_in.get("type") == "boolean" and pre_in.get("default") is True):
+    if not (pre_in.get("type") == "boolean" and pre_in.get("default") is False):
         problems.append("prerelease input")
+    promote_in = (
+        (on.get("workflow_dispatch") or {})
+        .get("inputs", {})
+        .get("promote_existing", {})
+    )
+    if not (promote_in.get("type") == "boolean" and promote_in.get("default") is False):
+        problems.append("promote_existing input")
     if wf.get("permissions") != {"contents": "write"}:
         problems.append("permissions")
     job = _job(wf)
@@ -108,6 +126,37 @@ def check(
     except ValueError:
         problems.append("steps missing")
         return problems
+    try:
+        guard_step = _step(wf, PROMOTE_GUARD)
+        promote_step = _step(wf, PROMOTE_STEP)
+    except ValueError:
+        problems.append("promote steps missing")
+        return problems
+    for step in (guard_step, promote_step):
+        if step.get("if") != PROMOTE_IF:
+            problems.append("promote condition " + step["name"])
+    for name in CREATING_STEPS:
+        if _step(wf, name).get("if") != NOT_PROMOTE_IF:
+            problems.append("normal-mode condition " + name)
+    guard_run = guard_step["run"]
+    for needle in (
+        "refs/heads/main",
+        "version input is empty",
+        "ls-remote",
+        "releases/tags/",
+        "sys.exit(1)",
+    ):
+        if needle not in guard_run:
+            problems.append("promote guard lacks " + needle)
+    promote_run = promote_step["run"]
+    if (
+        'method="PATCH"' not in promote_run
+        or '{"prerelease": False, "make_latest": "true"}' not in promote_run
+        or "!= 200" not in promote_run
+        or "git tag" in promote_run
+        or "RELEASE_NOTES" in promote_run
+    ):
+        problems.append("promote payload")
     pre = _step(wf, PREFLIGHT)["run"]
     for needle in (
         "refs/heads/main",
@@ -265,9 +314,29 @@ MUTATIONS = {
     "prerelease env dropped": lambda wf, t: _step(wf, RELEASE_STEP)["env"].pop(
         "RELEASE_PRERELEASE"
     ),
-    "prerelease input default false": lambda wf, t: wf[True]["workflow_dispatch"][
+    "prerelease input default true": lambda wf, t: wf[True]["workflow_dispatch"][
         "inputs"
-    ]["prerelease"].update(default=False),
+    ]["prerelease"].update(default=True),
+    "promote_existing input dropped": lambda wf, t: wf[True]["workflow_dispatch"][
+        "inputs"
+    ].pop("promote_existing"),
+    "promote_existing default true": lambda wf, t: wf[True]["workflow_dispatch"][
+        "inputs"
+    ]["promote_existing"].update(default=True),
+    "promote guard unconditioned": lambda wf, t: _step(wf, PROMOTE_GUARD).pop("if"),
+    "promote step unconditioned": lambda wf, t: _step(wf, PROMOTE_STEP).pop("if"),
+    "promote step main guard dropped": lambda wf, t: _step(wf, PROMOTE_GUARD).update(
+        run=_step(wf, PROMOTE_GUARD)["run"].replace("refs/heads/main", "x")
+    ),
+    "promote step tag check dropped": lambda wf, t: _step(wf, PROMOTE_GUARD).update(
+        run=_step(wf, PROMOTE_GUARD)["run"].replace("ls-remote", "x")
+    ),
+    "promote step payload changed": lambda wf, t: _step(wf, PROMOTE_STEP).update(
+        run=_step(wf, PROMOTE_STEP)["run"].replace('"make_latest": "true"', '"x": 1')
+    ),
+    "promote guard removed": lambda wf, t: _job(wf)["steps"].remove(
+        _step(wf, PROMOTE_GUARD)
+    ),
     "make_latest dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace('"make_latest":', '"x":')
     ),
@@ -314,6 +383,30 @@ MUTATIONS = {
         run=_step(wf, PREFLIGHT)["run"] + 'if "push" in permissions:\n    pass\n'
     ),
 }
+
+
+@pytest.mark.parametrize("name", CREATING_STEPS)
+def test_dropping_normal_mode_condition_is_detected(name):
+    wf, text = _mutated(lambda wf, t: _step(wf, name).pop("if"))
+    assert check(wf, text) != []
+
+
+def test_creating_steps_skip_and_promote_steps_run_in_promote_mode():
+    wf, _ = _real()
+    for name in CREATING_STEPS:
+        assert _step(wf, name)["if"] == NOT_PROMOTE_IF
+    for name in (PROMOTE_GUARD, PROMOTE_STEP):
+        assert _step(wf, name)["if"] == PROMOTE_IF
+    names = _names(wf)
+    assert names.index(PROMOTE_GUARD) < names.index(PROMOTE_STEP)
+
+
+def test_default_is_full_release_and_header_no_longer_says_prerelease_default():
+    wf, text = _real()
+    inputs = wf[True]["workflow_dispatch"]["inputs"]
+    assert inputs["prerelease"]["default"] is False
+    assert inputs["promote_existing"]["default"] is False
+    assert "By default (prerelease = true)" not in text
 
 
 @pytest.mark.parametrize("key", HACS_FORBIDDEN)
