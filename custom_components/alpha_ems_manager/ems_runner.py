@@ -317,6 +317,7 @@ from .ems.insight.recovery_label import (
 from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
+from .ems.insight.surplus_routing import route_surplus
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.hold_value import hold_value_eur
@@ -6231,6 +6232,7 @@ class ShadowRunner:
                 **self._shadow_comparison(plan, problem, spec),
                 **self._shadow_peak_sum(plan, problem, limit),
                 **self._shadow_phase_binding(plan, problem),
+                **self._surplus_routing(coordinator, now, plan, problem, spec),
                 actual=self._shadow_actual(coordinator, now),
             )
         except Exception as exc:  # evidence must never stop the planning run
@@ -6295,6 +6297,59 @@ class ShadowRunner:
             }
         except Exception:  # a diagnostic must never stop the planning run
             _LOGGER.debug("shadow actual charge failed", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _surplus_routing(
+        coordinator: Any, now: datetime, plan: Any, problem: Any, spec: Any
+    ) -> dict[str, Any]:
+        """Shadow what-if routing of the surplus; memory only, never raises.
+
+        Surplus per quarter is what the joint plan exports plus what it already
+        gave the boiler and the car (the export without those loads).
+        """
+        try:
+            intents = [
+                i
+                for i in plan.intents.values()
+                if getattr(i, "kind", None) in ("boiler", "ev")
+            ]
+            surplus = [float(s.export_kwh) for s in plan.steps]
+            for i in intents:
+                for n, kw in enumerate(i.kw[: len(surplus)]):
+                    surplus[n] += float(kw) * problem.step_h
+            specs = {x.spec.name: x.spec for x in problem.loads}
+            room = [0.0] * len(surplus)
+            for i in intents:
+                lspec = specs.get(i.name)
+                if i.kind != "boiler" or lspec is None:
+                    continue
+                for n in range(len(room)):
+                    ok = lspec.allowed is None or lspec.allowed[n]
+                    room[n] += lspec.power_max_kw * problem.step_h if ok else 0.0
+            options = ev_options(coordinator)
+            connected = read_ev_state(coordinator.hass, options, now).connected is True
+            try:
+                amps = float(options.get("ev_min_current_a", DEFAULT_MIN_CURRENT_A))
+            except (TypeError, ValueError):
+                amps = DEFAULT_MIN_CURRENT_A
+            routed = route_surplus(
+                surplus,
+                room,
+                step_h=problem.step_h,
+                car_connected=connected,
+                ev_min_current_a=amps,
+                ev_phases=ev_phase_count(options),
+                ev_max_kw=getattr(spec, "power_max_kw", None),
+            )
+            if routed is None:
+                return {}
+            return {
+                "surplus_routed_kwh": routed.routed_kwh,
+                "surplus_export_after_kwh": routed.export_after_kwh,
+            }
+        except Exception:  # a diagnostic must never stop the planning run
+            _LOGGER.debug("surplus routing failed", exc_info=True)
             return {}
 
     @staticmethod
