@@ -3077,6 +3077,27 @@ def _quarter_bookkeeping(coord: Any, now: datetime) -> None:
         step("run_health", lambda: run_health(coord))  # hourly
 
 
+def _hold_gate_benefit(coordinator: Any) -> float | None:
+    """Hold benefit for the write gate and the write log.
+
+    The decision explanation first, then the holding figure, else None.
+    """
+    benefit = getattr(
+        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
+    )
+    if isinstance(benefit, float):
+        return benefit
+    held = getattr(coordinator, "holding_benefit", None)
+    value = held.get("benefit_eur") if isinstance(held, dict) else None
+    if (
+        isinstance(value, float | int)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    ):
+        return float(value)
+    return None
+
+
 def _stored_hold_benefit(writer: Any) -> float | None:
     """The persisted last hold benefit, the fallback when none is live."""
     stored = getattr(writer, "last_hold_benefit", None)
@@ -4432,14 +4453,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # skipped. A raise already in place is never touched here.
         needs_write = getattr(writer, "financial_target_needs_write", None)
         if not restoration and needs_write is not None and needs_write(target, soc):
-            benefit = getattr(
-                getattr(self, "decision_explanation", None), "benefit_eur", None
-            )
+            benefit = _hold_gate_benefit(self)
             skip: str | None = None
-            if isinstance(benefit, float) and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
+            if benefit is not None and benefit < FINANCIAL_HOLD_MIN_BENEFIT_EUR:
                 skip = "hold_below_min_benefit"
             elif hold_window_seconds(rows, now) < FINANCIAL_HOLD_MIN_QUARTERS * 900:
                 skip = "hold_too_short"
+            elif benefit is None:
+                # Fail closed: an unknown benefit never writes the reserve.
+                skip = "hold_benefit_unknown"
             if skip is not None:
                 loss_eur = (
                     benefit
@@ -4500,21 +4522,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous = getattr(self, "_financial_last", None)
         self._financial_last = (target, until)
         note = getattr(self, "_note_reserve_decision", None)
-        benefit = getattr(
-            getattr(self, "decision_explanation", None), "benefit_eur", None
-        )
-        handover_benefit = benefit if isinstance(benefit, float) else None
-        if handover_benefit is None:
-            # A hold step carries its benefit in the holding figure, not in
-            # the decision explanation: use it for the write log when known.
-            held = getattr(self, "holding_benefit", None)
-            held_value = held.get("benefit_eur") if isinstance(held, dict) else None
-            if (
-                isinstance(held_value, float | int)
-                and not isinstance(held_value, bool)
-                and math.isfinite(held_value)
-            ):
-                handover_benefit = float(held_value)
+        # Same figure the write gate used above.
+        handover_benefit = _hold_gate_benefit(self)
         note_benefit = getattr(writer, "note_hold_benefit", None)
         if note_benefit is not None and handover_benefit is not None:
             note_benefit(target, handover_benefit, now.isoformat())
