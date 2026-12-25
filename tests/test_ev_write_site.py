@@ -51,16 +51,17 @@ def _hass() -> MagicMock:
     hass.limit = None
 
     async def call(domain, service, data, **_):
-        hass.limit = tuple(data[k] for k in ("current_p1", "current_p2", "current_p3"))
+        hass.limit = data["current"]
 
     hass.services.async_call = AsyncMock(side_effect=call)
-    keys = ("current_p1", "current_p2", "current_p3")
     # The read-back entity reports a numeric limit (A), 6 A before any write.
     hass.states.get = lambda eid: (
-        SimpleNamespace(state=str((hass.limit or (6.0,))[0]), attributes={})
+        SimpleNamespace(
+            state=str(6.0 if hass.limit is None else hass.limit), attributes={}
+        )
         if eid == READBACK
-        else SimpleNamespace(attributes=dict(zip(keys, hass.limit, strict=True)))
-        if hass.limit
+        else SimpleNamespace(attributes={"current": hass.limit})
+        if hass.limit is not None
         else None
     )
     return hass
@@ -151,7 +152,7 @@ def _check_easee_source(source: str) -> None:
         a.value if isinstance(a, ast.Constant) else None for a in seams[0].args
     ] == [
         "easee",
-        "set_circuit_dynamic_limit",
+        "set_charger_dynamic_limit",
         None,
     ]
 
@@ -181,7 +182,7 @@ def test_coordinator_and_runner_have_no_async_call():
 GOOD = (
     "async def f(hass, data):\n"
     "    domain, service, _ = "
-    "resolve_step('easee', 'set_circuit_dynamic_limit', None)\n"
+    "resolve_step('easee', 'set_charger_dynamic_limit', None)\n"
     "    await hass.services.async_call(domain, service, data)\n"
 )
 
@@ -190,9 +191,9 @@ GOOD = (
     "mutated",
     [
         GOOD + GOOD.split("\n", 2)[2],
-        GOOD.replace("set_circuit_dynamic_limit", "set_charger_dynamic_limit"),
+        GOOD.replace("set_charger_dynamic_limit", "set_circuit_dynamic_limit"),
         GOOD.replace("'easee'", "pick()"),
-        GOOD.replace("'set_circuit_dynamic_limit'", "name"),
+        GOOD.replace("'set_charger_dynamic_limit'", "name"),
         GOOD.replace("async_call(domain, service", "async_call('easee', 'x'"),
         "x = 1\n",
     ],
@@ -254,12 +255,10 @@ def test_active_writes_exact_call_and_payload(released):
     assert r.status == "written"
     hass.services.async_call.assert_awaited_once_with(
         "easee",
-        "set_circuit_dynamic_limit",
+        "set_charger_dynamic_limit",
         {
             "device_id": DEVICE,
-            "current_p1": 10.0,
-            "current_p2": 10.0,
-            "current_p3": 10.0,
+            "current": 10.0,
             "time_to_live": EV_WRITE_TIME_TO_LIVE_MINUTES,
         },
         blocking=True,
@@ -271,14 +270,12 @@ def test_one_call_per_changed_limit_none_for_unchanged_over_8_cycles(released):
     state = EvWriteState()
     for amps in (10.0, 10.0, 10.0, 12.0, 12.0, 12.0, 8.0, 8.0):
         _write(hass, _intent(amps), _options(), state=state)
-    sent = [c.args[2]["current_p1"] for c in hass.services.async_call.await_args_list]
+    sent = [c.args[2]["current"] for c in hass.services.async_call.await_args_list]
     assert sent == [10.0, 12.0, 8.0]
     for c in hass.services.async_call.await_args_list:
         assert set(c.args[2]) == {
             "device_id",
-            "current_p1",
-            "current_p2",
-            "current_p3",
+            "current",
             "time_to_live",
         }
 
@@ -286,13 +283,59 @@ def test_one_call_per_changed_limit_none_for_unchanged_over_8_cycles(released):
 def test_currents_are_clamped_to_the_configured_maximum(released):
     hass = _hass()
     _write(hass, _intent(40.0), _options(ev_max_current_a=16.0))
-    assert hass.services.async_call.await_args.args[2]["current_p2"] == 16.0
+    assert hass.services.async_call.await_args.args[2]["current"] == 16.0
 
 
 def test_default_ceiling_applies_without_option(released):
     hass = _hass()
     _write(hass, _intent(30.0), _options())
-    assert hass.services.async_call.await_args.args[2]["current_p3"] == 16.0
+    assert hass.services.async_call.await_args.args[2]["current"] == 16.0
+
+
+@pytest.mark.parametrize(
+    ("planned", "sent"),
+    [
+        (20.0, 16.0),
+        (16.0, 16.0),
+        (10.0, 10.0),
+        (6.0, 6.0),
+        (5.9, 0.0),
+        (0.1, 0.0),
+    ],
+)
+def test_single_charger_current_clamp_and_pause_threshold(released, planned, sent):
+    hass = _hass()
+    state = EvWriteState()
+    r = _write(hass, _intent(planned), _options(ev_max_current_a=16.0), state=state)
+    assert r.status == "written"
+    body = hass.services.async_call.await_args.args[2]
+    assert body["current"] == sent
+    assert not any(k.startswith("current_p") for k in body)
+    assert state.last_written == sent
+
+
+def test_writer_names_no_circuit_or_max_current_service():
+    source = (COMPONENT_DIR / "easee_write.py").read_text("utf-8")
+    assert "set_circuit_dynamic_limit" not in source
+    assert "set_charger_max_current" not in source
+    assert "set_circuit_max_current" not in source
+
+
+def test_external_priority_survives_a_restore_with_the_single_value(released):
+    written = _written_state(NOW)
+    restored = EvWriteState()
+    assert restored.restore(written.snapshot(), NOW + timedelta(minutes=1))
+    hass = _hass()
+    r = _write(
+        hass,
+        _intent(12.0),
+        _options(),
+        state=restored,
+        now=NOW + timedelta(minutes=2),
+        read=_reader(restored.last_written + 2.0),
+    )
+    assert (r.status, r.detail) == ("skipped", "yield_external")
+    hass.services.async_call.assert_not_called()
 
 
 def test_off_intent_after_a_write_sends_zero(released):
@@ -301,7 +344,7 @@ def test_off_intent_after_a_write_sends_zero(released):
     _write(hass, _intent(10.0), _options(), state=state)
     r = _write(hass, _intent(0.0, on=False), _options(), state=state)
     assert r.status == "written"
-    assert hass.services.async_call.await_args.args[2]["current_p1"] == 0.0
+    assert hass.services.async_call.await_args.args[2]["current"] == 0.0
 
 
 def test_off_intent_never_written_leaves_charger_alone(released):
@@ -370,10 +413,10 @@ def test_timeout_is_recorded_and_state_unchanged(released, monkeypatch):
         await asyncio.sleep(1)
 
     hass.services.async_call.side_effect = slow
-    state = EvWriteState(last_written=(8.0, 8.0, 8.0))
+    state = EvWriteState(last_written=8.0)
     r = _write(hass, _intent(10.0), _options(), state=state)
     assert r.status == "timeout"
-    assert state.last_written == (8.0, 8.0, 8.0)
+    assert state.last_written == 8.0
 
 
 # -- runner wiring ------------------------------------------------------------
@@ -399,7 +442,7 @@ def test_runner_writes_through_the_gate_and_records_the_result(released):
     asyncio.run(runner._write_ev(coord))
     asyncio.run(runner._write_ev(coord))
     assert coord.hass.services.async_call.await_count == 1
-    assert runner.ev_write.last_written == (10.0, 10.0, 10.0)
+    assert runner.ev_write.last_written == 10.0
 
 
 def test_runner_default_options_never_call(released):
@@ -445,7 +488,7 @@ def test_owner_refusal_keeps_last_written(released):
     _write(hass, _intent(10.0), _options(), state=state)
     r = _write(hass, _intent(6.0), _options(), state=state, owner="manual")
     assert r.detail == EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC
-    assert state.last_written == (10.0, 10.0, 10.0)
+    assert state.last_written == 10.0
     assert hass.services.async_call.await_count == 1
 
 
@@ -594,7 +637,7 @@ def test_restored_unexpired_entry_lets_off_clear_the_limit(released):
     r = _off(hass, restored, NOW + timedelta(minutes=5))
     assert r.status == "written"
     data = hass.services.async_call.await_args.args[2]
-    assert data["current_p1"] == 0.0
+    assert data["current"] == 0.0
     assert data["time_to_live"] == EV_WRITE_TIME_TO_LIVE_MINUTES
 
 
@@ -652,13 +695,13 @@ def test_restored_entry_with_a_closed_gate_causes_no_call(released, mode):
     )
     assert r.status == "skipped"
     hass.services.async_call.assert_not_called()
-    assert restored.last_written == (10.0, 10.0, 10.0)
+    assert restored.last_written == 10.0
 
 
 def test_restored_entry_with_option_off_or_shadow_causes_no_call(monkeypatch):
     restored = EvWriteState()
     assert restored.restore(
-        {"last_written": [10.0, 10.0, 10.0], "written_at": NOW.isoformat()}, NOW
+        {"last_written": [10.0], "written_at": NOW.isoformat()}, NOW
     )
     hass = _hass()
     _write(hass, _intent(0.0, on=False), _options(), mode="shadow", state=restored)
@@ -674,8 +717,11 @@ def test_restored_entry_with_option_off_or_shadow_causes_no_call(monkeypatch):
         None,
         {},
         {"last_written": [1, 2], "written_at": NOW.isoformat()},
-        {"last_written": [1, 2, -3], "written_at": NOW.isoformat()},
-        {"last_written": [1, 2, 3], "written_at": "nope"},
+        {"last_written": [-3], "written_at": NOW.isoformat()},
+        {"last_written": [float("nan")], "written_at": NOW.isoformat()},
+        {"last_written": [3], "written_at": "nope"},
+        # An old three-phase snapshot: no known last write, no error.
+        {"last_written": [10.0, 10.0, 10.0], "written_at": NOW.isoformat()},
     ],
 )
 def test_malformed_persisted_entry_is_ignored(bad):
@@ -702,10 +748,10 @@ def test_runner_persists_the_write_and_a_restart_restores_it(released, monkeypat
     )
     monkeypatch.setattr(ems_runner, "ev_options", lambda c: c.options)
     asyncio.run(runner._write_ev(coordinator))
-    assert len(saved) == 1 and saved[0]["last_written"] == [10.0, 10.0, 10.0]
+    assert len(saved) == 1 and saved[0]["last_written"] == [10.0]
     restored = EvWriteState()
     assert restored.restore(saved[0], datetime.now(UTC))
-    assert restored.last_written == (10.0, 10.0, 10.0)
+    assert restored.last_written == 10.0
 
 
 # -- external change: yield ---------------------------------------------------
@@ -741,9 +787,7 @@ def _written(hass=None):
 
 def test_yield_on_external_limit_change(released):
     hass, state = _written()
-    r = _write(
-        hass, _intent(10.0), _options(), state=state, read=_reader((8.0, 8.0, 8.0))
-    )
+    r = _write(hass, _intent(10.0), _options(), state=state, read=_reader(8.0))
     assert (r.status, r.detail) == ("skipped", "yield_external")
     assert state.last_result == r
     hass.services.async_call.assert_not_called()
@@ -751,7 +795,7 @@ def test_yield_on_external_limit_change(released):
 
 def test_yield_lasts_four_hours_then_writes(released):
     hass, state = _written()
-    ext = _ext(hass, (8.0, 8.0, 8.0))
+    ext = _ext(hass, 8.0)
     _write(hass, _intent(10.0), _options(), state=state, read=ext)
     r = _write(
         hass,
@@ -774,7 +818,7 @@ def test_yield_lasts_four_hours_then_writes(released):
     assert hass.services.async_call.await_count == 1
 
 
-@pytest.mark.parametrize("read", [(16.0, 16.0, 16.0), (16.4, 15.6, 16.5)])
+@pytest.mark.parametrize("read", [16.0, 16.4, 15.6])
 def test_no_external_change_writes(released, read):
     hass, state = _written()
     r = _write(hass, _intent(10.0), _options(), state=state, read=_ext(hass, read))
@@ -782,24 +826,16 @@ def test_no_external_change_writes(released, read):
     assert hass.services.async_call.await_count == 1
 
 
-def test_one_phase_deviation_yields(released):
-    hass, state = _written()
-    r = _write(
-        hass, _intent(10.0), _options(), state=state, read=_reader((16.0, 16.0, 6.0))
-    )
-    assert r.detail == "yield_external"
-
-
 @pytest.mark.parametrize(
     "bad",
-    [None, (16.0, 16.0), (16.0, 16.0, float("nan")), (16.0, "x", 16.0), RuntimeError()],
+    [None, float("nan"), "x", RuntimeError()],
 )
 def test_read_limit_failure_fails_closed(released, bad):
     hass, state = _written()
     r = _write(hass, _intent(10.0), _options(), state=state, read=_reader(bad))
     assert (r.status, r.detail) == ("skipped", "read_failed")
     hass.services.async_call.assert_not_called()
-    assert state.last_written == (16.0, 16.0, 16.0)
+    assert state.last_written == 16.0
 
 
 def test_first_write_needs_no_read(released):
@@ -831,13 +867,11 @@ def test_runner_passes_read_limit_and_survives_failure(released, monkeypatch):
     monkeypatch.setattr(ems_runner, "async_write_ev_limit", fake)
     coord = _coordinator(_options(ev_charger_entity="sensor.c"), "active")
     coord.hass.states.get = MagicMock(
-        return_value=SimpleNamespace(
-            attributes={"current_p1": 8, "current_p2": 8, "current_p3": 8}
-        )
+        return_value=SimpleNamespace(attributes={"current": 8})
     )
     asyncio.run(_runner(_intent(10.0))._write_ev(coord))
     assert seen["now"].tzinfo is not None
-    assert asyncio.run(seen["read_limit"]()) == (8.0, 8.0, 8.0)
+    assert asyncio.run(seen["read_limit"]()) == 8.0
     coord.hass.states.get.return_value = SimpleNamespace(attributes={})
     assert asyncio.run(seen["read_limit"]()) is None
     coord.hass.states.get.side_effect = RuntimeError
@@ -853,9 +887,7 @@ def test_easee_mismatch_retries_once_then_falls_back_as_verify_failed(released):
     ignore = AsyncMock()
     hass.services.async_call = ignore  # the charger never takes the limit
     state = EvWriteState()
-    r = _write(
-        hass, _intent(10.0), _options(), state=state, read=_reader((6.0, 6.0, 6.0))
-    )
+    r = _write(hass, _intent(10.0), _options(), state=state, read=_reader(6.0))
     assert (r.status, r.detail) == ("fallback", "verify_failed")
     assert ignore.await_count == 2  # the write and its one retry
     assert state.last_written is None
@@ -928,16 +960,16 @@ async def run_real_unload(
         if handler is not None:
             await handler(call)
         # The charger obeys: its read-back follows the written limit.
-        hass.states.async_set(READBACK, str(call.data["current_p1"]))
+        hass.states.async_set(READBACK, str(call.data["current"]))
 
-    hass.services.async_register("easee", "set_circuit_dynamic_limit", record)
+    hass.services.async_register("easee", "set_charger_dynamic_limit", record)
     options = _ev_unload_options() if options is None else options
     monkeypatch.setattr(ems_runner, "ev_options", lambda c: options)
     coordinator = entry.runtime_data
     coordinator.control_mode = mode
     state = coordinator.ems_shadow.ev_write
     if written:
-        state.last_written = (10.0, 10.0, 10.0)
+        state.last_written = 10.0
         state.written_at = datetime.now(UTC)
         hass.states.async_set(READBACK, "10.0")
     if disable:
@@ -956,12 +988,9 @@ async def test_unload_clears_written_limit(hass, setup_integration, monkeypatch)
     assert result is True
     assert len(calls) == 1
     assert calls[0]["device_id"] == DEVICE
-    assert [calls[0][k] for k in ("current_p1", "current_p2", "current_p3")] == [
-        0.0,
-        0.0,
-        0.0,
-    ]
-    assert coordinator.ems_shadow.ev_write.last_written == (0.0, 0.0, 0.0)
+    assert calls[0]["current"] == 0.0
+    assert not any(k.startswith("current_p") for k in calls[0])
+    assert coordinator.ems_shadow.ev_write.last_written == 0.0
 
 
 async def test_unload_without_written_limit_sends_nothing(

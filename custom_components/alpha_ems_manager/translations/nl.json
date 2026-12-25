@@ -912,9 +912,9 @@
         "data_description": {
           "airco_device": "Het airco-apparaat (met een climate-entiteit) dat het setpoint ontvangt. Optioneel; zonder wordt niets verstuurd.",
           "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets.",
-          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische laderlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
           "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
-          "ev_limit_readback_entity": "Optioneel. Entiteit die de huidige limiet van de lader meldt: attributen current_p1..3 (A), of een numerieke status in A per fase. Zonder blijft EV-schrijven shadow.",
+          "ev_limit_readback_entity": "Optioneel. Entiteit die de huidige limiet van de lader meldt: attribuut current (A), of een numerieke status in A. Zonder blijft EV-schrijven shadow.",
           "ev_charge_switch_entity": "Optioneel. Een schakelaar die het laden start en stopt, voor de generieke adapter.",
           "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
           "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",

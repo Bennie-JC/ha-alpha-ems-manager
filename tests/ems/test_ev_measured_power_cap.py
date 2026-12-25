@@ -164,10 +164,10 @@ def test_flag_false_without_write_or_at_maximum():
     runner = ems_runner.ShadowRunner
     r = SimpleNamespace(ev_write=EvWriteState())
     assert runner._ev_limit_lowered_by_ems(r, OPTS) is False
-    r.ev_write.last_written = (16.0, 16.0, 16.0)
+    r.ev_write.last_written = 16.0
     assert runner._ev_limit_lowered_by_ems(r, OPTS) is False
     assert runner._ev_limit_lowered_by_ems(r, {"ev_max_current_a": 10.0}) is False
-    r.ev_write.last_written = (8.0, 8.0, 8.0)
+    r.ev_write.last_written = 8.0
     assert runner._ev_limit_lowered_by_ems(r, OPTS) is True
 
 
@@ -188,7 +188,7 @@ def test_runner_call_site_ignores_median_after_ems_lowered_limit(monkeypatch):
     opts = {**t.OPTS, "ev_power_min_w": 1400.0, "ev_power_max_w": 11000.0}
     coord = t._coord(options=opts)
     runner = coord.ems_shadow
-    runner.ev_write.last_written = (8.0, 8.0, 8.0)
+    runner.ev_write.last_written = 8.0
     for _ in range(EV_POWER_SAMPLES + 1):
         asyncio.run(runner.async_run(coord, t.NOW, t._view()))
     block = runner.ev_shadow_diagnostics(coord)
@@ -237,14 +237,14 @@ def test_runner_sequence_lower_raise_charge_returns_to_option_power(monkeypatch)
     block = d.run(9.0, EV_POWER_SAMPLES)
     assert (block["power_cap_source"], block["power_cap_w"]) == ("measured", 9000.0)
     # The EMS lowers the limit: the car draws less, the cap must not follow.
-    runner.ev_write.last_written = (8.0, 8.0, 8.0)
+    runner.ev_write.last_written = 8.0
     for _ in range(EV_POWER_SAMPLES + 2):
         block = d.run(5.5)
         assert (block["power_cap_source"], block["power_cap_w"]) == ("option", 11000.0)
     assert len(runner._ev_power_samples) == 0
     # The limit is raised again and the car charges: the cap stays at the option
     # power throughout the median window, never at the lowered measurement.
-    runner.ev_write.last_written = (16.0, 16.0, 16.0)
+    runner.ev_write.last_written = 16.0
     for _ in range(EV_POWER_SAMPLES):
         block = d.run(11.0)
         assert (block["power_cap_source"], block["power_cap_w"]) == ("option", 11000.0)
@@ -265,7 +265,7 @@ def test_runner_lowered_flag_reaches_planner_with_a_median(monkeypatch):
 
     monkeypatch.setattr(ems_runner, "ev_spec_from_state", spy)
     d = _Drive(monkeypatch)
-    d.coord.ems_shadow.ev_write.last_written = (8.0, 8.0, 8.0)
+    d.coord.ems_shadow.ev_write.last_written = 8.0
     block = d.run(5.0)
     assert seen[-1].limit_lowered_by_ems is True
     assert (block["power_cap_source"], block["power_cap_w"]) == ("option", 11000.0)
@@ -286,10 +286,10 @@ def test_runner_flag_survives_restart_through_stored_write_state(monkeypatch):
     d1 = _Drive(monkeypatch)
     d1.coord.ev_write_store = _Store()
     first = d1.coord.ems_shadow
-    first.ev_write.last_written = (8.0, 8.0, 8.0)
+    first.ev_write.last_written = 8.0
     first.ev_write.written_at = d1.t.NOW
     asyncio.run(first._persist_ev_write(d1.coord))
-    assert stored["last_written"] == [8.0, 8.0, 8.0]
+    assert stored["last_written"] == [8.0]
     # Restart: a brand-new coordinator and runner restore it like __init__ does.
     d2 = _Drive(monkeypatch)
     second = d2.coord.ems_shadow
