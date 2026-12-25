@@ -1108,6 +1108,7 @@
         "learning_in_progress": "Het systeem leert deze waarde nog, dus hij is nog niet beschikbaar.",
         "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
         "not_planned": "Voor deze periode is niets gepland.",
+        "not_connected": "Er is geen auto verbonden, dus er is geen EV-plan.",
         "ev_shadow_only": "EV-laden wordt alleen in schaduwmodus gepland, dus het live plan bevat geen EV-behoefte. Zie de sensor EV-laadplan.",
         "recognition_not_ok": "Het schaduw-gezamenlijke plan is overgeslagen omdat het EV-laadpatroon nog niet betrouwbaar wordt herkend, dus er is geen bestemming om toe te lichten.",
         "no_ev_spec": "Het schaduw-gezamenlijke plan is overgeslagen omdat er geen EV-laderspecificatie bekend is, dus er is geen bestemming om toe te lichten.",

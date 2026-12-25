@@ -365,6 +365,8 @@ energy of that block) and `planned_total_kwh` (grid energy of the plan until dep
 The state of charge the plan reaches at departure. It is unknown, not 0, when the car's
 SoC or the battery size is not known.
 
+**Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up.
+
 `sensor.alpha_ems_ev_decision_reason` — enum
 
 Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
@@ -409,6 +411,8 @@ The PV energy the plan expects to use.
 `sensor.alpha_ems_expected_ev_need` — kWh
 
 Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off). The same holds for `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow`: they are not created while EV planning is off, and the generated dashboard then shows no EV expectation cards. While boiler planning is on but the boiler cannot be planned, the expected boiler sensor says why in its `unavailable_reason`: `invalid_options`, `no_temperature_signal` or `legionella_unreachable` (otherwise `not_planned`). The dashboard shows its plan card only when boiler planning is on. The expected boiler sensor also carries `plan_rows` (per heat-up today and tomorrow: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` of `sun`, `cheap_hour` or `legionella`; the temperatures are modelled from the current reading) and `actual_kwh_today` (boiler energy measured today; empty without a boiler device role).
+
+**Pattern reliability.** `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow` are unknown with `unavailable_reason` `pattern_unreliable` until the learned weekday pattern is reliable: at least 6 charging days of the same weekday within the last 56 days, with a spread of at most 0.35.
 
 `sensor.alpha_ems_boiler_legionella_next` — timestamp
 

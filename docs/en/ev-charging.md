@@ -148,6 +148,8 @@ sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 
+Unknown EV plan sensors name the reason in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); see [Sensors and entities](entities.md#ev-sensors).
+
 ---
 
 ## Further reading

@@ -1108,6 +1108,7 @@
         "learning_in_progress": "The system is still learning this value, so it is not available yet.",
         "plan_not_available": "There is no current plan to take this value from.",
         "not_planned": "Nothing is planned for this period.",
+        "not_connected": "No car is connected, so there is no EV plan.",
         "ev_shadow_only": "EV charging is only planned in shadow mode, so the live plan holds no EV need. See the EV charge plan sensor.",
         "recognition_not_ok": "The shadow joint plan was skipped because the EV charging pattern is not recognised reliably yet, so there is no destination to explain.",
         "no_ev_spec": "The shadow joint plan was skipped because no EV charger specification is known, so there is no destination to explain.",

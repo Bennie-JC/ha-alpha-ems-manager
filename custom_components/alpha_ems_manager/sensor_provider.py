@@ -65,6 +65,7 @@ from .data_provider.reasons import (
     REASON_NO_TARIFF_RULES,
     REASON_NO_USABLE_CAPACITY,
     REASON_NOT_CONFIGURED,
+    REASON_NOT_CONNECTED,
     REASON_NOT_PLANNED,
     REASON_NOT_REACHED_WITHIN_HORIZON,
     REASON_OUTAGE_DISABLED,
@@ -84,6 +85,7 @@ from .data_provider.reasons import (
 )
 from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
+from .ems.ev.plan_view import REASON_NOT_CONNECTED as _EV_REASON_NOT_CONNECTED
 from .ems.insight.accounting import NetReturn
 from .ems.insight.returns import (
     DAYS_PER_YEAR,
@@ -345,6 +347,7 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_NOT_CONNECTED: "No car is connected, so there is no EV plan.",
     REASON_EV_SHADOW_ONLY: (
         "EV charging is only planned in shadow mode, so the live plan holds no "
         "EV need. See the EV charge plan sensor."
@@ -651,8 +654,20 @@ def _boiler_state_reason(coordinator: Any, options: Any) -> str:
     return _BOILER_STATE_REASONS.get(state, REASON_NOT_PLANNED)
 
 
+def _ev_not_connected(coordinator: Any) -> bool:
+    """True while the EV plan view says no car is connected; never raises.
+
+    Same source as the ``ev_decision_reason`` sensor (``sensor._ev_view``).
+    """
+    try:
+        view = getattr(getattr(coordinator, "ems_shadow", None), "ev_view", None)
+        return view is not None and view.reason == _EV_REASON_NOT_CONNECTED
+    except Exception:
+        return False
+
+
 def _plan_sensor_reason(coordinator: Any, key: str) -> str:
-    """``not_configured`` without the device, else ``not_planned``."""
+    """``not_configured`` without the device, ``not_connected`` without a car."""
     from .const import CONF_BOILER_PLANNING_ENABLED, CONF_EV_CHARGER_ENTITY
     from .ems_bridge import entry_options
 
@@ -666,7 +681,11 @@ def _plan_sensor_reason(coordinator: Any, key: str) -> str:
             getattr(coordinator, "ev_configured", False)
             or options.get(CONF_EV_CHARGER_ENTITY)
         )
-    return REASON_NOT_PLANNED if present else REASON_NOT_CONFIGURED
+    if not present:
+        return REASON_NOT_CONFIGURED
+    if key != BOILER_PLAN_KEY and _ev_not_connected(coordinator):
+        return REASON_NOT_CONNECTED
+    return REASON_NOT_PLANNED
 
 
 TREND_KEYS: dict[str, str] = {
