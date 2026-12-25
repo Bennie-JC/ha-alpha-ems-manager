@@ -127,6 +127,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "room_edit": ["room"],
     "room_edit_details": [*ROOM_FIELDS, *(f"clear_{k}" for k in ROOM_CLEARABLE)],
     "room_remove": ["room"],
+    "room_settings": ["room_override_minutes"],
     # Write targets, auto-filled from discovery; the keys are the old ones.
     "control_targets": [
         "ev_charger_entity",

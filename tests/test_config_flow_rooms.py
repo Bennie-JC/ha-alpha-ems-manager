@@ -86,7 +86,12 @@ async def test_the_rooms_menu_lists_add_edit_remove(
         result["flow_id"], {"next_step_id": "rooms"}
     )
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["room_add", "room_edit", "room_remove"]
+    assert result["menu_options"] == [
+        "room_add",
+        "room_edit",
+        "room_remove",
+        "room_settings",
+    ]
 
 
 async def test_add_room_stores_every_field_and_keeps_other_options(
@@ -249,3 +254,36 @@ async def test_edit_and_remove_without_rooms_return_to_the_menu(
     result = await _open(hass, setup_integration, sub)
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "rooms"
+
+
+@pytest.mark.parametrize("stored", [None, "", "abc", True, 0, 99999, 45])
+async def test_room_settings_serialise_and_submit_the_default_duration(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: Any
+) -> None:
+    """AC-6/AC-7: the duration field renders like the frontend, stored None too."""
+    _set_rooms(hass, setup_integration, [_room()], room_override_minutes=stored)
+    result = await _open(hass, setup_integration, "room_settings")
+    assert result["type"] is FlowResultType.FORM
+    defaults = _serialise(result)
+    expected = 45.0 if stored == 45 else 120.0
+    assert defaults == {"room_override_minutes": expected}
+    done = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(defaults)
+    )
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["room_override_minutes"] == expected
+    assert setup_integration.options[CONF_ROOMS] == [_room()]
+
+
+async def test_room_settings_save_a_new_duration(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-6: a changed duration is stored and the rooms stay untouched."""
+    _set_rooms(hass, setup_integration, [_room()])
+    result = await _open(hass, setup_integration, "room_settings")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"room_override_minutes": 30}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["room_override_minutes"] == 30
+    assert setup_integration.options[CONF_ROOMS] == [_room()]
