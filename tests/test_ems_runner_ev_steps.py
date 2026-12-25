@@ -80,6 +80,7 @@ def _patched_runner(monkeypatch, state):
             power_cap_w=None,
             window_source="none",
             need_kwh_per_pct=None,
+            target_source=None,
         ),
     )
     data = None if state is None else {"outage": {"state": state}}
