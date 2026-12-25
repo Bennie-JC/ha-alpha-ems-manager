@@ -931,6 +931,24 @@ def _weather_diagnosis(coordinator: Any, report: Mapping[str, Any]) -> dict[str,
 BOILER_SETTLEMENT_DAYS = 7
 
 
+#: Newest quarters of ``gap_breakdown.per_quarter`` kept in the payload.
+GAP_PER_QUARTER_SHOWN = 16
+
+
+def _bound_gap_per_quarter(gap: dict[str, Any]) -> dict[str, Any]:
+    """Keep the newest quarters of ``per_quarter``; the full count stays visible.
+
+    The in-memory series holds up to ``retention_cap_quarters`` (192) rows,
+    too many for a payload meant to be attached to a bug report.
+    """
+    rows = gap.get("per_quarter") or []
+    return {
+        **gap,
+        "per_quarter": rows[-GAP_PER_QUARTER_SHOWN:],
+        "per_quarter_total": len(rows),
+    }
+
+
 def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     """Planned against measured boiler energy and cost, last 7 stored days.
 
@@ -4760,6 +4778,9 @@ async def async_get_config_entry_diagnostics(
         dict(getattr(coordinator, "_ems_issued_load", None) or {}),
         learner_stats,
         report["load_forecast_metric"]["cross_check"].get("b_bias_pct"),
+    )
+    report["load_forecast_metric"]["gap_breakdown"] = _bound_gap_per_quarter(
+        report["load_forecast_metric"]["gap_breakdown"]
     )
     report["load_forecast_metric"]["shadow_base_native"] = build_shadow_base_native(
         alignment_rows

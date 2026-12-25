@@ -133,8 +133,9 @@ never an estimate.
   measurable (observe-only). The champion is the legacy baseline (EV removed only, so it
   still contains boiler and airco) scaled by the bucket correction, and it is scored
   against the base load. The block holds: `retention` (`in_memory_capped`) and
-  `retention_cap_quarters` (192); `per_quarter` (champion and legacy total per quarter
-  still in memory, no actuals); `per_day` (one entry per stored alignment day, up to 7:
+  `retention_cap_quarters` (192); `per_quarter` (champion and legacy total of the newest 16
+  quarters still in memory, no actuals) with `per_quarter_total` (how many quarters are
+  in memory, up to the cap); `per_day` (one entry per stored alignment day, up to 7:
   `champion_kwh`, `lp_load_kwh`, `addback_kwh`, `actual_base_kwh`, `bias_pct` and
   `quarters_skipped`; `champion_kwh` is `null` once the quarter left the store);
   `counters` (the learner buckets `buckets`, `at_clamp_low`, `at_clamp_high`, `immature`
