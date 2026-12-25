@@ -42,6 +42,9 @@ def test_window_is_calendar_dates_with_gap_and_old_row_excluded() -> None:
     assert w["days"] == 3
     assert w["realised_cost_eur"] == 9.0
     assert return_levels(rows)["month"]["days"] == 4
+    assert w["window"] == "2026-12-04/2026-12-10"
+    assert return_levels(rows)["day"]["window"] == "2026-12-10/2026-12-10"
+    assert return_levels([])["day"]["window"] is None
 
 
 def test_missing_hindsight_is_none_not_zero() -> None:

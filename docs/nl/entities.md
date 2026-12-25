@@ -643,19 +643,19 @@ vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
 Importbesparing plus exportopbrengst ten opzichte van geen batterij en geen slimme boiler,
 vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
-[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md).
+[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period`.
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
 Het totaal van het systeem (nettorendement na slijtage plus de waarde van de verandering in
 opgeslagen energie) min het totaal van gewone eigenverbruikssturing over dezelfde stromen.
 Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
-`legacy_baseline_days_excluded`.
+`legacy_baseline_days_excluded`. Attribuut `level` is `realised_incl_stored_value`.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
 Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten dagen, dus
-de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance.
+de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. Attribuut `level` is `after_wear`, naast `sealed_days` en `period`. Zie "Vier besparingscijfers" in [Economie](economics.md).
 
 `sensor.alpha_ems_payback_total` — **dagen**
 

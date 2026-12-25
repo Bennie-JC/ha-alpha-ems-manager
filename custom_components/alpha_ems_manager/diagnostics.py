@@ -2528,7 +2528,9 @@ def _savings_definitions_block(
             SAVINGS_LEVEL_AFTER_WEAR, len(sealed), wear.period, wear.value
         )
     except Exception:
-        figures["sensor_net_return_after_wear"] = entry(SAVINGS_LEVEL_AFTER_WEAR, 0, None)
+        figures["sensor_net_return_after_wear"] = entry(
+            SAVINGS_LEVEL_AFTER_WEAR, 0, None
+        )
     levels = finance_days.get("return_levels") or {}
     for scope, block in levels.items():
         figures[f"return_levels_{scope}_realised_saving"] = entry(
