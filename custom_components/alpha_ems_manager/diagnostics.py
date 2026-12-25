@@ -4346,6 +4346,14 @@ async def async_get_config_entry_diagnostics(
     report["ev_write"] = {
         "contract": easee_contract_report(hass, ev_options(coordinator)),
     }
+    if isinstance(ev_write, EvWriteState):
+        # What the EMS does with a session that was already running: left
+        # running untouched or adopted by its first write (memory only).
+        since = ev_write.session_since
+        report["ev_write"]["session"] = {
+            "decision": ev_write.session_decision,
+            "since": since.isoformat() if since else None,
+        }
     if last is not None:
         report["ev_write"].update(
             {

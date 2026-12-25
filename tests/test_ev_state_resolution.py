@@ -42,6 +42,40 @@ def test_status_words(word, expected):
     assert s.connected_source == (None if expected is None else "ev_state_entity")
 
 
+def test_awaiting_authorization_is_connected():
+    s = read_ev_state(
+        _hass({STATUS: "awaiting_authorization"}), {"ev_state_entity": STATUS}
+    )
+    assert s.connected is True
+    assert s.connected_source == "ev_state_entity"
+    assert s.charging_now is False
+    assert s.awaiting_authorization is True
+    # The charger entity fallback reads the same word.
+    s = read_ev_state(
+        _hass({TRACKER: "awaiting_authorization"}), {"ev_charger_entity": TRACKER}
+    )
+    assert s.connected is True and s.awaiting_authorization is True
+    # Other words are not awaiting authorization.
+    s = read_ev_state(_hass({STATUS: "charging"}), {"ev_state_entity": STATUS})
+    assert s.awaiting_authorization is False and s.charging_now is True
+
+
+def test_awaiting_authorization_plan_reason_is_not_state_unknown():
+    from custom_components.alpha_ems_manager.ems.ev.plan_view import decision_reason
+
+    assert decision_reason(False, None, "awaiting_authorization") == (
+        "awaiting_authorization",
+        "awaiting_authorization",
+    )
+
+
+def test_unknown_status_word_stays_unknown():
+    s = read_ev_state(
+        _hass({STATUS: "awaiting_something"}), {"ev_state_entity": STATUS}
+    )
+    assert s.connected is None
+
+
 def test_error_does_not_fall_back_to_charger():
     opts = {"ev_state_entity": STATUS, "ev_charger_entity": TRACKER}
     s = read_ev_state(_hass({STATUS: "error", TRACKER: "on"}), opts)

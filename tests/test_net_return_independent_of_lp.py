@@ -107,3 +107,54 @@ def test_feed_is_wired_once_into_the_refresh():
     assert "net_return.add(" not in inspect.getsource(
         ems_runner.ShadowRunner._set_insight
     )
+
+
+def test_set_insight_passes_battery_efficiency_and_wear_to_the_hold_label():
+    # #3912 AC-5 (runner half): through the real ShadowRunner._set_insight call
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        ObjectiveBreakdown,
+        PlanResult,
+        StepPlan,
+    )
+
+    step0 = StepPlan(
+        step=0, import_kwh=0.0, export_kwh=0.0, charge_ac_kwh=0.0,
+        discharge_ac_kwh=0.0, pv_used_kwh=0.0, curtailed_kwh=0.0,
+        spill_kwh=0.0, soc_kwh=5.0, stored_energy_value_eur_kwh=0.2802,
+    )  # fmt: skip
+    plan = PlanResult(
+        status="optimal", objective_eur=0.0,
+        breakdown=ObjectiveBreakdown(0, 0, 0, 0, 0, 0),
+        steps=(step0,), end_soc_kwh=5.0, curtailed_kwh=0.0, forced_spill_kwh=0.0,
+    )  # fmt: skip
+    battery = BatterySpec(
+        capacity_kwh=10.0,
+        bands=(EfficiencyBand(5.0, 0.95, 0.94276),),
+        wear_eur_per_dc_kwh=0.01564,
+    )
+    problem = SimpleNamespace(
+        battery=battery, step_h=0.25, import_price=[0.2920], export_price=[0.05],
+        terminal=None, terminal_basis=None, horizon_limit_reason=None,
+        day2_pv_used=None,
+    )  # fmt: skip
+    runner = _runner()
+    coord = SimpleNamespace(insight=None, ems_live=None)
+    with (
+        patch.object(ems_runner, "_recovery_context", return_value=None),
+        patch.object(ems_runner, "_start_advice", return_value=None),
+        patch.object(ems_runner.ShadowRunner, "_set_decision_explanation"),
+    ):
+        runner._set_insight(
+            coord,
+            T0,
+            SimpleNamespace(problem=problem),
+            SimpleNamespace(plan=plan, solve_ms=1.0),
+            VIEW,
+        )
+    assert coord.insight.next_action_reason.reason_key == "hold_value_above_price"
