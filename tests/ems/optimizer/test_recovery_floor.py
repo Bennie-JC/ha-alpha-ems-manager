@@ -267,3 +267,32 @@ def test_start_at_floor_is_unchanged_by_the_window():
 def test_soc_below_zero_is_rejected():
     with pytest.raises(ValueError, match=r"soc0_kwh must lie"):
         m.build_and_solve(_below(soc0_kwh=-0.5))
+
+
+# --- rounding tolerance: a sub-point gap is not a shortfall (#4122) ----------
+
+
+def _tolerance_problem(soc_pct: float) -> Problem:
+    # Rounded floor 41 % of a synthetic 10 kWh pack, as for a 40 % reserve.
+    p = _shortfall_problem(recovery_floor_frac=(0.41,) * N)
+    return dataclasses.replace(p, soc0_kwh=soc_pct / 100.0 * 10.0)
+
+
+def test_gap_inside_rounding_tolerance_is_no_shortfall():
+    assert m.recovery_shortfall_kwh(_tolerance_problem(40.4)) == 0.0
+
+
+def test_real_shortfall_is_recovered_in_full():
+    assert m.recovery_shortfall_kwh(_tolerance_problem(39.5)) == pytest.approx(0.15)
+
+
+def test_tolerance_boundary_is_exclusive_of_the_gap():
+    # gap exactly 1 point of capacity -> 0.0; just above -> the full gap.
+    assert m.recovery_shortfall_kwh(_tolerance_problem(40.0)) == 0.0
+    assert m.recovery_shortfall_kwh(_tolerance_problem(39.9)) == pytest.approx(0.11)
+
+
+def test_no_recovery_buy_is_planned_inside_the_tolerance():
+    p = _tolerance_problem(40.4)
+    assert m.recovery_shortfall_kwh(p) == 0.0
+    assert not m._recovery_open(dataclasses.replace(p, recovery_grid_charge_kwh=0.0))

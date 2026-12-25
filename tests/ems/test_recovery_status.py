@@ -480,3 +480,13 @@ def test_device_report_unknown_cause_is_generic(component):
         device["blocker_text"]
         == texts[f"steering_status_blocker_{component}_recovery_timed_out"]
     )
+
+
+async def test_gap_inside_rounding_tolerance_reports_no_shortfall():
+    # 0.06 kWh below the 2.1 kWh floor on a 10 kWh pack is 0.6 points: rounding.
+    from custom_components.alpha_ems_manager.ems_runner import _recovery_context
+
+    problem, status = await _status(soc=2.04)
+    assert status["active"] is False
+    assert status["budget_kwh"] == 0.0
+    assert _recovery_context(problem) is None
