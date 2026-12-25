@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -127,7 +128,9 @@ def test_gate_verdict_is_not_read_by_options_or_config():
         if path.exists():
             text = path.read_text()
             assert "import shadow_gate" not in text
-            assert '["gate"]' not in text or "flex_bias_shadow" not in text
+            assert not re.search(
+                r"""\[\s*['"]gate['"]\s*\]|get\(\s*['"]gate['"]""", text
+            )
 
 
 def test_ac6_no_runtime_or_homeassistant_imports():

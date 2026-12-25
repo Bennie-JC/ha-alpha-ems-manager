@@ -824,6 +824,30 @@ async def test_bias_evidence_block_is_exposed_and_never_applied(
     assert block["days"][0]["day"] == "2027-01-05"
 
 
+async def test_flex_bias_shadow_block_carries_gate_and_is_never_applied(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The shadow block shows the read-only gate verdict (#4000)."""
+    from unittest.mock import patch
+
+    coordinator = setup_integration.runtime_data
+    coordinator.flex_bias_shadow_rows = [
+        {"day": f"2027-01-{d:02d}", "improvement_kwh": 0.3} for d in range(1, 8)
+    ]
+    with patch.object(
+        diagnostics_module,
+        "entry_options",
+        return_value={const.CONF_DEVICE_ROLES: {"sensor.synthetic_boiler": "boiler"}},
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["flex_bias_shadow"]
+    assert block["route"] == "flex"
+    assert block["applied"] is False
+    assert block["gate"]["status"] == "passed"
+    assert block["gate"]["streak_days"] == 7
+    assert block["gate"]["required_days"] == 7
+
+
 async def test_bias_correction_load_reason_follows_flex_role_options(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
