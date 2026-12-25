@@ -247,6 +247,8 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     for name in ("planned_net_cost_eur", "wear_eur", "cycles", "actual_net_cost_eur"):
         assert row[name] is None
         assert row["reasons"][name]
+    # No regret section: a named reason, not the generic one.
+    assert row["reasons"]["planned_net_cost_eur"] == "regret_not_stored"
 
 
 async def test_sealed_net_result_and_actual_net_cost_are_each_others_negative(

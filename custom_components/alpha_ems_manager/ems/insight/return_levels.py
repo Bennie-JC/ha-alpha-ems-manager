@@ -79,7 +79,15 @@ def _scope(days: list[FinanceDay]) -> dict[str, Any]:
         block[f"{name}_cost_eur"] = round(costs, 6) if have_cost else None
         block[f"{name}_saving_eur"] = round(savings, 6) if have_saving else None
         if not have_cost:
-            missing.append(f"{name} cost missing")
+            named = sorted(
+                {
+                    r
+                    for d in days
+                    if (r := (d.reasons or {}).get(attr)) and r != "no_input"
+                }
+            )
+            tail = f" ({', '.join(named)})" if named else ""
+            missing.append(f"{name} cost missing{tail}")
         elif not have_saving:
             missing.append(f"{name} saving needs the baseline")
     gap = 0.0
