@@ -167,6 +167,7 @@
           "solar": "Solar",
           "ev": "EV",
           "airco": "Airco",
+          "climate_automation": "Climate automation",
           "supplier": "Supplier and tariff",
           "economics": "Supplier: trading and economics",
           "outage_priorities": "Emergency power: priorities",
@@ -919,6 +920,18 @@
           "ev_current_number_entity": "Optional. A number entity that sets the charge current, for the generic adapter.",
           "ev_power_number_entity": "Optional. A number entity that sets the charge power, for the generic adapter.",
           "ev_mode_select_entity": "Optional. A select entity that sets the charger mode, for the generic adapter."
+        }
+      },
+      "climate_automation": {
+        "title": "Climate automation",
+        "description": "Central switch and rooms for automatic climate control. This only changes what is allowed: the airco stays in shadow and nothing is sent. Saving this page never changes the control mode or a permit.\n\n{origins}",
+        "data": {
+          "central_on": "Automatic climate control",
+          "auto_rooms": "Rooms in automatic control"
+        },
+        "data_description": {
+          "central_on": "Off blocks automatic climate control in every room.",
+          "auto_rooms": "The rooms that take part in automatic control. A room you untick is excluded."
         }
       },
       "control_mode": {
