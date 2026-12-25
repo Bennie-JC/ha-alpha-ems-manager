@@ -191,6 +191,7 @@ def test_planning_off_has_no_legionella_values(monkeypatch) -> None:
         "peak_c": None,
         "window_count": 0,
         "by_step": None,
+        "extra_kwh": {"learned": None, "default": 1.6, "used": 1.6},
     }
     assert r.boiler_planning_state(_coord({}), {}) == "off"
 

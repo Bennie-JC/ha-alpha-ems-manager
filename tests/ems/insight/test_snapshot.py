@@ -205,3 +205,12 @@ def test_recovery_label_not_applied_at_or_above_the_floor():
     ctx = RecoveryContext(floor_kwh=4.0, shortfall_kwh=3.0, soc_start_kwh=4.5)
     s = build(plan(first=first), recovery=ctx)
     assert s.next_action_reason.reason_key == "charge_cheap_vs_future"
+
+
+def test_build_snapshot_forwards_hold_conversion_to_the_label():
+    # AC-5 (snapshot half): value 0.2802 vs price 0.2920 converted to DC
+    held = plan(first=step(stored_energy_value_eur_kwh=0.2802))
+    kw = {"import_price_now": 0.2920}
+    assert build(held, **kw).next_action_reason.reason_key == "hold_no_spread"
+    converted = build(held, eta_discharge=0.94276, wear_eur_per_dc_kwh=0.01564, **kw)
+    assert converted.next_action_reason.reason_key == "hold_value_above_price"
