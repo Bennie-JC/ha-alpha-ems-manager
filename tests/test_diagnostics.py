@@ -1610,6 +1610,14 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert "floor_hold" not in off["emergency_reserve"]
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
+    assert set(guard["post_write_peak"]) == {
+        "peak_kw",
+        "window_start_at",
+        "write_level",
+        "ceiling_kw",
+        "above_ceiling",
+        "window_closed",
+    }
     # #3789: the shadow worthy record sits in the guard block.
     assert set(guard["would_be_worthy"]) == {
         "worthy",
