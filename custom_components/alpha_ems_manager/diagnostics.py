@@ -81,7 +81,7 @@ from .ems.emergency_reserve.runtime import (
     resolve_normal_reserve,
     targets_from_options,
 )
-from .ems.execution.decision import QuarterDecision
+from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.backtest import build_days, run_backtest
 from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
@@ -3965,7 +3965,17 @@ async def async_get_config_entry_diagnostics(
     current_decision = getattr(coordinator, "current_quarter_decision", None)
     decision_now = current_decision() if callable(current_decision) else None
     if isinstance(decision_now, QuarterDecision):
-        report["quarter_decision"] = decision_view(decision_now)
+        reserve_writer = getattr(coordinator, "backup_reserve", None)
+        readback_now = getattr(reserve_writer, "fresh_readback_pct", None)
+        soc_now = getattr(coordinator, "read_soc_percent", None)
+        report["quarter_decision"] = decision_view(
+            decision_now,
+            effective_hold_label(
+                decision_now.hold_reason,
+                readback_now() if callable(readback_now) else None,
+                soc_now() if callable(soc_now) else None,
+            ),
+        )
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
     if weather_status is not None:
         report["ems_weather"] = {

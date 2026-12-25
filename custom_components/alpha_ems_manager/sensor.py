@@ -233,7 +233,11 @@ from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
-from .ems.execution.decision import QuarterDecision, signed_power_kw
+from .ems.execution.decision import (
+    QuarterDecision,
+    effective_hold_label,
+    signed_power_kw,
+)
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.translate import (
     ACTION_CHARGE,
@@ -755,7 +759,15 @@ def _ng_decision_explanation_attributes(
         "reserve_level": found.reserve_level,
         "level_source": found.level_source,
         "held_at_reserve": found.held_at_reserve,
-        **({} if decision is None else {"decision": decision_view(decision)}),
+        **(
+            {}
+            if decision is None
+            else {
+                "decision": decision_view(
+                    decision, _effective_hold(coordinator, decision)
+                )
+            }
+        ),
     }
 
 
@@ -1450,6 +1462,20 @@ def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | Non
     return found if isinstance(found, QuarterDecision) else None
 
 
+def _effective_hold(
+    coordinator: AlphaEmsCoordinator, decision: QuarterDecision
+) -> str | None:
+    """Return ``hold_by_reserve`` when the read-back reserve holds the SoC."""
+    writer = getattr(coordinator, "backup_reserve", None)
+    readback = getattr(writer, "fresh_readback_pct", None)
+    read_soc = getattr(coordinator, "read_soc_percent", None)
+    return effective_hold_label(
+        decision.hold_reason,
+        readback() if callable(readback) else None,
+        read_soc() if callable(read_soc) else None,
+    )
+
+
 def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the frozen decision's battery power for the current quarter in kW.
 
@@ -1479,7 +1505,7 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         **_plan_meta(coordinator),
         "estimated_self_consume_kw": _self_consume_power_kw(coordinator),
         "estimated_self_consume_basis": _SELF_CONSUME_POWER_BASIS,
-        "decision": decision_view(decision),
+        "decision": decision_view(decision, _effective_hold(coordinator, decision)),
         **_display_only_meta(coordinator),
     }
 

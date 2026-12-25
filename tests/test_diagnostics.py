@@ -4136,6 +4136,17 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
     assert "decision" not in block
     assert block["executed_decision_key"] == "quarter_decision"
     assert payload[block["executed_decision_key"]]["action"] == "hold"
+    assert set(payload["quarter_decision"]) == {
+        "start",
+        "action",
+        "power_kw",
+        "reason",
+        "refusal",
+        "hold_reason",
+        "effective_hold",
+        "plan_id",
+    }
+    assert payload["quarter_decision"]["effective_hold"] is None
     # Nothing in the report names a discharge as an action value.
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 
@@ -5143,3 +5154,44 @@ def test_regret_attribution_fields_are_documented(lang: str) -> None:
     )
     missing = sorted(n for n in names if f"`{n}`" not in text)
     assert not missing, missing
+
+
+@pytest.mark.parametrize(
+    ("readback", "expected"), [(50.0, "hold_by_reserve"), (40.0, None), (None, None)]
+)
+async def test_diagnostics_quarter_decision_shows_effective_hold(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, readback, expected
+) -> None:
+    """The diagnostics site passes the read-back and SoC to the decision view."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import HOLD_NOT_EXECUTABLE
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+
+    coordinator = setup_integration.runtime_data
+    held = QuarterDecision(
+        datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
+        "hold",
+        0.0,
+        "plan_hold",
+        None,
+        0.0,
+        None,
+        hold_reason=HOLD_NOT_EXECUTABLE,
+    )
+    coordinator.current_quarter_decision = lambda: held
+    coordinator.read_soc_percent = lambda: 50.0
+    real = coordinator.backup_reserve
+    coordinator.backup_reserve = SimpleNamespace(
+        fresh_readback_pct=lambda: readback,
+        **{k: getattr(real, k) for k in ()},
+    )
+    try:
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    finally:
+        coordinator.backup_reserve = real
+    assert payload["quarter_decision"]["effective_hold"] == expected
+    assert payload["quarter_decision"]["action"] == "hold"
