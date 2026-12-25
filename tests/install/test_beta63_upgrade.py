@@ -140,6 +140,7 @@ async def test_beta63_migrated_options_write_once_in_active(
                 state=airco_write.AircoWriteState(),
                 now=NOW,
                 base_c=21.0,
+                room_stage="active",
             ),
             await easee_write.async_write_ev_limit(
                 hass,
