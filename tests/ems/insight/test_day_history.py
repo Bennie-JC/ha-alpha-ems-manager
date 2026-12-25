@@ -1433,3 +1433,42 @@ def test_end_inventory_flag_decodes_only_as_bool():
     data = encode_row(_row(date(2026, 3, 1)))
     data["end_inventory_unequal"] = 1
     assert decode_row(data).end_inventory_unequal is None
+
+
+def _bridge_row(house_cash: float, ac_cash: float, realised_cash: float, **kw):
+    """A row whose no-battery zero-lines are ``house_cash`` and ``ac_cash``.
+
+    ``cash_saving_eur`` is the house-load zero-line minus the realised cash cost;
+    ``cost_without_battery_eur`` is the AC-load zero-line (a cash level).
+    """
+    return build_day_row(
+        date(2026, 6, 1), "1", _ev(), ac_cash, "", 1.0, 0.4, 0.5,
+        cash_saving_eur=house_cash - realised_cash,
+        load_basis_offset_eur=house_cash - ac_cash,
+        **kw,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("basis", "house", "ac", "realised"),
+    [("p1", 6.30, 6.15, 4.80), ("inverter", 5.90, 5.90 - 0.11, 4.80)],
+)
+def test_cost_without_battery_and_cash_saving_close_through_the_offset(
+    basis, house, ac, realised
+):
+    """Regression: the two zero-lines differ exactly by ``load_basis_offset_eur``.
+
+    ``cash_saving_eur = cost_without_battery_eur - realised cash cost + offset``
+    on a P1-sealed day and on an inverter-basis day.
+    """
+    row = decode_row(encode_row(_bridge_row(house, ac, realised)))
+    assert row.cost_without_battery_eur == pytest.approx(ac)
+    assert row.cash_saving_eur == pytest.approx(house - realised)
+    bridged = row.cost_without_battery_eur - realised + row.load_basis_offset_eur
+    assert row.cash_saving_eur == pytest.approx(bridged)
+    # Without the offset the two figures do not agree (the counter-proof).
+    assert row.cash_saving_eur != pytest.approx(row.cost_without_battery_eur - realised)
+    # The level is never a return: actual_net_cost_eur is untouched by the bridge.
+    assert (
+        row.actual_net_cost_eur == _bridge_row(house, ac, realised).actual_net_cost_eur
+    )

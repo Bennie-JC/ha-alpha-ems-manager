@@ -120,3 +120,56 @@ def test_scopes_name_baseline_level_wear_and_stored_value() -> None:
         assert block["level"] == "realised_cash"
         assert block["wear_included"] is True
         assert block["stored_value_included"] is True
+
+
+def _paired(d: str, cash, *, base=5.0, real=3.0) -> FinanceDay:
+    return FinanceDay(
+        date=d,
+        actual_net_cost_eur=real,
+        plain_self_consumption_cost_eur=base,
+        cash_saving_eur=cash,
+    )
+
+
+def test_two_savings_are_separate_keys_over_the_same_days() -> None:
+    rows = [
+        _paired("2026-12-08", 1.5),
+        _paired("2026-12-09", None),  # no cash saving: excluded from both
+        _paired("2026-12-10", 0.5, base=None),  # no baseline: excluded from both
+        _paired("2026-12-11", 0.25, real=1.0),
+    ]
+    month = return_levels(rows)["month"]
+    assert month["saving_vs_no_battery_eur"] == 1.75
+    assert month["saving_vs_plain_self_consumption_eur"] == 6.0  # (5-3) + (5-1)
+    assert month["saving_days_used"] == ["2026-12-08", "2026-12-11"]
+    assert month["saving_days_excluded"] == [
+        {"date": "2026-12-09", "reasons": ["cash_saving_eur missing"]},
+        {"date": "2026-12-10", "reasons": ["plain_self_consumption_cost_eur missing"]},
+    ]
+    assert month["days"] == 4
+    # Existing realised saving keeps its own day set (AC-5: unchanged).
+    assert month["realised_saving_eur"] == 8.0
+
+
+def test_saving_keys_are_none_not_zero_without_a_usable_day() -> None:
+    for block in (
+        *return_levels([_paired("2026-12-10", None)]).values(),
+        *return_levels([]).values(),
+    ):
+        assert block["saving_vs_no_battery_eur"] is None
+        assert block["saving_vs_plain_self_consumption_eur"] is None
+        assert block["saving_days_used"] == []
+
+
+def test_no_battery_saving_is_never_derived_from_a_cash_level_and_a_return() -> None:
+    """A cash level (cost_without_battery_eur) must not enter either saving."""
+    base = _paired("2026-12-10", 1.5)
+    with_level = FinanceDay(**{**base.__dict__, "cost_without_battery_eur": 99.0})
+    a = return_levels([base])["day"]
+    b = return_levels([with_level])["day"]
+    assert a["saving_vs_no_battery_eur"] == b["saving_vs_no_battery_eur"] == 1.5
+    assert (
+        a["saving_vs_plain_self_consumption_eur"]
+        == b["saving_vs_plain_self_consumption_eur"]
+        == 2.0
+    )
