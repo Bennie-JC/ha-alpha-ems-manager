@@ -3,8 +3,10 @@
 The switch only changes the LP input (the EV target is required as early as it
 fits, capped at what is deliverable). It never writes to the charger itself:
 every write stays behind the existing write gates and the outage rule. The
-state lives in memory on the coordinator, so it is off after a restart. The EMS
-runner turns it off at the target SoC and when the cable is removed.
+state lives on the coordinator and is restored after a restart (the switch is a
+RestoreEntity). Restoring only sets the flag; it writes nothing. The EMS runner
+turns it off at the target SoC and when the cable is removed, also on the first
+cycle after a restart.
 """
 
 from __future__ import annotations
@@ -12,9 +14,11 @@ from __future__ import annotations
 from typing import Any, Final
 
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import AlphaEmsConfigEntry
@@ -33,7 +37,9 @@ async def async_setup_entry(
     async_add_entities([AlphaEmsEvChargeNowSwitch(entry.runtime_data)])
 
 
-class AlphaEmsEvChargeNowSwitch(CoordinatorEntity[AlphaEmsCoordinator], SwitchEntity):
+class AlphaEmsEvChargeNowSwitch(
+    CoordinatorEntity[AlphaEmsCoordinator], RestoreEntity, SwitchEntity
+):
     """On while the EV should be charged to its target as soon as possible."""
 
     _attr_has_entity_name = True
@@ -52,6 +58,17 @@ class AlphaEmsEvChargeNowSwitch(CoordinatorEntity[AlphaEmsCoordinator], SwitchEn
             model=NAME,
             entry_type=DeviceEntryType.SERVICE,
         )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore a requested charge-now; the runner expires it on cycle one.
+
+        Only the flag is set (nothing is written to the charger). An unplugged
+        car or a reached target clears it on the first EMS cycle.
+        """
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state == STATE_ON:
+            self.coordinator.ev_charge_now = True
 
     @property
     def is_on(self) -> bool:
