@@ -22,7 +22,6 @@ from custom_components.alpha_ems_manager.ems_runtime.load_models import (
 from custom_components.alpha_ems_manager.storage import DayRecord
 from tests.test_ems_bridge_boiler import (
     _DUE_TOMORROW,
-    COP,
     SIGNAL,
     T0,
     _legionella_coord,
@@ -133,7 +132,7 @@ def test_due_day_draw_uses_the_learned_value() -> None:
     base = r.boiler_from_options(plain, SIGNAL, now=T0)
     got = r.boiler_from_options(learned, SIGNAL, now=T0)
     assert sum(got.draw_kwh_th) - sum(base.draw_kwh_th) == pytest.approx(
-        (3.0 - 1.6) * COP
+        (3.0 - 1.6) * r.BOILER_ELEMENT_EFFICIENCY
     )
 
 

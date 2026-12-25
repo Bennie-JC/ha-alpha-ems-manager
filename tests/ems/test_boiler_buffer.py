@@ -164,3 +164,38 @@ def test_above_band_columns_priced_and_omitted_up_to_legionella() -> None:
     assert above[:3] == [0.0, 0.0, 0.0]
     assert all(x > 0 for x in above[3:])
     assert [b[1] for b in load.bounds(n)[3 * n + 2 :]][:3] == [0.0] * 3
+
+
+# --- element steps (issue 3866) ---
+
+
+def test_element_step_uses_efficiency_one_others_keep_cop():
+    load = make(element_steps={1})
+    rows = [r for r in load.rows(3, 0) if r.lower == r.upper]
+    dt = 0.25
+    assert -rows[1].coeffs[2] == pytest.approx(1.0 * dt / CAP)
+    for t in (0, 2):
+        cop = cop_heating(load.t_amb_c[t], DEFAULT_COP_HEATING)
+        assert -rows[t].coeffs[2] == pytest.approx(cop * dt / CAP)
+
+
+def test_non_element_steps_are_unchanged_with_and_without_learned_rate():
+    plain, with_el = make(), make(element_steps={1})
+    assert plain.rows(3, 0)[0].coeffs == with_el.rows(3, 0)[0].coeffs
+    learned = make(heat_kwh_el_per_k=0.05, element_steps={1})
+    base = make(heat_kwh_el_per_k=0.05)
+    rl = [r for r in learned.rows(3, 0) if r.lower == r.upper]
+    rb = [r for r in base.rows(3, 0) if r.lower == r.upper]
+    assert -rb[0].coeffs[2] == pytest.approx(0.25 / 0.05)
+    for t in (0, 2):
+        assert rl[t].coeffs == rb[t].coeffs
+    # The element step ignores the learned rate.
+    assert -rl[1].coeffs[2] == pytest.approx(0.25 / CAP)
+    assert rl[1].coeffs != rb[1].coeffs
+
+
+def test_next_temp_element_step_uses_efficiency_one():
+    load = make(element_steps={0}, loss_per_step=0.0)
+    assert load._next_temp(0, 50.0, 2.0) == pytest.approx(50.0 + 2.0 * 0.25 / CAP)
+    cop = cop_heating(15.0, DEFAULT_COP_HEATING)
+    assert load._next_temp(1, 50.0, 2.0) == pytest.approx(50.0 + cop * 2.0 * 0.25 / CAP)

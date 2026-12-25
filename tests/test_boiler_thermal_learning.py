@@ -373,7 +373,12 @@ def test_lp_at_the_clamp_bounds_is_optimal_and_follows_the_formula(heat, loss) -
     cap = inp.volume_l * WATER_KWH_PER_L_K
     k = inp.legionella_by_step
     for t in range(load.steps):
-        coeff = load.cop[t] * 0.25 / cap if k is not None and t < k else 0.25 / heat
+        if t in inp.element_steps:
+            coeff = 1.0 * 0.25 / cap
+        elif k is not None and t < k:
+            coeff = load.cop[t] * 0.25 / cap
+        else:
+            coeff = 0.25 / heat
         temp = (
             temp
             - loss * (temp - BOILER_AMBIENT_C)

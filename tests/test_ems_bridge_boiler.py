@@ -338,7 +338,7 @@ def _with_and_without_run(monkeypatch, options):
 def test_due_day_draw_carries_the_extra_energy(monkeypatch) -> None:
     with_run, no_run = _with_and_without_run(monkeypatch, SIGNAL)
     assert sum(with_run.draw_kwh_th) - sum(no_run.draw_kwh_th) == pytest.approx(
-        1.6 * COP
+        1.6 * r.BOILER_ELEMENT_EFFICIENCY
     )
     due = _due_steps()
     # Only the steps of the local due day carry the extra energy.
