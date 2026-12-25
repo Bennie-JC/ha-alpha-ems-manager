@@ -316,6 +316,40 @@ def _window(
     return block
 
 
+def _exclusion_diagnostics(
+    in_window: dict[date, FinanceDay],
+    reference: tuple[Any, ...] | None,
+    kept: int,
+) -> dict[str, Any]:
+    """Diagnostics only: why in-window days do not reach the reference tuple."""
+    missing = {
+        f: sum(1 for r in in_window.values() if getattr(r, f, None) is None)
+        for f in ASSUMPTION_FIELDS
+    }
+    mismatch = 0
+    if reference is not None:
+        for r in in_window.values():
+            tup = _assumptions(r)
+            if tup is not None and tup != reference:
+                mismatch += 1
+    detail: str | None = None
+    if kept < PERFORMANCE_MIN_DAYS:
+        if reference is not None:
+            detail = "assumption_tuple_mismatch"
+        else:
+            top = max(ASSUMPTION_FIELDS, key=lambda f: missing[f])
+            if missing[top] > 0:
+                detail = f"missing_assumption:{top}"
+    return {
+        "exclusion_causes": {
+            **{f"missing_{f}": missing[f] for f in ASSUMPTION_FIELDS},
+            "tuple_mismatch_days": mismatch,
+            "days_short_of_min": max(0, PERFORMANCE_MIN_DAYS - kept),
+        },
+        "reason_detail": detail,
+    }
+
+
 def _finance_window(
     rows: dict[date, FinanceDay],
     today: date,
@@ -342,6 +376,7 @@ def _finance_window(
         "days_with_data": len(kept),
         "excluded_days": len(in_window) - len(kept),
     }
+    block.update(_exclusion_diagnostics(in_window, reference, len(kept)))
     fc = _forecast_error_kpis(trend, first, last)
     fc["plan_execution_deviation"] = _unknown("not_recorded_per_day")
     if len(kept) < PERFORMANCE_MIN_DAYS:

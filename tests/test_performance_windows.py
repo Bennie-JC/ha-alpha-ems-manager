@@ -750,3 +750,70 @@ def test_build_windows_carries_ev_sessions_next_to_kpis() -> None:
     sessions = [_ev(TODAY - timedelta(days=d)) for d in (1, 2, 3)]
     out = build_performance_windows([], TODAY, ev_sessions=sessions, prices={})
     assert out["7"]["ev_sessions"]["kpis"]["kwh_delta_mean"]["status"] == "known"
+
+
+CAUSE_KEYS = {
+    "missing_wear_rate_eur_per_dc_kwh",
+    "missing_stored_value_rate_eur_kwh",
+    "missing_efficiency_source",
+    "tuple_mismatch_days",
+    "days_short_of_min",
+}
+
+
+def test_all_rows_lack_stored_value_rate_names_the_field() -> None:
+    w = build_performance_windows(_rows(5, stored_value_rate_eur_kwh=None), TODAY)["7"]
+    assert set(w["exclusion_causes"]) == CAUSE_KEYS
+    assert all(type(v) is int for v in w["exclusion_causes"].values())
+    assert w["exclusion_causes"]["missing_stored_value_rate_eur_kwh"] == 5
+    assert w["exclusion_causes"]["missing_wear_rate_eur_per_dc_kwh"] == 0
+    assert w["exclusion_causes"]["missing_efficiency_source"] == 0
+    assert w["reason_detail"] == "missing_assumption:stored_value_rate_eur_kwh"
+    assert w["kpis"]["regret_eur_per_day"]["reason"] == "no_reference_day"
+    assert w["days_with_data"] == 0 and w["excluded_days"] == 5
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "wear_rate_eur_per_dc_kwh",
+        "stored_value_rate_eur_kwh",
+        "efficiency_source",
+    ],
+)
+def test_each_missing_field_alone_is_named(field: str) -> None:
+    w = build_performance_windows(_rows(4, **{field: None}), TODAY)["7"]
+    assert w["exclusion_causes"][f"missing_{field}"] == 4
+    assert w["reason_detail"] == f"missing_assumption:{field}"
+
+
+def test_all_present_has_no_cause() -> None:
+    w = build_performance_windows(_rows(5), TODAY)["7"]
+    assert w["exclusion_causes"] == dict.fromkeys(CAUSE_KEYS, 0)
+    assert w["reason_detail"] is None
+
+
+def test_mixed_tuples_count_mismatch_days() -> None:
+    rows = _rows(2) + [_row(a, wear_rate_eur_per_dc_kwh=0.05) for a in (3, 4, 5)]
+    w = build_performance_windows(rows, TODAY)["7"]
+    assert w["days_with_data"] == 2
+    assert w["exclusion_causes"]["tuple_mismatch_days"] == 3
+    assert w["exclusion_causes"]["days_short_of_min"] == 1
+    assert w["reason_detail"] == "assumption_tuple_mismatch"
+    assert w["kpis"]["regret_eur_per_day"]["reason"] == "insufficient_days"
+
+
+@pytest.mark.parametrize(("kept", "short"), [(0, 3), (2, 1), (3, 0), (5, 0)])
+def test_days_short_of_min(kept: int, short: int) -> None:
+    w = build_performance_windows(_rows(kept), TODAY)["7"]
+    assert w["days_with_data"] == kept
+    assert w["exclusion_causes"]["days_short_of_min"] == short
+
+
+def test_building_windows_does_not_modify_the_input_rows() -> None:
+    import copy
+
+    rows = [*_rows(3), _row(4, stored_value_rate_eur_kwh=None)]
+    before = copy.deepcopy(rows)
+    build_performance_windows(rows, TODAY)
+    assert rows == before
