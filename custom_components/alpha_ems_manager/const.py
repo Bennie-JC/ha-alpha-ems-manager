@@ -1412,6 +1412,11 @@ BOILER_LEGIONELLA_MIN_C: Final = 60.0
 #: Estimated extra thermal energy of the device's own legionella run, planned
 #: on its due day so the LP pre-heats in the cheapest or sunniest steps.
 BOILER_LEGIONELLA_EXTRA_KWH: Final = 1.6
+#: Clamp (kWh, electric) of the learned legionella cycle energy.
+BOILER_LEGIONELLA_LEARNED_MIN_KWH: Final = 0.5
+BOILER_LEGIONELLA_LEARNED_MAX_KWH: Final = 6.0
+#: Number of newest complete cycles whose median is learned.
+BOILER_LEGIONELLA_LEARNED_CYCLES: Final = 3
 #: ``heat_up_reason`` attribute value while the plan horizon holds the due day.
 BOILER_HEAT_UP_REASON_LEGIONELLA: Final = "legionella"
 BOILER_LOSS_PER_STEP: Final = 0.002
@@ -6476,6 +6481,9 @@ FLOOR_HOLD_REARM_MARGIN_PERCENT: Final = 2.0
 
 #: Key of the learned boiler power levels in ``LearnedState.extra``.
 BOILER_POWER_LEVELS_KEY = "boiler_power_levels"
+
+#: Key of the learned legionella cycle energy in ``LearnedState.extra``.
+BOILER_LEGIONELLA_LEARNED_KEY = "boiler_legionella_learned"
 
 #: Key of the learned boiler heat-up values per temperature band in
 #: ``LearnedState.extra``.

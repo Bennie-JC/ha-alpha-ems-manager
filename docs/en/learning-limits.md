@@ -194,3 +194,16 @@ diagnostics block `boiler_plan.draw_profile` shows `source` (`learned` or
 `flat`), `days_used` and the daily total. The electricity lags the draw (the tank
 is heated after the use), so the profile is a proxy for when water is drawn;
 the smoothing softens that lag but does not remove it.
+
+## Legionella cycle energy (planning)
+
+The shadow plan adds the electric energy of the device's own legionella run to
+the due day. It used a fixed 1.6 kWh. Now the energy is learned: for each
+recorded legionella run window the stored boiler role quarters (electric kWh)
+inside the window are summed, and the median of the newest three complete
+windows is used, clamped to 0.5 to 6 kWh. A window with a missing quarter is
+not used. Without a complete window the planner keeps 1.6 kWh. The sum also
+contains normal heating inside the window, so it is an upper estimate. The
+value is stored in the learned state (`boiler_legionella_learned`). Nothing is
+written to the boiler. The diagnostics block `boiler_legionella.extra_kwh`
+shows `learned`, `default` and `used`.
