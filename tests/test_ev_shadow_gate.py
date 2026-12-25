@@ -177,13 +177,13 @@ def test_site_async_write_ev_limit_restore_zero_amp_path_is_gated():
     # A restored entry in force and an off intent: the 0 A clear is gated too.
     hass = _hass()
     state = EvWriteState()
-    state.last_written = (10.0, 10.0, 10.0)
+    state.last_written = 10.0
     state.written_at = NOW
     options = _shadow(_easee_options())
     result = _write(hass, _easee_intent(0.0, on=False), options, state=state)
     assert (result.status, result.detail) == ("skipped", "ev_shadow")
     hass.services.async_call.assert_not_called()
-    assert state.last_written == (10.0, 10.0, 10.0)
+    assert state.last_written == 10.0
 
 
 def test_site_async_write_ev_blocks_shadow():
@@ -372,7 +372,7 @@ async def test_unload_in_shadow_sends_nothing(
     )
     assert result is True
     assert calls == []
-    assert coordinator.ems_shadow.ev_write.last_written == (10.0, 10.0, 10.0)
+    assert coordinator.ems_shadow.ev_write.last_written == 10.0
 
 
 def test_session_decision_in_shadow_sends_nothing():

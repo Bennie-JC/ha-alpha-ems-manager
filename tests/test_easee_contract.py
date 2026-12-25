@@ -19,14 +19,14 @@ from custom_components.alpha_ems_manager.diagnostics import (
 from custom_components.alpha_ems_manager.easee_write import easee_contract_report
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
 
-KEYS = ["device_id", "current_p1", "current_p2", "current_p3", "time_to_live"]
+KEYS = ["device_id", "current", "time_to_live"]
 
 
 def _hass(keys=KEYS, found=True, device=None, entries=None):
     hass = MagicMock()
     hass.services.has_service.return_value = found
     hass.services.async_services.return_value = {
-        "easee": {"set_circuit_dynamic_limit": {"fields": {k: {} for k in keys}}}
+        "easee": {"set_charger_dynamic_limit": {"fields": {k: {} for k in keys}}}
     }
     hass.services.async_call = AsyncMock()
     hass.config_entries.async_get_entry.side_effect = lambda i: (entries or {}).get(i)
@@ -75,7 +75,7 @@ def test_contract_missing_payload_key(registry):
 def test_contract_unreadable_schema_is_unknown(registry):
     hass = _hass()
     hass.services.async_services.return_value = {
-        "easee": {"set_circuit_dynamic_limit": object()}
+        "easee": {"set_charger_dynamic_limit": object()}
     }
     r = easee_contract_report(hass, OPTS)
     assert r["payload_keys_ok"] is None
@@ -140,3 +140,52 @@ async def test_diagnostics_ev_write_contract_without_last_result(
     assert "status" not in ev
     assert ev["contract"]["checked"] is True
     assert ev["contract"]["service_found"] is False
+
+
+def test_contract_missing_current_key_is_reported_without_raising(registry):
+    r = easee_contract_report(
+        _hass(keys=["device_id", "current_p1", "time_to_live"]), OPTS
+    )
+    assert r["payload_keys_ok"] is False
+    assert r["missing_keys"] == ["current"]
+
+
+def test_contract_report_does_not_change_whether_a_write_is_sent(registry):
+    """The report is diagnostic only: good and bad schemas send the same write."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.easee_write import (
+        EvWriteState,
+        async_write_ev_limit,
+    )
+    from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
+
+    now = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+    options = {
+        "ev_control_enabled": True,
+        "ev_control_stage": "live",
+        CONF_EV_CHARGER_DEVICE: "dev1",
+    }
+    sent = []
+    for keys in (KEYS, ["device_id"]):
+        hass = _hass(keys=keys)
+        report = easee_contract_report(hass, options)
+        assert report["payload_keys_ok"] is (keys == KEYS)
+
+        async def read():
+            return 10.0
+
+        asyncio.run(
+            async_write_ev_limit(
+                hass,
+                EvIntent(True, 6900.0, 10.0, now),
+                options,
+                control_mode="active",
+                state=EvWriteState(),
+                read_limit=read,
+                now=now,
+            )
+        )
+        sent.append(hass.services.async_call.await_count)
+    assert sent[0] == sent[1]

@@ -294,8 +294,8 @@ READBACK_OK = "readback_ok"
 READBACK_UNAVAILABLE = "readback_unavailable"
 
 
-def ev_readback_status(limit: tuple[float, float, float] | None) -> str:
-    """``readback_ok`` when a per-phase limit was read, else unavailable."""
+def ev_readback_status(limit: float | None) -> str:
+    """``readback_ok`` when the charger limit was read, else unavailable."""
     return READBACK_OK if limit is not None else READBACK_UNAVAILABLE
 
 

@@ -41,7 +41,7 @@ class Rig:
                 d["device_id"], "heat", temperature=d["temperature"]
             ),
         )
-        self.ev.register("easee", "set_circuit_dynamic_limit", lambda d: None)
+        self.ev.register("easee", "set_charger_dynamic_limit", lambda d: None)
 
     def devices(self) -> dict[str, object]:
         return {"boiler": self.boiler, "airco": self.airco, "ev": self.ev}
@@ -93,7 +93,7 @@ class Rig:
             )
 
         async def read_limit():
-            return (6.0, 6.0, 6.0)
+            return 6.0
 
         return await easee_write.async_write_ev_limit(
             self.hass,

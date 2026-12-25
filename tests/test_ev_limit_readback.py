@@ -33,7 +33,11 @@ def _coord(options, states):
     return coord
 
 
-def _attrs(a, b, c):
+def _attrs(value):
+    return SimpleNamespace(state="on", attributes={"current": value})
+
+
+def _legacy(a, b, c):
     return SimpleNamespace(
         state="on", attributes=dict(zip(KEYS, (a, b, c), strict=True))
     )
@@ -54,29 +58,36 @@ def _read(coord):
 
 
 def test_readback_entity_attributes_are_returned():  # AC-1
-    states = {READBACK: _attrs(6, 7, 8), CHARGER: _attrs(1, 2, 3)}
+    states = {READBACK: _attrs(6), CHARGER: _attrs(1)}
     coord = _coord(_live(ev_limit_readback_entity=READBACK), states)
-    assert _read(coord) == (6.0, 7.0, 8.0)
+    assert _read(coord) == 6.0
 
 
-def test_readback_entity_numeric_state_applies_to_all_phases():  # AC-1
+def test_readback_entity_numeric_state_is_the_single_value():  # AC-1
     states = {READBACK: SimpleNamespace(state="10", attributes={})}
     coord = _coord(_live(ev_limit_readback_entity=READBACK), states)
-    assert _read(coord) == (10.0, 10.0, 10.0)
+    assert _read(coord) == 10.0
+
+
+def test_legacy_three_phase_readback_counts_as_its_maximum():
+    coord = _coord(
+        _live(ev_limit_readback_entity=READBACK), {READBACK: _legacy(6, 7, 8)}
+    )
+    assert _read(coord) == 8.0
 
 
 def test_unusable_readback_entity_falls_back_to_the_charger():
     states = {
         READBACK: SimpleNamespace(state="unavailable", attributes={}),
-        CHARGER: _attrs(1, 2, 3),
+        CHARGER: _attrs(1),
     }
     coord = _coord(_live(ev_limit_readback_entity=READBACK), states)
-    assert _read(coord) == (1.0, 2.0, 3.0)
+    assert _read(coord) == 1.0
 
 
 def test_option_unset_reads_the_charger_attributes_unchanged():  # AC-2
-    coord = _coord(_live(), {CHARGER: _attrs(4, 5, 6)})
-    assert _read(coord) == (4.0, 5.0, 6.0)
+    coord = _coord(_live(), {CHARGER: _attrs(4)})
+    assert _read(coord) == 4.0
 
 
 def test_charger_numeric_state_is_not_taken_as_a_limit():
@@ -85,7 +96,7 @@ def test_charger_numeric_state_is_not_taken_as_a_limit():
 
 
 def test_status_helper():
-    assert ev_readback_status((1.0, 1.0, 1.0)) == READBACK_OK
+    assert ev_readback_status(1.0) == READBACK_OK
     assert ev_readback_status(None) == READBACK_UNAVAILABLE
 
 
@@ -104,9 +115,7 @@ def test_diagnostics_show_readback_unavailable():  # AC-3
 
 
 def test_diagnostics_show_readback_ok_with_a_source():
-    coord = _coord(
-        _live(ev_limit_readback_entity=READBACK), {READBACK: _attrs(6, 6, 6)}
-    )
+    coord = _coord(_live(ev_limit_readback_entity=READBACK), {READBACK: _attrs(6)})
     assert _runner().ev_shadow_diagnostics(coord)["limit_readback"] == READBACK_OK
 
 
@@ -132,9 +141,7 @@ def test_runner_does_not_write_without_readback_and_counts_the_block():  # AC-4
 
 
 def test_runner_writes_with_a_readback_source():
-    coord = _coord(
-        _live(ev_limit_readback_entity=READBACK), {READBACK: _attrs(10, 10, 10)}
-    )
+    coord = _coord(_live(ev_limit_readback_entity=READBACK), {READBACK: _attrs(10)})
     runner = _runner()
     asyncio.run(runner._write_ev(coord))
     coord.hass.services.async_call.assert_called()

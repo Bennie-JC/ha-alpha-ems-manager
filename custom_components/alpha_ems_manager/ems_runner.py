@@ -3316,34 +3316,41 @@ def _start_advice(coordinator: Any, prices: Any) -> StartAdvice | None:
         return None
 
 
-def _limit_from_state(
-    state: Any, *, numeric_ok: bool
-) -> tuple[float, float, float] | None:
-    """Per-phase limit from ``current_p1..3``; a numeric state counts for all phases."""
+def _limit_from_state(state: Any, *, numeric_ok: bool) -> float | None:
+    """The charger-level limit (A) from ``current``, or a numeric state.
+
+    A legacy ``current_p1..3`` read-back counts as its maximum, the value the
+    charger-level write sends.
+    """
     attrs = getattr(state, "attributes", None)
     if attrs:
-        values = tuple(attrs.get(k) for k in ("current_p1", "current_p2", "current_p3"))
-        if all(v is not None for v in values):
-            try:
-                return (float(values[0]), float(values[1]), float(values[2]))
-            except (TypeError, ValueError):
-                pass
+        try:
+            if attrs.get("current") is not None:
+                value = float(attrs["current"])
+                if math.isfinite(value):
+                    return value
+            phases = [attrs.get(k) for k in ("current_p1", "current_p2", "current_p3")]
+            if all(v is not None for v in phases):
+                value = max(float(v) for v in phases)
+                if math.isfinite(value):
+                    return value
+        except (TypeError, ValueError):
+            pass
     if numeric_ok:
         try:
             amps = float(getattr(state, "state", None))
         except (TypeError, ValueError):
             return None
         if math.isfinite(amps):
-            return (amps, amps, amps)
+            return amps
     return None
 
 
-def _ev_limit_now(coordinator: Any) -> tuple[float, float, float] | None:
-    """The charger's present per-phase limit (A), or ``None``; never raises.
+def _ev_limit_now(coordinator: Any) -> float | None:
+    """The charger's present dynamic limit (A), or ``None``; never raises.
 
-    Reads the optional read-back entity first (attributes ``current_p1..3``, or
-    a numeric state in A used for all phases), then the attributes of the
-    configured charger entity.
+    Reads the optional read-back entity first (attribute ``current``, or a numeric
+    state in A), then the attributes of the configured charger entity.
     """
     options = ev_options(coordinator)
     for key, numeric_ok in (
@@ -3361,8 +3368,8 @@ def _ev_limit_now(coordinator: Any) -> tuple[float, float, float] | None:
     return None
 
 
-async def _read_ev_limit(coordinator: Any) -> tuple[float, float, float] | None:
-    """The charger's present per-phase limit; ``None`` fails the write closed."""
+async def _read_ev_limit(coordinator: Any) -> float | None:
+    """The charger's present dynamic limit; ``None`` fails the write closed."""
     return _ev_limit_now(coordinator)
 
 
@@ -5252,7 +5259,7 @@ class ShadowRunner:
         read = _ev_limit_now(coordinator)
         if read is None:
             return False
-        return abs(read[0] - shadow.intent.limit_a) > EV_LIMIT_TOLERANCE_A
+        return abs(read - shadow.intent.limit_a) > EV_LIMIT_TOLERANCE_A
 
     async def _write_ev_gated(self, coordinator: Any, shadow: EvDevicePlan) -> None:
         """Pass the cycle's EV intent to the write paths; never raises."""
@@ -5751,7 +5758,7 @@ class ShadowRunner:
             max_a = float(options.get(CONF_EV_MAX_CURRENT_A, DEFAULT_EV_MAX_CURRENT_A))
         except (TypeError, ValueError):
             return False
-        return min(written) < max_a
+        return written < max_a
 
     def _observe_plug(self, state: Any, options: Any, now: datetime) -> None:
         """Compare the charger and the car plug state; informational only."""

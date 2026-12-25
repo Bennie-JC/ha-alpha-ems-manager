@@ -195,7 +195,7 @@ def _suspended_run(monkeypatch, outage_state):
     # The charger exposes its limit, so the live gate's read-back is available.
     coord.hass.states.get.return_value = SimpleNamespace(
         state="on",
-        attributes={"current_p1": 16.0, "current_p2": 16.0, "current_p3": 16.0},
+        attributes={"current": 16.0},
     )
     coord.data = {"outage": {"state": outage_state}}
     coord.control_mode = "auto"
