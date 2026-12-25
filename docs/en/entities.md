@@ -591,10 +591,12 @@ break the form's rule (minimum SoC <= target <= charge limit).
 `switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
 
 While on, the plan requires the EV target as early as it fits, or as much of it as is
-deliverable (reason `charge_now_partial`). The switch only changes the plan input: every
-write still passes the existing write gates, and charging stays blocked while the outage
-state is not `normal`. It turns itself off at the target SoC or when the cable is removed,
-and it is off after a restart (the state is kept in memory only).
+deliverable (reason `charge_now_partial`). The switch also writes the Easee charger limit
+at the configured maximum current while the cable is connected, even when `ev_control_stage`
+is `shadow` (it is the only manual bypass of the shadow stage); switching off writes limit 0.
+The other write gates still apply, and charging stays blocked while the outage state is not
+`normal`. It turns itself off at the target SoC (only while EV planning is on) or when the
+cable is removed, and a restored on after a restart writes only once the cable is connected.
 
 ---
 

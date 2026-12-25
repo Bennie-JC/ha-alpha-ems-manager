@@ -3311,6 +3311,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ev_write_store: EvWriteStore | None = None
         #: Manual EV "charge now" switch. Memory only: off after a restart.
         self.ev_charge_now: bool = False
+        #: Set when the switch restores ON after a restart (runner: unplug => off).
+        self.ev_charge_now_restored: bool = False
         #: Owner approval of the outage simulation, loaded at setup.
         self.outage_approval: dict[str, Any] = {"simulation_approved": False}
         self.boiler_write_store: BoilerWriteStore | None = None

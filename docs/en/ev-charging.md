@@ -102,9 +102,17 @@ the decision reason.
 
 `switch.alpha_ems_ev_charge_now` is a manual override. While on, the plan requires the
 target as early as it fits, or as much of it as is deliverable (reason
-`charge_now_partial`). It changes only the plan input: the same write gates apply, and
-charging stays blocked while the outage state is not `normal`. It turns itself off at the
-target SoC or when the cable is removed, and it is off after a restart.
+`charge_now_partial`). It is the one manual path that writes the Easee charger limit even
+while `ev_control_stage` is `shadow`: while on and the cable is connected, the EMS writes the
+configured maximum current; when it goes off (you, target reached, cable removed or a write
+error) it writes limit 0 and retries a stop that could not be confirmed. This works with the
+plan or with planning off. Every other gate still applies (control mode active, EV permit,
+battery owner automatic, charger device) and charging stays blocked while the outage state is
+not `normal`. Automatic EV planning, boiler, airco and charger automation stay in shadow.
+It turns itself off at the target SoC (only evaluated while EV planning is on) or when the
+cable is removed (always), and a restored on after a restart writes only once the cable is
+connected. With EV planning off the charge runs until you switch off, the cable is removed
+or the limit's time to live is no longer renewed.
 
 ---
 

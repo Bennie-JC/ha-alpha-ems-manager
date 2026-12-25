@@ -569,10 +569,13 @@ als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet).
 `switch.alpha_ems_ev_charge_now` — zet een handmatige "nu laden" aan
 
 Zolang de schakelaar aan staat, vraagt het plan de EV-doelstelling zo vroeg mogelijk, of zoveel
-als haalbaar is (reden `charge_now_partial`). De schakelaar verandert alleen de invoer van het
-plan: elke schrijfactie gaat nog steeds langs de bestaande schrijfpoorten en laden blijft
-geblokkeerd zolang de storingstoestand niet `normal` is. Hij gaat zelf uit bij de doel-SoC of als
-de kabel wordt losgekoppeld, en staat na een herstart uit (de status staat alleen in het geheugen).
+als haalbaar is (reden `charge_now_partial`). De schakelaar verandert de invoer van het
+plan en schrijft ook de Easee-laadlimiet op de ingestelde maximale stroom zolang de kabel
+verbonden is, zelfs als `ev_control_stage` op `shadow` staat (het enige handmatige pad langs de
+shadow-fase); uitzetten schrijft limiet 0. De andere schrijfpoorten blijven gelden en laden blijft
+geblokkeerd zolang de storingstoestand niet `normal` is. Hij gaat zelf uit bij de doel-SoC (alleen
+met EV-planning aan) of als de kabel wordt losgekoppeld; een herstelde aan-stand na een herstart
+schrijft pas als de kabel verbonden is.
 
 ---
 

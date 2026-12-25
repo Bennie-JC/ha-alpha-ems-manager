@@ -245,9 +245,14 @@ async def async_write_ev_limit(
     owner_state: str | None = None,
     read_limit: ReadLimit,
     now: datetime,
+    manual: bool = False,
 ) -> WriteResult:
-    """Send ``intent`` to the configured charger device when every gate allows."""
-    if not ev_write_allowed(options):
+    """Send ``intent`` to the configured charger device when every gate allows.
+
+    ``manual=True`` skips only the ``ev_control_stage`` check; it is passed by
+    the runner's manual "charge now" branch alone (pinned by an AST test).
+    """
+    if not manual and not ev_write_allowed(options):
         return _result(state, WriteResult(SKIPPED, "ev_shadow"))
     permit = ev_permit(options)
     permission = ev_permission(control_mode, permit, owner_state)
