@@ -791,7 +791,7 @@ def _ng_decision_explanation_attributes(
     found = _decision_explanation(coordinator)
     if found is None:
         return gate_attrs
-    decision = _quarter_decision(coordinator)
+    decision = _display_quarter_decision(coordinator)
     return {
         **gate_attrs,
         "purchase_value": purchase_value_view(coordinator),
@@ -1496,6 +1496,17 @@ def _battery_owner_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             dt_util.utcnow() + timedelta(seconds=remaining)
         ).isoformat()
     return attributes
+
+
+def _display_quarter_decision(
+    coordinator: AlphaEmsCoordinator,
+) -> QuarterDecision | None:
+    """The quarter decision as shown: a not-executed hold reads self_consume."""
+    found = getattr(coordinator, "display_quarter_decision", None)
+    found = found() if callable(found) else None
+    return (
+        found if isinstance(found, QuarterDecision) else _quarter_decision(coordinator)
+    )
 
 
 def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | None:

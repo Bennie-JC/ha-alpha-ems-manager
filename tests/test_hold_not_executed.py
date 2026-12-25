@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.const import (
     HOLD_NOT_EXECUTED_NO_BENEFIT,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
 from custom_components.alpha_ems_manager.ems.insight.decision_text import (
     DecisionExplanation,
 )
@@ -319,10 +320,20 @@ async def test_ac8_lp_intent_raw_keeps_the_original_action(env) -> None:
 
 
 async def test_ac9_refusal_leaves_skips_and_writes_unchanged(env) -> None:
-    await _step(env)
     writer = env.coord.backup_reserve
+    verdicts: list = []
+    real = writer.financial_raise_allowed
+
+    def spy(worthy, now_ts):
+        verdicts.append((worthy, real(worthy, now_ts)))
+        return verdicts[-1][1]
+
+    writer.financial_raise_allowed = spy
+    await _step(env)
+    assert env.coord.hold_not_executed_record is not None
+    # The gate was asked with the unchanged worthy flag and still refused.
+    assert verdicts[0] == (False, False)
     assert writer._real.hold_skips_today == {"hold_last_slot_reserved": 1}
-    assert not writer.financial_raise_allowed(False, 0.0) or True
     assert env.writes == []
     assert env.hub.writes == []
 
@@ -384,3 +395,48 @@ async def test_ac7_an_unbound_writer_clears_the_record_and_notifies(env) -> None
     await _step(env)
     assert coord.hold_not_executed_record is None
     assert coord.async_update_listeners.call_count == 2
+
+
+def _decision(env, action="self_consume", reason="hold_not_executable"):
+    decision = QuarterDecision(
+        START, action, 0.0, reason, None, 0.0, "plan", hold_reason=reason
+    )
+    env.coord.ems_live.quarter_decisions = (decision,)
+    return decision
+
+
+@pytest.mark.parametrize("action", ["hold", "self_consume"])
+async def test_ac2_quarter_intent_shows_the_new_reason(env, action) -> None:
+    coord = env.coord
+    coord.decision_explanation = DecisionExplanation(
+        action="hold",
+        text_en="Now: holding",
+        text_nl="Nu: vasthouden",
+        benefit_eur=0.0,
+        alternative="x",
+        tariffs_confirmed=True,
+        reasons=("hold_no_spread",),
+    )
+    raw = _decision(env, action)
+    assert coord.display_quarter_decision() == raw  # no record yet
+    await _step(env)
+    shown = coord.display_quarter_decision()
+    assert shown.action == "self_consume"
+    assert shown.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
+    # Execution keeps reading the frozen decision.
+    assert coord.current_quarter_decision() == raw
+    attrs = sensor_module._ng_decision_explanation_attributes(coord)
+    assert attrs["decision"]["action"] == "self_consume"
+    assert attrs["decision"]["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
+    # After the window the decision is the frozen one again.
+    _worthy(env)
+    await _step(env)
+    assert coord.display_quarter_decision() == raw
+
+
+async def test_ac2_a_charge_decision_is_never_rewritten(env) -> None:
+    coord = env.coord
+    raw = _decision(env, "charge", "cheap")
+    await _step(env)
+    assert coord.hold_not_executed_record is not None
+    assert coord.display_quarter_decision() == raw

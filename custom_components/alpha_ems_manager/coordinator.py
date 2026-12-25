@@ -7812,6 +7812,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return decision_at(decisions, dt_util.utcnow() if now is None else now)
 
     @callback
+    def display_quarter_decision(self, now: datetime | None = None) -> Any:
+        """The current quarter decision as displayed (never read by execution).
+
+        A hold that is not executed (write gate refused, or worth nothing) is
+        shown as ``self_consume`` with the reason ``hold_not_executed_no_benefit``
+        over its whole window. Every other decision is returned unchanged, and
+        :meth:`current_quarter_decision` itself is never rewritten.
+        """
+        decision = (
+            self.current_quarter_decision()
+            if now is None
+            else self.current_quarter_decision(now)
+        )
+        record = self.hold_not_executed_record
+        if (
+            decision is None
+            or record is None
+            or decision.action not in ("hold", "self_consume")
+            or not record.covers(iso_utc(decision.start))
+        ):
+            return decision
+        return replace(
+            decision,
+            action="self_consume",
+            reason=HOLD_NOT_EXECUTED_NO_BENEFIT,
+        )
+
+    @callback
     def display_plan_view(self) -> LpPlanView | None:
         """Return the plan view for sensors that only describe forecasts.
 
