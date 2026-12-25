@@ -933,11 +933,15 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     the day's own import prices. The reference is the owner's running
     automation: ``delta_eur_avg`` is measured minus planned and is a
     comparison, never a saving claim. Never raises; ``None`` (not 0) without
-    a covered day.
+    a covered day. ``reasons`` counts the window days without settlement per
+    reason code and ``last_reason`` is the newest such day's reason; both are
+    labels and never enter an average.
     """
     out: dict[str, Any] = {
         "window_days": BOILER_SETTLEMENT_DAYS,
         "days_with_coverage": 0,
+        "reasons": {},
+        "last_reason": None,
         "reference": "owner_running_automation_measured",
         "planned_kwh_avg": None,
         "measured_kwh_avg": None,
@@ -952,11 +956,16 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
             return out
         days = store.days()[-BOILER_SETTLEMENT_DAYS:]
         covered = []
+        reasons: dict[str, int] = {}
         for iso in days:
             row = store.get_row(iso) or {}
             item = row.get("boiler_settlement")
             if isinstance(item, dict) and item.get("coverage") is not None:
                 covered.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("reason"), str):
+                reasons[item["reason"]] = reasons.get(item["reason"], 0) + 1
+                out["last_reason"] = item["reason"]
+        out["reasons"] = reasons
         keys = {
             "planned_kwh_avg": "planned_kwh",
             "measured_kwh_avg": "measured_kwh",
