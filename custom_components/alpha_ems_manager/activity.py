@@ -487,6 +487,10 @@ class ExecutionView:
     objective_realized_kwh: float = 0.0
     intent: str = ""
     stop_reason: str | None = None
+    #: The run id ``stop_reason`` belongs to, when the report can name it. A reason
+    #: that names another run than ``run_id`` is the previous campaign's and must
+    #: not close this one.
+    stop_run_id: str | None = None
     inhibit_reason: str | None = None
     #: The Stage-B run identity: minted once when a run is admitted and stable for
     #: the whole campaign. Carried on the lifecycle so a second campaign for the
@@ -794,6 +798,22 @@ def next_activity(
 # ---------------------------------------------------------------------------
 
 
+def _stale_stop_reason(execution: ExecutionView, lifecycle: Lifecycle) -> bool:
+    """Return whether ``stop_reason`` is left over from a previous campaign.
+
+    The execution view keeps the last run's reason until the controller clears
+    it, so a new run can arrive carrying ``campaign_objective_reached``. A reason
+    that names another run is stale. A reason that names no run is stale only while
+    a dispatch is running and the lifecycle was attached by the window-end
+    fallback (its run id is not this run's); a genuine end has ``running`` false.
+    """
+    if execution.stop_reason is None or execution.run_id is None:
+        return False
+    if execution.stop_run_id is not None:
+        return execution.stop_run_id != execution.run_id
+    return execution.running and lifecycle.run_id != execution.run_id
+
+
 def _terminal_entry(
     state: ActivityState, execution: ExecutionView, *, now: datetime
 ) -> ActivityEntry | None:
@@ -827,6 +847,8 @@ def _terminal_entry(
     if lifecycle is None or not lifecycle.started:
         return None
     if execution.running and execution.stop_reason is None:
+        return None
+    if _stale_stop_reason(execution, lifecycle):
         return None
     reason = execution.stop_reason or ""
 

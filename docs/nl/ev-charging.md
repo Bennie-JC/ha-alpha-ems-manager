@@ -48,7 +48,7 @@ De lader zelf wordt bediend via maximaal vier entiteiten, allemaal optioneel: ee
 laadschakelaar (`ev_charge_switch_entity`), een stroom-number (`ev_current_number_entity`),
 een vermogens-number (`ev_power_number_entity`) en een modus-select (`ev_mode_select_entity`).
 Alpha EMS kiest de fijnste sturing die de entiteiten toelaten: stroom, dan vermogen, dan
-alleen aan/uit. Het formulier doet suggesties voor deze entiteiten; je kunt ze altijd wijzigen.
+alleen aan/uit. Het formulier doet suggesties voor deze entiteiten; je kunt ze altijd wijzigen. De entiteiten voor de laadlimiet van de auto, de stekkerstatus, de leeftijd van de SoC en de sessie-energie worden voorgesteld op basis van hun naam (bijvoorbeeld `charge_target`, `plug_state`, `vehicle_data_age`, `sessie_energie`). Een suggestie vult alleen het formulier vooraf in: er wordt niets opgeslagen tot je het formulier verstuurt, en een veld dat je hebt leeggemaakt wordt nooit opnieuw voorgesteld.
 
 Voor een laderapparaat (`ev_charger_device`, zonder generieke entiteiten) controleert de EMS
 elke schrijfactie door de huidige limiet per fase van de lader terug te lezen.
@@ -124,7 +124,8 @@ status komt van de Easee-statussensor van het laaddevice (via het entiteitenregi
 300 seconden moet de lader echt laden (status `charging` en vermogen boven 0). Anders schrijft
 de EMS limiet 0 en gaat de schakelaar uit. Het schakelaarattribuut `takeover_failure` en het
 laatste EV-schrijfresultaat tonen de reden: `takeover_failed` (laden startte niet, of het
-schrijven van de limiet mislukte na het hervatten) of `status_unavailable` (de status was op
+schrijven van de limiet mislukte na het hervatten), `authorization_required` (de lader wachtte op de deadline nog
+op autorisatie; autoriseer met de RFID-pas of de app) of `status_unavailable` (de status was op
 de deadline niet leesbaar). Is de status bij het aanzetten onbekend, dan volgt geen hervatten
 en wordt alleen de limiet geschreven.
 
@@ -193,7 +194,11 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
   verstuurd.
 - **Wachten op autorisatie.** Een auto waarvan de lader `awaiting_authorization` meldt,
   telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization` en er
-  wordt niets geschreven.
+  wordt niets geschreven. In de schaduwfase lopen het zijplan en de gezamenlijke
+  schaduwberekening wel door terwijl de lader wacht, zodat het plan (volgende start, energie,
+  kosten) naast de ongewijzigde reden `awaiting_authorization` staat; in de `live`-fase en bij
+  handmatig laden nu verandert niets. Autorisatie zelf blijft een open punt: Alpha EMS
+  autoriseert de lader niet.
 - **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
   en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van

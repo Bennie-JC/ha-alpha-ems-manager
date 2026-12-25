@@ -468,3 +468,20 @@ def test_net_return_after_wear_names_the_baseline_and_keeps_the_basis():
     assert attrs["basis"] == "import_saving + export_gain + wear"
     assert attrs["baseline"] == "house_without_battery"
     assert "no stored-energy value" in attrs["basis_note"]
+
+
+def test_savings_sensors_expose_baseline_level_wear_and_stored_value():
+    days = [_day("2026-03-01", 1.0, 0.5, -0.1, sc=0.5)]
+    coordinator = _coordinator(days)
+    no_bat = SENSOR_BY_KEY[SAVINGS_NO_BATTERY_KEY].attributes_fn(coordinator)
+    own = SENSOR_BY_KEY[SAVINGS_SELF_CONSUMPTION_KEY].attributes_fn(coordinator)
+    assert (no_bat["baseline"], no_bat["level"]) == ("no_battery", "realised_cash")
+    assert no_bat["wear_included"] is False
+    assert no_bat["stored_value_included"] is False
+    assert own["baseline"] == "plain_self_consumption"
+    assert own["level"] == "realised_incl_stored_value"
+    assert own["wear_included"] is True and own["stored_value_included"] is True
+    assert no_bat["baseline"] != own["baseline"]
+    for attrs in (no_bat, own):
+        assert attrs["days"] == attrs["sealed_days"] == 1
+        assert attrs["window"] == attrs["period"]

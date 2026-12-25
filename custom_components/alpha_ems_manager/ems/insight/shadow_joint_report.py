@@ -140,7 +140,11 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "actual": _actual(getattr(result, "actual", None)),
         }
     if status == STATUS_SKIPPED:
-        return {"status": STATUS_SKIPPED, "reason": reason, "actual": _actual(None)}
+        block = {"status": STATUS_SKIPPED, "reason": reason, "actual": _actual(None)}
+        ev_reason = getattr(result, "ev_reason", None)
+        if ev_reason is not None:
+            block["ev_reason"] = ev_reason
+        return block
     if status == STATUS_FAILED:
         return {"status": STATUS_FAILED, "reason": reason, "actual": _actual(None)}
     return {

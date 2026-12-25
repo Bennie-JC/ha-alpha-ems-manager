@@ -680,9 +680,17 @@ def _lp_row_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _held_overrides(coordinator: AlphaEmsCoordinator, action: str | None) -> bool:
-    """True when the battery is held at the reserve and ``action`` is a discharge."""
+    """True when the battery is held at the reserve and ``action`` is a discharge.
+
+    Shared by ``next_action`` and ``next_planned_action``; both judge the
+    current quarter. The verdict is the reserve read-back (``_reserve_held``);
+    only an unknown read-back falls back to ``battery_held_at_floor``.
+    """
     if action not in {a.value for a in HELD_OVERRIDE_ACTIONS}:
         return False
+    verdict = _reserve_held(coordinator)
+    if verdict is not None:
+        return verdict
     held = getattr(coordinator, "battery_held_at_floor", None)
     return callable(held) and held() is True
 
@@ -995,6 +1003,9 @@ _NET_RETURN_AFTER_WEAR_BASIS_NOTE = (
 )
 
 
+NET_RETURN_MONTH_WEAR_BASIS = "sealed_per_day+current_rate_open_days"
+
+
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -1013,6 +1024,8 @@ def _ng_net_return_attributes(
     def _net_return_base(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         # Campaign money is a monthly-scale figure: shown on the month sensor only.
         extra = last_campaign_trade_fields(coordinator) if field == "net_month" else {}
+        if field == "net_month":
+            extra = {**extra, "wear_basis": NET_RETURN_MONTH_WEAR_BASIS}
         snapshot = _insight(coordinator)
         if snapshot is None:
             return extra
@@ -2510,6 +2523,8 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "running_since": (
             None if view.running_since is None else view.running_since.isoformat()
         ),
+        "target_source": view.target_source,
+        "need_source": view.need_source,
     }
     return _with_value_reason(coordinator, SENSOR_EV_STATUS, attrs, _ev_status_value)
 
@@ -2974,6 +2989,15 @@ def _execution_view(coordinator: AlphaEmsCoordinator) -> ExecutionView | None:
         closing = dt_util.parse_datetime(closes)
         if closing is not None:
             end_utc = dt_util.as_utc(closing)
+    stop_reason = (report.get("result") or {}).get("stop_reason")
+    # The run the reason belongs to: the controller publishes it for the last run
+    # that ended, and a reason that is not that run's own names no run.
+    last_ended = (report.get("carried") or {}).get("last_ended") or {}
+    stop_run_id = (
+        last_ended.get("run_id")
+        if stop_reason is not None and last_ended.get("reason") == stop_reason
+        else None
+    )
     return ExecutionView(
         identity=identity,
         # **The lifecycle anchor.** Stage A's planned run and Stage B's admitted
@@ -2989,7 +3013,8 @@ def _execution_view(coordinator: AlphaEmsCoordinator) -> ExecutionView | None:
         objective_target_kwh=objective_target,
         objective_realized_kwh=objective_realized,
         intent=intent,
-        stop_reason=(report.get("result") or {}).get("stop_reason"),
+        stop_reason=stop_reason,
+        stop_run_id=stop_run_id,
         inhibit_reason=(report.get("result") or {}).get("inhibit_reason"),
         # The run identity, which is what the lifecycle is deduplicated on. Taken
         # from the carried run rather than from the publication: ``plan_id`` churns
@@ -4640,6 +4665,11 @@ def _reliability_window(
     return None
 
 
+#: What the reliability sensor measures; diagnostics ``confidence`` is a
+#: different figure (learning maturity x quality), see ``confidence.py``.
+FORECAST_RELIABILITY_BASIS = "100 - |load forecast bias %|"
+
+
 def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
     """100 minus the absolute bias % of the active load forecaster, 0-100.
 
@@ -4663,6 +4693,8 @@ def _forecast_reliability_attributes(
     if found is not None:
         attrs["samples"] = found[1]["n"]
         attrs["window"] = found[0]
+        attrs["bias_pct"] = found[1]["bias_pct"]
+    attrs["basis"] = FORECAST_RELIABILITY_BASIS
     active, per = _trend_quantity(coordinator, "load")
     windows = per.get(active) or {}
     for name in ("7d", "30d"):

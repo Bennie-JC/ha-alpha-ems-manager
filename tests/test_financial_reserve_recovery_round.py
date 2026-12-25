@@ -57,6 +57,14 @@ def _rig(
         patch.object(coordinator, "_read_soc_percent", lambda: 55.5),
         patch.object(coordinator, "_reserve_percent_now", lambda: 20.0),
         patch.object(coordinator, "_outage_gate_open", lambda: outage),
+        # The write gate is fail-closed on an unknown hold benefit (#4087): the
+        # rig states a known benefit above the minimum so the raise is allowed.
+        patch.object(
+            coordinator,
+            "holding_benefit",
+            {"benefit_eur": 5.0},
+            create=True,
+        ),
         patch.object(coordinator, "_async_run_shadow", shadow),
         patch.object(coordinator, "_async_live_targets", live),
     ]

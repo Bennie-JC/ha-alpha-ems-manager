@@ -69,7 +69,18 @@ class EvPlanView:
     #: End of the last planned charge quarter before departure; ``None`` when
     #: nothing is planned.
     plan_end: datetime | None = None
+    #: Where the target SoC comes from (``car_limit``, ``option``, ``override``);
+    #: ``None`` when unknown.
+    target_source: str | None = None
+    #: Where the energy need comes from: an ``EvInputs.source`` value, or
+    #: ``energy_option`` for the legacy ``ev_required_energy_kwh`` path; ``None``
+    #: without an EV spec.
+    need_source: str | None = None
 
+
+#: Need source of the legacy path: a spec without ``EvInputs.source`` is the
+#: ``ev_required_energy_kwh`` option.
+NEED_SOURCE_ENERGY_OPTION = "energy_option"
 
 #: States of the combined ``ev_status`` sensor (#3952).
 STATUS_NO_CAR = "no_car"
@@ -78,6 +89,8 @@ STATUS_PLANNED = "planned"
 STATUS_CHARGING = "charging"
 STATUS_TARGET_REACHED = "target_reached"
 STATUS_FAULT = "fault"
+#: The charger waits for authorization (RFID or app): a state of its own, no fault.
+STATUS_AWAITING_AUTHORIZATION = "awaiting_authorization"
 #: EV planning is off (no EV or charger configured): a defined state, never
 #: ``unknown``; the sensor sets it, ``derive_status`` stays view based.
 STATUS_NOT_CONFIGURED = "not_configured"
@@ -91,6 +104,7 @@ STATUS_STATES: tuple[str, ...] = (
     STATUS_CHARGING,
     STATUS_TARGET_REACHED,
     STATUS_FAULT,
+    STATUS_AWAITING_AUTHORIZATION,
     STATUS_NOT_CONFIGURED,
     STATUS_NO_PLAN,
 )
@@ -120,10 +134,11 @@ def derive_status(
 
     ``charging`` only while the charger reports a running session. An intent to
     charge that the charger has not started yet is ``planned``. A ``waiting``
-    decision is ``waiting`` (for a cheap moment). Blocks (authorization, caps,
-    missing or invalid input, planning off) and a failed or invalid write are
-    ``fault`` with the reason code; the SoC fallback codes stay visible as the
-    reason of any state. Pure: reads the view and the last write result only.
+    decision is ``waiting`` (for a cheap moment). Waiting for charger authorization is
+    ``awaiting_authorization``. Blocks (caps, missing or invalid input, planning off)
+    and a failed or invalid write are ``fault`` with the reason code; the SoC
+    fallback codes stay visible as the reason of any state. Pure: reads the view
+    and the last write result only.
     """
     if view is None:
         return None, None
@@ -133,6 +148,8 @@ def derive_status(
     if view.running_since is not None:
         return STATUS_CHARGING, code
     reason = view.reason
+    if reason == REASON_AWAITING_AUTHORIZATION:
+        return STATUS_AWAITING_AUTHORIZATION, code or reason
     if reason == REASON_CHARGING:
         return STATUS_PLANNED, code
     if reason == REASON_WAITING:

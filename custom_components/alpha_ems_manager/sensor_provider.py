@@ -87,11 +87,16 @@ from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.ev.plan_view import REASON_NOT_CONNECTED as _EV_REASON_NOT_CONNECTED
 from .ems.insight.accounting import NetReturn
+from .ems.insight.return_levels import (
+    BASELINE_NO_BATTERY,
+    BASELINE_PLAIN_SELF_CONSUMPTION,
+)
 from .ems.insight.returns import (
     DAYS_PER_YEAR,
     DeviceReturn,
     device_return,
     net_return_after_wear,
+    payback_seasonal,
     savings_vs_baseline,
     summarize,
 )
@@ -435,6 +440,21 @@ SAVINGS_LEVELS = (
     SAVINGS_LEVEL_INCL_STORED_VALUE,
     SAVINGS_LEVEL_AFTER_WEAR,
 )
+#: Comparison basis per realised savings key (docs/ems-ng/FINANCIAL_DEFINITIONS.md).
+SAVINGS_BASIS: dict[str, dict[str, Any]] = {
+    SAVINGS_NO_BATTERY_KEY: {
+        "baseline": BASELINE_NO_BATTERY,
+        "level": SAVINGS_LEVEL_REALISED_CASH,
+        "wear_included": False,
+        "stored_value_included": False,
+    },
+    SAVINGS_SELF_CONSUMPTION_KEY: {
+        "baseline": BASELINE_PLAIN_SELF_CONSUMPTION,
+        "level": SAVINGS_LEVEL_INCL_STORED_VALUE,
+        "wear_included": True,
+        "stored_value_included": True,
+    },
+}
 REALISED_SAVINGS_KEYS = frozenset(
     {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
 )
@@ -1094,6 +1114,7 @@ def _device_returns(
             period=f"{counted[0].date}/{counted[-1].date}" if counted else None,
             trailing_mean_eur_per_day=mean,
             sample_days=len(window),
+            window_dates=tuple(date.fromisoformat(d.date) for d in window),
         )
     return result, len(days), None
 
@@ -1176,6 +1197,18 @@ def payback_attributes(
             "residual_value_eur": _total_residual(returns, investments, sealed),
             **_provenance(returns.values()),
             "sealed_days": sealed,
+            **_seasonal_attributes(
+                summarize(
+                    returns.values(),
+                    {d: investments[d] for d in returns},
+                    period_days=float(max(sealed, 1)),
+                ).total
+                if returns
+                else None,
+                math.fsum(investments[d] or 0.0 for d in returns)
+                if returns and all(_known_investment(investments[d]) for d in returns)
+                else None,
+            ),
         }
     one = returns.get(device)
     residual = one.residual_value if one is not None else None
@@ -1186,6 +1219,7 @@ def payback_attributes(
         **_provenance([one] if one is not None else []),
         "recovered": _recovered(payback),
         "sealed_days": sealed,
+        **_seasonal_attributes(one, investments.get(device)),
     }
     if payback is not None and payback.reason == REASON_INSUFFICIENT_HISTORY:
         # The count the threshold compares (complete days in the trailing
@@ -1193,6 +1227,30 @@ def payback_attributes(
         attributes["sample_days"] = one.sample_days
         attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
     return attributes
+
+
+def _seasonal_attributes(
+    one: DeviceReturn | None, investment: float | None
+) -> dict[str, Any]:
+    """``payback_seasonal_days`` (estimate, see ``returns.payback_seasonal``).
+
+    Reporting only: no dispatch decision reads it. ``None`` plus a reason and a
+    basis when fewer calendar months than required were observed.
+    """
+    if one is None:
+        return {}
+    seasonal = payback_seasonal(
+        investment,
+        one.cumulative_net_eur,
+        one.trailing_mean_eur_per_day,
+        one.sample_days,
+        one.window_dates,
+    )
+    return {
+        "payback_seasonal_days": seasonal.value,
+        "payback_seasonal_reason": seasonal.reason,
+        "payback_seasonal_basis": seasonal.basis,
+    }
 
 
 def _recovered(payback: Reading | None) -> bool | None:
@@ -1332,11 +1390,13 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     result = realised_savings(coordinator, key)
     rate_min, rate_max = sealed_wear_rate_range(days)
     return {
-        "level": (
-            SAVINGS_LEVEL_INCL_STORED_VALUE
+        **SAVINGS_BASIS[
+            SAVINGS_SELF_CONSUMPTION_KEY
             if key == SAVINGS_SELF_CONSUMPTION_KEY
-            else SAVINGS_LEVEL_REALISED_CASH
-        ),
+            else SAVINGS_NO_BATTERY_KEY
+        ],
+        "days": len(days),
+        "window": result.period,
         "wear_rate_applied_now_eur_per_dc_kwh": _applied_wear_rate_now(coordinator),
         "wear_rate_min_eur_per_dc_kwh": rate_min,
         "wear_rate_max_eur_per_dc_kwh": rate_max,

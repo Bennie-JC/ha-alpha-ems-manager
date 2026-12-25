@@ -208,6 +208,33 @@ def _fake_coordinator(
     )
 
 
+async def test_seal_row_real_settlement_assumptions_shape(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import ems_bridge as bridge
+
+    monkeypatch.setattr(
+        bridge,
+        "resolve_coordinator_efficiency",
+        lambda _c: SimpleNamespace(value_pct=88.0, source="learned"),
+    )
+    monkeypatch.setattr(
+        bridge,
+        "resolved_wear_dc",
+        lambda _c, apply_raise=None: SimpleNamespace(
+            eur_per_dc_kwh=0.03, source="option"
+        ),
+    )
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    assert row["efficiency_source"] == "learned"
+
+
 async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> None:
     from custom_components.alpha_ems_manager import coordinator as mod
 
@@ -360,6 +387,55 @@ async def test_seal_row_carries_soc_endpoints_and_rate(hass: HomeAssistant) -> N
     old = store.get_row("2026-06-02")
     assert old["soc_start_kwh"] is None and old["soc_end_kwh"] is None
     assert old["stored_value_rate_eur_kwh"] is None
+
+
+async def test_seal_row_boiler_settlement_coverage(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """A frozen plan, a measured series and prices give coverage on the seal path.
+
+    Seal order finding: the plan series is frozen on the day record before the
+    seal reads it, so the order is already correct (test only).
+    """
+    from custom_components.alpha_ems_manager import coordinator as mod
+    from custom_components.alpha_ems_manager.diagnostics import _boiler_settlement_7d
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    prices = [0.2] * 96
+    record = SimpleNamespace(
+        interval_count=96,
+        role_kwh={"boiler": [0.5] * 96},
+        boiler_planned_kwh=[0.25] * 96,
+    )
+    coord = _fake_coordinator(day, store)
+    coord._prices_for_day = lambda _d, count: (prices[:count], prices[:count], "s")
+    AlphaEmsCoordinator._seal_finance_row(coord, day, record, None)
+    item = store.get_row("2026-06-01")["boiler_settlement"]
+    assert item["coverage"] == 1.0 and "reason" not in item
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days_with_coverage"] >= 1
+    assert block["reasons"] == {} and block["last_reason"] is None
+    assert block["planned_kwh_avg"] == pytest.approx(24.0)
+
+    # The same seal without a plan stores the reason, never a coverage.
+    other = date(2026, 6, 2)
+    record.boiler_planned_kwh = None
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator_with_prices(other, store, prices), other, record, None
+    )
+    stored = store.get_row("2026-06-02")["boiler_settlement"]
+    assert stored == {"coverage": None, "reason": "no_plan"}
+    block = _boiler_settlement_7d(SimpleNamespace(finance_day_store=store))
+    assert block["days_with_coverage"] == 1
+    assert block["reasons"] == {"no_plan": 1} and block["last_reason"] == "no_plan"
+
+
+def _fake_coordinator_with_prices(day: date, store: Any, prices: list[float]) -> Any:
+    coord = _fake_coordinator(day, store)
+    coord._prices_for_day = lambda _d, count: (prices[:count], prices[:count], "s")
+    return coord
 
 
 async def test_seal_row_carries_end_inventory_comparison(
@@ -1475,3 +1551,35 @@ async def test_seal_row_carries_surplus_export_missed(
     assert got["car_kwh"] == 0.0
     assert got["missed_eur"] == pytest.approx(0.3 * n * 0.25)
     assert row["net_result_eur"] == 1.2  # information only, no sum moved
+
+
+def test_row_sealed_first_is_completed_later_without_a_stale_reason() -> None:
+    store = FinanceDayStore.__new__(FinanceDayStore)
+    store._days = {}
+    store._dirty = False
+    store._read_only = False
+    store._ignored = 0
+    store._store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+    store.put_row(
+        "2026-06-01",
+        day_history.encode_row(
+            day_history.build_day_row(
+                date(2026, 6, 1),
+                "v",
+                None,
+                1.0,
+                "",
+                None,
+                0.1,
+                0.5,
+                plan_cost_reason="regret_not_stored",
+            )
+        ),
+    )
+    row = store.get_row("2026-06-01")
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"] == "regret_not_stored"
+    assert store.complete_planned_cost("2026-06-01", 1.25) is True
+    row = store.get_row("2026-06-01")
+    assert row["planned_net_cost_eur"] == 1.25
+    assert "planned_net_cost_eur" not in row["reasons"]

@@ -388,16 +388,19 @@ Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 
 One combined status of EV charging: `no_car`, `waiting` (for a cheap moment), `planned`
 (charging planned, the charger has not started yet), `charging` (the charger reports a
-running session), `target_reached`, `fault` (a block or fault), `not_configured` (EV
-planning is off) or `no_plan` (planning is on but there is no plan yet: the first cycle after a restart, or a
+running session), `target_reached`, `awaiting_authorization` (the charger waits for authorization), `fault` (a block or
+fault), `not_configured` (EV planning is off) or `no_plan` (planning is on but there is no plan yet: the first cycle after a restart, or a
 failed EV planning cycle). It is always created and never unknown. **Attributes:**
 `reason` (the raw reason code; `not_configured` or `no_ev_plan` without a plan; for
-`fault` the block or the failed write, for example `awaiting_authorization`, `capped` or
-`soc_unavailable`), `soc_fallback` (true when the reason is an unreadable, stale or
+`fault` the block or the failed write, for example `capped` or `soc_unavailable`; for
+`awaiting_authorization` the same code), `soc_fallback` (true when the reason is an unreadable, stale or
 implausible SoC and the plan uses the minimum target), `planned_start`, `expected_end`,
 `energy_needed_kwh` (grid energy of the plan until departure), `expected_cost_eur`
-(the same value as `sensor.alpha_ems_ev_expected_cost`, empty when a price is unknown) and
-`running_since`. While `ev_control_stage` is `shadow` (the default) the sensor only
+(the same value as `sensor.alpha_ems_ev_expected_cost`, empty when a price is unknown),
+`running_since`, `target_source` (where the target SoC comes from: `car_limit`, `option` or
+`override`; empty when unknown) and `need_source` (where the energy need comes from: `soc`,
+`learned_efficiency`, `manual_kwh`, `manual_km`, `unknown_soc_min_target`, or `energy_option`
+for the fixed energy option; empty without an EV plan). While `ev_control_stage` is `shadow` (the default) the sensor only
 shows the plan and writes nothing.
 
 ### Expectation sensors
@@ -477,7 +480,7 @@ price). Unknown without prices.
 
 100 minus the absolute 7-day bias (%) of the active load forecaster, from
 `forecast_error_trend_load`. Unknown with too little data (fewer than 96 samples in the 7d
-and 30d windows). **Attributes:** `samples`, `window` (while known), `samples_7d`,
+and 30d windows). **Attributes:** `samples`, `window`, `bias_pct` (while known), `basis` (`100 - |load forecast bias %|`; not the diagnostics `confidence.percent`, which is learning maturity x quality), `samples_7d`,
 `samples_30d` and `reason` (`too_few_samples`, `trend_bias_missing` or
 `active_predictor_missing` while unknown). This is not the WAPE-based accuracy in the
 diagnostics quality report, so the two figures differ. Until a challenger forecast is issued it stays unknown with `unavailable_reason` `no_challenger_forecast` (`comparison_disabled` when the comparison is off by design).
@@ -602,7 +605,8 @@ cable is removed, and a restored on after a restart writes only once the cable i
 
 A paused or waiting Easee charger is resumed first, and charging must start within 300
 seconds, otherwise limit 0 is written and the switch turns off; the attribute
-`takeover_failure` shows `takeover_failed` or `status_unavailable`.
+`takeover_failure` shows `takeover_failed`, `authorization_required` (the charger still awaited
+authorization at the deadline) or `status_unavailable`.
 
 ---
 
@@ -642,7 +646,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | The battery round-trip efficiency the plan applies (learned, configured or default; attribute `applied_source` names which); attributes `configured`, `learned` and `gap_pct` (learned minus configured). Unknown only when nothing is applied, with `unavailable_reason` saying why |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
-| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight; attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
+| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight; attributes `wear_basis` (`sealed_per_day+current_rate_open_days`: each sealed day keeps its stored wear, only open days use the current wear rate), `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
 | Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice; created only when a device has the deferrable role |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by twice the configured nominal capacity (the plan only as fallback); a proxy, not a battery-health measure |
 | Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data. The load and COP sensors stay unknown with `unavailable_reason` `no_challenger_forecast` until a challenger forecast is issued (`comparison_disabled` when the comparison is off by design); the PV sensor stays unknown with `no_pv_forecast_issued` until a PV forecast is issued |
@@ -719,18 +723,18 @@ say which days were counted, which were not, and why.
 
 Import saving plus export gain compared with no battery and no smart boiler, before wear.
 Realised figure over the sealed days kept; see
-[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period`.
+[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`no_battery`), `wear_included` (`false`) and `stored_value_included` (`false`).
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
 The total of the system (net return after wear plus the value of its change in stored
 energy) minus the total of plain self-consumption over the same flows. Sealed days without a
-stored baseline total are left out and counted in `legacy_baseline_days_excluded`. Attribute `level` is `realised_incl_stored_value`.
+stored baseline total are left out and counted in `legacy_baseline_days_excluded`. Attribute `level` is `realised_incl_stored_value`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`plain_self_consumption`), `wear_included` (`true`) and `stored_value_included` (`true`).
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
 Import saving plus export gain minus wear. Over the sealed days kept, so it can fall when
-the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
+the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. The `baseline` of this sensor is a different attribute from the baseline ids `no_battery` and `plain_self_consumption` of the two savings sensors above. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
 
 `sensor.alpha_ems_payback_total` — **days**
 
@@ -743,6 +747,16 @@ The per-device payback sensors (for example `payback_battery`) stay `unknown` wi
 `insufficient_history` below 30 complete days and then show `sample_days` (the complete
 days in the trailing window, the count compared with the minimum) and `needed_days` (30)
 in their attributes, so you can see the progress. No early estimate is shown.
+
+The payback sensors also carry `payback_seasonal_days`, `payback_seasonal_reason` and
+`payback_seasonal_basis`: the same payback with the trailing mean multiplied by a seasonal
+factor from a static public PV-yield profile, so winter-only measurements no longer set the
+whole forecast (winter-only days give a factor above 1, summer-only days below 1). The
+value is a number only when at least 3 calendar months (10 or more complete days each) are
+observed; otherwise it is `null` with `insufficient_history`. The basis names `factor_source`
+(`static_pv_yield_profile`), `label` (`estimate`), `factor`, `days_covered` and
+`months_covered`. It is a reporting estimate; the sensor value itself is unchanged and no
+dispatch decision uses it.
 
 This sensor is created only when at least two devices have an investment amount (otherwise
 it would equal the single device sensor). When it is not created, an existing entry is

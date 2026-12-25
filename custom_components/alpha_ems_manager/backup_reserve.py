@@ -1829,12 +1829,14 @@ def reserve_holds_soc(
 
     Uses only the fresh read-back (never the intended target, the persisted
     financial target or the emergency floor). ``True`` when the read-back is at
-    or above the SoC, ``False`` when below, ``None`` when the read-back is
-    stale or absent or the SoC is unknown.
+    or above ``floor(SoC)`` (the writer rounds down), ``False`` when below,
+    ``None`` when the read-back is stale or absent or the SoC is unknown.
     """
     if writer is None or soc_pct is None:
         return None
     readback = writer.fresh_readback_pct()
     if readback is None:
         return None
-    return round(readback) >= soc_pct
+    from .ems.execution.decision import readback_holds_soc
+
+    return readback_holds_soc(readback, soc_pct)

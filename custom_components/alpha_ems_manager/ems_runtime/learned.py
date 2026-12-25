@@ -62,7 +62,7 @@ from ..ems.forecast.inverter_profiles import (
 )
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.load_components import ComponentBias
-from ..ems.forecast.load_metric import min_quarters_for_day
+from ..ems.forecast.load_metric import REJECTION_REASONS, min_quarters_for_day
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
@@ -85,10 +85,11 @@ from ..ems_history import (
     flex_roles,
     load_basis,
     remember_issued,
+    role_quarter_means,
     teach_pv_quarter_closed,
 )
 from ..energy_balance import evaluate_balance
-from ..storage_reader import all_days
+from ..storage_reader import all_days, learned_days
 from .load_challenge import (
     LoadScoreDay,
     advance_gate,
@@ -712,9 +713,11 @@ def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
 def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) -> None:
     """Store ``issued * bucket correction`` per quarter at issue time; never raises.
 
-    The issued load is always the base-load series under flexible roles (the
-    basis the learner trains on), so it is recorded on either basis. A value
-    stored earlier is kept, so the champion is the one issued before its quarter.
+    The issued load is the legacy baseline (``issued_base_by_quarter``: EV
+    removed only, so it still contains boiler and airco), scaled here by the
+    bucket correction of the learner, which is trained on the base load. It is
+    recorded on either basis. A value stored earlier is kept, so the champion
+    is the one issued before its quarter.
     """
     try:
         store = getattr(coord, "_ems_issued_champion", None)
@@ -732,9 +735,54 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
         _LOGGER.warning(
             "EMS champion load not recorded (%s: %s)", type(err).__name__, err
         )
+    _record_shadow_base_native(coord, issued, tz)
+
+
+def _record_shadow_base_native(
+    coord: Any, issued: Mapping[Any, float], tz: tzinfo
+) -> None:
+    """Shadow: issued legacy load minus the flexible role means, per quarter.
+
+    Diagnostics only, never feeds the plan. Floored at 0, first write wins,
+    kept in the alignment state (``shadow_base_native``: quarter UTC ISO ->
+    kWh). Without flexible roles nothing is recorded. Never raises.
+    """
+    try:
+        flex = flex_roles(resolve_device_roles(entry_options(coord)))
+        if not flex:
+            return
+        days = learned_days(coord)
+        means = {role: role_quarter_means(days, role) for role in sorted(flex)}
+        state = _alignment_for_basis(coord, load_basis(flex))
+        shadow = state.setdefault(SHADOW_KEY, {})
+        changed = False
+        for start, value in issued.items():
+            if value is None:
+                continue
+            key = start.astimezone(UTC).isoformat()
+            if key in shadow:
+                continue
+            local = start.astimezone(tz)
+            slot = local.hour * 4 + local.minute // 15
+            shadow[key] = max(
+                0.0, float(value) - sum(series[slot] for series in means.values())
+            )
+            changed = True
+        while len(shadow) > ALIGNMENT_BUFFER_CAP:
+            del shadow[min(shadow)]
+            changed = True
+        if changed:
+            _persist_alignment(coord, state)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS shadow base-native load not recorded (%s: %s)",
+            type(err).__name__,
+            err,
+        )
 
 
 ALIGNMENT_KEY = "load_alignment"
+SHADOW_KEY = "shadow_base_native"
 _QUARTER = timedelta(minutes=15)
 
 
@@ -743,9 +791,19 @@ _QUARTER = timedelta(minutes=15)
 ADDBACK_SKIPPED_KEY = "addback_skipped"
 ADDBACK_SKIPPED_CAP = 7 * 100
 
+# Closed days that gave no usable ratio, one reason each (diagnostics only).
+REJECTED_DAYS_KEY = "rejected_days"
+
 
 def _empty_alignment(basis: str | None) -> dict[str, Any]:
-    return {"basis": basis, "acc": None, "buffer": {}, "rows": []}
+    return {
+        "basis": basis,
+        "acc": None,
+        "buffer": {},
+        "rows": [],
+        REJECTED_DAYS_KEY: [],
+        SHADOW_KEY: {},
+    }
 
 
 def restore_load_alignment(coord: Any) -> dict[str, Any]:
@@ -771,6 +829,28 @@ def restore_load_alignment(coord: Any) -> dict[str, Any]:
             if isinstance(rows, list)
             else [],
         }
+        rejected = stored.get(REJECTED_DAYS_KEY)
+        state[REJECTED_DAYS_KEY] = (
+            [
+                {"day": str(r["day"]), "reason": r["reason"]}
+                for r in rejected
+                if isinstance(r, dict)
+                and "day" in r
+                and r.get("reason") in REJECTION_REASONS
+            ][-ALIGNMENT_ROWS:]
+            if isinstance(rejected, list)
+            else []
+        )
+        shadow = stored.get(SHADOW_KEY)
+        state[SHADOW_KEY] = (
+            {
+                str(k): float(v)
+                for k, v in shadow.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+            if isinstance(shadow, dict)
+            else {}
+        )
         skipped = stored.get(ADDBACK_SKIPPED_KEY)
         if isinstance(skipped, dict):
             state[ADDBACK_SKIPPED_KEY] = {
@@ -894,24 +974,46 @@ def record_alignment_series(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
+def _reject_day(state: dict[str, Any], day: date, reason: str) -> None:
+    kept = state.get(REJECTED_DAYS_KEY)
+    kept = kept if isinstance(kept, list) else []
+    state[REJECTED_DAYS_KEY] = [*kept, {"day": day.isoformat(), "reason": reason}][
+        -ALIGNMENT_ROWS:
+    ]
+
+
 def _alignment_row(
     coord: Any, state: dict[str, Any], acc: dict[str, Any], tz: tzinfo
 ) -> dict[str, Any] | None:
-    """The row of the closed accumulator day, or None; drops that day's quarters."""
+    """The row of the closed accumulator day, or None; drops that day's quarters.
+
+    A day without a usable ratio records one reason in ``rejected_days``.
+    """
     day = date.fromisoformat(acc["day"])
     buffer = state["buffer"]
     taken = {k: buffer.pop(k) for k in list(buffer) if _local_day(k, tz) <= day}
     mine = {k: v for k, v in taken.items() if _local_day(k, tz) == day}
+    shadow_map = state.get(SHADOW_KEY)
+    shadow_taken = (
+        {k: shadow_map.pop(k) for k in list(shadow_map) if _local_day(k, tz) <= day}
+        if isinstance(shadow_map, dict)
+        else {}
+    )
     full = _full_day_quarters(day, tz)
+    if not mine:
+        _reject_day(state, day, "no_plan")
+        return None
     quarters = acc.get("quarters")
     if isinstance(quarters, dict):
         # Same-quarter comparison: a quarter seen on one side only is ignored.
         mine = {k: v for k, v in mine.items() if k in quarters}
         if len(mine) < min_quarters_for_day(full):
+            _reject_day(state, day, "no_actual")
             return None
         actual = sum(float(quarters[k]) for k in mine)
     else:  # accumulator from before the per-quarter map: strict full day
         if len(mine) != full or int(acc["n"]) != full:
+            _reject_day(state, day, "no_actual")
             return None
         actual = float(acc["actual_kwh"])
     lp = sum(v[0] for v in mine.values())
@@ -919,7 +1021,19 @@ def _alignment_row(
     champions = getattr(coord, "_ems_issued_champion", {})
     values = [champions.get(datetime.fromisoformat(k)) for k in mine]
     champion = None if any(v is None for v in values) else sum(values)
+    shadow_values = [shadow_taken.get(k) for k in mine]
+    shadow = (
+        sum(shadow_values)
+        if mine and all(isinstance(v, (int, float)) for v in shadow_values)
+        else None
+    )
     denominator = actual + addback
+    if denominator <= 0:
+        skipped = state.get(ADDBACK_SKIPPED_KEY) or {}
+        immature = any(_local_day(k, tz) == day for k in skipped)
+        _reject_day(
+            state, day, "immature_addback" if immature else "non_positive_denominator"
+        )
     return {
         "day": day.isoformat(),
         "lp_load_kwh": round(lp, 4),
@@ -934,6 +1048,12 @@ def _alignment_row(
         "champion_kwh": None if champion is None else round(champion, 4),
         "lp_over_actual_plus_addback": (
             round(lp / denominator, 4) if denominator > 0 else None
+        ),
+        "shadow_base_native_kwh": None if shadow is None else round(shadow, 4),
+        "shadow_bias_pct": (
+            round(100 * (shadow - actual) / actual, 2)
+            if shadow is not None and actual > 0
+            else None
         ),
     }
 
@@ -985,6 +1105,15 @@ def load_alignment_rows(coord: Any) -> list[dict[str, Any]]:
     """The closed-day rows (newest last) for diagnostics; never raises."""
     try:
         return [dict(r) for r in restore_load_alignment(coord)["rows"]]
+    except Exception:
+        return []
+
+
+def load_alignment_rejections(coord: Any) -> list[dict[str, Any]]:
+    """The rejected closed days (day, reason; newest last); never raises."""
+    try:
+        kept = restore_load_alignment(coord).get(REJECTED_DAYS_KEY)
+        return [dict(r) for r in kept if isinstance(r, dict)] if kept else []
     except Exception:
         return []
 

@@ -198,3 +198,24 @@ def test_settlement_7d_window_is_last_seven_days_and_none_without_data() -> None
     empty = _boiler_plan_report(_coord(SIGNAL))["settlement_7d"]
     assert empty["days_with_coverage"] == 0
     assert empty["planned_kwh_avg"] is None and empty["delta_eur_avg"] is None
+
+
+def test_settlement_7d_reasons_count_days_and_keep_averages_none() -> None:
+    rows = {
+        "2026-12-01": {"boiler_settlement": {"coverage": None, "reason": "no_plan"}},
+        "2026-12-02": {"boiler_settlement": {"coverage": None, "reason": "no_plan"}},
+        "2026-12-03": {"boiler_settlement": {"coverage": None, "reason": "no_prices"}},
+        "2026-12-04": {"boiler_settlement": None},
+    }
+    block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    assert block["days_with_coverage"] == 0
+    assert block["reasons"] == {"no_plan": 2, "no_prices": 1}
+    assert block["last_reason"] == "no_prices"
+    assert block["planned_kwh_avg"] is None and block["delta_eur_avg"] is None
+    rows["2026-12-05"] = {"boiler_settlement": _settlement(2.0, 3.0)}
+    mixed = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    assert mixed["days_with_coverage"] == 1
+    assert mixed["planned_kwh_avg"] == pytest.approx(2.0)
+    assert mixed["reasons"] == {"no_plan": 2, "no_prices": 1}
+    empty = _boiler_plan_report(_coord(SIGNAL))["settlement_7d"]
+    assert empty["reasons"] == {} and empty["last_reason"] is None

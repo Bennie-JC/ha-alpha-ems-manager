@@ -62,14 +62,14 @@
           "boiler_t_min_c": "Minimale boilertemperatuur (°C)",
           "boiler_t_max_c": "Maximale boilertemperatuur (°C)",
           "ev_departure_time": "Vertrektijd van de auto",
-          "ev_required_energy_kwh": "Te laden energie voor de auto (kWh)"
+          "ev_required_energy_kwh": "Terugvalenergie (alleen zonder SoC-sensor)"
         },
         "data_description": {
           "savings_vs_comfort": "0 tot 100. Vanaf 50 stuurt de optimalisatie de batterij voor besparing; eronder houdt de omvormer zijn eigen sturing.",
           "boiler_t_min_c": "Laagste acceptabele watertemperatuur.",
           "boiler_t_max_c": "Hoogste watertemperatuur waarop de boiler mag worden verwarmd.",
           "ev_departure_time": "Wanneer de auto klaar moet zijn.",
-          "ev_required_energy_kwh": "Hoeveel energie de auto bij vertrek geladen moet hebben."
+          "ev_required_energy_kwh": "Optioneel. Alleen gebruikt als er geen SoC-sensor van de auto is gekoppeld: de energie die de auto bij vertrek geladen moet hebben."
         }
       },
       "supplier_terms": {
@@ -476,7 +476,7 @@
           "ev_control_stage": "Regelstadium",
           "ev_soc_max_age_min": "Maximale leeftijd SoC bij parkeren",
           "ev_departure_time": "Standaard vertrektijd (werkdagen)",
-          "ev_required_energy_kwh": "Benodigde energie",
+          "ev_required_energy_kwh": "Terugvalenergie (zonder SoC-sensor)",
           "ev_battery_kwh": "Netto accucapaciteit",
           "ev_min_soc": "Minimaal laadniveau",
           "ev_target_soc": "Doellaadniveau",
@@ -532,7 +532,7 @@
           "ev_control_stage": "Schaduw legt alleen vast wat de EV-regeling zou doen. Echte regeling is een aparte beslissing.",
           "ev_soc_max_age_min": "Maximale leeftijd in minuten van het accuniveau van de geparkeerde auto. Standaard 1440 (24 uur).",
           "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
-          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
+          "ev_required_energy_kwh": "Optioneel, in kWh. Alleen zonder gekoppelde SoC-sensor van de auto; anders verborgen.",
           "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
           "ev_min_soc": "Plan de accu nooit onder dit laadniveau, in %.",
           "ev_target_soc": "Het laadniveau dat bij vertrek bereikt moet zijn, in %.",
@@ -1920,6 +1920,7 @@
           "charging": "Laadt nu",
           "target_reached": "Doel bereikt",
           "fault": "Storing of blokkade",
+          "awaiting_authorization": "Wacht op autorisatie van de lader",
           "not_configured": "Niet ingesteld",
           "no_plan": "Nog geen plan"
         }

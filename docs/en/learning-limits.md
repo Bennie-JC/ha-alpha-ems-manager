@@ -78,6 +78,12 @@ measured verdict. For each closed day the ratio `lp_over_actual_plus_addback` co
 LP load with the realised base load plus the flex add-back. The block reports
 `days_requested`, `days_valid` (rows with a ratio), `ratio_mean`, `ratio_median`, the
 `tolerance` (1.0 +/- 0.05, tunable constant `DOUBLE_COUNT_TOLERANCE`), `verdict` and `reason`.
+It also reports `days_needed` (the minimum of valid days), `rejections` (counts of closed days
+without a ratio per reason: `no_actual`, `no_plan`, `immature_addback`,
+`non_positive_denominator`), `dominant_rejection` (the most frequent reason, `null` when none)
+and `provisional_verdict`: with 1 or 2 valid days the same median rule gives `consistent` or
+`suspect` as a labelled provisional reading, otherwise `null`. `verdict` and `reason` never
+change because of it; a provisional reading is diagnostics only and no control reads it.
 
 Coverage rule: a day gives a row when at least `ALIGNMENT_MIN_COVERAGE_QUARTERS` (88 of 96,
 scaled to 85 of 92 and 92 of 100 on DST days) quarters are present in both the LP series and
@@ -123,6 +129,26 @@ never an estimate.
 - `cross_check` compares only the bias of both systems over the days present in both
   (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
   delta is expected and is informational: no status is derived from its size.
+- `gap_breakdown` makes the gap between the base-load bias and the house-load bias
+  measurable (observe-only). The champion is the legacy baseline (EV removed only, so it
+  still contains boiler and airco) scaled by the bucket correction, and it is scored
+  against the base load. The block holds: `retention` (`in_memory_capped`) and
+  `retention_cap_quarters` (192); `per_quarter` (champion and legacy total of the newest 16
+  quarters still in memory, no actuals) with `per_quarter_total` (how many quarters are
+  in memory, up to the cap); `per_day` (one entry per stored alignment day, up to 7:
+  `champion_kwh`, `lp_load_kwh`, `addback_kwh`, `actual_base_kwh`, `bias_pct` and
+  `quarters_skipped`; `champion_kwh` is `null` once the quarter left the store);
+  `counters` (the learner buckets `buckets`, `at_clamp_low`, `at_clamp_high`, `immature`
+  below `min_samples`, plus `quarters_skipped_total`); and `delta_pct_points` (mean
+  `per_day` bias minus the house-load `b_bias_pct` of `cross_check`, `null` when either
+  is missing).
+- `shadow_base_native` scores a second, base-load-native issued series (observe-only,
+  it never feeds the plan). Per quarter it is the issued legacy load minus the mean of
+  each classified flexible role, floored at 0, recorded at issue time inside the load
+  alignment state so it survives a restart. It reports `days`, `bias_pct` and
+  `mae_kwh_per_day` against the actual base load over at most 7 closed days, with the
+  champion's figures from the same days under `champion`. A day without a complete
+  shadow series (or without flexible roles) is left out.
 
 The block is read-only and changes no setting; it never touches the inverter's own 10 %
 discharge cutoff or the reserve.
