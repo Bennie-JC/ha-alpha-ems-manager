@@ -1856,6 +1856,7 @@
           "charge_cheap_vs_future": "Laden: de prijs is laag ten opzichte van de verwachte toekomstige waarde",
           "charge_pv_surplus": "Laden met overtollige zonnestroom",
           "discharge_high_price": "Ontladen: de prijs is hoger dan de waarde van de opgeslagen energie",
+          "self_consume_flat_price": "Ontladen voor eigen verbruik: de prijs is vlak, dus geen financieel voordeel",
           "hold_value_above_price": "Vasthouden: opgeslagen energie is meer waard dan de huidige prijs",
           "hold_no_spread": "Vasthouden: geen zinvol prijsverschil",
           "curtail_negative_price": "Zonnestroom begrenzen: de terugleverprijs is negatief",
