@@ -350,6 +350,31 @@ def test_device_constant_is_used():
     assert easee_write.SKIPPED == "skipped"
 
 
+# -- unload: the stage gate ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {k: v for k, v in _easee_options().items() if k != CONF_EV_CONTROL_STAGE},
+        _easee_options(ev_control_stage="shadow"),
+        _easee_options(ev_control_enabled=False),
+    ],
+    ids=["default_stage", "shadow_stage", "control_disabled"],
+)
+async def test_unload_in_shadow_sends_nothing(
+    hass, setup_integration, monkeypatch, options
+):
+    from .test_ev_write_site import run_real_unload
+
+    calls, coordinator, result = await run_real_unload(
+        hass, setup_integration, monkeypatch, options=options
+    )
+    assert result is True
+    assert calls == []
+    assert coordinator.ems_shadow.ev_write.last_written == (10.0, 10.0, 10.0)
+
+
 def test_session_decision_in_shadow_sends_nothing():
     from types import SimpleNamespace
 

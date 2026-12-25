@@ -172,6 +172,15 @@ Ze zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van
   de vorige. Een mislukte aanroep wordt gelogd en nooit herhaald. Is de terugmelding niet
   beschikbaar, dan wordt er niets geschreven.
+- **Uitladen wist de limiet (best effort).** Bij het uitladen van de integratie (stop,
+  herstart van de integratie, upgrade) probeert Alpha EMS, als het een limiet naar de
+  Easee-lader schreef, die eenmalig binnen 5 seconden te wissen, zodat de auto niet gedrosseld
+  blijft tot de limiet verloopt. Alle gewone poorten gelden (live-stadium, regeling aan,
+  actieve modus, automatische eigenaar) en het uitladen wordt nooit geblokkeerd of
+  mislukt erdoor. Het generieke laderpad wordt zo niet gewist.
+- **Na een crash of herstart.** Een geschreven limiet verloopt op de lader na 30 minuten.
+  Een teruggezet item jonger dan 30 minuten blijft zonder schrijfactie bewaard; een ouder
+  item wordt weggegooid. Een teruggezet item wordt nooit geschreven bij het opstarten.
 
 ---
 

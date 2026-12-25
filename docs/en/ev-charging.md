@@ -166,6 +166,14 @@ They are unknown while planning is off. Example cards are on the
 - **Writes on change only.** A value is sent only when it differs from the last one sent.
   A failing call is logged and never retried. When the read-back is unavailable, nothing is
   written.
+- **Unload clears the limit (best effort).** When the integration is unloaded (stop,
+  reload, upgrade) and Alpha EMS wrote a limit to the Easee charger, it tries once, within
+  5 seconds, to clear it, so the car is not throttled until the limit expires. It follows
+  every normal gate (live stage, control enabled, active mode, automatic owner) and never
+  blocks or fails the unload. The generic charger path is not cleared this way.
+- **After a crash or restart.** A written limit expires on the charger after 30 minutes.
+  A restored entry younger than 30 minutes is kept without any write; an older one is
+  dropped. A restored entry is never written at startup.
 
 ---
 

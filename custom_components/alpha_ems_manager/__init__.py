@@ -78,6 +78,7 @@ from .ems_restart_marker_store import (
     async_load_reload_reason,
     async_save_reload_reason,
 )
+from .ems_runner import async_clear_ev_limit_on_unload
 from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
@@ -913,6 +914,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
                 hass.data.setdefault(PENDING_BOILER_RELEASE_KEY, {})[entry.entry_id] = (
                     boiler_record
                 )
+        # Best effort and bounded: clear the Easee limit the EMS last wrote.
+        await async_clear_ev_limit_on_unload(coordinator)
         # Cheap insurance. Recent cores register this themselves, but on the
         # declared minimum a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
