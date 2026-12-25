@@ -229,6 +229,7 @@ from .ems.forecast.device_demand_resolve import (
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
+from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.load_components import (
     BOILER_OK,
     FALLBACK_NO_HEATING,
@@ -434,6 +435,7 @@ from .ems_bridge import (
     usage_ratio_for,
 )
 from .ems_history import (
+    FixedSeriesForecaster,
     add_back_flexible,
     base_quarter_kwh,
     corrected_pv_series,
@@ -2322,6 +2324,56 @@ def _record_alignment(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
+def _skip_immature_addback(
+    coordinator: Any,
+    state: dict[str, Any],
+    base: ForecastSeries,
+    lifted: ForecastSeries,
+    tz: Any,
+) -> ForecastSeries:
+    """Keep the add-back only for quarters whose learner bucket is mature.
+
+    An immature bucket returns the uncorrected legacy total, which still
+    contains the flexible roles; adding their mean again would count them
+    twice. Mature quarters keep ``lifted`` exactly. The skipped quarters and
+    kWh of this plan go to ``coordinator._ems_addback_skipped`` (and, per day,
+    to the persistent counter).
+    """
+    learner = BiasCorrectedLoadForecaster.from_state(
+        state, FixedSeriesForecaster(None), min_samples=8
+    )
+    step = timedelta(minutes=base.step_minutes)
+    keep = [
+        learner.is_mature((base.start + i * step).astimezone(tz))
+        for i in range(len(base.p50))
+    ]
+    skipped: dict[str, float] = {}
+    for i, mature in enumerate(keep):
+        if not mature:
+            key = (base.start + i * step).astimezone(UTC).isoformat()
+            skipped[key] = lifted.p50[i] - base.p50[i]
+
+    def _pick(raw: Sequence[float], up: Sequence[float]) -> tuple[float, ...]:
+        return tuple(u if m else r for r, u, m in zip(raw, up, keep, strict=True))
+
+    coordinator._ems_addback_skipped = skipped
+    try:
+        # Imported here: ems_runtime imports this module at load time.
+        from .ems_runtime.learned import record_addback_skipped
+
+        record_addback_skipped(coordinator, skipped)
+    except Exception as err:
+        _LOGGER.debug("EMS add-back skip not recorded (%s)", err)
+    if not skipped:
+        return lifted
+    return replace(
+        lifted,
+        p10=_pick(base.p10, lifted.p10),
+        p50=_pick(base.p50, lifted.p50),
+        p90=_pick(base.p90, lifted.p90),
+    )
+
+
 def _load_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
@@ -2360,7 +2412,13 @@ def _load_series_unscaled(
             # as an LP asset plus a base model the airco is never added back;
             # the add-back below skips every modelled role either way.
             if choice.variant != VARIANT_AIRCO_BASE or flex - {"airco"}:
-                learned = _add_back(coordinator, learned, flex, view.tz)
+                learned = _skip_immature_addback(
+                    coordinator,
+                    state,
+                    learned_base,
+                    _add_back(coordinator, learned, flex, view.tz),
+                    view.tz,
+                )
         _record_alignment(coordinator, learned_base, learned, flex, view.tz)
     except Exception as err:
         _LOGGER.warning(
