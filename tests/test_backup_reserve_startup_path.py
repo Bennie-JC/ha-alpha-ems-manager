@@ -1335,6 +1335,7 @@ async def test_released_stored_hold_can_be_reasserted_in_reserved_slot(
     s.coord.config = _Cfg(s.coord.config)
     s.coord.lp_plan_view = lambda: None
     s.coord._read_soc_percent = lambda: 90.0
+    s.coord.holding_benefit = {"benefit_eur": 0.5}  # known: the hold gate passes
     until = later + timedelta(hours=1, minutes=30)
     with (
         patch.object(coord_mod, "lp_series_rows", lambda *a: [_ROW]),
