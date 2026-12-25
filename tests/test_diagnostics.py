@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.forecast.backtest import REASON_FEW_DAYS
 
 from .conftest import BATTERY_POWER, GRID_POWER, HOUSE_LOAD
 
@@ -1494,6 +1495,11 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
     for key, value in {**entry.data, **entry.options}.items():
         if isinstance(value, str):
             allowed[f"options.{key}"] = {value}
+    # Documented: the backtest comparison reason is a fixed code constant that
+    # happens to contain a digit run ("fewer_than_14_scored_days").
+    allowed["forecast_history.provenance.load_backtest.comparison.reason"] = {
+        REASON_FEW_DAYS
+    }
     # Documented: the sourced warranty terms of the wear resolver cite the public
     # vendor warranty document (a constant of the code base, not user data).
     for name, term in const.WARRANTY_TERMS.items():
