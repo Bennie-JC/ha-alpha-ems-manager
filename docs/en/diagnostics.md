@@ -447,6 +447,10 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 
 `last_7_days` is a 7 CALENDAR date window ending at the newest sealed day: a date without a row is a gap and is not counted. A figure that no day can give is `null`, never 0.
 
+Each scope also has `window`: the first and last date counted, as `YYYY-MM-DD/YYYY-MM-DD` (`null` without days).
+
+The top-level `savings_definitions` block lists every savings figure of the sensors and of `finance_days` in `figures`, each with `level` (one of `realised_cash`, `realised_incl_stored_value`, `after_wear`, also listed in `levels`), `days`, `window` and `value`. It reads the existing readers and computes nothing new; see [Economics](economics.md).
+
 `finance_days.baseline_meter_basis_by_day` maps each sealed day to the meter basis of its no-battery baseline: `p1` (the P1 meter) for days sealed after the change, `null` for earlier days.
 
 `finance_days.recurring_faults` flags execution fault causes that come back:

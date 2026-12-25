@@ -132,6 +132,7 @@ async def test_diagnostics_report_every_documented_section(
         "plan_meta",
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
+        "savings_definitions",
         # Most recent charge cycles with their settled net yield (display only).
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
@@ -4406,6 +4407,45 @@ def test_diagnostics_finance_days_rows() -> None:
     assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
     assert block["return_levels"]["day"]["realised_cost_eur"] == 4.0
+    json.dumps(block)
+
+
+def test_diagnostics_savings_definitions_block_key_set() -> None:
+    """One block lists every savings figure with level, days and window."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _savings_definitions_block,
+    )
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    block = _savings_definitions_block(coord, _finance_days_block(coord))
+    assert set(block) == {"levels", "figures"}
+    assert block["levels"] == [
+        "realised_cash",
+        "realised_incl_stored_value",
+        "after_wear",
+    ]
+    assert set(block["figures"]) == {
+        "sensor_savings_vs_no_battery",
+        "sensor_savings_vs_self_consumption",
+        "sensor_net_return_after_wear",
+        "return_levels_day_realised_saving",
+        "return_levels_last_7_days_realised_saving",
+        "return_levels_month_realised_saving",
+        "finance_days_month_net_result",
+    }
+    for entry in block["figures"].values():
+        assert set(entry) == {"level", "days", "window", "value"}
+        assert entry["level"] in block["levels"]
+    figures = block["figures"]
+    assert figures["sensor_net_return_after_wear"]["level"] == "after_wear"
+    assert figures["return_levels_day_realised_saving"]["window"] == (
+        "2027-01-05/2027-01-05"
+    )
+    assert figures["finance_days_month_net_result"]["window"] == "2027-01"
     json.dumps(block)
 
 

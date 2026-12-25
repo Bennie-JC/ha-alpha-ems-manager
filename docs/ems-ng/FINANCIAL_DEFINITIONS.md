@@ -30,6 +30,13 @@ never replaced by a guess or a zero.
 | `benefit_eur` (plan decision card, label "Benefit (estimate)") | model estimate of the plan, not a realised figure | included | terminal value included |
 | `_day_benefit_eur` (coordinator, no dashboard label) | realised cash comparator of a day | not subtracted | not included |
 
+Each of the first three carries a `level` attribute: `realised_cash`,
+`realised_incl_stored_value` and `after_wear` respectively. The window of each is
+`period` over `sealed_days`; the `finance_days` aggregate `net_result_eur`
+(`realised_incl_stored_value`) covers its aggregate period, and
+`return_levels.realised_saving_eur` (`realised_cash`) its scope `window`. The
+diagnostics block `savings_definitions` lists them with `days` and `window`.
+
 Read `savings_vs_no_battery` as the gross figure and `net_return_after_wear`
 as the net one beside it; the two differ by the wear.
 

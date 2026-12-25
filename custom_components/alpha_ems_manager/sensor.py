@@ -303,6 +303,7 @@ from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
+    SAVINGS_LEVEL_AFTER_WEAR,
     _applied_wear_rate_now,
     battery_efficiency,
     device_investments,
@@ -3357,6 +3358,7 @@ def _net_return_after_wear_attributes(
         "import_saving_eur": parts.get("import_saving_eur"),
         "export_gain_eur": parts.get("export_gain_eur"),
         "wear_eur": parts.get("wear_eur"),
+        "level": SAVINGS_LEVEL_AFTER_WEAR,
         "sealed_days": len(days),
         "period": result.period,
     }

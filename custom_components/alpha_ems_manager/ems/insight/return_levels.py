@@ -54,7 +54,7 @@ def _empty(reason: str) -> dict[str, Any]:
     for name, _ in _LEVELS:
         block[f"{name}_cost_eur"] = None
         block[f"{name}_saving_eur"] = None
-    block.update(plan_gap_eur=None, days=0, complete_days=0, reason=reason)
+    block.update(plan_gap_eur=None, days=0, complete_days=0, window=None, reason=reason)
     return block
 
 
@@ -63,6 +63,10 @@ def _scope(days: list[FinanceDay]) -> dict[str, Any]:
         return _empty("no sealed finance day in this scope")
     block = _empty("")
     block["days"] = len(days)
+    dates = sorted(p for p in map(_date, days) if p is not None)
+    block["window"] = (
+        f"{dates[0].isoformat()}/{dates[-1].isoformat()}" if dates else None
+    )
     missing: list[str] = []
     for name, attr in _LEVELS:
         costs = savings = 0.0
