@@ -236,6 +236,8 @@ from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.ev.plan_view import SOC_FALLBACK_CODES as EV_SOC_FALLBACK_CODES
+from .ems.ev.plan_view import STATUS_NO_PLAN as EV_STATUS_NO_PLAN
+from .ems.ev.plan_view import STATUS_NOT_CONFIGURED as EV_STATUS_NOT_CONFIGURED
 from .ems.ev.plan_view import STATUS_STATES as EV_STATUS_STATES
 from .ems.ev.plan_view import derive_status as ev_derive_status
 from .ems.execution.decision import QuarterDecision, signed_power_kw
@@ -2386,6 +2388,11 @@ def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     return None
 
 
+REASON_NOT_CONFIGURED = "not_configured"
+#: The same code ev_decision_reason names while planning is on without a plan.
+REASON_NO_EV_PLAN = "no_ev_plan"
+
+
 def _ev_status_parts(coordinator: AlphaEmsCoordinator) -> tuple[str | None, str | None]:
     """The combined EV state and reason code from the view and last write result."""
     result = getattr(
@@ -2393,15 +2400,27 @@ def _ev_status_parts(coordinator: AlphaEmsCoordinator) -> tuple[str | None, str 
         "last_result",
         None,
     )
+    view = _ev_view(coordinator)
+    if view is None:
+        # Never ``unknown``: without a view the state says why there is none.
+        # Planning off is an install without an EV (like ev_decision_reason's
+        # ``disabled``); planning on means no plan yet or a failed EV cycle.
+        if entry_options(coordinator).get(CONF_EV_PLANNING_ENABLED, False) is True:
+            return EV_STATUS_NO_PLAN, REASON_NO_EV_PLAN
+        return EV_STATUS_NOT_CONFIGURED, REASON_NOT_CONFIGURED
     return ev_derive_status(
-        _ev_view(coordinator),
+        view,
         getattr(result, "status", None),
         getattr(result, "detail", None),
     )
 
 
 def _ev_status_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """Return the combined EV state; ``None`` while there is no plan view."""
+    """Return the combined EV state; never ``None``.
+
+    Without a plan view: ``not_configured`` when EV planning is off, ``no_plan``
+    while planning is on (first cycle after a restart, or a failed EV cycle).
+    """
     return _ev_status_parts(coordinator)[0]
 
 
@@ -2410,7 +2429,7 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     reason = _ev_status_parts(coordinator)[1]
     view = _ev_view(coordinator)
     if view is None:
-        return _with_value_reason(coordinator, SENSOR_EV_STATUS, {}, _ev_status_value)
+        return {"reason": reason, "soc_fallback": False}
     attrs: dict[str, Any] = {
         "reason": reason,
         "soc_fallback": reason in EV_SOC_FALLBACK_CODES,

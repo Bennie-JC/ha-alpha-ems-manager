@@ -78,6 +78,12 @@ STATUS_PLANNED = "planned"
 STATUS_CHARGING = "charging"
 STATUS_TARGET_REACHED = "target_reached"
 STATUS_FAULT = "fault"
+#: EV planning is off (no EV or charger configured): a defined state, never
+#: ``unknown``; the sensor sets it, ``derive_status`` stays view based.
+STATUS_NOT_CONFIGURED = "not_configured"
+#: EV planning is on but this cycle has no plan view yet (the first cycle after
+#: a restart, or an EV shadow cycle that failed): also never ``unknown``.
+STATUS_NO_PLAN = "no_plan"
 STATUS_STATES: tuple[str, ...] = (
     STATUS_NO_CAR,
     STATUS_WAITING,
@@ -85,6 +91,8 @@ STATUS_STATES: tuple[str, ...] = (
     STATUS_CHARGING,
     STATUS_TARGET_REACHED,
     STATUS_FAULT,
+    STATUS_NOT_CONFIGURED,
+    STATUS_NO_PLAN,
 )
 #: Raw reason codes that mean the plan rests on the minimum-target fallback
 #: because the car's SoC is stale, missing or implausible.

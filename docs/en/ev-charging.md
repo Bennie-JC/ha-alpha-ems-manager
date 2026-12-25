@@ -142,9 +142,11 @@ One more sensor combines them: `sensor.alpha_ems_ev_status` shows `no_car`, `wai
 `planned`, `charging`, `target_reached` or `fault`, with the planned start, expected end,
 energy needed and expected cost as attributes. A fault carries its reason, including the
 fallback to the minimum target when the car's SoC cannot be read. In `shadow` mode it
-shows the plan only and makes no service call.
+shows the plan only and makes no service call. It is never unknown: it shows
+`not_configured` while planning is off and `no_plan` while planning is on but there is no
+plan yet (the first cycle after a restart, or an EV planning cycle that failed).
 
-They are unknown while planning is off. Example cards are on the
+The other EV plan sensors are unknown while planning is off. Example cards are on the
 [dashboard page](dashboard.md).
 
 ---

@@ -198,7 +198,14 @@ async def test_full_setup_keeps_entities_and_learned_data(
             continue
         assert any(
             registry.async_get_entity_id(platform, DOMAIN, unique_id) == entity_id
-            for platform in ("sensor", "select", "binary_sensor", "switch")
+            for platform in (
+                "sensor",
+                "select",
+                "binary_sensor",
+                "switch",
+                "number",
+                "time",
+            )
         )
         assert hass.states.get(entity_id) is not None
     ours = {

@@ -51,6 +51,7 @@ def _ours(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
 
 DASHBOARD_EV_SUFFIXES = {
     "ev_decision_reason",
+    "ev_status",
     "ev_charge_now",
     "ev_target_soc",
     "ev_departure_time",
@@ -196,6 +197,9 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
                 continue
             if unique_id.endswith("ev_decision_reason"):
                 expected = "disabled"
+            if unique_id.endswith("ev_status"):
+                # Never unknown on an install without an EV (#3952).
+                expected = "not_configured"
             if unique_id.endswith("ev_target_soc"):
                 expected = "80.0"  # the default target, shown without planning
             if unique_id.endswith("ev_departure_time"):
@@ -391,3 +395,31 @@ async def test_restart_restores_without_writing_and_drops_expired(
     assert (state.last_written == 10.0) is restored
     assert (state.last_written is None) is (not restored)
     assert calls == []
+
+
+async def test_no_ev_sensor_is_unknown_or_unavailable_after_upgrade_and_restart(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    """An install without an EV never shows an unknown or unavailable EV entity.
+
+    ``stored`` is an upgraded entry without any EV option. Set it up, then
+    reload it (a restart rebuilds the coordinator) and check every EV entity,
+    notably the EV status sensor (#3952), which must say ``not_configured``.
+    """
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(stored.entry_id)
+    await hass.async_block_till_done()
+
+    ev_entities = {
+        entity_id: unique_id
+        for entity_id, unique_id in _ours(hass, stored).items()
+        if _is_ev(unique_id)
+    }
+    assert any(u.endswith("_ev_status") for u in ev_entities.values())
+    for entity_id in ev_entities:
+        state = hass.states.get(entity_id)
+        assert state is not None, entity_id
+        assert state.state not in ("unknown", "unavailable"), entity_id
+        if entity_id == "sensor.alpha_ems_ev_status":
+            assert state.state == "not_configured"

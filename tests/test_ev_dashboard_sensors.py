@@ -225,7 +225,9 @@ def test_status_sensor_reaches_each_of_the_six_states():
         assert sensor_module._ev_status_value(coord) == state, name
         assert sensor_module._ev_status_attributes(coord)["reason"] == reason, name
         seen.add(state)
-    assert seen == set(STATUS_STATES)
+    # The two states without a view are covered below: not_configured
+    # (planning off) and no_plan (planning on, no view yet).
+    assert seen == set(STATUS_STATES) - {"not_configured", "no_plan"}
 
 
 async def test_status_sensor_through_the_real_sensor_entity(hass, setup_integration):
@@ -244,8 +246,9 @@ async def test_status_sensor_through_the_real_sensor_entity(hass, setup_integrat
     coord.async_update_listeners()
     await hass.async_block_till_done()
     current = hass.states.get(STATUS_ID)
-    assert current.state == "unknown"
-    assert current.attributes["unavailable_reason"] in {"not_configured", "not_planned"}
+    # EV planning is off in this setup: a defined state, never unknown.
+    assert current.state == "not_configured"
+    assert current.attributes["reason"] == "not_configured"
 
 
 async def test_status_sensor_attributes_start_end_energy_cost(hass, setup_integration):
@@ -329,3 +332,85 @@ def test_dashboard_has_the_ev_status_card():
         for e in card.get("entities", [])
     ]
     assert "sensor.x_ev_status" in entities
+
+
+def test_status_without_a_view_is_never_unknown():
+    """Planning off is not_configured; planning on without a view is no_plan."""
+    off = _coordinator(None, ev_planning=False)
+    assert sensor_module._ev_status_value(off) == "not_configured"
+    assert sensor_module._ev_status_attributes(off)["reason"] == "not_configured"
+    on = _coordinator(None, ev_planning=True)
+    assert sensor_module._ev_status_value(on) == "no_plan"
+    assert sensor_module._ev_status_attributes(on) == {
+        "reason": "no_ev_plan",
+        "soc_fallback": False,
+    }
+    # A view always wins over the option.
+    view = _status_view("waiting", detail="below_min")
+    assert sensor_module._ev_status_value(_coordinator(view, False)) == "waiting"
+
+
+async def _setup_with_ev_planning(hass, entry):
+    from homeassistant.config_entries import ConfigEntryState
+
+    from .conftest import TEST_TIMEZONE
+
+    await hass.config.async_set_time_zone(TEST_TIMEZONE)
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, "ev_planning_enabled": True}
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options["ev_planning_enabled"] is True
+
+
+async def _status_after_refresh(hass, coord):
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    return hass.states.get(STATUS_ID)
+
+
+async def test_status_with_planning_on_and_no_view_survives_a_reload(
+    hass, mock_config_entry, source_entities
+):
+    """Planning on, no plan view: no_plan on the entity, also after a reload."""
+    await _setup_with_ev_planning(hass, mock_config_entry)
+    first = mock_config_entry.runtime_data
+    first.ems_shadow.ev_view = None
+    current = await _status_after_refresh(hass, first)
+    assert current.state == "no_plan"
+    assert current.attributes["reason"] == "no_ev_plan"
+
+    # A reload rebuilds the coordinator and the runner (a restart).
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    rebuilt = mock_config_entry.runtime_data
+    assert rebuilt is not first
+    current = hass.states.get(STATUS_ID)
+    assert current.state not in ("unknown", "unavailable")
+    rebuilt.ems_shadow.ev_view = None
+    current = await _status_after_refresh(hass, rebuilt)
+    assert current.state == "no_plan"
+
+
+async def test_a_failing_ev_shadow_cycle_shows_no_plan(
+    hass, mock_config_entry, source_entities, monkeypatch
+):
+    """The runner clears the view when its EV cycle raises; the entity says so."""
+    await _setup_with_ev_planning(hass, mock_config_entry)
+    coord = mock_config_entry.runtime_data
+    runner = coord.ems_shadow
+    runner.ev_view = _status_view("waiting", detail="below_min")
+    assert (await _status_after_refresh(hass, coord)).state == "waiting"
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("ev plan failed")
+
+    monkeypatch.setattr(runner, "_ev_device_plan", _boom)
+    runner._record_device_plans(coord, START, None)
+    assert runner.ev_view is None
+    current = await _status_after_refresh(hass, coord)
+    assert current.state == "no_plan"
+    assert current.attributes["reason"] == "no_ev_plan"
