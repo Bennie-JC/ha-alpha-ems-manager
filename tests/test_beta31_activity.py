@@ -1390,3 +1390,94 @@ def test_a_plan_that_never_started_is_cancelled_without_figures() -> None:
     assert entry is not None
     assert entry.kind == ECONOMIC_EVENT_CANCELLED
     assert "kWh" not in entry.message
+
+
+# ===========================================================================
+# stale stop reason: the sensor wiring that fills ``stop_run_id``
+# ===========================================================================
+
+
+def _sensor_view(
+    *,
+    run_id: str,
+    stop_reason: str | None,
+    last_ended: dict | None,
+    window_end: datetime,
+    state: str = "running",
+):
+    """Return ``_execution_view`` of a coordinator report, as the sensor does."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.sensor import _execution_view
+
+    report = {
+        "intent": EXECUTION_INTENT_GRID_CHARGE,
+        "purpose": ECONOMIC_ACTION_CHARGE,
+        "state": state,
+        "window_start": NOW.isoformat(),
+        "window_end": window_end.isoformat(),
+        "target": {"battery_target_kwh": 2.22},
+        "progress": {"battery_realized_kwh": 2.22},
+        "power": {"executed": True},
+        "result": {"stop_reason": stop_reason},
+        "carried": {"run": {"run_id": run_id}, "last_ended": last_ended},
+    }
+    coordinator = SimpleNamespace(
+        data={"control": {"execution": report}}, activation_confirmed=False
+    )
+    return _execution_view(coordinator)
+
+
+def test_the_sensor_names_the_run_a_matching_last_ended_reason_belongs_to() -> None:
+    end = NOW + 4 * QUARTER
+    ended = {"reason": EXECUTION_STOP_TARGET_REACHED, "run_id": "run-1"}
+    view = _sensor_view(
+        run_id="run-2",
+        stop_reason=EXECUTION_STOP_TARGET_REACHED,
+        last_ended=ended,
+        window_end=end,
+    )
+    assert view is not None and view.stop_run_id == "run-1"
+
+
+@pytest.mark.parametrize(
+    "last_ended",
+    [
+        None,
+        {"reason": EXECUTION_STOP_PLAN_REPLACED, "run_id": "run-1"},
+    ],
+)
+def test_the_sensor_names_no_run_without_a_matching_last_ended(
+    last_ended: dict | None,
+) -> None:
+    view = _sensor_view(
+        run_id="run-2",
+        stop_reason=EXECUTION_STOP_TARGET_REACHED,
+        last_ended=last_ended,
+        window_end=NOW + 4 * QUARTER,
+    )
+    assert view is not None and view.stop_run_id is None
+
+
+def test_a_stale_reason_from_the_sensor_report_does_not_finish_the_new_run() -> None:
+    """End to end: sensor view of run-2 carrying run-1's reason -> no Finished."""
+    end = NOW + 4 * QUARTER
+    run = run_at(start=NOW + QUARTER, end=end)
+    ended = {"reason": EXECUTION_STOP_TARGET_REACHED, "run_id": "run-1"}
+    started = dispatch(end=end, activation_confirmed=True)
+    stale = _sensor_view(
+        run_id="run-2",
+        stop_reason=EXECUTION_STOP_TARGET_REACHED,
+        last_ended=ended,
+        window_end=end,
+        # Not running: only the run id can tell this reason is run-1's.
+        state="idle",
+    )
+    lines = feed(
+        [
+            (NOW, (run,), None),
+            (NOW + QUARTER, (run,), started),
+            (NOW + 2 * QUARTER, (run,), stale),
+        ]
+    )
+    assert ECONOMIC_EVENT_FINISHED not in [kind for kind, _ in lines], lines
