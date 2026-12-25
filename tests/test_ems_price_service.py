@@ -238,8 +238,10 @@ async def test_primary_wins_and_is_stored_with_fetched_at() -> None:
     client = FakeClient({"nordpool": OK, "energy-charts": OK})
     now = _local(13).astimezone(UTC)
     status = await svc.PriceService(store, client).async_refresh(now)
-    assert status.http_calls == 2  # one per missing day, no fallback fetched
-    assert all("nordpool" in url for url, _ in client.calls)
+    # One per missing day; the second source is fetched once for the check only
+    # (the second day is held back by its minimum interval).
+    assert status.http_calls == 3
+    assert [u for u, _ in client.calls if "nordpool" not in u].__len__() == 1
     assert store.days[TODAY][0].source == "nordpool"
     assert store.days[TODAY][1] == now
     assert status.failures == 0
@@ -692,7 +694,8 @@ async def test_no_recheck_without_the_flag_or_with_a_missing_day() -> None:
     partial = _CorrectingStore((TODAY,))
     client = FakeClient({"nordpool": OK})
     await svc.PriceService(partial, client).async_refresh(_local(14), recheck=True)
-    assert len(client.calls) == 1  # only the missing day, not a recheck of today
+    # only the missing day (plus its one cross-check), not a recheck of today
+    assert len([c for c in client.calls if "nordpool" in c[0]]) == 1
 
 
 async def test_failed_recheck_keeps_the_day_and_counts_no_failure() -> None:
@@ -703,3 +706,130 @@ async def test_failed_recheck_keeps_the_day_and_counts_no_failure() -> None:
     assert set(store.days) == {TODAY, TOMORROW}
     assert status.failures == 0
     assert status.all_sources_down is False
+
+
+# --- second-source plausibility check -----------------------------------------
+
+DEVIATING = json.dumps({"complete": True, "price": 0.9})
+
+
+def _deviating_parsers(monkeypatch: pytest.MonkeyPatch) -> None:
+    def parse(document: Any, day: date, *args: Any) -> PriceDay:
+        data = json.loads(document) if isinstance(document, str) else document
+        price = data.get("price", 0.1)
+        return PriceDay(
+            day,
+            "energycharts",
+            tuple((q, price) for q in market_day_quarters(day)),
+            data["complete"],
+        )
+
+    monkeypatch.setattr(svc, "parse_energycharts", parse)
+
+
+def _service(store, client) -> svc.PriceService:
+    return svc.PriceService(store, client)
+
+
+async def test_cross_check_fills_last_plausibility_ok_and_deviating(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        price_source_diagnostics,
+    )
+
+    _deviating_parsers(monkeypatch)
+    now = _local(13)
+    for body, expected in ((OK, "ok"), (DEVIATING, "deviation")):
+        store = FakeStore((TOMORROW,))
+        client = FakeClient({"nordpool": OK, "energy-charts": body})
+        status = await _service(store, client).async_refresh(now)
+        assert status.days[0].plausibility == expected
+        assert status.last_plausibility.status == expected
+        assert status.last_plausibility.compared_with == "energycharts"
+        assert status.last_plausibility.checked_at == now
+        days = list(store.days)
+        block = price_source_diagnostics(
+            status,
+            SimpleNamespace(days=lambda d=days: d, fetched_at=lambda _d: None),
+            sources=("nordpool", "energycharts"),
+        )
+        assert block["last_plausibility"] == expected
+        assert block["plausibility_compared_with"] == "energycharts"
+        assert block["plausibility_checked_at"] is not None
+
+
+async def test_cross_check_runs_once_per_stored_day_and_survives_restart() -> None:
+    store = FakeStore()
+    client = FakeClient({"nordpool": OK, "energy-charts": OK})
+    service = _service(store, client)
+    first = await service.async_refresh(_local(13))
+    ec = lambda: len([c for c in client.calls if "energy-charts" in c[0]])  # noqa: E731
+    assert ec() == 1  # today only; tomorrow held back by the minimum interval
+    second = await service.async_refresh(_local(13, 5))
+    assert ec() == 1  # both days stored: no retry for tomorrow's skipped check
+    await service.async_refresh(_local(14), recheck=True)
+    await service.async_refresh(_local(14, 30))
+    assert ec() == 1  # recheck and a complete store: nothing further
+    restarted = _service(store, client)
+    await restarted.async_refresh(_local(15))
+    assert ec() == 1
+    assert restarted._last_plausibility is None
+    assert first.last_plausibility is not None
+    # carried on a refresh that stores nothing
+    assert second.last_plausibility is not None
+
+
+async def test_cross_check_honours_min_interval() -> None:
+    store = FakeStore((TOMORROW,))
+    client = FakeClient({"nordpool": OK, "energy-charts": OK})
+    service = _service(store, client)
+    service._last_request["energycharts"] = _local(13)
+    status = await service.async_refresh(_local(13, 0))
+    assert [c for c in client.calls if "energy-charts" in c[0]] == []
+    assert status.days[0].plausibility == "unchecked"
+    assert status.last_plausibility is None
+
+
+async def test_cross_check_never_changes_stored_prices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _deviating_parsers(monkeypatch)
+    now = _local(13)
+    with_check = FakeStore()
+    await _service(
+        with_check, FakeClient({"nordpool": OK, "energy-charts": DEVIATING})
+    ).async_refresh(now)
+    without = FakeStore()
+    await _service(without, FakeClient({"nordpool": OK})).async_refresh(now)
+    assert with_check.days == without.days
+    assert with_check.days[TODAY][0].source == "nordpool"
+    assert with_check.days[TODAY][0].prices[0][1] == 0.1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        FetchResult(ok=True, body="", status=200),
+        FetchResult(ok=True, status=404),
+        "not json",
+        json.dumps({"complete": False}),
+    ],
+)
+async def test_cross_check_failure_is_health_only(answer) -> None:
+    store = FakeStore((TOMORROW,))
+    client = FakeClient({"nordpool": OK, "energy-charts": answer})
+    service = _service(store, client)
+    status = await service.async_refresh(_local(13))
+    assert store.days[TODAY][0].source == "nordpool"
+    assert store.days[TODAY][0].prices[0][1] == 0.1
+    assert service._failures == 0
+    assert status.failures == 0
+    assert status.errors == ()
+    assert status.days[0].plausibility == "unchecked"
+    assert status.last_plausibility is None
+    health = {h.source: h for h in service.source_health}
+    assert health["nordpool"].consecutive_failures == 0
+    if answer is None or answer == "not json" or isinstance(answer, str):
+        assert health["energycharts"].consecutive_failures == 1

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.103]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md). Published as a full release (Latest) with the `release.yml` default.
+
+### Changed
+
+- Decision reason: at a flat price the decision reason is now `self_consume_flat_price` instead of `discharge_high_price`. Automations that match `discharge_high_price` may now see `self_consume_flat_price` (#4055).
+- Load forecast: Dutch public holidays (for example 25-12, 26-12 and 1-1) now use the weekend day type, and diagnostics show the chosen day type and its reason (`day_type_reason`) (#4057).
+
+### Added
+
+- Diagnostics: the peak battery discharge power in the 60 s after a backup-reserve write is recorded in `post_write_peak` and flagged above the discharge ceiling. It is observe-only and writes no register (#4056).
+
 ## [1.0.0-beta.102]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.102.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.102.md). Published as a full release (Latest) with the new `release.yml` default.

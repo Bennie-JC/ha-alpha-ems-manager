@@ -454,7 +454,13 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 | --- | --- |
 | `theoretical_cost_eur`, `achievable_cost_eur`, `realised_cost_eur` | Opgetelde kosten van dat niveau over de dagen van het bereik. |
 | `theoretical_saving_eur`, `achievable_saving_eur`, `realised_saving_eur` | Basislijn min die kosten, opgeteld over de dagen die beide hebben. |
+| `saving_vs_no_battery_eur`, `saving_vs_plain_self_consumption_eur` | Twee aparte besparingen over dezelfde dagen: de opgeslagen `cash_saving_eur` (tegen geen batterij, een geldbesparing op de huisbelasting) en `plain_self_consumption_cost_eur` min `actual_net_cost_eur` (tegen gewoon eigen verbruik, een rendement). Een geldniveau wordt nooit van een rendement afgetrokken. `null` als geen dag beide heeft. |
+| `saving_days_used`, `saving_days_excluded` | Datums die voor beide besparingen zijn gebruikt, en de uitgesloten dagen als `{date, reasons}` (bijvoorbeeld `cash_saving_eur missing`). |
 | `plan_gap_eur` | Gerealiseerde min haalbare kosten: wat de uitvoering verloor tegenover het uitgegeven plan. |
+| `baseline` | Basis-id van de besparing per periode: `plain_self_consumption`. |
+| `level` | Besparingsniveau van `realised_saving_eur`: `realised_cash`. |
+| `wear_included` | `true`: slijtage zit in de besparing van de periode. |
+| `stored_value_included` | `true`: waarde van opgeslagen energie zit in de besparing. |
 | `days` | Afgesloten dagen in het bereik. |
 | `complete_days` | Dagen met alle drie de kosten en de basislijn. |
 | `reason` | Wat ontbreekt, of `null` als niets ontbreekt. |

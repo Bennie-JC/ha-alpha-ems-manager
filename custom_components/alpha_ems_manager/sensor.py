@@ -718,7 +718,10 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
 
 def _reason_held_at_reserve(coordinator: AlphaEmsCoordinator, key: str | None) -> bool:
     """Display only: a discharge label while the battery sits at the reserve."""
-    return key == "discharge_high_price" and _held_overrides(coordinator, "discharge")
+    return key in (
+        "discharge_high_price",
+        "self_consume_flat_price",
+    ) and _held_overrides(coordinator, "discharge")
 
 
 def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

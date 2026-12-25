@@ -48,6 +48,8 @@ CASES = [
      {"charge_ac_kwh": 1.0, "import_kwh": 1.0}, 0.1, 0.05),
     ("discharge_high_price", Action.DISCHARGE,
      {"discharge_ac_kwh": 1.0}, 0.4, 0.05),
+    ("self_consume_flat_price", Action.DISCHARGE,
+     {"discharge_ac_kwh": 1.0}, 0.2, 0.05),
     ("limited_by_soc_bound", Action.HOLD, {"binding": ("soc_max",)}, 0.3, 0.05),
     ("limited_by_soc_bound", Action.HOLD, {"binding": ("soc_min",)}, 0.3, 0.05),
     ("hold_no_spread", Action.HOLD, {"lam": 0.301}, 0.3, 0.05),
@@ -65,6 +67,36 @@ def test_decision_table(key, action, kw, imp, exp):
     assert set(e.binding) <= set(res.steps[0].binding)
     assert e.binding == res.steps[0].binding
     assert hash(e) == hash(explain_step(res, import_price=imp, export_price=exp))
+
+
+@pytest.mark.parametrize(
+    ("imp", "key"),
+    [
+        (0.3 + 0.0049, "self_consume_flat_price"),
+        (0.3 - 0.0049, "self_consume_flat_price"),
+        (0.3 + 0.0061, "discharge_high_price"),
+        (0.3 - 0.0061, "discharge_high_price"),
+    ],
+)
+def test_discharge_flat_price_boundary_with_efficiency_and_wear(imp, key):
+    # price_dc = imp * 0.9 - 0.02; lam is set so that imp == 0.3 is the centre.
+    eta, wear = 0.9, 0.02
+    lam = 0.3 * eta - wear
+    res = plan(discharge_ac_kwh=1.0, lam=lam)
+    e = explain_step(
+        res, import_price=imp, export_price=0.05,
+        eta_discharge=eta, wear_eur_per_dc_kwh=wear,
+    )  # fmt: skip
+    assert e.reason_key == key and e.action is Action.DISCHARGE
+    assert dict(e.params)["price"] == imp
+    assert key in REASON_KEYS
+
+
+def test_discharge_flat_price_needs_conversion():
+    # Unconverted the price looks far above lam; converted it is flat.
+    res = plan(discharge_ac_kwh=1.0, lam=0.3 * 0.9 - 0.02)
+    raw = explain_step(res, import_price=0.3, export_price=0.05)
+    assert raw.reason_key == "discharge_high_price"
 
 
 def test_power_limit_stays_visible():

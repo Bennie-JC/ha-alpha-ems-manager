@@ -385,6 +385,7 @@ from .ems.planner.ev_inputs import (
     DEFAULT_MIN_CURRENT_A,
     KEY_POWER_MAX_W,
     KEY_POWER_MIN_W,
+    REASON_AWAITING_AUTHORIZATION,
     REASON_NOT_CONNECTED,
     EvState,
     _soc_fraction,
@@ -3758,6 +3759,7 @@ class ShadowRunner:
     )
     _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
+    _ev_awaiting_authorization: bool = False
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
@@ -5303,6 +5305,12 @@ class ShadowRunner:
         reason, detail = decision_reason(
             shadow.intent.on, shadow.reason_off, shadow.plan_reason
         )
+        if self._ev_awaiting_authorization and self._ev_running_since is None:
+            # Shadow plan made while the charger waits: the sensor keeps saying
+            # awaiting_authorization (a soc_* detail stays).
+            reason = REASON_AWAITING_AUTHORIZATION
+            if not (isinstance(detail, str) and detail.startswith("soc_")):
+                detail = REASON_AWAITING_AUTHORIZATION
         spec = self._ev_spec
         if spec is None or self._ev_plan is None:
             return EvPlanView(
@@ -6245,6 +6253,7 @@ class ShadowRunner:
                 self.ev_reason = REASON_OUTAGE
                 self.ev_source = None
                 self._ev_spec = None
+                self._ev_awaiting_authorization = False
                 self._ev_need_kwh_per_pct = None
                 self._ev_side = None
                 return inputs
@@ -6305,8 +6314,14 @@ class ShadowRunner:
             )
             self._observe_plug(state, options, now)
             problem = inputs.problem
+            plan_awaiting = not ev_write_allowed(options)
             ev = ev_spec_from_state(
-                options, state, now, steps=problem.steps, step_hours=problem.step_h
+                options,
+                state,
+                now,
+                steps=problem.steps,
+                step_hours=problem.step_h,
+                plan_while_awaiting_authorization=plan_awaiting,
             )
             if not ev_write_allowed(options):
                 # Shadow only: the learned efficiency never reaches the LP.
@@ -6319,6 +6334,7 @@ class ShadowRunner:
                         steps=problem.steps,
                         step_hours=problem.step_h,
                         learned_kwh_per_pct=learned,
+                        plan_while_awaiting_authorization=plan_awaiting,
                     )
             if state is not None and (
                 ev.reason == REASON_ALREADY_AT_TARGET
@@ -6330,6 +6346,7 @@ class ShadowRunner:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
             self._ev_spec = None
+            self._ev_awaiting_authorization = False
             self._ev_need_kwh_per_pct = None
             self._ev_side = None
             return inputs
@@ -6339,6 +6356,9 @@ class ShadowRunner:
         self._ev_window_source = ev.window_source
         self._ev_need_kwh_per_pct = ev.need_kwh_per_pct
         self.ev_reason = ev.reason
+        self._ev_awaiting_authorization = bool(
+            getattr(ev, "awaiting_authorization", False)
+        )
         self.ev_source = ev.source
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
@@ -6612,6 +6632,7 @@ class ShadowRunner:
             steps=problem.steps,
             step_hours=problem.step_h,
             learned_kwh_per_pct=self._learned_kwh_per_pct(coordinator, options),
+            plan_while_awaiting_authorization=True,
         )
         phases = ev_phase_count(options)
         rows = ev_phase_indices(phases)

@@ -193,7 +193,11 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
   verstuurd.
 - **Wachten op autorisatie.** Een auto waarvan de lader `awaiting_authorization` meldt,
   telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization` en er
-  wordt niets geschreven.
+  wordt niets geschreven. In de schaduwfase lopen het zijplan en de gezamenlijke
+  schaduwberekening wel door terwijl de lader wacht, zodat het plan (volgende start, energie,
+  kosten) naast de ongewijzigde reden `awaiting_authorization` staat; in de `live`-fase en bij
+  handmatig laden nu verandert niets. Autorisatie zelf blijft een open punt: Alpha EMS
+  autoriseert de lader niet.
 - **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
   en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van

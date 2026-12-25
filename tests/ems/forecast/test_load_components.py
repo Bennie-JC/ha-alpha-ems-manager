@@ -531,7 +531,10 @@ def test_base_profile_reproduces_weekday_and_weekend_profiles() -> None:
     def load(d, day, i):
         return 0.30 if day.weekday() >= 5 else 0.10 + 0.001 * i
 
-    coord, view = _profile_world(28, load, lambda d: 20.0)
+    # Start on a Monday clear of Dutch public holidays: since #4057 a holiday
+    # counts as a weekend day, and the default 2027-01-01 would pollute the
+    # weekend bucket with a weekday load.
+    coord, view = _profile_world(28, load, lambda d: 20.0, start=date(2027, 1, 4))
     for target, weekend in (
         (view.today, False),
         (view.today + timedelta(days=(5 - view.today.weekday()) % 7), True),
