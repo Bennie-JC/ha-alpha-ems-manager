@@ -189,6 +189,10 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
             expected = "off" if entity_id.startswith("switch.") else "unknown"
             if unique_id.endswith("ev_decision_reason"):
                 expected = "disabled"
+            if unique_id.endswith("ev_target_soc"):
+                expected = "80.0"  # the default target, shown without planning
+            if unique_id.endswith("ev_departure_time"):
+                expected = "07:00:00"  # the default departure time
             assert hass.states.get(entity_id).state == expected
     assert not [c for c in calls if _is_ev(c)]
     assert stored.state.name == "LOADED"
