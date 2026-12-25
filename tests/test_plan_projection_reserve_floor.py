@@ -307,3 +307,79 @@ def test_projection_floor_unrounded_at_or_below_hard_minimum(monkeypatch) -> Non
     # Write floor below the hard minimum: unrounded too.
     _project(_plan_with(view, policy_pct=20.0, write_pct=22.0, hard_kwh=2.5))
     assert seen["floor"] == pytest.approx(2.2)
+
+
+# --- #3990: hard minimum equal to the reserve, reserve on --------------------
+
+
+def _equal_floor_coordinator(view, *, reserve_on, write_pct=25.0):
+    hard_kwh = write_pct / 100.0 * CAPACITY
+    fake = _plan_with(
+        view, policy_pct=write_pct, write_pct=write_pct, hard_kwh=hard_kwh
+    )
+    fake._reserve_percent_now = lambda: write_pct if reserve_on else None
+    return fake
+
+
+def _real_lp_view(rest_pct: float):
+    """Real ``lp_series_rows`` input: an LP that rests on the rounded floor."""
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import (
+        Problem,
+        solve_plan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import build_plan_view
+
+    problem = Problem(
+        steps=6,
+        step_h=1.0,
+        import_price=[0.9] * 6,
+        export_price=[0.0] * 6,
+        load_kwh=[1.0] * 6,
+        pv_kwh=[0.0] * 6,
+        battery=BatterySpec(
+            capacity_kwh=CAPACITY,
+            min_soc_frac=rest_pct / 100.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=6.0,
+        max_export_kw=8.0,
+    )
+    return build_plan_view(solve_plan(problem), problem, HEAD)
+
+
+def test_reserve_on_hard_minimum_equal_reserve_reaches_floor() -> None:
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    # Hard minimum == reserve == 25 %; the LP rests on the rounded 27 %.
+    rounded_pct = rounded_cutoff_percent(25.0)
+    view = _real_lp_view(rounded_pct)
+    rows = lp_series_rows(view, _limits())
+    assert min(r["soc_kwh"] for r in rows) == pytest.approx(
+        rounded_pct / 100.0 * CAPACITY, abs=1e-3
+    )
+    projection = _project(_equal_floor_coordinator(view, reserve_on=True))
+    assert projection["reserve_floor_reached_at"] is not None
+    assert projection["minutes_until_reserve_floor"] is not None
+
+
+def test_reserve_off_hard_minimum_equal_floor_stays_unrounded(monkeypatch) -> None:
+    seen = _spy_floor(monkeypatch)
+    view = _view((6.0, 2.5, 2.5), soc0=7.0)
+    _project(_equal_floor_coordinator(view, reserve_on=False))
+    assert seen["floor"] == pytest.approx(2.5)
+
+
+def test_reserve_on_equal_floor_is_capped_at_max_soc(monkeypatch) -> None:
+    seen = _spy_floor(monkeypatch)
+    view = _view((6.0, 2.5, 2.5), soc0=7.0)
+    fake = _equal_floor_coordinator(view, reserve_on=True, write_pct=49.5)
+    fake.battery_plan.state.limits = _limits(max_soc=50.0)
+    _project(fake)
+    assert seen["floor"] == pytest.approx(5.0)
