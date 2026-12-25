@@ -139,3 +139,55 @@ async def test_setup_path_resolves_device_id_through_registry(
     assert rooms[0]["stage"] == ROOM_STAGE_SHADOW
     assert entry.options[CONF_AIRCO_DEVICE] == device.id
     assert entry.options[CONF_AIRCO_DEVICES] == [device.id]
+
+
+async def _run_2_14(hass: HomeAssistant, options: dict) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, minor_version=14, data={}, options=options
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry) is True
+    assert (entry.version, entry.minor_version) == (2, 15)
+    return entry
+
+
+async def test_2_14_step_maps_airco_devices_to_shadow_rooms(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _run_2_14(
+        hass, {**SENSORS, CONF_AIRCO_DEVICES: ["climate.a", "climate.b"]}
+    )
+    rooms = entry.options[CONF_ROOMS]
+    assert [r["airco_entity"] for r in rooms] == ["climate.a", "climate.b"]
+    assert {r["stage"] for r in rooms} == {ROOM_STAGE_SHADOW}
+    assert entry.options[CONF_AIRCO_DEVICES] == ["climate.a", "climate.b"]
+
+
+async def test_2_14_step_keeps_existing_rooms_byte_identical(
+    hass: HomeAssistant,
+) -> None:
+    mine = [{"id": "x", "airco_entity": "climate.z", "stage": "active"}]
+    entry = await _run_2_14(hass, {CONF_AIRCO_DEVICES: ["climate.a"], CONF_ROOMS: mine})
+    assert entry.options[CONF_ROOMS] == mine
+
+
+async def test_2_14_step_without_airco_devices_adds_no_rooms(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _run_2_14(hass, {**SENSORS})
+    assert CONF_ROOMS not in entry.options
+
+
+async def test_2_14_step_is_idempotent_and_calls_no_service(
+    hass: HomeAssistant,
+) -> None:
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import _migrate_2_14_to_2_15
+
+    with patch("homeassistant.core.ServiceRegistry.async_call") as call:
+        entry = await _run_2_14(hass, {CONF_AIRCO_DEVICES: ["climate.a"]})
+        first = dict(entry.options)
+        _migrate_2_14_to_2_15(hass, entry)
+        assert dict(entry.options) == first
+    call.assert_not_called()
