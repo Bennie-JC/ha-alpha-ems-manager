@@ -137,6 +137,7 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
+from .ems.insight.practice_evidence import build_practice_evidence
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -3494,6 +3495,36 @@ def backup_reserve_block(writer: Any) -> dict[str, Any]:
     return block
 
 
+_TRACE_FIELDS: Final = (
+    "planned_battery_kwh",
+    "measured_battery_kwh",
+    "measured_battery_kw",
+    "commanded_battery_kw",
+    "planned_action",
+    "soc_start_pct",
+    "soc_end_pct",
+    "command_written",
+    "measured_reason",
+)
+
+
+def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
+    """Proven practice events (observe only), derived from the current inputs."""
+    now = dt_util.utcnow()
+    snapshot = _backup_reserve_snapshot(getattr(coordinator, "backup_reserve", None))
+    traces: list[dict[str, Any]] = []
+    try:
+        ring = coordinator.ems_shadow.plan_execution.traces
+        for trace in list(ring):
+            row = {name: getattr(trace, name, None) for name in _TRACE_FIELDS}
+            start = getattr(trace, "slot_start", None)
+            row["slot_start"] = start.isoformat() if start is not None else None
+            traces.append(row)
+    except Exception:
+        traces = []
+    return build_practice_evidence(snapshot, now, traces)
+
+
 def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
     snapshot = getattr(writer, "snapshot", None)
     if callable(snapshot):
@@ -3781,6 +3812,7 @@ async def async_get_config_entry_diagnostics(
             "installation_profile": None,
             "register_probe": register_probe_block(None),
             "backup_reserve": backup_reserve_block(None),
+            "practice_evidence": practice_evidence_block(None),
         }
 
     config = coordinator.config
@@ -4133,6 +4165,7 @@ async def async_get_config_entry_diagnostics(
         "backup_reserve": backup_reserve_block(
             getattr(coordinator, "backup_reserve", None)
         ),
+        "practice_evidence": practice_evidence_block(coordinator),
         "pv": {
             "enabled": config.use_pv_forecast,
             # Probed **now**, not read from the last refresh. The two are not the

@@ -1,0 +1,160 @@
+"""practice_evidence builder: synthetic inputs, fixed clock."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from custom_components.alpha_ems_manager.ems.insight import practice_evidence as pe
+
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
+
+
+def _snap(**kw):
+    base = {
+        "restored_hold_state": "kept",
+        "last_written_pct": 40,
+        "readback_pct": 40,
+        "readback_age_s": 30,
+        "last_write_at": "2026-01-10T11:00:00+00:00",
+    }
+    base.update(kw)
+    return base
+
+
+def _kinds(block):
+    return [e["kind"] for e in block["events"]]
+
+
+def _trace(**kw):
+    base = {
+        "slot_start": "2026-01-10T11:00:00+00:00",
+        "planned_action": "discharge",
+        "planned_battery_kwh": -0.5,
+        "measured_battery_kwh": -0.4,
+        "soc_start_pct": 50.0,
+        "soc_end_pct": 48.0,
+        "measured_reason": None,
+    }
+    base.update(kw)
+    return base
+
+
+def test_shape_and_empty_state():
+    block = pe.build_practice_evidence({}, NOW)
+    assert set(block) == {"schema", "day", "events", "counts_today", "last_by_kind"}
+    assert block["day"] == "2026-01-10"
+    assert block["events"] == []
+    assert set(block["counts_today"]) == set(pe.KINDS)
+
+
+def test_hold_kept_and_readback_match():
+    block = pe.build_practice_evidence(_snap(), NOW)
+    assert _kinds(block) == [pe.KIND_HOLD_KEPT, pe.KIND_READBACK_MATCHES]
+    assert block["counts_today"][pe.KIND_HOLD_KEPT] == 1
+    assert block["last_by_kind"][pe.KIND_READBACK_MATCHES] is not None
+
+
+def test_hold_not_kept_states_or_stale_or_below():
+    for state in ("none", "waiting", "ended"):
+        b = pe.build_practice_evidence(_snap(restored_hold_state=state), NOW)
+        assert pe.KIND_HOLD_KEPT not in _kinds(b)
+    stale = pe.build_practice_evidence(_snap(readback_age_s=9999), NOW)
+    assert stale["events"] == []
+    low = pe.build_practice_evidence(_snap(readback_pct=30), NOW)
+    assert pe.KIND_HOLD_KEPT not in _kinds(low)
+    assert pe.KIND_READBACK_MATCHES not in _kinds(low)
+    none = pe.build_practice_evidence(_snap(readback_pct=None), NOW)
+    assert none["events"] == []
+
+
+def test_readback_above_write_is_hold_but_not_match():
+    b = pe.build_practice_evidence(_snap(readback_pct=45), NOW)
+    assert _kinds(b) == [pe.KIND_HOLD_KEPT]
+
+
+def test_planned_discharge_executed_and_skips():
+    ok = pe.build_practice_evidence({}, NOW, [_trace()])
+    assert _kinds(ok) == [pe.KIND_DISCHARGE_EXECUTED]
+    ev = ok["events"][0]["evidence"]
+    assert ev["measured_kwh"] == -0.4 and ev["planned_kwh"] == -0.5
+    assert ev["min_kwh"] == pe.PRACTICE_DISCHARGE_MIN_KWH
+    for bad in (
+        _trace(measured_reason="pending"),
+        _trace(measured_battery_kwh=-0.05),
+        _trace(measured_battery_kwh=0.4),
+        _trace(measured_battery_kwh=None),
+        _trace(planned_action="hold"),
+    ):
+        assert pe.build_practice_evidence({}, NOW, [bad])["events"] == []
+    kw = _trace(measured_battery_kwh=None, measured_battery_kw=-2.0)
+    assert _kinds(pe.build_practice_evidence({}, NOW, [kw])) == [
+        pe.KIND_DISCHARGE_EXECUTED
+    ]
+
+
+def test_charge_confirmed_by_soc():
+    t = _trace(planned_action="charge", soc_start_pct=40.0, soc_end_pct=41.0)
+    assert _kinds(pe.build_practice_evidence({}, NOW, [t])) == [
+        pe.KIND_CHARGE_CONFIRMED
+    ]
+    cmd = _trace(
+        planned_action=None,
+        commanded_battery_kw=3.0,
+        command_written=True,
+        soc_start_pct=40.0,
+        soc_end_pct=40.5,
+    )
+    assert _kinds(pe.build_practice_evidence({}, NOW, [cmd])) == [
+        pe.KIND_CHARGE_CONFIRMED
+    ]
+    for bad in (
+        {**cmd, "command_written": False},
+        {**t, "soc_end_pct": 40.4},
+        {**t, "soc_start_pct": None},
+        {**t, "soc_end_pct": None},
+    ):
+        assert pe.build_practice_evidence({}, NOW, [bad])["events"] == []
+
+
+def test_events_bounded_and_day_counts():
+    traces = [
+        _trace(slot_start=f"2026-01-09T{h:02d}:{m:02d}:00+00:00")
+        for h in range(24)
+        for m in (0, 15, 30, 45)
+    ]
+    b = pe.build_practice_evidence({}, NOW, traces)
+    assert len(b["events"]) == pe.MAX_EVENTS
+    # The last 50 of 96 quarters; 23:00-23:45 UTC on the 9th is local 10 Jan.
+    assert b["counts_today"][pe.KIND_DISCHARGE_EXECUTED] == 4
+    # 23:30 UTC on the 9th is 00:30 local on the 10th.
+    late = _trace(slot_start="2026-01-09T23:30:00+00:00")
+    assert (
+        pe.build_practice_evidence({}, NOW, [late])["counts_today"][
+            pe.KIND_DISCHARGE_EXECUTED
+        ]
+        == 1
+    )
+
+
+def test_diagnostics_block_reads_snapshot_and_trace_ring():
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    trace = QuarterTrace(
+        slot_start=datetime(2026, 1, 10, 11, tzinfo=UTC),
+        planned_battery_kwh=-0.5,
+        measured_battery_kwh=-0.4,
+        samples=15,
+        planned_action="discharge",
+    )
+    coordinator = SimpleNamespace(
+        backup_reserve=None,
+        ems_shadow=SimpleNamespace(plan_execution=SimpleNamespace(traces=[trace])),
+    )
+    block = practice_evidence_block(coordinator)
+    assert _kinds(block) == [pe.KIND_DISCHARGE_EXECUTED]
+    assert practice_evidence_block(None)["events"] == []
