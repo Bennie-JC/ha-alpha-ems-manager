@@ -103,6 +103,7 @@ from .ems_store import (
     EmsLearnedStore,
     EvWriteStore,
     OutageApprovalStore,
+    RoomControlStore,
 )
 from .entity_cleanup import remove_sensor_registry_entries
 from .history_store import ForecastHistoryStore
@@ -704,6 +705,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     restore_airco_units(
         coordinator.ems_shadow.airco_units, airco_saved, dt_util.utcnow()
     )
+    # Manual room blocks are restored only; the EMS never lifts them.
+    room_control_store = RoomControlStore(hass, entry.entry_id)
+    coordinator.room_control_store = room_control_store
+    coordinator.room_block_state = await room_control_store.async_load()
 
     # The weekly shadow ledger has its own file; a missing or unreadable file
     # starts an empty ledger.
@@ -992,6 +997,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await OutageApprovalStore(hass, entry.entry_id).async_remove()
     await BoilerWriteStore(hass, entry.entry_id).async_remove()
     await AircoWriteStore(hass, entry.entry_id).async_remove()
+    await RoomControlStore(hass, entry.entry_id).async_remove()
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()

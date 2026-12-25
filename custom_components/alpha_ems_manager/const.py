@@ -249,6 +249,7 @@ EMS_STORE_SAVE_DELAY: Final = 30
 EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
 BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
 AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
+ROOM_CONTROL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.room_control"
 OUTAGE_APPROVAL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.outage_approval"
 EV_SESSIONS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_sessions"
 EV_SESSIONS_STORAGE_VERSION: Final = 1

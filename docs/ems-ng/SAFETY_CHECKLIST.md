@@ -49,6 +49,8 @@ airco_write.py::async_write_airco_setpoint::async_call service the only airco wr
 outage_write.py::HassServiceActuator._execute::async_call service generic outage actuator; applies only gate-approved actions (ApprovedAction) through a fixed switch, climate, number or select service table, one call per action, never retried; a failure or timeout is logged and returned as a failed result with an error code
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator.set_control_mode::async_update_entry config mirrors the selected control mode into the control_mode option; a mode change never turns on outage automatic control
+number.py::AlphaEmsEvTargetSocNumber.async_set_native_value::async_update_entry config stores the EV target state of charge in options after validating it against the minimum and the charge limit; touches the ev_target_soc option only, no actuator effect
+time.py::AlphaEmsEvDepartureTime.async_set_value::async_update_entry config stores the EV departure time in options; touches the ev_departure_time option only, no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
 ems_runtime/learned.py::learn_battery::async_save storage schedules a delayed write of the learned battery estimate in our own learned-state store; no actuator effect
@@ -81,6 +83,8 @@ ems_store.py::BoilerWriteStore.async_remove::async_remove storage method sharing
 ems_store.py::BoilerWriteStore.async_save::async_save storage writes our own last-written boiler setpoint store; restoring it never writes to the boiler
 ems_store.py::AircoWriteStore.async_remove::async_remove storage method sharing the name; deletes our own airco write-state store on entry removal
 ems_store.py::AircoWriteStore.async_save::async_save storage writes our own last-written airco setpoint store; restoring it never writes to the airco
+ems_store.py::RoomControlStore.async_remove::async_remove storage method sharing the name; deletes our own room control block store on entry removal
+ems_store.py::RoomControlStore.async_save::async_save storage writes our own manual room block store; restoring it never writes to the airco
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
 ems/tariffs/registry_source.py::async_check_registry_update::async_save storage hands the last attempt day and a validated candidate to our own registry-cache store; the candidate is never applied, no actuator effect
 ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect
