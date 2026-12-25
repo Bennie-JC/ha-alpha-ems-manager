@@ -292,7 +292,31 @@ def test_tolerance_boundary_is_exclusive_of_the_gap():
     assert m.recovery_shortfall_kwh(_tolerance_problem(39.9)) == pytest.approx(0.11)
 
 
+def _solve_like_runtime(soc_pct: float):
+    """Size the budget as ``emergency_reserve/runtime.py`` does, then solve."""
+    p = _tolerance_problem(soc_pct)
+    p = dataclasses.replace(
+        p,
+        emergency_floor_frac=(0.41,) * N,
+        recovery_grid_charge_kwh=m.recovery_shortfall_kwh(p),
+        load_kwh=[0.0] * N,
+        import_price=[0.4, 0.4, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4],
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    return p, raw
+
+
 def test_no_recovery_buy_is_planned_inside_the_tolerance():
-    p = _tolerance_problem(40.4)
-    assert m.recovery_shortfall_kwh(p) == 0.0
-    assert not m._recovery_open(dataclasses.replace(p, recovery_grid_charge_kwh=0.0))
+    p, raw = _solve_like_runtime(40.4)
+    assert p.recovery_grid_charge_kwh == 0.0
+    assert not m._recovery_open(p)
+    assert float(raw.charge_ac_kwh.max()) < 1e-9
+
+
+def test_recovery_buy_is_planned_for_a_real_shortfall():
+    p, raw = _solve_like_runtime(39.5)
+    assert p.recovery_grid_charge_kwh == pytest.approx(0.15)
+    assert m._recovery_open(p)
+    assert float(raw.charge_ac_kwh.sum()) > 1e-6
+    assert raw.soc_kwh[-1] > 3.95 + 1e-3
