@@ -306,7 +306,8 @@ def _service_functions(
                 continue
             func = node.func
             if (isinstance(func, ast.Attribute) and func.attr == "async_call") or (
-                isinstance(func, ast.Name) and func.id == "_call_service"
+                isinstance(func, ast.Name)
+                and func.id in ("_call_service", "_call_limit", "_call_action")
             ):
                 found.append(fn)
                 break
