@@ -113,7 +113,7 @@ async def test_beta63_migrated_options_write_once_in_active(
     options["ev_control_stage"] = "live"
 
     async def read_limit():
-        return (6.0, 6.0, 6.0)
+        return 6.0
 
     from custom_components.alpha_ems_manager.ems.execution.airco import AircoIntent
     from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
