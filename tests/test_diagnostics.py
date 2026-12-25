@@ -752,6 +752,7 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
 
 LOAD_COMPONENT_KEYS = {
     "fallback_reason",
+    "addback_skipped_immature",
     "mean_forecast_kw_next_24h",
     "base_profile",
     "heating_status",
@@ -804,6 +805,52 @@ async def test_load_components_block_reports_every_state(
     assert block["mean_forecast_kw_next_24h"] == 0.6
     assert "load_bias" not in block
     assert "entity" not in json.dumps(block)
+
+
+async def test_load_components_reports_the_skipped_immature_add_back(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The skipped add-back (this plan and the persistent per-day counter)."""
+    from datetime import UTC, datetime, timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2027, 1, 5, 11, 0, tzinfo=UTC)
+    keys = [(t0 + timedelta(minutes=15 * i)).isoformat() for i in range(4)]
+    coordinator._ems_addback_skipped = dict.fromkeys(keys, 0.15)
+    coordinator.load_alignment = None
+    coordinator.runtime_store = None
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    state = learned.restore_load_alignment(coordinator)
+    state["addback_skipped"] = dict.fromkeys(keys, 0.15)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+    day = dt_util.as_local(t0).date().isoformat()
+    assert block["addback_skipped_immature"] == {
+        "quarters": 4,
+        "kwh": 0.6,
+        "per_day": {day: {"quarters": 4, "kwh": 0.6}},
+    }
+
+
+async def test_load_components_skipped_add_back_is_empty_without_data(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Nothing skipped (or unreadable counter state) reports zeros, never raises."""
+    coordinator = setup_integration.runtime_data
+    coordinator._ems_addback_skipped = "garbage"
+    coordinator.load_alignment = {"addback_skipped": "garbage"}
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+    assert block["addback_skipped_immature"] == {
+        "quarters": 0,
+        "kwh": 0.0,
+        "per_day": {},
+    }
 
 
 async def test_load_components_mean_kw_and_missing_inputs(
@@ -4190,6 +4237,51 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
     assert payload[block["executed_decision_key"]]["action"] == "hold"
     # Nothing in the report names a discharge as an action value.
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
+
+
+async def test_diagnostics_show_a_not_executed_hold_and_keep_the_raw_action(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, freezer, monkeypatch
+) -> None:
+    """#3893: the real payload shows self_consume and keeps the LP action raw."""
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+    from custom_components.alpha_ems_manager.const import (
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+    )
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        HoldExecutionRecord,
+        build_plan_view,
+    )
+
+    from .ems.test_hold_quarter_end_to_end import _PREFER_KEEP, START, _problem
+
+    monkeypatch.setattr(sensor_module, "_lp_not_steering", lambda _c: False)
+    freezer.move_to(START)
+    coordinator = setup_integration.runtime_data
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coordinator.lp_plan_view = lambda: view
+    coordinator.display_plan_view = lambda: view
+    coordinator._hold_not_executed_record = HoldExecutionRecord(
+        START.isoformat(),
+        "model_self_consume",
+        HOLD_NOT_EXECUTED_NO_BENEFIT,
+        window_end=(START + timedelta(hours=1)).isoformat(),
+    )
+    coordinator.current_quarter_decision = lambda: QuarterDecision(
+        START, "hold", 0.0, "lp_hold", None, 0.0, None
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    intent = payload["battery_plan"]["lp_intent"]
+    assert intent["lp_intent_raw"] == "hold"
+    assert intent["ng_next_action"] == "self_consume"
+    assert payload["quarter_decision"]["action"] == "self_consume"
+    assert payload["quarter_decision"]["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
 
 
 # -- persisted diagnostics counters (#2234) -----------------------------------

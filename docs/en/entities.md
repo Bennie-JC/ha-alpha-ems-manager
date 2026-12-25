@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **52 sensors, two binary sensors, one select and one switch** — 56 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **52 sensors, two binary sensors, one select, one number, one time and two switches** — 59 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 59 -->
 
 ## Why this matters
 
@@ -567,6 +567,19 @@ and it is off after a restart (the state is kept in memory only).
 
 ---
 
+## Climate auto switches
+
+`switch.alpha_ems_automatic_climate_control` is the central switch for automatic climate
+control; off blocks every room. Each configured room also gets an auto switch
+(`switch.alpha_ems_<room>_auto_control`, unique id `<entry_id>_room_auto_<room_id>`); off
+excludes that room, and turning it on lifts the exclusion again. Both are stored and kept
+across restarts, and manual use of the airco stays possible. They have no effect on the
+battery, boiler or EV plan. A room that is removed in the options loses its switch after the
+reload. Only the central switch is part of the fixed entity set; the room switches depend on
+the configured rooms.
+
+---
+
 ## Insight sensors
 
 Thirteen sensors that explain what the EMS planner intends and what it earned. They read the
@@ -576,7 +589,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
-| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh` |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh`. A planned hold that is not executed (the write gate refused it, or it is worth nothing and protects no charge) is shown as `self_consume` over its whole window, in the `lp_plan_series` rows too, with the reason `hold_not_executed_no_benefit` ("holding earns nothing, the battery covers the house"); a worthy hold that is written stays `hold`. The decision shown in the `decision` attribute and in the diagnostics `quarter_decision` reads `self_consume` with the same reason; execution still reads the frozen decision. The diagnostics section `battery_plan.lp_intent` keeps the original LP action in the additive key `lp_intent_raw` |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | the chosen destination of the next kWh (`battery`, `boiler`, `ev` or `export`) from the EV shadow joint solve; only created with the EV shadow joint solve option, and unknown (never 0) with `unavailable_reason` and `unavailable_reason_text` attributes unless the shadow result is `ok`. Attributes: `reason_en`, `reason_nl`, `runner_up`, a value per kWh for each alternative (the boiler value is the newest finance day's unsteered boiler cost per kWh, and `null` without boiler planning or a qualifying day) and the shadow plan totals; every field is listed in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Adds no notification |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |

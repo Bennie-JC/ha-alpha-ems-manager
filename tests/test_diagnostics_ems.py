@@ -752,6 +752,7 @@ async def test_device_demand_block_defaults_and_override(
         "peak_c": None,
         "window_count": 0,
         "by_step": None,
+        "extra_kwh": {"learned": None, "default": 1.6, "used": 1.6},
     }
     assert block["role_sources_unmapped"] == []
     setup_integration.runtime_data._role_unmapped = ("sensor.x_kwh",)
@@ -867,6 +868,26 @@ async def test_device_demand_boiler_role_block_shape_and_no_ids(
     assert "sensor.secret_boiler_power" not in repr(
         payload["learning"]["device_demand"]
     )
+
+
+async def test_device_demand_exposes_learned_legionella_energy(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Learned and default legionella energy sit in boiler_legionella."""
+    import dataclasses
+
+    coordinator = setup_integration.runtime_data
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["learning"]["device_demand"]["boiler_legionella"]
+    assert block["extra_kwh"] == {"learned": None, "default": 1.6, "used": 1.6}
+    state = coordinator.ems_learned
+    coordinator.ems_learned = dataclasses.replace(
+        state,
+        extra={**state.extra, "boiler_legionella_learned": {"kwh": 2.2, "cycles": 3}},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["learning"]["device_demand"]["boiler_legionella"]
+    assert block["extra_kwh"] == {"learned": 2.2, "default": 1.6, "used": 2.2}
 
 
 async def test_device_demand_exposes_learned_boiler_power_levels(

@@ -124,26 +124,71 @@ def _report(problem, solve, assessment=OK):
     return holding_benefit_report(problem, plan, assessment, solve=solve)
 
 
-def test_holding_plan_publishes_benefit_with_identical_problem_inputs() -> None:
-    import dataclasses
+def _evening_problem():
+    """Night at 0.26, evening at 0.315 with 4.3 kWh of demand, 4.3 kWh stored."""
+    from tests.ems.lp_scenario_helpers import battery, make_problem
+
+    n = 32
+    return make_problem(
+        [0.26] * 16 + [0.315] * 16,
+        [0.05] * n,
+        [0.15] * 16 + [4.3 / 16] * 16,
+        [0.0] * n,
+        battery(),
+        4.3,
+        hold_threshold_eur_kwh=0.2,
+    )
+
+
+def _no_solve(*_args, **_kwargs):
+    raise AssertionError("the reference must not solve an LP")
+
+
+def test_holding_plan_publishes_benefit_without_a_second_solve(monkeypatch) -> None:
+    import custom_components.alpha_ems_manager.ems_bridge as bridge
 
     problem = _hold_problem(0.2)
-    solve = _CountingSolve()
-    report = _report(problem, solve)
+    plan = bridge.solve_joint(problem)
+    monkeypatch.setattr(bridge, "solve_joint", _no_solve)
+    report = bridge.holding_benefit_report(problem, plan, OK, solve=_no_solve)
     assert report is not None
     assert set(report) == {"benefit_eur", "basis"}
     assert report["basis"] == "self_consumption"
     assert isinstance(report["benefit_eur"], float)
-    assert len(solve.problems) == 1
-    changed = {
-        f.name
-        for f in dataclasses.fields(problem)
-        if getattr(problem, f.name) != getattr(solve.problems[0], f.name)
-    }
-    # Prices, efficiency, wear, terminal value and every floor are untouched.
-    assert changed <= {"block_arbitrage", "hold_threshold_eur_kwh"}
-    assert solve.problems[0].battery == problem.battery
-    assert solve.problems[0].import_price == problem.import_price
+    assert not hasattr(bridge, "plain_self_consumption_problem")
+
+
+def test_holding_benefit_is_the_value_against_direct_discharge() -> None:
+    problem = _evening_problem()
+    report = _report(problem, _CountingSolve())
+    assert report is not None
+    assert report["benefit_eur"] > 0
+    assert report["benefit_eur"] == pytest.approx(0.13, abs=0.005)
+
+
+def test_flexible_loads_of_the_plan_enter_the_reference_demand() -> None:
+    import dataclasses
+
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        holding_benefit_report,
+        solve_joint,
+    )
+
+    problem = _evening_problem()
+    plan = solve_joint(problem)
+    base = holding_benefit_report(problem, plan, OK)
+    # 0.2 kW boiler for the 16 night steps = 0.8 kWh extra reference demand.
+    flex = dataclasses.replace(plan, loads={"boiler": (0.2,) * 16 + (0.0,) * 16})
+    with_load = holding_benefit_report(problem, flex, OK)
+    assert base is not None and with_load is not None
+    assert with_load["benefit_eur"] > base["benefit_eur"]
+    assert with_load["benefit_eur"] == pytest.approx(0.38, abs=0.005)
+    # Loads are summed over all entries and scaled by the step length.
+    two = dataclasses.replace(
+        plan,
+        loads={"boiler": (0.1,) * 16 + (0.0,) * 32, "airco": (0.1,) * 16 + (0.0,) * 32},
+    )
+    assert holding_benefit_report(problem, two, OK) == with_load
 
 
 def test_benefit_is_zero_when_holding_makes_no_difference(monkeypatch) -> None:

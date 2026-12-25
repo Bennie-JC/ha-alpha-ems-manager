@@ -468,6 +468,8 @@
           "ev_soc_entity": "Accuniveau-sensor",
           "ev_state_entity": "Laadstatus-sensor",
           "ev_soc_age_entity": "Leeftijd-sensor autodata",
+          "ev_charge_limit_entity": "Laadlimiet-sensor auto",
+          "ev_target_soc_override": "Doel gaat voor autolimiet",
           "ev_plug_entity": "Stekker-sensor auto",
           "ev_energy_added_entity": "Sensor toegevoegde energie",
           "ev_control_stage": "Regelstadium",
@@ -522,6 +524,8 @@
           "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
           "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
           "ev_soc_age_entity": "Optioneel. Sensor met de leeftijd van de eigen autodata (tijdstip of minuten/uren/seconden).",
+          "ev_charge_limit_entity": "Optioneel. De eigen laadlimiet van de auto (number of sensor, in %). Als leesbaar is dit het doel.",
+          "ev_target_soc_override": "Standaard uit. Aan: het doel hieronder wint van de eigen laadlimiet van de auto.",
           "ev_plug_entity": "Optioneel. Stekkerstatus van de auto; alleen vergeleken in diagnostiek, nooit voor sturing.",
           "ev_energy_added_entity": "Optioneel. De sensor met de energie die in de huidige sessie is toegevoegd, in kWh.",
           "ev_control_stage": "Schaduw legt alleen vast wat de EV-regeling zou doen. Echte regeling is een aparte beslissing.",
@@ -1754,6 +1758,12 @@
     "switch": {
       "ev_charge_now": {
         "name": "EV nu laden"
+      },
+      "climate_auto": {
+        "name": "Automatische klimaatregeling"
+      },
+      "room_auto": {
+        "name": "{room} automatisch"
       }
     },
     "select": {
@@ -1836,6 +1846,7 @@
           "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)",
           "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus",
           "held_at_reserve": "Vastgehouden op de reserve: de geplande ontlading wordt niet uitgevoerd",
+          "hold_not_executed_no_benefit": "Niet vasthouden: vasthouden levert niets op; de batterij dekt het huis",
           "holding_benefit": "Vasthouden: de energie bewaren levert meer op dan direct eigen verbruik"
         }
       },
@@ -1867,6 +1878,7 @@
           "waiting": "Wacht op een goedkoper moment",
           "after_departure": "Na vertrek",
           "not_connected": "Niet aangesloten",
+          "awaiting_authorization": "Wacht op autorisatie",
           "disabled": "EV-planning uit",
           "at_target": "Al op doel",
           "capped": "Begrensd (lader of importlimiet)",

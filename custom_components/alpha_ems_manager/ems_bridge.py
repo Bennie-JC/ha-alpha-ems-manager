@@ -69,7 +69,11 @@ from .ems.insight.decision_benefit import (
     decision_benefit,
     holding_payload,
 )
-from .ems.insight.self_consumption_compare import StrategyResult, lp_result
+from .ems.insight.self_consumption_compare import (
+    StrategyResult,
+    lp_result,
+    simulate_self_consumption,
+)
 from .ems.insight.wear_exposure import cycles_per_year_estimate
 from .ems.optimizer.margins import (
     charge_net_benefit_eur,
@@ -1658,21 +1662,6 @@ def plan_holds(problem: Problem, plan: PlanResult) -> bool:
     )
 
 
-def plain_self_consumption_problem(problem: Problem) -> Problem:
-    """The same problem without holding: plain self-consumption to the reserve.
-
-    Only the arbitrage block (PV-only charging, no battery export) and a zero
-    hold threshold change. Prices, efficiency, wear, terminal value and every
-    floor stay as they are, so the reserve is not lowered.
-    """
-    return replace(
-        problem,
-        block_arbitrage=True,
-        block_arbitrage_steps=None,
-        hold_threshold_eur_kwh=0.0,
-    )
-
-
 def _action_cost(name: str, r: StrategyResult) -> ActionCost:
     return ActionCost(
         name,
@@ -1694,21 +1683,24 @@ def holding_benefit_report(
 ) -> dict[str, object] | None:
     """The ``what_if.holding`` payload, or ``None`` when the plan does not hold.
 
-    The one extra solve runs only for a holding plan; a failed or non-optimal
-    solve gives ``None`` (no key) rather than a guess. Both plans are valued by
-    the same accountant on the same ``problem`` prices.
+    The reference is plain self-consumption simulated directly (PV to load and
+    battery, battery discharged straight into the house, no trading), with the
+    flexible loads of ``plan.loads`` as given. It is not a second LP solve: an
+    LP would defer discharge to the same expensive hours and show about 0.
+    ``solve`` and ``time_limit_s`` are accepted for existing callers and unused.
+    Both plans are valued by the same accountant on the same ``problem`` prices.
     """
     if not plan_holds(problem, plan):
         return None
-    run = solve or solve_joint
     try:
-        plain = run(plain_self_consumption_problem(problem), time_limit_s=time_limit_s)
-        if plain.raw is None or plain.raw.status != "Optimal":
-            return None
+        flex = [
+            sum(float(series[t]) for series in plan.loads.values()) * problem.step_h
+            for t in range(problem.steps)
+        ]
         held = lp_result(problem, plan.raw, soc_value_eur_kwh)
-        alt = lp_result(problem, plain.raw, soc_value_eur_kwh)
+        alt = simulate_self_consumption(problem, soc_value_eur_kwh, flex)
     except Exception:
-        _LOGGER.debug("holding benefit solve failed", exc_info=True)
+        _LOGGER.debug("holding benefit reference failed", exc_info=True)
         return None
     benefit = decision_benefit(
         _action_cost("holding", held),

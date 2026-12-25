@@ -352,6 +352,7 @@ from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_CHARGE_LIMIT,
+    CONF_EV_CHARGE_LIMIT_ENTITY,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
@@ -366,6 +367,7 @@ from .ems.ev.const import (
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_TARGET_SOC,
+    CONF_EV_TARGET_SOC_OVERRIDE,
     CONF_EV_UNKNOWN_SOC_MIN_TARGET,
     CONF_EV_UNKNOWN_SOC_WAIT_MIN,
     CONF_EV_WINDOW_END,
@@ -375,6 +377,7 @@ from .ems.ev.const import (
     DEFAULT_EV_MIN_SOC,
     DEFAULT_EV_PHASES,
     DEFAULT_EV_TARGET_SOC,
+    DEFAULT_EV_TARGET_SOC_OVERRIDE,
     EV_DEPARTURE_DAY_KEYS,
 )
 from .ems.execution.rooms import validate_room
@@ -1074,6 +1077,7 @@ _EV_SOC_KEYS = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC, CONF_EV_CHARGE_LIMIT)
 _EV_VEHICLE_KEYS = (
     CONF_EV_BATTERY_KWH,
     *_EV_SOC_KEYS,
+    CONF_EV_TARGET_SOC_OVERRIDE,
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_PHASES,
     *EV_DEPARTURE_DAY_KEYS,
@@ -1166,6 +1170,12 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                 CONF_EV_TARGET_SOC,
                 default=pct(CONF_EV_TARGET_SOC, DEFAULT_EV_TARGET_SOC),
             ): percent,
+            vol.Required(
+                CONF_EV_TARGET_SOC_OVERRIDE,
+                default=bool(
+                    current(CONF_EV_TARGET_SOC_OVERRIDE, DEFAULT_EV_TARGET_SOC_OVERRIDE)
+                ),
+            ): selector.BooleanSelector(),
             vol.Required(
                 CONF_EV_CHARGE_LIMIT,
                 default=pct(CONF_EV_CHARGE_LIMIT, DEFAULT_EV_CHARGE_LIMIT),
@@ -1320,6 +1330,9 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_SOC_AGE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(
+                        CONF_EV_CHARGE_LIMIT_ENTITY, current, hints, "number", "sensor"
+                    ),
                     _ev_entity_field(CONF_EV_PLUG_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"

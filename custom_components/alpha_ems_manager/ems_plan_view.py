@@ -38,6 +38,17 @@ class HoldExecutionRecord:
     quarter_start: str
     decision: str
     reason: str
+    #: ISO UTC end (exclusive) of a multi-quarter window; ``None`` keeps the
+    #: single-quarter equality on ``quarter_start``.
+    window_end: str | None = None
+
+    def covers(self, start: str | None) -> bool:
+        """Whether the plan quarter starting at ``start`` is inside the record."""
+        if start is None:
+            return False
+        if self.window_end is None:
+            return self.quarter_start == start
+        return self.quarter_start <= start < self.window_end
 
 
 #: ``plan_source`` attribute values: which planner the entity describes.
@@ -395,6 +406,7 @@ def lp_series_rows(
     allow_grid_charging: bool = True,
     *,
     hold_execution: HoldExecutionRecord | None = None,
+    not_executed: HoldExecutionRecord | None = None,
     max_discharge_kw: float | None = None,
     executed_floor_percent: float | None = None,
     effective_reserve_percent: float | None = None,
@@ -413,7 +425,10 @@ def lp_series_rows(
     A hold row that is not executed (``hold_execution`` is a
     ``model_self_consume`` record for exactly that quarter) is modelled as
     ``self_consume`` with the native discharge, capped at ``max_discharge_kw``.
-    Without a usable cap the row stays ``hold`` at 0 kW. With ``limits`` and
+    ``not_executed`` (a hold the write gate refused or that is worth nothing)
+    does the same for every hold row inside its window (``quarter_start`` up to
+    ``window_end``), with the record's reason. Without a usable cap the row
+    stays ``hold`` at 0 kW. With ``limits`` and
     ``executed_floor_percent`` (the floor the inverter really stops at, display
     only) a quarter starting at or below that floor plus the floor-hold rearm
     margin stays ``hold`` at 0 kW with reason ``reserve_floor_hold``; above it
@@ -494,8 +509,14 @@ def lp_series_rows(
         start = iso_utc(view.anchor + timedelta(hours=h * k))
         action = row.action
         modelled_kw: float | None = None
+        window_hold = (
+            not_executed is not None
+            and not_executed.decision == DECISION_MODEL_SELF_CONSUME
+            and not_executed.covers(start)
+        )
         if action == "hold" and (
             financial_cap
+            or window_hold
             or (
                 hold_execution is not None
                 and hold_execution.decision == DECISION_MODEL_SELF_CONSUME
@@ -524,6 +545,13 @@ def lp_series_rows(
                     hold_reason = (
                         REASON_FINANCIAL_CAP
                         if financial_cap
+                        else not_executed.reason
+                        if window_hold
+                        and not (
+                            hold_execution is not None
+                            and hold_execution.decision == DECISION_MODEL_SELF_CONSUME
+                            and hold_execution.quarter_start == start
+                        )
                         else REASON_SELF_CONSUME_ESTIMATE
                     )
         # A sub-minimum export trades nothing (execution skips it): show the
