@@ -123,6 +123,18 @@ never an estimate.
 - `cross_check` compares only the bias of both systems over the days present in both
   (`overlap_days`, `delta_pp`). The bases differ (`basis_differs: true`), so a non-zero
   delta is expected and is informational: no status is derived from its size.
+- `gap_breakdown` makes the gap between the base-load bias and the house-load bias
+  measurable (observe-only). The champion is the legacy baseline (EV removed only, so it
+  still contains boiler and airco) scaled by the bucket correction, and it is scored
+  against the base load. The block holds: `retention` (`in_memory_capped`) and
+  `retention_cap_quarters` (192); `per_quarter` (champion and legacy total per quarter
+  still in memory, no actuals); `per_day` (one entry per stored alignment day, up to 7:
+  `champion_kwh`, `lp_load_kwh`, `addback_kwh`, `actual_base_kwh`, `bias_pct` and
+  `quarters_skipped`; `champion_kwh` is `null` once the quarter left the store);
+  `counters` (the learner buckets `buckets`, `at_clamp_low`, `at_clamp_high`, `immature`
+  below `min_samples`, plus `quarters_skipped_total`); and `delta_pct_points` (mean
+  `per_day` bias minus the house-load `b_bias_pct` of `cross_check`, `null` when either
+  is missing).
 
 The block is read-only and changes no setting; it never touches the inverter's own 10 %
 discharge cutoff or the reserve.

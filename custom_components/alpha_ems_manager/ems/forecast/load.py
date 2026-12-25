@@ -111,6 +111,24 @@ class BiasCorrectedLoadForecaster:
             return True
         return self._count[_bucket(ts, self._is_holiday)] >= self._min_samples
 
+    def bucket_stats(self) -> dict[str, int]:
+        """Read-only bucket counters: total, at either clamp edge, immature.
+
+        Covers the weekday/weekend buckets and the day-of-week buckets;
+        ``immature`` counts buckets below ``min_samples``. Never changes state.
+        """
+        pairs = [
+            *zip(self._ratio, self._count, strict=True),
+            *zip(self._dow_ratio, self._dow_count, strict=True),
+        ]
+        low, high = self._clamp
+        return {
+            "buckets": len(pairs),
+            "at_clamp_low": sum(1 for r, c in pairs if c > 0 and r <= low),
+            "at_clamp_high": sum(1 for r, c in pairs if c > 0 and r >= high),
+            "immature": sum(1 for _, c in pairs if c < self._min_samples),
+        }
+
     def correction_for(self, ts: datetime) -> float:
         """Bias correction for ``ts`` (local time), 1.0 when unlearned."""
         return self._effective(ts)

@@ -368,3 +368,25 @@ def test_dow_state_round_trip_and_old_state_loads() -> None:
         BiasCorrectedLoadForecaster.from_state(
             {**state, "dow_ratio": [1.0], "dow_count": [0]}, FlatBase()
         )
+
+
+def test_bucket_stats_counts_clamp_edges_and_immature_buckets() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(1.0), min_samples=8)
+    assert f.bucket_stats() == {
+        "buckets": 48 + 168,
+        "at_clamp_low": 0,
+        "at_clamp_high": 0,
+        "immature": 48 + 168,
+    }
+    for i in range(60):  # Monday 00:00 bucket driven to the high clamp
+        f.record(MONDAY + timedelta(days=7 * i), 5.0, 1.0)
+    for i in range(60):  # Tuesday 06:00 driven to the low clamp
+        f.record(MONDAY + timedelta(days=1, hours=6) + timedelta(days=7 * i), 0.01, 1.0)
+    for i in range(3):  # Wednesday noon: under min_samples
+        f.record(MONDAY + timedelta(days=2, hours=12) + timedelta(days=7 * i), 1.0, 1.0)
+    before = (list(f._ratio), list(f._count))
+    stats = f.bucket_stats()
+    assert stats["at_clamp_high"] >= 1
+    assert stats["at_clamp_low"] >= 1
+    assert 0 < stats["immature"] < stats["buckets"]
+    assert (list(f._ratio), list(f._count)) == before

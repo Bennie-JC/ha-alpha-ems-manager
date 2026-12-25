@@ -180,3 +180,66 @@ def test_min_quarters_scale_with_the_day_length() -> None:
     )
 
     assert [min_quarters_for_day(n) for n in (92, 96, 100)] == [85, 88, 92]
+
+
+def _gap_rows():
+    return [
+        {
+            "day": "2030-01-01",
+            "champion_kwh": 10.0,
+            "lp_load_kwh": 12.0,
+            "addback_kwh": 1.0,
+            "actual_base_kwh": 8.0,
+            "bias_pct": 50.0,
+            "n_quarters": 90,
+            "n_expected": 96,
+        },
+        {
+            "day": "2030-01-02",
+            "champion_kwh": None,
+            "lp_load_kwh": 9.0,
+            "addback_kwh": 0.0,
+            "actual_base_kwh": 9.0,
+            "bias_pct": 0.0,
+            "n_quarters": 96,
+            "n_expected": 96,
+        },
+    ]
+
+
+def test_gap_breakdown_per_quarter_per_day_and_delta() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_gap_breakdown,
+    )
+
+    t0 = datetime(2030, 1, 1, tzinfo=UTC)
+    champion = {t0 + timedelta(minutes=15 * i): 0.1 for i in range(250)}
+    for key in list(champion)[:58]:  # emulate the store cap of 192
+        del champion[key]
+    legacy = dict.fromkeys(list(champion)[:10], 0.2)
+    rows = _gap_rows()
+    rows_before = copy.deepcopy(rows)
+    out = build_gap_breakdown(rows, champion, legacy, {"buckets": 3}, 5.0)
+    assert out["retention"] == "in_memory_capped"
+    assert out["retention_cap_quarters"] == 192
+    assert len(out["per_quarter"]) == 192
+    assert out["per_quarter"][0]["legacy_total_kwh"] == 0.2
+    assert out["per_quarter"][-1]["legacy_total_kwh"] is None
+    assert [d["quarters_skipped"] for d in out["per_day"]] == [6, 0]
+    assert out["per_day"][1]["champion_kwh"] is None
+    assert out["counters"] == {"buckets": 3, "quarters_skipped_total": 6}
+    assert out["delta_pct_points"] == 20.0  # mean 25.0 - 5.0
+    assert rows == rows_before
+
+
+def test_gap_breakdown_delta_is_none_when_a_side_is_missing() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_gap_breakdown,
+    )
+
+    assert (
+        build_gap_breakdown(_gap_rows(), {}, {}, None, None)["delta_pct_points"] is None
+    )
+    assert build_gap_breakdown([], {}, {}, None, 5.0)["delta_pct_points"] is None
