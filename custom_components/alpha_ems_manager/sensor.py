@@ -167,6 +167,7 @@ from .const import (
     SENSOR_EV_DECISION_REASON,
     SENSOR_EV_EXPECTED_COST,
     SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+    SENSOR_EV_STATUS,
     SENSOR_EXPECTED_BASE,
     SENSOR_EXPECTED_BASE_TODAY,
     SENSOR_EXPECTED_BASE_TOMORROW,
@@ -234,6 +235,9 @@ from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_compare import compare_session, session_actual_cost
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
+from .ems.ev.plan_view import SOC_FALLBACK_CODES as EV_SOC_FALLBACK_CODES
+from .ems.ev.plan_view import STATUS_STATES as EV_STATUS_STATES
+from .ems.ev.plan_view import derive_status as ev_derive_status
 from .ems.execution.decision import QuarterDecision, signed_power_kw
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.translate import (
@@ -2359,6 +2363,47 @@ def _ev_decision_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     return None
 
 
+def _ev_status_parts(coordinator: AlphaEmsCoordinator) -> tuple[str | None, str | None]:
+    """The combined EV state and reason code from the view and last write result."""
+    result = getattr(
+        getattr(getattr(coordinator, "ems_shadow", None), "ev_write", None),
+        "last_result",
+        None,
+    )
+    return ev_derive_status(
+        _ev_view(coordinator),
+        getattr(result, "status", None),
+        getattr(result, "detail", None),
+    )
+
+
+def _ev_status_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """Return the combined EV state; ``None`` while there is no plan view."""
+    return _ev_status_parts(coordinator)[0]
+
+
+def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Planned start, expected end, energy needed, expected cost and the reason."""
+    reason = _ev_status_parts(coordinator)[1]
+    view = _ev_view(coordinator)
+    if view is None:
+        return _with_value_reason(coordinator, SENSOR_EV_STATUS, {}, _ev_status_value)
+    attrs: dict[str, Any] = {
+        "reason": reason,
+        "soc_fallback": reason in EV_SOC_FALLBACK_CODES,
+        "planned_start": (
+            None if view.next_start is None else view.next_start.isoformat()
+        ),
+        "expected_end": None if view.plan_end is None else view.plan_end.isoformat(),
+        "energy_needed_kwh": view.total_kwh,
+        "expected_cost_eur": view.expected_cost_eur,
+        "running_since": (
+            None if view.running_since is None else view.running_since.isoformat()
+        ),
+    }
+    return _with_value_reason(coordinator, SENSOR_EV_STATUS, attrs, _ev_status_value)
+
+
 def _minimum_soc_forecast_value(coordinator: AlphaEmsCoordinator) -> datetime | None:
     """Return when the active plan reaches the minimum SoC, or None (#529)."""
     raw = (coordinator.plan_projection() or {}).get("reserve_floor_reached_at")
@@ -3562,6 +3607,17 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_EV_DECISION_REASON,
         value_fn=_ev_decision_reason_value,
         attributes_fn=_ev_decision_reason_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_STATUS,
+        name="EV Status",
+        icon="mdi:ev-station",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(EV_STATUS_STATES),
+        translation_key=SENSOR_EV_STATUS,
+        value_fn=_ev_status_value,
+        attributes_fn=_ev_status_attributes,
         unrecorded=True,
     ),
     AlphaEmsSensorDescription(

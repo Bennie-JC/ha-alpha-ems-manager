@@ -1896,6 +1896,17 @@
           "input_problem": "Missing or invalid input"
         }
       },
+      "ev_status": {
+        "name": "EV Status",
+        "state": {
+          "no_car": "No car",
+          "waiting": "Waiting for a cheap moment",
+          "planned": "Planned charging",
+          "charging": "Charging now",
+          "target_reached": "Target reached",
+          "fault": "Fault or block"
+        }
+      },
       "economic_action": {
         "name": "Economic Action",
         "state": {

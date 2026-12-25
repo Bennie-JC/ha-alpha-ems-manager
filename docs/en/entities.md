@@ -2,7 +2,7 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **52 sensors, two binary sensors, one select, one number, one time and two switches** — 59 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **53 sensors, two binary sensors, one select, one number, one time and two switches** — 60 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
 <!-- entity-count: 59 -->
 
@@ -370,6 +370,20 @@ SoC or the battery size is not known.
 Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` or `input_problem`. The attribute
 `detail` carries the raw reason code.
+
+`sensor.alpha_ems_ev_status` — enum
+
+One combined status of EV charging: `no_car`, `waiting` (for a cheap moment), `planned`
+(charging planned, the charger has not started yet), `charging` (the charger reports a
+running session), `target_reached` or `fault` (a block or fault). It is always created and
+unknown while there is no EV plan. **Attributes:** `reason` (the raw reason code; for
+`fault` the block or the failed write, for example `awaiting_authorization`, `capped` or
+`soc_unavailable`), `soc_fallback` (true when the reason is an unreadable, stale or
+implausible SoC and the plan uses the minimum target), `planned_start`, `expected_end`,
+`energy_needed_kwh` (grid energy of the plan until departure), `expected_cost_eur`
+(the same value as `sensor.alpha_ems_ev_expected_cost`, empty when a price is unknown) and
+`running_since`. While `ev_control_stage` is `shadow` (the default) the sensor only
+shows the plan and writes nothing.
 
 ### Expectation sensors
 

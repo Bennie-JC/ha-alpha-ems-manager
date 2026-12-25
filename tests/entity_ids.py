@@ -40,6 +40,7 @@ ALL_ENTITY_IDS = (
     "number.alpha_ems_ev_target_state_of_charge",  # #3880
     "time.alpha_ems_ev_departure_time",  # #3880
     "sensor.alpha_ems_ev_decision_reason",  # #1007
+    "sensor.alpha_ems_ev_status",  # #3952
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
     "sensor.alpha_ems_economic_action",

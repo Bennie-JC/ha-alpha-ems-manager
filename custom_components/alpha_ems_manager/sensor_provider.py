@@ -621,6 +621,7 @@ EV_PLAN_KEYS = frozenset(
         "ev_charge_plan",
         "ev_expected_soc_at_departure",
         "ev_expected_cost",
+        "ev_status",
         "expected_ev_need",
     }
 )

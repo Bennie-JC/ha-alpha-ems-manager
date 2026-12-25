@@ -2,7 +2,7 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, twee binaire sensoren, één keuze-entiteit, één getal, één tijd en twee schakelaars** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **53 sensoren, twee binaire sensoren, één keuze-entiteit, één getal, één tijd en twee schakelaars** aan — samen 60 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
 <!-- entity-count: 59 -->
 
@@ -358,6 +358,20 @@ of de accugrootte niet bekend is.
 Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` of `input_problem`. Het attribuut
 `detail` bevat de ruwe redencode.
+
+`sensor.alpha_ems_ev_status` — enum
+
+Eén gecombineerde status van het laden van de auto: `no_car`, `waiting` (wacht op een
+goedkoop moment), `planned` (laden gepland, de lader is nog niet gestart), `charging` (de
+lader meldt een lopende sessie), `target_reached` of `fault` (een blokkade of storing). De
+sensor bestaat altijd en is onbekend zolang er geen EV-plan is. **Attributen:** `reason` (de
+ruwe redencode; bij `fault` de blokkade of de mislukte schrijfactie, bijvoorbeeld
+`awaiting_authorization`, `capped` of `soc_unavailable`), `soc_fallback` (waar als de reden
+een onleesbare, verouderde of onbruikbare SoC is en het plan het minimumdoel gebruikt),
+`planned_start`, `expected_end`, `energy_needed_kwh` (netenergie van het plan tot vertrek),
+`expected_cost_eur` (dezelfde waarde als `sensor.alpha_ems_ev_expected_cost`, leeg als een
+prijs onbekend is) en `running_since`. Zolang `ev_control_stage` op `shadow` staat (de
+standaard) toont de sensor alleen het plan en schrijft hij niets.
 
 ### Verwachtingssensoren
 
