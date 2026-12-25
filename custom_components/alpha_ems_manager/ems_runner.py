@@ -206,6 +206,7 @@ from .ems.execution.decision import (
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.ev_executor import (
     REPLAN_DEVIATION,
+    REPLAN_NEED_KWH,
     REPLAN_NONE,
     executor_decision,
     planned_kwh_since,
@@ -6152,9 +6153,10 @@ class ShadowRunner:
         """Side plan kW per quarter from ``now``; replans only on a trigger.
 
         Triggers: no plan yet, a changed price series, a changed charger spec
-        or departure, an exhausted plan, or planned versus delivered energy
-        deviating beyond ``REPLAN_DEVIATION_KWH``. Otherwise the cached plan is
-        reused from the current quarter on.
+        or departure, a total energy need that moved by more than
+        ``REPLAN_NEED_KWH`` (new SoC or target), an exhausted plan, or planned
+        versus delivered energy deviating beyond ``REPLAN_DEVIATION_KWH``.
+        Otherwise the cached plan is reused from the current quarter on.
         """
         raw = getattr(state, "delivered_kwh", None)
         delivered = (
@@ -6164,6 +6166,10 @@ class ShadowRunner:
         )
         signature = price_signature(prices)
         key = (spec.power_min_kw, spec.power_max_kw, spec.efficiency)
+        # Total need incl. what the session delivered already (``required_kwh``
+        # subtracts it), so delivery alone never counts as a changed need.
+        need_total = spec.required_kwh + max(0.0, delivered or 0.0) * spec.efficiency
+        need_changed = False
         cache = self._ev_side_cache
         planned = 0.0
         index = 0
@@ -6171,7 +6177,8 @@ class ShadowRunner:
         prices_changed = False
         exhausted = False
         if cache is not None:
-            at, kw, old_sig, old_key, old_dep, delivered0 = cache
+            at, kw, old_sig, old_key, old_dep, delivered0, old_need = cache
+            need_changed = abs(need_total - old_need) > REPLAN_NEED_KWH
             index = max(0, int((now - at) / _STEP))
             prices_changed = _prices_changed(old_sig, signature, index)
             spec_changed = old_key != key or old_dep != spec.departure_step + index
@@ -6192,6 +6199,7 @@ class ShadowRunner:
             exhausted=exhausted,
             planned_kwh=planned,
             delivered_kwh=delivered,
+            need_changed=need_changed,
         )
         if reason == REPLAN_NONE and cache is not None:
             return cache[1][index:]
@@ -6205,6 +6213,7 @@ class ShadowRunner:
             key,
             spec.departure_step,
             getattr(state, "delivered_kwh", None),
+            need_total,
         )
         return plan
 
