@@ -43,6 +43,34 @@ as the net one beside it; the two differ by the wear.
 Totals are the sum over devices. A total residual value or payback is
 unavailable (reason, no partial sum) when any device has no known investment.
 
+## Comparison basis
+
+Basis of order O-0114 (financial decision-making, practice proof). This section only
+fixes which baseline each figure uses and which terms it includes; it defines no new
+formula, and every definition is the one stated elsewhere in this file. The window of
+every figure is the one named in the table above (`sealed_days` and `period`, or the
+`days` and `window` of the diagnostics block `savings_definitions`).
+
+| Figure | Baseline | Kind | Wear included | Stored value included | Window |
+|---|---|---|---|---|---|
+| `savings_vs_no_battery` | no battery, no smart boiler (`accounting.baseline_step`) | return (`realised_cash`) | no (gross) | no | `sealed_days` over `period` |
+| `savings_vs_self_consumption` | plain self-consumption total of the same flows | return (`realised_incl_stored_value`) | yes | yes | sealed days with a baseline total |
+| `return_levels_*_realised_saving` (diagnostics, per scope `day`, `last_7_days`, `month`) | `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (evaluation path) | return (labelled `realised_cash`) | yes | yes | scope `window` and `days` |
+| `cost_without_battery_eur` | no battery, cash on the AC load | cash level | no | no | the day row window |
+| `cash_saving_eur` | no battery, on the P1 meter (`baseline_meter_basis` = `p1`) or the house load for earlier days | return (a saving) | no (conversion loss inside) | no | the day row window |
+| `plain_self_consumption_cost_eur` | simulated plain self-consumption, evaluation path | negative of a net return | yes | yes | the day row window |
+
+Conversion loss is inside the realised grid flows of every figure above and is never
+subtracted again. The label `realised_cash` is carried by both `savings_vs_no_battery`
+and `return_levels_*_realised_saving`, but they have different baselines and different
+wear and stored-value terms: read the table, not the label.
+
+Rule: a cash level (`cost_without_battery_eur`) and a return (every other figure above)
+are never subtracted from one another, and two returns are compared only when their
+baseline, wear and stored-value columns agree. The bridge between the two zero-lines
+(house load against AC load) is `load_basis_offset_eur`, described under "Net return,
+wear and losses"; it is information only. No measured values are quoted here.
+
 ## Net return, wear and losses
 
 Import saving and export gain are measured against the no-battery baseline of
