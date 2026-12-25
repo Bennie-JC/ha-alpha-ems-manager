@@ -665,7 +665,7 @@ def _boiler_state_reason(coordinator: Any, options: Any) -> str:
     return _BOILER_STATE_REASONS.get(state, REASON_NOT_PLANNED)
 
 
-def _ev_not_connected(coordinator: Any) -> bool:
+def ev_not_connected(coordinator: Any) -> bool:
     """True while the EV plan view says no car is connected; never raises.
 
     Same source as the ``ev_decision_reason`` sensor (``sensor._ev_view``).
@@ -694,7 +694,7 @@ def _plan_sensor_reason(coordinator: Any, key: str) -> str:
         )
     if not present:
         return REASON_NOT_CONFIGURED
-    if key != BOILER_PLAN_KEY and _ev_not_connected(coordinator):
+    if key != BOILER_PLAN_KEY and ev_not_connected(coordinator):
         return REASON_NOT_CONNECTED
     return REASON_NOT_PLANNED
 
@@ -911,6 +911,8 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         reading = payback_reading(coordinator, key)
         return reason_payload(reading.reason) if reading.reason else None
     if key in EV_EXPECTED_KEYS:
+        if ev_not_connected(coordinator):
+            return reason_payload(REASON_NOT_CONNECTED)
         return reason_payload(REASON_PATTERN_UNRELIABLE)
     if key == START_ADVICE_KEY:
         return reason_payload(_start_advice_reason(coordinator))

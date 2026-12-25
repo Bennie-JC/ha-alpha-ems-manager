@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -134,3 +135,87 @@ def test_sensor_provider_does_not_import_sensor():
     source = inspect.getsource(sensor_provider)
     assert "from .sensor import" not in source
     assert "import sensor\n" not in source
+
+
+# ---- #4139: no car connected -> unknown with reason not_connected ----
+
+_KEYS = (
+    "ev_charge_plan",
+    "ev_expected_cost",
+    "ev_expected_soc_at_departure",
+    "expected_ev_need",
+    "expected_ev_today",
+    "expected_ev_tomorrow",
+)
+_NOT_CONNECTED = SimpleNamespace(
+    reason="not_connected",
+    total_kwh=None,
+    next_start=None,
+    next_kwh=None,
+    running_since=None,
+    expected_cost_eur=None,
+    expected_soc_percent=None,
+)
+
+
+def _plan_coordinator(view) -> SimpleNamespace:
+    coordinator = _coordinator(_EV, view)
+    start = datetime(2026, 12, 25, 0, 0, tzinfo=UTC)
+    coordinator.ems_shadow._ev_plan = (start, (3.0,) * 96)
+    coordinator.store = SimpleNamespace(days={})
+    return coordinator
+
+
+def _description(key):
+    return next(d for d in DESCRIPTIONS if d.key == key)
+
+
+@pytest.mark.parametrize("key", _KEYS)
+def test_not_connected_view_gives_unknown_with_reason(key):
+    coordinator = _plan_coordinator(_NOT_CONNECTED)
+    description = _description(key)
+    assert description.value_fn(coordinator) is None
+    assert sensor_provider.unavailable_reason(coordinator, key)["code"] == (
+        "not_connected"
+    )
+    attrs = description.attributes_fn(coordinator)
+    assert attrs["unavailable_reason"] == "not_connected"
+    assert "source" not in attrs
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["ev_charge_plan", "ev_expected_cost", "ev_expected_soc_at_departure"],
+)
+def test_plan_sensors_without_a_view_are_unknown(key):
+    coordinator = _plan_coordinator(None)
+    assert _description(key).value_fn(coordinator) is None
+    assert sensor_provider.unavailable_reason(coordinator, key)["code"] == (
+        "not_planned"
+    )
+
+
+def test_connected_car_keeps_the_plan_value_and_reason():
+    coordinator = _plan_coordinator(SimpleNamespace(reason="planned", total_kwh=10.0))
+    today = _description("expected_ev_today")
+    assert today.value_fn(coordinator) is not None
+    assert today.attributes_fn(coordinator).get("unavailable_reason") is None
+    for key in ("expected_ev_today", "expected_ev_tomorrow"):
+        assert sensor_provider.unavailable_reason(coordinator, key)["code"] == (
+            "pattern_unreliable"
+        )
+
+
+def test_without_ev_the_reason_stays_not_configured():
+    coordinator = _plan_coordinator(_NOT_CONNECTED)
+    coordinator.entry.options = {}
+    attrs = _description("expected_ev_need").attributes_fn(coordinator)
+    assert attrs["unavailable_reason"] == "not_configured"
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+def test_total_consumption_input_ignores_the_not_connected_view(offset):
+    held = sensor_module._ev_expectation(_plan_coordinator(None), offset)
+    same = sensor_module._ev_expectation(_plan_coordinator(_NOT_CONNECTED), offset)
+    assert held == same
+    assert offset == 1 or held.kwh > 0
