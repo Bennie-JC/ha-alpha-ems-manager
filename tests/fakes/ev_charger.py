@@ -21,6 +21,7 @@ class FakeEvCharger(FakeDevice):
         self.register("switch", "turn_off", lambda d: self._turn(d, "off"), self.switch)
         self.register("select", "select_option", self._select, self.mode)
         self.register("easee", "set_charger_dynamic_limit", self._easee)
+        self.register("easee", "action_command", lambda data: None)
 
     def _number(self, data) -> None:
         self.manual_change(data["entity_id"], float(data["value"]))

@@ -600,6 +600,10 @@ The other write gates still apply, and charging stays blocked while the outage s
 `normal`. It turns itself off at the target SoC (only while EV planning is on) or when the
 cable is removed, and a restored on after a restart writes only once the cable is connected.
 
+A paused or waiting Easee charger is resumed first, and charging must start within 300
+seconds, otherwise limit 0 is written and the switch turns off; the attribute
+`takeover_failure` shows `takeover_failed` or `status_unavailable`.
+
 ---
 
 ## Climate auto switches

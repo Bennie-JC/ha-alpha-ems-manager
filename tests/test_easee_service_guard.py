@@ -63,3 +63,18 @@ def test_legitimate_literals_pass(literal):
 
 def test_comments_are_not_scanned():
     assert _forbidden("# set_circuit_max_limit\nX = 1\n") == []
+
+
+def test_action_command_literal_only_in_the_two_reviewed_modules():
+    """``action_command`` is allowed, but only where it is pinned."""
+    hits = {
+        p.name
+        for p in ROOT.rglob("*.py")
+        if "action_command"
+        in {
+            n.value
+            for n in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }
+    }
+    assert hits == {"easee_write.py", "write_targets.py"}
