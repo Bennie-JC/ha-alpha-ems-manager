@@ -88,3 +88,47 @@ def test_lifetime_counter_beats_session_counter_with_equal_base_score() -> None:
         suggest_ev_entities(states[:1])["ev_energy_added_entity"]
         == "sensor.charger_energy_a_session"
     )
+
+
+def _snapshot_states() -> list[SimpleNamespace]:
+    return [
+        st("number.audi_a3_global_charge_target", unit_of_measurement="%"),
+        st("binary_sensor.audi_a3_plug_state", device_class="plug"),
+        st("sensor.audi_a3_vehicle_data_age", unit_of_measurement="min"),
+        st(
+            "sensor.easee_sessie_energie",
+            device_class="energy",
+            unit_of_measurement="kWh",
+        ),
+        # Unrelated: a smart plug, a house energy sensor, a generic age sensor.
+        st("binary_sensor.kitchen_plug_state_x", device_class="plug"),
+        st("sensor.house_energy", device_class="energy", unit_of_measurement="kWh"),
+        st("sensor.weather_data_age", unit_of_measurement="min"),
+        st("number.thermostat_target", unit_of_measurement="%"),
+    ]
+
+
+def test_snapshot_shaped_states_give_limit_plug_age_and_energy() -> None:
+    got = suggest_ev_entities(_snapshot_states())
+    assert got["ev_charge_limit_entity"] == "number.audi_a3_global_charge_target"
+    assert got["ev_plug_entity"] == "binary_sensor.audi_a3_plug_state"
+    assert got["ev_soc_age_entity"] == "sensor.audi_a3_vehicle_data_age"
+    assert got["ev_energy_added_entity"] == "sensor.easee_sessie_energie"
+    # The charge limit is never mistaken for the car SoC or state sensor.
+    assert "ev_soc_entity" not in got
+    assert "ev_state_entity" not in got
+
+
+def test_unrelated_entities_are_not_suggested_for_the_new_keys() -> None:
+    got = suggest_ev_entities(_snapshot_states()[5:])
+    assert got == {}
+
+
+def test_own_entities_are_not_suggested_for_the_new_keys() -> None:
+    from custom_components.alpha_ems_manager.ems.discovery.own import (
+        build_own_context,
+    )
+
+    own = build_own_context(["e1"])
+    states = [st("number.alpha_ems_ev_charge_limit", unit_of_measurement="%")]
+    assert suggest_ev_entities(states, own=own) == {}

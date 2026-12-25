@@ -451,6 +451,8 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 | --- | --- |
 | `theoretical_cost_eur`, `achievable_cost_eur`, `realised_cost_eur` | Summed cost of that level over the scope's days. |
 | `theoretical_saving_eur`, `achievable_saving_eur`, `realised_saving_eur` | Baseline minus that cost, summed over the days that have both. |
+| `saving_vs_no_battery_eur`, `saving_vs_plain_self_consumption_eur` | Two separate savings over the same days: the stored `cash_saving_eur` (against no battery, a cash saving on the house load) and `plain_self_consumption_cost_eur` minus `actual_net_cost_eur` (against plain self-consumption, a return). A cash level is never subtracted from a return. `null` when no day has both. |
+| `saving_days_used`, `saving_days_excluded` | Dates used for both savings, and the excluded days as `{date, reasons}` (for example `cash_saving_eur missing`). |
 | `plan_gap_eur` | Realised minus achievable cost: what execution lost against the issued plan. |
 | `baseline` | Baseline id of the scope savings: `plain_self_consumption`. |
 | `level` | Savings level of `realised_saving_eur`: `realised_cash`. |

@@ -13,6 +13,12 @@ recomputed here: the module only sums stored figures. A scope sums only the
 days where that figure and the baseline are both present; a figure no day can
 give is ``None`` (never 0) and the ``reason`` names what is missing.
 
+Next to it each scope holds two separate savings over the same days:
+``saving_vs_no_battery_eur`` (the stored ``cash_saving_eur``) and
+``saving_vs_plain_self_consumption_eur`` (baseline minus ``actual_net_cost_eur``),
+with ``saving_days_used`` and ``saving_days_excluded`` (date and reasons). A
+cash level is never subtracted from a return.
+
 Scopes: ``day`` is the newest sealed day, ``last_7_days`` the 7 CALENDAR dates
 ending at it (a date without a row is a gap and is not counted), ``month`` the
 calendar month of that day up to it.
@@ -47,6 +53,42 @@ REALISED_SAVING_BASIS: dict[str, Any] = {
 }
 
 
+def _paired_savings(days: list[FinanceDay]) -> dict[str, Any]:
+    """Both savings over the SAME days; a day lacking either input is listed.
+
+    ``saving_vs_no_battery_eur`` is the stored ``cash_saving_eur`` (a cash level
+    on the house-load zero-line). ``saving_vs_plain_self_consumption_eur`` is
+    ``plain_self_consumption_cost_eur - actual_net_cost_eur`` (a return). They
+    are never mixed: one is not derived from the other.
+    """
+    no_battery = plain = 0.0
+    used: list[str] = []
+    excluded: list[dict[str, Any]] = []
+    for d in days:
+        cash = _num(d.cash_saving_eur)
+        base = _num(getattr(d, _BASELINE))
+        real = _num(d.actual_net_cost_eur)
+        missing = []
+        if cash is None:
+            missing.append("cash_saving_eur missing")
+        if base is None:
+            missing.append(f"{_BASELINE} missing")
+        if real is None:
+            missing.append("actual_net_cost_eur missing")
+        if missing or cash is None or base is None or real is None:
+            excluded.append({"date": d.date, "reasons": missing})
+            continue
+        no_battery += cash
+        plain += base - real
+        used.append(d.date)
+    return {
+        "saving_vs_no_battery_eur": round(no_battery, 6) if used else None,
+        "saving_vs_plain_self_consumption_eur": round(plain, 6) if used else None,
+        "saving_days_used": used,
+        "saving_days_excluded": excluded,
+    }
+
+
 def _date(day: FinanceDay) -> date | None:
     try:
         return date.fromisoformat(day.date)
@@ -66,6 +108,7 @@ def _empty(reason: str) -> dict[str, Any]:
         block[f"{name}_cost_eur"] = None
         block[f"{name}_saving_eur"] = None
     block.update(plan_gap_eur=None, days=0, complete_days=0, window=None, reason=reason)
+    block.update(_paired_savings([]))
     return block
 
 
@@ -78,6 +121,7 @@ def _scope(days: list[FinanceDay]) -> dict[str, Any]:
     block["window"] = (
         f"{dates[0].isoformat()}/{dates[-1].isoformat()}" if dates else None
     )
+    block.update(_paired_savings(days))
     missing: list[str] = []
     for name, attr in _LEVELS:
         costs = savings = 0.0
