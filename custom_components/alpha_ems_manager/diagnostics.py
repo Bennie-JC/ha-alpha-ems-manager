@@ -2907,6 +2907,24 @@ def _planned_cost_diagnosis(
     return per_day, counts
 
 
+def _missing_finance_days(rows: list[Any]) -> list[str]:
+    """ISO dates between the first and last row date that have no row."""
+    days: set[date] = set()
+    for row in rows:
+        try:
+            days.add(date.fromisoformat(str(row.get("date"))))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    if len(days) < 2:
+        return []
+    first, last = min(days), max(days)
+    return [
+        (first + timedelta(days=i)).isoformat()
+        for i in range((last - first).days + 1)
+        if (first + timedelta(days=i)) not in days
+    ]
+
+
 def _finance_days_block(coordinator: Any) -> dict[str, Any]:
     """The stored finance day rows and their week/month/year/version sums.
 
@@ -2920,6 +2938,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         "aggregates": {by: {} for by in AGGREGATE_BY},
         "reason": None,
         "seal_gap_days": [],
+        "missing_days": [],
         "baseline_meter_basis_by_day": {},
         "return_levels": return_levels([]),
         "recurring_faults": recurring_faults([]),
@@ -2955,6 +2974,7 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
         block.update(_unsealed_finance_days_detail(coordinator))
         return block
     block["rows"] = rows
+    block["missing_days"] = _missing_finance_days(rows)
     block["planned_cost_by_day"], block["planned_cost_reason_counts"] = (
         _planned_cost_diagnosis(coordinator, rows)
     )
