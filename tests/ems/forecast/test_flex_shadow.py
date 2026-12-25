@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -116,8 +117,20 @@ def test_ac5_lp_path_does_not_reference_flex_shadow():
     }
     for path in PKG.rglob("*.py"):
         rel = path.relative_to(PKG)
-        if rel not in allowed and "flex_shadow" in path.read_text():
+        text = path.read_text()
+        if rel not in allowed and "flex_shadow" in text:
             raise AssertionError(f"{rel} references flex_shadow")
+
+
+def test_gate_verdict_is_not_read_by_options_or_config():
+    for name in ("const.py", "config_flow.py", "coordinator.py", "ems_runner.py"):
+        path = PKG / name
+        if path.exists():
+            text = path.read_text()
+            assert "import shadow_gate" not in text
+            assert not re.search(
+                r"""\[\s*['"]gate['"]\s*\]|get\(\s*['"]gate['"]""", text
+            )
 
 
 def test_ac6_no_runtime_or_homeassistant_imports():
@@ -182,3 +195,52 @@ def test_shadow_day_row_ignores_same_day_and_later_evidence():
 def test_shadow_day_row_missing_input_is_none(key):
     assert fs.shadow_day_row(_align(**{key: None}), []) is None
     assert fs.shadow_day_row({"day": "bad"}, [None, 3]) is None
+
+
+def _gate_rows(imps, start=date(2026, 2, 1)):
+    return [
+        {"day": (start + timedelta(days=i)).isoformat(), "improvement_kwh": v}
+        for i, v in enumerate(imps)
+    ]
+
+
+def test_gate_passed_after_min_days():
+    g = fs.shadow_gate(_gate_rows([0.2] * 7))
+    assert g["status"] == "passed"
+    assert g["streak_days"] == 7 and g["required_days"] == 7
+    assert g["mean_improvement_kwh"] == 0.2 and g["worst_kwh"] == 0.2
+
+
+def test_gate_collecting_with_fewer_days_and_no_rows():
+    assert fs.shadow_gate(_gate_rows([0.2] * 6))["status"] == "collecting"
+    g = fs.shadow_gate([])
+    assert g["status"] == "collecting" and g["streak_days"] == 0
+
+
+def test_gate_missing_day_resets_streak():
+    rows = _gate_rows([0.2] * 10)
+    del rows[5]
+    g = fs.shadow_gate(rows)
+    assert g["streak_days"] == 4 and g["status"] == "collecting"
+
+
+@pytest.mark.parametrize("bad", [0.0, None])
+def test_gate_zero_or_none_day_resets_streak(bad):
+    g = fs.shadow_gate(_gate_rows([0.2] * 5 + [bad] + [0.2] * 3))
+    assert g["streak_days"] == 3 and g["status"] == "collecting"
+
+
+def test_gate_worse_than_bound_blocks():
+    g = fs.shadow_gate(_gate_rows([0.2] * 3 + [-0.6] + [0.2] * 2))
+    assert g["status"] == "blocked"
+    assert g["streak_days"] == 2 and g["worst_kwh"] == -0.6
+
+
+def test_gate_small_negative_resets_without_block():
+    g = fs.shadow_gate(_gate_rows([0.2] * 3 + [-0.4] + [0.2] * 2))
+    assert g["status"] == "collecting" and g["worst_kwh"] == 0.2
+
+
+def test_gate_sorts_rows_and_custom_thresholds():
+    rows = list(reversed(_gate_rows([0.3] * 3)))
+    assert fs.shadow_gate(rows, min_days=3)["status"] == "passed"

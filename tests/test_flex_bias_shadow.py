@@ -105,3 +105,13 @@ async def test_restart_round_trip(hass) -> None:
     await reloaded.async_load()
     assert reloaded.get("flex_bias_shadow") == {"v": 1, "days": rows}
     assert learned_mod.flex_shadow_days(SimpleNamespace(runtime_store=reloaded)) == rows
+
+
+def test_block_carries_read_only_gate() -> None:
+    coord = _flex_coord(_all_regret(3))
+    _run_days(coord, 3)
+    block = learned_mod.flex_shadow_block(coord, flex=True)
+    assert block["applied"] is False
+    assert block["gate"]["status"] in {"collecting", "passed", "blocked"}
+    assert block["gate"]["required_days"] == 7
+    assert learned_mod.flex_shadow_block(coord, flex=False)["gate"]["streak_days"] == 0
