@@ -328,3 +328,13 @@ Running rate = net return after wear of the period / days in the period.
 `tests/replay/harness.py` (no owner data) through these definitions: sign and kind
 of every quantity, and netting on, ending and off for 2026 and 2027, compared
 with hand-computed totals.
+
+## Two savings per scope (return_levels)
+
+Each `return_levels` scope reports `saving_vs_no_battery_eur` (the stored
+`cash_saving_eur`, a cash saving) and `saving_vs_plain_self_consumption_eur`
+(`plain_self_consumption_cost_eur - actual_net_cost_eur`, a return) as separate keys
+over the same sealed days (`saving_days_used`). A day lacking either input is listed
+in `saving_days_excluded` with its reasons. `cost_without_battery_eur` (a cash level)
+is never subtracted from a return. Bridge between the two zero-lines:
+`cash_saving_eur = cost_without_battery_eur - realised cash cost + load_basis_offset_eur`.
