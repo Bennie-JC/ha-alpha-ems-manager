@@ -2716,19 +2716,25 @@ def _plan_floor_energy_kwh(plan: Any, limits: Any) -> float | None:
     return limits.energy_for_soc(reserve.write_floor_percent)
 
 
-def _projection_floor_energy_kwh(plan: Any, lp_state: Any) -> float | None:
+def _projection_floor_energy_kwh(
+    plan: Any, lp_state: Any, *, reserve_on: bool = False
+) -> float | None:
     """Return the floor energy the LP plans against, for the projection.
 
     Mirrors the LP floor of the reserve runtime: a write floor above the hard
     minimum is planned at its rounded cutoff, capped at the maximum SoC; a
-    floor at or below the hard minimum stays unrounded. Display only.
+    floor below the hard minimum stays unrounded. A floor equal to the hard
+    minimum is rounded too while the emergency reserve is on (the reserve
+    supplies that floor), and stays unrounded with the reserve off (the hard
+    minimum is the binding protection floor). Display only.
     ``None`` when the plan has no reserve or limits (the caller falls back).
     """
     limits = None if lp_state is None else lp_state.limits
     unrounded = _plan_floor_energy_kwh(plan, limits)
     if unrounded is None:
         return None
-    if unrounded <= lp_state.floor_energy_kwh:
+    hard = lp_state.floor_energy_kwh
+    if unrounded < hard or (unrounded == hard and not reserve_on):
         return unrounded
     rounded_percent = min(
         plan.reserve.rounded_write_floor_percent, limits.max_soc_percent
@@ -7707,7 +7713,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             lp_state = None if plan is None else plan.state
             moment = dt_util.now() if now is None else now
             floor_energy_kwh = 0.0 if lp_state is None else lp_state.floor_energy_kwh
-            write_floor_kwh = _projection_floor_energy_kwh(plan, lp_state)
+            reserve_now = getattr(self, "_reserve_percent_now", None)
+            write_floor_kwh = _projection_floor_energy_kwh(
+                plan,
+                lp_state,
+                reserve_on=reserve_now is not None and reserve_now() is not None,
+            )
             # One floor: the plan's resolved write floor as the LP plans against
             # it (its rounded cutoff, see the helper). The LP-state hard
             # minimum is only the fallback while the plan has no reserve yet;
