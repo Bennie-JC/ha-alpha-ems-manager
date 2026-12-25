@@ -725,6 +725,16 @@ De terugverdientijd-sensoren per apparaat (bijvoorbeeld `payback_battery`) blijv
 vergeleken) en `needed_days` (30) in hun attributen, zodat je de voortgang ziet. Er wordt
 geen vroege schatting getoond.
 
+De terugverdientijd-sensoren hebben ook `payback_seasonal_days`, `payback_seasonal_reason` en
+`payback_seasonal_basis`: dezelfde terugverdientijd met het meelopende gemiddelde
+vermenigvuldigd met een seizoensfactor uit een vast, openbaar PV-opbrengstprofiel, zodat
+metingen van alleen de winter niet de hele voorspelling bepalen (alleen winterdagen geven een
+factor boven 1, alleen zomerdagen eronder). De waarde is alleen een getal bij minstens 3
+kalendermaanden (elk 10 of meer volledige dagen); anders `null` met `insufficient_history`.
+De basis noemt `factor_source` (`static_pv_yield_profile`), `label` (`estimate`), `factor`,
+`days_covered` en `months_covered`. Het is een schatting voor weergave; de sensorwaarde zelf
+blijft ongewijzigd en geen sturingsbeslissing gebruikt hem.
+
 Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
 hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.
 

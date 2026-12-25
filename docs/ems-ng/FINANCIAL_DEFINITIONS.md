@@ -19,6 +19,7 @@ never replaced by a guess or a zero.
 | `net_return_after_wear` | import saving + export gain + wear (wear is stored negative); the attributes `baseline` (`house_without_battery`) and `basis_note` name the baseline | EUR | realised |
 | `residual_value` | investment x max(0, 1 - age / life) | EUR | realised |
 | `payback_time` | (investment - cumulative net return) / mean daily net return over the last 90 sealed complete days (at least 30; below that `insufficient_history`) | days | realised |
+| `payback_seasonal_days` | the same payback with the trailing mean multiplied by a seasonal factor `(1/12) / mean monthly PV-yield share of the observed days` (static public profile, `estimate`, reporting only; factor above 1 for winter-only days, below 1 for summer-only days); a number only with at least 3 observed calendar months (10+ days each), else `insufficient_history`; `basis` names `factor_source`, `factor`, `days_covered`, `months_covered` | days | realised |
 
 ## Savings figures: gross, net, estimate, cash comparator
 
