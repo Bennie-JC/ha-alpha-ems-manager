@@ -17,6 +17,7 @@ REASON_CHARGING = "charging"
 REASON_WAITING = "waiting"
 REASON_AFTER_DEPARTURE = "after_departure"
 REASON_NOT_CONNECTED = "not_connected"
+REASON_AWAITING_AUTHORIZATION = "awaiting_authorization"
 REASON_DISABLED = "disabled"
 REASON_AT_TARGET = "at_target"
 REASON_CAPPED = "capped"
@@ -26,6 +27,7 @@ DECISION_REASONS: tuple[str, ...] = (
     REASON_WAITING,
     REASON_AFTER_DEPARTURE,
     REASON_NOT_CONNECTED,
+    REASON_AWAITING_AUTHORIZATION,
     REASON_DISABLED,
     REASON_AT_TARGET,
     REASON_CAPPED,
@@ -35,6 +37,7 @@ _BY_CODE = {
     "below_min": REASON_WAITING,
     "after_departure": REASON_AFTER_DEPARTURE,
     "not_connected": REASON_NOT_CONNECTED,
+    "awaiting_authorization": REASON_AWAITING_AUTHORIZATION,
     "disabled": REASON_DISABLED,
     "already_at_target": REASON_AT_TARGET,
     "capped": REASON_CAPPED,

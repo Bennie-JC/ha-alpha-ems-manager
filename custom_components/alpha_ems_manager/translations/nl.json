@@ -1873,6 +1873,7 @@
           "waiting": "Wacht op een goedkoper moment",
           "after_departure": "Na vertrek",
           "not_connected": "Niet aangesloten",
+          "awaiting_authorization": "Wacht op autorisatie",
           "disabled": "EV-planning uit",
           "at_target": "Al op doel",
           "capped": "Begrensd (lader of importlimiet)",
