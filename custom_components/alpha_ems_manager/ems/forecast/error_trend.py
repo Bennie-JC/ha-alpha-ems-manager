@@ -556,6 +556,9 @@ class BiasCorrectionState:
                 "evidence_days": item.evidence_days,
                 "evidence_day": item.evidence_day,
             }
+            if reason == "flex_basis_not_supported":
+                out[q]["evidence_block"] = "bias_evidence"
+                out[q]["note"] = FLEX_BASIS_NOTE
         return out
 
     def to_dict(self) -> dict[str, Any]:
@@ -569,6 +572,15 @@ class BiasCorrectionState:
                 if q in raw:
                     state.items[q] = BiasCorrection.from_dict(raw[q])
         return state
+
+
+#: Diagnostics text for the flex route (the correction is not applied there).
+FLEX_BASIS_NOTE = (
+    "The correction is not applied by design on the flex route: evidence is collected "
+    "passively in the bias_evidence block, so 0 evidence days here is "
+    "expected. bias_pct = 100 x (forecast - actual) / actual: positive "
+    "means over-forecast."
+)
 
 
 def apply_bias_factor(series: ForecastSeries, factor: float) -> ForecastSeries:

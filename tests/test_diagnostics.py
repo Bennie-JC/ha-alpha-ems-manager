@@ -819,6 +819,7 @@ async def test_bias_evidence_block_is_exposed_and_never_applied(
     assert block["evidence_days"] == 1
     assert block["required_days"] == 5
     assert block["applied"] is False
+    assert "positive means over-forecast" in block["sign_convention"]
     assert block["days"][0]["day"] == "2027-01-05"
 
 
@@ -846,8 +847,13 @@ async def test_bias_correction_load_reason_follows_flex_role_options(
     mapped = await _bias({"sensor.synthetic_boiler": "boiler"})
     assert mapped["load"]["reason"] == "flex_basis_not_supported"
     assert mapped["load"]["applied_factor"] == 1.0
+    assert mapped["load"]["evidence_block"] == "bias_evidence"
+    assert "not applied by design" in mapped["load"]["note"]
     assert mapped["pv"]["reason"] == "below_minimum_evidence"
+    assert "evidence_block" not in mapped["pv"]
     unmapped = await _bias({})
+    assert "evidence_block" not in unmapped["load"]
+    assert "note" not in unmapped["load"]
     assert unmapped["load"]["reason"] == "below_minimum_evidence"
 
 
