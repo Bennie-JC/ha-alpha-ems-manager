@@ -112,6 +112,7 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.load_metric import (
+    build_gap_breakdown,
     build_load_forecast_metric,
     double_count_verdict,
 )
@@ -199,6 +200,7 @@ from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import (
     SCORE_KEY,
     TREND_DAY_KEY,
+    _load_learner,
     addback_skipped_per_day,
     bias_evidence_block,
     flex_shadow_block,
@@ -4688,6 +4690,17 @@ async def async_get_config_entry_diagnostics(
             if getattr(row, "summary", None)
         },
         today_date,
+    )
+    try:
+        learner_stats = _load_learner(coordinator).bucket_stats()
+    except Exception:  # diagnostics never fail on the learner
+        learner_stats = None
+    report["load_forecast_metric"]["gap_breakdown"] = build_gap_breakdown(
+        alignment_rows,
+        dict(getattr(coordinator, "_ems_issued_champion", None) or {}),
+        dict(getattr(coordinator, "_ems_issued_load", None) or {}),
+        learner_stats,
+        report["load_forecast_metric"]["cross_check"].get("b_bias_pct"),
     )
     ev_block = getattr(ems_shadow, "ev_shadow_diagnostics", None)
     ev_shadow = ev_block(coordinator) if callable(ev_block) else None

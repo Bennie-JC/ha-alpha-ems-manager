@@ -656,6 +656,10 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
     w = block["windows"]["7"]
     assert (w["bias_pct"], w["wape_pct"], w["status"]) == (4.0, 16.25, "known")
     assert block["cross_check"]["delta_pp"] == 1.5
+    gap = block["gap_breakdown"]
+    assert gap["retention"] == "in_memory_capped"
+    assert set(gap) >= {"per_quarter", "per_day", "counters", "delta_pct_points"}
+    assert gap["counters"]["buckets"] == 216
     assert coordinator.forecast_error_trend.to_dict() == trend_before
     assert coordinator.data is runner_before
 
