@@ -230,3 +230,47 @@ def test_at_end_of_day_the_total_equals_what_was_measured() -> None:
 
     assert result.forecast_remaining_kwh == pytest.approx(0.0)
     assert result.forecast_total_kwh == pytest.approx(9.6)
+
+
+HOLIDAY_SPLIT = {DAY_TYPE_WEEKDAY: 10.0, DAY_TYPE_WEEKEND: 18.0}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [date(2026, 12, 25), date(2026, 12, 26), date(2027, 1, 1)],
+)
+def test_a_holiday_is_forecast_from_weekend_history(target: date) -> None:
+    records = history(target - timedelta(days=1), 60, HOLIDAY_SPLIT)
+    forecast = build_forecast(records, target - timedelta(days=1), target, TZ)
+
+    assert forecast.day_type == DAY_TYPE_WEEKEND
+    assert forecast.total_kwh == pytest.approx(18.0, rel=STORED_REL)
+
+
+def test_the_forecast_for_new_year_built_on_new_year_is_weekend() -> None:
+    day = date(2027, 1, 1)
+    records = history(day, 60, HOLIDAY_SPLIT)
+    assert build_forecast(records, day, day, TZ).day_type == DAY_TYPE_WEEKEND
+
+
+def test_new_years_eve_boundary_keeps_its_calendar_type() -> None:
+    eve = date(2026, 12, 31)
+    assert eve.weekday() == 3
+    records = history(eve, 60, HOLIDAY_SPLIT)
+    tomorrow = build_forecast(records, eve, date(2027, 1, 1), TZ)
+    today = build_forecast(records, eve, eve, TZ)
+
+    assert tomorrow.day_type == DAY_TYPE_WEEKEND
+    assert today.day_type == DAY_TYPE_WEEKDAY
+
+
+def test_day_type_reason_names_the_holiday_or_the_calendar_type() -> None:
+    records = history(MONDAY, 10, HOLIDAY_SPLIT)
+
+    def reason(target: date) -> str | None:
+        return build_forecast(records, MONDAY, target, TZ).day_type_reason
+
+    assert reason(date(2026, 12, 25)) == "Christmas Day"
+    assert reason(date(2026, 12, 26)) == "weekend"  # Saturday
+    assert reason(SATURDAY) == "weekend"
+    assert reason(MONDAY) == "weekday"

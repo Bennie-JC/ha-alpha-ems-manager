@@ -808,6 +808,7 @@ def _forecast_report(forecast: DayForecast | None) -> dict[str, Any]:
         "filled_intervals": forecast.filled_intervals,
         "interval_count": forecast.interval_count,
         "day_type": forecast.day_type,
+        "day_type_reason": forecast.day_type_reason,
         "day_type_pooled": forecast.day_type_pooled,
         "windows_used_days": list(forecast.windows_used),
     }
