@@ -9,7 +9,8 @@ does not recompute those sums. Every quantity is a ``Reading`` of kind
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Final
@@ -56,6 +57,8 @@ class DeviceReturn:
     cumulative_net_eur: float | None = None
     trailing_mean_eur_per_day: float | None = None
     sample_days: int = 0
+    #: Dates of the trailing window, for the seasonal payback estimate.
+    window_dates: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -210,6 +213,104 @@ def _payback(value, reason, basis=None) -> Reading:
     )
 
 
+#: Expected share of the yearly PV yield per calendar month (January first), a
+#: rounded public profile for a Dutch latitude (PVGIS-style monthly irradiation
+#: shape, no owner data). It sums to 1.0. An ESTIMATE, used only to scale a
+#: reported payback figure; it never drives a dispatch decision.
+SEASONAL_PV_YIELD_SHARE: Final[tuple[float, ...]] = (
+    0.030,
+    0.050,
+    0.080,
+    0.115,
+    0.130,
+    0.135,
+    0.135,
+    0.115,
+    0.090,
+    0.060,
+    0.035,
+    0.025,
+)
+SEASONAL_FACTOR_SOURCE: Final = "static_pv_yield_profile"
+SEASONAL_LABEL: Final = "estimate"
+#: Distinct calendar months needed before the seasonal figure is a number.
+SEASONAL_MIN_MONTHS: Final = 3
+#: Complete days a calendar month needs in the window to count as observed.
+SEASONAL_MIN_DAYS_PER_MONTH: Final = 10
+
+
+def seasonal_factor(window_dates: Sequence[date]) -> tuple[float, int, int] | None:
+    """Multiplier for the observed trailing mean saving, with its coverage.
+
+    ``factor = (1/12) / mean(share of the calendar month of each observed day)``:
+    the average month's share of the yearly yield divided by the share the
+    observed days sit in. Winter-only days (low share) give a factor above 1
+    (the mean is scaled up, the payback gets shorter); summer-only days give a
+    factor below 1 (the payback gets longer). Returns ``(factor, days_covered,
+    months_covered)`` or ``None`` without observed days. Pure, no owner data.
+    """
+    if not window_dates:
+        return None
+    per_month = Counter(d.month for d in window_dates)
+    months = sum(1 for n in per_month.values() if n >= SEASONAL_MIN_DAYS_PER_MONTH)
+    mean_share = math.fsum(
+        SEASONAL_PV_YIELD_SHARE[m - 1] * n for m, n in per_month.items()
+    ) / len(window_dates)
+    return (1.0 / 12.0) / mean_share, len(window_dates), months
+
+
+def payback_seasonal(
+    investment_eur: float | None,
+    cumulative_net_return_eur: float | None,
+    trailing_mean_eur_per_day: float | None,
+    sample_days: int,
+    window_dates: Sequence[date],
+    *,
+    min_sample_days: int = ROI_MIN_SAMPLE_DAYS,
+    min_months: int = SEASONAL_MIN_MONTHS,
+) -> Reading:
+    """Payback in days with the trailing mean scaled by the seasonal factor.
+
+    Same definition as ``payback_time`` (which stays untouched) except that the
+    trailing mean is multiplied by ``seasonal_factor``. Reasons of
+    ``payback_time`` carry over; fewer than ``min_months`` observed calendar
+    months gives the insufficient-history reason, never a number. ``basis``
+    names the factor source, the factor, the days and months covered and the
+    label ``estimate``.
+    """
+    plain = payback_time(
+        investment_eur,
+        cumulative_net_return_eur,
+        trailing_mean_eur_per_day,
+        sample_days,
+        min_sample_days=min_sample_days,
+    )
+    coverage = seasonal_factor(window_dates)
+    basis: dict[str, object] = {
+        "factor_source": SEASONAL_FACTOR_SOURCE,
+        "label": SEASONAL_LABEL,
+        "factor": None,
+        "days_covered": 0 if coverage is None else coverage[1],
+        "months_covered": 0 if coverage is None else coverage[2],
+        "months_needed": min_months,
+    }
+    if plain.value is None:
+        return _seasonal(None, plain.reason, basis)
+    if coverage is None or coverage[2] < min_months:
+        return _seasonal(None, ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY, basis)
+    factor = coverage[0]
+    basis["factor"] = factor
+    if plain.value == 0.0:
+        return _seasonal(0.0, None, {**basis, "recovered": True})
+    return _seasonal(plain.value / factor, None, {**basis, "recovered": False})
+
+
+def _seasonal(value, reason, basis) -> Reading:
+    return reading(
+        "payback_seasonal_days", Kind.REALISED, value, "d", reason=reason, basis=basis
+    )
+
+
 def device_return(
     device: str,
     net: NetReturn,
@@ -223,6 +324,7 @@ def device_return(
     period: str | None = None,
     trailing_mean_eur_per_day: float | None = None,
     sample_days: int | None = None,
+    window_dates: Sequence[date] = (),
 ) -> DeviceReturn:
     """All four definitions for one device over a period of ``period_days``.
 
@@ -254,6 +356,7 @@ def device_return(
         net_reading.value,
         trailing_mean_eur_per_day,
         sample_days,
+        tuple(window_dates),
     )
 
 
@@ -312,6 +415,11 @@ def summarize(
         ),
         net_total,
         math.fsum(d.trailing_mean_eur_per_day or 0.0 for d in devices),
-        min((d.sample_days for d in devices), default=0),
+        min(
+            (d.sample_days for d in devices), default=0
+        ),  # One shared window only; devices with different windows give none.
+        devices[0].window_dates
+        if devices and all(d.window_dates == devices[0].window_dates for d in devices)
+        else (),
     )
     return ReturnSummary(devices, total)

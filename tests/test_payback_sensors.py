@@ -6,6 +6,7 @@ All data is synthetic; the figures are derived by hand in the comments.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -539,3 +540,50 @@ async def test_total_appears_at_next_setup_after_a_late_second_investment(
     assert f"{entry_id}_payback_battery" in ids
     assert f"{entry_id}_payback_boiler" in ids
     assert f"{entry_id}_payback_total" in ids
+
+
+def _season_days(start: date, count: int):
+    return [
+        replace(_day(i), date=(start + timedelta(days=i)).isoformat())
+        for i in range(count)
+    ]
+
+
+def test_payback_attributes_seasonal_winter_series_is_a_number_with_basis():
+    days = _season_days(date(2026, 9, 20), 90)  # winter-ish window ending Dec 18
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    basis = attrs["payback_seasonal_basis"]
+    assert basis["label"] == "estimate"
+    assert basis["factor_source"] == "static_pv_yield_profile"
+    assert basis["months_covered"] >= 3
+    assert attrs["payback_seasonal_reason"] is None
+    plain_days = payback_reading(coord, "payback_battery", TODAY).value * DAYS_PER_YEAR
+    assert attrs["payback_seasonal_days"] == pytest.approx(plain_days / basis["factor"])
+
+
+def test_payback_attributes_seasonal_has_a_reason_below_the_month_minimum():
+    days = _season_days(date(2026, 12, 1), MIN_DAYS)  # one month only
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    assert attrs["payback_seasonal_days"] is None
+    assert attrs["payback_seasonal_reason"] == "insufficient_history"
+    assert attrs["payback_seasonal_basis"]["months_covered"] == 1
+
+
+def test_payback_total_attributes_carry_the_seasonal_estimate():
+    days = _season_days(date(2026, 9, 20), 90)
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    attrs = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert "payback_seasonal_basis" in attrs
+
+
+def test_payback_reading_value_is_independent_of_the_seasonal_attribute():
+    # AC-1/AC-4: the plain payback and the investment basis stay as before.
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
+    assert payback_reading(coord, "payback_battery", TODAY).value == pytest.approx(
+        (6000.0 - 1.5 * MIN_DAYS) / 1.5 / DAYS_PER_YEAR
+    )
+    assert payback_attributes(coord, "payback_battery", TODAY)["investment_eur"] == (
+        6000.0
+    )

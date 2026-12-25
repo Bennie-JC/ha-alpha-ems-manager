@@ -747,6 +747,16 @@ The per-device payback sensors (for example `payback_battery`) stay `unknown` wi
 days in the trailing window, the count compared with the minimum) and `needed_days` (30)
 in their attributes, so you can see the progress. No early estimate is shown.
 
+The payback sensors also carry `payback_seasonal_days`, `payback_seasonal_reason` and
+`payback_seasonal_basis`: the same payback with the trailing mean multiplied by a seasonal
+factor from a static public PV-yield profile, so winter-only measurements no longer set the
+whole forecast (winter-only days give a factor above 1, summer-only days below 1). The
+value is a number only when at least 3 calendar months (10 or more complete days each) are
+observed; otherwise it is `null` with `insufficient_history`. The basis names `factor_source`
+(`static_pv_yield_profile`), `label` (`estimate`), `factor`, `days_covered` and
+`months_covered`. It is a reporting estimate; the sensor value itself is unchanged and no
+dispatch decision uses it.
+
 This sensor is created only when at least two devices have an investment amount (otherwise
 it would equal the single device sensor). When it is not created, an existing entry is
 removed silently at setup; no repair notice is raised.

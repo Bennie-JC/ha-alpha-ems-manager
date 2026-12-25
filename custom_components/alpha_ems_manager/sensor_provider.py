@@ -96,6 +96,7 @@ from .ems.insight.returns import (
     DeviceReturn,
     device_return,
     net_return_after_wear,
+    payback_seasonal,
     savings_vs_baseline,
     summarize,
 )
@@ -1113,6 +1114,7 @@ def _device_returns(
             period=f"{counted[0].date}/{counted[-1].date}" if counted else None,
             trailing_mean_eur_per_day=mean,
             sample_days=len(window),
+            window_dates=tuple(date.fromisoformat(d.date) for d in window),
         )
     return result, len(days), None
 
@@ -1195,6 +1197,18 @@ def payback_attributes(
             "residual_value_eur": _total_residual(returns, investments, sealed),
             **_provenance(returns.values()),
             "sealed_days": sealed,
+            **_seasonal_attributes(
+                summarize(
+                    returns.values(),
+                    {d: investments[d] for d in returns},
+                    period_days=float(max(sealed, 1)),
+                ).total
+                if returns
+                else None,
+                math.fsum(investments[d] or 0.0 for d in returns)
+                if returns and all(_known_investment(investments[d]) for d in returns)
+                else None,
+            ),
         }
     one = returns.get(device)
     residual = one.residual_value if one is not None else None
@@ -1205,6 +1219,7 @@ def payback_attributes(
         **_provenance([one] if one is not None else []),
         "recovered": _recovered(payback),
         "sealed_days": sealed,
+        **_seasonal_attributes(one, investments.get(device)),
     }
     if payback is not None and payback.reason == REASON_INSUFFICIENT_HISTORY:
         # The count the threshold compares (complete days in the trailing
@@ -1212,6 +1227,30 @@ def payback_attributes(
         attributes["sample_days"] = one.sample_days
         attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
     return attributes
+
+
+def _seasonal_attributes(
+    one: DeviceReturn | None, investment: float | None
+) -> dict[str, Any]:
+    """``payback_seasonal_days`` (estimate, see ``returns.payback_seasonal``).
+
+    Reporting only: no dispatch decision reads it. ``None`` plus a reason and a
+    basis when fewer calendar months than required were observed.
+    """
+    if one is None:
+        return {}
+    seasonal = payback_seasonal(
+        investment,
+        one.cumulative_net_eur,
+        one.trailing_mean_eur_per_day,
+        one.sample_days,
+        one.window_dates,
+    )
+    return {
+        "payback_seasonal_days": seasonal.value,
+        "payback_seasonal_reason": seasonal.reason,
+        "payback_seasonal_basis": seasonal.basis,
+    }
 
 
 def _recovered(payback: Reading | None) -> bool | None:
