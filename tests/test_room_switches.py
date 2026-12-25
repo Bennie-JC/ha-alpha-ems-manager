@@ -8,13 +8,18 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems.execution.room_block import (
+    REASON_CENTRAL_OFF,
+    REASON_EXCLUDED,
     RoomBlockState,
+    block_reason,
     set_auto_included,
     set_central,
     to_payload,
@@ -372,15 +377,43 @@ async def test_climate_page_defaults_and_save_agree_everywhere(
     assert hass.states.get(BEDROOM).state == "on"
 
 
+@pytest.mark.parametrize(
+    ("central_on", "auto_rooms", "expected_reasons"),
+    [
+        # Central on, bedroom unticked: only the bedroom is excluded.
+        (True, ["living"], {"living": None, "bedroom": REASON_EXCLUDED}),
+        # Central off: every room is blocked by the central switch.
+        (
+            False,
+            ["living", "bedroom"],
+            {"living": REASON_CENTRAL_OFF, "bedroom": REASON_CENTRAL_OFF},
+        ),
+    ],
+)
 async def test_climate_page_save_leaves_control_mode_permits_and_plan_inputs(
-    hass, mock_config_entry, source_entities, hass_storage
+    hass,
+    mock_config_entry,
+    source_entities,
+    hass_storage,
+    central_on,
+    auto_rooms,
+    expected_reasons,
 ):
-    """#4036 AC-8: saving the page changes only the room block state."""
+    """#4036 AC-8: saving the page behaves exactly like the switches.
+
+    The room block state reaches behaviour only through ``block_reason``: the
+    gated airco write path (``ems_runner`` ``_write_airco_unit``) and the
+    diagnostics room report call it per room. The plan inputs (boiler and
+    airco planning state, EV charge now) do not read the room block state, so
+    they must stay identical whatever the page saves; the comparison of the
+    block reasons with the switch path is what proves the same behaviour.
+    """
     from custom_components.alpha_ems_manager import ems_runner
 
     await _setup(hass, mock_config_entry, ROOMS)
     coordinator = mock_config_entry.runtime_data
     options = {**mock_config_entry.data, **mock_config_entry.options}
+    now = dt_util.utcnow()
 
     def inputs() -> dict[str, Any]:
         return {
@@ -389,18 +422,51 @@ async def test_climate_page_save_leaves_control_mode_permits_and_plan_inputs(
             "ev_charge_now": coordinator.ev_charge_now,
         }
 
+    def reasons() -> dict[str, str | None]:
+        state = coordinator.room_block_state
+        return {rid: block_reason(state, rid, now) for rid in ("living", "bedroom")}
+
+    # ``_snapshot`` leaves out the three room switches and the room block
+    # state on purpose: those are what the page changes, asserted below.
     before = _snapshot(hass, mock_config_entry)
     plan_before = inputs()
+    assert reasons() == {"living": None, "bedroom": None}
     permits = {k: v for k, v in before["options"].items() if "permit" in k}
+
     page = await _open_page(hass, mock_config_entry)
     result = await hass.config_entries.options.async_configure(
-        page["flow_id"], {"central_on": False, "auto_rooms": []}
+        page["flow_id"], {"central_on": central_on, "auto_rooms": auto_rooms}
     )
     await hass.async_block_till_done()
     assert result["type"] == "create_entry"
-    assert coordinator.room_block_state.central_on is False
+
+    # The room block state changed, and its consumers see the change.
+    page_state = coordinator.room_block_state
+    assert page_state.central_on is central_on
+    page_reasons = reasons()
+    assert page_reasons == expected_reasons
+
+    # Nothing else changed: control mode, permits, other entities, options.
     after = _snapshot(hass, mock_config_entry)
     assert after == before
     assert after["control_mode"] == before["control_mode"]
     assert {k: v for k, v in after["options"].items() if "permit" in k} == permits
     assert inputs() == plan_before
+
+    # Same state through the switches: identical state and identical reasons.
+    coordinator.room_block_state = RoomBlockState()
+    for room_id, entity_id in (("living", LIVING), ("bedroom", BEDROOM)):
+        service = "turn_on" if room_id in auto_rooms else "turn_off"
+        await hass.services.async_call(
+            "switch", service, {"entity_id": entity_id}, blocking=True
+        )
+    await hass.services.async_call(
+        "switch",
+        "turn_on" if central_on else "turn_off",
+        {"entity_id": CENTRAL},
+        blocking=True,
+    )
+    assert coordinator.room_block_state == page_state
+    assert reasons() == page_reasons
+    assert inputs() == plan_before
+    assert _snapshot(hass, mock_config_entry) == before
