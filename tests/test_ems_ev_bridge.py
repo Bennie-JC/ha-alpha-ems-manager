@@ -279,3 +279,17 @@ def test_unreadable_car_charge_limit_falls_back_with_reason_through_the_runner()
         shadow = _limit_run(raw, "%", extra={"ev_target_soc": 0.6})
         assert shadow._ev_spec.soft_target_kwh == pytest.approx(5.0)  # stored 60 %
         assert shadow.ev_reason == "car_limit_unavailable"
+
+
+def test_3947_runner_horizon_is_24h_from_plug_in_without_departure():
+    from datetime import timedelta
+
+    opts = {k: v for k, v in OPTS.items() if k != "ev_departure_time"}
+    coord, _ = _ev_coordinator("on", {**opts, "ev_control_stage": "live"})
+    runner = coord.ems_shadow
+    _run(coord)  # first observed cycle at NOW: plug-in is NOW 10:07
+    assert runner._ev_spec.departure_step == 97  # 24 h, rounded up to the quarter
+    later = NOW + timedelta(hours=5)
+    asyncio.run(runner.async_run(coord, later, _view()))
+    # still the same plug-in: its 24 h end is 19 h 07 min from 15:00 -> 77.
+    assert runner._ev_spec.departure_step == 77
