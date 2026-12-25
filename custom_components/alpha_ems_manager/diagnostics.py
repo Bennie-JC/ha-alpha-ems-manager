@@ -2493,6 +2493,7 @@ def price_source_diagnostics(
     days = sorted(store.days())
     last_attempt: dict[str, dict[str, Any]] = {}
     plausibility: str | None = None
+    record = None if status is None else status.last_plausibility
     if status is not None:
         for day_status in status.days:
             for source, ok, reason in day_status.attempts:
@@ -2503,6 +2504,8 @@ def price_source_diagnostics(
                 }
             if day_status.plausibility is not None:
                 plausibility = day_status.plausibility
+    if record is not None and plausibility in (None, "unchecked"):
+        plausibility = record.status
     return {
         "enabled": True,
         "source_order": list(sources),
@@ -2520,6 +2523,8 @@ def price_source_diagnostics(
         },
         "retention_days": retention_days,
         "last_plausibility": plausibility,
+        "plausibility_compared_with": None if record is None else record.compared_with,
+        "plausibility_checked_at": None if record is None else _iso(record.checked_at),
         "fetched_at": {day.isoformat(): _iso(store.fetched_at(day)) for day in days},
         **_backfill_block(backfill),
     }

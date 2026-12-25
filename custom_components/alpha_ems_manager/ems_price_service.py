@@ -30,7 +30,7 @@ from .ems.prices.parse_energycharts import parse_energycharts
 from .ems.prices.parse_entsoe import parse_entsoe
 from .ems.prices.parse_nordpool import parse_nordpool
 from .ems.prices.quarters import MARKET_TZ, market_day_quarters
-from .ems.prices.select import FetchPrices, select_prices
+from .ems.prices.select import STATUS_UNCHECKED, FetchPrices, select_prices
 from .ems.prices.types import PriceDay, error_price_day
 from .ems_price_client import FetchResult
 
@@ -134,6 +134,16 @@ class DayStatus:
     plausibility: str | None = None
 
 
+@dataclass(frozen=True)
+class PlausibilityRecord:
+    """The last second-source cross-check that produced a verdict (memory only)."""
+
+    status: str
+    compared_with: str | None
+    checked_at: datetime
+    day: date
+
+
 #: Maximum number of fallback events kept.
 FALLBACK_HISTORY_MAX = 20
 _URL_RE = re.compile(r"https?:/{2}\S+")
@@ -226,6 +236,7 @@ class RefreshStatus:
     next_attempt: datetime | None = None
     errors: tuple[str, ...] = field(default=())
     all_sources_down: bool = False
+    last_plausibility: PlausibilityRecord | None = None
 
 
 class _BoundProvider:
@@ -266,6 +277,7 @@ class PriceService:
         self._rng = rng
         self._failures = 0
         self._last_status: RefreshStatus | None = None
+        self._last_plausibility: PlausibilityRecord | None = None
         self._last_request: dict[str, datetime] = {}
         self._health: dict[str, SourceHealth] = {
             name: SourceHealth(name) for name in self._order
@@ -449,6 +461,40 @@ class PriceService:
             selection = select_prices(day, [])
         return selection, calls
 
+    async def _cross_check(
+        self, day: date, selection: Any, now: datetime
+    ) -> tuple[str | None, int]:
+        """Fetch the next source once to compare it with the stored day.
+
+        Informational only: the result feeds ``DayStatus.plausibility`` and the
+        carried record, never the store. A failure is recorded in that source's
+        health and leaves the status unchecked. Returns (status, HTTP calls).
+        """
+        winner = selection.day.source
+        if winner not in self._order:
+            return None, 0
+        later = self._order[self._order.index(winner) + 1 :]
+        if not later:
+            return None, 0
+        other = later[0]
+        provider = next(p for p in self._providers if p.name == other)
+        try:
+            price_day, reason, called = await provider.fetch_day(day, now)
+            fetched: dict[str, PriceDay | str] = {
+                winner: selection.day,
+                other: price_day if price_day is not None else reason or "?",
+            }
+            checked = select_prices(day, self._fetchers(fetched))
+        except Exception:  # informational: never let the check break a refresh
+            return None, 0
+        self._record_attempts([a for a in checked.attempts if a.source == other], now)
+        plausibility = checked.plausibility
+        if plausibility.status != STATUS_UNCHECKED:
+            self._last_plausibility = PlausibilityRecord(
+                plausibility.status, plausibility.compared_with, now, day
+            )
+        return plausibility.status, int(called)
+
     @staticmethod
     def _fetchers(
         fetched: dict[str, PriceDay | str],
@@ -506,13 +552,18 @@ class PriceService:
                 statuses.append(DayStatus(day, False, None, attempts))
                 continue
             kept = self._store.put_day(selection.day, now)
+            plausibility = selection.plausibility.status
+            if kept and not rechecking:
+                checked, extra = await self._cross_check(day, selection, now)
+                calls += extra
+                plausibility = checked or plausibility
             statuses.append(
                 DayStatus(
                     day,
                     kept,
                     selection.day.source,
                     attempts,
-                    selection.plausibility.status,
+                    plausibility,
                 )
             )
             if not kept:
@@ -550,6 +601,7 @@ class PriceService:
             ),
             errors=tuple(self._clean(e) for e in errors),
             all_sources_down=all_down,
+            last_plausibility=self._last_plausibility,
         )
         return self._last_status
 

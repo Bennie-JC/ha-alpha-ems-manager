@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.forecast.backtest import REASON_FEW_DAYS
 
 from .conftest import BATTERY_POWER, GRID_POWER, HOUSE_LOAD
 
@@ -1494,6 +1495,11 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
     for key, value in {**entry.data, **entry.options}.items():
         if isinstance(value, str):
             allowed[f"options.{key}"] = {value}
+    # Documented: the backtest comparison reason is a fixed code constant that
+    # happens to contain a digit run ("fewer_than_14_scored_days").
+    allowed["forecast_history.provenance.load_backtest.comparison.reason"] = {
+        REASON_FEW_DAYS
+    }
     # Documented: the sourced warranty terms of the wear resolver cite the public
     # vendor warranty document (a constant of the code base, not user data).
     for name, term in const.WARRANTY_TERMS.items():
@@ -5410,7 +5416,16 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "hold_settlement",
             "cycles",
             "ev_sessions",
+            "exclusion_causes",
+            "reason_detail",
         } <= set(window)
+        assert set(window["exclusion_causes"]) == {
+            "missing_wear_rate_eur_per_dc_kwh",
+            "missing_stored_value_rate_eur_kwh",
+            "missing_efficiency_source",
+            "tuple_mismatch_days",
+            "days_short_of_min",
+        }
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"

@@ -73,6 +73,8 @@ def _coord(
         _read_soc_percent=lambda: soc,
         _reserve_percent_now=lambda: reserve,
         backup_reserve=writer,
+        # A known benefit above the hurdle: the hold gate fails closed without.
+        decision_explanation=SimpleNamespace(benefit_eur=1.0),
     )
     return mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
 
@@ -997,6 +999,8 @@ def _real_step_setup(s, view, soc, emergency) -> None:
     c.lp_plan_view = lambda: view
     c._read_soc_percent = lambda: soc[0]
     c._reserve_percent_now = lambda: emergency
+    # A known hold benefit above the hurdle: the hold gate fails closed without.
+    c.decision_explanation = SimpleNamespace(benefit_eur=1.0)
 
 
 def _counters(s) -> dict:
@@ -1503,6 +1507,51 @@ def test_hold_below_the_minimum_benefit_is_skipped_and_logged(monkeypatch) -> No
     assert kw["benefit_eur"] == FINANCIAL_HOLD_MIN_BENEFIT_EUR - 0.005
 
 
+def _with_holding(h, value):
+    h.coord.holding_benefit = {"benefit_eur": value}
+    return h
+
+
+def test_unknown_explanation_and_low_holding_figure_is_skipped(monkeypatch) -> None:
+    # AC-1: the holding figure is the fallback and it is below the hurdle.
+    h = _with_holding(_hold_gate(monkeypatch, _HOLD_TWO, None), 0.01)
+    assert h.run(START) == {}
+    ((kind, kw),) = h.coord.notes
+    assert (kind, kw["reason"], kw["benefit_eur"]) == (
+        "hold_skipped",
+        "hold_below_min_benefit",
+        0.01,
+    )
+
+
+@pytest.mark.parametrize("held", [None, "x", float("nan"), True])
+def test_unknown_benefit_everywhere_is_skipped_fail_closed(monkeypatch, held) -> None:
+    # AC-2
+    h = _with_holding(_hold_gate(monkeypatch, _HOLD_TWO, None), held)
+    assert h.run(START) == {}
+    ((kind, kw),) = h.coord.notes
+    assert (kind, kw["reason"]) == ("hold_skipped", "hold_benefit_unknown")
+    assert h.coord._financial_last is None
+
+
+@pytest.mark.parametrize(
+    ("explained", "held"),
+    [(0.5, None), (FINANCIAL_HOLD_MIN_BENEFIT_EUR, None), (None, 0.5), (None, 1)],
+)
+def test_known_benefit_at_the_hurdle_or_more_still_writes(
+    monkeypatch, explained, held
+) -> None:
+    # AC-3 and AC-4: the write log carries the figure the gate used.
+    h = _with_holding(_hold_gate(monkeypatch, _HOLD_TWO, explained), held)
+    out = h.run(START)
+    assert out["financial_target"]
+    assert h.coord.notes == [] or h.coord.notes[0][0] != "hold_skipped"
+    used = explained if explained is not None else float(held)
+    assert out["financial_benefit_eur"] == used
+    logged = [kw for k, kw in h.coord.notes if k == "financial_decision"]
+    assert logged and logged[0]["benefit_eur"] == used
+
+
 def test_a_single_quarter_hold_is_skipped_and_logged(monkeypatch) -> None:
     h = _hold_gate(monkeypatch, _HOLD_ONE, 0.5)
     assert h.run(START) == {}
@@ -1535,7 +1584,7 @@ def test_the_raise_hands_the_benefit_to_the_writer_as_a_float_or_none(
         == 0.5
     )
     h = _hold_gate(monkeypatch, _HOLD_TWO, None)
-    assert h.run(START)["financial_benefit_eur"] is None
+    assert h.run(START) == {}  # unknown: skipped, nothing handed over
 
 
 def test_a_hold_step_hands_over_the_holding_benefit_when_known(monkeypatch) -> None:
@@ -1550,14 +1599,14 @@ def test_a_hold_step_hands_over_the_holding_benefit_when_known(monkeypatch) -> N
     h.coord.decision_explanation = None
     h.coord.holding_benefit = {"benefit_eur": 0.37}
     assert h.run(START)["financial_benefit_eur"] == 0.37
-    # the explanation figure still wins; an unknown one stays None
+    # the explanation figure still wins; an unknown one is skipped
     h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)
     h.coord.holding_benefit = {"benefit_eur": 0.37}
     assert h.run(START)["financial_benefit_eur"] == 0.5
     for held in (None, {}, {"benefit_eur": None}, {"benefit_eur": float("nan")}):
         h = _hold_gate(monkeypatch, _HOLD_TWO, None)
         h.coord.holding_benefit = held
-        assert h.run(START)["financial_benefit_eur"] is None
+        assert h.run(START) == {}
 
 
 def test_hold_value_shadow_reads_the_hold_value_of_the_real_report(
@@ -1604,9 +1653,9 @@ def test_a_raise_already_in_place_is_never_skipped(monkeypatch, specs) -> None:
     assert "hold_skipped" not in [k for k, _ in h.coord.notes]
 
 
-def test_an_unknown_benefit_does_not_skip(monkeypatch) -> None:
+def test_an_unknown_benefit_is_skipped_fail_closed(monkeypatch) -> None:
     h = _hold_gate(monkeypatch, _HOLD_TWO, None)
-    assert h.run(START)["financial_target"] == 80.0
+    assert h.run(START) == {}
 
 
 def test_a_benefit_equal_to_the_minimum_raises(monkeypatch) -> None:
@@ -1700,6 +1749,7 @@ def test_handover_flags_from_real_lp_series_rows(
             "on-raised": 40.0,
         }[reserve_state],
         backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=1.0),
     )
     handover = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
     writer._real.day = now.date().isoformat()
@@ -2146,6 +2196,35 @@ async def test_restored_hold_with_low_benefit_passes_the_minimum_gate(
     await s.coord._async_backup_reserve_step(_NOW)
     assert {a for a, _ in s.hub.writes} <= {BACKUP_RESERVE_WRITE_REGISTER}
     assert not {a for a, _ in s.hub.writes} & set(NEVER_WRITE_REGISTERS)
+
+
+async def test_restored_hold_with_unknown_benefit_is_not_gated(
+    setup,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """AC-5: restoration stays outside the gate, also with no live benefit."""
+    s = setup
+    monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 2)
+    s.coord.decision_explanation = None
+    s.coord.holding_benefit = None
+    writer = _restore_hold(s, benefit=0.01, today=1, reassert=0)
+    out = s.coord._financial_reserve_handover(_NOW)
+    assert out and out["financial_target"] is not None
+    assert _skips(writer) == {}
+
+
+def test_a_stored_hold_benefit_never_lets_an_unknown_hold_write(monkeypatch) -> None:
+    # AC-5: the stored figure only feeds the skip note, not the gate.
+    writer = _restarted_writer(0, benefit=2.34)
+    assert writer.financial_target_needs_write(55, 55.5)
+    coord, run = _skip_coord(writer, None, monkeypatch)
+    coord.holding_benefit = None
+    assert run(START) == {}
+    entry = writer.snapshot()["financial_write_summary"]["unprotected_holds"][0]
+    assert (entry["reason"], entry["estimated_loss_eur"]) == (
+        "hold_benefit_unknown",
+        2.34,
+    )
 
 
 async def test_restored_hold_at_an_unchanged_level_is_a_no_write_handover(
