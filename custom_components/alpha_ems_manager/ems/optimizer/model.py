@@ -278,6 +278,9 @@ class RawSolution:
     # Shortfall (kWh) left at the end of the recovery window; 0.0 when the
     # floor is reached or no window applies.
     recovery_slack_kwh: float = 0.0
+    # LP cost per load name plus "battery" (EUR); empty without loads. See
+    # ``_per_load_costs`` for the allocation rule.
+    per_load_eur: dict[str, float] = field(default_factory=dict)
     # Unmet soft comfort energy (kWh) per load name; empty without requirements.
     comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
 
@@ -770,6 +773,53 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     }
 
 
+def _per_load_costs(
+    problem: Problem,
+    idx: dict,
+    x: np.ndarray,
+    terms: dict[str, np.ndarray],
+    cost: np.ndarray,
+) -> dict[str, float]:
+    """LP cost per load name and for the battery; empty without loads.
+
+    A load gets its own column cost (price penalties) and its comfort-slack
+    penalty, plus its pro-rata share of the grid import cost per step (its
+    draw over the AC supply import + PV used + battery discharge, priced at
+    the quarter price). The battery gets the same import share for its
+    charging plus wear, grid-charge margin and terminal value. Export revenue
+    and the rest of the import stay with the house (the remainder in
+    ``PlanResult``).
+    """
+    if not problem.loads:
+        return {}
+    imp = x[idx["import"]]
+    supply = imp + x[idx["pv_used"]] + x[idx["discharge_ac"]].sum(axis=0)
+    safe = np.where(supply > 1e-9, supply, 1.0)
+    import_cost = imp * np.asarray(problem.import_price, dtype=float)
+
+    def share(draw: np.ndarray) -> float:
+        frac = np.clip(np.where(supply > 1e-9, draw / safe, 0.0), 0.0, 1.0)
+        return float(frac @ import_cost)
+
+    out: dict[str, float] = {}
+    for load in problem.loads:
+        cols = idx[_load_key(load)]
+        draw = np.maximum(
+            np.asarray(load.contribution_kwh(list(x[cols])), dtype=float), 0.0
+        )
+        out[load.spec.name] = float(cost[cols] @ x[cols]) + share(draw)
+    for k, req in enumerate(problem.comfort):
+        if req.load in out:
+            out[req.load] += float(req.slack_eur_per_kwh * x[idx["comfort_slack"][k]])
+    out["battery"] = (
+        share(x[idx["charge_ac"]].sum(axis=0))
+        + float(terms["wear"] @ x)
+        + float(terms["margin"] @ x)
+        + float(terms["terminal"] @ x)
+    )
+    return out
+
+
 def _add_phase_rows(h, problem: Problem, idx: dict, load_coeffs: list) -> None:
     """Per phase and step: load power + household base load <= phase limit."""
     limits = problem.phase_limit_kw
@@ -1209,6 +1259,7 @@ def build_and_solve(
         curtailed_kwh=x[idx["curtail"]],
         forced_spill_kwh=x[idx["spill"]],
         term_values={k: float(v @ x) for k, v in terms.items()},
+        per_load_eur=_per_load_costs(problem, idx, x, terms, cost),
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
         soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
         load_kw={

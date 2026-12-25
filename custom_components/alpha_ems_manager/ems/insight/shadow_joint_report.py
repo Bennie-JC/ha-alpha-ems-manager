@@ -29,6 +29,13 @@ REASON_NOT_COMPUTED = "not_computed"
 _KNOWN_REASONS = frozenset({"no_plan", "no_price", REASON_NOT_COMPUTED})
 
 
+def _per_load(raw: Any) -> dict[str, float | None] | None:
+    """Per-load LP cost in EUR (battery, loads, house); ``None`` when absent."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    return {str(k): _num(v) for k, v in raw.items()}
+
+
 def _variant(raw: Any) -> dict[str, Any]:
     """``cost_eur``/``kwh``/``quarters`` of one plan; null plus a closed reason."""
     if not isinstance(raw, dict):
@@ -122,6 +129,7 @@ def shadow_joint_block(result: Any) -> dict[str, Any]:
             "phase_limit_binding_quarters": getattr(
                 result, "phase_limit_binding_quarters", None
             ),
+            "per_load_eur": _per_load(getattr(result, "per_load_eur", None)),
             "joint": _variant(getattr(result, "joint", None)),
             "side": _variant(getattr(result, "side", None)),
             "assumptions": _assumptions(getattr(result, "assumptions", None)),

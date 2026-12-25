@@ -108,6 +108,7 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "peak_sum_max_kw": None,
         "quarters_above_limit": None,
         "phase_limit_binding_quarters": None,
+        "per_load_eur": None,
         "joint": {
             "cost_eur": None,
             "kwh": None,

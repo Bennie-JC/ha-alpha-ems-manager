@@ -80,6 +80,9 @@ class ShadowJointResult:
     #: Quarters in which a phase row of the shadow problem binds (``None`` without
     #: a per-phase connection value); set by the runner, never read by the live LP.
     phase_limit_binding_quarters: int | None = None
+    #: LP cost per load, the battery and the house remainder (EUR); they add up
+    #: to the plan's ``total_eur``. ``None`` when the plan carries none.
+    per_load_eur: dict[str, float] | None = None
 
 
 def skipped(reason: str) -> ShadowJointResult:
@@ -158,6 +161,7 @@ def from_plan(
         dead_band_kwh=kwh,
         battery_to_car_kwh=b2c[0],
         battery_to_car_quarters=b2c[1],
+        per_load_eur=dict(getattr(b, "per_load_eur", None) or {}) or None,
     )
 
 

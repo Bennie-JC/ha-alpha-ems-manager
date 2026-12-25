@@ -23,7 +23,7 @@ from ..execution.capability import ActuatorCapability
 from ..execution.translate import BELOW_MINIMUM
 from .margins import charge_gain_per_ac_kwh
 from .model import Problem
-from .result import ObjectiveBreakdown, PlanResult, StepPlan
+from .result import ObjectiveBreakdown, PlanResult, StepPlan, with_house_remainder
 
 _TOL = 1e-6
 
@@ -241,6 +241,10 @@ def round_to_hold(
         terminal_eur=terminal_eur,
         spill_penalty_eur=old.spill_penalty_eur,
     )
+    if old.per_load_eur:
+        # Battery share follows the rounded plan only approximately: keep the
+        # parts and let the house remainder absorb the change.
+        breakdown = with_house_remainder(breakdown, old.per_load_eur)
     # Terms the breakdown does not carry (a load's own cost) stay as they were.
     objective = plan.objective_eur + breakdown.total_eur - old.total_eur
     return (
