@@ -69,7 +69,18 @@ class EvPlanView:
     #: End of the last planned charge quarter before departure; ``None`` when
     #: nothing is planned.
     plan_end: datetime | None = None
+    #: Where the target SoC comes from (``car_limit``, ``option``, ``override``);
+    #: ``None`` when unknown.
+    target_source: str | None = None
+    #: Where the energy need comes from: an ``EvInputs.source`` value, or
+    #: ``energy_option`` for the legacy ``ev_required_energy_kwh`` path; ``None``
+    #: without an EV spec.
+    need_source: str | None = None
 
+
+#: Need source of the legacy path: a spec without ``EvInputs.source`` is the
+#: ``ev_required_energy_kwh`` option.
+NEED_SOURCE_ENERGY_OPTION = "energy_option"
 
 #: States of the combined ``ev_status`` sensor (#3952).
 STATUS_NO_CAR = "no_car"

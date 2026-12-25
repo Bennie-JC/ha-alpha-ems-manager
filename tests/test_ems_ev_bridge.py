@@ -336,3 +336,12 @@ def test_3948_ac2_ac3_unplug_drops_plan_and_load_same_cycle_reconnect_is_fresh()
     assert len(solved[-1].loads) == 1
     assert runner._ev_plan is None or runner._ev_plan != stale
     assert runner._ev_connected_since == later  # horizon restarts at reconnect
+
+
+def test_4100_view_carries_target_and_need_source_through_the_runner():
+    shadow = _limit_run("80", "%", extra={"ev_target_soc": 0.9})
+    assert shadow.ev_view.target_source == "car_limit"
+    assert shadow.ev_view.need_source == "soc"
+    optioned = _limit_run("unavailable", "%", extra={"ev_target_soc": 0.6})
+    assert optioned.ev_view.target_source == "option"
+    assert optioned.ev_view.need_source == "soc"

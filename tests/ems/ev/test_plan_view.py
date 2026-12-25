@@ -138,3 +138,14 @@ def test_real_faults_and_running_sessions_keep_their_status():
         [8.0], reason="awaiting_authorization", charging=True, running_since=SINCE
     )
     assert derive_status(running)[0] == "charging"
+
+
+def test_source_fields_default_to_none():
+    from custom_components.alpha_ems_manager.ems.ev.plan_view import (
+        NEED_SOURCE_ENERGY_OPTION,
+        EvPlanView,
+    )
+
+    view = EvPlanView(None, None, 0.0, None, None)
+    assert view.target_source is None and view.need_source is None
+    assert NEED_SOURCE_ENERGY_OPTION == "energy_option"
