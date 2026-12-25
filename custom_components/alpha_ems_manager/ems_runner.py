@@ -1314,6 +1314,30 @@ def _read_entity(
     return value, health
 
 
+def _car_charge_limit_pct(hass: Any, options: Mapping[str, Any]) -> float | None:
+    """The car's own charge limit in percent, or None when unset or unreadable.
+
+    A unit of ``%`` is taken as percent; without it a value in (0, 1] is a
+    fraction. Values above 100 are clamped to 100; zero, negative, non-numeric
+    and ``unavailable``/``unknown`` states are unreadable. Read-only.
+    """
+    entity_id = options.get("ev_charge_limit_entity")
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    raw = getattr(state, "state", None)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0.0:
+        return None
+    unit = (getattr(state, "attributes", None) or {}).get("unit_of_measurement")
+    if unit != "%" and value <= 1.0:
+        value *= 100.0
+    return min(value, 100.0)
+
+
 _SOC_AGE_UNIT_MIN = {"min": 1.0, "h": 60.0, "s": 1.0 / 60.0}
 
 
@@ -1404,6 +1428,7 @@ def read_ev_state(
         "soc_health": soc_health,
         "soc_age_min": soc_age_min,
         "soc_age_source": soc_age_source,
+        "car_limit": _car_charge_limit_pct(hass, options),
         "power_kw": power,
         "power_health": power_health,
         "energy_kwh": energy,

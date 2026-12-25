@@ -103,6 +103,9 @@ class EvState:
     delivered_kwh: float = 0.0
     #: When the car was first seen connected in this plug-in (runner), else None.
     connected_since: datetime | None = None
+    #: The car's own charge limit in percent (0-100, normalised by the runner)
+    #: from ``ev_charge_limit_entity``; None when unset or unreadable.
+    car_limit: float | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,29 @@ class EvInputs:
     window_source: str = ev_c.WINDOW_SOURCE_NONE
     #: Grid kWh per SoC point behind a SoC need (learned or modelled), else ``None``.
     need_kwh_per_pct: float | None = None
+    #: Where the target SoC came from (``ems.ev.const.TARGET_SOURCE_*``).
+    target_source: str | None = None
+
+
+def resolve_target_soc(
+    options: Mapping[str, Any], state: EvState
+) -> tuple[Any, str, str | None]:
+    """The target SoC (fraction), its source and the reason it fell back.
+
+    ``ev_target_soc_override`` true: the stored ``ev_target_soc``. Else a
+    readable car limit (``ev_charge_limit_entity``). Else the stored target; a
+    configured but unreadable entity then gives ``car_limit_unavailable``. The
+    ``ev_charge_limit`` cap is applied afterwards by the need model.
+    """
+    stored = options.get(ev_c.CONF_EV_TARGET_SOC, ev_c.DEFAULT_EV_TARGET_SOC)
+    if options.get(ev_c.CONF_EV_TARGET_SOC_OVERRIDE) is True:
+        return stored, ev_c.TARGET_SOURCE_OVERRIDE, None
+    if not options.get(ev_c.CONF_EV_CHARGE_LIMIT_ENTITY):
+        return stored, ev_c.TARGET_SOURCE_OPTION, None
+    limit = _number(state.car_limit)
+    if limit is None or not 0.0 < limit <= 100.0:
+        return stored, ev_c.TARGET_SOURCE_OPTION, ev_c.REASON_CAR_LIMIT_UNAVAILABLE
+    return limit / 100.0, ev_c.TARGET_SOURCE_CAR_LIMIT, None
 
 
 def effective_power_max_w(
@@ -243,7 +269,11 @@ def _soc_fraction(
 
 
 def _unknown_soc_fallback_kwh(
-    options: Mapping[str, Any], state: EvState, now: datetime, soc_reason: str | None
+    options: Mapping[str, Any],
+    state: EvState,
+    now: datetime,
+    soc_reason: str | None,
+    target_soc: Any,
 ) -> float | None:
     """Energy (kWh) of the minimum-target fallback, or ``None`` when not active.
 
@@ -263,7 +293,7 @@ def _unknown_soc_fallback_kwh(
     since = state.connected_since
     if since is None or (now - since).total_seconds() < wait * 60.0:
         return None
-    limit = _number(options.get(ev_c.CONF_EV_TARGET_SOC))
+    limit = _number(target_soc)
     if limit is None:
         limit = ev_c.DEFAULT_EV_TARGET_SOC
     return min(target, limit) * battery
@@ -321,16 +351,17 @@ def ev_spec_from_state(
     per_pct: float | None = None
     min_kwh = 0.0
     fallback_kwh: float | None = None
+    target_soc, target_source, target_reason = resolve_target_soc(options, state)
     if soft_mode:
         if soc is None and not manual:
-            fallback_kwh = _unknown_soc_fallback_kwh(options, state, now, soc_reason)
+            fallback_kwh = _unknown_soc_fallback_kwh(
+                options, state, now, soc_reason, target_soc
+            )
             if fallback_kwh is None:
                 return EvInputs(None, soc_reason or ev_c.REASON_NO_INPUT)
         need_args: dict[str, Any] = {
             "soc": soc,
-            "target_soc": options.get(
-                ev_c.CONF_EV_TARGET_SOC, ev_c.DEFAULT_EV_TARGET_SOC
-            ),
+            "target_soc": target_soc,
             "battery_kwh": options.get(ev_c.CONF_EV_BATTERY_KWH),
             "charge_limit": options.get(
                 ev_c.CONF_EV_CHARGE_LIMIT, ev_c.DEFAULT_EV_CHARGE_LIMIT
@@ -437,8 +468,19 @@ def ev_spec_from_state(
         reason = ev_c.REASON_SOC_FALLBACK_MIN_TARGET
     elif soc_reason is not None:
         reason = soc_reason
+    elif target_reason is not None:
+        reason = target_reason
     elif spec.infeasible_reason is not None:
         reason = REASON_CAPPED
     else:
         reason = None
-    return EvInputs(spec, reason, source, cap_source, p_max, window_source, per_pct)
+    return EvInputs(
+        spec,
+        reason,
+        source,
+        cap_source,
+        p_max,
+        window_source,
+        per_pct,
+        target_source if soft_mode else None,
+    )

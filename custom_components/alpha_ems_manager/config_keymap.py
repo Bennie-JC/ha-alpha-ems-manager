@@ -118,6 +118,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "ev_required_energy_kwh",
         "ev_shadow_joint_enabled",
         "ev_soc_age_entity",
+        "ev_charge_limit_entity",
+        "ev_target_soc_override",
         "ev_soc_max_age_min",
         "ev_window_end",
         "ev_window_start",
