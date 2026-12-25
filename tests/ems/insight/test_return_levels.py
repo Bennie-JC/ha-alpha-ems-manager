@@ -110,3 +110,13 @@ def test_reason_names_the_specific_achievable_reason() -> None:
 
 def test_present_achievable_counts_the_day_complete() -> None:
     assert return_levels([_day("2026-12-10", plan=0.0)])["day"]["complete_days"] == 1
+
+
+def test_scopes_name_baseline_level_wear_and_stored_value() -> None:
+    levels = return_levels([_day("2027-01-05")])
+    empty = return_levels([])
+    for block in (*levels.values(), *empty.values()):
+        assert block["baseline"] == "plain_self_consumption"
+        assert block["level"] == "realised_cash"
+        assert block["wear_included"] is True
+        assert block["stored_value_included"] is True
