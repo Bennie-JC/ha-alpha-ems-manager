@@ -635,7 +635,12 @@ Het blok `battery_plan` bevat geen batterijadvies: er staan geen actie, gevraagd
 of gepubliceerd vermogen in. `quarter_decision` is de enige beslissing van het huidige
 kwartier, en `executed_decision_key` (`quarter_decision`) noemt die diagnostiek-sleutel.
 Het blok houdt de reserve, het model, de toestand, de prognose en de bruikbare energie
-onder `published`. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
+onder `published`. De beslissingsweergave (`quarter_decision`, en het attribuut `decision`
+van de sensoren voor gepland vermogen en beslissingsuitleg) bevat ook `effective_hold`:
+`hold_by_reserve` als `hold_reason` gelijk is aan `hold_not_executable` en de verse
+terugleeswaarde van de back-upreserve (procent) op of boven de SoC van de batterij (procent)
+ligt, anders `null`. Het is alleen een label voor wat de reserve al doet; `action` blijft
+ongewijzigd en er wordt niets geschreven. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
 ## Is de ondergrensvasthouding actief? (guardblok `backup_reserve`)
