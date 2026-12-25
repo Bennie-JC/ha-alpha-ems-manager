@@ -130,3 +130,55 @@ def test_ac6_no_runtime_or_homeassistant_imports():
             mods.append(("." * n.level) + (n.module or ""))
     assert mods
     assert not [m for m in mods if "ems_runtime" in m or "homeassistant" in m]
+
+
+def _ev(day, bias=10.0, eligible=True):
+    return {"day": day, "eligible": eligible, "bias_pct": bias}
+
+
+def _align(**kw):
+    row = {
+        "day": "2026-01-20",
+        "lp_load_kwh": 20.0,
+        "addback_kwh": 4.0,
+        "actual_base_kwh": 14.0,
+    }
+    row.update(kw)
+    return row
+
+
+def _early(n=10):
+    return [_ev((START + timedelta(days=i)).isoformat()) for i in range(n)]
+
+
+def test_shadow_day_row_improvement_with_addback():
+    ev = _early()
+    row = fs.shadow_day_row(_align(), ev)
+    f = fs.shadow_factor(ev, date(2026, 1, 20))
+    assert f < 1.0
+    # base = 16, shadow = 16 f + 4, target = 18, lp = 20
+    assert row["target_kwh"] == 18.0
+    assert row["lp_kwh"] == 20.0
+    assert row["shadow_kwh"] == pytest.approx(16 * f + 4, abs=1e-4)
+    assert row["improvement_kwh"] == pytest.approx(2.0 - abs(16 * f + 4 - 18), abs=1e-3)
+    assert row["improvement_kwh"] > 0
+
+
+def test_shadow_day_row_without_evidence_has_zero_improvement():
+    row = fs.shadow_day_row(_align(), [])
+    assert row["factor"] == 1.0
+    assert row["shadow_kwh"] == 20.0
+    assert row["improvement_kwh"] == 0.0
+
+
+def test_shadow_day_row_ignores_same_day_and_later_evidence():
+    ev = _early()
+    base = fs.shadow_day_row(_align(), ev)
+    extra = [*ev, _ev("2026-01-20", 50.0), _ev("2026-01-21", 50.0)]
+    assert fs.shadow_day_row(_align(), extra) == base
+
+
+@pytest.mark.parametrize("key", ["lp_load_kwh", "addback_kwh", "actual_base_kwh"])
+def test_shadow_day_row_missing_input_is_none(key):
+    assert fs.shadow_day_row(_align(**{key: None}), []) is None
+    assert fs.shadow_day_row({"day": "bad"}, [None, 3]) is None

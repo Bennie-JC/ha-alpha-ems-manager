@@ -65,3 +65,48 @@ def shadow_series(
         factor = 1.0
     factor = min(max(factor, 1.0 - BIAS_MAX_DEVIATION), 1.0 + BIAS_MAX_DEVIATION)
     return [factor * b + a for b, a in zip(base, addback, strict=True)]
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if value == value and abs(value) != float("inf") else None
+
+
+def shadow_day_row(
+    alignment_row: Mapping[str, Any], evidence_rows: Iterable[Mapping[str, Any]]
+) -> dict[str, Any] | None:
+    """Counterfactual row of one closed flex day (kWh only); None if incomplete.
+
+    ``target = actual_base + addback``; ``shadow = factor * (lp - addback) +
+    addback``; ``improvement = |lp - target| - |shadow - target|`` (positive:
+    the shadow was closer). The factor uses evidence of strictly earlier days.
+    """
+    try:
+        day = _parse_day(alignment_row.get("day"))
+        lp = _number(alignment_row.get("lp_load_kwh"))
+        addback = _number(alignment_row.get("addback_kwh"))
+        actual = _number(alignment_row.get("actual_base_kwh"))
+        if day is None or lp is None or addback is None or actual is None:
+            return None
+        earlier = [
+            r
+            for r in evidence_rows
+            if isinstance(r, Mapping)
+            and (d := _parse_day(r.get("day"))) is not None
+            and d < day
+        ]
+        factor = shadow_factor(earlier, day)
+        shadow = shadow_series([lp - addback], [addback], factor)[0]
+        target = actual + addback
+        return {
+            "day": day.isoformat(),
+            "factor": round(factor, 4),
+            "lp_kwh": round(lp, 4),
+            "shadow_kwh": round(shadow, 4),
+            "target_kwh": round(target, 4),
+            "improvement_kwh": round(abs(lp - target) - abs(shadow - target), 4),
+        }
+    except Exception:
+        return None
