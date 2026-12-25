@@ -348,6 +348,7 @@ PINNED_2027 = {
         "feed_in_markup": "confirmed",
         "purchase_markup": "missing",
         "fixed_monthly": "missing",
+        "feed_in_bonus": "assumed",  # unconfirmed Zonnebonus cap (#4019)
     },
 }
 COMPONENT_CASES_2027 = [

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "data_version": 20,
-  "generated_at": "2026-12-21T00:00:00+00:00",
+  "data_version": 21,
+  "generated_at": "2026-12-25T00:00:00+00:00",
   "statutory_rules": [
     {
       "year": 2026,
@@ -525,7 +525,7 @@
           "confirmed": true,
           "source_url": "https://www.nextenergy.nl/2027",
           "source_date": "2026-12-14",
-          "note": "Source quote: 'Nee, bij NextEnergy betaal je geen terugleverkosten.' Retrieved 2026-12-14. purchase_markup and fixed_monthly are unpublished for 2027 and left out, never read as 0. No feed_in_bonus: the Zonnebonus (max EUR 75 per contract year) lapses with a battery, V2G or a wind turbine, and the EMS user has a battery, so it does not apply; the schema also has no per-year unit and the calculator refuses fraction bonuses.",
+          "note": "Source quote: 'Nee, bij NextEnergy betaal je geen terugleverkosten.' Retrieved 2026-12-14. purchase_markup and fixed_monthly are unpublished for 2027 and left out, never read as 0. The Zonnebonus is recorded as a separate unconfirmed feed_in_bonus component (cap only, never priced per kWh).",
           "status": "confirmed"
         },
         {
@@ -563,6 +563,18 @@
           "note": "No public 2027 amount: NextEnergy sets the 2027 fixed delivery costs per customer. Source https://www.nextenergy.nl/2027, quote: 'Voor een deel van de klanten veranderen ook de vaste leveringskosten en het gastarief. Jouw tarieven staan in je mail, in je contractbevestiging en in de app.' The product terms (NE Aanvullende Voorwaarden per Energieproduct, 2026-11-30, art. 8.2) say: 'Jouw tarief en looptijd zijn opgenomen in jouw contractbevestiging.' Retrieved 2026-12-16. Enter your own value from your contract confirmation. Never read as 0.",
           "source_url": "https://www.nextenergy.nl/2027",
           "source_date": "2026-12-16"
+        },
+        {
+          "kind": "feed_in_bonus",
+          "value": 75.0,
+          "unit": "eur_per_contract_year_max",
+          "incl_vat": true,
+          "condition": "no_battery_v2g_wind",
+          "confirmed": false,
+          "status": "assumed",
+          "source_url": "https://www.nextenergy.nl/2027",
+          "source_date": "2026-12-25",
+          "note": "Unconfirmed, cap only. Source https://www.nextenergy.nl/2027, quote: 'Per 1 januari 2027 is de Zonnebonus maximaal EUR 75 per contractjaar'. The value is the cap per contract year, not a rate: the bonus percentage is not published and the contract confirmation may state another maximum. The bonus lapses with a battery, V2G or a wind turbine, and the EMS user has a battery. Effective 2027-01-01. Retrieved 2026-12-25. Never priced per kWh and never used in planning or the comparison."
         }
       ]
     }
