@@ -365,7 +365,29 @@ def test_3278_executing_the_modelled_energy_leaves_no_gap(monkeypatch) -> None:
 
 
 def test_resolved_quarter_carries_the_meter_source_info() -> None:
-    """The runner passes the meter's source() on; no meter gives None."""
+    """The runner puts the meter's real source() on the resolved trace."""
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo, "sensor.battery_power_placeholder")
+    coord.battery_flow_meter = meter
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    for minute in range(15):
+        moment = SLOT + timedelta(minutes=minute)
+        meter.add_sample(moment, -8000.0)
+        runner.feed_net_return(coord, moment, _view())
+    boundary = SLOT + timedelta(minutes=15)
+    meter.add_sample(boundary, -7500.0)
+    runner.feed_net_return(coord, boundary, _view())
+    trace = runner.plan_execution.traces[-1]
+    assert trace.slot_start == SLOT
+    assert trace.measured_reason is None
+    assert trace.source_entity_id == "sensor.battery_power_placeholder"
+    assert trace.last_value == -7500.0
+    assert trace.last_value_at == boundary
+
+
+def test_unfed_meter_quarter_keeps_entity_id_and_no_value() -> None:
     coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
     runner = _planned(coord)
     coord.battery_flow_meter = BatteryFlowMeter(
