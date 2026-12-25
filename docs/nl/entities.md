@@ -270,6 +270,14 @@ Heeft het plan geen eerdere commando-campagne, dan toont de sensor de eerstvolge
 samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic Action*
 blijft `idle` tonen voor zo'n kwartier.
 
+De reeks meldt ook `price_eur_kwh` (de kWh-gewogen gemiddelde invoerprijs over de
+kwartieren die ontladen), `expected_value_eur` (de ontladen energie tegen de invoerprijs
+die zo niet hoeft te worden ingekocht) en `net_value_eur` (die waarde min batterijslijtage
+over de DC-energie; gelijk aan de verwachte waarde als er geen slijtagetarief is), met
+`net_value_basis` als uitleg. Dit zijn alleen waarden voor eigen verbruik, zonder
+eind- of houdwaarde. `planned_kwh` en de waarden gelden alleen voor de eerste aaneengesloten
+reeks. Is de volgende actie `idle`, dan blijven ze leeg.
+
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit.
 
@@ -356,6 +364,8 @@ Wanneer het volgende geplande laadblok begint. **Attributen:** `next_start`, `ne
 De laadtoestand die het plan bij vertrek bereikt. Onbekend, niet 0, als de SoC van de auto
 of de accugrootte niet bekend is.
 
+**Onbekend-redenen.** De vier EV-plansensoren (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` en `expected_ev_need`) blijven onbekend, nooit 0, en noemen de reden in het attribuut `unavailable_reason`: `not_connected` (er is geen auto verbonden, dus geen EV-plan), `not_planned` (er is een auto verbonden maar voor deze periode is niets gepland) of `ev_shadow_only` (EV draait in de schaduwfase en er is een schaduwtotaal boven 0, dus het live plan bevat geen EV-behoefte; het attribuut `shadow_planned_kwh` bevat dat totaal). `not_configured` betekent dat er geen EV-lader is ingesteld.
+
 `sensor.alpha_ems_ev_decision_reason` — enum
 
 Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
@@ -417,6 +427,8 @@ De PV-energie die het plan verwacht te gebruiken.
 `sensor.alpha_ems_expected_ev_need` — kWh
 
 Alleen aangemaakt als airco-/warmtepompplanning of boilerplanning is ingesteld. De EV-behoeftesensor vraagt een EV-lader en EV-planning (bij uitgeschakelde EV-planning wordt hij niet aangemaakt). Hetzelfde geldt voor `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow`: ze worden bij uitgeschakelde EV-planning niet aangemaakt en het gegenereerde dashboard toont dan geen EV-verwachtingskaarten. Staat boilerplanning aan maar kan de boiler niet worden gepland, dan geeft de verwachte-boilersensor de reden in `unavailable_reason`: `invalid_options`, `no_temperature_signal` of `legionella_unreachable` (anders `not_planned`). Het dashboard toont de plankaart alleen als boilerplanning aan staat. De verwachte-boilersensor heeft ook `plan_rows` (per opwarmronde vandaag en morgen: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` met `sun`, `cheap_hour` of `legionella`; de temperaturen zijn gemodelleerd vanaf de huidige meting) en `actual_kwh_today` (vandaag gemeten boilerenergie; leeg zonder boilerapparaatrol).
+
+**Betrouwbaarheid van het patroon.** `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow` zijn onbekend met `unavailable_reason` `pattern_unreliable` tot het geleerde weekdagpatroon betrouwbaar is: minimaal 6 laaddagen van dezelfde weekdag binnen de laatste 56 dagen, met een spreiding van hoogstens 0,35.
 
 `sensor.alpha_ems_boiler_legionella_next` — tijdstip
 
@@ -676,19 +688,19 @@ vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
 Importbesparing plus exportopbrengst ten opzichte van geen batterij en geen slimme boiler,
 vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
-[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md).
+[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period`.
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
 Het totaal van het systeem (nettorendement na slijtage plus de waarde van de verandering in
 opgeslagen energie) min het totaal van gewone eigenverbruikssturing over dezelfde stromen.
 Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
-`legacy_baseline_days_excluded`.
+`legacy_baseline_days_excluded`. Attribuut `level` is `realised_incl_stored_value`.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
 Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten dagen, dus
-de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance.
+de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. Attribuut `level` is `after_wear`, naast `sealed_days` en `period`. Zie "Vier besparingscijfers" in [Economie](economics.md).
 
 `sensor.alpha_ems_payback_total` — **dagen**
 

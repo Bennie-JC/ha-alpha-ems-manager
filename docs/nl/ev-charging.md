@@ -215,6 +215,8 @@ De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft m
 
 ---
 
+Onbekende EV-plansensoren noemen de reden in `unavailable_reason` (`not_connected`, `not_planned`, `ev_shadow_only`); zie [Sensoren en entiteiten](entities.md#ev-sensoren).
+
 ## Verder lezen
 
 [Configuratie](configuration.md) · [Veiligheid en bediening](control-and-safety.md) ·

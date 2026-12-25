@@ -320,6 +320,24 @@ grondslag:
 Bouw je een dashboard, kijk dan hier: bedragen met verschillende grondslag bij elkaar
 optellen geeft een getal waar je niets aan hebt.
 
+## Vier besparingscijfers en wat elk bevat
+
+De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen **door definitie en periode**, niet door rekenwerk. Elk cijfer heeft naast de waarde een `level`, het aantal getelde dagen en de periode die het beslaat.
+
+| Cijfer | `level` | Opgeslagen waarde | Slijtage | Periode |
+|---|---|---|---|---|
+| Sensor `savings_versus_no_battery` | `realised_cash` | nee | niet afgetrokken | bewaarde afgesloten dagen (`sealed_days`, `period`) |
+| Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | afgesloten dagen met een basistotaal (`sealed_days`, `period`) |
+| Sensor `net_return_after_wear` | `after_wear` | nee | inbegrepen | bewaarde afgesloten dagen (`sealed_days`, `period`) |
+| `finance_days`-aggregaat `net_result_eur` | `realised_incl_stored_value` | ja | inbegrepen | de aggregatieperiode (week, maand, jaar, versie) |
+| `finance_days.return_levels` `realised_saving_eur` | `realised_cash` | nee | geen aparte term | bereik `day`, `last_7_days` of `month` (`days`, `window`) |
+
+De niveaus: `realised_cash` is geld dat werkelijk bewoog, `realised_incl_stored_value` voegt de waarde van de verandering in opgeslagen energie toe, en `after_wear` is importbesparing plus exportopbrengst min batterijslijtage. Een cijfer over 6 afgesloten dagen en een over 10 dagen zijn niet vergelijkbaar; vergelijk eerst `days` en `window`. Geen enkel cijfer wordt van een ander afgeleid.
+
+Het diagnostiekblok `savings_definitions` toont elk cijfer met `level`, `days`, `window` en `value`, gelezen uit dezelfde bronnen als de sensoren.
+
+---
+
 ---
 
 ## Waarom er geen winst per handel is

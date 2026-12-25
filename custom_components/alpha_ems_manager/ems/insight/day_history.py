@@ -99,6 +99,15 @@ CYCLE_FIELDS = (
 #: ``conversion_loss_eur`` are positive costs; the loss is not subtracted
 #: twice, ``net_result_eur`` is unchanged). A row written before they existed
 #: decodes them as ``None``.
+#: Closing-inventory comparison of the hindsight optimum and the realised day.
+END_INVENTORY_FIELDS = (
+    "end_soc_hindsight_kwh",
+    "end_inventory_gap_kwh",
+    "end_inventory_unequal",
+    "regret_equal_inventory_eur",
+)
+#: Two closing SoC values further apart than this (kWh) count as unequal.
+END_INVENTORY_TOLERANCE_KWH = 0.05
 EXTRA_FIELDS = (
     "conversion_loss_eur",
     "cash_saving_eur",
@@ -120,6 +129,10 @@ EXTRA_FIELDS = (
     "soc_start_kwh",
     "soc_end_kwh",
     "stored_value_rate_eur_kwh",
+    # Hindsight optimum's closing SoC (kWh), the end-inventory gap ``soc_end_kwh -
+    # end_soc_hindsight_kwh``, the flag set above ``END_INVENTORY_TOLERANCE_KWH`` and
+    # the regret restated on the sealed closing SoC. Information only.
+    *END_INVENTORY_FIELDS,
     # Revaluation of the opening stock at today's rate vs the previous day's:
     # soc_start_kwh * (rate - previous day's rate). Information only.
     "price_revaluation_eur",
@@ -186,6 +199,8 @@ DICT_EXTRA_FIELDS = (
     "boiler_settlement",
     "surplus_export_missed",
 )
+#: Extra fields that hold a flag (decoded as a bool, else ``None``).
+BOOL_EXTRA_FIELDS = ("end_inventory_unequal",)
 #: Extra fields that hold a list of small dicts.
 LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
@@ -197,8 +212,12 @@ SUM_CHECK_OK = "ok"
 SUM_CHECK_FAILED = "failed"
 REASON_SUM_CHECK_FAILED = "sum_check_failed"
 REASON_NO_INPUT = "no_input"
+#: Reasons of an open ``planned_net_cost_eur`` (the regret ``issued`` step).
+REASON_REGRET_NOT_STORED = "regret_not_stored"
+REASON_ISSUED_STEP_MISSING = "issued_step_missing"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
+    *END_INVENTORY_FIELDS,  # the reasons are set by ``end_inventory``
     "baseline_gap_eur",
     "day_path_gap_eur",
     "sum_check_diff_eur",
@@ -254,6 +273,17 @@ class FinanceDay:
     soc_start_kwh: float | None = None
     soc_end_kwh: float | None = None
     stored_value_rate_eur_kwh: float | None = None
+    #: Closing SoC of the hindsight optimum (kWh, from the evaluation record).
+    end_soc_hindsight_kwh: float | None = None
+    #: ``soc_end_kwh - end_soc_hindsight_kwh``: positive when the battery ended
+    #: fuller than the optimum. ``None`` with a reason when either is unknown.
+    end_inventory_gap_kwh: float | None = None
+    #: ``abs(end_inventory_gap_kwh) > END_INVENTORY_TOLERANCE_KWH``.
+    end_inventory_unequal: bool | None = None
+    #: ``missed_eur - (soc_end_kwh - evaluation realised end SoC) *
+    #: stored_value_rate_eur_kwh``: the regret restated on the sealed closing SoC;
+    #: equals ``missed_eur`` when both realised readings agree. Information only.
+    regret_equal_inventory_eur: float | None = None
     #: ``soc_start_kwh * (stored_value_rate_eur_kwh - previous day's rate)``: the
     #: price revaluation of the opening stock, a return like ``stored_value_eur``
     #: (positive: the opening stock became worth more). Information only, in no
@@ -527,6 +557,50 @@ def evaluation_fields(
     return values, reasons
 
 
+def end_inventory(
+    evaluation: Mapping[str, Any] | None,
+    soc_end_kwh: float | None,
+    missed_eur: float | None,
+    stored_value_rate_eur_kwh: float | None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The end-inventory comparison figures and their reasons.
+
+    The realised end SoC stays ``soc_end_kwh`` (sealed). The evaluation holds its
+    own realised reading (history record) and the hindsight closing SoC. The
+    regret restated on the sealed reading is
+    ``missed_eur - (soc_end_kwh - evaluation realised) * stored_value_rate``.
+    An unknown input gives ``None`` with a reason, never 0. An evaluation record
+    without an ``end_soc_kwh`` block (an old day) is simply old: no reasons.
+    """
+    raw_item = (evaluation or {}).get("end_soc_kwh")
+    soc_item = raw_item if isinstance(raw_item, Mapping) else {}
+    hindsight, hindsight_reason = _eval_value({"v": soc_item.get("hindsight")}, "v")
+    eval_realised, _ = _eval_value({"v": soc_item.get("realised")}, "v")
+    sealed = _finite(soc_end_kwh)
+    rate = _finite(stored_value_rate_eur_kwh)
+    missed = _finite(missed_eur)
+    values: dict[str, Any] = dict.fromkeys(END_INVENTORY_FIELDS)
+    values["end_soc_hindsight_kwh"] = hindsight
+    reasons: dict[str, str] = {}
+    if hindsight is None:
+        reasons["end_soc_hindsight_kwh"] = hindsight_reason
+    if sealed is None or hindsight is None:
+        reasons["end_inventory_gap_kwh"] = reasons["end_inventory_unequal"] = (
+            REASON_NO_INPUT
+        )
+    else:
+        gap = sealed - hindsight
+        values["end_inventory_gap_kwh"] = gap
+        values["end_inventory_unequal"] = abs(gap) > END_INVENTORY_TOLERANCE_KWH
+    if None in (sealed, eval_realised, rate, missed):
+        reasons["regret_equal_inventory_eur"] = REASON_NO_INPUT
+    else:
+        values["regret_equal_inventory_eur"] = missed - (sealed - eval_realised) * rate
+    if not soc_item:
+        reasons = {}
+    return values, reasons
+
+
 def baseline_gap(
     cash_saving: float | None,
     cost_without_battery: float | None,
@@ -662,6 +736,28 @@ def day_path_gap(
     return net_result + actual_net_cost
 
 
+def planned_cost_from_regret(
+    regret: Mapping[str, Any] | None,
+) -> tuple[float | None, str]:
+    """The regret ``issued`` step value and, when absent, why (never 0).
+
+    ``regret_not_stored``: the day has no regret section yet (it is written
+    after the day closes, so the row may be sealed first).
+    ``issued_step_missing``: the section has no usable ``issued`` step.
+    Otherwise the stored reason of the step (for example ``no_issued_plan``).
+    """
+    if not isinstance(regret, Mapping):
+        return None, REASON_REGRET_NOT_STORED
+    steps = regret.get("steps")
+    step = steps.get("issued") if isinstance(steps, Mapping) else None
+    if not isinstance(step, Mapping):
+        return None, REASON_ISSUED_STEP_MISSING
+    value = _finite(step.get("value"))
+    if value is not None:
+        return value, ""
+    return None, str(step.get("reason") or REASON_ISSUED_STEP_MISSING)
+
+
 def build_day_row(
     date: date_type | str,
     version: str | None,
@@ -689,6 +785,7 @@ def build_day_row(
     net_result_eur: float | None = None,
     fault_causes: Mapping[str, Any] | None = None,
     fault_causes_reason: str = "",
+    plan_cost_reason: str = "",
     boiler_kwh: float | None = None,
     boiler_cost_eur: float | None = None,
     boiler_flat_cost_eur: float | None = None,
@@ -720,6 +817,8 @@ def build_day_row(
     ``no_input`` when unknown, never 0.
     ``fault_causes`` (see ``fault_causes_from_sections``) is kept as the known
     codes with finite values; ``fault_causes_reason`` is recorded when empty.
+    ``plan_cost_reason`` (see ``planned_cost_from_regret``) replaces ``no_input``
+    for an open ``planned_net_cost_eur``.
     """
     values, reasons = evaluation_fields(evaluation)
     nb = _finite(no_battery_cost)
@@ -734,8 +833,18 @@ def build_day_row(
     ):
         values[name] = _finite(raw)
         reasons[name] = "" if values[name] is not None else "no_input"
+    if values["planned_net_cost_eur"] is None and plan_cost_reason:
+        reasons["planned_net_cost_eur"] = plan_cost_reason
 
+    inventory, inventory_reasons = end_inventory(
+        evaluation,
+        soc_end_kwh,
+        values["missed_eur"],
+        stored_value_rate_eur_kwh,
+    )
+    reasons.update(inventory_reasons)
     extras: dict[str, Any] = {
+        **inventory,
         "conversion_loss_eur": _finite(conversion_loss_eur),
         "cash_saving_eur": _finite(cash_saving_eur),
         "stored_value_eur": _finite(stored_value_eur),
@@ -881,6 +990,8 @@ def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
             extras[name] = raw if isinstance(raw, str) else None
         elif name in DICT_EXTRA_FIELDS:
             extras[name] = dict(raw) if isinstance(raw, Mapping) else None
+        elif name in BOOL_EXTRA_FIELDS:
+            extras[name] = raw if isinstance(raw, bool) else None
         elif name in LIST_EXTRA_FIELDS:
             extras[name] = (
                 [dict(x) for x in raw if isinstance(x, Mapping)]

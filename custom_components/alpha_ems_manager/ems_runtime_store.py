@@ -68,6 +68,9 @@ def _validate(raw: Any) -> dict[str, Any]:
     evidence = raw.get("bias_evidence")
     if isinstance(evidence, dict):  # additive section: malformed resets, never blocks
         doc["bias_evidence"] = evidence
+    shadow = raw.get("flex_bias_shadow")
+    if isinstance(shadow, dict):  # additive section: malformed resets, never blocks
+        doc["flex_bias_shadow"] = shadow
     alignment = raw.get("load_alignment")
     if isinstance(alignment, dict):  # additive section: malformed resets, never blocks
         doc["load_alignment"] = alignment

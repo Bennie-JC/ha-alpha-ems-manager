@@ -283,6 +283,14 @@ discharging for your own consumption, no command) is shown as `discharge` with
 execution target is created for it. *Economic Action* keeps showing `idle` for such a
 quarter, because natural inverter self-consumption is not an economic execution.
 
+The stretch also reports `price_eur_kwh` (the kWh-weighted average import price over the
+quarters that discharge), `expected_value_eur` (the discharged energy at the import price
+it avoids buying) and `net_value_eur` (that value minus battery wear on the DC energy;
+equal to the expected value when no wear rate is available), with `net_value_basis`
+explaining this. These are own-use values only, with no terminal or hold value.
+`planned_kwh` and the values cover the first contiguous stretch only. When the next
+action is idle they stay empty.
+
 **About the next campaign:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is the AC energy taken from the grid (charge) or sent to the grid (export) over the action's own planned quarters, hold quarters excluded; `expected_value_eur` is that energy at the gross import price (a negative cost) or export price; `battery_kwh_dc` is the DC energy change of the battery over the same quarters; `energy_basis` explains this.
 
@@ -368,6 +376,8 @@ energy of that block) and `planned_total_kwh` (grid energy of the plan until dep
 The state of charge the plan reaches at departure. It is unknown, not 0, when the car's
 SoC or the battery size is not known.
 
+**Unknown reasons.** The four EV plan sensors (`ev_charge_plan`, `ev_expected_cost`, `ev_expected_soc_at_departure` and `expected_ev_need`) stay unknown, never 0, and name why in the attribute `unavailable_reason`: `not_connected` (no car is connected, so there is no EV plan), `not_planned` (a car is connected but nothing is planned for this period) or `ev_shadow_only` (EV runs in the shadow stage and a shadow total above 0 exists, so the live plan holds no EV need; the attribute `shadow_planned_kwh` carries it). `not_configured` means no EV charger is set up.
+
 `sensor.alpha_ems_ev_decision_reason` — enum
 
 Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
@@ -428,6 +438,8 @@ The PV energy the plan expects to use.
 `sensor.alpha_ems_expected_ev_need` — kWh
 
 Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off). The same holds for `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow`: they are not created while EV planning is off, and the generated dashboard then shows no EV expectation cards. While boiler planning is on but the boiler cannot be planned, the expected boiler sensor says why in its `unavailable_reason`: `invalid_options`, `no_temperature_signal` or `legionella_unreachable` (otherwise `not_planned`). The dashboard shows its plan card only when boiler planning is on. The expected boiler sensor also carries `plan_rows` (per heat-up today and tomorrow: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` of `sun`, `cheap_hour` or `legionella`; the temperatures are modelled from the current reading) and `actual_kwh_today` (boiler energy measured today; empty without a boiler device role).
+
+**Pattern reliability.** `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow` are unknown with `unavailable_reason` `pattern_unreliable` until the learned weekday pattern is reliable: at least 6 charging days of the same weekday within the last 56 days, with a spread of at most 0.35.
 
 `sensor.alpha_ems_boiler_legionella_next` — timestamp
 
@@ -695,18 +707,18 @@ say which days were counted, which were not, and why.
 
 Import saving plus export gain compared with no battery and no smart boiler, before wear.
 Realised figure over the sealed days kept; see
-[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md).
+[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period`.
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
 The total of the system (net return after wear plus the value of its change in stored
 energy) minus the total of plain self-consumption over the same flows. Sealed days without a
-stored baseline total are left out and counted in `legacy_baseline_days_excluded`.
+stored baseline total are left out and counted in `legacy_baseline_days_excluded`. Attribute `level` is `realised_incl_stored_value`.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
 Import saving plus export gain minus wear. Over the sealed days kept, so it can fall when
-the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance.
+the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
 
 `sensor.alpha_ems_payback_total` — **days**
 

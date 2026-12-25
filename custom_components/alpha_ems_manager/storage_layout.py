@@ -38,6 +38,7 @@ RUNTIME_LEARNING_KEYS = (
     "advice_state",
     "bias_correction",
     "bias_evidence",
+    "flex_bias_shadow",
     "load_alignment",
     "reserve_raise",
     "backup_reserve",

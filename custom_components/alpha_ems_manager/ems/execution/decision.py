@@ -14,7 +14,12 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from ...const import MIN_SAFETY_BUY_KWH, REASON_BELOW_RESERVE, PurchaseClass
+from ...const import (
+    HOLD_NOT_EXECUTABLE,
+    MIN_SAFETY_BUY_KWH,
+    REASON_BELOW_RESERVE,
+    PurchaseClass,
+)
 from .purchase_class import PurchaseMarket, purchase_verdict, recovery_verdict
 from .translate import (
     ACTION_CHARGE,
@@ -207,7 +212,30 @@ def signed_power_kw(decision: QuarterDecision) -> float:
     return 0.0
 
 
-def as_view(decision: QuarterDecision) -> dict[str, object]:
+EFFECTIVE_HOLD_BY_RESERVE = "hold_by_reserve"
+
+
+def effective_hold_label(
+    hold_reason: str | None,
+    readback_pct: float | None,
+    soc_pct: float | None,
+) -> str | None:
+    """Return ``hold_by_reserve`` when the backup reserve really holds the battery.
+
+    Only for a not-executable hold, with a fresh register read-back (percent)
+    at or above the SoC (percent). Display only: never the target, never a
+    policy floor; ``action`` is untouched.
+    """
+    if hold_reason != HOLD_NOT_EXECUTABLE:
+        return None
+    if readback_pct is None or soc_pct is None:
+        return None
+    return EFFECTIVE_HOLD_BY_RESERVE if readback_pct >= soc_pct else None
+
+
+def as_view(
+    decision: QuarterDecision, effective_hold: str | None = None
+) -> dict[str, object]:
     """Return the one display form every consumer publishes of a decision."""
     return {
         "start": decision.start.isoformat(),
@@ -216,5 +244,6 @@ def as_view(decision: QuarterDecision) -> dict[str, object]:
         "reason": decision.reason,
         "refusal": decision.refusal,
         "hold_reason": decision.hold_reason,
+        "effective_hold": effective_hold,
         "plan_id": decision.plan_id,
     }

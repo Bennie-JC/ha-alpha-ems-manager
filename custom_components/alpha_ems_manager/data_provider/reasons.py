@@ -20,6 +20,9 @@ REASON_TREND_BIAS_MISSING = "trend_bias_missing"
 REASON_ACTIVE_PREDICTOR_MISSING = "active_predictor_missing"
 REASON_PLAN_NOT_AVAILABLE = "plan_not_available"
 REASON_NOT_PLANNED = "not_planned"
+# EV configured but no car connected, so there is no EV plan. Equals
+# ems.ev.plan_view.REASON_NOT_CONNECTED (pinned by a test).
+REASON_NOT_CONNECTED = "not_connected"
 # EV runs in the shadow stage: the live plan holds no EV need, the shadow view does.
 REASON_EV_SHADOW_ONLY = "ev_shadow_only"
 REASON_LEARNED_REJECTED = "learned_rejected"
@@ -113,6 +116,7 @@ REASON_CODES = frozenset(
         REASON_LEARNING_IN_PROGRESS,
         REASON_PLAN_NOT_AVAILABLE,
         REASON_NOT_PLANNED,
+        REASON_NOT_CONNECTED,
         REASON_EV_SHADOW_ONLY,
         REASON_RECOGNITION_NOT_OK,
         REASON_NO_EV_SPEC,

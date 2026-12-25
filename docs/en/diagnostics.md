@@ -424,7 +424,7 @@ value stays the default; an override always wins and reports `override`.
 
 The `plan_meta` block says when the current LP plan was computed: `generated_at` (ISO time with UTC offset, the time of the solve), `anchor` (start of the first plan interval) and `step_h`. Without a plan, `generated_at` is `null` and `reason` says why.
 
-The `finance_days` block lists the stored daily finance rows (at most `retention_days`, 400) and their sums. `rows` holds one entry per sealed day: `date`, `version`, the money fields, `cycles`, `efficiency_source` and `reasons` (why a field is `null`). `aggregates` has four groups, `week` (ISO), `month`, `year` and `version`, each keyed by period or version with summed fields plus `days` and `complete_days`. Two information fields, `meter_basis_diff_kwh` and `meter_basis_diff_eur` (the day sums of the per-quarter P1 minus inverter-grid difference), are in no sum; they are `null` without quarter values. Two more information fields, `battery_standby_kwh` and `battery_standby_eur` (the day net of the raw battery energy in quarters without an EMS command; positive EUR = cost), are also in no sum and `null` without raw values. Three more information fields, `discharge_value_eur` (the DC energy discharged that day at the import prices of its quarters), `discharge_wear_eur` (the sealed wear rate times that discharged energy, a positive cost) and `discharge_saving_eur` (value minus wear), are in no sum and are not to be added to `net_result_eur`, which already carries that wear; they are `null` (with the reason `no_input`) for a day without measured discharge, an older row, or an unknown wear rate, never 0. Rows contain no entity ids or addresses. Without a store or without sealed days, `rows` is empty and `reason` says why.
+The `finance_days` block lists the stored daily finance rows (at most `retention_days`, 400) and their sums. `rows` holds one entry per sealed day: `date`, `version`, the money fields, `cycles`, `efficiency_source` and `reasons` (why a field is `null`). `aggregates` has four groups, `week` (ISO), `month`, `year` and `version`, each keyed by period or version with summed fields plus `days` and `complete_days`. Two information fields, `meter_basis_diff_kwh` and `meter_basis_diff_eur` (the day sums of the per-quarter P1 minus inverter-grid difference), are in no sum; they are `null` without quarter values. Two more information fields, `battery_standby_kwh` and `battery_standby_eur` (the day net of the raw battery energy in quarters without an EMS command; positive EUR = cost), are also in no sum and `null` without raw values. Three more information fields, `discharge_value_eur` (the DC energy discharged that day at the import prices of its quarters), `discharge_wear_eur` (the sealed wear rate times that discharged energy, a positive cost) and `discharge_saving_eur` (value minus wear), are in no sum and are not to be added to `net_result_eur`, which already carries that wear; they are `null` (with the reason `no_input`) for a day without measured discharge, an older row, or an unknown wear rate, never 0. Four more information fields compare the hindsight optimum with the realised day at the closing inventory: `end_soc_hindsight_kwh` (the optimum's closing SoC, from the evaluation record), `end_inventory_gap_kwh` (`soc_end_kwh` minus `end_soc_hindsight_kwh`; positive when the battery ended fuller than the optimum), `end_inventory_unequal` (true when the absolute gap is above the tolerance `END_INVENTORY_TOLERANCE_KWH`, 0.05 kWh) and `regret_equal_inventory_eur` (`missed_eur` minus `(soc_end_kwh` minus the evaluation's own realised closing SoC`)` times `stored_value_rate_eur_kwh`; equal to `missed_eur` when both realised readings agree). The realised closing SoC stays `soc_end_kwh`, and `missed_eur` is unchanged. Each is `null` (with the reason `no_input`, or the evaluation's `no_soc`) when an input is unknown, never 0; rows of days sealed before the fields existed hold `null` without a reason. They are in no sum. `planned_net_cost_eur` (the achievable level, the regret `issued` step) is `null` with a named reason, not the generic `no_input`: `regret_not_stored` (the day was sealed before its regret record; it is completed once that record exists), `issued_step_missing` (the regret record has no `issued` step) or the stored reason of the step, for example `no_issued_plan`. `return_levels.reason` names these reasons. Never 0. Rows contain no entity ids or addresses. Without a store or without sealed days, `rows` is empty and `reason` says why.
 
 
 The `decision_days` block lists the compact decision rows of the newest closed days, one per day, written at day close and completed later when more data exists (a filled field is never overwritten). Fields: `schema` (row layout number), `retention_days` (120, the store keeps at least `min_retention_days`, 90), `max_bytes` (document size cap), `rows_stored`, `bytes_estimate`, `read_only` (the stored file could not be read and is left untouched), `refused_rows` (rows refused for size), `rows` (the newest 90 rows) and `reason`. Each row holds `date`, `schema`, `planned_charge_kwh`, `executed_charge_kwh`, `planned_discharge_kwh`, `executed_discharge_kwh` (kWh), `deviation_quarters`, `minutes_below_reserve`, `lowest_soc_pct`, `missed_eur`, `unnecessary_eur`, `cycles`, `wear_eur`, `net_result_eur`, `load_forecast_bias_pct`, `load_forecast_wape_pct`, `pv_forecast_bias_pct`, `pv_forecast_wape_pct` (load and PV forecast bias and WAPE), `regime`, `tariff`, `signals`, `regret_categories`, `holds` (the settled hold decisions of the day: quarter keys, SoC at both ends, held kWh, `realised_eur`, `counterfactual_eur`, `settlement_eur` and a `reason`; `null` when none) and `reasons`. A value without a source is `null` and `reasons` names the reason code; it is never 0. Rows contain dates, numbers and short codes only. Without a store, `rows` is empty and `reason` says why.
@@ -457,6 +457,10 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 | `reason` | What is missing, or `null` when nothing is. |
 
 `last_7_days` is a 7 CALENDAR date window ending at the newest sealed day: a date without a row is a gap and is not counted. A figure that no day can give is `null`, never 0.
+
+Each scope also has `window`: the first and last date counted, as `YYYY-MM-DD/YYYY-MM-DD` (`null` without days).
+
+The top-level `savings_definitions` block lists every savings figure of the sensors and of `finance_days` in `figures`, each with `level` (one of `realised_cash`, `realised_incl_stored_value`, `after_wear`, also listed in `levels`), `days`, `window` and `value`. It reads the existing readers and computes nothing new; see [Economics](economics.md).
 
 `finance_days.baseline_meter_basis_by_day` maps each sealed day to the meter basis of its no-battery baseline: `p1` (the P1 meter) for days sealed after the change, `null` for earlier days.
 
@@ -649,6 +653,11 @@ The `battery_plan` block carries no battery advice: it has no action, requested 
 published power. `quarter_decision` is the one decision of the current quarter, and
 `executed_decision_key` (`quarter_decision`) names that diagnostics key. The block keeps
 the reserve, the model, the state, the forecast and the usable energy under `published`.
+The decision view (`quarter_decision`, and the `decision` attribute of the planned power
+and decision explanation sensors) also carries `effective_hold`: `hold_by_reserve` when
+`hold_reason` is `hold_not_executable` and the fresh register read-back of the backup
+reserve (percent) is at or above the battery SoC (percent), else `null`. It only labels
+what the reserve already does; `action` is unchanged and nothing is written.
 The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
@@ -822,6 +831,12 @@ entity and no notification. It also holds a `last_failure` block with the latest
 produced no plan: `at`, `status` (`skipped`, `timeout`, `infeasible`, `error` or `no_solver`),
 `reason` and `input_reason`. It is `null` when no round failed since start and it is kept
 when later rounds succeed.
+
+`ems_shadow.shadow_evidence` also carries `recognition_evaluated` (`false` until the first
+AlphaESS recognition run; then `true`) and, once evaluated, `recognition_failed_checks`: a
+list of `{name, detail}` for each failed recognition check (for example `helpers_present`
+with a count of missing helpers, or `select_options` with the reason). It is empty when no
+check failed. Diagnostics only: `recognition_ok`, the counter and the gates are unchanged.
 
 ### Boiler ownership in `steering.devices.boiler`
 

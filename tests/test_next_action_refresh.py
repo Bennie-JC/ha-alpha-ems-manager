@@ -94,7 +94,11 @@ def _capped_stub(*, available=False, record=None):
     from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
 
     anchor = datetime(2030, 1, 10, tzinfo=UTC)
-    steps = tuple(SimpleNamespace(discharge_ac_kwh=0.5) for _ in range(8))
+    # soc_kwh: the stretch value reads the DC energy per step (#3996).
+    steps = tuple(
+        SimpleNamespace(discharge_ac_kwh=0.5, soc_kwh=5.0 - 0.5 * (i + 1))
+        for i in range(8)
+    )
     view = LpPlanView(
         anchor=anchor,
         step_h=0.25,
