@@ -325,9 +325,26 @@ def test_every_service_function_starts_with_the_gate(module):
     tree = ast.parse((PKG / module).read_text())
     functions = _service_functions(tree)
     assert functions, "the module must contain a service call"
+    # The two write-site helpers of easee_write are gate-free on purpose: only
+    # the gated ``async_write_ev_limit`` may call them (checked below).
+    helpers = {"_call_limit", "_call_action"} if module == "easee_write.py" else set()
     for fn in functions:
+        if fn.name in helpers:
+            continue
         assert _is_gate(_first_statement(fn)), f"{module}:{fn.name} has no gate"
-    names = {fn.name for fn in functions}
+    names = {fn.name for fn in functions} - helpers
+    for helper in helpers:
+        assert helper in {fn.name for fn in functions}
+        owners = {
+            fn.name
+            for fn in ast.walk(tree)
+            if isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef)
+            for n in ast.walk(fn)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == helper
+        }
+        assert owners <= {"async_write_ev_limit", "call"}, (helper, owners)
     expected = {
         "easee_write.py": {"async_write_ev_limit"},
         "ev_adapter.py": {"_call_service", "async_write_ev"},
