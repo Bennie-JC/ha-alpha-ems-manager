@@ -305,7 +305,7 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
             return True
 
     class _Fake(_A):
-        def __init__(self, *a):
+        def __init__(self, *a, **kw):
             pass
 
         async def async_run(self):
@@ -335,6 +335,7 @@ def test_setup_schedules_the_backfill_and_returns_while_the_read_is_pending() ->
                 async_create_background_task=_bg,
             ),
             _backfill_entity_id=None,
+            _backfill_blocked_reason=None,
             _seed_own_prices=lambda: None,
             _restore_pv_off_claim=lambda: None,
             forecast_error_trend=__import__(

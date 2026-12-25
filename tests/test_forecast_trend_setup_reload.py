@@ -59,7 +59,7 @@ def _close_background_task(hass, coro, name):
 
 
 class _FakePriceStore(_Async):
-    def __init__(self, *args):
+    def __init__(self, *args, **kwargs):
         pass
 
     async def async_run(self):
@@ -77,6 +77,7 @@ def _setup(doc: dict):
             entry_id="e", async_create_background_task=_close_background_task
         ),
         _backfill_entity_id=None,
+        _backfill_blocked_reason=None,
         _seed_own_prices=lambda: None,
         _restore_pv_off_claim=lambda: None,
         forecast_error_trend=ErrorTrend(),  # what __init__ creates

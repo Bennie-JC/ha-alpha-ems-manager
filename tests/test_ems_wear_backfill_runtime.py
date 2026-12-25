@@ -223,7 +223,7 @@ def test_startup_wiring_schedules_the_backfill() -> None:
             return True
 
     class _Fake(_A):
-        def __init__(self, *a):
+        def __init__(self, *a, **kw):
             pass
 
         async def async_run(self):
@@ -247,6 +247,7 @@ def test_startup_wiring_schedules_the_backfill() -> None:
                 async_create_background_task=lambda h, c, n: scheduled.append((c, n)),
             ),
             _backfill_entity_id=None,
+            _backfill_blocked_reason=None,
             _seed_own_prices=lambda: None,
             _restore_pv_off_claim=lambda: None,
             forecast_error_trend=__import__(
