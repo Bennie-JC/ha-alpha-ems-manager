@@ -383,7 +383,7 @@ def _import_price_breakdown_block(coordinator: Any) -> dict[str, Any]:
             block["market"] = market
             block["reason"] = "no_import_price_current_quarter"
             return block
-        tz = dt_util.DEFAULT_TIME_ZONE
+        tz = dt_util.get_default_time_zone()
         config = coordinator.config
         profile = resolve_timeline(config, tz).resolutions([start])[0].profile
         if profile is None:
@@ -3608,7 +3608,7 @@ async def async_get_config_entry_diagnostics(
     oldest, newest = store.span
 
     now = dt_util.now()
-    tz = dt_util.DEFAULT_TIME_ZONE
+    tz = dt_util.get_default_time_zone()
     today_date = now.date()
 
     records = storage_reader.all_days(coordinator)

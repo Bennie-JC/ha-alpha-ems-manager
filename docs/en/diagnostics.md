@@ -38,7 +38,7 @@ unavailable — including `input_boolean.alpha_ems_dispatch_owner` and
 The `load_backtest` block scores the weather source on stored closed days. When the weather source shows `no_temperature_history`, it also carries a `zero_reason` (`no_day_temperatures`, `fewer_than_7_prior_days_with_temperature` or `no_usable_temperature_fit`). The `weather_diagnosis` block next to it shows counts, ages and flags only (no temperatures, no entity ids):
 
 - `obs_hours_closed`, `obs_hours_with_value`: closed hours in the outdoor temperature buffer, and how many have a value.
-- `obs_last_sample_age_min`: minutes since the last closed hour with a value (`null` without one).
+- `obs_last_sample_age_min`: minutes since the newest readable quarter-boundary sample (`null` without one).
 - `obs_open_hour_samples`: samples in the hour that is still open.
 - `outdoor_entity_readable`: whether the outdoor temperature source (the airco outdoor sensor, else the weather entity) gives a valid reading now.
 - `heating_status`: status of the heating fit; the airco add-back needs `ok`.

@@ -131,12 +131,20 @@ def _hour_index(moment: datetime) -> int:
 
 
 def obs_summary(buf: ObsBuffer, now: datetime) -> dict[str, Any]:
-    """Counts and ages only (no values) to diagnose an empty temperature history."""
+    """Counts and ages only (no values) to diagnose an empty temperature history.
+
+    The last sample time is the newest readable quarter boundary: from the open
+    hour when it holds samples, else the last quarter of the newest closed hour
+    that has a value.
+    """
     rows = buf.hourly()
     with_value = [hour for hour, value in rows if value is not None]
-    age = None
-    if with_value:
-        age = max(0, round((now - with_value[-1]).total_seconds() / 60.0))
+    last = None
+    if buf._open_hour is not None and buf._samples:
+        last = buf._open_hour + timedelta(minutes=15 * max(buf._samples))
+    elif with_value:
+        last = with_value[-1] + timedelta(minutes=45)
+    age = None if last is None else max(0, round((now - last).total_seconds() / 60.0))
     return {
         "obs_hours_closed": len(rows),
         "obs_hours_with_value": len(with_value),

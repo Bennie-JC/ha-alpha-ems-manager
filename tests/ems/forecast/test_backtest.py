@@ -225,7 +225,7 @@ def _patch_diag(monkeypatch, days=14):
 
     from custom_components.alpha_ems_manager import diagnostics
 
-    fixed = dtm.datetime(2026, 3, 2, 12, 0, tzinfo=dtm.UTC) + timedelta(days=days)
+    fixed = dtm.datetime(2026, 3, 18, 12, 0, tzinfo=dtm.UTC)
     monkeypatch.setattr(diagnostics.dt_util, "now", lambda: fixed)
     monkeypatch.setattr(diagnostics.dt_util, "utcnow", lambda: fixed)
     monkeypatch.setattr(
@@ -258,7 +258,10 @@ def test_diagnostics_weather_backtest_uses_recorded_outdoor_temperature(monkeypa
     diag = report["weather_diagnosis"]
     assert diag["obs_hours_closed"] == 17 * 24
     assert diag["obs_hours_with_value"] == 17 * 24
-    assert diag["obs_last_sample_age_min"] is not None
+    # Newest value: the 23:15 quarter of 03-17 (the hour closes at 23:45);
+    # now is 03-18 12:00 UTC.
+    assert diag["obs_last_sample_age_min"] == 12 * 60 + 15
+    assert diag["outdoor_entity_readable"] is True
     assert diag["heating_status"] == "ok"
     assert diag["backtest_scored_quarters"] == w["scored_quarters"]
     assert diag["backtest_rows"] == 14
