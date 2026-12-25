@@ -578,6 +578,12 @@ def bias_evidence_days(coord: Any) -> list[dict[str, Any]]:
     return out
 
 
+BIAS_SIGN_CONVENTION = (
+    "bias_pct = 100 x (forecast - actual) / actual: positive means "
+    "over-forecast (forecast above actual)"
+)
+
+
 def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
     """Diagnostics view of the passive evidence; the correction is never applied."""
     rows = bias_evidence_days(coord)
@@ -585,6 +591,7 @@ def bias_evidence_block(coord: Any, *, flex: bool) -> dict[str, Any]:
         "route": "flex" if flex else "standard",
         "evidence_days": sum(1 for r in rows if r.get("eligible") is True),
         "required_days": BIAS_MIN_EVIDENCE_DAYS,
+        "sign_convention": BIAS_SIGN_CONVENTION,
         "days": [dict(r) for r in rows],
         "applied": False,
     }
