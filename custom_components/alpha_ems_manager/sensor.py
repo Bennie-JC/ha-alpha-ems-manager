@@ -1003,6 +1003,9 @@ _NET_RETURN_AFTER_WEAR_BASIS_NOTE = (
 )
 
 
+NET_RETURN_MONTH_WEAR_BASIS = "sealed_per_day+current_rate_open_days"
+
+
 def _ng_net_return_attributes(
     field: str,
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -1021,6 +1024,8 @@ def _ng_net_return_attributes(
     def _net_return_base(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         # Campaign money is a monthly-scale figure: shown on the month sensor only.
         extra = last_campaign_trade_fields(coordinator) if field == "net_month" else {}
+        if field == "net_month":
+            extra = {**extra, "wear_basis": NET_RETURN_MONTH_WEAR_BASIS}
         snapshot = _insight(coordinator)
         if snapshot is None:
             return extra

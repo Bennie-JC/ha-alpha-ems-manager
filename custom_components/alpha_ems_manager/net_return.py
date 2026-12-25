@@ -1094,6 +1094,34 @@ class NetReturnAccumulator:
             estimated_quarters=quarters or None,
         )
 
+    def _with_sealed_wear(
+        self,
+        net: NetReturn,
+        days: Mapping[str, Any],
+        month_key: str,
+        wear: float,
+    ) -> NetReturn:
+        """``net`` with each sealed day's stored wear instead of the current rate.
+
+        The month aggregate rates every flow with the current wear rate. A
+        sealed day keeps its own sealed ``wear_eur`` (gap discharge included),
+        so only the unsealed days use the current rate. Wear and total move
+        together; a month without a differing sealed day is returned unchanged.
+        """
+        sealed = {d.date: d for d in self._sealed_days if d.date.startswith(month_key)}
+        delta = 0.0
+        for key, period in days.items():
+            day = sealed.get(key)
+            if day is None:
+                continue
+            gap = self._gap_tally.get(key, {}).get("discharge_dc_kwh", 0.0)
+            delta += day.wear_eur - (period.net.wear_eur - wear * gap)
+        if not delta:
+            return net
+        return replace(
+            net, wear_eur=net.wear_eur + delta, total_eur=net.total_eur + delta
+        )
+
     def _measured_remainder(
         self,
         lookup: Callable[[datetime], MeasuredQuarter | None] | None,
@@ -1190,6 +1218,10 @@ class NetReturnAccumulator:
                 wear,
             )
         )
+        if month_net is not None:
+            month_net = self._with_sealed_wear(
+                month_net, aggregate(self._flows, *args, "day"), month_key, wear
+            )
         self._soc_revaluation = (
             None if day is None else day.net.soc_adjust_eur,
             None if month is None else month.net.soc_adjust_eur,
