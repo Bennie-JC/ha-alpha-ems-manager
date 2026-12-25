@@ -719,18 +719,18 @@ say which days were counted, which were not, and why.
 
 Import saving plus export gain compared with no battery and no smart boiler, before wear.
 Realised figure over the sealed days kept; see
-[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period`.
+[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribute `level` is `realised_cash`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`no_battery`), `wear_included` (`false`) and `stored_value_included` (`false`).
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
 The total of the system (net return after wear plus the value of its change in stored
 energy) minus the total of plain self-consumption over the same flows. Sealed days without a
-stored baseline total are left out and counted in `legacy_baseline_days_excluded`. Attribute `level` is `realised_incl_stored_value`.
+stored baseline total are left out and counted in `legacy_baseline_days_excluded`. Attribute `level` is `realised_incl_stored_value`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`plain_self_consumption`), `wear_included` (`true`) and `stored_value_included` (`true`).
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
 Import saving plus export gain minus wear. Over the sealed days kept, so it can fall when
-the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
+the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. The `baseline` of this sensor is a different attribute from the baseline ids `no_battery` and `plain_self_consumption` of the two savings sensors above. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
 
 `sensor.alpha_ems_payback_total` — **days**
 

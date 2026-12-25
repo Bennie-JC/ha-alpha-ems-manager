@@ -4194,7 +4194,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Run one writer step and persist the writer when its state changed."""
         before = writer.to_dict()
         before_mismatch = writer.mismatch
+        battery_w = self._canonical_battery_power_w()
         await writer.async_step(
+            battery_power_kw=(
+                None if battery_w is None else max(0.0, -battery_w) / 1000
+            ),
+            ceiling_kw=self.config.battery_max_discharge_kw,
             now=time.monotonic(),
             day=now.date().isoformat(),
             now_iso=now.isoformat(),

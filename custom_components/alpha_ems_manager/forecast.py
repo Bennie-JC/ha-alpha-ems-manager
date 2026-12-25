@@ -52,6 +52,7 @@ from .const import (
     TODAY_ADAPT_RATIO_MAX,
     TODAY_ADAPT_RATIO_MIN,
 )
+from .ems.forecast.holidays import holiday_name_of
 from .storage import (
     DayRecord,
     day_type_of,
@@ -96,6 +97,8 @@ class DayForecast:
     source_days: int = 0
     #: True when the day-type split was too thin and all days were pooled.
     day_type_pooled: bool = False
+    #: Why the day type was chosen: holiday name, ``weekend`` or ``weekday``.
+    day_type_reason: str | None = None
     #: Past days that contributed at least one observation, learned or not.
     usable_days: int = 0
     #: Intervals that a look-back window could actually be blended for.
@@ -274,6 +277,13 @@ def _mean(
     return sum(values) / len(values)
 
 
+def _day_type_reason(target: date) -> str:
+    """Name why ``target`` got its day type (holiday name on a weekday)."""
+    if target.weekday() >= 5:
+        return "weekend"
+    return holiday_name_of(target) or "weekday"
+
+
 def build_forecast(
     records: list[DayRecord],
     reference: date,
@@ -296,6 +306,7 @@ def build_forecast(
     forecast = DayForecast(
         day=target,
         day_type=day_type,
+        day_type_reason=_day_type_reason(target),
         interval_count=interval_count,
         intervals=[None] * interval_count,
         filled=[False] * interval_count,

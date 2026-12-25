@@ -387,6 +387,7 @@ def _coordinator(writer):
             managed_backup_reserve=True,
             inverter_guards_reserve=True,
             emergency_reserve_override_percent=None,
+            battery_max_discharge_kw=None,
         ),
         hass=SimpleNamespace(),
         runtime_store=SimpleNamespace(set_section=AsyncMock()),
@@ -394,6 +395,7 @@ def _coordinator(writer):
         _reserve_percent_now=lambda: 20.0,
         _season_reserve_percent=lambda now: 40.0,
         _outage_gate_open=lambda: False,
+        _canonical_battery_power_w=lambda: None,
     )
     coord.runtime_store.set_section = lambda *a, **k: coord.saved.append(a)
     # The step compares the stored section (incl. the 12 h anchor) with the

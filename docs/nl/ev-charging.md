@@ -48,7 +48,7 @@ De lader zelf wordt bediend via maximaal vier entiteiten, allemaal optioneel: ee
 laadschakelaar (`ev_charge_switch_entity`), een stroom-number (`ev_current_number_entity`),
 een vermogens-number (`ev_power_number_entity`) en een modus-select (`ev_mode_select_entity`).
 Alpha EMS kiest de fijnste sturing die de entiteiten toelaten: stroom, dan vermogen, dan
-alleen aan/uit. Het formulier doet suggesties voor deze entiteiten; je kunt ze altijd wijzigen.
+alleen aan/uit. Het formulier doet suggesties voor deze entiteiten; je kunt ze altijd wijzigen. De entiteiten voor de laadlimiet van de auto, de stekkerstatus, de leeftijd van de SoC en de sessie-energie worden voorgesteld op basis van hun naam (bijvoorbeeld `charge_target`, `plug_state`, `vehicle_data_age`, `sessie_energie`). Een suggestie vult alleen het formulier vooraf in: er wordt niets opgeslagen tot je het formulier verstuurt, en een veld dat je hebt leeggemaakt wordt nooit opnieuw voorgesteld.
 
 Voor een laderapparaat (`ev_charger_device`, zonder generieke entiteiten) controleert de EMS
 elke schrijfactie door de huidige limiet per fase van de lader terug te lezen.

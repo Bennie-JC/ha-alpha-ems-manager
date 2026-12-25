@@ -76,6 +76,7 @@ from .const import (
     STORE_SAVE_DELAY,
 )
 from .ems.energy.load_flow import quarter_base_kwh
+from .ems.forecast.holidays import is_dutch_public_holiday
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,11 +97,14 @@ _QUARTER = timedelta(minutes=QUARTER_MINUTES)
 def day_type_of(day: date) -> str:
     """Return the day type of ``day``.
 
-    Monday-Friday and Saturday-Sunday are the two buckets. A full day-of-week
+    Monday-Friday and Saturday-Sunday are the two buckets; Dutch public
+    holidays count as weekend days. A full day-of-week
     model needs far more history than a household installation accumulates in
     its first season, and overfits badly before then.
     """
-    return DAY_TYPE_WEEKEND if day.weekday() >= 5 else DAY_TYPE_WEEKDAY
+    if day.weekday() >= 5 or is_dutch_public_holiday(day):
+        return DAY_TYPE_WEEKEND
+    return DAY_TYPE_WEEKDAY
 
 
 def utc_midnight(day: date, tz: Any) -> datetime:

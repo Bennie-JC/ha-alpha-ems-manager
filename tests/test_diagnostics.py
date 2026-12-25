@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.forecast.backtest import REASON_FEW_DAYS
 
 from .conftest import BATTERY_POWER, GRID_POWER, HOUSE_LOAD
 
@@ -1494,6 +1495,11 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
     for key, value in {**entry.data, **entry.options}.items():
         if isinstance(value, str):
             allowed[f"options.{key}"] = {value}
+    # Documented: the backtest comparison reason is a fixed code constant that
+    # happens to contain a digit run ("fewer_than_14_scored_days").
+    allowed["forecast_history.provenance.load_backtest.comparison.reason"] = {
+        REASON_FEW_DAYS
+    }
     # Documented: the sourced warranty terms of the wear resolver cite the public
     # vendor warranty document (a constant of the code base, not user data).
     for name, term in const.WARRANTY_TERMS.items():
@@ -1612,6 +1618,14 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert "floor_hold" not in off["emergency_reserve"]
     guard = off["backup_reserve"]
     assert {"reserve_guard", "reserve_guard_reason", "readback_pct"} <= set(guard)
+    assert set(guard["post_write_peak"]) == {
+        "peak_kw",
+        "window_start_at",
+        "write_level",
+        "ceiling_kw",
+        "above_ceiling",
+        "window_closed",
+    }
     # #3789: the shadow worthy record sits in the guard block.
     assert set(guard["would_be_worthy"]) == {
         "worthy",
@@ -4851,10 +4865,27 @@ def test_diagnostics_savings_definitions_block_key_set() -> None:
         "return_levels_month_realised_saving",
         "finance_days_month_net_result",
     }
-    for entry in block["figures"].values():
-        assert set(entry) == {"level", "days", "window", "value"}
+    basis_keys = {"baseline", "wear_included", "stored_value_included"}
+    for name, entry in block["figures"].items():
+        has_basis = name.startswith(("sensor_savings_", "return_levels_"))
+        want = {"level", "days", "window", "value"} | (
+            basis_keys if has_basis else set()
+        )
+        assert set(entry) == want
         assert entry["level"] in block["levels"]
     figures = block["figures"]
+    no_bat = figures["sensor_savings_vs_no_battery"]
+    assert (no_bat["baseline"], no_bat["wear_included"]) == ("no_battery", False)
+    assert no_bat["stored_value_included"] is False
+    for scope in ("day", "last_7_days", "month"):
+        rl = figures[f"return_levels_{scope}_realised_saving"]
+        assert rl["level"] == "realised_cash"
+        assert rl["wear_included"] is True and rl["stored_value_included"] is True
+        assert rl["baseline"] == "plain_self_consumption"
+        assert rl["baseline"] != no_bat["baseline"]
+    assert figures["sensor_savings_vs_self_consumption"]["baseline"] == (
+        "plain_self_consumption"
+    )
     assert figures["sensor_net_return_after_wear"]["level"] == "after_wear"
     assert figures["return_levels_day_realised_saving"]["window"] == (
         "2027-01-05/2027-01-05"

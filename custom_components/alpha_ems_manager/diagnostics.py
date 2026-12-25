@@ -143,7 +143,7 @@ from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
-from .ems.insight.return_levels import return_levels
+from .ems.insight.return_levels import REALISED_SAVING_BASIS, return_levels
 from .ems.insight.shadow_joint_report import shadow_joint_block
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
@@ -809,6 +809,7 @@ def _forecast_report(forecast: DayForecast | None) -> dict[str, Any]:
         "filled_intervals": forecast.filled_intervals,
         "interval_count": forecast.interval_count,
         "day_type": forecast.day_type,
+        "day_type_reason": forecast.day_type_reason,
         "day_type_pooled": forecast.day_type_pooled,
         "windows_used_days": list(forecast.windows_used),
     }
@@ -2493,6 +2494,7 @@ def price_source_diagnostics(
     days = sorted(store.days())
     last_attempt: dict[str, dict[str, Any]] = {}
     plausibility: str | None = None
+    record = None if status is None else status.last_plausibility
     if status is not None:
         for day_status in status.days:
             for source, ok, reason in day_status.attempts:
@@ -2503,6 +2505,8 @@ def price_source_diagnostics(
                 }
             if day_status.plausibility is not None:
                 plausibility = day_status.plausibility
+    if record is not None and plausibility in (None, "unchecked"):
+        plausibility = record.status
     return {
         "enabled": True,
         "source_order": list(sources),
@@ -2520,6 +2524,8 @@ def price_source_diagnostics(
         },
         "retention_days": retention_days,
         "last_plausibility": plausibility,
+        "plausibility_compared_with": None if record is None else record.compared_with,
+        "plausibility_checked_at": None if record is None else _iso(record.checked_at),
         "fetched_at": {day.isoformat(): _iso(store.fetched_at(day)) for day in days},
         **_backfill_block(backfill),
     }
@@ -2825,6 +2831,7 @@ def _savings_definitions_block(
     ``window`` (``days`` 0 and ``window`` None while nothing is counted).
     """
     from .sensor_provider import (
+        SAVINGS_BASIS,
         SAVINGS_LEVEL_AFTER_WEAR,
         SAVINGS_LEVEL_INCL_STORED_VALUE,
         SAVINGS_LEVEL_REALISED_CASH,
@@ -2839,15 +2846,33 @@ def _savings_definitions_block(
 
     figures: dict[str, dict[str, Any]] = {}
 
-    def entry(level: str, days: Any, window: Any, value: Any = None) -> dict[str, Any]:
-        return {"level": level, "days": days or 0, "window": window, "value": value}
+    def entry(
+        level: str,
+        days: Any,
+        window: Any,
+        value: Any = None,
+        basis: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "level": level,
+            "days": days or 0,
+            "window": window,
+            "value": value,
+        }
+        if basis:
+            out.update({k: v for k, v in basis.items() if k != "level"})
+        return out
 
     for key in (SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY):
         try:
             attrs = realised_savings_attributes(coordinator, key)
             value = realised_savings(coordinator, key).value
             figures[f"sensor_{key}"] = entry(
-                attrs["level"], attrs["sealed_days"], attrs["period"], value
+                attrs["level"],
+                attrs["sealed_days"],
+                attrs["period"],
+                value,
+                SAVINGS_BASIS[key],
             )
         except Exception:
             figures[f"sensor_{key}"] = entry(
@@ -2856,6 +2881,7 @@ def _savings_definitions_block(
                 else SAVINGS_LEVEL_REALISED_CASH,
                 0,
                 None,
+                basis=SAVINGS_BASIS[key],
             )
     try:
         wear = net_return_after_wear_reading(coordinator)
@@ -2874,6 +2900,7 @@ def _savings_definitions_block(
             block.get("days"),
             block.get("window"),
             block.get("realised_saving_eur"),
+            basis=REALISED_SAVING_BASIS,
         )
     month = (finance_days.get("aggregates") or {}).get("month") or {}
     if month:
@@ -3533,6 +3560,14 @@ def _backup_reserve_snapshot(writer: Any) -> dict[str, Any]:
         except Exception:
             pass
     return {
+        "post_write_peak": {
+            "peak_kw": None,
+            "window_start_at": None,
+            "write_level": None,
+            "ceiling_kw": None,
+            "above_ceiling": False,
+            "window_closed": False,
+        },
         "reserve_guard": "ems_fallback",
         "reserve_guard_reason": "writer_not_armed",
         "resolved_level": None,

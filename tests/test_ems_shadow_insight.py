@@ -76,7 +76,18 @@ def test_initial_snapshot_has_no_plan_fields(
     assert snap.plan_terminal_value_eur is None
 
 
-def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
+def test_run_sets_the_snapshot_from_the_plan_and_the_problem(monkeypatch):
+    # The runner hands the battery's discharge efficiency and wear to the
+    # explanation (#4055 compares the import price on the DC basis), so the
+    # expected snapshot needs the very same two figures.
+    seen: dict = {}
+    real_build = ems_runner.build_snapshot
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real_build(*args, **kwargs)
+
+    monkeypatch.setattr(ems_runner, "build_snapshot", spy)
     coord = _real_coordinator()
     outcome = _run(coord)
     assert outcome is not None and outcome.plan is not None
@@ -99,6 +110,8 @@ def test_run_sets_the_snapshot_from_the_plan_and_the_problem():
         terminal_basis=snap.plan_terminal_basis,
         horizon_limit_reason=snap.plan_horizon_limit_reason,
         day2_pv_used=snap.plan_day2_pv_used,
+        eta_discharge=seen["eta_discharge"],
+        wear_eur_per_dc_kwh=seen["wear_eur_per_dc_kwh"],
     )
     assert snap == expected
     assert snap.plan_horizon_steps == len(outcome.plan.steps)

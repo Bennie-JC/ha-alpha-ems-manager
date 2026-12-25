@@ -435,6 +435,7 @@ def test_a_malformed_stored_state_is_ignored() -> None:
 
 def test_the_snapshot_has_the_documented_keys() -> None:
     assert set(BackupReserveWriter().snapshot()) == {
+        "post_write_peak",
         "target_pct",
         "intended_write_pct",
         "readback_pct",

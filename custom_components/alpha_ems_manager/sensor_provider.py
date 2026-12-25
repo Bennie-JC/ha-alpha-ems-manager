@@ -87,6 +87,10 @@ from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.ev.plan_view import REASON_NOT_CONNECTED as _EV_REASON_NOT_CONNECTED
 from .ems.insight.accounting import NetReturn
+from .ems.insight.return_levels import (
+    BASELINE_NO_BATTERY,
+    BASELINE_PLAIN_SELF_CONSUMPTION,
+)
 from .ems.insight.returns import (
     DAYS_PER_YEAR,
     DeviceReturn,
@@ -435,6 +439,21 @@ SAVINGS_LEVELS = (
     SAVINGS_LEVEL_INCL_STORED_VALUE,
     SAVINGS_LEVEL_AFTER_WEAR,
 )
+#: Comparison basis per realised savings key (docs/ems-ng/FINANCIAL_DEFINITIONS.md).
+SAVINGS_BASIS: dict[str, dict[str, Any]] = {
+    SAVINGS_NO_BATTERY_KEY: {
+        "baseline": BASELINE_NO_BATTERY,
+        "level": SAVINGS_LEVEL_REALISED_CASH,
+        "wear_included": False,
+        "stored_value_included": False,
+    },
+    SAVINGS_SELF_CONSUMPTION_KEY: {
+        "baseline": BASELINE_PLAIN_SELF_CONSUMPTION,
+        "level": SAVINGS_LEVEL_INCL_STORED_VALUE,
+        "wear_included": True,
+        "stored_value_included": True,
+    },
+}
 REALISED_SAVINGS_KEYS = frozenset(
     {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
 )
@@ -1332,11 +1351,13 @@ def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     result = realised_savings(coordinator, key)
     rate_min, rate_max = sealed_wear_rate_range(days)
     return {
-        "level": (
-            SAVINGS_LEVEL_INCL_STORED_VALUE
+        **SAVINGS_BASIS[
+            SAVINGS_SELF_CONSUMPTION_KEY
             if key == SAVINGS_SELF_CONSUMPTION_KEY
-            else SAVINGS_LEVEL_REALISED_CASH
-        ),
+            else SAVINGS_NO_BATTERY_KEY
+        ],
+        "days": len(days),
+        "window": result.period,
         "wear_rate_applied_now_eur_per_dc_kwh": _applied_wear_rate_now(coordinator),
         "wear_rate_min_eur_per_dc_kwh": rate_min,
         "wear_rate_max_eur_per_dc_kwh": rate_max,

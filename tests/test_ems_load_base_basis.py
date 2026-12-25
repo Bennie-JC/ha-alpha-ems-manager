@@ -365,7 +365,12 @@ def test_boiler_profile_skips_legionella_days() -> None:
 def test_boiler_one_weekend_day_falls_back_to_flat() -> None:
     from custom_components.alpha_ems_manager.ems_history import profiled_role_means
 
-    days = _profile_days(14, "boiler", lambda d: 0.5 if d.weekday() >= 5 else 0.1)
+    # Start on a Monday outside any Dutch public holiday: since #4057 a holiday
+    # counts as a weekend day, and 2027-01-01 would add a second weekend day.
+    start = date(2027, 1, 4)
+    days = _profile_days(
+        14, "boiler", lambda d: 0.5 if d.weekday() >= 5 else 0.1, start=start
+    )
     weekend = [d.day for d in days if d.day.weekday() >= 5]
     skip = set(weekend[:-1])  # one weekend day left in the window
     saturday = D0 + timedelta(days=60)

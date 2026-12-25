@@ -420,3 +420,16 @@ async def test_coordinator_feeds_adapted_total_across_midnight(
         assert coordinator.battery_plan.forecast["tomorrow"]["day"] == (
             (today + timedelta(days=1)).isoformat()
         )
+
+
+def test_forecast_report_carries_day_type_reason() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _forecast_report
+    from custom_components.alpha_ems_manager.forecast import DayForecast
+
+    forecast = DayForecast(
+        day=date(2026, 12, 25),
+        day_type="weekend",
+        interval_count=96,
+        day_type_reason="Christmas Day",
+    )
+    assert _forecast_report(forecast)["day_type_reason"] == "Christmas Day"

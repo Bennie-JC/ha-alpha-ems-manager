@@ -453,6 +453,24 @@ def test_the_price_source_block_lists_the_allow_listed_fields() -> None:
     assert block["backfill_reason"] is None
 
 
+def test_the_price_source_block_reads_the_carried_plausibility_record() -> None:
+    from dataclasses import replace
+
+    from custom_components.alpha_ems_manager.ems_price_service import (
+        PlausibilityRecord,
+    )
+
+    record = PlausibilityRecord("deviation", "energycharts", _AT, _DAY)
+    bare = replace(_status(), days=(), last_plausibility=record)
+    block = price_source_diagnostics(bare, _Store(), sources=("nordpool",))
+    assert block["last_plausibility"] == "deviation"
+    assert block["plausibility_compared_with"] == "energycharts"
+    assert block["plausibility_checked_at"] == "2026-12-11T13:05:00+00:00"
+    empty = price_source_diagnostics(_status(), _Store(), sources=("nordpool",))
+    assert empty["plausibility_compared_with"] is None
+    assert empty["plausibility_checked_at"] is None
+
+
 def test_the_price_source_block_reports_the_backfill_outcome() -> None:
     backfill = SimpleNamespace(
         backfilled_days=3, last_run=_AT, reason="source_has_no_history"
@@ -648,6 +666,8 @@ def test_the_price_source_block_key_set_is_pinned() -> None:
         "stored_range",
         "retention_days",
         "last_plausibility",
+        "plausibility_compared_with",
+        "plausibility_checked_at",
         "fetched_at",
         "backfilled_days",
         "backfill_last_run",
