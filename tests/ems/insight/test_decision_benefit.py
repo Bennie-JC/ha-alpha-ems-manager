@@ -152,9 +152,10 @@ def test_holding_plan_publishes_benefit_without_a_second_solve(monkeypatch) -> N
     monkeypatch.setattr(bridge, "solve_joint", _no_solve)
     report = bridge.holding_benefit_report(problem, plan, OK, solve=_no_solve)
     assert report is not None
-    assert set(report) == {"benefit_eur", "basis"}
-    assert report["basis"] == "self_consumption"
+    assert set(report) == {"benefit_eur", "plan_vs_self_consumption_eur", "basis"}
+    assert report["basis"] == "hold_run"
     assert isinstance(report["benefit_eur"], float)
+    assert isinstance(report["plan_vs_self_consumption_eur"], float)
     assert not hasattr(bridge, "plain_self_consumption_problem")
 
 
@@ -162,8 +163,8 @@ def test_holding_benefit_is_the_value_against_direct_discharge() -> None:
     problem = _evening_problem()
     report = _report(problem, _CountingSolve())
     assert report is not None
-    assert report["benefit_eur"] > 0
-    assert report["benefit_eur"] == pytest.approx(0.13, abs=0.005)
+    assert report["plan_vs_self_consumption_eur"] > 0
+    assert report["plan_vs_self_consumption_eur"] == pytest.approx(0.13, abs=0.005)
 
 
 def test_flexible_loads_of_the_plan_enter_the_reference_demand() -> None:
@@ -181,8 +182,9 @@ def test_flexible_loads_of_the_plan_enter_the_reference_demand() -> None:
     flex = dataclasses.replace(plan, loads={"boiler": (0.2,) * 16 + (0.0,) * 16})
     with_load = holding_benefit_report(problem, flex, OK)
     assert base is not None and with_load is not None
-    assert with_load["benefit_eur"] > base["benefit_eur"]
-    assert with_load["benefit_eur"] == pytest.approx(0.38, abs=0.005)
+    plan_vs = "plan_vs_self_consumption_eur"
+    assert with_load[plan_vs] > base[plan_vs]
+    assert with_load[plan_vs] == pytest.approx(0.38, abs=0.005)
     # Loads are summed over all entries and scaled by the step length.
     two = dataclasses.replace(
         plan,
@@ -202,6 +204,7 @@ def test_benefit_is_zero_when_holding_makes_no_difference(monkeypatch) -> None:
     report = bridge.holding_benefit_report(problem, plan, OK, solve=_CountingSolve())
     assert report is not None
     assert report["benefit_eur"] == 0.0
+    assert report["plan_vs_self_consumption_eur"] == 0.0
 
 
 def test_plan_without_holding_has_no_key_and_runs_no_second_solve() -> None:
@@ -215,8 +218,9 @@ def test_unconfirmed_tariffs_give_null_benefit_with_reasons() -> None:
     report = _report(_hold_problem(0.2), _CountingSolve(), bad)
     assert report is not None
     assert report["benefit_eur"] is None
+    assert report["plan_vs_self_consumption_eur"] is None
     assert report["reasons"] == "price_unconfirmed"
-    assert len(report) <= 3
+    assert len(report) <= 4
 
 
 def test_runner_sets_and_clears_the_holding_benefit_on_the_coordinator() -> None:
@@ -239,7 +243,7 @@ def test_runner_sets_and_clears_the_holding_benefit_on_the_coordinator() -> None
         coordinator, SimpleNamespace(problem=holding), outcome(holding)
     )
     assert coordinator.holding_benefit is not None
-    assert coordinator.holding_benefit["basis"] == "self_consumption"
+    assert coordinator.holding_benefit["basis"] == "hold_run"
     # An idle cycle keeps the figure; a plan without holding removes it.
     runner._set_holding_benefit(
         coordinator, SimpleNamespace(problem=holding), SimpleNamespace(status="idle")
@@ -250,3 +254,105 @@ def test_runner_sets_and_clears_the_holding_benefit_on_the_coordinator() -> None
         coordinator, SimpleNamespace(problem=plain), outcome(plain)
     )
     assert coordinator.holding_benefit is None
+
+
+# --- hold value of the hold itself, apart from the whole-plan figure ---------
+
+
+def _hold_run_fixtures():
+    from tests.ems.optimizer.test_hold_value import _plan, _problem, _step
+
+    # Night charge, one plain hold quarter, then a discharge quarter.
+    problem = _problem([0.10, 0.20, 0.35, 0.30])
+    plan = _plan(
+        [
+            _step(0, imp=2.0, charge=2.0),
+            _step(1),
+            _step(2, imp=0.0, dis=1.0),
+            _step(3, imp=0.0, dis=1.0),
+        ]
+    )
+    return problem, plan
+
+
+def test_hold_run_value_sums_only_the_plain_hold_quarters() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.hold_value import (
+        hold_value_eur,
+    )
+    from custom_components.alpha_ems_manager.ems_bridge import hold_run_value_eur
+
+    problem, plan = _hold_run_fixtures()
+    single = hold_value_eur(problem, plan, 1)
+    assert single == pytest.approx(0.15)
+    assert hold_run_value_eur(problem, plan) == pytest.approx(single)
+    # Two hold quarters add up; floor-capped d is respected by hold_value_eur.
+    from tests.ems.optimizer.test_hold_value import _hold_plan
+
+    holds = _hold_plan(3)
+    problem = _problem_flat_rising()
+    assert hold_run_value_eur(problem, holds) == pytest.approx(
+        hold_value_eur(problem, holds, 0) + hold_value_eur(problem, holds, 1)
+    )
+
+
+def _problem_flat_rising():
+    from tests.ems.optimizer.test_hold_value import _problem
+
+    return _problem([0.20, 0.30, 0.35])
+
+
+def test_hold_run_value_is_none_without_a_plain_hold_or_later_step() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import hold_run_value_eur
+    from tests.ems.optimizer.test_hold_value import _hold_plan, _plan, _problem, _step
+
+    problem = _problem([0.20, 0.35, 0.30])
+    no_hold = _plan([_step(0, imp=0.0, dis=1.0), _step(1, charge=1.0)])
+    assert hold_run_value_eur(_problem([0.2, 0.3]), no_hold) is None
+    assert hold_run_value_eur(_problem([0.20]), _hold_plan(1)) is None
+    assert hold_run_value_eur(problem, _hold_plan(3)) is not None
+
+
+def test_benefit_is_the_hold_value_not_the_whole_plan(monkeypatch) -> None:
+    import custom_components.alpha_ems_manager.ems_bridge as bridge
+    from custom_components.alpha_ems_manager.ems.insight.self_consumption_compare import (  # noqa: E501
+        StrategyResult,
+    )
+
+    problem, plan = _hold_run_fixtures()
+
+    def result(import_cost):
+        return StrategyResult(import_cost, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+    # The whole plan beats self-consumption by EUR 0.44 (night charge etc.).
+    monkeypatch.setattr(bridge, "plan_holds", lambda p, r: True)
+    monkeypatch.setattr(bridge, "lp_result", lambda *a, **k: result(0.50))
+    monkeypatch.setattr(
+        bridge, "simulate_self_consumption", lambda *a, **k: result(0.94)
+    )
+    report = bridge.holding_benefit_report(problem, plan, OK)
+    assert report == {
+        "benefit_eur": 0.15,
+        "plan_vs_self_consumption_eur": 0.44,
+        "basis": "hold_run",
+    }
+
+
+def test_plan_without_hold_quarters_gives_no_hold_value_with_reasons(
+    monkeypatch,
+) -> None:
+    import custom_components.alpha_ems_manager.ems_bridge as bridge
+    from custom_components.alpha_ems_manager.ems.insight.self_consumption_compare import (  # noqa: E501
+        StrategyResult,
+    )
+    from tests.ems.optimizer.test_hold_value import _plan, _problem, _step
+
+    plan = _plan([_step(0, imp=0.0, dis=1.0), _step(1, imp=0.0, dis=1.0)])
+    result = StrategyResult(1.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    monkeypatch.setattr(bridge, "plan_holds", lambda p, r: True)
+    monkeypatch.setattr(bridge, "lp_result", lambda *a, **k: result)
+    monkeypatch.setattr(bridge, "simulate_self_consumption", lambda *a, **k: result)
+    report = bridge.holding_benefit_report(_problem([0.2, 0.3]), plan, OK)
+    assert report is not None
+    assert report["benefit_eur"] is None
+    assert report["plan_vs_self_consumption_eur"] == 0.0
+    assert report["reasons"] == "no_hold_run_value"
