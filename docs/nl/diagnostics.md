@@ -727,6 +727,20 @@ Alleen aanwezig als de optie `ev_shadow_joint_enabled` aan staat. `status` is `o
 
 Een zusterblok van `ev_shadow_joint`, aanwezig zodra er een plan is berekend (ook als `ev_shadow_joint_enabled` uit staat). Alleen-lezen: het uitgevoerde probleem, de LP en alle schrijfacties blijven ongewijzigd. `series` is de netafname van het uitgevoerde plan per kwartierstap in kW (`series_unit` is `kW per quarter-step`, `source` is `executed_plan`). In schaduwmodus bevat die afname het huis en het netladen van de batterij, maar niet de EV; `binding` betekent dus niet dat de EV de overschrijding veroorzaakt. `limit_kw` is de optie `ev_grid_import_limit_kw`; `quarters_over` en `max_excess_kw` tellen de kwartieren erboven. `status` is, de eerste die past: `no_limit` (geen limiet), `no_shadow` (de schaduwberekening is niet gebouwd; `cause` is `option_off`, `recognition_not_ok` of `no_ev_spec`; de uitgevoerde cijfers staan er wel), `infeasible` (de schaduwberekening faalde met de limiet; de `reason` wordt ongewijzigd doorgegeven en kan ook van een faserij komen), `binding` (de limiet zou het uitgevoerde plan begrenzen) of `ok`.
 
+## Overgeslagen flex-terugtelling bij onvolwassen leerbuckets (`load_components`)
+
+Als flexibele submeters (airco, boiler) zijn geclassificeerd, leert de leerder op basislast
+en telt de planner de rolgemiddelden er weer bij op. Een leerbucket met minder dan 8
+samples (zowel de dag-van-de-week- als de werkdag/weekend-bucket) geeft nog het
+ongecorrigeerde totaal terug, dat die rollen al bevat; voor zulke kwartieren wordt de
+terugtelling overgeslagen. Volwassen buckets behouden de terugtelling ongewijzigd.
+
+`forecast_history.provenance.load_components.addback_skipped_immature` toont hoe vaak dat
+gebeurt: `quarters` en `kwh` voor het huidige plan (de terugtelling die niet is opgeteld) en
+`per_day`, een blijvende teller per lokale dag met de unieke kwartieren en kWh (een later
+plan overschrijft hetzelfde kwartier, dus een dag telt nooit dubbel). De teller overleeft
+een herstart en een wissel van de lastbasis en bewaart de laatste 7 dagen.
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok
