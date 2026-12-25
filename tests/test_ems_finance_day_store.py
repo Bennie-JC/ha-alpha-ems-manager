@@ -208,6 +208,33 @@ def _fake_coordinator(
     )
 
 
+async def test_seal_row_real_settlement_assumptions_shape(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import ems_bridge as bridge
+
+    monkeypatch.setattr(
+        bridge,
+        "resolve_coordinator_efficiency",
+        lambda _c: SimpleNamespace(value_pct=88.0, source="learned"),
+    )
+    monkeypatch.setattr(
+        bridge,
+        "resolved_wear_dc",
+        lambda _c, apply_raise=None: SimpleNamespace(
+            eur_per_dc_kwh=0.03, source="option"
+        ),
+    )
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    assert row["efficiency_source"] == "learned"
+
+
 async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> None:
     from custom_components.alpha_ems_manager import coordinator as mod
 
