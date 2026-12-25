@@ -751,7 +751,7 @@ async def test_cross_check_fills_last_plausibility_ok_and_deviating(
         days = list(store.days)
         block = price_source_diagnostics(
             status,
-            SimpleNamespace(days=lambda: days, fetched_at=lambda d: None),
+            SimpleNamespace(days=lambda d=days: d, fetched_at=lambda _d: None),
             sources=("nordpool", "energycharts"),
         )
         assert block["last_plausibility"] == expected
