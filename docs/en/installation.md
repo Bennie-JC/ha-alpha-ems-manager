@@ -75,12 +75,13 @@ published value changes, or a new setting appears.
 ### Updates through HACS
 
 This integration has no update entity of its own: the "update available" notice comes
-from HACS. HACS offers only the latest *full* release unless you enable showing
-pre-releases, and GitHub never marks a pre-release as Latest. So every release must be
-published as a full release (the `release.yml` default, `prerelease=false`), or an
-existing pre-release must be promoted by running `release.yml` with
-`promote_existing=true` and its `version`. Otherwise HACS keeps naming an older full
-release as latest and can offer a downgrade.
+from HACS. HACS offers only the GitHub Latest release, which is always a full release,
+unless you enable showing beta versions. GitHub never marks a pre-release as Latest.
+Whether a release is published as a full release or as a pre-release is decided per
+release. If the highest version is only a pre-release, HACS keeps naming an older full
+release as latest and can offer a downgrade. That offer disappears only when the highest
+version is marked Latest, for example by promoting it with `release.yml` and
+`promote_existing=true`.
 
 ---
 
