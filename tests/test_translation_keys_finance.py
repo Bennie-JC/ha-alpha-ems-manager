@@ -68,6 +68,11 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "options.step.economics.data.boiler_investment_eur",
     "options.step.economics.data.pv_investment_eur",
     "options.step.economics.data.heat_pump_investment_eur",
+    # #3915: optional main fuse per phase (en and nl texts exist).
+    "options.step.economics.data.grid_connection_a_per_phase",
+    "options.step.economics.data.clear_grid_connection_a_per_phase",
+    "options.step.economics.data_description.grid_connection_a_per_phase",
+    "options.step.economics.data_description.clear_grid_connection_a_per_phase",
     "options.step.economics.data_description.max_export_kw",
     "options.step.economics.data_description.allow_grid_charging",
     "options.step.economics.data_description.allow_battery_export",

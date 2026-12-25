@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **52 sensors, two binary sensors, one select and one switch** — 56 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **53 sensors, two binary sensors, one select, one number, one time and two switches** — 60 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 60 -->
 
 ## Why this matters
 
@@ -122,7 +122,10 @@ _Shown as "Expected House Load Tomorrow (incl. EV)"; total = base + EV, `include
 The same, for tomorrow (EV included), with the shares `base_kwh`, `ev_kwh` and
 `components`.
 
-**Attributes:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled`
+**Attributes:** `forecast_total_kwh` (always equal to the state: the whole-day house
+load as the planner uses it, measured so far plus the plan remainder, EV included),
+`baseline_forecast_total_kwh` (the learned baseline alone, EV excluded; empty while
+the forecast is withheld or unavailable), `model_days`, `day_type`, `day_type_pooled`
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
 `intervals_tomorrow`, `confidence_percent`.
 
@@ -381,6 +384,22 @@ Why the charger is on or off now: `charging`, `waiting`, `after_departure`,
 `not_connected`, `disabled`, `at_target`, `capped` or `input_problem`. The attribute
 `detail` carries the raw reason code.
 
+`sensor.alpha_ems_ev_status` — enum
+
+One combined status of EV charging: `no_car`, `waiting` (for a cheap moment), `planned`
+(charging planned, the charger has not started yet), `charging` (the charger reports a
+running session), `target_reached`, `fault` (a block or fault), `not_configured` (EV
+planning is off) or `no_plan` (planning is on but there is no plan yet: the first cycle after a restart, or a
+failed EV planning cycle). It is always created and never unknown. **Attributes:**
+`reason` (the raw reason code; `not_configured` or `no_ev_plan` without a plan; for
+`fault` the block or the failed write, for example `awaiting_authorization`, `capped` or
+`soc_unavailable`), `soc_fallback` (true when the reason is an unreadable, stale or
+implausible SoC and the plan uses the minimum target), `planned_start`, `expected_end`,
+`energy_needed_kwh` (grid energy of the plan until departure), `expected_cost_eur`
+(the same value as `sensor.alpha_ems_ev_expected_cost`, empty when a price is unknown) and
+`running_since`. While `ev_control_stage` is `shadow` (the default) the sensor only
+shows the plan and writes nothing.
+
 ### Expectation sensors
 
 These sensors only read the central energy expectation of the plan; they compute nothing.
@@ -555,6 +574,18 @@ for its sources and attributes.
 
 ---
 
+## EV target SoC and departure time
+
+`number.alpha_ems_ev_target_state_of_charge` — the EV target state of charge, 0-100 %.
+`time.alpha_ems_ev_departure_time` — the default EV departure time.
+
+Both mirror the options of the same name (`ev_target_soc`, `ev_departure_time`) and write
+through the options update, so the options form shows the new value and the entry reloads
+once. They are not part of the sensor count above. The target is refused when it would
+break the form's rule (minimum SoC <= target <= charge limit).
+
+---
+
 ## EV charge-now switch
 
 `switch.alpha_ems_ev_charge_now` — turns on a manual "charge now"
@@ -567,6 +598,19 @@ and it is off after a restart (the state is kept in memory only).
 
 ---
 
+## Climate auto switches
+
+`switch.alpha_ems_automatic_climate_control` is the central switch for automatic climate
+control; off blocks every room. Each configured room also gets an auto switch
+(`switch.alpha_ems_<room>_auto_control`, unique id `<entry_id>_room_auto_<room_id>`); off
+excludes that room, and turning it on lifts the exclusion again. Both are stored and kept
+across restarts, and manual use of the airco stays possible. They have no effect on the
+battery, boiler or EV plan. A room that is removed in the options loses its switch after the
+reload. Only the central switch is part of the fixed entity set; the room switches depend on
+the configured rooms.
+
+---
+
 ## Insight sensors
 
 Thirteen sensors that explain what the EMS planner intends and what it earned. They read the
@@ -576,7 +620,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail` |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
-| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh` |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `held_at_reserve`, `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh`. A planned hold that is not executed (the write gate refused it, or it is worth nothing and protects no charge) is shown as `self_consume` over its whole window, in the `lp_plan_series` rows too, with the reason `hold_not_executed_no_benefit` ("holding earns nothing, the battery covers the house"); a worthy hold that is written stays `hold`. The decision shown in the `decision` attribute and in the diagnostics `quarter_decision` reads `self_consume` with the same reason; execution still reads the frozen decision. The diagnostics section `battery_plan.lp_intent` keeps the original LP action in the additive key `lp_intent_raw` |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | the chosen destination of the next kWh (`battery`, `boiler`, `ev` or `export`) from the EV shadow joint solve; only created with the EV shadow joint solve option, and unknown (never 0) with `unavailable_reason` and `unavailable_reason_text` attributes unless the shadow result is `ok`. Attributes: `reason_en`, `reason_nl`, `runner_up`, a value per kWh for each alternative (the boiler value is the newest finance day's unsteered boiler cost per kWh, and `null` without boiler planning or a qualifying day) and the shadow plan totals; every field is listed in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Adds no notification |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |

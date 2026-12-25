@@ -290,9 +290,24 @@ def _read_back(hass: Any, control: str, options: Any) -> float | None:
     return value if value is not None and math.isfinite(value) else None
 
 
-def ev_write_allowed(options: Any) -> bool:
-    """True only when ``ev_control_stage`` is exactly ``live`` (default shadow)."""
+READBACK_OK = "readback_ok"
+READBACK_UNAVAILABLE = "readback_unavailable"
+
+
+def ev_readback_status(limit: float | None) -> str:
+    """``readback_ok`` when the charger limit was read, else unavailable."""
+    return READBACK_OK if limit is not None else READBACK_UNAVAILABLE
+
+
+def ev_write_allowed(options: Any, readback: str | None = None) -> bool:
+    """True only when ``ev_control_stage`` is exactly ``live`` (default shadow).
+
+    A ``readback`` of ``readback_unavailable`` (the charger limit cannot be read
+    back, so a write cannot be verified) keeps the gate closed.
+    """
     try:
+        if readback == READBACK_UNAVAILABLE:
+            return False
         return options.get(CONF_EV_CONTROL_STAGE) == EV_CONTROL_STAGE_LIVE
     except Exception:
         return False

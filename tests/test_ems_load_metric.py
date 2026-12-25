@@ -172,3 +172,11 @@ def test_double_count_one_outlier_does_not_flip_the_verdict() -> None:
 def test_double_count_ignores_junk_rows() -> None:
     out = double_count_verdict([{"lp_over_actual_plus_addback": "x"}, {}, None])
     assert out["days_valid"] == 0 and out["verdict"] == "unknown"
+
+
+def test_min_quarters_scale_with_the_day_length() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        min_quarters_for_day,
+    )
+
+    assert [min_quarters_for_day(n) for n in (92, 96, 100)] == [85, 88, 92]

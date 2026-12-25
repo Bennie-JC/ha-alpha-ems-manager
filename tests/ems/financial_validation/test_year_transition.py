@@ -946,3 +946,112 @@ def test_lp_over_midnight_without_user_terms_blocks_only_the_2026_steps(
             "unconfirmed_supplier_profile:feed_in_markup",
         } <= set(reasons)
     assert gate.step_reasons[8:] == ((),) * 8
+
+
+# --- device load over the netting end (31-12 to 1-1) ---
+
+DEVICE_STEPS = 24
+# Surplus PV: two quarters before and four after midnight local (steps 8+ are 2027).
+DEVICE_PV_STEPS = (2, 3, 12, 13, 14, 15)
+DEVICE_DRAW_STEP = 20
+
+
+def test_boiler_load_over_midnight_is_priced_on_feed_in_from_2027(bundled_registry):
+    """A boiler heats from PV surplus after 1-1 only: no netting means feed-in.
+
+    Real registry (D-0436 state) and the real bridge call site. Before the
+    year change the surplus sells at the import price (netting), so the boiler
+    gains nothing from it. From 2027 the surplus sells at the low feed-in
+    price, so heating from it beats buying: the plan moves the boiler there.
+    """
+    from custom_components.alpha_ems_manager import ems_bridge as bridge
+    from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+    from custom_components.alpha_ems_manager.ems.optimizer.model import (
+        build_and_solve,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.year_totals import YearTotals
+
+    n = DEVICE_STEPS
+    starts = _quarters(datetime(2026, 12, 31, 22, 0), n)
+    terms = _boundary_terms(
+        bundled_registry, {"purchase_markup", "feed_in_markup"}, {"purchase_markup"}
+    )
+    res = ProfileTimeline.build(bundled_registry, terms, *FRANK, AMS).resolutions(
+        starts
+    )
+    registry = _applied_registry(bundled_registry, res)
+    market = [0.10] * n
+    quarters = [
+        _calc_quarter(registry, *FRANK, s, m)
+        for s, m in zip(starts, market, strict=True)
+    ]
+    imports = tuple(q.import_price for q in quarters)
+    feed_in = tuple(q.net_feed_in for q in quarters)
+    flags = tuple(
+        netting_active_at(s.astimezone(AMS).date(), DUTCH_RULES) for s in starts
+    )
+    assert flags == (True,) * 8 + (False,) * (n - 8)
+    # Feed-in is far below the import price, so netting vs not netting matters.
+    assert all(f < i - 0.05 for f, i in zip(feed_in[8:], imports[8:], strict=True))
+
+    pv = [0.6 if k in DEVICE_PV_STEPS else 0.0 for k in range(n)]
+    draw = [1.5 if k == DEVICE_DRAW_STEP else 0.0 for k in range(n)]
+
+    def series(values):
+        p = tuple(values)
+        return ForecastSeries(starts[0], starts[0], 15, p, p, p)
+
+    boiler = bridge.BoilerInputs(
+        power_max_kw=2.0,
+        volume_l=200.0,
+        t_min_c=45.0,
+        t_max_c=65.0,
+        start_temp_c=46.0,
+        loss_per_step=0.002,
+        t_amb_c=(18.0,) * n,
+        draw_kwh_th=tuple(draw),
+        legionella_min_c=60.0,
+        legionella_by_step=None,
+    )
+    snap = bridge.BridgeSnapshot(
+        now=starts[0],
+        soc_kwh=5.0,
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=10.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=90.0,
+        prices_start=starts[0],
+        import_prices=imports,
+        export_prices=feed_in,
+        market_prices=tuple(market),
+        load_forecast=series([0.1] * n),
+        pv_forecast=series(pv),
+        netting_quarters=flags,
+        feed_in_prices=feed_in,
+        year_totals=YearTotals(5000.0, 0.0, "statistics", False),
+        horizon_steps=n,
+        boiler=boiler,
+    )
+    built = bridge.build_problem_inputs(snap)
+    assert built.reason == "ok" and built.inputs is not None
+    problem = built.inputs.problem
+    assert problem.steps == n and len(problem.loads) == 1  # a device load, not only PV
+
+    # (a) 2026 quarters net at the import price; 2027 quarters are on feed-in.
+    assert list(problem.export_price[:8]) == pytest.approx(list(imports[:8]), abs=1e-3)
+    assert list(problem.export_price[8:]) == pytest.approx(list(feed_in[8:]))
+    assert all(
+        e < i - 0.05
+        for e, i in zip(problem.export_price[8:], problem.import_price[8:], strict=True)
+    )
+
+    # (b) The boiler heats from the 2027 PV surplus, not at the 2026 quarters.
+    raw = build_and_solve(problem)
+    assert raw.status == "Optimal"
+    kw = [float(x) for x in raw.load_values["boiler_buffer"][:n]]
+    total = sum(kw)
+    assert total > 0.5
+    surplus_2027 = sum(kw[k] for k in DEVICE_PV_STEPS if k >= 8)
+    assert surplus_2027 >= 0.9 * total
+    assert sum(kw[:8]) < 0.05 * total

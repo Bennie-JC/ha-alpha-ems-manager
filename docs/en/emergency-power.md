@@ -130,6 +130,10 @@ guarantee that the level stays forever: it stays until Alpha EMS writes a new va
 - If Home Assistant stops without a clean unload, or the integration fails to load, nothing is
   written and the raise stays until Alpha EMS runs again and writes the level.
 
+## Boiler setpoint during an outage
+
+While the planner is suspended during an outage, the boiler gets no new planned setpoints. If the EMS last wrote a setpoint above the base setpoint, the usual one-hour fallback still runs: one write back to the base setpoint, never higher and never above 60 °C. The same gates apply as for every boiler write (permission, control mode, ownership, capability). Nothing is written when the EMS wrote nothing or the hour has not passed.
+
 ## Shadow by default
 
 Shadow mode is on by default. In shadow mode Alpha EMS detects an outage, computes the

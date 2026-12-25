@@ -32,6 +32,8 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Netto accugrootte | `ev_battery_kwh` | Bruikbare accucapaciteit in kWh. |
 | Minimale SoC | `ev_min_soc` | De lading die je bij vertrek altijd wilt (harde ondergrens, standaard 20 %). |
 | Doel-SoC | `ev_target_soc` | De lading die je bij vertrek graag wilt (zacht doel, standaard 80 %). |
+| Laadlimiet-sensor auto | `ev_charge_limit_entity` | Optionele number of sensor van de auto-integratie met de eigen laadlimiet van de auto (procent; een waarde van 1 of lager zonder `%`-eenheid geldt als fractie; boven 100 wordt 100). Als die leesbaar is, is dit het doel-laadniveau, dus per sessie hoef je niets in te stellen. Is hij ingesteld maar onleesbaar, dan geldt `ev_target_soc` en is de planreden `car_limit_unavailable`. Alleen lezen: er wordt nooit iets naar de auto geschreven. |
+| Doel gebruiken i.p.v. autolimiet | `ev_target_soc_override` | Standaard uit. Als dit aan staat, wint `ev_target_soc` van de autolimiet. |
 | Laadlimiet | `ev_charge_limit` | Hoogste SoC waar het plan naartoe mag laden (standaard 100 %). |
 | Laadvenster | `ev_window_start`, `ev_window_end` | Optionele lokale tijden. Zijn beide ingesteld, dan plant het schaduwplan laadstappen alleen binnen het venster (ook over middernacht heen). Zonder of met slechts één grens is er geen venster. De `ev_shadow`-diagnostiek toont `window_source` (`option` of `none`). Een venster met te weinig ruimte geeft de reden `capped`. |
 | Vertrektijden | `ev_departure_mon` … `ev_departure_sun` | Eén optionele tijd per weekdag. Een dag zonder tijd valt terug op `ev_departure_time`, en zonder die is er geen vertrek. |
@@ -39,12 +41,23 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
 | Laadrendement | `ev_charge_efficiency` | Deel van de netenergie dat de accu bereikt (standaard 0,9). |
 | Netimportlimiet | `ev_grid_import_limit_kw` | Optioneel plafond voor het hele huis; het plan blijft eronder. |
+| Minimumdoel bij onbekend laadniveau | `ev_unknown_soc_min_target` | Optioneel, standaard uit. Zie hieronder. |
+| Wachttijd op vers laadniveau | `ev_unknown_soc_wait_min` | Minuten na aansluiten voordat de terugval hieronder geldt (standaard 30). |
 
 De lader zelf wordt bediend via maximaal vier entiteiten, allemaal optioneel: een
 laadschakelaar (`ev_charge_switch_entity`), een stroom-number (`ev_current_number_entity`),
 een vermogens-number (`ev_power_number_entity`) en een modus-select (`ev_mode_select_entity`).
 Alpha EMS kiest de fijnste sturing die de entiteiten toelaten: stroom, dan vermogen, dan
 alleen aan/uit. Het formulier doet suggesties voor deze entiteiten; je kunt ze altijd wijzigen.
+
+Voor een laderapparaat (`ev_charger_device`, zonder generieke entiteiten) controleert de EMS
+elke schrijfactie door de huidige limiet per fase van de lader terug te lezen.
+`ev_limit_readback_entity` (optioneel, op de pagina met stuurdoelen) wijst de entiteit aan:
+attributen `current_p1`, `current_p2` en `current_p3` in A, of een numerieke status in A die
+voor alle fasen geldt. Zonder deze optie worden de attributen van `ev_charger_entity`
+gebruikt. Levert geen van beide een limiet, dan tonen de `ev_shadow`-diagnostics
+`limit_readback: readback_unavailable` en blijft de live-poort dicht (de stage gedraagt zich
+als shadow); het shadowplan wordt nog steeds berekend.
 
 ### Zonder SoC-sensor
 
@@ -54,6 +67,15 @@ samen met `ev_kwh_per_100km`. Het plan gebruikt die energie dan als behoefte. Be
 SoC-sensor wel maar is hij verouderd, onwaarschijnlijk of niet beschikbaar, dan meldt het
 plan dat (reden `soc_stale`, `soc_implausible` of `soc_unavailable`) en valt het terug op de
 handmatige behoefte als die er is.
+
+Zonder handmatige behoefte geeft een verouderd of niet beschikbaar laadniveau geen plan (en
+dus geen laden in live-modus). Is `ev_unknown_soc_min_target` ingesteld, dan wacht het plan
+eerst `ev_unknown_soc_wait_min` minuten na aansluiten op een vers laadniveau. Is die tijd
+voorbij en het laadniveau nog steeds verouderd of niet beschikbaar, dan plant het naar dat
+minimumdoel, uitgaand van een lege accu (het kan dus meer laden dan nodig, nooit boven het
+doel-SoC) en met `ev_battery_kwh` nodig. De schaduwdiagnose toont dan `plan_reason`
+`soc_fallback_min_target` en `need_source` `unknown_soc_min_target`. Een vers laadniveau wint
+altijd; met de optie uit verandert er niets.
 
 ---
 
@@ -89,6 +111,16 @@ uit bij de doel-SoC of als de kabel eruit gaat, en staat na een herstart uit.
 
 ---
 
+## Doel-SoC- en vertrektijdentiteiten
+
+`number.alpha_ems_ev_target_state_of_charge` (0-100 %) en `time.alpha_ems_ev_departure_time`
+tonen en wijzigen dezelfde opties als het EV-optieformulier (`ev_target_soc` en
+`ev_departure_time`). Een wijziging via de entiteit wordt via de optie-update geschreven, dus
+het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Formulier
+en entiteiten delen één opgeslagen waarde: de laatste schrijfactie wint.
+
+---
+
 ## Samenhang met stroomstoringen
 
 Storingsbeheer gaat voor de auto. EV-laden mag alleen als de storingsstatus `normal` is. In
@@ -109,7 +141,15 @@ Drie sensoren tonen wat het plan doet (zie [Sensoren en entiteiten](entities.md)
 - `sensor.alpha_ems_ev_expected_soc_at_departure`: de SoC die het plan bij vertrek haalt.
 - `sensor.alpha_ems_ev_decision_reason`: waarom de lader nu aan of uit staat.
 
-Ze zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
+Eén extra sensor combineert ze: `sensor.alpha_ems_ev_status` toont `no_car`, `waiting`,
+`planned`, `charging`, `target_reached` of `fault`, met geplande start, verwacht einde,
+benodigde energie en verwachte kosten als attributen. Een storing toont haar reden, ook de
+terugval op het minimumdoel als de SoC van de auto niet te lezen is. In de modus `shadow`
+toont de sensor alleen het plan en doet hij geen serviceaanroep. Hij is nooit onbekend: hij
+toont `not_configured` zolang plannen uit staat en `no_plan` zolang plannen aan staat maar
+er nog geen plan is (de eerste ronde na een herstart, of een mislukte EV-planronde).
+
+De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 [dashboardpagina](dashboard.md).
 
 ---
@@ -122,11 +162,33 @@ Ze zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 - **Conflicten.** Laadt de lader terwijl er geen lading gepland was, of wijzigt iemand hem
   met de hand, dan schrijft Alpha EMS er niet overheen. Na een externe wijziging geeft het 4
   uur voorrang.
+- **Een sessie die al loopt.** Laadt de auto al als Alpha EMS hem voor het eerst ziet (of na
+  een herstart) en heeft Alpha EMS zelf geen limiet op de lader staan, dan wordt de sessie
+  **ongemoeid gelaten** (`session_left_running`, er wordt niets geschreven). Pas als het plan
+  een andere limiet wil dan de lader toont, en de eigenaarspoort een schrijfactie toestaat,
+  wordt de sessie **overgenomen** (`session_adopted`) en wordt één schrijfactie verstuurd.
+  Een sessie die Alpha EMS zelf startte wordt nooit als overgenomen gemeld. Kan de
+  laderlimiet niet worden gelezen, dan blijft de sessie ongemoeid. De keuze staat in de
+  diagnostiek als `ev_write.session` (`decision`: `none`, `left_running` of `adopted`, plus
+  `since`); ze leeft alleen in het geheugen. In de schaduwfase wordt ze gemeld maar niets
+  verstuurd.
+- **Wachten op autorisatie.** Een auto waarvan de lader `awaiting_authorization` meldt,
+  telt als aangesloten maar niet ladend; de planreden is `awaiting_authorization` en er
+  wordt niets geschreven.
 - **Min aan en min uit.** Een laadblok wordt binnen 5 minuten na de start niet weer uitgezet,
   en binnen 2 minuten na het stoppen niet weer aangezet, ter bescherming van auto en relais.
 - **Alleen schrijven bij verandering.** Een waarde wordt alleen verstuurd als hij afwijkt van
   de vorige. Een mislukte aanroep wordt gelogd en nooit herhaald. Is de terugmelding niet
   beschikbaar, dan wordt er niets geschreven.
+- **Uitladen wist de limiet (best effort).** Bij het uitladen van de integratie (stop,
+  herstart van de integratie, upgrade) probeert Alpha EMS, als het een limiet naar de
+  Easee-lader schreef, die eenmalig binnen 5 seconden te wissen, zodat de auto niet gedrosseld
+  blijft tot de limiet verloopt. Alle gewone poorten gelden (live-stadium, regeling aan,
+  actieve modus, automatische eigenaar) en het uitladen wordt nooit geblokkeerd of
+  mislukt erdoor. Het generieke laderpad wordt zo niet gewist.
+- **Na een crash of herstart.** Een geschreven limiet verloopt op de lader na 30 minuten.
+  Een teruggezet item jonger dan 30 minuten blijft zonder schrijfactie bewaard; een ouder
+  item wordt weggegooid. Een teruggezet item wordt nooit geschreven bij het opstarten.
 
 ---
 

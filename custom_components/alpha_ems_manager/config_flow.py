@@ -128,6 +128,7 @@ from .const import (
     CONF_EV_CONTROL_STAGE,
     CONF_EV_DEPARTURE_TIME,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_PLUG_ENTITY,
@@ -145,6 +146,7 @@ from .const import (
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
@@ -169,7 +171,6 @@ from .const import (
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PERMIT_AIRCO,
     CONF_PERMIT_BATTERY,
@@ -186,6 +187,8 @@ from .const import (
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
     CONF_REGISTRY_REMOTE_UPDATE,
+    CONF_ROOM_OVERRIDE_MINUTES,
+    CONF_ROOMS,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -263,13 +266,17 @@ from .const import (
     DEFAULT_MANAGED_BACKUP_RESERVE,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
-    DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_PROBE_HUB,
     DEFAULT_PROBE_UNIT,
     DEFAULT_PV_CURTAIL_SUPPORTED,
     DEFAULT_REGISTRY_REMOTE_UPDATE,
+    DEFAULT_ROOM_AWAY_C,
+    DEFAULT_ROOM_COMFORT_C,
+    DEFAULT_ROOM_MODE,
+    DEFAULT_ROOM_OVERRIDE_MINUTES,
+    DEFAULT_ROOM_STAGE,
     DEFAULT_STEERING,
     DEFAULT_SUPPLIER_ID,
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
@@ -310,6 +317,7 @@ from .const import (
     MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     MAX_MINIMUM_TRADE_GAIN_EUR,
     MAX_PRICE_RETENTION_DAYS,
+    MAX_ROOM_OVERRIDE_MINUTES,
     MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
     MIN_BATTERY_EXPECTED_LIFE_CYCLES,
@@ -334,6 +342,8 @@ from .const import (
     PRICE_SOURCES,
     PROBE_INTERVAL_MAX,
     PROBE_INTERVAL_MIN,
+    ROOM_MODES,
+    ROOM_STAGES,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
     STEERING_ALPHAESS_OWN,
@@ -345,6 +355,7 @@ from .ems.ev.const import (
     CONF_EV_BATTERY_KWH,
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_CHARGE_LIMIT,
+    CONF_EV_CHARGE_LIMIT_ENTITY,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
@@ -359,6 +370,9 @@ from .ems.ev.const import (
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_TARGET_SOC,
+    CONF_EV_TARGET_SOC_OVERRIDE,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+    CONF_EV_UNKNOWN_SOC_WAIT_MIN,
     CONF_EV_WINDOW_END,
     CONF_EV_WINDOW_START,
     DEFAULT_EV_CHARGE_EFFICIENCY,
@@ -366,8 +380,10 @@ from .ems.ev.const import (
     DEFAULT_EV_MIN_SOC,
     DEFAULT_EV_PHASES,
     DEFAULT_EV_TARGET_SOC,
+    DEFAULT_EV_TARGET_SOC_OVERRIDE,
     EV_DEPARTURE_DAY_KEYS,
 )
+from .ems.execution.rooms import validate_room
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_AUTOMATIC_CONTROL,
@@ -871,6 +887,7 @@ def _page_clearable(schema: vol.Schema) -> tuple[str, ...]:
 #: Optional keys of the economics page cleared through a ``clear_<key>`` checkbox.
 _ECONOMICS_CLEARABLE: tuple[str, ...] = (
     CONF_MAX_EXPORT_KW,
+    CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
@@ -923,6 +940,7 @@ _MIN_CHARGE_NET_BENEFIT_SELECTOR = _number_selector(
 #: bounds went unenforced too (CFG-005). Both are used here.
 #: Optional site export limit at the meter, in kW. Empty means no limit.
 _MAX_EXPORT_SELECTOR = _number_selector(minimum=0, maximum=50, step=0.1, unit="kW")
+_GRID_CONNECTION_A_SELECTOR = _number_selector(minimum=1, maximum=100, step=1, unit="A")
 
 _THROUGHPUT_COST_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -1062,6 +1080,7 @@ _EV_SOC_KEYS = (CONF_EV_MIN_SOC, CONF_EV_TARGET_SOC, CONF_EV_CHARGE_LIMIT)
 _EV_VEHICLE_KEYS = (
     CONF_EV_BATTERY_KWH,
     *_EV_SOC_KEYS,
+    CONF_EV_TARGET_SOC_OVERRIDE,
     CONF_EV_CHARGE_EFFICIENCY,
     CONF_EV_PHASES,
     *EV_DEPARTURE_DAY_KEYS,
@@ -1071,8 +1090,14 @@ _EV_VEHICLE_KEYS = (
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
     CONF_EV_GRID_IMPORT_LIMIT_KW,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+    CONF_EV_UNKNOWN_SOC_WAIT_MIN,
 )
-_EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
+_EV_PERCENT_KEYS = (
+    *_EV_SOC_KEYS,
+    CONF_EV_CHARGE_EFFICIENCY,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+)
 #: EV keys with a clear checkbox: the optional vehicle fields and the charger
 #: power entity. The other vehicle fields always carry a form default.
 _EV_CLEARABLE = (
@@ -1084,6 +1109,8 @@ _EV_CLEARABLE = (
     CONF_EV_MANUAL_KM,
     CONF_EV_KWH_PER_100KM,
     CONF_EV_GRID_IMPORT_LIMIT_KW,
+    CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+    CONF_EV_UNKNOWN_SOC_WAIT_MIN,
 )
 
 
@@ -1147,6 +1174,12 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                 default=pct(CONF_EV_TARGET_SOC, DEFAULT_EV_TARGET_SOC),
             ): percent,
             vol.Required(
+                CONF_EV_TARGET_SOC_OVERRIDE,
+                default=bool(
+                    current(CONF_EV_TARGET_SOC_OVERRIDE, DEFAULT_EV_TARGET_SOC_OVERRIDE)
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
                 CONF_EV_CHARGE_LIMIT,
                 default=pct(CONF_EV_CHARGE_LIMIT, DEFAULT_EV_CHARGE_LIMIT),
             ): percent,
@@ -1198,6 +1231,26 @@ def _ev_vehicle_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                             minimum=0.0, maximum=100.0, step=0.1, unit="kW"
                         ),
                     ),
+                    (
+                        vol.Optional(
+                            CONF_EV_UNKNOWN_SOC_MIN_TARGET,
+                            description={
+                                "suggested_value": (
+                                    pct(CONF_EV_UNKNOWN_SOC_MIN_TARGET, 0.0)
+                                    if current(CONF_EV_UNKNOWN_SOC_MIN_TARGET)
+                                    is not None
+                                    else None
+                                )
+                            },
+                        ),
+                        _number_selector(minimum=1.0, maximum=100.0, step=1, unit="%"),
+                    ),
+                    optional(
+                        CONF_EV_UNKNOWN_SOC_WAIT_MIN,
+                        _number_selector(
+                            minimum=0.0, maximum=1440.0, step=1, unit="min"
+                        ),
+                    ),
                 ]
             ),
         }
@@ -1231,6 +1284,12 @@ def _ev_schema(
                 description={
                     "suggested_value": current(CONF_EV_CHARGER_ENTITY, None)
                     or hints.get(CONF_EV_CHARGER_ENTITY)
+                },
+            ): selector.EntitySelector(),
+            vol.Optional(
+                CONF_EV_LIMIT_READBACK_ENTITY,
+                description={
+                    "suggested_value": current(CONF_EV_LIMIT_READBACK_ENTITY, None)
                 },
             ): selector.EntitySelector(),
             vol.Required(
@@ -1274,6 +1333,9 @@ def _ev_schema(
                     _ev_entity_field(CONF_EV_SOC_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_STATE_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(CONF_EV_SOC_AGE_ENTITY, current, hints, "sensor"),
+                    _ev_entity_field(
+                        CONF_EV_CHARGE_LIMIT_ENTITY, current, hints, "number", "sensor"
+                    ),
                     _ev_entity_field(CONF_EV_PLUG_ENTITY, current, hints, "sensor"),
                     _ev_entity_field(
                         CONF_EV_ENERGY_ADDED_ENTITY, current, hints, "sensor"
@@ -1353,6 +1415,7 @@ _ECONOMICS_BOUNDS: dict[str, tuple[float, float]] = {
         MAX_MIN_CHARGE_NET_BENEFIT_EUR,
     ),
     CONF_MAX_EXPORT_KW: (0, 50),
+    CONF_GRID_CONNECTION_A_PER_PHASE: (1, 100),
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: (
         MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
         MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
@@ -1477,6 +1540,12 @@ def _economics_schema(
                 CONF_MAX_EXPORT_KW,
                 description={"suggested_value": current(CONF_MAX_EXPORT_KW, None)},
             ): _MAX_EXPORT_SELECTOR,
+            vol.Optional(
+                CONF_GRID_CONNECTION_A_PER_PHASE,
+                description={
+                    "suggested_value": current(CONF_GRID_CONNECTION_A_PER_PHASE, None)
+                },
+            ): _GRID_CONNECTION_A_SELECTOR,
             vol.Optional(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
                 description={
@@ -1685,13 +1754,7 @@ def _economics_schema(
                     CONF_REGISTRY_REMOTE_UPDATE, DEFAULT_REGISTRY_REMOTE_UPDATE
                 ),
             ): selector.BooleanSelector(),
-            # Own price source (default off; nothing reads these yet).
-            vol.Required(
-                CONF_OWN_PRICE_SOURCE_ENABLED,
-                default=current(
-                    CONF_OWN_PRICE_SOURCE_ENABLED, DEFAULT_OWN_PRICE_SOURCE_ENABLED
-                ),
-            ): selector.BooleanSelector(),
+            # The own price source is always on: no switch is offered.
             vol.Required(
                 CONF_OWN_PRICE_SOURCE_ORDER,
                 default=list(
@@ -2774,6 +2837,7 @@ _HEATING_KEYS: tuple[str, ...] = (
 #: "Control targets" page; the stored keys are the ones used before.
 _CONTROL_TARGET_KEYS: tuple[str, ...] = (
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_LIMIT_READBACK_ENTITY,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
@@ -2831,6 +2895,7 @@ ADVANCED_MENU_STEPS: tuple[str, ...] = (
     "supplier_advanced",
     "control_targets",
     "dashboard_rebuild",
+    "rooms",
 )
 #: Boiler fields that the EV schema carries; the heating page owns them.
 _BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (CONF_BOILER_DEVICE,)
@@ -2850,7 +2915,6 @@ _ADVANCED_MOVED_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_HOLD_THRESHOLD_EUR_PER_KWH,
     CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_ENTSOE_TOKEN,
     CONF_PRICE_RETENTION_DAYS,
@@ -3690,6 +3754,197 @@ def options_menu_steps(profile_categories: Iterable[str]) -> list[str]:
     ]
 
 
+#: Optional text or entity fields of a room, cleared through ``clear_<key>``.
+_ROOM_CLEARABLE: tuple[str, ...] = (
+    "temperature_sensor",
+    "internal_sensor",
+    "presence_sensor",
+    "energy_meter",
+    "day_profile",
+    "night_profile",
+)
+#: Rooms carry no per-field origin tags; the shared description slot stays empty.
+_ROOM_PLACEHOLDERS: dict[str, str] = {"origins": ""}
+_ROOM_TEMPERATURE_SELECTOR = _number_selector(
+    minimum=10, maximum=30, step=0.5, unit="°C"
+)
+
+
+def _room_override_default(value: Any) -> float:
+    """The stored override length when a number in range, else the default."""
+    if isinstance(value, bool):
+        return float(DEFAULT_ROOM_OVERRIDE_MINUTES)
+    try:
+        minutes = float(value)
+    except (TypeError, ValueError):
+        return float(DEFAULT_ROOM_OVERRIDE_MINUTES)
+    if not 1.0 <= minutes <= MAX_ROOM_OVERRIDE_MINUTES:
+        return float(DEFAULT_ROOM_OVERRIDE_MINUTES)
+    return minutes
+
+
+def _room_settings_schema(stored: Any) -> vol.Schema:
+    """The rooms-wide settings: how long a manual change blocks a room."""
+    return vol.Schema(
+        {
+            vol.Required(
+                CONF_ROOM_OVERRIDE_MINUTES, default=_room_override_default(stored)
+            ): _number_selector(
+                minimum=1.0,
+                maximum=float(MAX_ROOM_OVERRIDE_MINUTES),
+                step=1,
+                unit="min",
+            )
+        }
+    )
+
+
+def _room_select(key: str, options: Sequence[str]) -> selector.SelectSelector:
+    """Return a dropdown whose option labels come from the translations."""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=list(options),
+            mode=selector.SelectSelectorMode.DROPDOWN,
+            translation_key=key,
+        )
+    )
+
+
+def _room_entity(*domains: str) -> selector.EntitySelector:
+    """Return an entity picker limited to ``domains``."""
+    return selector.EntitySelector(selector.EntitySelectorConfig(domain=list(domains)))
+
+
+def _stored_rooms(options: Mapping[str, Any]) -> list[Any]:
+    """Return the stored ``rooms`` list (empty when absent or not a list)."""
+    raw = options.get(CONF_ROOMS)
+    return list(raw) if isinstance(raw, (list, tuple)) else []
+
+
+def _room_ids(rooms: Sequence[Any]) -> list[str | None]:
+    """Return the id the reader gives each stored entry (``None``: unusable)."""
+    used: set[str] = set()
+    ids: list[str | None] = []
+    for raw in rooms:
+        room = validate_room(raw, used)
+        ids.append(room.id if room is not None else None)
+    return ids
+
+
+def _room_pick_schema(rooms: Sequence[Any]) -> vol.Schema:
+    """Return the schema that picks one stored room."""
+    choices = []
+    for raw, room_id in zip(rooms, _room_ids(rooms), strict=True):
+        if room_id is not None:
+            label = str(raw.get("name") or raw.get("airco_entity") or room_id)
+            choices.append(selector.SelectOptionDict(value=room_id, label=label))
+    return vol.Schema(
+        {
+            vol.Required("room"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=choices, mode=selector.SelectSelectorMode.DROPDOWN
+                )
+            )
+        }
+    )
+
+
+def _room_schema(stored: Mapping[str, Any] | None, *, edit: bool) -> vol.Schema:
+    """Return the room form; ``stored`` fills the suggestions of an edit.
+
+    Optional text and entity fields only get a suggested value when the stored
+    one is a non-empty string, never ``vol.UNDEFINED`` or ``None``.
+    """
+    stored = stored or {}
+    room = validate_room(stored)
+
+    def suggest(key: str) -> dict[str, Any] | None:
+        value = stored.get(key)
+        if isinstance(value, str) and value.strip():
+            return {"suggested_value": value.strip()}
+        return None
+
+    comfort = room.comfort_temperature_c if room else DEFAULT_ROOM_COMFORT_C
+    away = room.away_temperature_c if room else DEFAULT_ROOM_AWAY_C
+    schema = vol.Schema(
+        {
+            vol.Required("name", description=suggest("name")): selector.TextSelector(),
+            vol.Required("airco_entity", description=suggest("airco_entity")): (
+                _room_entity("climate")
+            ),
+            vol.Optional(
+                "temperature_sensor", description=suggest("temperature_sensor")
+            ): _room_entity("sensor"),
+            vol.Optional(
+                "internal_sensor", description=suggest("internal_sensor")
+            ): _room_entity("sensor"),
+            vol.Optional(
+                "presence_sensor", description=suggest("presence_sensor")
+            ): _room_entity("binary_sensor", "sensor", "person"),
+            vol.Optional(
+                "energy_meter", description=suggest("energy_meter")
+            ): _room_entity("sensor"),
+            vol.Optional(
+                "comfort_temperature_c", default=comfort
+            ): _ROOM_TEMPERATURE_SELECTOR,
+            vol.Optional("away_temperature_c", default=away): (
+                _ROOM_TEMPERATURE_SELECTOR
+            ),
+            vol.Optional(
+                "day_profile", description=suggest("day_profile")
+            ): selector.TextSelector(),
+            vol.Optional(
+                "night_profile", description=suggest("night_profile")
+            ): selector.TextSelector(),
+            vol.Optional(
+                "mode", default=room.mode if room else DEFAULT_ROOM_MODE
+            ): _room_select("room_mode", ROOM_MODES),
+            vol.Optional(
+                "stage", default=room.stage if room else DEFAULT_ROOM_STAGE
+            ): _room_select("room_stage", ROOM_STAGES),
+        }
+    )
+    return add_clear_fields(schema, _ROOM_CLEARABLE) if edit else schema
+
+
+def _room_entry(
+    user_input: Mapping[str, Any], previous: Mapping[str, Any] | None, room_id: str
+) -> dict[str, Any]:
+    """Return the stored dict of a room: ``previous`` updated by the form.
+
+    An absent optional field keeps its stored value; it is dropped through its
+    ``clear_<key>`` checkbox or a submitted empty string.
+    """
+    room = dict(previous or {})
+    for key in ("name", "airco_entity", "mode", "stage"):
+        if isinstance(user_input.get(key), str):
+            room[key] = user_input[key].strip()
+    for key in ("comfort_temperature_c", "away_temperature_c"):
+        if user_input.get(key) is not None:
+            room[key] = float(user_input[key])
+    for key in _ROOM_CLEARABLE:
+        value = user_input.get(key)
+        if user_input.get(clear_field_name(key)) or (
+            isinstance(value, str) and not value.strip()
+        ):
+            room.pop(key, None)
+        elif isinstance(value, str):
+            room[key] = value.strip()
+    room["id"] = room_id
+    return room
+
+
+def _new_room_id(name: str, existing: Sequence[Any]) -> str:
+    """Return a unique id for a new room, derived from its name."""
+    used = {i for i in _room_ids(existing) if i}
+    base = validate_room({"name": name, "airco_entity": "x"}, set())
+    room_id = base.id if base else "room"
+    candidate, n = room_id, 2
+    while candidate in used:
+        candidate, n = f"{room_id}_{n}", n + 1
+    return candidate
+
+
 class AlphaEmsOptionsFlow(OptionsFlow):
     """Lets every selection be changed without re-adding the entry.
 
@@ -4243,6 +4498,128 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id="airco",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
+        )
+
+    def _save_rooms(self, rooms: list[Any]) -> ConfigFlowResult:
+        """Save the whole ``rooms`` list; every other option stays as stored."""
+        return self.async_create_entry(
+            title="", data={**self.config_entry.options, CONF_ROOMS: rooms}
+        )
+
+    async def async_step_rooms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Offer add, edit and remove for the climate rooms."""
+        return self.async_show_menu(
+            step_id="rooms",
+            menu_options=[
+                "room_add",
+                "room_edit",
+                "room_remove",
+                "room_settings",
+            ],
+        )
+
+    async def async_step_room_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Rooms-wide settings: how long a manual change blocks a room."""
+        entry = self.config_entry
+        schema = _room_settings_schema(entry.options.get(CONF_ROOM_OVERRIDE_MINUTES))
+        if user_input is not None:
+            minutes = _room_override_default(user_input.get(CONF_ROOM_OVERRIDE_MINUTES))
+            return self.async_create_entry(
+                title="",
+                data={**entry.options, CONF_ROOM_OVERRIDE_MINUTES: minutes},
+            )
+        return self.async_show_form(
+            step_id="room_settings",
+            description_placeholders=_ROOM_PLACEHOLDERS,
+            data_schema=schema,
+        )
+
+    async def async_step_room_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add one room; its stage defaults to shadow."""
+        schema = _room_schema(None, edit=False)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = str(user_input.get("name", "")).strip()
+            if not name:
+                errors["name"] = "room_name_required"
+            else:
+                rooms = _stored_rooms(self.config_entry.options)
+                room_id = _new_room_id(name, rooms)
+                return self._save_rooms(
+                    [*rooms, _room_entry(user_input, None, room_id)]
+                )
+        return self.async_show_form(
+            step_id="room_add",
+            description_placeholders=_ROOM_PLACEHOLDERS,
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
+
+    async def async_step_room_edit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the room to edit."""
+        rooms = _stored_rooms(self.config_entry.options)
+        ids = _room_ids(rooms)
+        if not any(ids):
+            return await self.async_step_rooms()
+        if user_input is not None and user_input.get("room") in ids:
+            self._room_pick = user_input["room"]
+            return await self.async_step_room_edit_details()
+        return self.async_show_form(
+            step_id="room_edit",
+            data_schema=_room_pick_schema(rooms),
+            description_placeholders=_ROOM_PLACEHOLDERS,
+        )
+
+    async def async_step_room_edit_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the picked room; the other rooms stay as stored."""
+        rooms = _stored_rooms(self.config_entry.options)
+        ids = _room_ids(rooms)
+        pick = getattr(self, "_room_pick", None)
+        if pick is None or pick not in ids:
+            return await self.async_step_room_edit()
+        index = ids.index(pick)
+        stored = rooms[index]
+        schema = _room_schema(stored, edit=True)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not str(user_input.get("name", "")).strip():
+                errors["name"] = "room_name_required"
+            else:
+                updated = list(rooms)
+                updated[index] = _room_entry(user_input, stored, pick)
+                return self._save_rooms(updated)
+        return self.async_show_form(
+            step_id="room_edit_details",
+            description_placeholders=_ROOM_PLACEHOLDERS,
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
+
+    async def async_step_room_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Remove one room; removing the last one leaves an empty list."""
+        rooms = _stored_rooms(self.config_entry.options)
+        ids = _room_ids(rooms)
+        if not any(ids):
+            return await self.async_step_rooms()
+        if user_input is not None and user_input.get("room") in ids:
+            index = ids.index(user_input["room"])
+            return self._save_rooms(rooms[:index] + rooms[index + 1 :])
+        return self.async_show_form(
+            step_id="room_remove",
+            data_schema=_room_pick_schema(rooms),
+            description_placeholders=_ROOM_PLACEHOLDERS,
         )
 
     async def async_step_preferences(

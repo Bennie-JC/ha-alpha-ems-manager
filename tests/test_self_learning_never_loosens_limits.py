@@ -63,7 +63,9 @@ from .forecast_helpers import NORMAL, local, refresh_at
 from .test_stage_b_command_path import CAMPAIGN, _dispatch_with_dry_run
 from .test_stage_b_runtime import prepared
 
-pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures(
+    "control_surface", "confirmed_tariffs", "supplier_price_path"
+)
 
 HUB = "alpha_hub"
 #: Synthetic, non-default level of the real emergency reserve (override option).

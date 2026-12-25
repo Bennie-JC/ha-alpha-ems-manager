@@ -15,7 +15,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_ENTSOE_TOKEN,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_MINIMUM_TRADE_GAIN_EUR,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PRICE_RETENTION_DAYS,
 )
@@ -38,6 +37,9 @@ async def submit(hass: HomeAssistant, entry_id: str, **fields: Any) -> dict[str,
 async def test_form_defaults(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
+    # The suite fixture stores the option off; the default needs it unstored.
+    hass.config_entries.async_update_entry(setup_integration, options={})
+    await hass.async_block_till_done()
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "advanced_menu"}
@@ -53,7 +55,6 @@ async def test_form_defaults(
     }
     assert len(moved) == 2
     assert all(k.default is vol.UNDEFINED for k in moved)
-    assert suggested[CONF_OWN_PRICE_SOURCE_ENABLED] is True
     assert suggested[CONF_OWN_PRICE_SOURCE_ORDER] == ["nordpool", "energycharts"]
     assert suggested[CONF_PRICE_RETENTION_DAYS] == 400
     assert suggested[CONF_ENTSOE_TOKEN] is None
@@ -62,7 +63,6 @@ async def test_form_defaults(
 def test_fresh_entry_reads_defaults() -> None:
     entry = MockConfigEntry(domain="alpha_ems_manager", data={}, options={})
     cfg = SourceConfig.from_entry(entry)
-    assert cfg.own_price_source_enabled is True
     assert cfg.own_price_source_order == ("nordpool", "energycharts")
     assert cfg.entsoe_token == ""
     assert cfg.price_retention_days == 400
@@ -84,7 +84,6 @@ async def test_valid_values_are_stored(
         hass,
         setup_integration.entry_id,
         **{
-            CONF_OWN_PRICE_SOURCE_ENABLED: True,
             CONF_OWN_PRICE_SOURCE_ORDER: ["entsoe", "nordpool"],
             CONF_ENTSOE_TOKEN: f" {FAKE_TOKEN} ",
             CONF_PRICE_RETENTION_DAYS: 0,
@@ -92,7 +91,6 @@ async def test_valid_values_are_stored(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options
-    assert opts[CONF_OWN_PRICE_SOURCE_ENABLED] is True
     assert opts[CONF_OWN_PRICE_SOURCE_ORDER] == ["entsoe", "nordpool"]
     assert opts[CONF_ENTSOE_TOKEN] == FAKE_TOKEN
     assert opts[CONF_PRICE_RETENTION_DAYS] == 0

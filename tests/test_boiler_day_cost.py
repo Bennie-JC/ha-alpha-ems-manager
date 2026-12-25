@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from custom_components.alpha_ems_manager.ems.insight.boiler_cost import (
@@ -119,3 +121,54 @@ def test_row_fields_round_trip_and_stay_out_of_required() -> None:
     legacy = {k: v for k, v in encode_row(row).items() if not k.startswith("boiler")}
     old = decode_row(legacy)
     assert old.boiler_kwh is None and old.complete == back.complete
+
+
+def test_coordinator_settlement_helper_uses_the_price_store() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.coordinator import _boiler_day_settlement
+
+    prices = [0.1, 0.3] * 48
+    coordinator = SimpleNamespace(
+        _prices_for_day=lambda _day, count: (prices[:count], prices[:count], "s")
+    )
+    record = SimpleNamespace(
+        interval_count=96,
+        role_kwh={"boiler": [1.0] * 96},
+        boiler_planned_kwh=[0.5] * 96,
+    )
+    got = _boiler_day_settlement(coordinator, record, date(2026, 12, 1))
+    assert got is not None
+    assert got["planned_eur"] == pytest.approx(0.5 * sum(prices))
+    assert got["measured_eur"] == pytest.approx(sum(prices))
+    assert got["delta_eur"] == pytest.approx(0.5 * sum(prices))
+    assert got["reference"] == "reference_measured"
+    # Without a stored plan, prices or coverage there is nothing to settle.
+    record.boiler_planned_kwh = None
+    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) is None
+    record.boiler_planned_kwh = [None] * 96
+    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) is None
+    record.boiler_planned_kwh = [0.5] * 96
+    coordinator._prices_for_day = lambda *_a: None
+    assert _boiler_day_settlement(coordinator, record, date(2026, 12, 1)) is None
+
+
+def test_settlement_dict_round_trips_through_the_day_row() -> None:
+    settlement = {
+        "planned_kwh": 1.0,
+        "delta_eur": -0.1,
+        "reference": "reference_measured",
+    }
+    row = build_day_row(
+        "2026-12-01",
+        "v",
+        None,
+        None,
+        "x",
+        None,
+        None,
+        None,
+        boiler_settlement=settlement,
+    )
+    assert row.boiler_settlement == settlement
+    assert decode_row(encode_row(row)).boiler_settlement == settlement

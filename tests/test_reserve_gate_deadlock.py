@@ -137,7 +137,6 @@ async def test_restart_with_reserve_on_opens_the_gate_and_builds_a_plan(
         CONF_CONTROL_EXECUTION_ENABLED,  # noqa: F401
         CONF_EMERGENCY_RESERVE_ENABLED,
         CONF_ENERGY_TAX_EUR_KWH,
-        CONF_OWN_PRICE_SOURCE_ENABLED,
         CONF_SUPPLIER_ID,
         CONF_TARIFF_RULES_FROM,
     )
@@ -149,7 +148,6 @@ async def test_restart_with_reserve_on_opens_the_gate_and_builds_a_plan(
         title=mock_config_entry.title,
         data=mock_config_entry.data,
         options={
-            CONF_OWN_PRICE_SOURCE_ENABLED: True,
             CONF_SUPPLIER_ID: "",
             CONF_TARIFF_RULES_FROM: "2027-01-01",
             CONF_ENERGY_TAX_EUR_KWH: 0.10,

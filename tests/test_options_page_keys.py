@@ -76,6 +76,11 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "ev_manual_km",
         "ev_kwh_per_100km",
         "ev_grid_import_limit_kw",
+        # #3973 (charge limit, target override) and #3917 (unknown-SoC fallback).
+        "ev_charge_limit_entity",
+        "ev_target_soc_override",
+        "ev_unknown_soc_min_target",
+        "ev_unknown_soc_wait_min",
     ),
     "boiler": (
         "boiler_planning_enabled",
@@ -110,6 +115,7 @@ FORBIDDEN_BASIS_KEYS: frozenset[str] = frozenset(
         "boiler_control_enabled",
         "airco_control_enabled",
         "ev_charger_entity",
+        "ev_limit_readback_entity",
         "ev_charger_device",
         "ev_charge_switch_entity",
         "ev_current_number_entity",
@@ -139,6 +145,7 @@ ADVANCED_KEYS: dict[str, tuple[str, ...]] = {
     # Write targets: the devices the EMS commands (control targets page).
     "control_targets": (
         "ev_charger_entity",
+        "ev_limit_readback_entity",
         "ev_charger_device",
         "ev_charge_switch_entity",
         "ev_current_number_entity",

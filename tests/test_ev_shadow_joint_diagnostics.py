@@ -31,12 +31,13 @@ OK = sj.ShadowJointResult(
 )
 
 
-async def _payload(hass, entry, option, joint):
+async def _payload(hass, entry, option, joint, executed=None):
     hass.config_entries.async_update_entry(
         entry, options={**entry.options, "ev_shadow_joint_enabled": option}
     )
     # Set the attribute on the coordinator that diagnostics will read.
     entry.runtime_data.ems_shadow.shadow_joint = joint
+    entry.runtime_data.ems_shadow.executed_import = executed
     return await async_get_config_entry_diagnostics(hass, entry)
 
 
@@ -98,12 +99,18 @@ async def test_option_on_ok_has_all_fields_and_keeps_existing_keys(
         "battery_discharge_kwh": 1.5,
         "export_kwh": 4.0,
         "dead_band_count": 3,
+        "battery_to_car_kwh": None,
+        "battery_to_car_quarters": None,
         "need_source": "learned_efficiency",
         "import_limit_kw": 11.0,
         "import_limit_source": "option",
         "import_limit_hint": None,
         "peak_sum_max_kw": None,
         "quarters_above_limit": None,
+        "phase_limit_binding_quarters": None,
+        "per_load_eur": None,
+        "surplus_routed_kwh": None,
+        "surplus_export_after_kwh": None,
         "joint": {
             "cost_eur": None,
             "kwh": None,
@@ -171,6 +178,13 @@ def test_unknown_import_limit_renders_null_and_unknown():
     block = shadow_joint_block(res)
     assert block["import_limit_kw"] is None
     assert block["import_limit_source"] == "unknown"
+    json.dumps(block)
+
+
+def test_phase_limit_binding_quarters_render():
+    res = sj.ShadowJointResult(status="ok", phase_limit_binding_quarters=3)
+    block = shadow_joint_block(res)
+    assert block["phase_limit_binding_quarters"] == 3
     json.dumps(block)
 
 
@@ -356,3 +370,22 @@ def test_block_actual_joint_not_run_when_skipped_failed_or_missing(result) -> No
     actual = shadow_joint_block(result)["actual"]
     assert actual["unknown_reason"] == "joint_not_run"
     assert actual["kwh"] is None
+
+
+async def test_executed_import_block_in_diagnostics(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    block = {
+        "status": "binding",
+        "source": "executed_plan",
+        "series_unit": "kW per quarter-step",
+        "series": [1.0, 4.0],
+        "limit_kw": 3.0,
+        "quarters_over": 1,
+        "max_excess_kw": 1.0,
+    }
+    for option in (True, False):  # present also while the shadow option is off
+        payload = await _payload(hass, setup_integration, option, None, block)
+        assert payload["ev_executed_import"] == block
+    payload = await _payload(hass, setup_integration, True, None)
+    assert "ev_executed_import" not in payload

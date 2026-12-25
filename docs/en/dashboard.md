@@ -37,6 +37,7 @@ entities:
 type: entities
 title: EV charging
 entities:
+  - entity: sensor.<device>_ev_status
   - entity: sensor.<device>_ev_charge_plan
   - entity: sensor.<device>_ev_expected_soc_at_departure
   - entity: sensor.<device>_ev_decision_reason

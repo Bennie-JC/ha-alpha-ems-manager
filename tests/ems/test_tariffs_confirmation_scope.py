@@ -414,7 +414,7 @@ def test_duplicate_profile_overrides_are_rejected():
     ("supplier", "valid_from", "kind"),
     [
         ("zonneplan", date(2026, 1, 1), "feed_in_fee_per_kwh"),
-        ("zonneplan", date(2027, 1, 1), "feed_in_fee_per_kwh"),
+        ("zonneplan", date(2027, 1, 1), "fixed_monthly"),
         ("nextenergy", date(2026, 1, 1), "fixed_monthly"),
     ],
 )

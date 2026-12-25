@@ -90,12 +90,87 @@ def test_actual_is_the_base_energy_without_the_role() -> None:
     assert row["actual_base_kwh"] == pytest.approx(96 * 0.5)
 
 
-def test_incomplete_day_is_skipped_never_zero_filled() -> None:
+def test_day_below_the_coverage_threshold_is_skipped_never_zero_filled() -> None:
     coord = _prepared(True)
     _refresh(coord)
-    _teach_day(coord, DAY, skip=(3,))  # a restart mid-day lost a quarter
+    _teach_day(coord, DAY, skip=range(9))  # 87 of 96 quarters
     _close(coord, DAY)
     assert learned_mod.load_alignment_rows(coord) == []
+
+
+def test_full_day_row_is_not_partial() -> None:
+    coord = _prepared(False)
+    _refresh(coord)
+    _teach_day(coord, DAY)
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert (row["n_quarters"], row["n_expected"]) == (96, 96)
+    assert row["coverage"] == 1.0 and row["partial"] is False
+
+
+def test_restart_gap_gives_a_partial_row_over_the_same_quarters() -> None:
+    store = _Store()
+    coord = _prepared(False)
+    coord.runtime_store = store
+    _refresh(coord)
+    _teach_day(coord, DAY, quarters=40)
+    restarted = _prepared(False)
+    restarted.runtime_store = store
+    restarted._ems_issued_champion = coord._ems_issued_champion
+    _teach_day(restarted, DAY, skip=range(40, 46))  # 6 quarters never observed
+    _close(restarted, DAY)
+    (row,) = learned_mod.load_alignment_rows(restarted)
+    assert row["n_quarters"] == 90 and row["partial"] is True
+    assert row["coverage"] == pytest.approx(90 / 96, abs=1e-4)
+    assert row["actual_base_kwh"] == pytest.approx(90 * 0.4, abs=1e-3)
+
+
+def test_one_sided_quarters_are_ignored_on_both_sides() -> None:
+    coord = _prepared(False)
+    start = _midnight(DAY)
+    # LP lacks quarters 0-1; actual lacks quarters 2-3: 92 are shared.
+    lp = SimpleNamespace(
+        start=start + timedelta(minutes=30), step_minutes=15, p50=tuple([0.2] * 94)
+    )
+    learned_mod.record_alignment_series(coord, lp, lp, "total", TZ)
+    _teach_day(coord, DAY, skip=(2, 3))
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["n_quarters"] == 92
+    assert row["lp_load_kwh"] == pytest.approx(92 * 0.2, abs=1e-3)
+    assert row["actual_base_kwh"] == pytest.approx(92 * 0.4, abs=1e-3)
+    assert row["champion_kwh"] == pytest.approx(92 * 0.25, abs=1e-3)
+
+
+def test_legacy_accumulator_without_a_quarter_map_stays_strict() -> None:
+    coord = _prepared(False)
+    _refresh(coord)
+    _teach_day(coord, DAY, quarters=1)
+    acc = coord.load_alignment["acc"]
+    del acc["quarters"]  # as stored before this change
+    _teach_day(coord, DAY, skip=(0,))
+    assert "quarters" not in coord.load_alignment["acc"]
+    _close(coord, DAY)
+    (row,) = learned_mod.load_alignment_rows(coord)
+    assert row["n_quarters"] == 96 and row["partial"] is False
+    coord = _prepared(False)
+    _refresh(coord)
+    _teach_day(coord, DAY, quarters=1)
+    del coord.load_alignment["acc"]["quarters"]
+    _teach_day(coord, DAY, skip=(0, 5))
+    _close(coord, DAY)
+    assert learned_mod.load_alignment_rows(coord) == []
+
+
+def test_malformed_quarter_map_resets_only_the_accumulator() -> None:
+    coord = _prepared(False)
+    _refresh(coord)
+    _teach_day(coord, DAY, quarters=10)
+    coord.load_alignment["acc"]["quarters"] = "broken"
+    _teach_day(coord, DAY, skip=range(10))
+    _close(coord, DAY)
+    assert learned_mod.load_alignment_rows(coord) == []
+    assert coord.load_alignment["basis"] == "total"
 
 
 def test_missing_lp_source_skips_the_day() -> None:
@@ -151,12 +226,15 @@ def test_dst_days_need_their_own_quarter_count(day, count) -> None:
     _close(coord, day)
     (row,) = learned_mod.load_alignment_rows(coord)
     assert row["n_quarters"] == count
-    # A 96-quarter expectation would have skipped it: one quarter short is skipped.
-    coord = _prepared(False)
-    learned_mod.record_alignment_series(coord, series, series, "total", TZ)
-    _teach_day(coord, day, quarters=count - 1)
-    _close(coord, day)
-    assert learned_mod.load_alignment_rows(coord) == []
+    assert row["n_expected"] == count and row["partial"] is False
+    # The threshold scales with the day length (88/96 of it, rounded up).
+    need = {92: 85, 100: 92}[count]
+    for n, expected in ((need - 1, False), (need, True)):
+        coord = _prepared(False)
+        learned_mod.record_alignment_series(coord, series, series, "total", TZ)
+        _teach_day(coord, day, quarters=n)
+        _close(coord, day)
+        assert bool(learned_mod.load_alignment_rows(coord)) is expected
 
 
 class _Store:
@@ -263,3 +341,23 @@ def test_lp_series_unchanged_by_the_double_count_field(monkeypatch) -> None:
     other = _prepared(True)
     assert _run(other, _view()).load_forecast.p50 == plain
     assert getattr(other, "applied_factor", None) == factor
+
+
+def test_three_partial_days_give_a_verdict() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        double_count_verdict,
+    )
+
+    coord = _prepared(False)
+    for n in range(3):
+        day = DAY + timedelta(days=n)
+        lp = SimpleNamespace(
+            start=_midnight(day), step_minutes=15, p50=tuple([0.3] * 96)
+        )
+        learned_mod.record_alignment_series(coord, lp, lp, "total", TZ)
+        _teach_day(coord, day, skip=range(10, 10 + 2 * n))
+    _close(coord, DAY + timedelta(days=2))
+    rows = learned_mod.load_alignment_rows(coord)
+    assert [r["partial"] for r in rows] == [False, True, True]
+    assert double_count_verdict(rows[:2])["verdict"] == "unknown"
+    assert double_count_verdict(rows)["verdict"] in {"consistent", "suspect"}

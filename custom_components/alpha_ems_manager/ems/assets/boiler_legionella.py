@@ -13,9 +13,11 @@ mirror ``BoilerBufferLoad._next_temp``; a consistency test guards against drift.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+import statistics
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 
+from ...const import BOILER_ELEMENT_EFFICIENCY
 from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
 
 LEGIONELLA_MIN_C = 60.0
@@ -36,11 +38,14 @@ def earliest_reachable_step(
     draw_kwh_th: Sequence[float],
     max_steps: int | None = None,
     cop_heating_params: CopParams = DEFAULT_COP_HEATING,
+    element_steps: Collection[int] = frozenset(),
 ) -> int | None:
     """First step k (1-based) where full power reaches ``target_c``, else None.
 
     Step 1 when the start temperature already meets the target. The search
-    covers ``max_steps`` steps (default: the length of ``t_amb_c``).
+    covers ``max_steps`` steps (default: the length of ``t_amb_c``). Steps
+    (0-based) in ``element_steps`` heat with the element at
+    ``BOILER_ELEMENT_EFFICIENCY``; every other step uses the heat-pump COP.
     """
     n = len(t_amb_c) if max_steps is None else min(max_steps, len(t_amb_c))
     n = min(n, len(draw_kwh_th))
@@ -49,10 +54,12 @@ def earliest_reachable_step(
     cap = volume_l * _WATER_KWH_PER_L_K
     temp = start_temp_c
     for t in range(n):
-        heat = (
-            cop_heating(t_amb_c[t], cop_heating_params) * power_max_kw * step_hours
-            - draw_kwh_th[t]
+        eff = (
+            BOILER_ELEMENT_EFFICIENCY
+            if t in element_steps
+            else cop_heating(t_amb_c[t], cop_heating_params)
         )
+        heat = eff * power_max_kw * step_hours - draw_kwh_th[t]
         temp = temp - loss_per_step * (temp - t_amb_c[t]) + heat / cap
         if temp >= target_c - _TOL:
             return t + 1
@@ -155,6 +162,46 @@ def window_dates(
 def in_window(windows: Sequence[dict[str, object]] | None, when: datetime) -> bool:
     """Whether ``when`` lies inside a run window (start and end inclusive)."""
     return any(start <= when <= end for start, end in window_bounds(windows))
+
+
+def learn_legionella_kwh(
+    windows: Sequence[dict[str, object]] | None,
+    quarter_kwh: Mapping[datetime, float | None],
+    *,
+    cycles: int,
+    min_kwh: float,
+    max_kwh: float,
+) -> tuple[float, int] | None:
+    """Median electric energy of the newest ``cycles`` complete run windows.
+
+    ``quarter_kwh`` maps the UTC start of a quarter to the boiler energy of
+    that quarter. A window counts only when every quarter from its start (floored
+    to a quarter) up to its end is present and not ``None``; a partial window is
+    ignored. The energy includes normal heating inside the window, so it is an
+    upper estimate. Returns ``(clamped median, windows used)`` or ``None``.
+    """
+    step = timedelta(minutes=15)
+    energies: list[float] = []
+    for start, end in sorted(window_bounds(windows), key=lambda w: w[0]):
+        first = datetime.fromtimestamp(
+            start.timestamp() // step.total_seconds() * step.total_seconds(),
+            start.tzinfo,
+        )
+        total, at, complete = 0.0, first, end > start
+        while at < end and complete:
+            value = quarter_kwh.get(at)
+            if value is None or not math.isfinite(value) or value < 0:
+                complete = False
+            else:
+                total += value
+            at += step
+        if complete:
+            energies.append(total)
+    energies = energies[-cycles:]
+    if not energies:
+        return None
+    median = statistics.median(energies)
+    return min(max(median, min_kwh), max_kwh), len(energies)
 
 
 class LegionellaTracker:

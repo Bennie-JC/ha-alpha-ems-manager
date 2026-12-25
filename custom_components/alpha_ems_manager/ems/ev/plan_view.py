@@ -11,12 +11,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-#: Decision-reason states of the ``ev_decision_reason`` sensor (at most eight; the
+#: Decision-reason states of the ``ev_decision_reason`` sensor (a fixed catalogue; the
 #: raw reason code stays available as the ``detail`` attribute).
 REASON_CHARGING = "charging"
 REASON_WAITING = "waiting"
 REASON_AFTER_DEPARTURE = "after_departure"
 REASON_NOT_CONNECTED = "not_connected"
+REASON_AWAITING_AUTHORIZATION = "awaiting_authorization"
 REASON_DISABLED = "disabled"
 REASON_AT_TARGET = "at_target"
 REASON_CAPPED = "capped"
@@ -26,6 +27,7 @@ DECISION_REASONS: tuple[str, ...] = (
     REASON_WAITING,
     REASON_AFTER_DEPARTURE,
     REASON_NOT_CONNECTED,
+    REASON_AWAITING_AUTHORIZATION,
     REASON_DISABLED,
     REASON_AT_TARGET,
     REASON_CAPPED,
@@ -35,6 +37,7 @@ _BY_CODE = {
     "below_min": REASON_WAITING,
     "after_departure": REASON_AFTER_DEPARTURE,
     "not_connected": REASON_NOT_CONNECTED,
+    "awaiting_authorization": REASON_AWAITING_AUTHORIZATION,
     "disabled": REASON_DISABLED,
     "already_at_target": REASON_AT_TARGET,
     "capped": REASON_CAPPED,
@@ -63,6 +66,82 @@ class EvPlanView:
     expected_cost_eur: float | None = None
     #: Since when the charger reports a running session; ``None`` when not charging.
     running_since: datetime | None = None
+    #: End of the last planned charge quarter before departure; ``None`` when
+    #: nothing is planned.
+    plan_end: datetime | None = None
+
+
+#: States of the combined ``ev_status`` sensor (#3952).
+STATUS_NO_CAR = "no_car"
+STATUS_WAITING = "waiting"
+STATUS_PLANNED = "planned"
+STATUS_CHARGING = "charging"
+STATUS_TARGET_REACHED = "target_reached"
+STATUS_FAULT = "fault"
+#: EV planning is off (no EV or charger configured): a defined state, never
+#: ``unknown``; the sensor sets it, ``derive_status`` stays view based.
+STATUS_NOT_CONFIGURED = "not_configured"
+#: EV planning is on but this cycle has no plan view yet (the first cycle after
+#: a restart, or an EV shadow cycle that failed): also never ``unknown``.
+STATUS_NO_PLAN = "no_plan"
+STATUS_STATES: tuple[str, ...] = (
+    STATUS_NO_CAR,
+    STATUS_WAITING,
+    STATUS_PLANNED,
+    STATUS_CHARGING,
+    STATUS_TARGET_REACHED,
+    STATUS_FAULT,
+    STATUS_NOT_CONFIGURED,
+    STATUS_NO_PLAN,
+)
+#: Raw reason codes that mean the plan rests on the minimum-target fallback
+#: because the car's SoC is stale, missing or implausible.
+SOC_FALLBACK_CODES = frozenset(
+    {
+        "soc_stale",
+        "soc_unavailable",
+        "soc_implausible",
+        "soc_fallback_min_target",
+        "unknown_soc_min_target",
+        "invalid_soc",
+    }
+)
+#: Write-result statuses (``easee_write``) that make the status a fault.
+_WRITE_FAULTS = frozenset({"failed", "invalid"})
+_NO_CAR_REASONS = frozenset({REASON_NOT_CONNECTED, REASON_AFTER_DEPARTURE})
+
+
+def derive_status(
+    view: EvPlanView | None,
+    write_status: str | None = None,
+    write_detail: str | None = None,
+) -> tuple[str | None, str | None]:
+    """The combined state and its reason code; ``(None, None)`` without a view.
+
+    ``charging`` only while the charger reports a running session. An intent to
+    charge that the charger has not started yet is ``planned``. A ``waiting``
+    decision is ``waiting`` (for a cheap moment). Blocks (authorization, caps,
+    missing or invalid input, planning off) and a failed or invalid write are
+    ``fault`` with the reason code; the SoC fallback codes stay visible as the
+    reason of any state. Pure: reads the view and the last write result only.
+    """
+    if view is None:
+        return None, None
+    code = view.detail
+    if write_status in _WRITE_FAULTS:
+        return STATUS_FAULT, write_detail or write_status
+    if view.running_since is not None:
+        return STATUS_CHARGING, code
+    reason = view.reason
+    if reason == REASON_CHARGING:
+        return STATUS_PLANNED, code
+    if reason == REASON_WAITING:
+        return STATUS_WAITING, code
+    if reason in _NO_CAR_REASONS:
+        return STATUS_NO_CAR, reason
+    if reason == REASON_AT_TARGET:
+        return STATUS_TARGET_REACHED, code
+    return STATUS_FAULT, (code or reason) if reason == REASON_INPUT_PROBLEM else reason
 
 
 def _positive(value: object) -> float | None:
@@ -149,7 +228,10 @@ def build_view(
     """
     series = [max(0.0, float(v)) for v in plan_kw[: max(0, departure_step)]]
     first = next((i for i, kw in enumerate(series) if kw > 0), None)
-    next_start = next_kwh = None
+    next_start = next_kwh = plan_end = None
+    last = next((i for i in range(len(series) - 1, -1, -1) if series[i] > 0), None)
+    if last is not None:
+        plan_end = start + timedelta(hours=step_hours * (last + 1))
     if first is not None:
         end = first
         while end < len(series) and series[end] > 0:
@@ -167,4 +249,5 @@ def build_view(
         reason,
         detail,
         running_since=running_since if charging else None,
+        plan_end=plan_end,
     )

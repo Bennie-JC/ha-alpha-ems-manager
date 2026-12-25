@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import replace
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -68,7 +68,7 @@ def test_connected_uses_option_values():
 
 
 def test_invalid_options_are_unknown_not_an_error():
-    for bad in ({"ev_departure_time": "x"}, {"ev_required_energy_kwh": None}):
+    for bad in ({"ev_power_max_w": "x"}, {"ev_required_energy_kwh": None}):
         r = ev_spec_from_state({**OPTS, **bad}, EvState(True), NOW)
         assert (r.spec, r.reason) == (None, "state_unknown")
 
@@ -289,3 +289,196 @@ def test_window_with_too_little_room_is_capped():
     opts = {**OPTS, "ev_window_start": "12:00:00", "ev_window_end": "12:30:00"}
     r = ev_spec_from_state(opts, EvState(True), now)
     assert r.reason == "capped" and r.window_source == "option"
+
+
+FALLBACK_OPTS = {
+    **SOC_OPTS,
+    "ev_unknown_soc_min_target": 0.5,
+    "ev_unknown_soc_wait_min": 30.0,
+}
+
+
+def _since(minutes):
+    return NOW - timedelta(minutes=minutes)
+
+
+def test_fallback_off_keeps_soc_stale_no_plan():
+    st = EvState(True, soc_health="stale", connected_since=_since(600))
+    r = ev_spec_from_state(SOC_OPTS, st, NOW)
+    assert (r.spec, r.reason) == (None, "soc_stale")
+
+
+def test_fallback_waits_after_plug_in():
+    st = EvState(True, soc_health="stale", connected_since=_since(10))
+    r = ev_spec_from_state(FALLBACK_OPTS, st, NOW)
+    assert (r.spec, r.reason) == (None, "soc_stale")
+    r = ev_spec_from_state(FALLBACK_OPTS, EvState(True, soc_health="stale"), NOW)
+    assert (r.spec, r.reason) == (None, "soc_stale")
+
+
+def test_fresh_soc_after_plug_in_uses_normal_plan():
+    st = EvState(True, soc=20.0, soc_health="ok", connected_since=_since(600))
+    r = ev_spec_from_state(FALLBACK_OPTS, st, NOW)
+    assert r.reason is None and r.source == "soc"
+    assert r.spec.soft_target_kwh == pytest.approx(30.0)
+
+
+@pytest.mark.parametrize("health", ["stale", "unavailable"])
+def test_fallback_plans_towards_minimum_target_after_wait(health):
+    st = EvState(True, soc_health=health, connected_since=_since(31))
+    r = ev_spec_from_state(FALLBACK_OPTS, st, NOW)
+    assert r.reason == "soc_fallback_min_target"
+    assert r.source == "unknown_soc_min_target"
+    assert r.spec.soft_target_kwh == pytest.approx(25.0)  # 0.5 * 50 kWh
+
+
+def test_fallback_never_exceeds_target_soc_and_skips_implausible():
+    opts = {**FALLBACK_OPTS, "ev_unknown_soc_min_target": 0.95}
+    st = EvState(True, soc_health="stale", connected_since=_since(60))
+    r = ev_spec_from_state(opts, st, NOW)
+    assert r.spec.soft_target_kwh == pytest.approx(40.0)  # target 0.8 * 50
+    st = EvState(True, soc_health="implausible", connected_since=_since(60))
+    assert ev_spec_from_state(FALLBACK_OPTS, st, NOW).reason == "soc_implausible"
+
+
+def _limit_opts(**extra):
+    return {**SOC_OPTS, "ev_charge_limit_entity": "number.car_limit", **extra}
+
+
+def _need(opts, car_limit, soc=50.0):
+    st = EvState(True, soc=soc, soc_health="ok", car_limit=car_limit)
+    return ev_spec_from_state(opts, st, NOW)
+
+
+def test_car_limit_is_the_target_soc():  # AC-1
+    opts = {k: v for k, v in _limit_opts().items() if k != "ev_target_soc"}
+    r = _need(opts, 80.0)
+    assert r.reason is None and r.target_source == "car_limit"
+    assert r.spec.soft_target_kwh == pytest.approx(15.0)  # (0.8 - 0.5) * 50
+
+
+def test_override_decides_between_car_limit_and_stored_target():  # AC-2
+    stored = {"ev_target_soc": 0.6}
+    on = _need(_limit_opts(**stored, ev_target_soc_override=True), 80.0)
+    assert on.target_source == "override"
+    assert on.spec.soft_target_kwh == pytest.approx(5.0)
+    for off in ({}, {"ev_target_soc_override": False}):
+        r = _need(_limit_opts(**stored, **off), 80.0)
+        assert r.target_source == "car_limit"
+        assert r.spec.soft_target_kwh == pytest.approx(15.0)
+
+
+def test_charge_limit_still_caps_the_car_limit():  # AC-3
+    r = _need(_limit_opts(ev_charge_limit=0.8), 90.0)
+    assert r.spec.soft_target_kwh == pytest.approx(15.0)  # capped at 80 %
+
+
+@pytest.mark.parametrize("car_limit", [None, 0.0, -3.0, float("nan")])
+def test_unreadable_car_limit_falls_back_with_reason(car_limit):  # AC-4
+    r = _need(_limit_opts(ev_target_soc=0.6), car_limit)
+    assert r.reason == "car_limit_unavailable"
+    assert r.target_source == "option"
+    assert r.spec.soft_target_kwh == pytest.approx(5.0)
+
+
+def test_unreadable_soc_still_reports_its_reason_with_a_car_limit():  # AC-4
+    r = _need(_limit_opts(), 80.0, soc=None)
+    assert r.spec is None and r.reason == "soc_unavailable"
+
+
+def test_unknown_soc_fallback_is_capped_by_the_car_limit():
+    opts = _limit_opts(
+        ev_unknown_soc_min_target=0.9, ev_unknown_soc_wait_min=0.0, ev_battery_kwh=50.0
+    )
+    st = EvState(
+        True,
+        soc=None,
+        soc_health="stale",
+        car_limit=70.0,
+        connected_since=NOW - timedelta(hours=1),
+    )
+    r = ev_spec_from_state(opts, st, NOW)
+    assert r.reason == "soc_fallback_min_target"
+    assert r.spec.soft_target_kwh == pytest.approx(0.7 * 50.0)
+
+
+def test_without_the_new_options_results_are_unchanged():  # AC-6
+    st = EvState(True, soc=20.0, soc_health="ok", car_limit=30.0)
+    r = ev_spec_from_state(SOC_OPTS, st, NOW)
+    assert r.reason is None and r.target_source == "option"
+    assert r.spec.soft_target_kwh == pytest.approx(30.0)
+    # The override alone, without an entity, changes nothing either.
+    r2 = ev_spec_from_state({**SOC_OPTS, "ev_target_soc_override": True}, st, NOW)
+    assert r2.spec.soft_target_kwh == pytest.approx(30.0)
+
+
+# --- #3947: 24 h horizon from plug-in, departure only shortens it ----------
+
+NO_DEPARTURE = {k: v for k, v in OPTS.items() if k != "ev_departure_time"}
+
+
+def test_3947_ac1_no_departure_horizon_is_24h_from_plug_in():
+    since = NOW - timedelta(hours=3)  # 07:07, quarter 07:00 -> ends 07:07 + 24 h
+    r = ev_spec_from_state(
+        NO_DEPARTURE, EvState(True, connected_since=since), NOW, steps=200
+    )
+    # first quarter 10:00; plug-in + 24 h = next day 07:07 -> 21 h 7 min -> 85.
+    assert r.reason is None and r.spec.departure_step == 85
+    on_grid = NOW.replace(minute=0)  # plug-in on a quarter boundary
+    r = ev_spec_from_state(
+        NO_DEPARTURE, EvState(True, connected_since=on_grid), NOW, steps=200
+    )
+    assert r.spec.departure_step == 96  # exactly 24 h from plug-in
+
+
+def test_3947_ac2_early_departure_shortens_late_one_does_not_extend():
+    since = NOW - timedelta(hours=3)
+    st = EvState(True, connected_since=since)
+    early = ev_spec_from_state(OPTS, st, NOW, steps=200)  # departure 17:00
+    assert early.spec.departure_step == 28
+    late = ev_spec_from_state(
+        {**OPTS, "ev_departure_time": "08:00:00"}, st, NOW, steps=200
+    )
+    # 08:00 next day is 88 quarters away but plug-in + 24 h ends at 85.
+    assert late.spec.departure_step == 85
+
+
+def test_3947_ac3_plan_without_power_capacity_efficiency_departure_settings():
+    opts = {"ev_planning_enabled": True, "ev_required_energy_kwh": 10.0}
+    r = ev_spec_from_state(opts, EvState(True), NOW)
+    assert r.reason is None and r.spec is not None
+    assert r.spec.departure_step == 96
+    assert 0 < r.spec.power_min_kw < r.spec.power_max_kw
+
+
+def test_3947_unknown_plug_in_falls_back_to_first_observed_cycle():
+    r = ev_spec_from_state(NO_DEPARTURE, EvState(True, connected_since=None), NOW)
+    assert r.spec.departure_step == 96
+
+
+def test_3947_plug_in_older_than_24h_keeps_a_one_step_plan():
+    since = NOW - timedelta(hours=30)
+    r = ev_spec_from_state(
+        NO_DEPARTURE, EvState(True, connected_since=since), NOW, steps=200
+    )
+    assert r.spec.departure_step == 1
+
+
+def test_3947_ac4_horizon_starts_at_the_restored_plug_in_time():
+    from custom_components.alpha_ems_manager.ems.ev.connection import (
+        ConnectionTracker,
+    )
+
+    t0 = NOW - timedelta(hours=3)
+    tracker = ConnectionTracker()
+    tracker.observe(t0 - timedelta(minutes=1), False)
+    tracker.observe(t0, True)
+    restored = ConnectionTracker.from_snapshot(tracker.snapshot())
+    assert restored.open_window().plug_in == t0
+    r = ev_spec_from_state(
+        NO_DEPARTURE,
+        EvState(True, connected_since=restored.open_window().plug_in),
+        NOW,
+        steps=200,
+    )
+    assert r.spec.departure_step == 85

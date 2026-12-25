@@ -33,7 +33,7 @@ def _entry(hass, options):
 async def test_untouched_default_is_dropped_and_backed_up(hass: HomeAssistant) -> None:
     entry = _entry(hass, {KEY: LEGACY_UNTOUCHED_WEAR_DEFAULT, "other": 1})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 13
+    assert entry.minor_version == 14
     assert KEY not in entry.options
     assert entry.options["other"] == 1
     assert entry.options["migration_backup"]["dropped"] == [
@@ -46,7 +46,7 @@ async def test_untouched_default_is_dropped_and_backed_up(hass: HomeAssistant) -
 async def test_other_stored_values_survive(hass: HomeAssistant, value) -> None:
     entry = _entry(hass, {KEY: value})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 13
+    assert entry.minor_version == 14
     assert entry.options[KEY] == value
     assert "migration_backup" not in entry.options
 

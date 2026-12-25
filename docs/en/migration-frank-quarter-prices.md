@@ -9,7 +9,7 @@ are examples; check yours under **Settings → Devices & services**.
 - The own price engine is **on by default and leads**. Frank Quarter Prices is only a
   fallback.
 - An existing beta.59 entry is **migrated automatically** (config entry minor version 2.1 up to 2.5; the Frank step is 2.3 → 2.4, and 2.4 → 2.5 only cleans up retired sensors in the entity registry):
-  - `own_price_source_enabled` is set to `true`.
+  - The own price service is always on; there is no option to turn it off.
   - If the entry had a `frank_entry_id`, the supplier is set to `frank-energie` with
     contract `dynamic`.
   - A repair notice `fqp_no_longer_needed` tells you the old integration can go.
@@ -49,8 +49,8 @@ If the own prices do not look right, you can go back at any point before step 6:
 1. Open the Alpha EMS options and select your Frank Quarter Prices instance again in the
    Frank field.
 2. Switch automations and dashboards back to the FQP sensors.
-3. Disable the own price source (`own_price_source_enabled` off) if you want Frank to be
-   the only source.
+3. Note that the own price source cannot be turned off; Frank stays a supplier-side
+   source next to it.
 
 After step 6, reinstall Frank Quarter Prices first, then follow the rollback above.
 

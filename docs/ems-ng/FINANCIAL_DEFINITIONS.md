@@ -123,6 +123,15 @@ boiler reading and a price (`BOILER_MIN_COVERAGE`); quarters without either are 
 of the sums. They are information only: in no sum, not in `NUMERIC_FIELDS`,
 `REQUIRED_FIELDS` or the aggregates, `net_return` and every total are unchanged, and a row
 sealed before the fields existed keeps them absent and is not rewritten.
+Boiler settlement: `boiler_settlement` is a dict with the day's frozen planned boiler kWh
+(`boiler_planned_kwh`) against the measured kWh, both priced at the same quarter's own
+import price (the integration's price store, never a supplier sensor): `planned_kwh`,
+`planned_eur`, `measured_kwh`, `measured_eur`, `delta_kwh`, `delta_eur` (measured minus
+planned), `overlap_kwh` (sum of the per-quarter minimum) and `coverage`. The reference is
+the measured cost of the running automation (`reference: reference_measured`), a comparison
+and never a saving claim. Only quarters with a plan, a reading and a price count; below
+80 % coverage, or without a stored plan, the key is absent (never zeros). Information only,
+in no sum. The per-quarter rows come from `ems/insight/boiler_settlement.py`.
 Sign and basis:
 
 | Field | Basis | Sign |
