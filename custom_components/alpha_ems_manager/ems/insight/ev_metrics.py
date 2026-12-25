@@ -175,8 +175,12 @@ ACTUAL_NO_ENERGY_COUNTER = "no_energy_counter"
 ACTUAL_POWER_STALE = "power_sensor_stale"
 ACTUAL_NO_SESSION = "no_session"
 ACTUAL_JOINT_NOT_RUN = "joint_not_run"
+ACTUAL_NO_EV_SPEC = "no_ev_spec"
+ACTUAL_RECOGNITION_NOT_OK = "recognition_not_ok"
 ACTUAL_REASONS = frozenset(
     {
+        ACTUAL_NO_EV_SPEC,
+        ACTUAL_RECOGNITION_NOT_OK,
         ACTUAL_NO_ENERGY_COUNTER,
         ACTUAL_POWER_STALE,
         ACTUAL_NO_SESSION,
@@ -288,3 +292,33 @@ def newest_session_power_profile(
     ]
     newest = max(dated, key=lambda s: s.start, default=None)
     return {k: _finite(getattr(newest, k, None)) for k in keys}
+
+
+def ev_session_shadow_row(
+    session: object, actual_cost_eur: float | None, cost_basis: str | None = None
+) -> dict[str, object] | None:
+    """Shadow-log row (component ``ev``) of one closed session; pure.
+
+    One row per session (the plan snapshot holds totals only), keyed by the
+    quarter of the session start. ``wk`` is the planned kWh, ``ak`` the session
+    kWh, the price is cost / kWh; an unknown side stays ``None`` with the reason
+    ``no_plan`` / ``no_actual`` (never 0). ``None`` without a tz-aware start.
+    """
+    from ..ev.plan_compare import REASON_NO_ACTUAL, compare_session
+    from .shadow_log import COMPONENT_EV, build_row
+
+    start = getattr(session, "start", None)
+    if not isinstance(start, datetime) or start.tzinfo is None:
+        return None
+    slot = start.replace(
+        minute=start.minute - start.minute % 15, second=0, microsecond=0
+    )
+    cmp = compare_session(
+        session, actual_cost_eur=actual_cost_eur, cost_basis=cost_basis
+    )
+    planned = cmp["kwh"]["planned"]
+    actual = cmp["kwh"]["actual"]
+    cost = _finite(actual_cost_eur)
+    price = cost / actual if cost is not None and actual else None
+    reasons = {"wk": cmp["kwh"].get("reason") or "no_plan", "ak": REASON_NO_ACTUAL}
+    return build_row(slot, COMPONENT_EV, planned, actual, price, reasons=reasons)
