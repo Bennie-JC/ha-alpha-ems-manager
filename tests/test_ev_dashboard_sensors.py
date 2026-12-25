@@ -273,6 +273,18 @@ async def test_status_sensor_attributes_start_end_energy_cost(hass, setup_integr
     assert attrs["expected_end"] == datetime(2027, 1, 5, 22, 45, tzinfo=UTC).isoformat()
     assert attrs["energy_needed_kwh"] == 4.0
     assert attrs["expected_cost_eur"] == 1.23
+    assert attrs["target_source"] is None and attrs["need_source"] is None
+    coord.ems_shadow.ev_view = replace(
+        view, target_source="car_limit", need_source="energy_option"
+    )
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    attrs = hass.states.get(STATUS_ID).attributes
+    assert attrs["target_source"] == "car_limit"
+    assert attrs["need_source"] == "energy_option"
+    coord.ems_shadow.ev_view = view
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
     # Unknown stays None, never 0.
     coord.ems_shadow.ev_view = replace(view, expected_cost_eur=None)
     coord.async_update_listeners()

@@ -2518,6 +2518,8 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "running_since": (
             None if view.running_since is None else view.running_since.isoformat()
         ),
+        "target_source": view.target_source,
+        "need_source": view.need_source,
     }
     return _with_value_reason(coordinator, SENSOR_EV_STATUS, attrs, _ev_status_value)
 

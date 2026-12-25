@@ -182,6 +182,7 @@ from .ems.ev.limits import max_deliverable_kwh
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
 from .ems.ev.plan_compare import plan_snapshot_from_side
 from .ems.ev.plan_view import (
+    NEED_SOURCE_ENERGY_OPTION,
     EvPlanView,
     build_view,
     decision_reason,
@@ -3673,6 +3674,7 @@ class ShadowRunner:
     #: True while an outage holds the LP back (no write of any kind).
     suspended: bool = False
     ev_source: str | None = None
+    _ev_target_source: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_plan: EvDevicePlan | None = None
     #: What the EV sensors show (charge plan, expected SoC, reason); ``None`` off.
@@ -5312,9 +5314,20 @@ class ShadowRunner:
             if not (isinstance(detail, str) and detail.startswith("soc_")):
                 detail = REASON_AWAITING_AUTHORIZATION
         spec = self._ev_spec
+        need_source = (
+            None if spec is None else (self.ev_source or NEED_SOURCE_ENERGY_OPTION)
+        )
         if spec is None or self._ev_plan is None:
             return EvPlanView(
-                None, None, 0.0, None, reason, detail, self._ev_soc_age_min
+                None,
+                None,
+                0.0,
+                None,
+                reason,
+                detail,
+                self._ev_soc_age_min,
+                target_source=self._ev_target_source,
+                need_source=need_source,
             )
         at, kw = self._ev_plan
         index = max(0, int((now - at) / _STEP))
@@ -5343,6 +5356,8 @@ class ShadowRunner:
             ),
             soc_age_min=self._ev_soc_age_min,
             expected_cost_eur=cost,
+            target_source=self._ev_target_source,
+            need_source=need_source,
         )
 
     def _ev_readback(self, coordinator: Any) -> str | None:
@@ -6252,6 +6267,7 @@ class ShadowRunner:
                 # Outage management has priority: no EV load, intent stays off.
                 self.ev_reason = REASON_OUTAGE
                 self.ev_source = None
+                self._ev_target_source = None
                 self._ev_spec = None
                 self._ev_awaiting_authorization = False
                 self._ev_need_kwh_per_pct = None
@@ -6345,6 +6361,7 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
+            self._ev_target_source = None
             self._ev_spec = None
             self._ev_awaiting_authorization = False
             self._ev_need_kwh_per_pct = None
@@ -6360,6 +6377,7 @@ class ShadowRunner:
             getattr(ev, "awaiting_authorization", False)
         )
         self.ev_source = ev.source
+        self._ev_target_source = ev.target_source
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
         self._ev_soc_age_min = (
