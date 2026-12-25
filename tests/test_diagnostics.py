@@ -44,6 +44,7 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "climate_rooms",
+        "shadow_log",
         "ev_write",
         "entry",
         "options",
@@ -5703,3 +5704,17 @@ async def test_diagnostics_quarter_decision_shows_effective_hold(
         coordinator.backup_reserve = real
     assert payload["quarter_decision"]["effective_hold"] == expected
     assert payload["quarter_decision"]["action"] == "hold"
+
+
+async def test_shadow_log_block_shape_in_report(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-5 through the real report: summary keys, empty log, serialisable."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["shadow_log"]
+    assert {"entries", "days_covered", "unknown", "retention_days_effective"} <= set(
+        block
+    )
+    assert block["entries"] == 0 and block["unknown"] == {}
+    assert block["retention_days_effective"] == 14
+    json.dumps(block)

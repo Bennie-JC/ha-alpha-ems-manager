@@ -72,6 +72,7 @@ from .const import (
     PLANNING_BASIS_NONE_ARBITRAGE_BLOCKED,
     PRICE_MAPPING_VERSION,
     ROOM_STAGE_SHADOW,
+    SHADOW_LOG_RETENTION_DAYS,
     SLOTS_PER_DAY,
     STORAGE_VERSION,
 )
@@ -151,6 +152,7 @@ from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.return_levels import REALISED_SAVING_BASIS, return_levels
 from .ems.insight.shadow_joint_report import shadow_joint_block
+from .ems.insight.shadow_log import summarise
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
@@ -1517,6 +1519,14 @@ CLIMATE_ROOM_KEYS = (
     "would_write",
     "writes_sent",
 )
+
+
+def _shadow_log_block(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Summary of the per-quarter shadow log; empty while no store exists."""
+    store = getattr(coordinator, "shadow_log_store", None)
+    if store is None:
+        return summarise([], float(SHADOW_LOG_RETENTION_DAYS))
+    return store.summary()
 
 
 def _climate_rooms_report(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
@@ -4730,6 +4740,7 @@ async def async_get_config_entry_diagnostics(
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)
     report["climate_rooms"] = _climate_rooms_report(coordinator)
+    report["shadow_log"] = _shadow_log_block(coordinator)
     would_write = getattr(ems_shadow, "would_write", None)
     if isinstance(would_write, dict) and would_write:
         report["would_write"] = {k: dict(v) for k, v in would_write.items()}
