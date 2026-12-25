@@ -119,6 +119,7 @@ from .const import (
     QUARTER_MINUTES,
     RESERVE_REASONS,
     RESTART_GATE_PURCHASE_WINDOW_QUARTERS,
+    ROOM_STAGE_SHADOW,
     PurchaseClass,
     canonical_reserve_reason,
 )
@@ -190,6 +191,7 @@ from .ems.execution.purchase_class import (
     classify_purchase,
     recovery_verdict,
 )
+from .ems.execution.room_block import RoomBlockState, block_reason
 from .ems.execution.rooms import Room, read_rooms, room_band, validate_room
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
@@ -5411,6 +5413,13 @@ class ShadowRunner:
     ) -> None:
         """Write one unit with its own state, yield window and read-back."""
         hass = coordinator.hass
+        room = next((r for r in read_rooms(options) if r.airco_entity == device), None)
+        room_stage = room.stage if room is not None else ROOM_STAGE_SHADOW
+        room_block = None
+        if room is not None:
+            block_state = getattr(coordinator, "room_block_state", None)
+            if isinstance(block_state, RoomBlockState):
+                room_block = block_reason(block_state, room.id, now)
         if device not in self.airco_units:
             if self._airco_primary is None:
                 self._airco_primary = device
@@ -5442,6 +5451,8 @@ class ShadowRunner:
             base_c=base_c,
             violations=(),
             device=device,
+            room_stage=room_stage,
+            room_block=room_block,
         )
 
     async def _persist_boiler_write(self, coordinator: Any) -> None:

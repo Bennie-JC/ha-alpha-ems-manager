@@ -53,6 +53,7 @@ OPTIONS = {
     "boiler_device": BOILER,
     "airco_control_enabled": True,
     "airco_device": AIRCO,
+    "rooms": [{"airco_entity": AIRCO, "stage": "active"}],
     "ev_control_enabled": True,
     "ev_control_stage": "live",
     "ev_charger_device": CHARGER,
@@ -115,6 +116,7 @@ def _cycle(hass, now=NOW, *, ev_read=(6.0, 6.0, 6.0), ev_state=None):
                 state=airco_write.AircoWriteState(),
                 now=now,
                 base_c=21.0,
+                room_stage="active",
             ),
             "ev": await easee_write.async_write_ev_limit(
                 hass,
@@ -210,6 +212,7 @@ def test_boiler_and_airco_make_no_call_while_yielding(service_recorder):
             state=airco_write.AircoWriteState(),
             now=NOW,
             base_c=21.0,
+            room_stage="active",
         )
         return boiler, airco
 

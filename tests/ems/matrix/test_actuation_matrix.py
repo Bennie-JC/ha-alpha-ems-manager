@@ -89,6 +89,7 @@ class Rig:
                 state=airco_write.AircoWriteState(),
                 now=NOW,
                 base_c=21.0,
+                room_stage="active",
             )
 
         async def read_limit():
