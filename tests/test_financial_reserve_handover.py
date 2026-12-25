@@ -1560,6 +1560,36 @@ def test_a_hold_step_hands_over_the_holding_benefit_when_known(monkeypatch) -> N
         assert h.run(START)["financial_benefit_eur"] is None
 
 
+def test_hold_value_shadow_reads_the_hold_value_of_the_real_report(
+    monkeypatch,
+) -> None:
+    # Real producer into the real consumer: the report of a solved plan feeds
+    # the coordinator shadow, which shows the hold value, not the plan figure.
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        holding_benefit_report,
+        solve_joint,
+    )
+    from tests.ems.insight.test_decision_benefit import _hold_problem
+
+    problem = _hold_problem(0.2)
+    report = holding_benefit_report(
+        problem, solve_joint(problem), TariffAssessment(True)
+    )
+    assert report is not None
+    assert report["benefit_eur"] != report["plan_vs_self_consumption_eur"]
+    h = _hold_gate(monkeypatch, _HOLD_TWO, None)
+    h.coord.holding_benefit = report
+    h.run(START)
+    shadow = h.coord.hold_value_shadow
+    assert shadow["hold_value_eur_shadow"] == report["benefit_eur"]
+    assert shadow["hold_value_eur_shadow"] != report["plan_vs_self_consumption_eur"]
+    assert shadow["hold_value_reason"] is None
+    assert set(shadow) >= {"worthy_with_hold_value_shadow", "worthy_real", "differs"}
+
+
 def test_a_window_of_the_minimum_quarters_is_raised(monkeypatch) -> None:
     assert FINANCIAL_HOLD_MIN_QUARTERS == 2
     h = _hold_gate(monkeypatch, _HOLD_TWO, 0.5)
