@@ -6113,3 +6113,56 @@ async def test_flex_bias_shadow_indicative_eur_in_diagnostics(
     ind = payload["flex_bias_shadow"]["promotion"]["indicative_eur"]
     assert len(ind["days"]) == 7
     assert ind["total_saving_eur"] is None
+
+
+def test_practice_evidence_block_marks_plan_hold_after_restart():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import practice_evidence_block
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    armed = datetime(2026, 1, 10, 8, tzinfo=UTC)
+
+    def trace(slot):
+        return QuarterTrace(
+            slot_start=slot,
+            planned_battery_kwh=0.0,
+            measured_battery_kwh=0.0,
+            samples=15,
+            planned_action="hold",
+            command_written=True,
+            soc_start_pct=40.4,
+            soc_end_pct=40.4,
+            reserve_pct=40.0,
+            hold_active=True,
+            battery_held=True,
+        )
+
+    inside, late = armed + timedelta(minutes=15), armed + timedelta(hours=3)
+
+    def build(source):
+        coordinator = SimpleNamespace(
+            backup_reserve=None,
+            ems_shadow=SimpleNamespace(
+                non_steerable_source=source,
+                plan_execution=SimpleNamespace(traces=[trace(inside), trace(late)]),
+            ),
+        )
+        return practice_evidence_block(coordinator)
+
+    block = build(SimpleNamespace(marker_honoured=True, armed_at=armed))
+    holds = [e for e in block["events"] if e["kind"] == "hold_kept_after_restart"]
+    assert [e["at"] for e in holds] == [inside.isoformat()]
+    assert holds[0]["evidence"]["reason"] == "below_reserve"
+    for source in (
+        SimpleNamespace(marker_honoured=False, armed_at=armed),
+        SimpleNamespace(marker_honoured=True, armed_at=None),
+        SimpleNamespace(),
+        None,
+    ):
+        assert not [
+            e for e in build(source)["events"] if e["kind"] == "hold_kept_after_restart"
+        ]
