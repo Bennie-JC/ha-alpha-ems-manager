@@ -3496,6 +3496,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # quarter start (UTC) as issued; they feed the daily challenger gate.
         self._ems_issued_challenger: dict[datetime, float] = {}
         self._ems_issued_champion: dict[datetime, float] = {}
+        # Same champion on the legacy basis (flex roles not subtracted): the
+        # intraday correction keeps scaling on it so the LP series is unchanged.
+        self._ems_issued_champion_legacy: dict[datetime, float] = {}
         # Today's realised (actual, forecast) load kWh per quarter start (UTC)
         # for the intraday correction. In memory only, recomputed each round.
         self._ems_intraday_load: dict[datetime, tuple[float, float]] = {}
