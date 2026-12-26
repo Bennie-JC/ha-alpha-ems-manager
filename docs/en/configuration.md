@@ -678,6 +678,17 @@ not needed for that.
 | **OFF** | Alpha EMS may calculate and show a selling opportunity, but will not act on it. |
 | **ON** | Selling may become part of the plan, and may be executed once Control Mode is *Live* and command sending is enabled. |
 
+### Write budget in plan (`write_budget_constraint`)
+
+**Default: off.** Advanced options. It must not be switched on until practice evidence of the write-budget shadow exists.
+
+| | |
+|---|---|
+| **OFF** | The plan is as before: one solve. The planner does not know the daily write budget, so a hold it plans may be skipped by the execution layer (the battery then covers the house). |
+| **ON** | After the first solve the planner checks the planned holds against the write budget (the `write_feasibility` shadow). When some holds could not be carried out, those quarters may not hold: they become self-consume quarters and the plan is solved once more. At most 2 solves; when the second solve fails, or does not leave fewer infeasible holds, the first plan is kept. |
+
+The option only removes holds. The emergency reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed. The two costs are shown in `write_feasibility.lp_constraint` of the diagnostics.
+
 ### Battery investment (gross)
 
 **What do I enter?** What your battery cost, including tax and installation.
