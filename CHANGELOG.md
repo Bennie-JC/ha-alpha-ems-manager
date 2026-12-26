@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Restart: a config-entry migration that changes the options no longer makes the first start cold. The migration leaves a one-shot in-memory token, so the first restart arm honours an otherwise valid marker (age and profile checks and the four gate guards stay). `restart_gate` now shows `marker_present` and `marker_invalid_reason`, and an INFO log names the reason (#4304).
+- `next_action` no longer shows `native` during restart recovery (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) when the reserve read-back is missing or stale: it shows the last known intent (else the LP row action, else `native`) with new attributes `recovery`, `recovery_reason` and `readback_age_s`. Display only; no write path changes (#4305).
 
 ## [1.0.0-beta.109]
 

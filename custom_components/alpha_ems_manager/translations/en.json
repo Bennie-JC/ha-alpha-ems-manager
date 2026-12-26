@@ -1971,6 +1971,15 @@
         "state_attributes": {
           "held_at_reserve": {
             "name": "Held at reserve"
+          },
+          "recovery": {
+            "name": "Recovery"
+          },
+          "recovery_reason": {
+            "name": "Recovery reason"
+          },
+          "readback_age_s": {
+            "name": "Reserve read-back age"
           }
         }
       },

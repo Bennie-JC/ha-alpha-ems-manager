@@ -1307,11 +1307,114 @@ def test_sensors_show_hold_and_lp_not_steering_while_recovering():
     selector = _armed(False)
     assert _gate_select(selector) == ()
     action, reason = _live_sensors(selector, CHARGING)
-    # The LP does not steer, so the action is the native state (#3565), not
-    # the plan's charge; ``hold`` is kept for a reserve that holds the SoC.
+    # The LP does not steer and no fresh read-back: no earlier value and no LP
+    # row, so the last fallback is ``native``, but the recovery marker is set.
     assert action.native_value == "native"
     assert reason.native_value == "lp_not_steering"
     assert reason.extra_state_attributes["fallback_reason"] == "lp_recovering"
+    attrs = action.extra_state_attributes
+    assert attrs["recovery"] is True and attrs["recovery_reason"] == "lp_recovering"
+    assert attrs["readback_age_s"] is None
+
+
+def _sensor_with(selector, backup_reserve=None, soc=None, last=None, lp_view=None):
+    action, _ = _live_sensors(selector, CHARGING)
+    coord = action.coordinator
+    coord.backup_reserve = backup_reserve
+    coord.read_soc_percent = lambda: soc
+    if last is not None:
+        coord._next_action_last_intent = last
+    if lp_view is not None:
+        coord.lp_plan_view = lambda: lp_view
+    return action
+
+
+@pytest.mark.parametrize(
+    "reason", ["lp_gate_pending", "lp_recovering", "recovery_timeout"]
+)
+def test_recovery_with_stale_readback_shows_last_intent_not_native(reason):
+    """The 14:38 case: recovery, stale read-back: formerly native, now intent."""
+    selector = _armed(False)
+    selector.own_mode_active = True
+    selector.reason = reason
+    action = _sensor_with(selector, last="charge")
+    assert action.native_value == "charge"
+    attrs = action.extra_state_attributes
+    assert attrs["recovery"] is True and attrs["recovery_reason"] == reason
+
+
+def test_recovery_last_intent_is_the_value_published_outside_recovery():
+    selector = ems_runner.LiveSelector()
+    assert len(_gate_select(selector)) == 1
+    action = _sensor_with(selector)
+    assert action.native_value == "charge"
+    # A restart-recovery gate now: the remembered value, not the insight.
+    selector.own_mode_active = True
+    selector.reason = "lp_recovering"
+    assert action.native_value == "charge"
+    assert action.extra_state_attributes["recovery"] is True
+    # Recovery ends: the marker is cleared and the normal path follows.
+    selector.own_mode_active = False
+    selector.reason = None
+    assert action.native_value == "charge"
+    attrs = action.extra_state_attributes
+    assert attrs["recovery"] is False and attrs["recovery_reason"] is None
+
+
+def test_recovery_without_history_uses_the_lp_row_action():
+    from types import SimpleNamespace as NS
+    from unittest.mock import patch
+
+    selector = _armed(False)
+    selector.own_mode_active = True
+    selector.reason = "lp_gate_pending"
+    action = _sensor_with(selector, lp_view=NS())
+    with patch(
+        "custom_components.alpha_ems_manager.sensor._lp_current_row",
+        return_value=NS(action="discharge"),
+    ):
+        assert action.native_value == "discharge"
+
+
+def test_recovery_with_fresh_holding_readback_still_shows_hold():
+    from unittest.mock import patch
+
+    selector = _armed(False)
+    selector.own_mode_active = True
+    selector.reason = "lp_recovering"
+    action = _sensor_with(selector, last="charge")
+    with patch(
+        "custom_components.alpha_ems_manager.sensor.reserve_holds_soc",
+        return_value=True,
+    ):
+        assert action.native_value == "hold"
+        assert action.extra_state_attributes["recovery"] is False
+        assert action.extra_state_attributes["recovery_reason"] is None
+
+
+def test_real_own_mode_outside_recovery_still_native_without_marker():
+    selector = ems_runner.LiveSelector()
+    assert _gate_select(selector, tariffs=UNCONFIRMED) == ()
+    action = _sensor_with(selector, last="charge")
+    assert action.native_value == "native"
+    assert action.extra_state_attributes["recovery"] is False
+    assert action.extra_state_attributes["recovery_reason"] is None
+
+
+def test_readback_age_attribute_from_the_managed_reserve():
+    from types import SimpleNamespace as NS
+
+    selector = ems_runner.LiveSelector()
+    reserve = NS(snapshot=lambda: {"readback_age_s": 12.5})
+    action = _sensor_with(selector, backup_reserve=reserve)
+    assert action.extra_state_attributes["readback_age_s"] == 12.5
+    broken = NS(snapshot=lambda: 1 / 0)
+    assert (
+        _sensor_with(selector, backup_reserve=broken).extra_state_attributes[
+            "readback_age_s"
+        ]
+        is None
+    )
 
 
 def test_sensors_show_hold_and_blocked_reason_when_tariff_block_ends_in_own_mode():
