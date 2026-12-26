@@ -284,7 +284,7 @@ eind- of houdwaarde. `planned_kwh` en de waarden gelden alleen voor de eerste aa
 reeks. Is de volgende actie `idle`, dan blijven ze leeg.
 
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is de AC-energie van het net (laden) of naar het net (export) over de eigen geplande kwartieren van de actie, zonder houdkwartieren; `expected_value_eur` is die energie tegen de bruto invoerprijs (negatieve kosten) of exportprijs; `battery_kwh_dc` is de DC-energieverandering van de batterij over dezelfde kwartieren; `energy_basis` legt dit uit. Het is nooit de ruimte tot vol: dragen die kwartieren geen netenergie (bijvoorbeeld laden alleen uit PV, dat dus niet als geplande energie getoond wordt terwijl de batterij wel laadt), dan is het `null` en zegt `planned_kwh_reason` `no_planned_energy_in_window`.
 
 **Over de grens waarop gemeten wordt:** `objective_boundary` — `battery` bij kopen,
 `meter` bij verkopen — en `objective_boundary_rule`, dat uitlegt dat élk gepubliceerd

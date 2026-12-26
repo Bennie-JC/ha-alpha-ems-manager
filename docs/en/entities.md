@@ -297,7 +297,7 @@ explaining this. These are own-use values only, with no terminal or hold value.
 action is idle they stay empty.
 
 **About the next campaign:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is the AC energy taken from the grid (charge) or sent to the grid (export) over the action's own planned quarters, hold quarters excluded; `expected_value_eur` is that energy at the gross import price (a negative cost) or export price; `battery_kwh_dc` is the DC energy change of the battery over the same quarters; `energy_basis` explains this.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `net_value_eur`, `net_value_basis`, `energy_basis`, `battery_kwh_dc`, `reason`. `planned_kwh` is the AC energy taken from the grid (charge) or sent to the grid (export) over the action's own planned quarters, hold quarters excluded; `expected_value_eur` is that energy at the gross import price (a negative cost) or export price; `battery_kwh_dc` is the DC energy change of the battery over the same quarters; `energy_basis` explains this. It is never the target room to full: when those quarters carry no grid energy (for example a charge from PV only, which is not shown as planned energy even while the battery charges) it is `null` and `planned_kwh_reason` says `no_planned_energy_in_window`.
 
 **About the measurement boundary:** `objective_boundary` — `battery` for a purchase,
 `meter` for a sale — and `objective_boundary_rule`, which explains that every published
