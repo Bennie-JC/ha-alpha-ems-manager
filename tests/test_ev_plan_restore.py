@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -298,3 +299,179 @@ def test_restored_and_empty_outcomes_log_nothing(caplog):  # #4178
             _cycle(runner, _Store(), NOW + timedelta(minutes=10))
         assert runner._ev_plan_restore_outcome == "empty"
     assert not [r for r in caplog.records if "EV plan restore" in r.getMessage()]
+
+
+# --- session persistence (#4180) -------------------------------------------
+
+import logging  # noqa: E402
+from datetime import UTC, datetime  # noqa: E402
+
+from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
+from custom_components.alpha_ems_manager.ems.ev.running import (  # noqa: E402
+    EV_SESSION_RESTORE_MAX_GAP_S,
+)
+from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (  # noqa: E402
+    EvState,
+)
+
+S0 = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)  # real session start
+SNOW = S0 + timedelta(hours=1)
+
+
+def _session(gap=120, kwh=3.0):
+    return {
+        "running_since": S0.isoformat(),
+        "anchor": S0.isoformat(),
+        "last": (SNOW - timedelta(seconds=gap + 5)).isoformat(),
+        "kwh": kwh,
+        "saved_at": (SNOW - timedelta(seconds=gap)).isoformat(),
+    }
+
+
+def _with_ev_runner(monkeypatch, stored, charging=True, since=None):
+    opts = {
+        "ev_planning_enabled": True,
+        "ev_departure_time": "23:00:00",
+        "ev_required_energy_kwh": 10.0,
+        "ev_power_min_w": 1400.0,
+        "ev_power_max_w": 7000.0,
+        "ev_control_stage": "live",
+    }
+    since = since or SNOW - timedelta(minutes=1)  # fresh last_changed
+    monkeypatch.setattr(ems_runner, "ev_options", lambda c: opts)
+    state = EvState(
+        True,
+        soc=None,
+        charging_now=charging,
+        running_since=since if charging else None,
+        power_kw=0.0,
+    )
+    monkeypatch.setattr(ems_runner, "read_ev_state", lambda *a: state)
+    runner = ShadowRunner()
+    runner.restore_ev_plan(stored)
+    coordinator = SimpleNamespace(data=None, ev_charge_now=False, hass=None)
+
+    @dataclass(frozen=True)
+    class P:
+        steps: int = 4
+        step_h: float = 0.25
+        loads: tuple = ()
+        max_import_kw: float | None = None
+        discharge_house_only_steps: tuple | None = None
+
+    @dataclass(frozen=True)
+    class Inp:
+        problem: P
+        fallback_problem: object = None
+
+    runner._cycle = lambda: runner._with_ev(coordinator, SNOW, Inp(P()))
+    return runner
+
+
+def test_session_restored_after_restart(monkeypatch):  # AC-1, AC-2
+    runner = _with_ev_runner(monkeypatch, {"session": _session()})
+    runner._cycle()
+    assert runner._ev_energy.kwh == pytest.approx(3.0)
+    assert runner._ev_energy.anchor == S0
+    assert runner._ev_delivered_kwh == pytest.approx(3.0)
+    assert runner._ev_session["running_since"] == S0.isoformat()
+
+
+def test_session_restore_keeps_running_since_for_soc_estimate(monkeypatch):  # AC-1
+    runner = _with_ev_runner(monkeypatch, {"session": _session()})
+    seen = []
+    orig = runner._with_soc_estimate
+    runner._with_soc_estimate = lambda s, o, n: (seen.append(s), orig(s, o, n))[1]
+    runner._cycle()
+    assert seen[0].running_since == S0
+    assert seen[0].delivered_kwh == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize(
+    ("gap", "ok"),
+    [
+        (EV_SESSION_RESTORE_MAX_GAP_S, True),
+        (EV_SESSION_RESTORE_MAX_GAP_S + 1, False),
+        (-60, False),  # saved_at in the future
+    ],
+)
+def test_session_gap_boundary(monkeypatch, gap, ok):  # AC-3
+    runner = _with_ev_runner(monkeypatch, {"session": _session(gap=gap)})
+    runner._cycle()
+    assert (runner._ev_energy.kwh == pytest.approx(3.0)) is ok
+    assert (runner._ev_energy.anchor == S0) is ok
+
+
+def test_session_ignored_when_not_charging_or_malformed_or_stale_change(
+    monkeypatch,
+):  # AC-3
+    runner = _with_ev_runner(monkeypatch, {"session": _session()}, charging=False)
+    runner._cycle()
+    assert runner._ev_energy.kwh == 0.0
+    assert runner._ev_session is None  # cleared: nothing runs
+    bad = {**_session(), "kwh": -1}
+    runner = _with_ev_runner(monkeypatch, {"session": bad})
+    runner._cycle()
+    assert runner._ev_energy.kwh == 0.0
+    # last_changed not later than the stored start: a different session.
+    runner = _with_ev_runner(monkeypatch, {"session": _session()}, since=S0)
+    runner._cycle()
+    assert runner._ev_energy.kwh == 0.0
+    assert runner._ev_session["running_since"] == S0.isoformat()
+
+
+def test_session_only_dict_is_empty_without_log_or_dirty(monkeypatch, caplog):  # AC-8
+    runner = _with_ev_runner(monkeypatch, {"session": _session()})
+    runner._cycle()  # session applied
+    runner._ev_plan_dirty = False
+    runner._ev_plan_stored = {"session": _session()}
+    calls = []
+    runner._restore_ev_side_cache = lambda *a: calls.append(a)
+    spec = _spec(SNOW)
+    with caplog.at_level(logging.INFO):
+        runner._ev_side_plan(spec, PRICES[:20], _state(), SNOW)
+    assert runner._ev_plan_restore_outcome == "empty"
+    assert calls == [] and not caplog.records
+    # The planning itself marks dirty (first plan); the restore alone did not.
+    assert runner._ev_plan_stored is None
+
+
+def test_wrong_version_with_plan_keys_still_rejected(caplog):  # AC-8 control
+    _runner, store = _planned_runner()
+    snap = dict(store.saved[0])
+    snap["version"] = 99
+    snap["session"] = _session()
+    fresh = _fresh(snap)
+    with caplog.at_level(logging.INFO):
+        _cycle(fresh, _Store(), NOW + timedelta(minutes=19))
+    assert fresh._ev_plan_restore_outcome == "rejected:version"
+    assert any("rejected:version" in r.getMessage() for r in caplog.records)
+
+
+def test_plan_restore_ignores_session_key():  # AC-5
+    runner, store = _planned_runner()
+    now = NOW + timedelta(minutes=19)
+    base = _cycle(runner, _Store(), now)
+    for extra in ({}, {"session": _session()}):
+        fresh = _fresh({**store.saved[0], **extra})
+        assert _cycle(fresh, _Store(), now) == base
+        assert fresh._ev_plan_restore_outcome == "restored"
+        assert fresh.ev_planner_calls == 0
+
+
+def test_restored_counter_keeps_restored_plan_not_replanned():  # AC-6
+    _runner, store = _planned_runner()
+    # A plan stored with delivered0 = 3.0 kWh; the counter continues at 3.4.
+    snap = dict(store.saved[0], delivered0=3.0, need_total_kwh=10.0 + 3.4 * 0.9)
+    fresh = _fresh({**snap, "session": _session(kwh=3.4)})
+    now = NOW + timedelta(minutes=19)
+    state = SimpleNamespace(connected=True, delivered_kwh=3.4)
+    _cycle(fresh, _Store(), now, state=state)
+    assert fresh._ev_plan_restore_outcome == "restored"
+    assert fresh.ev_planner_calls == 0
+    # Without the persisted counter it restarts at 0 < delivered0: replanned.
+    zero = _fresh({**snap})
+    _cycle(
+        zero, _Store(), now, state=SimpleNamespace(connected=True, delivered_kwh=0.0)
+    )
+    assert zero.ev_planner_calls == 1 and zero.ev_last_replan == "spec"
