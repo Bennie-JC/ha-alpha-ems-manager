@@ -2229,17 +2229,15 @@ def _add_back_temperatures(
         return 0.0, {}, {}
 
 
-def _add_back(
-    coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
-) -> ForecastSeries:
-    """Add back every classified flexible role that is not modelled.
-
-    Boiler: mean of the same day type; airco: mean scaled by the forecast day
-    temperature; both flat 14-day mean when data is missing (see
-    ``profiled_role_means``).
-    """
+def _profiled_means(
+    coordinator: Any,
+    series: ForecastSeries,
+    roles: Collection[str],
+    flex: frozenset[str],
+    tz: Any,
+) -> dict[str, list[float]]:
+    """Profiled mean per quarter of each of ``roles``, aligned with ``series``."""
     days = learned_days(coordinator)
-    modelled = _modelled_roles(coordinator, entry_options(coordinator))
     steps = len(series.p50)
     local = [
         (series.start + timedelta(minutes=series.step_minutes * i)).astimezone(tz)
@@ -2251,7 +2249,7 @@ def _add_back(
         coordinator, series, local, days, tz, "airco" in flex
     )
     skip = window_dates(getattr(_tracker(coordinator), "windows", None), tz)
-    role_means = {
+    return {
         role: profiled_role_means(
             days,
             role,
@@ -2262,8 +2260,22 @@ def _add_back(
             forecast_temps=forecast_temps,
             slope=slope,
         )
-        for role in sorted(flex - modelled)
+        for role in sorted(roles)
     }
+
+
+def _add_back(
+    coordinator: Any, series: ForecastSeries, flex: frozenset[str], tz: Any
+) -> ForecastSeries:
+    """Add back every classified flexible role that is not modelled.
+
+    Boiler: mean of the same day type; airco: mean scaled by the forecast day
+    temperature; both flat 14-day mean when data is missing (see
+    ``profiled_role_means``).
+    """
+    modelled = _modelled_roles(coordinator, entry_options(coordinator))
+    steps = len(series.p50)
+    role_means = _profiled_means(coordinator, series, flex - modelled, flex, tz)
     extra = add_back_flexible([0.0] * steps, role_means, modelled)
     return replace(
         series,
@@ -2608,20 +2620,40 @@ def _record_alignment(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
+def _modelled_means(
+    coordinator: Any,
+    series: ForecastSeries,
+    flex: frozenset[str],
+    tz: Any,
+    skip_airco: bool = False,
+) -> dict[str, list[float]]:
+    """Profiled means of the modelled flexible roles (the LP plans them as assets)."""
+    roles = _modelled_roles(coordinator, entry_options(coordinator)) & flex
+    if skip_airco:
+        roles = roles - {"airco"}
+    if not roles:
+        return {}
+    return _profiled_means(coordinator, series, roles, flex, tz)
+
+
 def _skip_immature_addback(
     coordinator: Any,
     state: dict[str, Any],
     base: ForecastSeries,
     lifted: ForecastSeries,
     tz: Any,
+    modelled_means: Mapping[str, Sequence[float]] | None = None,
 ) -> ForecastSeries:
     """Keep the add-back only for quarters whose learner bucket is mature.
 
     An immature bucket returns the uncorrected legacy total, which still
     contains the flexible roles; adding their mean again would count them
-    twice. Mature quarters keep ``lifted`` exactly. The skipped quarters and
-    kWh of this plan go to ``coordinator._ems_addback_skipped`` (and, per day,
-    to the persistent counter).
+    twice. Mature quarters keep ``lifted`` exactly. The modelled roles
+    (``modelled_means``) are assets in the LP, so their means are removed from
+    the immature quarters (floored at 0): only unmodelled roles stay in the
+    total. The skipped quarters and kWh of this plan (the add-back that was not
+    added, before that removal) go to ``coordinator._ems_addback_skipped`` (and,
+    per day, to the persistent counter).
     """
     learner = BiasCorrectedLoadForecaster.from_state(
         state, FixedSeriesForecaster(None), min_samples=8
@@ -2650,11 +2682,18 @@ def _skip_immature_addback(
         _LOGGER.debug("EMS add-back skip not recorded (%s)", err)
     if not skipped:
         return lifted
+    cut = [0.0] * len(base.p50)
+    for means in (modelled_means or {}).values():
+        cut = [c + m for c, m in zip(cut, means, strict=True)]
+
+    def _immature(raw: Sequence[float]) -> list[float]:
+        return [max(0.0, r - c) for r, c in zip(raw, cut, strict=True)]
+
     return replace(
         lifted,
-        p10=_pick(base.p10, lifted.p10),
-        p50=_pick(base.p50, lifted.p50),
-        p90=_pick(base.p90, lifted.p90),
+        p10=_pick(_immature(base.p10), lifted.p10),
+        p50=_pick(_immature(base.p50), lifted.p50),
+        p90=_pick(_immature(base.p90), lifted.p90),
     )
 
 
@@ -2702,6 +2741,15 @@ def _load_series_unscaled(
                     learned_base,
                     _add_back(coordinator, learned, flex, view.tz),
                     view.tz,
+                    _modelled_means(
+                        coordinator,
+                        learned_base,
+                        flex,
+                        view.tz,
+                        # With a base model the airco is already out of the
+                        # series: never remove it twice.
+                        skip_airco=choice.variant == VARIANT_AIRCO_BASE,
+                    ),
                 )
         _record_alignment(coordinator, learned_base, learned, flex, view.tz)
     except Exception as err:
