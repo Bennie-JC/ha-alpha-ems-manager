@@ -330,7 +330,7 @@ De sensoren en de diagnostiek tonen meerdere besparingscijfers die verschillen *
 | Sensor `savings_versus_self_consumption` | `realised_incl_stored_value` | ja | inbegrepen | afgesloten dagen met een basistotaal (`sealed_days`, `period`) |
 | Sensor `net_return_after_wear` | `after_wear` | nee | inbegrepen | bewaarde afgesloten dagen (`sealed_days`, `period`) |
 | `finance_days`-aggregaat `net_result_eur` | `realised_incl_stored_value` | ja | inbegrepen | de aggregatieperiode (week, maand, jaar, versie) |
-| `finance_days.return_levels` `realised_saving_eur` | `realised_cash` (alleen label) | ja | inbegrepen (netto) | bereik `day`, `last_7_days` of `month` (`days`, `window`) |
+| `finance_days.return_levels` `realised_saving_eur` | `realised_incl_stored_value` | ja | inbegrepen (netto) | bereik `day`, `last_7_days` of `month` (`days`, `window`) |
 
 Beide besparingssensoren tonen ook de attributen `baseline`, `wear_included`, `stored_value_included`, `days` en `window`.
 

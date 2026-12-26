@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -73,6 +74,39 @@ def _consume_reload_token(coord: Any, now: datetime, max_age: timedelta) -> bool
         return False
 
 
+def marker_invalid_reason(
+    raw: Any,
+    now: datetime,
+    opts: str,
+    profile: int | None,
+    max_age: timedelta,
+    ignore_options_hash: bool = False,
+) -> str | None:
+    """Why ``marker_valid`` would refuse ``raw``; None when it would honour it.
+
+    Same comparisons and order as ``marker_valid``. Reasons: ``absent``,
+    ``options_hash_mismatch``, ``profile_mismatch``, ``expired`` and the
+    catch-all ``malformed``. Never exposes option values or hashes.
+    """
+    if not raw:
+        return "absent"
+    try:
+        if not isinstance(raw, Mapping):
+            return "malformed"
+        if not ignore_options_hash and raw.get("options_hash") != opts:
+            return "options_hash_mismatch"
+        if raw.get("profile_version") != profile:
+            return "profile_mismatch"
+        stamp = datetime.fromisoformat(raw["last_ok_at"])
+        if stamp.tzinfo is None or now.tzinfo is None:
+            return "malformed"
+        if timedelta(0) <= now - stamp <= max_age:
+            return None
+        return "expired"
+    except Exception:
+        return "malformed"
+
+
 async def _arm_restart(coord: Any, now: datetime) -> None:
     """Load the marker once per start and arm the first-action gate; never raises."""
     live = coord.ems_live
@@ -82,6 +116,7 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
     valid = False
     present = False
     restored: tuple[Any, tuple[Any, Any, Any]] | None = None
+    reason: str | None = "malformed"
     recovery: tuple[datetime, int] | None = None
     extra_recovery: dict[str, int] = {}
     try:
@@ -95,6 +130,7 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         release, opts, profile = _marker_keys(coord)
         present = bool(raw)
         cycle = timedelta(minutes=PLAN_CYCLE_MINUTES)
+        ignore_hash = _consume_reload_token(coord, now, cycle)
         valid = marker_valid(
             raw,
             now,
@@ -102,7 +138,13 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
             opts,
             profile,
             cycle,
-            ignore_options_hash=_consume_reload_token(coord, now, cycle),
+            ignore_options_hash=ignore_hash,
+        )
+        reason = (
+            None
+            if valid
+            else marker_invalid_reason(raw, now, opts, profile, cycle, ignore_hash)
+            or "malformed"
         )
         if valid and plan_snapshot_valid(
             raw, now, release, opts, profile, timedelta(minutes=LP_STALE_MINUTES)
@@ -128,9 +170,18 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
             coord._restart_recovery_saved = (*recovery, streak)
     except Exception:
         _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
+    _LOGGER.info(
+        "Restart marker %s (reason: %s); start is %s",
+        "honoured" if valid else "not honoured",
+        reason or "none",
+        "warm" if valid else "cold",
+    )
     try:
         # Extra keyword only when a marker existed but was not valid.
-        extra = {"marker_present": True} if present and not valid else {}
+        extra: dict[str, Any] = (
+            {"marker_present": True} if present and not valid else {}
+        )
+        extra["marker_invalid_reason"] = reason
         if recovery is None:
             live.arm_restart(valid, **extra)
         else:
