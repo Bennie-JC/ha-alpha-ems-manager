@@ -5030,6 +5030,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(self._stop_outage_work_mode_watch)
         self._resubscribe_outage_work_mode()
         self.entry.async_on_unload(self._stop_price_watch)
+        self._start_ev_car_limit_watch()
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
         self.entry.async_on_unload(self._cancel_quarter_watchdog_handle)
@@ -14333,6 +14334,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if old is not None and new is not None and old.state == new.state:
             return
         self.hass.async_create_task(self._async_outage_voltage_update(dt_util.now()))
+
+    def _start_ev_car_limit_watch(self) -> None:
+        """Replan on every change of the car charge limit entity (read-only).
+
+        Registered at setup; an options change reloads the entry, so the
+        listener follows the configured entity. Unsubscribed on unload.
+        """
+        try:
+            entity = entry_options(self).get("ev_charge_limit_entity")
+        except Exception as err:
+            _LOGGER.debug("EV car limit watch failed (%s)", type(err).__name__)
+            return
+        if not entity or not isinstance(entity, str):
+            return
+        self.entry.async_on_unload(
+            async_track_state_change_event(
+                self.hass, [entity], self._handle_ev_car_limit_change
+            )
+        )
+
+    @callback
+    def _handle_ev_car_limit_change(self, event: Event) -> None:
+        """Request one refresh per real change; the Debouncer coalesces bursts."""
+        new = event.data.get("new_state")
+        if new is None or new.state in ("unavailable", "unknown"):
+            return
+        old = event.data.get("old_state")
+        if old is not None and old.state == new.state:
+            return
+        self.hass.async_create_task(self.async_request_refresh())
 
     def _outage_voltage_set(self) -> tuple[str, ...]:
         """The effective phase-voltage entities: configured, else discovered."""

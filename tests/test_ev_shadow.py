@@ -35,6 +35,8 @@ _SHADOW_FIELDS = (
     "plan_restore",
     "car_limit_pct",
     "planned_target_pct",
+    "plan_car_limit_pct",
+    "plan_target_source",
     "target_mismatch",
     "target_mismatch_reason",
     "shadow_note",

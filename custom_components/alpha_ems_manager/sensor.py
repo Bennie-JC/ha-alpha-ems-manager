@@ -2548,6 +2548,8 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "target_source": view.target_source,
         "car_limit_pct": view.car_limit_pct,
         "planned_target_pct": view.planned_target_pct,
+        "plan_car_limit_pct": view.plan_car_limit_pct,
+        "plan_target_source": view.plan_target_source,
         "target_mismatch": _mismatch[0],
         "target_mismatch_reason": _mismatch[1],
         "need_source": view.need_source,
