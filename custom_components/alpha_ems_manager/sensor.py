@@ -2317,9 +2317,11 @@ def _export_import_cost(view: LpPlanView, first: int, last: int) -> float:
 
 _ENERGY_BASIS = (
     "planned_kwh is AC energy from the grid (charge) or to the grid (export) over "
-    "the action's own quarters; expected_value_eur is that energy at the gross "
-    "import or export price (a charge is a negative cost); battery_kwh_dc is the "
-    "DC energy change of the battery over the same quarters"
+    "the action's own quarters, never the target room to full (null with "
+    "planned_kwh_reason when those quarters carry none, e.g. a charge from PV "
+    "only); expected_value_eur is that energy at the gross import or export price "
+    "(a charge is a negative cost); battery_kwh_dc is the DC energy change of the "
+    "battery over the same quarters"
 )
 
 
@@ -2404,6 +2406,12 @@ def _lp_next_action(
     planned_kwh = _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION)
     extra: dict[str, Any] = {}
     own = _action_quarters_energy(view, first, last, action)
+    if own is None and 0 <= first < len(view.plan.steps):
+        # LP rows exist but none of the action's quarters carries the energy:
+        # never show the target room as an energy plan.
+        planned_kwh = None
+        value = 0.0
+        extra = {"planned_kwh_reason": "no_planned_energy_in_window"}
     if own is not None:
         planned_kwh = _round(own[0], BATTERY_KWH_PRECISION)
         value = own[1]

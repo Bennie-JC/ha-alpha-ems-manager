@@ -1213,3 +1213,102 @@ def test_net_return_basis_note_is_a_plain_string_not_a_translation_key() -> None
             assert "basis_note" not in path.read_text(encoding="utf-8")
     assert isinstance(NG_BASIS_NOTE, str) and NG_BASIS_NOTE
     assert json.dumps(NG_BASIS_NOTE)
+
+
+# --- planned_kwh is the planned energy, never the target room (#4333) -------
+
+
+def _charge_stretch_view(pv_used):
+    """Real StepPlan rows: three charge quarters that end below a full battery."""
+    from custom_components.alpha_ems_manager.ems.optimizer.result import (
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
+    from tests.test_battery_plan_lp_parity import ANCHOR
+
+    soc = (5.0, 9.0, 13.0, 13.0)
+    steps = tuple(
+        StepPlan(
+            step=i,
+            import_kwh=4.5 if i < 3 else 0.0,
+            export_kwh=0.0,
+            charge_ac_kwh=4.5 if i < 3 else 0.0,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=pv_used if i < 3 else 0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=soc[i],
+            stored_energy_value_eur_kwh=0.0,
+        )
+        for i in range(4)
+    )
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=PlanResult(
+            status="optimal",
+            objective_eur=0.0,
+            breakdown=None,
+            steps=steps,
+            simultaneous_steps=(),
+            end_soc_kwh=13.0,
+            curtailed_kwh=0.0,
+            forced_spill_kwh=0.0,
+        ),
+        load_kwh=[0.0] * 4,
+        pv_kwh=[0.0] * 4,
+        import_price=[0.2] * 4,
+        export_price=[0.05] * 4,
+        soc0_kwh=1.0,
+    )
+
+
+@pytest.mark.usefixtures("_frozen_now")
+def test_next_planned_action_charge_shows_planned_energy_not_target_room() -> None:
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    view = _charge_stretch_view(1.0)
+    rows = lp_series_rows(view, None, True)
+    planned_ac = sum(r["battery_kw"] * 0.25 for r in rows if r["battery_kw"] > 0)
+    assert planned_ac == pytest.approx(13.5)
+    coordinator, _ = _next_action_coordinator((1, 0, 0), held=False)
+    coordinator.display_plan_view = coordinator.lp_plan_view = lambda: view
+    coordinator.execution_targets = [
+        {
+            **_LP_TARGET,
+            "window_start": "2030-01-10T00:00:00+00:00",
+            "window_end": "2030-01-10T01:00:00+00:00",
+            "battery_target_kwh": 21.8,  # room to full, not the plan
+        }
+    ]
+    attrs = sensor_module._next_planned_action_attributes(coordinator)
+    assert sensor_module._next_planned_action_value(coordinator) == "charge"
+    # Grid basis: 3 quarters of (4.5 charge - 1.0 PV).
+    assert attrs["planned_kwh"] == pytest.approx(10.5)
+    assert attrs["battery_kwh_dc"] == pytest.approx(12.0)
+    assert attrs["expected_value_eur"] == pytest.approx(-0.2 * 10.5, abs=0.01)
+    assert attrs["net_value_eur"] == pytest.approx(-0.2 * 10.5, abs=0.01)
+    assert "target room" in attrs["energy_basis"]
+
+
+@pytest.mark.usefixtures("_frozen_now")
+def test_next_planned_action_charge_without_energy_is_none_with_a_reason() -> None:
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    view = _charge_stretch_view(1.0)
+    coordinator, _ = _next_action_coordinator((1, 0, 0), held=False)
+    coordinator.display_plan_view = coordinator.lp_plan_view = lambda: view
+    coordinator.execution_targets = [
+        {
+            **_LP_TARGET,
+            "window_start": "2030-01-10T00:45:00+00:00",  # the hold quarter
+            "window_end": "2030-01-10T01:00:00+00:00",
+            "battery_target_kwh": 21.8,
+        }
+    ]
+    attrs = sensor_module._next_planned_action_attributes(coordinator)
+    assert attrs["planned_kwh"] is None
+    assert attrs["planned_kwh_reason"] == "no_planned_energy_in_window"
+    assert attrs["expected_value_eur"] == 0.0
