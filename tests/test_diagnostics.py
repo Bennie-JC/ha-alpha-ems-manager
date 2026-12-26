@@ -300,6 +300,17 @@ async def test_normalised_flows_use_the_canonical_convention(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     flows = payload["normalized_flows_now"]
 
+    # Exact key set: the six flows plus the two plausibility marker keys.
+    assert set(flows) == {
+        "house_load_w",
+        "pv_w",
+        "battery_charge_w",
+        "battery_discharge_w",
+        "grid_import_w",
+        "grid_export_w",
+        "plausible",
+        "implausible_reason",
+    }
     assert flows["house_load_w"] == 2000.0
     assert flows["battery_charge_w"] == 664.0
     assert flows["battery_discharge_w"] == 0.0
