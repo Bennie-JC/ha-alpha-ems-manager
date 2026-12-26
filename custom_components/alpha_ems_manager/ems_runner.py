@@ -4149,6 +4149,8 @@ class ShadowRunner:
             "boiler_dropped_reason": (
                 getattr(outcome, "boiler_dropped_reason", None) if dropped else None
             ),
+            "dropped_devices": list(getattr(outcome, "dropped_devices", ()) or ()),
+            "dropped_reasons": dict(getattr(outcome, "dropped_reasons", {}) or {}),
             "solved_at": dt_util.utcnow().isoformat(),
             "rows": None,
             "first_quarter": None,
