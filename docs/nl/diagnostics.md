@@ -743,6 +743,10 @@ afwijking wordt vastgelegd en wijzigt nooit een prijs of beslissing. Het blok
 vergeleken paren, `null` als niets is vergeleken) en `cross_check_compared`
 (aantal vergeleken waarden: 0, 1 of 2).
 
+## Is de EV klaar om shadow te verlaten? (`ev_shadow_exit_checks`-blok)
+
+Altijd aanwezig: een lijst van drie checks, elk `{name, status, evidence}` met `status` `ok`, `missing` of `unknown`. Alleen-lezen: het schakelt geen stage en wijzigt `ev_control_stage` niet. `ok` komt altijd met bewijs; een bron die niet bewaard of niet beschikbaar is geeft `unknown` met een `reason`. `charger_write_readback`: `ok` als de bewaarde schrijfstatus een schrijfactie met overeenkomende read-back bevat, `missing` zonder schrijfactie of zonder overeenkomende read-back, `unknown` als die niet te lezen is of geen read-back-oordeel bevat (de bewaarde momentopname bevat dat nu niet, dus voorlopig `unknown`). `plan_restore_after_restart`: `ok` als het plan na een herstart is hersteld, `missing` bij uitkomst `empty` of `rejected:...`, `unknown` zonder gemeten herstart. `import_limit_known`: `ok` voor een eindige positieve `ev_grid_import_limit_kw`, `missing` als die niet is ingesteld, `unknown` bij een ongeldige waarde.
+
 ## Welke EV-sessies zijn vastgelegd? (`ev_sessions`-blok)
 
 Altijd aanwezig, ook zonder sessies of als de coordinator er geen heeft (dan zijn de tellers 0 en is `newest` leeg). Velden: `total` (bewaarde sessies), `window_known` en `window_unknown` (sessies met en zonder bekend aansluitvenster) en `newest` (hoogstens 5 sessies, nieuwste eerst). Elke genoemde sessie heeft `start`, `plug_in`, `unplug`, `available_min` (minuten van aansluiten tot loskoppelen), `charging_min` (minuten dat er echt geladen is binnen dat venster), `kwh` en `window_known`. Is het venster onbekend, dan is `window_known` `false` en zijn de velden voor aansluiten, loskoppelen en minuten `null`, nooit 0: onbekend blijft onbekend.
