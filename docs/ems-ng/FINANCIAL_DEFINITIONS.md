@@ -66,6 +66,23 @@ subtracted again. The label `realised_cash` is carried by both `savings_vs_no_ba
 and `return_levels_*_realised_saving`, but they have different baselines and different
 wear and stored-value terms: read the table, not the label.
 
+### Why `savings_vs_self_consumption` and `last_7_days` can differ
+
+`savings_vs_self_consumption` and `return_levels.last_7_days.realised_saving_eur` use
+the same baseline (plain self-consumption) and the same wear and stored-value terms, so
+a gap between them is not a baseline difference. It comes from the days each figure
+covers. `savings_vs_self_consumption` sums every sealed day of the net-return ledger
+that carries a stored baseline total (the newest `SEALED_DAYS_KEPT` days, not a fixed
+number of dates); sealed days without that total are left out and counted in
+`legacy_baseline_days_excluded`. `last_7_days` sums the finance-day rows of the 7
+calendar dates ending at the newest sealed day; a date without a row is a gap, and a
+row missing a saving input is listed in `saving_days_excluded`. Compare `days` and
+`window` first (the block `savings_definitions` and the scope `last_7_days` both carry
+them), then `legacy_baseline_days_excluded` and `saving_days_excluded`. A figure over
+many sealed days is not comparable to one over 7 dates. No further cause is known;
+a gap that remains with equal `window` and `days` and no excluded days is a bug to
+report as a separate issue.
+
 Two valuations exist side by side and are never mixed or added together. Purchase
 value is the average-cost shadow inventory (`inventory_average_cost`,
 `battery_inventory_buckets`): display and shadow use only. Stored value is the sealed
