@@ -230,6 +230,19 @@ je installatie dan op een fout van jou.
 telt mee in de betrouwbaarheidsscore; het beïnvloedt geen enkele beslissing over je
 batterij.
 
+## Is een stroommonster aannemelijk?
+
+**Kijk in:** `normalized_flows_now`
+
+Naast de ruwe stroomwaarden staat een markering voor een monster dat waarschijnlijk een sensorpiek is:
+
+| Veld | Betekenis |
+|---|---|
+| `plausible` | `true` tenzij het monster onaannemelijk is. Ontbrekende data maakt een monster nooit onaannemelijk |
+| `implausible_reason` | `null` als het monster aannemelijk is, anders `balance_mismatch` (de stromen schenden de energiebalans met meer dan een ruime marge) of `exceeds_inverter_rating` (batterij, net of huisverbruik boven 1,2 keer het nominale AC-vermogen van de omvormer; overgeslagen als het vermogen onbekend is) |
+
+De balans wordt eerst gecontroleerd, dus een monster dat beide faalt toont `balance_mismatch`. De ruwe waarden blijven ongewijzigd. **De markering is alleen diagnostiek:** ze beïnvloedt geen beslissing over planner, aansturing, reserve of registerschrijven.
+
 ---
 
 ## Waarom staat Battery Return stil?
