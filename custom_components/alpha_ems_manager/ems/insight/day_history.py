@@ -108,6 +108,11 @@ END_INVENTORY_FIELDS = (
 )
 #: Two closing SoC values further apart than this (kWh) count as unequal.
 END_INVENTORY_TOLERANCE_KWH = 0.05
+#: Label prefix of an ``efficiency_source`` filled after the seal from today's
+#: resolution (``backfill:last_trusted``); the day was sealed without a source.
+BACKFILL_PREFIX = "backfill:"
+#: ``efficiency_source`` of a day sealed while the efficiency resolver failed.
+UNRESOLVED_EFFICIENCY_SOURCE = "unresolved"
 EXTRA_FIELDS = (
     "conversion_loss_eur",
     "cash_saving_eur",
