@@ -37,6 +37,7 @@ __init__.py::_migrate_2_11_to_2_12::async_update_entry config one-off options mi
 __init__.py::_migrate_2_12_to_2_13::async_update_entry config one-off options migration at setup; moves the unread control_horizon_minutes into _retired_options (existing entry wins), deletes nothing else, touches options only
 __init__.py::_migrate_2_13_to_2_14::async_update_entry config one-off options and data migration at setup; drops the stored own_price_source_enabled key (the own price service is always on), idempotent, bumps the minor version
 __init__.py::_migrate_2_14_to_2_15::async_update_entry config one-off options migration at setup; maps the legacy airco_devices list to a rooms option, idempotent, bumps the minor version
+__init__.py::_migrate_2_15_to_2_16::async_update_entry config one-off options migration at setup; drops the retired ev_charge_limit key, touches options only, idempotent, bumps the minor version
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
