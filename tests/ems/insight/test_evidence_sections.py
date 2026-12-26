@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     history_entry,
     merge_quarter,
     missing_history_rows,
+    no_plan_history_entry,
     no_trace_history_entry,
     plan_entry,
     quarter_key,
@@ -871,3 +872,18 @@ def test_unsampled_quarter_of_real_tracker_has_reason() -> None:
 )
 def test_helper_passes_clean_and_old_format_rows(row) -> None:
     assert battery_discharged_during_ev(row) is False
+
+
+def test_no_plan_entry_carries_power_and_steering_and_is_kept() -> None:
+    row = no_plan_history_entry(T0, 3.5, "own_mode", True)
+    assert set(row) == HISTORY_FIELDS
+    assert row["measured_reason"] == "no_plan"
+    assert row["planned_action"] is None
+    assert row["measured_battery_kw"] == 3.5
+    assert row["steering"] == "own_mode" and row["battery_held"] is True
+    assert no_plan_history_entry(T0, None)["measured_battery_kw"] is None
+    assert no_trace_history_entry(T0)["measured_reason"] == "no_trace"
+    local = T0.astimezone(UTC)
+    existing = {"quarters": {local.strftime("%H:%M"): row}}
+    rows = missing_history_rows(existing, local.date().isoformat(), UTC)
+    assert local.strftime("%H:%M") not in rows

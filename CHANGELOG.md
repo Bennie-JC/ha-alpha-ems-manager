@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `ems_shadow.shadow_evidence.last_verdict` reads `skipped_gate_open` instead of a stale `not_recognised` when recognition holds and the shadow solve is skipped because the extended dispatch gate is open. Diagnostics only; `refreshes` and the gate are unchanged (#4314).
+- A quarter that had samples but no plan now leaves a `quarter_history` row with `measured_reason` `no_plan`, the measured battery power and the noted `steering` and `battery_held`, instead of a later generic `no_trace` row. Quarters without samples keep `no_trace`. Evidence only; no inverter write, plan or LP change (#4315).
 
 ## [1.0.0-beta.111]
 
