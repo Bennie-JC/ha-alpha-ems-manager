@@ -1177,3 +1177,35 @@ def test_planned_vs_ceiling_only_counts_the_given_day_and_reuses_hold_leak() -> 
     out = _pvc([other_day, leak])
     assert out["quarters_observed"] == 1
     assert out["hold_leak_kwh"] == pe.hold_leak_kwh(pe.ACTION_HOLD, leak) == 0.2
+
+
+def test_resolve_with_over_limit_fills_the_trace_fields() -> None:
+    trace, _ = _closed()
+    q = trace.resolve(
+        T0,
+        1.0,
+        0.25,
+        "integrated",
+        None,
+        1.0,
+        1.0,
+        None,
+        None,
+        (3, 0.02, 0.0, 11150.0, None),
+    )
+    assert (q.over_limit_samples, q.over_limit_discharge_kwh) == (3, 0.02)
+    assert (q.over_limit_charge_kwh, q.peak_w) == (0.0, 11150.0)
+    assert q.over_limit_reason is None
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        execution_entry,
+    )
+
+    entry = execution_entry(q)
+    assert entry["over_limit_samples"] == 3 and entry["peak_w"] == 11150.0
+
+
+def test_resolve_without_over_limit_leaves_the_fields_none() -> None:
+    trace, _ = _closed()
+    q = trace.resolve(T0, 1.0, 0.25, "integrated", None, 1.0, 1.0)
+    assert q.over_limit_samples is None and q.over_limit_reason is None
+    assert q.peak_w is None

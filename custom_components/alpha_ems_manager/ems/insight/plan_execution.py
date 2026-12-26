@@ -135,6 +135,14 @@ class QuarterTrace:
     #: True when any sample in the quarter saw a raised backup reserve; None
     #: when never known.
     hold_active: bool | None = None
+    #: Over-limit evidence from the unfloored raw flow meter (evidence only, a
+    #: different basis than ``measured_battery_kwh`` when its source is the
+    #: counter). ``None`` with ``over_limit_reason`` when unknown, never 0.
+    over_limit_samples: int | None = None
+    over_limit_discharge_kwh: float | None = None
+    over_limit_charge_kwh: float | None = None
+    peak_w: float | None = None
+    over_limit_reason: str | None = None
 
     @property
     def executed_basis(self) -> str | None:
@@ -474,6 +482,10 @@ class PlanExecutionTrace:
         abs_kw: float | None = None,
         counter_reason: str | None = None,
         source_info: tuple[str | None, float | None, datetime | None] | None = None,
+        over_limit: tuple[
+            int | None, float | None, float | None, float | None, str | None
+        ]
+        | None = None,
     ) -> QuarterTrace | None:
         """Fill in the resolved battery values of a closed quarter.
 
@@ -483,7 +495,16 @@ class PlanExecutionTrace:
         plus discharge over the quarter). Returns the corrected trace, or
         ``None`` when the ring no longer holds the quarter. ``source_info`` is
         the flow meter's ``(entity_id, last_value, last_value_at)``.
+        ``over_limit`` is ``(samples, discharge_kwh, charge_kwh, peak_w,
+        reason)`` of the raw meter (evidence only).
         """
+        samples, over_dis, over_chg, peak, over_reason = over_limit or (
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
         slot = _floor(slot_start)
         entity_id, last_value, last_value_at = source_info or (None, None, None)
         corrected = None
@@ -501,6 +522,11 @@ class PlanExecutionTrace:
                     source_entity_id=entity_id,
                     last_value=last_value,
                     last_value_at=last_value_at,
+                    over_limit_samples=samples,
+                    over_limit_discharge_kwh=over_dis,
+                    over_limit_charge_kwh=over_chg,
+                    peak_w=peak,
+                    over_limit_reason=over_reason,
                 )
                 self.traces[i] = corrected
                 break

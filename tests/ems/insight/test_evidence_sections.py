@@ -239,6 +239,11 @@ HISTORY_FIELDS = {
     "raw_battery_charge_kwh",
     "raw_battery_discharge_kwh",
     "raw_battery_command",
+    "over_limit_samples",
+    "over_limit_discharge_kwh",
+    "over_limit_charge_kwh",
+    "peak_w",
+    "over_limit_reason",
 }
 
 
@@ -701,3 +706,49 @@ def test_unmeasured_quarter_without_source_info_is_none_not_invented() -> None:
     assert row["last_value_at"] is None
     gap = no_trace_history_entry(T0)
     assert gap["source_entity_id"] is None and gap["last_value_at"] is None
+
+
+OVER_LIMIT_KEYS = {
+    "over_limit_samples",
+    "over_limit_discharge_kwh",
+    "over_limit_charge_kwh",
+    "peak_w",
+    "over_limit_reason",
+}
+
+
+def test_execution_entry_carries_over_limit_fields_and_hold_source() -> None:
+    row = execution_entry(
+        _trace(
+            planned_action="hold",
+            measured_source="counter",
+            over_limit_samples=2,
+            over_limit_discharge_kwh=0.0124,
+            over_limit_charge_kwh=0.0,
+            peak_w=11150.0,
+            over_limit_reason=None,
+        )
+    )
+    assert row["measured_source"] == "counter"
+    assert row["over_limit_samples"] == 2
+    assert row["over_limit_discharge_kwh"] == 0.0124
+    assert row["over_limit_charge_kwh"] == 0.0
+    assert row["peak_w"] == 11150.0
+    assert row["over_limit_reason"] is None
+    json.dumps(row, allow_nan=False)
+
+
+def test_unknown_over_limit_is_null_with_reason_never_zero() -> None:
+    trace = _trace(over_limit_reason="raw_coverage_low")
+    for row in (execution_entry(trace), history_entry(trace)):
+        assert row["over_limit_reason"] == "raw_coverage_low"
+        for key in OVER_LIMIT_KEYS - {"over_limit_reason"}:
+            assert row[key] is None
+
+
+def test_history_entry_carries_the_over_limit_fields() -> None:
+    row = history_entry(
+        _trace(over_limit_samples=1, over_limit_discharge_kwh=0.1, peak_w=11150.0)
+    )
+    assert set(row) >= OVER_LIMIT_KEYS
+    assert row["over_limit_samples"] == 1 and row["peak_w"] == 11150.0
