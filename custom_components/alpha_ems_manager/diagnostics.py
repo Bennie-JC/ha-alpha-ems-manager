@@ -147,6 +147,7 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
+from .ems.insight.plan_execution import planned_vs_ceiling
 from .ems.insight.practice_evidence import build_practice_evidence
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
@@ -1693,6 +1694,107 @@ def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
         "lp_ceiling_envelope_segments": _ceiling_segments(view),
         **charge_ceiling_report(view, ceiling),
     }
+
+
+PLANNED_VS_FEASIBLE_DETAIL_MAX = 10
+
+
+def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
+    """Plan against the learned power ceiling plus the day's skipped holds.
+
+    Read only: steers nothing. The EUR figure is the writer's own estimate.
+    """
+    block: dict[str, Any] = {
+        "available": False,
+        "basis": "estimate",
+        "day": None,
+        "quarters_observed": 0,
+        "quarters_above_ceiling": 0,
+        "planned_kwh_above_ceiling": 0.0,
+        "ceiling_kwh_of_those": 0.0,
+        "excess_kwh": 0.0,
+        "measured_kwh": 0.0,
+        "hold_leak_kwh": 0.0,
+        "quarters": [],
+        "hold_skips": {"total": 0, "by_reason": {}, "last": []},
+    }
+    try:
+        writer = getattr(coordinator, "backup_reserve", None)
+        if writer is not None:
+            summary = backup_reserve_block(writer).get("financial_write_summary") or {}
+            by_reason = {
+                str(k): int(v) for k, v in (summary.get("hold_skips") or {}).items()
+            }
+            last = [
+                {
+                    "reason": e.get("reason"),
+                    "window_until": e.get("window_until"),
+                    "estimated_loss_eur": e.get("estimated_loss_eur"),
+                }
+                for e in (summary.get("unprotected_holds") or [])
+            ][-PLANNED_VS_FEASIBLE_DETAIL_MAX:]
+            block["hold_skips"] = {
+                "total": sum(by_reason.values()),
+                "by_reason": by_reason,
+                "last": last,
+            }
+        runner = getattr(coordinator, "ems_shadow", None)
+        trace = getattr(runner, "plan_execution", None)
+        config = getattr(coordinator, "config", None)
+        power_state = getattr(coordinator, "achievable_power", None)
+        if trace is None or config is None or not len(trace.traces):
+            return block
+        tz = dt_util.get_default_time_zone()
+        now = dt_util.utcnow()
+        day = now.astimezone(tz).date()
+        configured = {
+            "charge": getattr(config, "battery_max_charge_kw", None),
+            "discharge": getattr(config, "battery_max_discharge_kw", None),
+        }
+
+        def ceiling(q: Any, direction: str) -> float | None:
+            if power_state is None:
+                return configured_ceiling(direction, configured)
+            return power_state.quarter_ceiling_kw(
+                direction, q.soc_start_pct, configured[direction], now
+            )
+
+        block.update(planned_vs_ceiling(trace.traces, ceiling, day, tz))
+        block["day"] = day.isoformat()
+        block["available"] = block["quarters_observed"] > 0
+    except Exception:  # diagnostics never raise
+        return block
+    return block
+
+
+def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
+    """Write-budget feasibility of the planned holds (shadow, read only)."""
+    block: dict[str, Any] = {
+        "available": False,
+        "holds_planned": 0,
+        "writes_needed": 0,
+        "writes_used_today": 0,
+        "feasible": True,
+        "infeasible_total": 0,
+        "infeasible_by_reason": {},
+        "infeasible": [],
+    }
+    shadow = getattr(coordinator, "write_feasibility_shadow", None)
+    if isinstance(shadow, dict):
+        for key in block:
+            if key in shadow:
+                block[key] = shadow[key]
+    return block
+
+
+def configured_ceiling(direction: str, configured: dict[str, Any]) -> float | None:
+    """Configured power with the charge margin, when nothing is learned."""
+    value = configured.get(direction)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    return float(value) * (
+        1.0 - CHARGE_POWER_MARGIN_FRACTION if direction == "charge" else 1.0
+    )
 
 
 LP_INTENT_BASIS_LP = "lp"
@@ -3524,6 +3626,11 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "throughput_unit": WEAR_UNIT,
         "throughput_factor": 2,
         "eur_per_equivalent_full_cycle": cycle_cost,
+        "eur_per_equivalent_full_cycle_note": (
+            "Average: wear rate x used capacity; assumes equal charge and "
+            "discharge per cycle. Wear today is charged on DC discharge only, "
+            "so a discharge-heavy day deviates."
+        ),
         "source": wear.source,
         "capacity_source": inputs.get("capacity_source"),
         "warranty_basis": {
@@ -4706,6 +4813,8 @@ async def async_get_config_entry_diagnostics(
         )
     )
     report["charge_ceiling"] = _charge_ceiling_block(coordinator)
+    report["planned_vs_feasible"] = _planned_vs_feasible_block(coordinator)
+    report["write_feasibility"] = _write_feasibility_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
     report["wear_exposure"] = (
         None

@@ -383,7 +383,7 @@ herstart, of een mislukte EV-planronde). De sensor bestaat altijd en is nooit on
 bij `fault` de blokkade of de mislukte schrijfactie, bijvoorbeeld
 `capped` of `soc_unavailable`; bij `awaiting_authorization` dezelfde code), `soc_fallback` (waar als de reden
 een onleesbare, verouderde of onbruikbare SoC is en het plan het minimumdoel gebruikt),
-`planned_start`, `expected_end`, `energy_needed_kwh` (netenergie van het plan tot vertrek),
+`planned_start`, `expected_end` (beide op een kwartiergrens: :00, :15, :30, :45), `energy_needed_kwh` (netenergie van het plan tot vertrek),
 `expected_cost_eur` (dezelfde waarde als `sensor.alpha_ems_ev_expected_cost`, leeg als een
 prijs onbekend is), `running_since`, `target_source` (waar het doel-SoC vandaan komt:
 `car_limit`, `option` of `override`; leeg als onbekend) en `need_source` (waar de energiebehoefte
@@ -628,7 +628,7 @@ nooit `0`.
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |
 
 De twee netto-rendementsensoren hebben de componenten als attributen: `import_saving_eur`,
-`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`.
+`export_gain_eur`, `wear_eur`, `soc_adjust_eur`, `total_eur`, plus `discharge_dc_kwh` (de DC-ontlading achter `wear_eur`), `throughput_dc_kwh` en `wear_basis_note` (kosten per cyclus gaan uit van een gelijke verdeling tussen laden en ontladen).
 
 Voor een Lovelace-voorbeeld om te kopiëren, zie [Dashboardvoorbeeld](dashboard.md).
 

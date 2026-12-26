@@ -143,6 +143,24 @@ def test_values_units_and_classes() -> None:
     assert attrs["binding"] == ["soc_max"] and attrs["price"] == 0.2
 
 
+def test_net_return_attributes_expose_discharge_basis() -> None:
+    snap = _snapshot(
+        net_today=NetReturn(1.0, 2.0, -0.5, 0.25, 2.75, 20.12345, None, 7.65432),
+        net_month=NetReturn(1.0, 2.0, -0.5, 0.25, 2.75, 20.12345, None, 7.65432),
+    )
+    for key in ("ng_net_return_today", "ng_net_return_month"):
+        attrs = _sensor(key, snap).extra_state_attributes
+        assert attrs["discharge_dc_kwh"] == 7.654
+        assert attrs["throughput_dc_kwh"] == 20.123
+        assert "equal split" in attrs["wear_basis_note"]
+        assert attrs["wear_eur"] == -0.5
+    old = _snapshot(net_today=NET)
+    attrs = _sensor("ng_net_return_today", old).extra_state_attributes
+    assert attrs["discharge_dc_kwh"] is None
+    assert attrs["throughput_dc_kwh"] is None
+    assert _sensor("ng_net_return_today", old).native_value == 2.75
+
+
 def test_unknown_values_are_none_not_zero() -> None:
     snap = _snapshot(
         plan_horizon_h=None,

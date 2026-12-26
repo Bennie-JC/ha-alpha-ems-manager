@@ -357,6 +357,17 @@ def test_skip_only_rounds_record_a_failure_and_expose_a_block():
     }
 
 
+def test_skipped_round_after_a_plan_round_clears_the_ev_plan():
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    shadow._ev_plan = (NOW, (1.0,) * 4)  # a plan held from an earlier round
+    shadow.ev_view = object()
+    asyncio.run(shadow.async_run(coord, NOW, _no_prices_view()))
+    assert shadow.last_failure["status"] == "skipped"
+    assert shadow._ev_plan is None
+    assert shadow.ev_view is None
+
+
 def test_successful_rounds_leave_last_failure_null():
     coord = _coordinator()
     asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))

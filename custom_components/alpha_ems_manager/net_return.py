@@ -1092,6 +1092,7 @@ class NetReturnAccumulator:
             total_eur=net.total_eur - wear * discharge,
             throughput_dc_kwh=(net.throughput_dc_kwh or 0.0) + throughput,
             estimated_quarters=quarters or None,
+            discharge_dc_kwh=(net.discharge_dc_kwh or 0.0) + discharge,
         )
 
     def _with_sealed_wear(

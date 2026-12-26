@@ -526,7 +526,7 @@ so the derived wear is an upper bound for the battery modules.
 
 `wear_cost` names its units: `unit` (`eur_per_kwh_discharged_dc`, the unit of `value`),
 `eur_per_dc_kwh_discharged` (equal to `value`), `eur_per_kwh_throughput` (the same wear per
-kWh of throughput, as in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: the cost of one full cycle of the used capacity, `null` when the wear value or the used capacity is unknown; it equals net investment / warranty cycles only with marginal factor 1 and residual 0; display only), `throughput_unit` and
+kWh of throughput, as in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: the cost of one full cycle of the used capacity, `null` when the wear value or the used capacity is unknown; it equals net investment / warranty cycles only with marginal factor 1 and residual 0; display only; `eur_per_equivalent_full_cycle_note` states that it assumes an equal charge and discharge split), `throughput_unit` and
 `throughput_factor` (2: throughput value = discharge value / 2). `wear_cost.inputs` shows
 `nominal_capacity_kwh` (the option), `learned_capacity_kwh` (`null` when not learned),
 `used_capacity_kwh` (the one the wear uses) and `capacity_range_frac` (`[0.7, 1.05]`: the
@@ -714,6 +714,16 @@ There is one guard block, `backup_reserve`. It names the active guard (`reserve_
 ## Why is a hold quarter modelled instead of written? (`hold_execution` block)
 
 `hold_execution.quarters` lists only the hold quarters that were really written. `hold_execution.current` explains the running quarter: `quarter_start` (ISO UTC), `decision` (for example `write_hold` or `model_self_consume`) and `reason` (for example `not_owned` or `no_readback`). It is `null` when there is no hold record or the record belongs to another quarter.
+
+## Did the plan exceed what the battery can carry out? (`planned_vs_feasible` block)
+
+Read only: the block steers nothing and writes no register. It compares today's planned battery energy per quarter with the power ceiling the planner applies at the quarter's start SoC (`min(configured, learned)`, with the charge margin). `available` is `false` (all counters zero) when there is no plan trace yet. `day` is the local day. `quarters_observed` counts today's quarters; `quarters_above_ceiling` counts those where the plan exceeded the ceiling. `planned_kwh_above_ceiling`, `ceiling_kwh_of_those` and `excess_kwh` are the totals of those quarters, `measured_kwh` is the measured battery energy of all observed quarters, and `hold_leak_kwh` is the hold-quarter leak (same rule as `plan_execution`). `quarters` lists each such quarter with `slot_start`, `direction`, `planned_kwh`, `ceiling_kwh`, `excess_kwh` and `measured_kwh`.
+
+`hold_skips` passes through the day's skipped holds from the `backup_reserve` block: `total` and `by_reason` (counts of every reason present, for example `hold_budget_spent`, `hold_last_slot_reserved`, `hold_below_min_benefit`, `hold_too_short`, `hold_benefit_unknown`; complete for the day) and `last` (the last 10 entries with `reason`, `window_until` and `estimated_loss_eur`; earlier entries are only in the counts). After the day roll the skips are empty. `basis` is `estimate`: the EUR figures are the writer's estimates, not measured cash.
+
+## Could the writer carry out the planned holds? (`write_feasibility` block)
+
+Shadow only: the block steers nothing and writes no register; the plan, the daily budgets and every write stay as they are. After each plan evaluation the integration replays the gate of the backup reserve writer over the plan's hold windows from now to the next local midnight: the 4-write financial budget minus the slot kept back for a restore (and for a charge ahead that the hold does not protect), the last slot only for a worthy hold (including the "Hold value counts" option), the minimum benefit, the minimum of two quarters and the 15-minute spacing of writes. All limits are read from the writer, none is copied. Keys: `available` (`false` with all counters zero before the first evaluation or without a plan), `holds_planned`, `writes_needed` (holds that fit), `writes_used_today` (financial raise writes already made), `feasible` (`true` when every planned hold fits), `infeasible_total`, `infeasible_by_reason` (`hold_budget_spent`, `hold_last_slot_reserved`, `hold_below_min_benefit`, `hold_too_short`, `hold_benefit_unknown`, `hold_interval_blocked`; a hold whose benefit is unknown (no plan benefit and no holding figure) is not feasible, as the writer fails closed on it) and `infeasible` (per hold: `start_ts`, a UTC epoch in seconds, and `reason`). The plan carries one overall benefit and hold value, so every window is judged with those two figures. The block is in memory only and resets on restart.
 
 ## What would the last-slot rule say with the hold value? (`hold_value_shadow` block)
 

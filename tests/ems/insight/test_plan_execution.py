@@ -1104,3 +1104,76 @@ def test_resolve_stores_source_info_and_defaults_to_none() -> None:
     assert resolved is not None
     assert resolved.source_entity_id == "sensor.battery_power_placeholder"
     assert resolved.last_value == -42.0 and resolved.last_value_at == last_at
+
+
+# --- planned_vs_ceiling (#4149) ---------------------------------------------
+
+
+def _q(i, planned, measured=1.0, soc=50.0, **kw):
+    return pe.QuarterTrace(
+        T0 + timedelta(minutes=15 * i),
+        planned,
+        measured,
+        16,
+        soc_start_pct=soc,
+        **kw,
+    )
+
+
+def _pvc(traces, ceiling=4.0):
+    return pe.planned_vs_ceiling(traces, lambda _t, _d: ceiling, T0.date(), UTC)
+
+
+def test_planned_vs_ceiling_reports_the_quarter_above_the_ceiling() -> None:
+    # 4 kW ceiling = 1.0 kWh per quarter; 1.5 planned -> 0.5 excess.
+    out = _pvc([_q(0, 1.5, 0.9), _q(1, 0.8, 0.8)])
+    assert out["quarters_observed"] == 2
+    assert out["quarters_above_ceiling"] == 1
+    assert out["quarters"] == [
+        {
+            "slot_start": T0.isoformat(),
+            "direction": "charge",
+            "planned_kwh": 1.5,
+            "ceiling_kwh": 1.0,
+            "excess_kwh": 0.5,
+            "measured_kwh": 0.9,
+        }
+    ]
+    assert out["planned_kwh_above_ceiling"] == 1.5
+    assert out["ceiling_kwh_of_those"] == 1.0
+    assert out["excess_kwh"] == 0.5
+    assert out["measured_kwh"] == 1.7
+
+
+def test_planned_vs_ceiling_below_the_ceiling_has_no_rows() -> None:
+    out = _pvc([_q(0, 1.0), _q(1, -0.5)])
+    assert out["quarters_above_ceiling"] == 0
+    assert out["quarters"] == [] and out["excess_kwh"] == 0.0
+
+
+def test_planned_vs_ceiling_discharge_and_missing_data() -> None:
+    out = _pvc([_q(0, -2.0, None)], ceiling=2.0)
+    assert out["quarters"][0]["direction"] == "discharge"
+    assert out["quarters"][0]["measured_kwh"] is None
+    unknown = pe.planned_vs_ceiling([_q(0, 5.0)], lambda _t, _d: None, T0.date(), UTC)
+    assert unknown["quarters_above_ceiling"] == 0 and unknown["quarters_observed"] == 1
+    empty = _pvc([])
+    assert empty["quarters_observed"] == 0
+
+
+def test_planned_vs_ceiling_only_counts_the_given_day_and_reuses_hold_leak() -> None:
+    other_day = _q(0, 5.0)
+    other_day = replace(other_day, slot_start=T0 + timedelta(days=1))
+    leak = _q(
+        1,
+        0.0,
+        -0.2,
+        planned_action=pe.ACTION_HOLD,
+        command_written=False,
+        hold_active=False,
+        reserve_pct=10.0,
+        soc_end_pct=50.0,
+    )
+    out = _pvc([other_day, leak])
+    assert out["quarters_observed"] == 1
+    assert out["hold_leak_kwh"] == pe.hold_leak_kwh(pe.ACTION_HOLD, leak) == 0.2

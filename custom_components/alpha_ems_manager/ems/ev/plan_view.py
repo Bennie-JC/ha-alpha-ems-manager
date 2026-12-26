@@ -224,6 +224,15 @@ def expected_soc_percent(
     return round(min(1.0, soc + delivered / capacity) * 100.0, 1)
 
 
+def _floor_to_step(moment: datetime, step_hours: float) -> datetime:
+    """The start of the step (quarter) containing ``moment``; zero seconds."""
+    step_minutes = round(step_hours * 60)
+    if step_minutes <= 0 or step_minutes > 60 or 60 % step_minutes:
+        return moment.replace(second=0, microsecond=0)
+    minute = moment.minute - moment.minute % step_minutes
+    return moment.replace(minute=minute, second=0, microsecond=0)
+
+
 def build_view(
     plan_kw: Sequence[float],
     start: datetime,
@@ -243,6 +252,7 @@ def build_view(
     While the charger reports a running session there is no next start to show:
     the reason is ``charging`` and the plan covers the remaining energy only.
     """
+    start = _floor_to_step(start, step_hours)
     series = [max(0.0, float(v)) for v in plan_kw[: max(0, departure_step)]]
     first = next((i for i, kw in enumerate(series) if kw > 0), None)
     next_start = next_kwh = plan_end = None

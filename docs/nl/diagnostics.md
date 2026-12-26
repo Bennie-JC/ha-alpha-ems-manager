@@ -528,7 +528,7 @@ hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de acc
 
 `wear_cost` benoemt zijn eenheden: `unit` (`eur_per_kwh_discharged_dc`, de eenheid van `value`),
 `eur_per_dc_kwh_discharged` (gelijk aan `value`), `eur_per_kwh_throughput` (dezelfde slijtage
-per kWh doorvoer, zoals in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: de kosten van één volle cyclus van de gebruikte capaciteit, `null` als de slijtagewaarde of de gebruikte capaciteit onbekend is; gelijk aan netto investering / garantiecycli alleen bij marginale factor 1 en restwaarde 0; alleen ter weergave), `throughput_unit` en
+per kWh doorvoer, zoals in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: de kosten van één volle cyclus van de gebruikte capaciteit, `null` als de slijtagewaarde of de gebruikte capaciteit onbekend is; gelijk aan netto investering / garantiecycli alleen bij marginale factor 1 en restwaarde 0; alleen ter weergave; `eur_per_equivalent_full_cycle_note` vermeldt dat het uitgaat van een gelijke verdeling tussen laden en ontladen), `throughput_unit` en
 `throughput_factor` (2: doorvoerwaarde = ontlaadwaarde / 2). `wear_cost.inputs` toont
 `nominal_capacity_kwh` (de optie), `learned_capacity_kwh` (`null` zonder geleerde waarde),
 `used_capacity_kwh` (de capaciteit die de slijtage gebruikt) en `capacity_range_frac`
@@ -677,6 +677,16 @@ Er is één guardblok, `backup_reserve`. Het noemt de actieve guard (`reserve_gu
 - `fallback_hold_armed`: waar zolang een vasthouding is vastgelegd.
 - `fallback_hold_last_write_at`: ISO-tijd waarop de actieve vasthouding voor het laatst is geschreven, of `null`.
 - `fallback_hold_last_reason`: resultaat van de laatste handhavingspoging (bijvoorbeeld `written` of een blokkeerreden), of `null`.
+
+## Kon de batterij het plan wel uitvoeren? (blok `planned_vs_feasible`)
+
+Alleen lezen: het blok stuurt niets aan en schrijft geen register. Het vergelijkt de geplande batterij-energie van vandaag per kwartier met het vermogensplafond dat de planner op de start-SoC van dat kwartier toepast (`min(ingesteld, geleerd)`, met de laadmarge). `available` is `false` (alle tellers nul) zolang er nog geen plantrace is. `day` is de lokale dag. `quarters_observed` telt de kwartieren van vandaag; `quarters_above_ceiling` telt de kwartieren waarin het plan boven het plafond lag. `planned_kwh_above_ceiling`, `ceiling_kwh_of_those` en `excess_kwh` zijn de totalen van die kwartieren, `measured_kwh` is de gemeten batterij-energie van alle gevolgde kwartieren en `hold_leak_kwh` is het lek in hold-kwartieren (zelfde regel als `plan_execution`). `quarters` toont per zo'n kwartier `slot_start`, `direction`, `planned_kwh`, `ceiling_kwh`, `excess_kwh` en `measured_kwh`.
+
+`hold_skips` geeft de overgeslagen holds van de dag door uit het blok `backup_reserve`: `total` en `by_reason` (tellingen per aanwezige reden, bijvoorbeeld `hold_budget_spent`, `hold_last_slot_reserved`, `hold_below_min_benefit`, `hold_too_short`, `hold_benefit_unknown`; volledig voor de dag) en `last` (de laatste 10 regels met `reason`, `window_until` en `estimated_loss_eur`; eerdere regels staan alleen in de tellingen). Na de daggrens zijn de skips leeg. `basis` is `estimate`: de EUR-bedragen zijn schattingen van de writer, geen gemeten kasgeld.
+
+## Kon de writer de geplande holds uitvoeren? (blok `write_feasibility`)
+
+Alleen schaduw: het blok stuurt niets aan en schrijft geen register; het plan, de dagbudgetten en elke write blijven zoals ze zijn. Na elke planevaluatie speelt de integratie de poort van de backup-reserve-writer na over de hold-vensters van het plan tot de volgende lokale middernacht: het financiële budget van 4 writes min het slot dat achterblijft voor een herstel (en voor een laadmoment verderop dat de hold niet beschermt), het laatste slot alleen voor een waardige hold (inclusief de optie "Houdwaarde telt mee"), het minimale voordeel, het minimum van twee kwartieren en de afstand van 15 minuten tussen writes. Alle grenzen worden uit de writer gelezen, geen enkele is gekopieerd. Sleutels: `available` (`false` met alle tellers nul vóór de eerste evaluatie of zonder plan), `holds_planned`, `writes_needed` (holds die passen), `writes_used_today` (al gedane financiële verhoog-writes), `feasible` (`true` als elke geplande hold past), `infeasible_total`, `infeasible_by_reason` (`hold_budget_spent`, `hold_last_slot_reserved`, `hold_below_min_benefit`, `hold_too_short`, `hold_benefit_unknown`, `hold_interval_blocked`; een hold met een onbekend voordeel (geen planvoordeel en geen houdwaarde) is niet haalbaar, omdat de writer dan dicht blijft) en `infeasible` (per hold: `start_ts`, een UTC-epoch in seconden, en `reason`). Het plan heeft één totaalvoordeel en één houdwaarde, dus elk venster wordt met die twee waarden beoordeeld. Het blok staat alleen in het geheugen en wordt bij een herstart gewist.
 
 ## Wat zou de laatste-slotregel zeggen met de houdwaarde? (`hold_value_shadow`-blok)
 

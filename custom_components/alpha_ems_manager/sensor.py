@@ -314,6 +314,7 @@ from .sensor_provider import (
     _applied_wear_rate_now,
     battery_efficiency,
     device_investments,
+    ev_not_connected,
     household_load_today,
     measured_sealed_days,
     net_return_after_wear_reading,
@@ -1003,6 +1004,16 @@ _NET_RETURN_AFTER_WEAR_BASIS_NOTE = (
 )
 
 
+_NG_WEAR_BASIS_NOTE = (
+    "wear_eur = wear rate x DC discharge kWh; equivalent cycles count charge "
+    "and discharge, so cost per cycle assumes an equal split"
+)
+
+
+def _round3(value: float | None) -> float | None:
+    return None if value is None else round(value, 3)
+
+
 NET_RETURN_MONTH_WEAR_BASIS = "sealed_per_day+current_rate_open_days"
 
 
@@ -1050,6 +1061,9 @@ def _ng_net_return_attributes(
                 "wear_eur": net.wear_eur,
                 "soc_adjust_eur": net.soc_adjust_eur,
                 "total_eur": net.total_eur,
+                "discharge_dc_kwh": _round3(net.discharge_dc_kwh),
+                "throughput_dc_kwh": _round3(net.throughput_dc_kwh),
+                "wear_basis_note": _NG_WEAR_BASIS_NOTE,
             }
         return attrs | extra
 
@@ -4853,6 +4867,8 @@ def _ev_expected_value(
     day_offset: int,
 ) -> Callable[[AlphaEmsCoordinator], float | None]:
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        if ev_not_connected(coordinator):
+            return None
         result = _ev_expectation(coordinator, day_offset)
         if result.reason == REASON_PATTERN_UNRELIABLE:
             return None
@@ -4868,6 +4884,8 @@ def _ev_expected_attributes(
     value_fn = _ev_expected_value(day_offset)
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        if ev_not_connected(coordinator):
+            return _with_value_reason(coordinator, key, {}, value_fn)
         result = _ev_expectation(coordinator, day_offset)
         attrs = {
             "source": result.source,

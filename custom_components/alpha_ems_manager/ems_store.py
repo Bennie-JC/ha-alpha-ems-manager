@@ -24,6 +24,7 @@ from .const import (
     BOILER_WRITE_STORAGE_KEY,
     EMS_STORAGE_KEY,
     EMS_STORE_SAVE_DELAY,
+    EV_PLAN_STORAGE_KEY,
     EV_SESSIONS_STORAGE_KEY,
     EV_SESSIONS_STORAGE_VERSION,
     EV_WRITE_STORAGE_KEY,
@@ -101,6 +102,40 @@ class EmsLearnedStore:
         pending = self._pending
         self._pending = None
         return (pending or LearnedState()).to_dict()
+
+
+class EvPlanStore:
+    """The shadow EV side plan, kept across restarts.
+
+    Its own ``.storage`` file. A failed load starts empty.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict[str, Any]] = Store(
+            hass,
+            STORAGE_VERSION_EMS,
+            EV_PLAN_STORAGE_KEY.format(entry_id=entry_id),
+        )
+
+    async def async_load(self) -> dict[str, Any]:
+        """Return the stored plan, or an empty dict when absent or unreadable."""
+        try:
+            raw = await self._store.async_load()
+        except Exception as err:
+            _LOGGER.warning(
+                "EV plan store could not be read (%s); starting empty",
+                type(err).__name__,
+            )
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    async def async_save(self, data: dict[str, Any]) -> None:
+        """Write ``data`` (the runner's EV plan snapshot) now."""
+        await self._store.async_save(data)
+
+    async def async_remove(self) -> None:
+        """Delete the stored file."""
+        await self._store.async_remove()
 
 
 class EvWriteStore:
