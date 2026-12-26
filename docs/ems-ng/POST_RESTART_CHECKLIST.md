@@ -43,6 +43,15 @@ constant in `scripts/restart_cycle/checks.py`.
 - A notice such as `tariff_registry_invalid` is expected only in a
   scenario that sets it up on purpose, never after a clean restart.
 
+## Migrations
+
+A config-entry migration that changes the options must not make the first
+start cold: `restart_gate.restart_source` is `marker` and `marker_honoured` is
+true when the stored marker is younger than one plan cycle. When it is not
+honoured, `restart_gate.marker_invalid_reason` says why (`absent`,
+`options_hash_mismatch`, `profile_mismatch`, `expired`, `malformed`) and one
+INFO line names the same reason.
+
 ## Log
 
 No ERROR or WARNING line from the integration's loggers during the restart
