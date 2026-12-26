@@ -5863,6 +5863,7 @@ _PVF_KEYS = {
     "excess_kwh",
     "measured_kwh",
     "hold_leak_kwh",
+    "hold_leak_kwh_excluded",
     "quarters",
     "hold_skips",
 }

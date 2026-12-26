@@ -1768,6 +1768,7 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
         "excess_kwh": 0.0,
         "measured_kwh": 0.0,
         "hold_leak_kwh": 0.0,
+        "hold_leak_kwh_excluded": 0.0,
         "quarters": [],
         "hold_skips": {"total": 0, "by_reason": {}, "last": []},
     }

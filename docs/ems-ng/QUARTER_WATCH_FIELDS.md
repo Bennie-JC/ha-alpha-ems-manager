@@ -44,12 +44,16 @@ notification and changes no control.
 | `days` | map | Local date (`YYYY-MM-DD`) to the entry below. At most 7 days are kept, in memory only (no Store). |
 | `days.<date>.quarters` | list | Flagged quarters of that day, at most 96. |
 | `days.<date>.quarters[].quarter_start` | ISO 8601 UTC | Start of the flagged quarter. |
-| `days.<date>.quarters[].kwh_lost` | kWh | Measured DC discharge energy of the quarter, positive. |
+| `days.<date>.quarters[].kwh_lost` | kWh | Measured DC discharge energy of the quarter, positive, minus the over-limit discharge energy when `adjustment` is `applied` (clamped at 0). |
+| `days.<date>.quarters[].kwh_excluded` | kWh | Over-limit discharge energy of the quarter as measured (it may exceed the raw loss); 0 when no adjustment was made. Evidence only: steering and the power sensor keep the raw value. |
+| `days.<date>.quarters[].adjustment` | code | `applied` (integrated source with over-limit data), `counter_basis` (counter source, nothing excluded) or `no_over_limit_data` (over-limit energy unknown, nothing excluded). |
 | `days.<date>.quarters[].price_eur_kwh` | EUR/kWh | Import price of the quarter; null when unknown. |
 | `days.<date>.quarters[].soc_start_pct` | percent | First SoC sampled in the quarter. |
 | `days.<date>.quarters[].soc_end_pct` | percent | SoC at the quarter boundary. |
 | `days.<date>.count` | count | Number of flagged quarters of that day. |
 | `days.<date>.kwh_lost_total` | kWh | Sum of `kwh_lost` of that day. |
+| `days.<date>.kwh_excluded_total` | kWh | Sum of `kwh_excluded` of that day. |
+| `days.<date>.quarters_adjusted` | count | Flagged quarters of that day with `adjustment` `applied`. |
 | `kwh_threshold` | kWh | `HOLD_LEAK_KWH_THRESHOLD`, currently 0.1. A loss exactly at the threshold is not flagged. |
 | `reserve_margin_pct` | percent | `HOLD_LEAK_RESERVE_MARGIN_PCT`, currently 1.0. A SoC exactly at the margin is not flagged. |
 

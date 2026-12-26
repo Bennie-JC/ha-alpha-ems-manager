@@ -963,6 +963,8 @@ def test_hold_leak_flags_a_leaking_hold_quarter() -> None:
     day = leak["days"][T0.date().isoformat()]
     assert day["count"] == 1
     assert day["kwh_lost_total"] == pytest.approx(0.4)
+    assert day["kwh_excluded_total"] == 0.0
+    assert day["quarters_adjusted"] == 0
     assert day["quarters"] == [
         {
             "quarter_start": T0.isoformat(),
@@ -970,6 +972,8 @@ def test_hold_leak_flags_a_leaking_hold_quarter() -> None:
             "price_eur_kwh": 0.3,
             "soc_start_pct": 69.0,
             "soc_end_pct": 67.0,
+            "kwh_excluded": 0.0,
+            "adjustment": "no_over_limit_data",
         }
     ]
 
@@ -990,6 +994,72 @@ def test_hold_leak_kwh_predicate() -> None:
     quarter = trace.traces[-1]
     assert hold_leak_kwh("hold", quarter) == pytest.approx(0.3)
     assert hold_leak_kwh("self_consume", quarter) is None
+
+
+def _adj_quarter(kwh, source, over):
+    """A leaking hold QuarterTrace with the given source and over-limit energy."""
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True, action="hold", price=0.3)
+    trace.sample(T0, 0.0, 1000.0, soc_pct=69.0, reserve_pct=40.0, hold_active=False)
+    trace.sample(
+        T0 + timedelta(minutes=15),
+        0.0,
+        1000.0,
+        soc_pct=67.0,
+        reserve_pct=40.0,
+        hold_active=False,
+    )
+    trace.resolve(
+        T0,
+        -1.6,
+        kwh,
+        source,
+        None,
+        1.0,
+        1.6,
+        over_limit=(
+            (1, over, 0.0, 11000.0, None)
+            if over is not None
+            else (None, None, None, None, "raw_coverage_low")
+        ),
+    )
+    return trace
+
+
+@pytest.mark.parametrize(
+    ("kwh", "source", "over", "lost", "excluded", "adjustment"),
+    [
+        (-0.12, "integrated", 0.12, None, None, None),  # AC-1
+        (-0.3, "integrated", 0.05, 0.25, 0.05, "applied"),  # AC-2
+        (-0.3, "integrated", 0.5, None, None, None),  # AC-3 clamp
+        (-0.15, "integrated", 0.06, None, None, None),  # AC-4 adjusted 0.09
+        (-0.15, "integrated", 0.04, 0.11, 0.04, "applied"),  # AC-4 above
+        (-0.15, "integrated", 0.05, None, None, None),  # exactly threshold
+        (-0.3, "counter", 0.2, 0.3, 0.0, "counter_basis"),  # AC-5
+        (-0.12, "counter", 0.12, 0.12, 0.0, "counter_basis"),
+        (-0.3, "integrated", None, 0.3, 0.0, "no_over_limit_data"),  # AC-5
+    ],
+)
+def test_hold_leak_excludes_over_limit_energy_on_integrated_basis(
+    kwh, source, over, lost, excluded, adjustment
+) -> None:
+    trace = _adj_quarter(kwh, source, over)
+    quarter = trace.traces[-1]
+    got = pe.hold_leak_evidence("hold", quarter)
+    day = trace.hold_leak()["days"].get(T0.date().isoformat())
+    if lost is None:
+        assert got is None
+        assert hold_leak_kwh("hold", quarter) is None
+        assert day is None
+        return
+    assert got == (pytest.approx(lost), pytest.approx(excluded), adjustment)
+    assert hold_leak_kwh("hold", quarter) == pytest.approx(lost)
+    q = day["quarters"][0]
+    assert q["kwh_lost"] == pytest.approx(lost)
+    assert q["kwh_excluded"] == pytest.approx(excluded)
+    assert q["adjustment"] == adjustment
+    assert day["kwh_excluded_total"] == pytest.approx(excluded)
+    assert day["quarters_adjusted"] == (1 if adjustment == "applied" else 0)
 
 
 def test_hold_leak_flags_every_quarter_of_an_incident_replay() -> None:
@@ -1078,7 +1148,9 @@ def test_hold_leak_keeps_at_most_seven_days_and_96_quarters() -> None:
         _leak(slot=T0 + timedelta(days=d), trace=trace)
     assert len(trace.hold_leak()["days"]) == 7
     trace = PlanExecutionTrace()
-    trace._hold_leaks[T0.date()] = [{"kwh_lost": 0.1}] * 96
+    trace._hold_leaks[T0.date()] = [
+        {"kwh_lost": 0.1, "kwh_excluded": 0.0, "adjustment": "applied"}
+    ] * 96
     _leak(trace=trace)
     assert trace.hold_leak()["days"][T0.date().isoformat()]["count"] == 96
 
