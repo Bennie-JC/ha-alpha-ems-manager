@@ -344,3 +344,45 @@ def test_a_write_entry_shows_the_benefit_of_the_write() -> None:
     c.backup_reserve._real.record(1.0, "t1", 40, "emergency", "r")
     entries = [e for e in c.reserve_decision_log if e["kind"].startswith("write_")]
     assert [e["benefit_eur"] for e in entries] == [0.01, None]
+
+
+def _note_refusal(c, anchor=None, reason="min_interval") -> None:
+    c._note_reserve_decision(
+        "refusal", value=70, source="writer", reason=reason, anchor=anchor
+    )
+
+
+def test_identical_entries_without_an_anchor_log_once_and_raise_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    c = _shell()
+    with caplog.at_level("ERROR"):
+        _note_refusal(c)
+        _note_refusal(c)
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    (entry,) = c.reserve_decision_log
+    assert "anchor" not in entry
+    assert set(entry) == ENTRY_KEYS
+
+
+@pytest.mark.parametrize("first_anchor", ["a1", None])
+def test_anchor_change_between_entries_is_recorded_not_dropped(
+    first_anchor, caplog: pytest.LogCaptureFixture
+) -> None:
+    c = _shell()
+    with caplog.at_level("ERROR"):
+        _note_refusal(c, anchor=first_anchor)
+        _note_refusal(c, anchor=None if first_anchor else "a1")
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    log = c.reserve_decision_log
+    assert len(log) == 2
+    assert ("anchor" in log[0]) == (first_anchor is not None)
+    assert ("anchor" in log[1]) == (first_anchor is None)
+
+
+def test_identical_entries_with_an_anchor_are_not_repeated() -> None:
+    c = _shell()
+    _note_refusal(c, anchor="a1")
+    _note_refusal(c, anchor="a1")
+    (entry,) = c.reserve_decision_log
+    assert entry["anchor"] == "a1"

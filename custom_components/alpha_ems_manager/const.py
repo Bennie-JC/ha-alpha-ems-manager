@@ -6413,6 +6413,11 @@ DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
 #: the last raise slot. Off by default; the caps and spacing stay as they are.
 CONF_HOLD_VALUE_WORTHY: Final = "hold_value_worthy"
 DEFAULT_HOLD_VALUE_WORTHY: Final = False
+#: Plan with the write budget: after the first solve the hold quarters the
+#: writer could not carry out are forbidden and the LP is solved once more
+#: (at most 2 solves). Off by default; never switched on by a migration.
+CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
+DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

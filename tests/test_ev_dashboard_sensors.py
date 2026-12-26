@@ -282,6 +282,18 @@ async def test_status_sensor_attributes_start_end_energy_cost(hass, setup_integr
     attrs = hass.states.get(STATUS_ID).attributes
     assert attrs["target_source"] == "car_limit"
     assert attrs["need_source"] == "energy_option"
+    assert attrs["target_mismatch"] is False
+    assert attrs["target_mismatch_reason"] is None
+    assert attrs["car_limit_pct"] is None and attrs["planned_target_pct"] is None
+    coord.ems_shadow.ev_view = replace(
+        view, car_limit_pct=100.0, planned_target_pct=80.0
+    )
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    attrs = hass.states.get(STATUS_ID).attributes
+    assert attrs["car_limit_pct"] == 100.0 and attrs["planned_target_pct"] == 80.0
+    assert attrs["target_mismatch"] is True
+    assert attrs["target_mismatch_reason"] == "car_limit_above_plan"
     coord.ems_shadow.ev_view = view
     coord.async_update_listeners()
     await hass.async_block_till_done()
@@ -433,3 +445,23 @@ async def test_a_failing_ev_shadow_cycle_shows_no_plan(
     current = await _status_after_refresh(hass, coord)
     assert current.state == "no_plan"
     assert current.attributes["reason"] == "no_ev_plan"
+
+
+def test_status_attributes_carry_soc_unchanged_min():
+    view = _status_view("charging", running=True)
+    attrs = sensor_module._ev_status_attributes(_coordinator(view))
+    assert attrs["soc_unchanged_min"] is None
+    coord = _coordinator(replace(view, soc_unchanged_min=120.0))
+    assert sensor_module._ev_status_attributes(coord)["soc_unchanged_min"] == 120.0
+
+
+def test_status_attributes_carry_soc_source_and_reason():
+    view = _status_view("charging", running=True)
+    attrs = sensor_module._ev_status_attributes(_coordinator(view))
+    assert attrs["soc_source"] is None and attrs["soc_reason"] is None
+    coord = _coordinator(
+        replace(view, soc_source="estimated_from_session", soc_reason="ok")
+    )
+    attrs = sensor_module._ev_status_attributes(coord)
+    assert attrs["soc_source"] == "estimated_from_session"
+    assert attrs["soc_reason"] == "ok"

@@ -142,3 +142,116 @@ def test_no_soc_means_no_age_source():
         hass, {**OPTS, "ev_soc_age_entity": "sensor.age"}, NOW
     )
     assert st.soc_age_source is None
+
+
+def test_car_age_does_not_hide_the_unchanged_minutes():
+    st = _read_car("13", "min", soc_age=timedelta(hours=2))
+    assert (st.soc_age_min, st.soc_age_source) == (13.0, "car")
+    assert st.soc_unchanged_min == 120.0
+
+
+def test_without_age_entity_unchanged_equals_age():
+    st = _read_car("13", "min", soc_age=timedelta(hours=2), entity=False)
+    assert st.soc_unchanged_min == st.soc_age_min == 120.0
+
+
+def test_stale_soc_keeps_unchanged_from_last_changed(monkeypatch):
+    real = ems_runner.assess_reading
+    monkeypatch.setattr(
+        ems_runner,
+        "assess_reading",
+        lambda *a, **k: real(*a, **{**k, "max_age_s": 1800.0}),
+    )
+    _, st = _read("55", timedelta(hours=3))
+    assert st.soc_health == "stale"
+    assert st.soc_unchanged_min == 180.0
+
+
+def test_unavailable_soc_keeps_unchanged_but_missing_entity_is_none():
+    _, st = _read("unavailable", timedelta(hours=1))
+    assert st.soc_unchanged_min == 60.0
+    hass = MagicMock()
+    hass.states.get.return_value = None
+    st = ems_runner.read_ev_state(hass, OPTS, NOW)
+    assert st.soc_unchanged_min is None
+    st = ems_runner.read_ev_state(hass, {"ev_charger_entity": "binary_sensor.c"}, NOW)
+    assert st.soc_unchanged_min is None
+
+
+def _frozen_state(**kw):
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import EvState
+
+    base = {
+        "connected": True,
+        "soc": 65.0,
+        "soc_health": "ok",
+        "soc_age_min": 300.0,
+        "soc_age_source": "last_changed",
+    }
+    return EvState(**{**base, **kw})
+
+
+def test_estimate_is_the_soc_and_keeps_the_age_source():
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
+        soc_reason_of,
+        soc_source_of,
+    )
+
+    st = _frozen_state(soc_estimated_pct=70.0, soc_reason="ok")
+    assert _soc_fraction(OPTS, st) == (0.70, None)
+    assert soc_source_of(OPTS, st) == "estimated_from_session"
+    assert soc_reason_of(OPTS, st) == "ok"
+    assert (st.soc_age_min, st.soc_age_source) == (300.0, "last_changed")
+
+
+def test_estimate_wins_over_a_stale_health_but_stale_alone_stays_stale():
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
+        soc_reason_of,
+        soc_source_of,
+    )
+
+    stale = _frozen_state(soc=None, soc_health="stale", soc_raw=65.0)
+    assert _soc_fraction(OPTS, stale) == (None, "soc_stale")
+    assert soc_source_of(OPTS, stale) is None
+    assert soc_reason_of(OPTS, stale) == "soc_stale"
+    est = _frozen_state(
+        soc=None, soc_health="stale", soc_raw=65.0, soc_estimated_pct=68.0
+    )
+    assert _soc_fraction(OPTS, est) == (0.68, None)
+
+
+def test_implausible_and_unavailable_soc_have_no_source():
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import (
+        soc_source_of,
+    )
+
+    for health in ("implausible", "unavailable"):
+        st = _frozen_state(soc=None, soc_health=health)
+        assert soc_source_of(OPTS, st) is None
+    assert soc_source_of(OPTS, _frozen_state()) == "measured"
+    assert soc_source_of({}, _frozen_state()) is None
+
+
+def test_reader_keeps_raw_stale_soc_and_change_times():
+    changed = NOW - timedelta(hours=30)
+    energy_changed = NOW - timedelta(minutes=5)
+    states = {
+        "sensor.soc": SimpleNamespace(state="65", last_changed=changed),
+        "sensor.e": SimpleNamespace(state="3.0", last_changed=energy_changed),
+        "binary_sensor.c": SimpleNamespace(state="on", last_changed=NOW),
+    }
+    hass = MagicMock()
+    hass.states.get.side_effect = states.get
+    st = ems_runner.read_ev_state(
+        hass, {**OPTS, "ev_energy_added_entity": "sensor.e"}, NOW
+    )
+    assert st.soc is None and st.soc_health == "stale"
+    assert (st.soc_raw, st.soc_changed_at) == (65.0, changed)
+    assert st.energy_changed_at == energy_changed
+    states["sensor.soc"] = SimpleNamespace(state="150", last_changed=changed)
+    st = ems_runner.read_ev_state(hass, OPTS, NOW)
+    assert st.soc_raw is None
+    assert st.energy_changed_at is None
+    states["sensor.soc"] = SimpleNamespace(state="65", last_changed=NOW)
+    st = ems_runner.read_ev_state(hass, OPTS, NOW)
+    assert st.soc_raw is None and st.soc == 65.0
