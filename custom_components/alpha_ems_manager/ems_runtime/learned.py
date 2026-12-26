@@ -752,6 +752,15 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
                 err,
             )
             flex_means = {}
+        legacy = getattr(coord, "_ems_issued_champion_legacy", None)
+        if legacy is not None:
+            remember_issued(
+                legacy,
+                [
+                    (key, value * learner.correction_for(key.astimezone(tz)))
+                    for key, value in issued.items()
+                ],
+            )
         remember_issued(
             store,
             [
@@ -1337,13 +1346,18 @@ def _remember_intraday(
 ) -> None:
     """Keep today's realised ``(actual, forecast)`` quarters in memory only.
 
-    The champion (bias-corrected) forecast is preferred over the issued one.
-    Not persisted: the intraday factors are recomputed each plan round.
+    The legacy-basis champion (bias-corrected, flex roles not subtracted) is
+    preferred over the issued one, so the LP series does not depend on the
+    diagnostics basis of ``_ems_issued_champion``. Not persisted: the intraday factors
+    are recomputed each plan round.
     """
     store = getattr(coord, "_ems_intraday_load", None)
     if store is None:
         store = coord._ems_intraday_load = {}
-    forecast = getattr(coord, "_ems_issued_champion", {}).get(start, issued)
+    legacy = getattr(coord, "_ems_issued_champion_legacy", None)
+    if legacy is None:
+        legacy = getattr(coord, "_ems_issued_champion", {})
+    forecast = legacy.get(start, issued)
     today = start.astimezone(tz).date()
     for key in [k for k in store if k.astimezone(tz).date() < today]:
         del store[key]
