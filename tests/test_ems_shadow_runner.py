@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.price_forecast import (
 from custom_components.alpha_ems_manager.pv_forecast import PvForecast
 from custom_components.alpha_ems_manager.storage import interval_start_utc
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+from tests.test_price_sensors import make_coordinator as make_price_coordinator
 
 pytestmark = pytest.mark.usefixtures("confirmed_tariffs", "no_registry_cache")
 
@@ -348,6 +349,7 @@ def test_skip_only_rounds_record_a_failure_and_expose_a_block():
         "status": "skipped",
         "reason": "no_prices",
         "input_reason": "no_prices",
+        "price_state": "none",
     }
     block = shadow.diagnostics()
     assert block == {
@@ -355,6 +357,73 @@ def test_skip_only_rounds_record_a_failure_and_expose_a_block():
         "last_input_reason": "no_prices",
         "last_failure": shadow.last_failure,
     }
+
+
+def test_no_prices_skip_names_price_state_and_writes_nothing(monkeypatch):
+    from tests.test_price_sensors import attrs_of
+
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    calls = []
+    for name in (
+        "async_write_boiler_setpoint",
+        "async_write_ev",
+        "async_write_ev_limit",
+        "async_write_airco_setpoint",
+    ):
+
+        async def spy(*a, _n=name, **k):
+            calls.append(_n)
+
+        monkeypatch.setattr(ems_runner, name, spy)
+    for name in ("_write_boiler", "_write_ev"):
+
+        async def spy_m(*a, _n=name, **k):
+            calls.append(_n)
+
+        monkeypatch.setattr(shadow, name, spy_m)
+    asyncio.run(shadow.async_run(coord, NOW, _no_prices_view()))
+    assert shadow.last_failure["reason"] == "no_prices"
+    assert shadow.last_failure["price_state"] == "none"
+    assert shadow.diagnostics()["last_failure"]["price_state"] == "none"
+    assert calls == []
+    price_coord = make_price_coordinator()
+    price_coord.ems_shadow = shadow
+    assert attrs_of("import_price", price_coord)["price_source"] == "none"
+
+
+def test_other_skip_reasons_keep_the_failure_shape(monkeypatch):
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    delays = []
+    monkeypatch.setattr(
+        ems_runner,
+        "async_call_later",
+        lambda hass, delay, action: delays.append(delay) or (lambda: None),
+    )
+    asyncio.run(shadow.async_run(coord, NOW, _view(pv_available=False)))
+    assert shadow.last_failure == {
+        "at": NOW.isoformat(),
+        "status": "skipped",
+        "reason": "no_forecast",
+        "input_reason": "no_forecast",
+    }
+    assert shadow._skip_streak == 1
+    assert delays == [ems_runner.SKIP_RETRY_SECONDS] == [30]
+
+
+def test_no_prices_skip_keeps_the_retry_and_streak(monkeypatch):
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    delays = []
+    monkeypatch.setattr(
+        ems_runner,
+        "async_call_later",
+        lambda hass, delay, action: delays.append(delay) or (lambda: None),
+    )
+    asyncio.run(shadow.async_run(coord, NOW, _no_prices_view()))
+    assert shadow._skip_streak == 1
+    assert delays == [30]
 
 
 def test_skipped_round_after_a_plan_round_clears_the_ev_plan():

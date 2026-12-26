@@ -472,6 +472,7 @@ from .ems_bridge import (
     MAX_STEPS,
     MAX_STEPS_EXTENDED,
     MIN_STEPS,
+    NO_PRICES,
     OK,
     STEP_H,
     WEAR_APPLY_RAISE,
@@ -4303,6 +4304,9 @@ class ShadowRunner:
                 "reason": skip_reason,
                 "input_reason": skip_reason,
             }
+            if skip_reason == NO_PRICES:
+                # Links the skip to the price state shown by ``price_source``.
+                self.last_failure["price_state"] = "none"
             if self._skip_streak < SKIP_ERROR_ROUNDS:
                 self._schedule_retry(coordinator, SKIP_RETRY_SECONDS)
             self.ev_reason = None
