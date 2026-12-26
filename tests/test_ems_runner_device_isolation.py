@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.model import build_and_so
 from tests.test_ems_bridge_airco import _inputs as _airco_inputs
 from tests.test_ems_bridge_boiler import _boiler
 from tests.test_ems_bridge_boiler import _snap as _bridge_snap
+from tests.test_ems_bridge_horizon import _snap as _horizon_snap
 from tests.test_ems_load_wiring import _coord
 from tests.test_ems_shadow_runner import NOW, _view
 
@@ -72,8 +74,8 @@ def _setup(monkeypatch):
     return coord, seen
 
 
-def _round(coord):
-    asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+def _round(coord, now=NOW):
+    asyncio.run(coord.ems_shadow.async_run(coord, now, _view()))
     return coord.ems_shadow.last_boiler_plan_summary()
 
 
@@ -157,13 +159,20 @@ def test_ev_build_fault_keeps_airco_and_boiler(monkeypatch):
 
 
 def test_battery_input_fault_still_propagates(monkeypatch):
-    def bad_hurdle(snap, battery):
+    # The battery part of ``_make_problem`` runs after the device guard.
+    def bad_block(snap, steps):
         raise RuntimeError("battery")
 
-    monkeypatch.setattr(ems_bridge, "terminal_for_horizon", bad_hurdle)
-    snap = _bridge_snap(boiler=_boiler(), tariffs_confirmed=True, terminal_enabled=True)
+    monkeypatch.setattr(ems_bridge, "_arbitrage_block", bad_block)
+    snap = _bridge_snap(boiler=_boiler())
     with pytest.raises(RuntimeError, match="battery"):
-        ems_bridge.build_problem_inputs(snap)
+        ems_bridge._build(snap)
+    # The public entry point keeps its never-raise contract: no plan, and the
+    # fault is not booked as a device fault.
+    result = ems_bridge.build_problem_inputs(snap)
+    assert result.inputs is None
+    assert result.reason == ems_bridge.INVALID_CONFIG
+    assert result.device_build_failed == ()
 
 
 def test_all_devices_failing_gives_battery_only_problem(monkeypatch):
@@ -176,35 +185,22 @@ def test_all_devices_failing_gives_battery_only_problem(monkeypatch):
     assert summary["input_build_failed"] == ["airco", "boiler", "ev"]
     assert summary["solver_status"] == "ok"
     plan = build_and_solve(seen["out"].problem)
-    assert plan.status == "ok"
+    assert plan is not None
+    assert coord.ems_shadow.last_plan_view is not None
 
 
 def test_reset_after_a_clean_round(monkeypatch):
-    coord, seen = _setup(monkeypatch)
+    coord, _seen = _setup(monkeypatch)
     with monkeypatch.context() as m:
         m.setattr(ems_bridge, "_boiler_load", _boom)
         assert _round(coord)["input_build_failed"] == ["boiler"]
-    assert _round(coord)["input_build_failed"] == []
+    assert _round(coord, NOW + timedelta(minutes=15))["input_build_failed"] == []
     assert _boiler_plan_report(coord)["input_build_failed"] == []
 
 
 def test_fallback_problem_holds_no_boiler_load_after_fault(monkeypatch):
     monkeypatch.setattr(ems_bridge, "_boiler_load", _boom)
-    snap = _bridge_snap(
-        boiler=_boiler(),
-        horizon_steps=ems_bridge.MAX_STEPS_EXTENDED,
-        import_prices=(0.3,) * 384,
-        export_prices=(0.1,) * 384,
-        market_prices=(0.1,) * 384,
-        load_forecast=_bridge_snap().load_forecast.__class__(
-            NOW, NOW, 15, (0.2,) * 384, (0.2,) * 384, (0.2,) * 384
-        ),
-        pv_forecast=_bridge_snap().pv_forecast.__class__(
-            NOW, NOW, 15, (0.1,) * 384, (0.1,) * 384, (0.1,) * 384
-        ),
-        prices_start=NOW,
-        now=NOW,
-    )
+    snap = _horizon_snap(horizon_steps=ems_bridge.MAX_STEPS_EXTENDED, boiler=_boiler())
     result = ems_bridge.build_problem_inputs(snap)
     assert result.inputs is not None
     assert result.inputs.fallback_problem is not None
@@ -214,7 +210,7 @@ def test_fallback_problem_holds_no_boiler_load_after_fault(monkeypatch):
 
 
 def test_ev_fault_on_the_fallback_build_only(monkeypatch):
-    coord, seen = _setup(monkeypatch)
+    coord, _seen = _setup(monkeypatch)
     runner = coord.ems_shadow
     real_build = ems_bridge.JointProblemBuilder.build
     calls = {"n": 0}

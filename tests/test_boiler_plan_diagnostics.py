@@ -281,6 +281,7 @@ def test_boiler_dropped_keeps_solver_failed_and_exposes_the_marker() -> None:
     assert block["boiler_dropped_reason"] is None
     assert block["dropped_devices"] == []
     assert block["dropped_reasons"] == {}
+    assert block["input_build_failed"] == []
 
     coord.ems_shadow._note_boiler_plan(
         NOW,
@@ -300,6 +301,8 @@ def test_boiler_dropped_keeps_solver_failed_and_exposes_the_marker() -> None:
     block = _boiler_plan_report(coord)
     assert block["dropped_devices"] == ["boiler", "airco"]
     assert block["dropped_reasons"]["airco"] == "airco_infeasible"
+    assert block["input_build_failed"] == []
+
     assert block["reason"] == "solver_failed"
     assert block["solver_status"] == "infeasible"
     assert block["boiler_dropped"] is True
@@ -313,3 +316,23 @@ def test_plan_report_still_carries_peak_cap_dropped_reason() -> None:
     assert _boiler_plan_report(coord)["element_peak_cap_dropped_reason"] == (
         "legionella_unreachable"
     )
+
+
+def test_input_build_failed_is_a_serialisable_copy_of_the_summary_list() -> None:
+    import json
+
+    coord = _coord(SIGNAL, boiler=None)
+    assert _boiler_plan_report(coord)["input_build_failed"] == []
+    runner = coord.ems_shadow
+    runner._ev_build_failed = True
+    runner._bridge_build_failed = ("boiler",)
+    runner._note_boiler_plan(
+        NOW,
+        SimpleNamespace(problem=SimpleNamespace(step_h=0.25)),
+        SimpleNamespace(status="ok", plan=_plan(96, None)),
+    )
+    block = _boiler_plan_report(coord)
+    assert block["input_build_failed"] == ["boiler", "ev"]
+    block["input_build_failed"].append("x")
+    assert _boiler_plan_report(coord)["input_build_failed"] == ["boiler", "ev"]
+    json.dumps(block["input_build_failed"])
