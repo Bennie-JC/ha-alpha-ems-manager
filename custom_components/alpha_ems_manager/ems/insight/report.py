@@ -347,6 +347,12 @@ def _price_fill(fill: Any) -> dict[str, Any]:
         "forecast_mode": _enum(get("forecast_mode"), FORECAST_MODES),
         "forecast_history_days": _count(get("forecast_history_days")),
         "forecast_quality": _enum(get("forecast_quality"), FORECAST_QUALITIES),
+        "prices_estimated": (
+            get("prices_estimated")
+            if isinstance(get("prices_estimated"), bool)
+            else None
+        ),
+        "first_estimated_start": _iso(get("first_estimated_start")),
     }
 
 

@@ -6004,3 +6004,21 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
     assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}
     # The shadow never supplies the pre-pass record.
     assert block["lp_constraint"]["solves"] == 0
+
+
+async def test_insight_price_fill_carries_the_estimated_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The whitelisted price_fill block exposes the estimated-price markers."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.price_fill = {
+        "filled_quarters": 4,
+        "total_quarters": 10,
+        "source": "local_forecast",
+        "prices_estimated": True,
+        "first_estimated_start": "2027-01-05T10:00:00+00:00",
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["price_fill"]
+    assert block["prices_estimated"] is True
+    assert block["first_estimated_start"] == "2027-01-05T10:00:00+00:00"

@@ -192,6 +192,8 @@ def test_runner_reports_price_fill_counts_and_enum(monkeypatch):
     assert fill["filled_quarters"] == MAX_STEPS - 20
     assert fill["total_quarters"] == MAX_STEPS
     assert fill["source"] == "local_forecast"
+    assert fill["prices_estimated"] is True
+    assert fill["first_estimated_start"] == (FIRST + STEP * 20).isoformat()
     assert fill["forecast_first_start"] == (FIRST + STEP * 20).isoformat()
     assert fill["forecast_last_start"] == (FIRST + STEP * (MAX_STEPS - 1)).isoformat()
     assert fill["supplier_series_end"] == (FIRST + STEP * 20).isoformat()
@@ -203,6 +205,8 @@ def test_runner_reports_price_fill_counts_and_enum(monkeypatch):
         "total_quarters": 20,
     }
     assert runner.price_fill["source"] == "supplier"
+    assert runner.price_fill["prices_estimated"] is False
+    assert runner.price_fill["first_estimated_start"] is None
     assert runner.price_fill["forecast_first_start"] is None
     assert runner.price_fill["forecast_last_start"] is None
     assert runner.price_fill["filled_with_published_market"] == 0

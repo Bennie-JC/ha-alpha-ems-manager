@@ -4275,6 +4275,11 @@ class ShadowRunner:
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
             **_fill_record(snapshot),
         }
+        # Estimated = locally forecast quarters in the horizon (requirement 3).
+        self.price_fill["prices_estimated"] = filled > 0
+        self.price_fill["first_estimated_start"] = (
+            self.price_fill.get("forecast_first_start") if filled > 0 else None
+        )
         self.input_guard = input_guard(snapshot)
         self.tariff_assessment = TariffAssessment(
             getattr(snapshot, "tariffs_confirmed", False),
