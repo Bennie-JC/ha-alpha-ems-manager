@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.104]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.104.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.104.md). Published as a full release (Latest) with `prerelease` set to false.
+
+### Changed
+
+- Reserve: the hold write gate resolves the benefit from the explanation, then the holding figure, and skips the write when it is unknown (fail-closed) (#4060).
+- Reserve: the hold label and the reserve-holds check compare the register read-back with floor(SoC) (#4061).
+- Reserve: `next_action` and `next_planned_action` use one shared held-at-reserve decision (#4064).
+- Finance: purchase value and stored value follow one valuation rule, shown in diagnostics (#4070).
+- Insight: the finance-day efficiency source is sealed from the key the settlement actually emits (#4075).
+- Reserve recovery ignores a sub-1-point shortfall that is only the rounding gap above the device stop level (#4122).
+- EV: `awaiting_authorization` is shown as its own state, not as fault (#4098); Charge now reports `authorization_required` instead of `takeover_failed` at the deadline (#4103).
+- EV: `ev_required_energy_kwh` is an optional fallback, hidden when an EV SoC sensor is linked (#4101).
+- EV shadow: the charge is planned while the charger reports `awaiting_authorization` (#4096); the real EV reason is reported beside `no_ev_spec` (#4099); the side plan replans when a new SoC changes the energy need (#4102).
+- Economic action sensor no longer announces "Finished" from a stale `stop_reason` of the previous campaign (#4128).
+- Price source cross-check fetches the second source once per newly stored day, so `last_plausibility` is not permanently unchecked (#4090).
+
+### Added
+
+- Diagnostics: new `practice_evidence` block with schema, documentation and hold events (#4062), plus planned discharge executed and charge confirmed by SoC change (#4063).
+- Savings sensors expose baseline, level, wear and stored-value inclusion (#4066).
+- Saving versus no battery and versus plain self-consumption are shown separately per scope, and the zero-line bridge is pinned (#4067).
+- Payback time with a seasonal correction as a separate attribute (#4068).
+- Diagnostics explain why `planned_net_cost_eur` stays null on sealed day rows (#4069).
+- Performance windows report which assumption field or tuple mismatch excludes each day (#4074).
+- Load forecast: gap breakdown of champion, legacy total and actual base load, with clamp and maturity counters (#4076).
+- Backtest scores the champion as issued against a base-load-native profile on stored days (#4077).
+- A base-load-native issued series is recorded in shadow inside the load alignment state, diagnostics only (#4078).
+- Double-count check names its rejection reasons and gives a labelled provisional verdict (#4079).
+- EV discovery suggests car charge limit, plug, SoC age and energy counter entities (#4097).
+- `ev_status` attributes expose the target SoC source and the need source (#4100).
+- Shadow quarter log: persistent per-quarter store and pure builder for EV, climate and boiler shadow rows (#4091).
+- EV shadow settlement uses the measured session charge also when the joint solve is skipped, and writes EV session rows in the shadow log (#4092).
+- Climate shadow settlement: measured airco energy and EUR per room, planned kW from the executed plan when planning is on (#4093).
+- Boiler settlement: diagnostics show why a finance day has no `boiler_settlement` and report it in `settlement_7d` (#4088).
+- Diagnostics `finance_days` report a missing day in the rows as a gap (#4131).
+- Reliability sensor and diagnostics confidence label the basis of both figures (#4129).
+
+### Documentation and tests
+
+- One financial comparison basis documented in `FINANCIAL_DEFINITIONS.md` (#4065).
+- A 2027 day-settlement test without netting, with grid and solar stock value and `sum_check` (#4071).
+- Day settlement across the 31-12 to 1-1 transition, where netting ends (#4072).
+- Supplier switch end-to-end test: the tariff gate follows a changed `supplier_id` across the five registry suppliers (#4089).
+
 ## [1.0.0-beta.103]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.103.md). Published as a full release (Latest) with the `release.yml` default.

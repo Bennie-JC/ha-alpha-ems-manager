@@ -14,11 +14,18 @@ from collections.abc import Iterable
 from typing import Any
 
 from ..discovery import own as _own
-from .const import CONF_EV_ENERGY_ADDED_ENTITY, CONF_EV_SOC_ENTITY, CONF_EV_STATE_ENTITY
+from .const import (
+    CONF_EV_CHARGE_LIMIT_ENTITY,
+    CONF_EV_ENERGY_ADDED_ENTITY,
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+)
 
 # Option keys that live in the integration ``const.py`` (not redefined here).
 _KEY_CHARGER = "ev_charger_entity"
 _KEY_POWER = "ev_power_entity"
+_KEY_PLUG = "ev_plug_entity"
+_KEY_SOC_AGE = "ev_soc_age_entity"
 
 #: A candidate must look like it belongs to a car or charger at all; otherwise a
 #: house battery or house load sensor would match on its device class alone.
@@ -27,8 +34,21 @@ _SOC_TOKENS = ("soc", "state_of_charge", "battery_level", "battery")
 _PLUG_TOKENS = ("plug", "cable", "connected")
 # A lifetime counter survives a session; a per-session counter resets.
 _LIFETIME_TOKENS = ("total", "lifetime")
-_SESSION_TOKENS = ("session", "added", "charged")
+_SESSION_TOKENS = ("session", "sessie", "added", "charged")
 _STATE_TOKENS = ("status", "state", "charging")
+# The car's own charge limit (a number or sensor in %).
+_LIMIT_TOKENS = ("charge_target", "charge_limit", "target_state_of_charge")
+_PLUG_STATE_TOKENS = ("plug_state",)
+_SOC_AGE_TOKENS = ("vehicle_data_age", "soc_age")
+_SESSION_ENERGY_TOKENS = ("sessie_energie", "session_energy", "energy_session")
+#: Phrases specific enough to pass the car/charger gate without an EV token
+#: (a car integration names its entities after the car, not "ev").
+_STRONG_TOKENS = (
+    *_LIMIT_TOKENS,
+    *_PLUG_STATE_TOKENS,
+    *_SOC_AGE_TOKENS,
+    *_SESSION_ENERGY_TOKENS,
+)
 
 
 def _tokens(entity_id: str, name: str) -> list[str]:
@@ -47,13 +67,24 @@ def _score(domain: str, attrs: dict[str, Any], tokens: list[str]) -> dict[str, i
     dc = str(attrs.get("device_class") or "").lower()
     unit = str(attrs.get("unit_of_measurement") or "")
     scores: dict[str, int] = {}
+    limit = _has(tokens, _LIMIT_TOKENS)
+    if limit and domain in ("number", "sensor"):
+        scores[CONF_EV_CHARGE_LIMIT_ENTITY] = 4 + (2 if unit == "%" else 0)
+        return scores
     if domain == "binary_sensor":
         s = (3 if dc in ("plug", "connectivity") else 0) + (
             2 if _has(tokens, _PLUG_TOKENS) else 0
         )
         if s:
             scores[_KEY_CHARGER] = s
+        if _has(tokens, _PLUG_STATE_TOKENS):
+            scores[_KEY_PLUG] = 4 + (2 if dc == "plug" else 0)
     elif domain == "sensor":
+        if _has(tokens, _SOC_AGE_TOKENS):
+            scores[_KEY_SOC_AGE] = 4
+            return scores
+        if _has(tokens, _PLUG_STATE_TOKENS):
+            scores[_KEY_PLUG] = 4
         if unit == "%" or dc == "battery":
             s = (2 if dc == "battery" else 0) + (2 if unit == "%" else 0)
             if _has(tokens, _SOC_TOKENS):
@@ -66,7 +97,9 @@ def _score(domain: str, attrs: dict[str, Any], tokens: list[str]) -> dict[str, i
                 tokens, _LIFETIME_TOKENS
             ):
                 bonus += 2
-            if _has(tokens, _SESSION_TOKENS):
+            if _has(tokens, _SESSION_ENERGY_TOKENS):
+                bonus += 2
+            elif _has(tokens, _SESSION_TOKENS):
                 bonus -= 2
             scores[CONF_EV_ENERGY_ADDED_ENTITY] = (
                 (2 if dc == "energy" else 0) + 2 + bonus
@@ -95,7 +128,7 @@ def suggest_ev_entities(
         attrs = getattr(state, "attributes", None) or {}
         name = str(attrs.get("friendly_name") or "")
         tokens = _tokens(entity_id, name)
-        if not _has(tokens, _EV_TOKENS):
+        if not (_has(tokens, _EV_TOKENS) or _has(tokens, _STRONG_TOKENS)):
             continue
         for key, score in _score(entity_id.split(".", 1)[0], attrs, tokens).items():
             # Ties keep the first (lowest entity id after sorting) for stability.

@@ -23,7 +23,17 @@ def _decision(hold_reason=HOLD_NOT_EXECUTABLE) -> QuarterDecision:
     )
 
 
-@pytest.mark.parametrize(("readback", "soc"), [(50.0, 50.0), (60.0, 50.0)])
+@pytest.mark.parametrize(
+    ("readback", "soc"),
+    [
+        (50.0, 50.0),
+        (60.0, 50.0),
+        (46.0, 46.0),
+        (46.0, 46.4),
+        (46.0, 46.99),
+        (47.0, 46.4),
+    ],
+)
 def test_reserve_at_or_above_soc_is_labelled(readback, soc):
     label = effective_hold_label(HOLD_NOT_EXECUTABLE, readback, soc)
     assert label == "hold_by_reserve"
@@ -34,6 +44,7 @@ def test_reserve_at_or_above_soc_is_labelled(readback, soc):
     ("hold_reason", "readback", "soc"),
     [
         (HOLD_NOT_EXECUTABLE, 40.0, 50.0),
+        (HOLD_NOT_EXECUTABLE, 45.0, 46.4),
         (HOLD_NOT_EXECUTABLE, None, 50.0),
         (HOLD_NOT_EXECUTABLE, 50.0, None),
         (None, 50.0, 50.0),

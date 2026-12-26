@@ -14,6 +14,7 @@ from math import isfinite
 from statistics import median
 from typing import Any
 
+from ...ems_history import ISSUED_CAP
 from ...metrics import window_from_summaries
 from .error_trend import LOAD_CHAMPION_ID, ErrorTrend
 
@@ -29,6 +30,13 @@ DOUBLE_COUNT_RATIO_CENTRE = 1.0
 DOUBLE_COUNT_TOLERANCE = 0.05
 #: Fewest days with a ratio before the double-count check gives a verdict.
 DOUBLE_COUNT_MIN_DAYS = 3
+#: Reasons a closed day gives no ratio (ties resolve in this order).
+REJECTION_REASONS = (
+    "no_actual",
+    "no_plan",
+    "immature_addback",
+    "non_positive_denominator",
+)
 #: Fewest quarters, on a 96-quarter day, that LP and realised load must both
 #: cover before an alignment day counts (a restart gap may drop the rest).
 ALIGNMENT_MIN_COVERAGE_QUARTERS = 88
@@ -169,6 +177,7 @@ def double_count_verdict(
     rows: Iterable[Mapping[str, Any]],
     tolerance: float = DOUBLE_COUNT_TOLERANCE,
     min_days: int = DOUBLE_COUNT_MIN_DAYS,
+    rejections: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Summarise ``lp_over_actual_plus_addback`` of the alignment rows.
 
@@ -176,7 +185,17 @@ def double_count_verdict(
     median ratio lies outside ``1.0 +/- tolerance``. Rows without a usable
     ratio do not count. The mean is reported but the verdict uses the median,
     so one outlier day cannot flip it. Pure and read-only.
+
+    ``rejections`` (closed days without a usable ratio, one ``reason`` each)
+    only fill ``rejections`` and ``dominant_rejection``. With 1 to
+    ``min_days - 1`` valid days ``provisional_verdict`` gives the same median
+    reading, labelled provisional; ``verdict`` and ``reason`` never change.
     """
+    counts = dict.fromkeys(REJECTION_REASONS, 0)
+    for item in rejections or ():
+        reason = item.get("reason") if hasattr(item, "get") else None
+        if reason in counts:
+            counts[reason] += 1
     listed = list(rows)
     ratios: list[float] = []
     for row in listed:
@@ -193,9 +212,21 @@ def double_count_verdict(
         "ratio_mean": None,
         "ratio_median": None,
         "tolerance": {"centre": DOUBLE_COUNT_RATIO_CENTRE, "plus_minus": tolerance},
+        "days_needed": min_days,
+        "rejections": counts,
+        "dominant_rejection": (
+            max(counts, key=counts.__getitem__) if any(counts.values()) else None
+        ),
+        "provisional_verdict": None,
         "verdict": "unknown",
         "reason": "insufficient_days",
     }
+    if ratios and len(ratios) < max(1, min_days):
+        out["provisional_verdict"] = (
+            "suspect"
+            if abs(median(ratios) - DOUBLE_COUNT_RATIO_CENTRE) > tolerance
+            else "consistent"
+        )
     if len(ratios) < max(1, min_days):
         return out
     mid = median(ratios)
@@ -208,3 +239,109 @@ def double_count_verdict(
         out["verdict"] = "consistent"
         out["reason"] = "median_ratio_within_tolerance"
     return out
+
+
+#: Retention of the per-quarter series: the in-memory champion store.
+GAP_RETENTION = "in_memory_capped"
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if isfinite(value) else None
+
+
+SHADOW_MAX_ROWS = 7
+
+
+def _series_figures(pairs: list[tuple[float, float]]) -> dict[str, Any]:
+    """``days``, pooled ``bias_pct`` and ``mae_kwh_per_day`` of (forecast, actual)."""
+    actual = sum(a for _, a in pairs)
+    error = sum(f - a for f, a in pairs)
+    return {
+        "days": len(pairs),
+        "bias_pct": round(100 * error / actual, 2) if pairs and actual > 0 else None,
+        "mae_kwh_per_day": (
+            round(sum(abs(f - a) for f, a in pairs) / len(pairs), 4) if pairs else None
+        ),
+    }
+
+
+def build_shadow_base_native(
+    alignment_rows: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Base-load-native shadow series against the champion (observe-only).
+
+    Uses at most the last ``SHADOW_MAX_ROWS`` alignment rows that carry a shadow
+    value; the champion's figures come from the same rows (where it has one).
+    """
+    rows = []
+    for row in alignment_rows:
+        shadow = _num(row.get("shadow_base_native_kwh"))
+        actual = _num(row.get("actual_base_kwh"))
+        if shadow is not None and actual is not None:
+            rows.append((shadow, actual, _num(row.get("champion_kwh"))))
+    rows = rows[-SHADOW_MAX_ROWS:]
+    out = _series_figures([(s, a) for s, a, _ in rows])
+    out["champion"] = _series_figures([(c, a) for _, a, c in rows if c is not None])
+    return out
+
+
+def build_gap_breakdown(
+    alignment_rows: Iterable[Mapping[str, Any]],
+    champion: Mapping[Any, float],
+    legacy: Mapping[Any, float],
+    learner_stats: Mapping[str, int] | None,
+    house_bias_pct: float | None = None,
+) -> dict[str, Any]:
+    """Gap between champion, legacy total and actual base load (observe-only).
+
+    Pure: reads copies of its inputs. ``per_quarter`` holds the quarters still
+    in memory; actuals exist only per day, in the alignment rows.
+    """
+    per_quarter = [
+        {
+            "quarter_utc": key.isoformat() if hasattr(key, "isoformat") else str(key),
+            "champion_kwh": round(float(champion[key]), 4) if key in champion else None,
+            "legacy_total_kwh": round(float(legacy[key]), 4) if key in legacy else None,
+        }
+        for key in sorted(set(champion) | set(legacy), key=str)
+    ]
+    per_day: list[dict[str, Any]] = []
+    skipped_total = 0
+    biases: list[float] = []
+    for row in alignment_rows:
+        expected, seen = _num(row.get("n_expected")), _num(row.get("n_quarters"))
+        skipped = (
+            int(expected - seen) if expected is not None and seen is not None else None
+        )
+        skipped_total += skipped or 0
+        bias = _num(row.get("bias_pct"))
+        if bias is not None:
+            biases.append(bias)
+        per_day.append(
+            {
+                "day": row.get("day"),
+                "champion_kwh": row.get("champion_kwh"),
+                "lp_load_kwh": row.get("lp_load_kwh"),
+                "addback_kwh": row.get("addback_kwh"),
+                "actual_base_kwh": row.get("actual_base_kwh"),
+                "bias_pct": row.get("bias_pct"),
+                "quarters_skipped": skipped,
+            }
+        )
+    delta = None
+    house = _num(house_bias_pct)
+    if biases and house is not None:
+        delta = round(sum(biases) / len(biases) - house, 2)
+    return {
+        "retention": GAP_RETENTION,
+        "retention_cap_quarters": ISSUED_CAP,
+        "per_quarter": per_quarter,
+        "per_day": per_day,
+        "counters": {
+            **dict(learner_stats or {}),
+            "quarters_skipped_total": skipped_total,
+        },
+        "delta_pct_points": delta,
+    }

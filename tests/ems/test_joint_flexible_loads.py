@@ -474,6 +474,7 @@ def _runner_problem(runner_mod, options, monkeypatch, reserve):
             spec=ev,
             reason=None,
             source="soc",
+            target_source=None,
             power_cap_source=None,
             power_cap_w=None,
             window_source="none",

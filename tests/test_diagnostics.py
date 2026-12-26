@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.backup_reserve import (
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.forecast.backtest import REASON_FEW_DAYS
 
 from .conftest import BATTERY_POWER, GRID_POWER, HOUSE_LOAD
 
@@ -43,6 +44,7 @@ async def test_diagnostics_report_every_documented_section(
         "ems_shadow",
         "ev_sessions",
         "climate_rooms",
+        "shadow_log",
         "ev_write",
         "entry",
         "options",
@@ -153,6 +155,8 @@ async def test_diagnostics_report_every_documented_section(
         "register_probe",
         # Managed backup reserve writer: intent and counters (disabled, no write).
         "backup_reserve",
+        # Proven practice events, observe only (P-2017/P-2018).
+        "practice_evidence",
     }
 
 
@@ -1079,6 +1083,7 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "missed",
         "price_fill",
         "curtailment",
+        "valuation_basis",
         "weekly_ledger",
         "year_totals",
         "netting_headroom",
@@ -1087,6 +1092,13 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "trading_gain_vs_self_consumption_eur",
         "trading_gain_explanation",
     }
+    basis = insight["valuation_basis"]
+    assert basis["figures"]["net_result_eur"] == "stored_value_rate"
+    assert basis["figures"]["grid_bucket_value_eur"] == "inventory_average_cost"
+    assert basis["authoritative_for_realised"] == "stored_value_rate"
+    assert basis["inventory_in_realised_sum"] is False
+    assert basis["conversion_loss_counted_once"] is True
+    assert basis["wear_counted_once"] is True
     assert insight["weather_quality"] is None
     assert insight["trading_gain_vs_self_consumption_eur"] is None
     assert insight["trading_gain_explanation"]["unit"] == "EUR"
@@ -1492,6 +1504,11 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
     for key, value in {**entry.data, **entry.options}.items():
         if isinstance(value, str):
             allowed[f"options.{key}"] = {value}
+    # Documented: the backtest comparison reason is a fixed code constant that
+    # happens to contain a digit run ("fewer_than_14_scored_days").
+    allowed["forecast_history.provenance.load_backtest.comparison.reason"] = {
+        REASON_FEW_DAYS
+    }
     # Documented: the sourced warranty terms of the wear resolver cite the public
     # vendor warranty document (a constant of the code base, not user data).
     for name, term in const.WARRANTY_TERMS.items():
@@ -2031,6 +2048,31 @@ def test_climate_rooms_planning_off_three_legacy_units() -> None:
     json.dumps(rooms)
 
 
+def test_climate_rooms_settlement_7d_planning_off_and_no_meter() -> None:
+    """#4093: every room reports settlement_7d; unknown values are None, never 0."""
+    coord = _room_coordinator(
+        [_shadow(f"r{i}", reason="planning_off") for i in range(3)]
+    )
+    coord.entry = SimpleNamespace(data={}, options={})
+    rooms = diagnostics_module._climate_rooms_report(coord)
+    for entry in rooms:
+        settle = entry["settlement_7d"]
+        assert tuple(settle) == (
+            "planned_kwh",
+            "measured_kwh",
+            "planned_eur",
+            "measured_eur",
+            "delta_eur",
+            "days_with_coverage",
+            "reasons",
+        )
+        assert settle["planned_kwh"] is None and settle["measured_kwh"] is None
+        assert settle["days_with_coverage"] == 0
+        assert "planning_off" in settle["reasons"]
+        assert "no_energy_meter" in settle["reasons"]
+    json.dumps(rooms)
+
+
 def test_climate_rooms_blocker_names_block_reason_and_unreadable() -> None:
     """AC-3: an active room block, an unreadable room and stage/control states."""
     from custom_components.alpha_ems_manager.ems.execution.room_block import (
@@ -2090,6 +2132,7 @@ def test_climate_room_keys_are_documented() -> None:
         "planned_kw",
         "would_write",
         "writes_sent",
+        "settlement_7d",
     )
     assert "`climate_rooms`" in text
     assert not [k for k in diagnostics_module.CLIMATE_ROOM_KEYS if f"`{k}`" not in text]
@@ -4822,9 +4865,12 @@ def test_diagnostics_finance_days_rows() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
+        "planned_cost_by_day",
+        "planned_cost_reason_counts",
     }
     assert block["baseline_meter_basis_by_day"] == {}
     assert set(block["return_levels"]) == {"day", "last_7_days", "month"}
@@ -4859,10 +4905,27 @@ def test_diagnostics_savings_definitions_block_key_set() -> None:
         "return_levels_month_realised_saving",
         "finance_days_month_net_result",
     }
-    for entry in block["figures"].values():
-        assert set(entry) == {"level", "days", "window", "value"}
+    basis_keys = {"baseline", "wear_included", "stored_value_included"}
+    for name, entry in block["figures"].items():
+        has_basis = name.startswith(("sensor_savings_", "return_levels_"))
+        want = {"level", "days", "window", "value"} | (
+            basis_keys if has_basis else set()
+        )
+        assert set(entry) == want
         assert entry["level"] in block["levels"]
     figures = block["figures"]
+    no_bat = figures["sensor_savings_vs_no_battery"]
+    assert (no_bat["baseline"], no_bat["wear_included"]) == ("no_battery", False)
+    assert no_bat["stored_value_included"] is False
+    for scope in ("day", "last_7_days", "month"):
+        rl = figures[f"return_levels_{scope}_realised_saving"]
+        assert rl["level"] == "realised_cash"
+        assert rl["wear_included"] is True and rl["stored_value_included"] is True
+        assert rl["baseline"] == "plain_self_consumption"
+        assert rl["baseline"] != no_bat["baseline"]
+    assert figures["sensor_savings_vs_self_consumption"]["baseline"] == (
+        "plain_self_consumption"
+    )
     assert figures["sensor_net_return_after_wear"]["level"] == "after_wear"
     assert figures["return_levels_day_realised_saving"]["window"] == (
         "2027-01-05/2027-01-05"
@@ -5032,9 +5095,12 @@ def test_diagnostics_finance_days_lists_the_new_row_fields() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
+        "planned_cost_by_day",
+        "planned_cost_reason_counts",
     }
 
 
@@ -5154,9 +5220,12 @@ def test_diagnostics_finance_days_sealed_unchanged_by_unsealed_detail() -> None:
         "aggregates",
         "reason",
         "seal_gap_days",
+        "missing_days",
         "baseline_meter_basis_by_day",
         "return_levels",
         "recurring_faults",
+        "planned_cost_by_day",
+        "planned_cost_reason_counts",
     }
 
 
@@ -5401,7 +5470,16 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "hold_settlement",
             "cycles",
             "ev_sessions",
+            "exclusion_causes",
+            "reason_detail",
         } <= set(window)
+        assert set(window["exclusion_causes"]) == {
+            "missing_wear_rate_eur_per_dc_kwh",
+            "missing_stored_value_rate_eur_kwh",
+            "missing_efficiency_source",
+            "tuple_mismatch_days",
+            "days_short_of_min",
+        }
         assert len(window["kpis"]) == 10
         assert window["kpis"]["plan_execution_deviation"]["reason"] == (
             "not_recorded_per_day"
@@ -5657,3 +5735,43 @@ async def test_diagnostics_quarter_decision_shows_effective_hold(
         coordinator.backup_reserve = real
     assert payload["quarter_decision"]["effective_hold"] == expected
     assert payload["quarter_decision"]["action"] == "hold"
+
+
+async def test_shadow_log_block_shape_in_report(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-5 through the real report: summary keys, empty log, serialisable."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["shadow_log"]
+    assert {"entries", "days_covered", "unknown", "retention_days_effective"} <= set(
+        block
+    )
+    assert block["entries"] == 0 and block["unknown"] == {}
+    assert block["retention_days_effective"] == 14
+    json.dumps(block)
+
+
+def test_diagnostics_finance_days_missing_days() -> None:
+    """A calendar day without a row between first and last is listed."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _missing_finance_days,
+    )
+
+    def block(days):
+        rows = [_finance_row(d, "v1", 1.0) for d in days]
+        return _finance_days_block(
+            SimpleNamespace(finance_day_store=_FakeFinanceStore(rows))
+        )
+
+    gap = block(["2026-12-01", "2026-12-02", "2026-12-04"])
+    assert gap["missing_days"] == ["2026-12-03"]
+    assert gap["seal_gap_days"] == []
+    assert block(["2026-12-01", "2026-12-02"])["missing_days"] == []
+    assert block(["2026-12-01"])["missing_days"] == []
+    empty = block([])
+    assert empty["missing_days"] == []
+    assert empty["reason"] == "no sealed finance days stored yet"
+    assert _missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []

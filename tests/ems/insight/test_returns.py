@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -173,3 +173,76 @@ def test_reason_values_match_const_catalogue():
 
     assert reasons.REASON_NO_INVESTMENT == ROI_UNAVAILABLE_NO_INVESTMENT
     assert reasons.REASON_NO_REALISED_BENEFIT == ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT
+
+
+def _dates(start: date, days: int) -> list[date]:
+    return [start + timedelta(days=i) for i in range(days)]
+
+
+WINTER = _dates(date(2026, 12, 1), 90)  # Dec, Jan, Feb
+SUMMER = _dates(date(2026, 6, 1), 92)  # Jun, Jul, Aug
+
+
+def test_seasonal_profile_sums_to_one_and_has_twelve_months():
+    assert len(returns.SEASONAL_PV_YIELD_SHARE) == 12
+    assert sum(returns.SEASONAL_PV_YIELD_SHARE) == pytest.approx(1.0)
+
+
+def test_seasonal_payback_summer_factor_below_one_is_longer_than_plain():
+    # AC-3 literal: factor < 1 for the observed months -> longer than plain.
+    plain = returns.payback_time(5000.0, 100.0, 2.0, len(SUMMER))
+    seasonal = returns.payback_seasonal(5000.0, 100.0, 2.0, len(SUMMER), SUMMER)
+    assert seasonal.basis["factor"] < 1.0
+    assert seasonal.value > plain.value
+    assert seasonal.value == pytest.approx(plain.value / seasonal.basis["factor"])
+
+
+def test_seasonal_payback_winter_only_factor_above_one_is_shorter_than_plain():
+    # The realistic case for winter-only data: low PV share -> factor > 1 ->
+    # the trailing mean is scaled up and the seasonal payback is shorter.
+    plain = returns.payback_time(5000.0, 100.0, 2.0, len(WINTER))
+    seasonal = returns.payback_seasonal(5000.0, 100.0, 2.0, len(WINTER), WINTER)
+    assert seasonal.basis["factor"] > 1.0
+    assert 0 < seasonal.value < plain.value
+
+
+def test_seasonal_payback_basis_names_source_label_and_coverage():
+    # AC-5
+    b = returns.payback_seasonal(5000.0, 100.0, 2.0, len(WINTER), WINTER).basis
+    assert b["factor_source"] == "static_pv_yield_profile"
+    assert b["label"] == "estimate"
+    assert b["months_covered"] == 3
+    assert b["days_covered"] == 90
+    assert b["months_needed"] == returns.SEASONAL_MIN_MONTHS
+
+
+def test_seasonal_payback_needs_enough_months_else_reason():
+    # AC-2: 60 days in two months -> no number, a catalogue reason.
+    two = _dates(date(2026, 1, 1), 59)
+    r = returns.payback_seasonal(5000.0, 100.0, 2.0, len(two), two)
+    assert r.value is None and r.reason == "insufficient_history"
+    assert r.basis["months_covered"] == 2 and r.basis["factor"] is None
+    # Months with fewer than the minimum days do not count.
+    thin = _dates(date(2026, 1, 20), 40)  # 12 + 28 days in Jan, Feb: 2 months
+    assert returns.payback_seasonal(5000.0, 100.0, 2.0, 40, thin).value is None
+    assert returns.payback_seasonal(5000.0, 100.0, 2.0, 40, []).value is None
+
+
+def test_seasonal_payback_carries_the_plain_reasons():
+    none = returns.payback_seasonal(None, 100.0, 2.0, 90, WINTER)
+    assert none.reason == ROI_UNAVAILABLE_NO_INVESTMENT
+    few = returns.payback_seasonal(5000.0, 100.0, 2.0, 5, WINTER)
+    assert few.reason == "insufficient_history"
+    nobenefit = returns.payback_seasonal(5000.0, 100.0, 0.0, 90, WINTER)
+    assert nobenefit.reason == ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT
+    done = returns.payback_seasonal(1000.0, 1500.0, 2.0, 90, WINTER)
+    assert done.value == 0.0 and done.basis["recovered"] is True
+
+
+def test_plain_payback_is_unchanged_by_the_seasonal_estimate():
+    # AC-1: payback_days of a device return stays open / trailing mean.
+    kw = {"investment_eur": 1000.0, "invested_on": D0, "as_of": D0, "period_days": MIN}
+    a = returns.device_return("battery", NET, window_dates=WINTER[:MIN], **kw)
+    b = returns.device_return("battery", NET, **kw)
+    assert a.payback_days.value == b.payback_days.value
+    assert a.payback_days.basis == {"recovered": False}

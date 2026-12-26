@@ -656,6 +656,12 @@ async def test_diagnostics_load_forecast_metric_is_wired_and_read_only(
     w = block["windows"]["7"]
     assert (w["bias_pct"], w["wape_pct"], w["status"]) == (4.0, 16.25, "known")
     assert block["cross_check"]["delta_pp"] == 1.5
+    gap = block["gap_breakdown"]
+    assert gap["retention"] == "in_memory_capped"
+    assert set(gap) >= {"per_quarter", "per_day", "counters", "delta_pct_points"}
+    assert gap["counters"]["buckets"] == 216
+    shadow = block["shadow_base_native"]
+    assert set(shadow) == {"days", "bias_pct", "mae_kwh_per_day", "champion"}
     assert coordinator.forecast_error_trend.to_dict() == trend_before
     assert coordinator.data is runner_before
 
@@ -677,7 +683,10 @@ async def test_diagnostics_double_count_check_uses_recorded_alignment_rows(
 
     report = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = report["load_double_count_check"]
-    assert block == double_count_verdict(rows)
+    assert block == double_count_verdict(
+        rows, rejections=learned.load_alignment_rejections(recorded)
+    )
+    assert block["days_needed"] == 3 and block["provisional_verdict"] is None
     assert block["days_valid"] == 3
     assert block["verdict"] in {"consistent", "suspect"}
     assert report["load_forecast_alignment"] == rows
@@ -1964,3 +1973,19 @@ async def test_diagnostics_windows_carry_ev_session_kpis(
     assert kpi["status"] == "known"
     assert kpi["value"] == pytest.approx(-0.2)
     assert kpi["n_days"] == 3
+
+
+def test_gap_per_quarter_is_bounded_to_the_newest_rows_with_a_total() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        GAP_PER_QUARTER_SHOWN,
+        _bound_gap_per_quarter,
+    )
+
+    rows = [{"quarter_utc": str(i)} for i in range(192)]
+    out = _bound_gap_per_quarter({"per_quarter": rows, "per_day": []})
+    assert out["per_quarter"] == rows[-GAP_PER_QUARTER_SHOWN:]
+    assert len(out["per_quarter"]) == 16
+    assert out["per_quarter_total"] == 192
+    assert out["per_day"] == []
+    assert len(rows) == 192  # the input is not mutated
+    assert _bound_gap_per_quarter({"per_quarter": []})["per_quarter_total"] == 0

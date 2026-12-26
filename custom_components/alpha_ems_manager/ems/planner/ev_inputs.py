@@ -131,6 +131,9 @@ class EvInputs:
     need_kwh_per_pct: float | None = None
     #: Where the target SoC came from (``ems.ev.const.TARGET_SOURCE_*``).
     target_source: str | None = None
+    #: The charger waits for authorization (only set when the spec was built
+    #: with ``plan_while_awaiting_authorization``); ``reason`` keeps its meaning.
+    awaiting_authorization: bool = False
 
 
 def resolve_target_soc(
@@ -338,8 +341,12 @@ def ev_spec_from_state(
     steps: int = 96,
     step_hours: float = 0.25,
     learned_kwh_per_pct: float | None = None,
+    plan_while_awaiting_authorization: bool = False,
 ) -> EvInputs:
     """Build the EV for this cycle, or ``None`` with the reason why not.
+
+    ``plan_while_awaiting_authorization`` (shadow only) builds the spec for a
+    connected car although the charger reports ``awaiting_authorization``.
 
     ``learned_kwh_per_pct`` (shadow only) replaces the battery and efficiency
     model of a SoC need.
@@ -350,7 +357,7 @@ def ev_spec_from_state(
         return EvInputs(None, REASON_STATE_UNKNOWN)
     if not state.connected:
         return EvInputs(None, REASON_NOT_CONNECTED)
-    if state.awaiting_authorization:
+    if state.awaiting_authorization and not plan_while_awaiting_authorization:
         return EvInputs(None, REASON_AWAITING_AUTHORIZATION)
     from ..ev.departure import next_departure
 
@@ -522,4 +529,5 @@ def ev_spec_from_state(
         window_source,
         per_pct,
         target_source if soft_mode else None,
+        awaiting_authorization=state.awaiting_authorization,
     )

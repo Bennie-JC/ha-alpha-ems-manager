@@ -25,6 +25,9 @@ from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.ems.ev.plan_view import (
     DECISION_REASONS as EV_DECISION_REASONS,
 )
+from custom_components.alpha_ems_manager.ems.ev.plan_view import (
+    STATUS_STATES as EV_STATUS_STATES,
+)
 from custom_components.alpha_ems_manager.steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
 )
@@ -750,6 +753,10 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
             if entity_id == "sensor.alpha_ems_ev_decision_reason" and key == "options":
                 # The enum's own state list, bounded by the fixed catalogue.
                 assert list(value) == list(EV_DECISION_REASONS)
+                continue
+            if entity_id == "sensor.alpha_ems_ev_status" and key == "options":
+                # The enum's own state list, bounded by the fixed catalogue.
+                assert list(value) == list(EV_STATUS_STATES)
                 continue
             if entity_id == "sensor.alpha_ems_steering_status" and key == "devices":
                 # One short entry per device kind (battery, EV, boiler, each

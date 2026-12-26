@@ -131,7 +131,11 @@ from .const import (
     canonical_reserve_reason,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
-from .easee_status import STATUS_CHARGING, read_easee_status
+from .easee_status import (
+    EASEE_STATUS_AWAITING_AUTHORIZATION,
+    STATUS_CHARGING,
+    read_easee_status,
+)
 from .easee_write import (
     EV_LIMIT_TOLERANCE_A,
     EV_TAKEOVER_CONFIRM_S,
@@ -180,8 +184,9 @@ from .ems.ev.health import assess_reading
 from .ems.ev.learn import learned_kwh_per_pct
 from .ems.ev.limits import max_deliverable_kwh
 from .ems.ev.outage_rule import REASON_OUTAGE, ev_allowed_by_outage
-from .ems.ev.plan_compare import plan_snapshot_from_side
+from .ems.ev.plan_compare import plan_snapshot_from_side, session_actual_cost
 from .ems.ev.plan_view import (
+    NEED_SOURCE_ENERGY_OPTION,
     EvPlanView,
     build_view,
     decision_reason,
@@ -205,6 +210,7 @@ from .ems.execution.decision import (
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.ev_executor import (
     REPLAN_DEVIATION,
+    REPLAN_NEED_KWH,
     REPLAN_NONE,
     executor_decision,
     planned_kwh_since,
@@ -306,9 +312,12 @@ from .ems.insight.decision_text import (
     with_multiday_tradeoff,
 )
 from .ems.insight.ev_metrics import (
+    ACTUAL_NO_EV_SPEC,
+    ACTUAL_RECOGNITION_NOT_OK,
     EvStep,
     EvWeek,
     actual_session_charge_basis,
+    ev_session_shadow_row,
     merge_steps,
     newest_session_power_profile,
     price_plan_kw,
@@ -343,6 +352,13 @@ from .ems.insight.recovery_label import (
     classify_recovery,
 )
 from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
+from .ems.insight.shadow_log import (
+    COMPONENT_BOILER,
+    COMPONENT_CLIMATE,
+    COMPONENT_EV,
+    quarter_minutes,
+)
+from .ems.insight.shadow_log import build_row as build_shadow_row
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.surplus_routing import route_surplus
@@ -385,6 +401,7 @@ from .ems.planner.ev_inputs import (
     DEFAULT_MIN_CURRENT_A,
     KEY_POWER_MAX_W,
     KEY_POWER_MIN_W,
+    REASON_AWAITING_AUTHORIZATION,
     REASON_NOT_CONNECTED,
     EvState,
     _soc_fraction,
@@ -1307,11 +1324,14 @@ def airco_room_shadow(
     *,
     now: datetime,
     tz: Any = None,
+    planned_kw: Mapping[str, float] | None = None,
 ) -> tuple[RoomShadow, ...]:
     """One ``RoomShadow`` per room (legacy fallback rooms included).
 
-    Reads sensors only. ``planned_kw`` stays ``None``: there is no LP load
-    here. ``reason`` is the blocker, ``planning_off`` while planning is off.
+    Reads sensors only. ``planned_kw`` is the room's executed LP load of the
+    current quarter (``planned_kw`` maps room id to kW) and exists only while
+    planning is on; with planning off it stays ``None``, never an estimate.
+    ``reason`` is the blocker, ``planning_off`` while planning is off.
     """
     source = "configured" if _rooms_configured(options) else "legacy_fallback"
     planning_on = options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True
@@ -1346,6 +1366,7 @@ def airco_room_shadow(
                 start_temp_c=inputs.start_temp_c,
                 band_min_c=lo,
                 band_max_c=hi,
+                planned_kw=(planned_kw or {}).get(room.id) if planning_on else None,
                 reason=None if planning_on else "planning_off",
             )
         )
@@ -3672,6 +3693,7 @@ class ShadowRunner:
     #: True while an outage holds the LP back (no write of any kind).
     suspended: bool = False
     ev_source: str | None = None
+    _ev_target_source: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_plan: EvDevicePlan | None = None
     #: What the EV sensors show (charge plan, expected SoC, reason); ``None`` off.
@@ -3758,6 +3780,7 @@ class ShadowRunner:
     )
     _sequence: int = field(default=0, init=False)
     _ev_spec: Any = None
+    _ev_awaiting_authorization: bool = False
     #: SoC fraction (0..1) of the last cycle's healthy reading, else ``None``.
     _ev_soc: float | None = None
     _ev_soc_age_min: float | None = None
@@ -3791,7 +3814,8 @@ class ShadowRunner:
     #: When the manual switch-on started and whether charging was confirmed.
     _ev_takeover_at: datetime | None = None
     _ev_takeover_confirmed: bool = False
-    #: ``takeover_failed`` / ``status_unavailable`` after a failed takeover.
+    #: ``takeover_failed`` / ``authorization_required`` / ``status_unavailable``
+    #: after a failed takeover.
     ev_takeover_failure: str | None = None
     #: (plan time, planned EV kW per step) of the last plan that had the EV.
     _ev_plan: tuple[datetime, tuple[float, ...]] | None = None
@@ -3838,6 +3862,10 @@ class ShadowRunner:
     # Last observed HA state per room (manual change observer).
     _room_observed: dict[str, RoomObservation] = field(default_factory=dict)
     _room_shadow: tuple[RoomShadow, ...] = ()
+    # Executed plan kWh per room and quarter (epoch minutes), last 8 quarters.
+    _room_planned_kwh: dict[str, dict[int, float]] = field(default_factory=dict)
+    # Previous cumulative meter reading per room (kWh), for quarter deltas.
+    _room_meter_last: dict[str, float | None] = field(default_factory=dict)
 
     def sync_suspension(self, coordinator: Any) -> None:
         """Update ``suspended`` from the outage state.
@@ -4289,7 +4317,7 @@ class ShadowRunner:
             coordinator, now, inputs, outcome, fallback_only=suspended
         )
         await self._observe_rooms(coordinator, now)
-        self._compute_room_shadow(coordinator, now)
+        self._compute_room_shadow(coordinator, now, inputs, outcome)
         if not suspended:
             await self._write_airco(coordinator, now, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
@@ -5193,9 +5221,153 @@ class ShadowRunner:
                 if store.merge_section(day, section, merged):
                     self.evidence_sections_written += 1
             self.evidence_quarters_recorded += 1
+            self._record_shadow_boiler_row(coordinator, trace, tz)
+            self._record_shadow_climate_rows(coordinator, trace, tz)
+            self._record_shadow_ev_rows(coordinator)
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
+
+    @staticmethod
+    def _record_shadow_boiler_row(coordinator: Any, trace: Any, tz: Any) -> None:
+        """Put the boiler shadow row of a closed quarter in the log (never raises).
+
+        Plan and measurement come from the day record, the price from the day's
+        price series; an unknown input stays ``None`` with a reason.
+        """
+        try:
+            log = getattr(coordinator, "shadow_log_store", None)
+            if log is None:
+                return
+            day = trace.slot_start.astimezone(tz).date()
+            record = getattr(getattr(coordinator, "store", None), "days", {}).get(day)
+            planned = measured = price = None
+            if record is not None:
+                index = index_for_start_utc(day, trace.slot_start, tz)
+
+                def _at(series: Any) -> Any:
+                    ok = isinstance(series, list) and 0 <= index < len(series)
+                    return series[index] if ok else None
+
+                planned = _at(record.boiler_planned_kwh)
+                measured = _at((record.role_kwh or {}).get("boiler"))
+                prices = coordinator._prices_for_day(day, record.interval_count)
+                price = _at(prices[0]) if prices else None
+            log.put(
+                build_shadow_row(
+                    trace.slot_start, COMPONENT_BOILER, planned, measured, price
+                )
+            )
+        except Exception:
+            _LOGGER.debug("Shadow boiler row failed", exc_info=True)
+
+    def _record_shadow_climate_rows(
+        self, coordinator: Any, trace: Any, tz: Any
+    ) -> None:
+        """Put one climate shadow row per room for a closed quarter (never raises).
+
+        Measured kWh is the delta of the room's cumulative energy meter since the
+        previous quarter close (``None`` without a meter, on the first reading or
+        after a reset). Planned kWh is the executed LP load of that quarter and
+        exists only while planning was on. The price is the day's import price.
+        Rooms sharing one meter each report that meter. Nothing is written to a
+        climate entity.
+        """
+        try:
+            log = getattr(coordinator, "shadow_log_store", None)
+            if log is None:
+                return
+            options = ev_options(coordinator)
+            day = trace.slot_start.astimezone(tz).date()
+            record = getattr(getattr(coordinator, "store", None), "days", {}).get(day)
+            price = None
+            try:
+                count = record.interval_count if record is not None else 96
+                prices = coordinator._prices_for_day(day, count)
+                series = prices[0] if prices else None
+                index = index_for_start_utc(day, trace.slot_start, tz)
+                if isinstance(series, list) and 0 <= index < len(series):
+                    price = series[index]
+            except Exception:
+                price = None
+            quarter = quarter_minutes(trace.slot_start)
+            for room in read_rooms(options):
+                if room.stage == ROOM_STAGE_OFF:
+                    continue
+                measured, meter_reason = self._room_meter_delta(coordinator, room)
+                planned = self._room_planned_kwh.get(room.id, {}).get(quarter)
+                reasons = {"ak": meter_reason}
+                if planned is None:
+                    reasons["wk"] = "planning_off"
+                log.put(
+                    build_shadow_row(
+                        trace.slot_start,
+                        COMPONENT_CLIMATE,
+                        planned,
+                        measured,
+                        price,
+                        reasons=reasons,
+                        room=room.id,
+                    )
+                )
+        except Exception:
+            _LOGGER.debug("Shadow climate rows failed", exc_info=True)
+
+    def _room_meter_delta(
+        self, coordinator: Any, room: Room
+    ) -> tuple[float | None, str]:
+        """kWh used since the previous call from the room's energy meter."""
+        if not room.energy_meter:
+            return None, "no_energy_meter"
+        value = None
+        try:
+            state = coordinator.hass.states.get(room.energy_meter)
+            if state is not None:
+                value = float(state.state)
+                unit = (state.attributes or {}).get("unit_of_measurement")
+                if unit == "Wh":
+                    value /= 1000.0
+                if not math.isfinite(value) or value < 0:
+                    value = None
+        except (AttributeError, TypeError, ValueError):
+            value = None
+        previous = self._room_meter_last.get(room.id)
+        self._room_meter_last[room.id] = value
+        if value is None or previous is None or value < previous:
+            return None, "no_measured_series"
+        return value - previous, "no_measured_series"
+
+    @staticmethod
+    def _record_shadow_ev_rows(coordinator: Any) -> None:
+        """Put one planned-versus-measured EV row per closed session (never raises).
+
+        Keyed by the quarter of the session start; a session already in the log
+        is skipped, so repeated calls add no duplicate.
+        """
+        try:
+            log = getattr(coordinator, "shadow_log_store", None)
+            if log is None:
+                return
+            history = getattr(coordinator, "price_history", None)
+            prices = history if isinstance(history, Mapping) else None
+            known = {(r["q"], r["c"]) for r in log.rows}
+            for session in getattr(coordinator, "ev_sessions", None) or []:
+                start = getattr(session, "start", None)
+                if not isinstance(start, datetime) or start.tzinfo is None:
+                    continue
+                if getattr(session, "run_end", None) is None:
+                    continue
+                slot = start.replace(
+                    minute=start.minute - start.minute % 15, second=0, microsecond=0
+                )
+                if (quarter_minutes(slot), COMPONENT_EV) in known:
+                    continue
+                cost, basis = session_actual_cost(session, prices)
+                row = ev_session_shadow_row(session, cost, basis)
+                if row is not None and log.put(row):
+                    known.add((row["q"], row["c"]))
+        except Exception:
+            _LOGGER.debug("Shadow EV rows failed", exc_info=True)
 
     def _fill_history_gaps(self, store: Any, trace: Any, day: str, tz: Any) -> None:
         """Give every elapsed quarter a history row; never overwrite one.
@@ -5304,10 +5476,27 @@ class ShadowRunner:
         reason, detail = decision_reason(
             shadow.intent.on, shadow.reason_off, shadow.plan_reason
         )
+        if self._ev_awaiting_authorization and self._ev_running_since is None:
+            # Shadow plan made while the charger waits: the sensor keeps saying
+            # awaiting_authorization (a soc_* detail stays).
+            reason = REASON_AWAITING_AUTHORIZATION
+            if not (isinstance(detail, str) and detail.startswith("soc_")):
+                detail = REASON_AWAITING_AUTHORIZATION
         spec = self._ev_spec
+        need_source = (
+            None if spec is None else (self.ev_source or NEED_SOURCE_ENERGY_OPTION)
+        )
         if spec is None or self._ev_plan is None:
             return EvPlanView(
-                None, None, 0.0, None, reason, detail, self._ev_soc_age_min
+                None,
+                None,
+                0.0,
+                None,
+                reason,
+                detail,
+                self._ev_soc_age_min,
+                target_source=self._ev_target_source,
+                need_source=need_source,
             )
         at, kw = self._ev_plan
         index = max(0, int((now - at) / _STEP))
@@ -5336,6 +5525,8 @@ class ShadowRunner:
             ),
             soc_age_min=self._ev_soc_age_min,
             expected_cost_eur=cost,
+            target_source=self._ev_target_source,
+            need_source=need_source,
         )
 
     def _ev_readback(self, coordinator: Any) -> str | None:
@@ -5530,8 +5721,10 @@ class ShadowRunner:
         """Confirm that a manual switch-on really charges; fail closed.
 
         Charging (status ``charging`` and power above 0) closes the check. At
-        the deadline an unreadable status is ``status_unavailable``, anything
-        else that is not charging ``takeover_failed``.
+        the deadline an unreadable status is ``status_unavailable``, a charger
+        still ``awaiting_authorization`` is ``authorization_required`` (never
+        earlier: the word can be transient after plug-in), anything else that is
+        not charging ``takeover_failed``.
         """
         started = self._ev_takeover_at
         if started is None or self._ev_takeover_confirmed:
@@ -5543,7 +5736,11 @@ class ShadowRunner:
             return None
         if (now - started).total_seconds() < EV_TAKEOVER_CONFIRM_S:
             return None
-        return "status_unavailable" if status is None else "takeover_failed"
+        if status is None:
+            return "status_unavailable"
+        if status == EASEE_STATUS_AWAITING_AUTHORIZATION:
+            return "authorization_required"
+        return "takeover_failed"
 
     async def _write_ev_manual_call(
         self, coordinator: Any, intent: EvIntent, options: Any, now: datetime
@@ -5926,11 +6123,47 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("Room observer failed", exc_info=True)
 
-    def _compute_room_shadow(self, coordinator: Any, now: datetime) -> None:
+    def _room_plan_kw(self, inputs: Any, outcome: Any) -> dict[str, float]:
+        """Executed airco kW of this quarter per room from the fresh plan."""
+        plan = getattr(outcome, "plan", None)
+        loads = getattr(plan, "loads", None)
+        ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
+        if getattr(outcome, "status", None) != STATUS_OK or not isinstance(
+            loads, Mapping
+        ):
+            return {}
+        out: dict[str, float] = {}
+        for room_id, name in airco_load_names(ids).items():
+            series = loads.get(name)
+            if series is not None and len(series):
+                kw = float(series[0])
+                if math.isfinite(kw):
+                    out[room_id] = kw
+        return out
+
+    def _compute_room_shadow(
+        self,
+        coordinator: Any,
+        now: datetime,
+        inputs: Any = None,
+        outcome: Any = None,
+    ) -> None:
         """Store the read-only per-room shadow values; never raises."""
         try:
+            options = ev_options(coordinator)
+            kw = (
+                self._room_plan_kw(inputs, outcome)
+                if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is True
+                else {}
+            )
+            quarter = quarter_minutes(_quarter_floor(now))
+            for room_id, value in kw.items():
+                per_room = self._room_planned_kwh.setdefault(room_id, {})
+                per_room[quarter] = value * 0.25
+                for old in [q for q in per_room if q <= quarter - 8 * 15]:
+                    del per_room[old]
             self._room_shadow = airco_room_shadow(
-                coordinator, ev_options(coordinator), now=now
+                coordinator, options, now=now, planned_kw=kw
             )
         except Exception:
             _LOGGER.debug("Room shadow failed", exc_info=True)
@@ -6130,9 +6363,10 @@ class ShadowRunner:
         """Side plan kW per quarter from ``now``; replans only on a trigger.
 
         Triggers: no plan yet, a changed price series, a changed charger spec
-        or departure, an exhausted plan, or planned versus delivered energy
-        deviating beyond ``REPLAN_DEVIATION_KWH``. Otherwise the cached plan is
-        reused from the current quarter on.
+        or departure, a total energy need that moved by more than
+        ``REPLAN_NEED_KWH`` (new SoC or target), an exhausted plan, or planned
+        versus delivered energy deviating beyond ``REPLAN_DEVIATION_KWH``.
+        Otherwise the cached plan is reused from the current quarter on.
         """
         raw = getattr(state, "delivered_kwh", None)
         delivered = (
@@ -6142,6 +6376,10 @@ class ShadowRunner:
         )
         signature = price_signature(prices)
         key = (spec.power_min_kw, spec.power_max_kw, spec.efficiency)
+        # Total need incl. what the session delivered already (``required_kwh``
+        # subtracts it), so delivery alone never counts as a changed need.
+        need_total = spec.required_kwh + max(0.0, delivered or 0.0) * spec.efficiency
+        need_changed = False
         cache = self._ev_side_cache
         planned = 0.0
         index = 0
@@ -6149,7 +6387,8 @@ class ShadowRunner:
         prices_changed = False
         exhausted = False
         if cache is not None:
-            at, kw, old_sig, old_key, old_dep, delivered0 = cache
+            at, kw, old_sig, old_key, old_dep, delivered0, old_need = cache
+            need_changed = abs(need_total - old_need) > REPLAN_NEED_KWH
             index = max(0, int((now - at) / _STEP))
             prices_changed = _prices_changed(old_sig, signature, index)
             spec_changed = old_key != key or old_dep != spec.departure_step + index
@@ -6170,6 +6409,7 @@ class ShadowRunner:
             exhausted=exhausted,
             planned_kwh=planned,
             delivered_kwh=delivered,
+            need_changed=need_changed,
         )
         if reason == REPLAN_NONE and cache is not None:
             return cache[1][index:]
@@ -6183,6 +6423,7 @@ class ShadowRunner:
             key,
             spec.departure_step,
             getattr(state, "delivered_kwh", None),
+            need_total,
         )
         return plan
 
@@ -6245,7 +6486,9 @@ class ShadowRunner:
                 # Outage management has priority: no EV load, intent stays off.
                 self.ev_reason = REASON_OUTAGE
                 self.ev_source = None
+                self._ev_target_source = None
                 self._ev_spec = None
+                self._ev_awaiting_authorization = False
                 self._ev_need_kwh_per_pct = None
                 self._ev_side = None
                 return inputs
@@ -6306,8 +6549,14 @@ class ShadowRunner:
             )
             self._observe_plug(state, options, now)
             problem = inputs.problem
+            plan_awaiting = not ev_write_allowed(options)
             ev = ev_spec_from_state(
-                options, state, now, steps=problem.steps, step_hours=problem.step_h
+                options,
+                state,
+                now,
+                steps=problem.steps,
+                step_hours=problem.step_h,
+                plan_while_awaiting_authorization=plan_awaiting,
             )
             if not ev_write_allowed(options):
                 # Shadow only: the learned efficiency never reaches the LP.
@@ -6320,6 +6569,7 @@ class ShadowRunner:
                         steps=problem.steps,
                         step_hours=problem.step_h,
                         learned_kwh_per_pct=learned,
+                        plan_while_awaiting_authorization=plan_awaiting,
                     )
             if state is not None and (
                 ev.reason == REASON_ALREADY_AT_TARGET
@@ -6330,7 +6580,9 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
+            self._ev_target_source = None
             self._ev_spec = None
+            self._ev_awaiting_authorization = False
             self._ev_need_kwh_per_pct = None
             self._ev_side = None
             return inputs
@@ -6340,7 +6592,11 @@ class ShadowRunner:
         self._ev_window_source = ev.window_source
         self._ev_need_kwh_per_pct = ev.need_kwh_per_pct
         self.ev_reason = ev.reason
+        self._ev_awaiting_authorization = bool(
+            getattr(ev, "awaiting_authorization", False)
+        )
         self.ev_source = ev.source
+        self._ev_target_source = ev.target_source
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
         self._ev_soc_age_min = (
@@ -6594,8 +6850,8 @@ class ShadowRunner:
 
     def _shadow_joint_spec(
         self, coordinator: Any, now: datetime, problem: Any
-    ) -> tuple[Any, tuple[int, ...], float | None, str]:
-        """Shadow EV spec for the joint solve and the source of its need.
+    ) -> tuple[Any, tuple[int, ...], float | None, str, str | None]:
+        """Shadow EV spec for the joint solve, the source of its need and ``ev.reason``.
 
         Sets no executed EV state: ``ev_reason``, ``_ev_spec`` and
         ``ev_charge_now`` stay untouched. With a departure spec the hard
@@ -6613,6 +6869,7 @@ class ShadowRunner:
             steps=problem.steps,
             step_hours=problem.step_h,
             learned_kwh_per_pct=self._learned_kwh_per_pct(coordinator, options),
+            plan_while_awaiting_authorization=True,
         )
         phases = ev_phase_count(options)
         rows = ev_phase_indices(phases)
@@ -6644,7 +6901,7 @@ class ShadowRunner:
                 amps = DEFAULT_MIN_CURRENT_A
             min_kw = min(charger_power_kw(amps, phases), spec.power_max_kw)
             spec = replace(spec, power_min_kw=min_kw)
-        return spec, rows, limit, source
+        return spec, rows, limit, source, ev.reason
 
     @staticmethod
     def _learned_only_spec(
@@ -6692,15 +6949,24 @@ class ShadowRunner:
         ``status=failed`` on ``shadow_joint`` and nothing else.
         """
         if not self.recognition_ok:
-            self.shadow_joint = sj.skipped(sj.REASON_RECOGNITION_NOT_OK)
+            self.shadow_joint = replace(
+                sj.skipped(sj.REASON_RECOGNITION_NOT_OK),
+                actual=self._skipped_actual(
+                    coordinator, now, ACTUAL_RECOGNITION_NOT_OK
+                ),
+            )
             return
         try:
-            spec, rows, limit, source = self._shadow_joint_spec(coordinator, now, base)
+            spec, rows, limit, source, ev_reason = self._shadow_joint_spec(
+                coordinator, now, base
+            )
             if spec is None:
                 self.shadow_joint = replace(
                     sj.skipped(sj.REASON_NO_EV_SPEC),
+                    ev_reason=ev_reason or None,
                     import_limit_kw=limit,
                     import_limit_source=sj.limit_source(limit),
+                    actual=self._skipped_actual(coordinator, now, ACTUAL_NO_EV_SPEC),
                 )
                 return
             phase_limit = phase_limit_from_amps(
@@ -6754,6 +7020,12 @@ class ShadowRunner:
             )
         except Exception:  # a diagnostic never stops planning
             _LOGGER.debug("executed import check failed", exc_info=True)
+
+    def _skipped_actual(
+        self, coordinator: Any, now: datetime, skip_reason: str
+    ) -> dict[str, Any]:
+        """Measured charge for a skipped joint; the skip reason when unreadable."""
+        return self._shadow_actual(coordinator, now) or {"unknown_reason": skip_reason}
 
     @staticmethod
     def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:

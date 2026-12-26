@@ -215,6 +215,16 @@ def signed_power_kw(decision: QuarterDecision) -> float:
 EFFECTIVE_HOLD_BY_RESERVE = "hold_by_reserve"
 
 
+def readback_holds_soc(readback_pct: float, soc_pct: float) -> bool:
+    """Whether a reserve read-back holds the battery at the SoC.
+
+    The writer rounds the reserve down (``floor(min(target, soc))``), so a
+    reserve that holds the battery sits at ``floor(SoC)``: the read-back
+    (rounded to a whole percent) holds when it is at or above ``floor(SoC)``.
+    """
+    return round(readback_pct) >= math.floor(soc_pct)
+
+
 def effective_hold_label(
     hold_reason: str | None,
     readback_pct: float | None,
@@ -223,14 +233,16 @@ def effective_hold_label(
     """Return ``hold_by_reserve`` when the backup reserve really holds the battery.
 
     Only for a not-executable hold, with a fresh register read-back (percent)
-    at or above the SoC (percent). Display only: never the target, never a
+    at or above ``floor(SoC)`` (percent). Display only: never the target, never a
     policy floor; ``action`` is untouched.
     """
     if hold_reason != HOLD_NOT_EXECUTABLE:
         return None
     if readback_pct is None or soc_pct is None:
         return None
-    return EFFECTIVE_HOLD_BY_RESERVE if readback_pct >= soc_pct else None
+    if readback_holds_soc(readback_pct, soc_pct):
+        return EFFECTIVE_HOLD_BY_RESERVE
+    return None
 
 
 def as_view(

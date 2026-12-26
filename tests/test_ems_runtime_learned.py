@@ -987,3 +987,31 @@ def test_pv_day_trend_holds_sum_of_actuals():
     learned.teach_pv(coord, SimpleNamespace(start_utc=d0 + timedelta(days=1)), 0.0, _TZ)
     days = coord.forecast_error_trend.day_actuals("pv", "pv_correction")
     assert days == [(date(2026, 6, 1), 2, pytest.approx(2.5), 2)]
+
+
+def test_gap_breakdown_path_does_not_change_the_champion_series():
+    from custom_components.alpha_ems_manager.ems.forecast.load_metric import (
+        build_gap_breakdown,
+    )
+
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for _ in range(30):
+        learner.record(_D0, 1.5, 1.0)
+    state = LearnedState(load=learner.to_state())
+    plain = _gate_coord(state=state)
+    learned.record_issued_champion(plain, {_D0: 1.0}, _TZ)
+    probed = _gate_coord(state=state)
+    learned.record_issued_champion(probed, {_D0: 1.0}, _TZ)
+    stats = learned._load_learner(probed).bucket_stats()
+    build_gap_breakdown(
+        learned.load_alignment_rows(probed),
+        dict(probed._ems_issued_champion),
+        {_D0: 1.0},
+        stats,
+        1.0,
+    )
+    assert probed._ems_issued_champion == plain._ems_issued_champion
+    assert probed.ems_learned.load == plain.ems_learned.load
+    assert learned._load_learner(probed).correction_for(_D0) == pytest.approx(
+        learned._load_learner(plain).correction_for(_D0)
+    )

@@ -231,3 +231,56 @@ def test_actual_weighted_missing_price_is_null_without_basis():
         None,
         None,
     )
+
+
+def _row_session(**kw):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    base = {
+        "start": datetime(2030, 1, 1, 10, 7, tzinfo=UTC),
+        "kwh": 20.0,
+        "plan": {"kwh": 24.0},
+    }
+    return SimpleNamespace(**{**base, **kw})
+
+
+def test_ev_session_shadow_row_plan_and_actual():
+    from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
+        ev_session_shadow_row,
+    )
+
+    row = ev_session_shadow_row(_row_session(), 5.0, "weighted")
+    assert (row["c"], row["wk"], row["ak"], row["p"], row["r"]) == (
+        "ev",
+        24.0,
+        20.0,
+        0.25,
+        None,
+    )
+    assert row["q"] % 15 == 0  # quarter of the start, 10:00 UTC
+
+
+def test_ev_session_shadow_row_without_plan_or_actual():
+    from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
+        ev_session_shadow_row,
+    )
+
+    no_plan = ev_session_shadow_row(_row_session(plan=None), 5.0)
+    assert (no_plan["wk"], no_plan["ak"], no_plan["r"]) == (None, 20.0, "no_plan")
+    no_actual = ev_session_shadow_row(_row_session(kwh=None), None)
+    assert (no_actual["wk"], no_actual["ak"]) == (24.0, None)
+    assert "no_actual" in no_actual["r"]
+    neither = ev_session_shadow_row(_row_session(plan=None, kwh=None), None)
+    assert neither["wk"] is None and neither["ak"] is None and neither["p"] is None
+    assert "no_plan" in neither["r"] and "no_actual" in neither["r"]
+
+
+def test_ev_session_shadow_row_naive_start_is_none():
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
+        ev_session_shadow_row,
+    )
+
+    assert ev_session_shadow_row(_row_session(start=datetime(2030, 1, 1)), 1.0) is None

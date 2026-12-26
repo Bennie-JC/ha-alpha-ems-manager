@@ -376,16 +376,19 @@ Waarom de lader nu aan of uit staat: `charging`, `waiting`, `after_departure`,
 
 Eén gecombineerde status van het laden van de auto: `no_car`, `waiting` (wacht op een
 goedkoop moment), `planned` (laden gepland, de lader is nog niet gestart), `charging` (de
-lader meldt een lopende sessie), `target_reached`, `fault` (een blokkade of storing),
+lader meldt een lopende sessie), `target_reached`, `awaiting_authorization` (de lader wacht op autorisatie), `fault` (een blokkade of storing),
 `not_configured` (EV-plannen staat uit) of `no_plan` (plannen staat aan maar er is nog geen plan: de eerste ronde na een
 herstart, of een mislukte EV-planronde). De sensor bestaat altijd en is nooit onbekend.
 **Attributen:** `reason` (de ruwe redencode; `not_configured` of `no_ev_plan` zonder plan;
 bij `fault` de blokkade of de mislukte schrijfactie, bijvoorbeeld
-`awaiting_authorization`, `capped` of `soc_unavailable`), `soc_fallback` (waar als de reden
+`capped` of `soc_unavailable`; bij `awaiting_authorization` dezelfde code), `soc_fallback` (waar als de reden
 een onleesbare, verouderde of onbruikbare SoC is en het plan het minimumdoel gebruikt),
 `planned_start`, `expected_end`, `energy_needed_kwh` (netenergie van het plan tot vertrek),
 `expected_cost_eur` (dezelfde waarde als `sensor.alpha_ems_ev_expected_cost`, leeg als een
-prijs onbekend is) en `running_since`. Zolang `ev_control_stage` op `shadow` staat (de
+prijs onbekend is), `running_since`, `target_source` (waar het doel-SoC vandaan komt:
+`car_limit`, `option` of `override`; leeg als onbekend) en `need_source` (waar de energiebehoefte
+vandaan komt: `soc`, `learned_efficiency`, `manual_kwh`, `manual_km`, `unknown_soc_min_target`, of
+`energy_option` voor de vaste energie-optie; leeg zonder EV-plan). Zolang `ev_control_stage` op `shadow` staat (de
 standaard) toont de sensor alleen het plan en schrijft hij niets.
 
 ### Verwachtingssensoren
@@ -466,7 +469,7 @@ prijs). Onbekend zonder prijzen.
 
 100 min de absolute 7-daagse afwijking (bias, %) van de actieve verbruiksverwachting, uit
 `forecast_error_trend_load`. Onbekend bij te weinig data (minder dan 96 metingen in het 7d-
-en 30d-venster). **Attributen:** `samples`, `window` (zolang bekend), `samples_7d`,
+en 30d-venster). **Attributen:** `samples`, `window`, `bias_pct` (zolang bekend), `basis` (`100 - |load forecast bias %|`; niet de `confidence.percent` van de diagnostiek, die rijpheid × kwaliteit is), `samples_7d`,
 `samples_30d` en `reason` (`too_few_samples`, `trend_bias_missing` of
 `active_predictor_missing` zolang onbekend). Dit is niet de op WAPE gebaseerde
 nauwkeurigheid in het kwaliteitsrapport van de diagnostiek, dus de twee cijfers verschillen. Tot er een challenger-voorspelling is uitgegeven blijft de sensor onbekend met `unavailable_reason` `no_challenger_forecast` (`comparison_disabled` als de vergelijking bewust uit staat).
@@ -619,7 +622,7 @@ nooit `0`.
 | Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De round-trip-efficiëntie van de batterij die het plan toepast (geleerd, ingesteld of standaard; attribuut `applied_source` noemt de bron); attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Alleen onbekend als er niets wordt toegepast, met `unavailable_reason` als uitleg |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
-| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht; attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
+| Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht; attributes `wear_basis` (`sealed_per_day+current_rate_open_days`: each sealed day keeps its stored wear, only open days use the current wear rate), `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated): the figure is the saving against a house without a battery, not a cash balance, and `soc_adjust_eur` / `soc_revaluation_eur` are a theoretical stored-energy value |
 | Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies; alleen aangemaakt als een apparaat de rol uitstelbaar heeft |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data. De load- en COP-sensor blijven onbekend met `unavailable_reason` `no_challenger_forecast` tot er een challenger-voorspelling is uitgegeven (`comparison_disabled` als de vergelijking bewust uit staat); de PV-sensor blijft onbekend met `no_pv_forecast_issued` tot er een PV-voorspelling is uitgegeven |
@@ -697,19 +700,19 @@ vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
 Importbesparing plus exportopbrengst ten opzichte van geen batterij en geen slimme boiler,
 vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
-[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period`.
+[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md). Attribuut `level` is `realised_cash`, naast `sealed_days` en `period` (ook als `days` en `window`). De vergelijkingsbasis staat in `baseline` (`no_battery`), `wear_included` (`false`) en `stored_value_included` (`false`).
 
 `sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
 
 Het totaal van het systeem (nettorendement na slijtage plus de waarde van de verandering in
 opgeslagen energie) min het totaal van gewone eigenverbruikssturing over dezelfde stromen.
 Opgeslagen dagen zonder basistotaal worden weggelaten en geteld in
-`legacy_baseline_days_excluded`. Attribuut `level` is `realised_incl_stored_value`.
+`legacy_baseline_days_excluded`. Attribuut `level` is `realised_incl_stored_value`, naast `sealed_days` en `period` (ook als `days` en `window`). De vergelijkingsbasis staat in `baseline` (`plain_self_consumption`), `wear_included` (`true`) en `stored_value_included` (`true`).
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
 Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten dagen, dus
-de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. Attribuut `level` is `after_wear`, naast `sealed_days` en `period`. Zie "Vier besparingscijfers" in [Economie](economics.md).
+de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. De `baseline` van deze sensor is een ander attribuut dan de basis-id's `no_battery` en `plain_self_consumption` van de twee besparingssensoren hierboven. Attribuut `level` is `after_wear`, naast `sealed_days` en `period`. Zie "Vier besparingscijfers" in [Economie](economics.md).
 
 `sensor.alpha_ems_payback_total` — **dagen**
 
@@ -724,6 +727,16 @@ De terugverdientijd-sensoren per apparaat (bijvoorbeeld `payback_battery`) blijv
 (de volledige dagen in het meelopende venster, de teller die met het minimum wordt
 vergeleken) en `needed_days` (30) in hun attributen, zodat je de voortgang ziet. Er wordt
 geen vroege schatting getoond.
+
+De terugverdientijd-sensoren hebben ook `payback_seasonal_days`, `payback_seasonal_reason` en
+`payback_seasonal_basis`: dezelfde terugverdientijd met het meelopende gemiddelde
+vermenigvuldigd met een seizoensfactor uit een vast, openbaar PV-opbrengstprofiel, zodat
+metingen van alleen de winter niet de hele voorspelling bepalen (alleen winterdagen geven een
+factor boven 1, alleen zomerdagen eronder). De waarde is alleen een getal bij minstens 3
+kalendermaanden (elk 10 of meer volledige dagen); anders `null` met `insufficient_history`.
+De basis noemt `factor_source` (`static_pv_yield_profile`), `label` (`estimate`), `factor`,
+`days_covered` en `months_covered`. Het is een schatting voor weergave; de sensorwaarde zelf
+blijft ongewijzigd en geen sturingsbeslissing gebruikt hem.
 
 Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
 hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.

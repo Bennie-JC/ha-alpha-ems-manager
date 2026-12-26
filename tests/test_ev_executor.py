@@ -94,6 +94,16 @@ def test_replan_reasons():
     assert _reason(prices_changed=True) == "prices"
     assert _reason(spec_changed=True) == "spec"
     assert _reason(exhausted=True) == "exhausted"
+    assert _reason(need_changed=True) == "need"
+    assert _reason(need_changed=False) == "none"
+
+
+def test_need_reason_sits_between_spec_and_exhausted():
+    assert _reason(need_changed=True, spec_changed=True) == "spec"
+    assert _reason(need_changed=True, prices_changed=True) == "prices"
+    assert _reason(need_changed=True, have_plan=False) == "no_plan"
+    assert _reason(need_changed=True, exhausted=True) == "need"
+    assert _reason(need_changed=True, delivered_kwh=99.0) == "need"
 
 
 def test_deviation_threshold_is_strict_and_symmetric():
@@ -195,7 +205,7 @@ def test_deviation_replans_through_the_runner(monkeypatch):
     _run(coord, NOW)
     assert len(calls) == 1
     # Fix the delivered counter: 0 kWh at plan time, then far below the plan.
-    runner._ev_side_cache = (*runner._ev_side_cache[:5], 0.0)
+    runner._ev_side_cache = (*runner._ev_side_cache[:5], 0.0, runner._ev_side_cache[6])
     delivered = {"v": 0.0}
     monkeypatch.setattr(
         ems_runner.RunningEnergy, "update", lambda self, *a, **k: delivered["v"]
@@ -274,3 +284,63 @@ def test_live_deviation_threshold_is_the_shared_constant(monkeypatch):
     deliv["v"] = planned - ev_executor.REPLAN_DEVIATION_KWH - 0.01
     _run(coord, start + timedelta(minutes=12, seconds=5))
     assert len(solved) == 2
+
+
+def _soc_coord(monkeypatch, calls, soc):
+    from .test_ev_shadow import _session_coord
+
+    coord = _session_coord(monkeypatch, 0.0, soc_pct=soc["v"], word="on")
+    _prices_plan(monkeypatch, calls)
+    coord.hass.states.get.side_effect = lambda eid: (
+        SimpleNamespace(state=str(soc["v"]), last_changed=NOW - timedelta(minutes=2))
+        if eid == "sensor.soc"
+        else {
+            "sensor.status": SimpleNamespace(state="on", last_changed=NOW),
+            "sensor.power": SimpleNamespace(state="0", last_changed=NOW),
+        }.get(eid)
+    )
+    return coord
+
+
+def test_soc_series_replans_once_per_qualifying_need_change(monkeypatch):
+    calls: list = []
+    soc = {"v": 20.0}  # need (0.8 - soc) * 50 kWh
+    coord = _soc_coord(monkeypatch, calls, soc)
+    runner = coord.ems_shadow
+    _run(coord, NOW)
+    assert len(calls) == 1 and runner.ev_last_replan == "no_plan"
+    # +0.5 kWh exactly (1 % of 50 kWh): not beyond the threshold
+    soc["v"] = 19.0
+    _run(coord, NOW + timedelta(minutes=1))
+    assert len(calls) == 1
+    # a repeated identical reading does not replan either
+    _run(coord, NOW + timedelta(minutes=2))
+    assert len(calls) == 1
+    # SoC up by 5 %: need down 2.5 kWh -> one replan
+    soc["v"] = 25.0
+    _run(coord, NOW + timedelta(minutes=3))
+    assert len(calls) == 2 and runner.ev_last_replan == "need"
+    assert runner.ev_planner_calls == 2
+    _run(coord, NOW + timedelta(minutes=4))
+    assert len(calls) == 2
+    # SoC down by 5 %: need up -> one replan
+    soc["v"] = 20.0
+    _run(coord, NOW + timedelta(minutes=5))
+    assert len(calls) == 3 and runner.ev_last_replan == "need"
+
+
+def test_delivered_energy_alone_is_not_a_changed_need(monkeypatch):
+    calls: list = []
+    soc = {"v": 20.0}
+    coord = _soc_coord(monkeypatch, calls, soc)
+    runner = coord.ems_shadow
+    _run(coord, NOW)
+    first_need = runner._ev_side_cache[6]
+    spec = runner._ev_spec
+    # required_kwh shrinks by what was delivered; the cached total stays put
+    delivered = SimpleNamespace(delivered_kwh=2.0)
+    smaller = replace(spec, required_kwh=spec.required_kwh - 2.0)
+    prices = (0.1,) * 8
+    runner._ev_side_cache = (*runner._ev_side_cache[:5], 0.0, first_need)
+    runner._ev_side_plan(smaller, prices, delivered, NOW + timedelta(minutes=1))
+    assert runner.ev_last_replan != "need"
