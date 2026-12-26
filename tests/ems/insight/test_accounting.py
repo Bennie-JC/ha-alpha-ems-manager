@@ -224,6 +224,20 @@ def test_net_return_wear_discharge_only():
     assert n.wear_eur == pytest.approx(-0.1 * 0.4)
 
 
+def test_net_return_exposes_discharge_basis_behind_wear():
+    flows = _wear_flows(0.3)
+    n = net_return(flows, [(0.2, 0.05)] * 2, 0.1, 1.0, 0.0)
+    assert n.discharge_dc_kwh == pytest.approx(0.6)
+    assert n.wear_eur == pytest.approx(-0.1 * n.discharge_dc_kwh)
+
+
+def test_net_return_discharge_defaults_to_none_and_positional_ok():
+    from custom_components.alpha_ems_manager.ems.insight.accounting import NetReturn
+
+    n = NetReturn(1.0, 2.0, -0.5, 0.25, 2.75, 3.0, 2)
+    assert n.discharge_dc_kwh is None and n.estimated_quarters == 2
+
+
 def test_net_return_raises_without_discharge_field():
     t = datetime(2027, 6, 1, tzinfo=UTC)
     flows = [StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, 0.7, 1.0) for _ in range(2)]

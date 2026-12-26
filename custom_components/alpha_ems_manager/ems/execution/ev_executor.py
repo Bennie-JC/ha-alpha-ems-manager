@@ -19,6 +19,9 @@ from .ev import MAX_CHARGER_A, MIN_CHARGER_A, EvIntent
 REPLAN_DEVIATION_KWH = 1.5
 REPLAN_NEED_KWH = 0.5
 
+#: Largest energy-need difference (kWh) at which a stored EV plan is restored.
+EV_PLAN_RESTORE_NEED_TOLERANCE_KWH = 1.5
+
 STATE_HOLD = "hold"
 STATE_START = "start"
 
