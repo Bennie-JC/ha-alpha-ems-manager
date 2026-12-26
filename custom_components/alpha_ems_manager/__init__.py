@@ -65,6 +65,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
+from .ems.planner.restart_marker import options_hash
 from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.registry_source import async_setup_registry_update
 from .ems_decision_day_store import DecisionDayStore
@@ -236,11 +237,19 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -
         return False
 
     # A newer minor version (a downgrade) is left exactly as it is.
+    hash_before = options_hash(entry.options)
     while entry.minor_version < CONFIG_ENTRY_MINOR_VERSION:
         step = _MINOR_STEPS.get((entry.version, entry.minor_version))
         if step is None:
             return False
         step(hass, entry)
+    if options_hash(entry.options) != hash_before:
+        # One-shot, in memory only: the first restart arm after a migration
+        # that changed the options may still honour a fresh marker (the
+        # options hash differs by construction; age and profile still apply).
+        hass.data.setdefault(RELOAD_TOKEN_DATA_KEY, {})[entry.entry_id] = (
+            dt_util.utcnow()
+        )
     return True
 
 

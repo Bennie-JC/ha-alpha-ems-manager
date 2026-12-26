@@ -108,7 +108,12 @@ class StubLive:
         self.armed: bool | None = None
 
     def arm_restart(
-        self, valid: bool, recovery: object = None, marker_present: bool = False
+        self,
+        valid: bool,
+        recovery: object = None,
+        marker_present: bool = False,
+        restored_streak: int = 0,
+        marker_invalid_reason: str | None = None,
     ) -> None:
         self.armed = valid
 
@@ -175,6 +180,9 @@ async def lp_cycle(world: World, now: datetime) -> tuple[dict, ...]:
         patch.object(shadow_mod, "apply_strategy"),
     ):
         targets = await live_targets(world.coord, now, None)
+    # The stub must follow the real arm_restart call: a signature drift would be
+    # swallowed by the guard in _arm_restart and leave this unset.
+    assert world.coord.ems_live.armed is not None
     for target in targets:
         world.log.entries.append(("lp", BATTERY, target["plan_id"]))
         world.plan_ids.append(target["plan_id"])

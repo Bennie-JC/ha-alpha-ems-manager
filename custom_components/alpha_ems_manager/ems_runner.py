@@ -7299,6 +7299,11 @@ class ShadowRunner:
         return {
             **gate.as_dict(),
             "marker_honoured": bool(getattr(live, "marker_honoured", False)),
+            "marker_present": bool(
+                getattr(live, "marker_honoured", False)
+                or getattr(live, "marker_present", False)
+            ),
+            "marker_invalid_reason": getattr(live, "marker_invalid_reason", None),
             "pending": bool(getattr(live, "gate_pending", False)),
             "ok_streak": int(live.chain.ok_streak),
             "recovery_cycles": RECOVERY_CYCLES,
@@ -8640,6 +8645,10 @@ class LiveSelector:
         #: A restart marker existed at arming but was not valid (expired or
         #: its keys changed); False when there was none at all.
         self.marker_present: bool = False
+        #: Why the marker was not honoured (``absent``, ``options_hash_mismatch``,
+        #: ``profile_mismatch``, ``expired``, ``malformed``); None when honoured
+        #: or when the caller gave no reason.
+        self.marker_invalid_reason: str | None = None
         #: When the gate was armed (the gap start when no recovery is open).
         self.armed_at: datetime | None = None
 
@@ -8720,6 +8729,7 @@ class LiveSelector:
         recovery: tuple[datetime, int] | None = None,
         marker_present: bool = False,
         restored_streak: int = 0,
+        marker_invalid_reason: str | None = None,
     ) -> None:
         """Arm the first-action gate; no valid marker means a cold start.
 
@@ -8737,6 +8747,7 @@ class LiveSelector:
         self.marker_honoured = marker_valid
         self.restart_source = "marker" if marker_valid else "cold"
         self.marker_present = marker_present
+        self.marker_invalid_reason = None if marker_valid else marker_invalid_reason
         self.armed_at = dt_util.utcnow()
         self.gate_pending = True
         self.gate = None

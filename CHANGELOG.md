@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Restart: a config-entry migration that changes the options no longer makes the first start cold. The migration leaves a one-shot in-memory token, so the first restart arm honours an otherwise valid marker (age and profile checks and the four gate guards stay). `restart_gate` now shows `marker_present` and `marker_invalid_reason`, and an INFO log names the reason (#4304).
+
 ## [1.0.0-beta.109]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.109.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.109.md). Publish as a full release (Latest) with `prerelease` set to false.

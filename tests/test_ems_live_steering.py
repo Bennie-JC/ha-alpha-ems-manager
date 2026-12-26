@@ -1269,7 +1269,7 @@ def test_a_marker_load_failure_still_arms_the_gate_as_a_cold_start(failing):
             patches[2],
         ):
             out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
-    live.arm_restart.assert_called_once_with(False)
+    live.arm_restart.assert_called_once_with(False, marker_invalid_reason="malformed")
     assert live.gate_pending
     assert out == () and live.reason == "lp_recovering"
 
@@ -1746,6 +1746,8 @@ def test_selector_refuses_a_buy_without_a_financial_reason():
 
 RESTART_GATE_KEYS = {
     "marker_honoured",
+    "marker_present",
+    "marker_invalid_reason",
     "pending",
     "ok_streak",
     "recovery_cycles",
