@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -22,6 +22,7 @@ from custom_components.alpha_ems_manager.ems.ev.sessions import (
     minutes_to_soc,
     power_profile,
     prune_sessions,
+    registered_kwh_from_payload,
     season_key,
     sessions_from_payload,
     sessions_to_payload,
@@ -378,3 +379,88 @@ async def test_plan_snapshots_absent_legacy_and_unreadable(
         assert await store.async_load_plan_snapshots() == {}
     store.async_load = AsyncMock(side_effect=OSError("x"))
     assert await store.async_load_plan_snapshots() == {}
+
+
+_NOW = datetime(2026, 6, 2, 12, 0, tzinfo=UTC)
+_TODAY = date(2026, 6, 2)
+
+
+def _reg_payload(days, saved_at=_NOW - timedelta(seconds=60)):
+    return sessions_to_payload([], None, None, days, saved_at)
+
+
+def test_registered_kwh_round_trip() -> None:
+    """AC-1: a fresh save restores today and yesterday."""
+    days = {_TODAY: 4.25, _TODAY - timedelta(days=1): 7.5}
+    assert registered_kwh_from_payload(_reg_payload(days), _NOW, _TODAY) == days
+
+
+def test_registered_kwh_boundary_age() -> None:
+    """AC-1/AC-2: exactly 900 s restores, one second more does not."""
+    days = {_TODAY: 1.0}
+    at = lambda s: _reg_payload(days, _NOW - timedelta(seconds=s))  # noqa: E731
+    assert registered_kwh_from_payload(at(900), _NOW, _TODAY) == days
+    assert registered_kwh_from_payload(at(901), _NOW, _TODAY) == {}
+    assert registered_kwh_from_payload(at(-5), _NOW, _TODAY) == {}
+
+
+def test_registered_kwh_other_days_not_restored() -> None:
+    """AC-3: only today and yesterday come back."""
+    days = {
+        _TODAY: 1.0,
+        _TODAY - timedelta(days=1): 2.0,
+        _TODAY - timedelta(days=2): 3.0,
+        _TODAY + timedelta(days=1): 4.0,
+    }
+    got = registered_kwh_from_payload(_reg_payload(days), _NOW, _TODAY)
+    assert got == {_TODAY: 1.0, _TODAY - timedelta(days=1): 2.0}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        None,
+        [],
+        "x",
+        {},
+        {"registered_kwh": {"2026-06-02": 1.0}},  # no save time
+        {"registered_kwh": [1], "registered_kwh_saved_at": "2026-06-02T11:59:00+00:00"},
+        {"registered_kwh": {}, "registered_kwh_saved_at": "garbage"},
+        {
+            "registered_kwh": {"2026-06-02": 1.0},
+            "registered_kwh_saved_at": "2026-06-02T11:59:00",
+        },
+        {"registered_kwh": {"2026-06-02": 1.0}, "registered_kwh_saved_at": 5},
+    ],
+)
+def test_registered_kwh_malformed_restores_nothing(raw) -> None:
+    """AC-2: missing key or bad save time restores nothing and never raises."""
+    assert registered_kwh_from_payload(raw, _NOW, _TODAY) == {}
+
+
+def test_registered_kwh_bad_values_dropped() -> None:
+    """AC-2: negative, non-finite, bool, string and bad date keys are dropped."""
+    saved = "2026-06-02T11:59:00+00:00"
+    raw = {
+        "registered_kwh_saved_at": saved,
+        "registered_kwh": {
+            "2026-06-02": 2.0,
+            "2026-06-01": -1.0,
+            "bad": 1.0,
+            "2026-06-03": 1.0,
+            5: 1.0,
+        },
+    }
+    assert registered_kwh_from_payload(raw, _NOW, _TODAY) == {_TODAY: 2.0}
+    for bad in (float("nan"), float("inf"), True, "3", None):
+        raw["registered_kwh"] = {"2026-06-02": bad}
+        assert registered_kwh_from_payload(raw, _NOW, _TODAY) == {}
+
+
+def test_payload_without_registered_kwh_still_loads() -> None:
+    """AC-5: older payloads (no key) keep sessions and tracker."""
+    payload = sessions_to_payload([], {"connected": False})
+    assert "registered_kwh" not in payload
+    assert sessions_to_payload([], None, None, {}, _NOW).keys() == {"sessions"}
+    assert sessions_from_payload(payload) == []
+    assert registered_kwh_from_payload(payload, _NOW, _TODAY) == {}
