@@ -94,6 +94,8 @@ from .ems.emergency_reserve.runtime import (
     resolve_normal_reserve,
     targets_from_options,
 )
+from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
+from .ems.ev.exit_checks import build_shadow_exit_checks
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
@@ -4213,6 +4215,23 @@ def ev_write_evidence(ev_write: EvWriteState, now: datetime) -> dict[str, Any]:
     }
 
 
+def _ev_shadow_exit_checks(coordinator: Any, ems_shadow: Any) -> list[dict[str, Any]]:
+    """Read-only shadow-exit checklist; an unavailable source reports unknown."""
+    inputs = getattr(ems_shadow, "ev_exit_check_inputs", None)
+    write_state: Any = None
+    outcome: Any = None
+    if callable(inputs):
+        try:
+            write_state, outcome = inputs()
+        except Exception:  # diagnostics never fail on the checklist
+            write_state, outcome = None, None
+    try:
+        limit = ev_options(coordinator).get(CONF_EV_GRID_IMPORT_LIMIT_KW)
+    except Exception:
+        limit = object()  # unreadable options: reported as an invalid value
+    return build_shadow_exit_checks(write_state, outcome, limit)
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -5015,6 +5034,7 @@ async def async_get_config_entry_diagnostics(
         report["ev_shadow_joint"] = shadow_joint_block(
             getattr(ems_shadow, "shadow_joint", None)
         )
+    report["ev_shadow_exit_checks"] = _ev_shadow_exit_checks(coordinator, ems_shadow)
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)
