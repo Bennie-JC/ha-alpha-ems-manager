@@ -5535,6 +5535,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "missing_stored_value_rate_eur_kwh",
             "missing_efficiency_source",
             "tuple_mismatch_days",
+            "backfilled_days",
             "days_short_of_min",
         }
         assert len(window["kpis"]) == 10
