@@ -247,6 +247,7 @@ EMS_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ems"
 STORAGE_VERSION_EMS: Final = 1
 EMS_STORE_SAVE_DELAY: Final = 30
 EV_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_write"
+EV_PLAN_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev_plan"
 BOILER_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.boiler_write"
 AIRCO_WRITE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.airco_write"
 ROOM_CONTROL_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.room_control"

@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
     EmsLearnedStore,
+    EvPlanStore,
     EvWriteStore,
 )
 from custom_components.alpha_ems_manager.storage import LearningStore
@@ -190,7 +191,11 @@ async def test_unload_flushes_pending_state(
 
 @pytest.mark.parametrize(
     ("store_cls", "suffix"),
-    [(BoilerWriteStore, "boiler_write"), (AircoWriteStore, "airco_write")],
+    [
+        (EvPlanStore, "ev_plan"),
+        (BoilerWriteStore, "boiler_write"),
+        (AircoWriteStore, "airco_write"),
+    ],
 )
 async def test_write_stores_save_load_and_tolerate_garbage(
     hass: HomeAssistant, hass_storage: dict[str, Any], store_cls: Any, suffix: str
@@ -215,9 +220,37 @@ async def test_remove_entry_deletes_all_three_write_stores(
 ) -> None:
     entry = MockConfigEntry(domain=DOMAIN, entry_id=ENTRY_ID)
     keys = []
-    for cls in (EvWriteStore, BoilerWriteStore, AircoWriteStore):
+    for cls in (EvWriteStore, EvPlanStore, BoilerWriteStore, AircoWriteStore):
         await cls(hass, ENTRY_ID).async_save({"a": 1})
         keys.append(cls(hass, ENTRY_ID)._store.key)
     assert all(k in hass_storage for k in keys)
     await async_remove_entry(hass, entry)
     assert not any(k in hass_storage for k in keys)
+
+
+async def test_setup_loads_ev_plan_store_into_restore(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_config_entry: MockConfigEntry,
+    setup_integration: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Setup hands the stored dict to restore_ev_plan and keeps the store."""
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    entry_id = mock_config_entry.entry_id
+    key = f"alpha_ems_manager.{entry_id}.ev_plan"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"plan": [1.0]},
+    }
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(ShadowRunner, "restore_ev_plan", lambda _s, d: seen.append(d))
+    assert await hass.config_entries.async_unload(entry_id)
+    assert await hass.config_entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    assert seen == [{"plan": [1.0]}]
+    coordinator = mock_config_entry.runtime_data
+    assert isinstance(coordinator.ev_plan_store, EvPlanStore)

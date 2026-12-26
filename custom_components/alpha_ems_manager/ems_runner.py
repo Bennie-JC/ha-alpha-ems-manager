@@ -3800,6 +3800,10 @@ class ShadowRunner:
     #: Last side plan: (plan time, kW per quarter, price signature, spec key,
     #: delivered kWh at plan time); reused until a replan trigger fires.
     _ev_side_cache: tuple[Any, ...] | None = None
+    #: Plan dict loaded from the EV plan store at setup (kept, not yet used).
+    _ev_plan_stored: dict[str, Any] | None = None
+    #: Set when the EV plan snapshot changed and must be saved.
+    _ev_plan_dirty: bool = False
     #: Delivered EV kWh of the current session as read this cycle (None unknown).
     _ev_delivered_kwh: float | None = None
     #: Delivered kWh when the live LP plan in ``_ev_plan`` was solved; set only
@@ -5571,6 +5575,7 @@ class ShadowRunner:
             self.ev_write.last_result = WriteResult(FAILED, "write_error")
         if before != (self.ev_write.last_written, self.ev_write.written_at):
             await self._persist_ev_write(coordinator)
+            await self._persist_ev_plan(coordinator)
 
     def _ev_holds_write(self) -> bool:
         """Whether the EMS has written a charger limit it still tracks."""
@@ -5639,6 +5644,7 @@ class ShadowRunner:
             _LOGGER.debug("EV write failed", exc_info=True)
         if before != (self.ev_write.last_written, self.ev_write.written_at):
             await self._persist_ev_write(coordinator)
+            await self._persist_ev_plan(coordinator)
 
     async def _write_ev_generic(
         self,
@@ -6078,6 +6084,28 @@ class ShadowRunner:
             await store.async_save(self.ev_write.snapshot())
         except Exception:
             _LOGGER.debug("EV write state not persisted", exc_info=True)
+
+    def restore_ev_plan(self, data: dict[str, Any]) -> None:
+        """Keep the loaded EV plan dict; restoring it comes later."""
+        self._ev_plan_stored = data
+
+    def _ev_plan_snapshot(self) -> dict[str, Any]:
+        """The EV plan as stored; empty until planning marks it dirty."""
+        return {}
+
+    async def _persist_ev_plan(self, coordinator: Any) -> None:
+        """Save the EV plan snapshot when it changed; never raises."""
+        if not self._ev_plan_dirty:
+            return
+        store = getattr(coordinator, "ev_plan_store", None)
+        if store is None:
+            return
+        try:
+            await store.async_save(self._ev_plan_snapshot())
+        except Exception:
+            _LOGGER.debug("EV plan not persisted", exc_info=True)
+            return
+        self._ev_plan_dirty = False
 
     def _ev_device_plan(self, now: datetime, outcome: Any) -> EvDevicePlan:
         spec = self._ev_spec
@@ -7064,6 +7092,7 @@ async def async_clear_ev_limit_on_unload(coordinator: Any) -> None:
             )
             if before != (state.last_written, state.written_at):
                 await runner._persist_ev_write(coordinator)
+                await runner._persist_ev_plan(coordinator)
     except Exception:
         _LOGGER.debug("EV limit not cleared on unload", exc_info=True)
 

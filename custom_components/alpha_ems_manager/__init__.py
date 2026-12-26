@@ -102,6 +102,7 @@ from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
     EmsLearnedStore,
+    EvPlanStore,
     EvWriteStore,
     OutageApprovalStore,
     RoomControlStore,
@@ -703,6 +704,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         await ev_write_store.async_load(), dt_util.utcnow()
     )
 
+    # The EV side plan is only loaded here; restore_ev_plan keeps the dict.
+    ev_plan_store = EvPlanStore(hass, entry.entry_id)
+    coordinator.ev_plan_store = ev_plan_store
+    coordinator.ems_shadow.restore_ev_plan(await ev_plan_store.async_load())
+
     # The last written boiler and airco setpoints are restored the same way
     # (never written) so a restart can still clear them.
     boiler_write_store = BoilerWriteStore(hass, entry.entry_id)
@@ -1008,6 +1014,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     await LearningStore(hass, entry.entry_id).async_remove()
     await EmsLearnedStore(hass, entry.entry_id).async_remove()
     await EvWriteStore(hass, entry.entry_id).async_remove()
+    await EvPlanStore(hass, entry.entry_id).async_remove()
     await OutageApprovalStore(hass, entry.entry_id).async_remove()
     await BoilerWriteStore(hass, entry.entry_id).async_remove()
     await AircoWriteStore(hass, entry.entry_id).async_remove()
