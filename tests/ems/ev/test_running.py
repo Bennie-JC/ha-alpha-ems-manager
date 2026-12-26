@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.ev.running import (
     RunningEnergy,
     session_anchor,
@@ -49,3 +51,64 @@ def test_a_newer_soc_reading_restarts_the_integral():
     # Fresh reading (age 0): the anchor jumps forward and counting restarts.
     later = now + timedelta(minutes=5)
     assert tracker.update(later, T0, 6.0, 0.0) == 0.0
+
+
+def _stored(now, **over):
+    data = {
+        "running_since": (now - timedelta(hours=1)).isoformat(),
+        "anchor": (now - timedelta(hours=1)).isoformat(),
+        "last": (now - timedelta(seconds=130)).isoformat(),
+        "kwh": 2.5,
+        "saved_at": (now - timedelta(seconds=120)).isoformat(),
+    }
+    data.update(over)
+    return data
+
+
+def test_snapshot_restore_round_trip():
+    tracker = RunningEnergy()
+    assert tracker.snapshot() is None
+    tracker.update(T0, T0, 6.0, None)
+    tracker.update(T0 + timedelta(seconds=60), T0, 6.0, None)
+    snap = tracker.snapshot()
+    data = {"running_since": T0.isoformat(), "saved_at": T0.isoformat(), **snap}
+    fresh = RunningEnergy()
+    assert fresh.restore(data, T0 + timedelta(seconds=90)) == T0
+    assert fresh == tracker
+
+
+def test_restore_gap_boundary():
+    now = T0 + timedelta(hours=2)
+    for gap, ok in ((900, True), (901, False), (0, True), (-1, False)):
+        data = _stored(now, saved_at=(now - timedelta(seconds=gap)).isoformat())
+        data["last"] = (now - timedelta(seconds=1000)).isoformat()
+        tracker = RunningEnergy()
+        assert (tracker.restore(data, now) is not None) is ok
+        assert (tracker.kwh == 2.5) is ok
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"kwh": -0.1},
+        {"kwh": float("nan")},
+        {"kwh": float("inf")},
+        {"kwh": True},
+        {"kwh": "2"},
+        {"running_since": "garbage"},
+        {"anchor": None},
+        {"last": 5},
+        {"saved_at": "2027-01-05T22:00:00"},  # naive
+        {"last": "2999-01-01T00:00:00+00:00"},
+    ],
+)
+def test_restore_rejects_malformed_data(over):
+    now = T0 + timedelta(hours=2)
+    tracker = RunningEnergy()
+    assert tracker.restore(_stored(now, **over), now) is None
+    assert tracker == RunningEnergy()
+
+
+def test_restore_rejects_non_dict():
+    assert RunningEnergy().restore(None, T0) is None
+    assert RunningEnergy().restore([1], T0) is None

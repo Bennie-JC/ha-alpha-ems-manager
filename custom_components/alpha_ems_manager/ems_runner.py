@@ -3684,6 +3684,8 @@ def _next_executable_moment(coordinator: Any, now: datetime | None) -> str | Non
 
 
 EV_PLAN_SNAPSHOT_VERSION = 1
+#: Heartbeat of the session part of the EV plan store (seconds).
+EV_SESSION_SAVE_INTERVAL_S = 300.0
 
 
 @dataclass
@@ -3851,8 +3853,13 @@ class ShadowRunner:
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
     _ev_running_since: datetime | None = None
-    #: Delivered energy of the running session (in memory only).
+    #: Delivered energy of the running session.
     _ev_energy: RunningEnergy = field(default_factory=RunningEnergy, init=False)
+    #: Session part of the EV plan store: what the store holds or will hold
+    #: (``None`` without a running session), and the session part loaded at
+    #: setup that is tried once on the first cycle with a charger state.
+    _ev_session: dict[str, Any] | None = None
+    _ev_session_stored: dict[str, Any] | None = None
     #: Recent measured car power (kW) of a running session; in memory only.
     _ev_power_samples: deque = field(
         default_factory=lambda: deque(maxlen=EV_POWER_SAMPLES), init=False
@@ -6468,6 +6475,10 @@ class ShadowRunner:
     def restore_ev_plan(self, data: dict[str, Any]) -> None:
         """Keep the loaded EV plan dict; restoring it comes later."""
         self._ev_plan_stored = data
+        session = data.get("session") if isinstance(data, dict) else None
+        if isinstance(session, dict):
+            self._ev_session_stored = session
+            self._ev_session = session
 
     def _clear_ev_side_cache(self, persisted: bool) -> None:
         """Drop the side plan cache; mark the stored plan for removal.
@@ -6480,11 +6491,17 @@ class ShadowRunner:
         self._ev_side_cache = None
 
     def _ev_plan_snapshot(self) -> dict[str, Any]:
-        """The EV plan as stored; empty without a cached side plan."""
+        """The EV plan and session as stored; empty without either."""
         cache = self._ev_side_cache
         spec = self._ev_spec
-        if cache is None or spec is None:
-            return {}
+        out: dict[str, Any] = {}
+        if cache is not None and spec is not None:
+            out = self._ev_plan_part(cache, spec)
+        if self._ev_session:
+            out["session"] = dict(self._ev_session)
+        return out
+
+    def _ev_plan_part(self, cache: tuple[Any, ...], spec: Any) -> dict[str, Any]:
         at, kw, sig, key, dep, delivered0, _need_total = cache
         return {
             "version": EV_PLAN_SNAPSHOT_VERSION,
@@ -6498,6 +6515,52 @@ class ShadowRunner:
             "target_pct": _num(self._ev_planned_target_pct),
             "need_total_kwh": float(_need_total),
         }
+
+    def _restore_ev_session(self, state: Any, now: datetime) -> Any:
+        """Apply the stored session once, after a restart in a running session.
+
+        Only when the charger charges now, its fresh ``last_changed`` is later
+        than the stored start and the stored data is well formed and recent.
+        """
+        stored, self._ev_session_stored = self._ev_session_stored, None
+        if stored is None or not state.charging_now:
+            return state
+        fresh = state.running_since
+        probe = RunningEnergy()
+        since = probe.restore(stored, now)
+        if since is None or fresh is None or not fresh > since:
+            return state
+        self._ev_energy = probe
+        return replace(state, running_since=since)
+
+    def _note_ev_session(self, state: Any, now: datetime) -> None:
+        """Keep the session part of the store current; mark dirty on change."""
+        snap = self._ev_energy.snapshot() if state.charging_now else None
+        old = self._ev_session
+        if snap is None or state.running_since is None:
+            if old is not None:
+                self._ev_session = None
+                self._ev_plan_dirty = True
+            return
+        since = state.running_since.isoformat()
+        try:
+            moved = abs(float(snap["kwh"]) - float(old["kwh"])) >= 0.5  # type: ignore[index]
+            age = (now - datetime.fromisoformat(old["saved_at"])).total_seconds()  # type: ignore[index]
+            fresh = (
+                old["running_since"] == since
+                and not moved
+                and 0 <= age < (EV_SESSION_SAVE_INTERVAL_S)
+            )
+        except (TypeError, KeyError, ValueError):
+            fresh = False
+        if fresh:
+            return
+        self._ev_session = {
+            "running_since": since,
+            **snap,
+            "saved_at": now.isoformat(),
+        }
+        self._ev_plan_dirty = True
 
     def _log_ev_plan_rejected(self, stored: dict[str, Any], spec: Any, outcome: str):
         """One INFO line with the reason and the compared figures."""
@@ -6673,14 +6736,22 @@ class ShadowRunner:
         """
         if self._ev_side_cache is None and self._ev_plan_stored is not None:
             stored, self._ev_plan_stored = self._ev_plan_stored, None
-            if isinstance(stored, dict) and stored:
+            session_only = (
+                isinstance(stored, dict)
+                and "version" not in stored
+                and "plan" not in stored
+                and "session" in stored
+            )
+            if isinstance(stored, dict) and stored and not session_only:
                 restored, outcome = self._restore_ev_side_cache(
                     stored, spec, state, now
                 )
             else:
                 restored, outcome = None, "empty"
             self._ev_plan_restore_outcome = outcome
-            if restored is not None:
+            if session_only:
+                pass  # only the session part was stored: nothing to restore or clean
+            elif restored is not None:
                 self._ev_side_cache = restored
                 self._ev_plan_saved = stored
             else:
@@ -6844,6 +6915,7 @@ class ShadowRunner:
                         self._ev_connected_since = now
                 elif state.connected is False:
                     self._ev_connected_since = None
+                state = self._restore_ev_session(state, now)
                 delivered = self._ev_energy.update(
                     now,
                     state.running_since if state.charging_now else None,
@@ -6860,6 +6932,7 @@ class ShadowRunner:
                     ),
                     delivered_kwh=delivered,
                 )
+                self._note_ev_session(state, now)
                 state = self._with_soc_estimate(state, options, now)
             raw_delivered = getattr(state, "delivered_kwh", None)
             self._ev_delivered_kwh = (
