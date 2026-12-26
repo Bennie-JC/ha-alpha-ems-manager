@@ -40,6 +40,7 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Vermogenslimieten | `ev_power_min_w`, `ev_power_max_w` | Laagste en hoogste laadvermogen dat de lader accepteert. |
 | Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
 | Laadrendement | `ev_charge_efficiency` | Deel van de netenergie dat de accu bereikt (standaard 0,9). |
+| Sessie-energiesensor | `ev_energy_added_entity` | Optionele sensor met de energie van de huidige laadsessie in kWh, bijvoorbeeld de eigen sessie-energiesensor van de lader. Het moet een teller per sessie zijn die aan het begin van elke sessie op nul terugvalt: een levenslang totaal werkt niet met de SoC-schatting. De gebruikte entiteit staat als `soc_energy_entity` in de `ev_shadow`-diagnostiek (`None` als niet ingesteld). |
 | Netimportlimiet | `ev_grid_import_limit_kw` | Optioneel plafond voor het hele huis; het plan blijft eronder. |
 | Minimumdoel bij onbekend laadniveau | `ev_unknown_soc_min_target` | Optioneel, standaard uit. Zie hieronder. |
 | Wachttijd op vers laadniveau | `ev_unknown_soc_wait_min` | Minuten na aansluiten voordat de terugval hieronder geldt (standaard 30). |
@@ -258,7 +259,7 @@ select-entiteit aanroept met een vaste servicetabel; het servicedomein moet geli
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
-zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`,
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 
