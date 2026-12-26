@@ -6801,6 +6801,8 @@ class ShadowRunner:
             "delivered0": None if delivered0 is None else float(delivered0),
             "required_kwh": float(spec.required_kwh),
             "target_pct": _num(self._ev_planned_target_pct),
+            "plan_car_limit_pct": _num(self._ev_plan_car_limit_pct),
+            "plan_target_source": self._ev_plan_target_source,
             "need_total_kwh": float(_need_total),
         }
 
@@ -7042,8 +7044,13 @@ class ShadowRunner:
             elif restored is not None:
                 self._ev_side_cache = restored
                 self._ev_plan_target_pct = _num(stored.get("target_pct"))
-                self._ev_plan_car_limit_pct = self._ev_car_limit_pct
-                self._ev_plan_target_source = self._ev_target_source
+                # The limit and source the stored plan was made with, not the
+                # current ones; legacy snapshots without them stay unknown.
+                self._ev_plan_car_limit_pct = _num(stored.get("plan_car_limit_pct"))
+                source = stored.get("plan_target_source")
+                self._ev_plan_target_source = (
+                    source if isinstance(source, str) else None
+                )
                 self._ev_plan_saved = stored
             else:
                 self._ev_plan_dirty = True  # no stale plan stays on disk

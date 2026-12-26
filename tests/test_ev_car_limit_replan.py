@@ -154,3 +154,56 @@ def test_two_changes_before_a_cycle_plan_with_the_last_value(monkeypatch) -> Non
     assert runner.ev_planner_calls == 2
     assert runner.ev_shadow_diagnostics(coord)["plan_car_limit_pct"] == 75.0
     assert runner._ev_planned_target_pct == pytest.approx(75.0)
+
+
+async def test_real_setup_registers_the_listener_and_unload_removes_it(
+    hass: HomeAssistant,
+    mock_config_entry,
+    source_entities,
+    monkeypatch,
+) -> None:
+    """AC-1, AC-6 through the real async_setup_entry / async_unload_entry."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={**mock_config_entry.options, "ev_charge_limit_entity": LIMIT},
+    )
+    refresh = AsyncMock()
+    monkeypatch.setattr(AlphaEmsCoordinator, "async_request_refresh", refresh)
+    hass.states.async_set(LIMIT, "100")
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    base = refresh.await_count
+    hass.states.async_set(LIMIT, "80")
+    await hass.async_block_till_done()
+    assert refresh.await_count == base + 1
+    hass.states.async_set(LIMIT, "unavailable")
+    hass.states.async_set(LIMIT, "80")  # identical to the last real value, new event
+    await hass.async_block_till_done()
+    after_noise = refresh.await_count
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    hass.states.async_set(LIMIT, "60")
+    await hass.async_block_till_done()
+    assert refresh.await_count == after_noise
+
+
+def test_restore_keeps_the_limit_and_source_of_the_stored_plan(monkeypatch) -> None:
+    """The restored plan reports what it was made with, not the current limit."""
+    from .test_ev_plan_restore import _cycle, _fresh, _Store
+
+    runner = ems_runner.ShadowRunner()
+    runner._ev_planned_target_pct = 80.0
+    runner._ev_car_limit_pct = 80.0
+    runner._ev_target_source = "car_limit"
+    store = _Store()
+    _cycle(runner, store, NOW + timedelta(minutes=7))
+    assert store.saved[0]["plan_car_limit_pct"] == 80.0
+    fresh = _fresh(store.saved[0])
+    fresh._ev_planned_target_pct = 80.0
+    fresh._ev_car_limit_pct = 90.0  # the car limit moved while Home Assistant was down
+    fresh._ev_target_source = "option"
+    _cycle(fresh, _Store(), NOW + timedelta(minutes=10))
+    assert fresh._ev_plan_restore_outcome == "restored"
+    assert fresh._ev_plan_car_limit_pct == 80.0
+    assert fresh._ev_plan_target_source == "car_limit"
