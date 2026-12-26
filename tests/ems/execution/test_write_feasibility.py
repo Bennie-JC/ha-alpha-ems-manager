@@ -64,7 +64,13 @@ def test_minimum_quarters() -> None:
 def test_minimum_benefit() -> None:
     assert _reasons([_hold(benefit=0.01)]) == [wf.REASON_BELOW_MIN_BENEFIT]
     assert _reasons([_hold(benefit=0.02)]) == [None]
-    assert _reasons([_hold(benefit=None)]) == [None]
+    # Fail closed like the writer's gate: an unknown benefit never writes, but
+    # the holding figure stands in when the plan benefit is missing.
+    assert _reasons([_hold(benefit=None)]) == [wf.REASON_BENEFIT_UNKNOWN]
+    assert _reasons([_hold(benefit=None, value=0.15)]) == [None]
+    assert _reasons([_hold(benefit=None, value=0.01)]) == [wf.REASON_BELOW_MIN_BENEFIT]
+    # Gate order: a too-short window is reported before an unknown benefit.
+    assert _reasons([_hold(benefit=None, quarters=1)]) == [wf.REASON_TOO_SHORT]
 
 
 def test_last_slot_needs_a_worthy_hold() -> None:
