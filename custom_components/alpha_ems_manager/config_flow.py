@@ -156,6 +156,7 @@ from .const import (
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_WORTHY,
+    CONF_WRITE_BUDGET_CONSTRAINT,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
@@ -260,6 +261,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_WORTHY,
+    DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
     DEFAULT_INSTANCE_NAME,
     DEFAULT_INVERTER_GUARDS_RESERVE,
@@ -4419,6 +4421,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         current(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_WRITE_BUDGET_CONSTRAINT,
+                    default=bool(
+                        current(
+                            CONF_WRITE_BUDGET_CONSTRAINT,
+                            DEFAULT_WRITE_BUDGET_CONSTRAINT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4475,6 +4486,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_WORTHY in user_input:
                     merged[CONF_HOLD_VALUE_WORTHY] = bool(
                         user_input[CONF_HOLD_VALUE_WORTHY]
+                    )
+                if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
+                    merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
+                        user_input[CONF_WRITE_BUDGET_CONSTRAINT]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

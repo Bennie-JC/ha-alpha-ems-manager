@@ -240,6 +240,7 @@ from .const import (
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_WORTHY,
+    CONF_WRITE_BUDGET_CONSTRAINT,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_INVERTER_GUARDS_RESERVE,
     CONF_MANAGED_BACKUP_RESERVE,
@@ -331,6 +332,7 @@ from .const import (
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_WORTHY,
+    DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DEFAULT_INVERTER_GUARDS_RESERVE,
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
@@ -670,6 +672,7 @@ from .ems.execution.financial_reserve_target import (
 )
 from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import ACTION_HOLD
+from .ems.planner.write_budget import infeasible_steps
 from .ems.execution.write_feasibility import (
     AssessConfig,
     assess,
@@ -1717,6 +1720,40 @@ def _charge_protect_horizon_s(now: datetime) -> float:
     return max(0.0, min(FINANCIAL_CHARGE_PROTECT_HORIZON_S, left - 1e-6))
 
 
+def write_budget_infeasible_steps(
+    coordinator: Any, rows: list[dict[str, Any]], now: datetime
+) -> frozenset[int]:
+    """Plan steps of the holds the write budget cannot carry out (pre-pass input).
+
+    Same inputs as the shadow below (live writer counters, the previous plan
+    benefit and holding figure). No writer: nothing is infeasible to judge.
+    """
+    writer = getattr(coordinator, "backup_reserve", None)
+    if writer is None or not rows:
+        return frozenset()
+    horizon = _charge_protect_horizon_s(now)
+    held = getattr(coordinator, "holding_benefit", None)
+    plan_benefit = getattr(
+        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
+    )
+    used, reasserts, age = writer.write_counters(now.date().isoformat())
+    return infeasible_steps(
+        rows,
+        now,
+        now + timedelta(seconds=horizon),
+        plan_benefit if isinstance(plan_benefit, float) else None,
+        held.get("benefit_eur") if isinstance(held, dict) else None,
+        used,
+        AssessConfig(
+            hold_value_worthy=bool(coordinator.config.hold_value_worthy),
+            day_end_ts=now.timestamp() + horizon,
+            seconds_since_last_write=age,
+            reasserts_used_today=reasserts,
+            now_ts=now.timestamp(),
+        ),
+    )
+
+
 def _shadow_write_feasibility(
     self: Any, rows: list[dict[str, Any]], now: datetime
 ) -> None:
@@ -2164,6 +2201,8 @@ class SourceConfig:
     inverter_guards_reserve: bool = True
     #: Let the hold value count in the worthy-hold rule (default off).
     hold_value_worthy: bool = False
+    #: Forbid the holds the write budget cannot carry out in the LP (default off).
+    write_budget_constraint: bool = False
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -2388,6 +2427,9 @@ class SourceConfig:
             ),
             hold_value_worthy=bool(
                 value(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
+            ),
+            write_budget_constraint=bool(
+                value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),

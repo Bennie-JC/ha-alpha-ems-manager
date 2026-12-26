@@ -48,6 +48,9 @@ class SolveTimeout(SolveError):
     """The solver stopped at its time limit without proving optimality."""
 
 
+# ``Problem.no_hold_steps``: energy (kWh) the battery must cover in a step where
+# a hold is forbidden; a token amount, so the step becomes a self-consume step.
+NO_HOLD_MIN_KWH = 0.001
 # Slack for the import >= export check (float noise on derived prices).
 _PRICE_ORDER_TOL = 1e-9
 # Normal recovery mode: length of the window (quarter steps) in which the
@@ -241,6 +244,13 @@ class Problem:
     # builder for the steps where the EV can charge; None (default) adds no row.
     # Only lowers discharge: reserve floors and the inverter cutoff are untouched.
     discharge_house_only_steps: Sequence[bool] | None = None
+    # One flag per step: True forbids a hold there (write-budget pre-pass). The
+    # battery must cover a token part of the house load (``NO_HOLD_MIN_KWH``,
+    # capped at the load), so the quarter is a self-consume quarter. A row on
+    # the discharge only: no cost term, and no floor or cutoff is lowered; a
+    # quarter the battery cannot serve makes the solve infeasible and the
+    # caller keeps its first plan. None (default) adds no row.
+    no_hold_steps: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -1065,6 +1075,19 @@ def build_and_solve(
             # the row never makes the problem infeasible; import covers the EV)
             h.addRow(
                 -inf, max(float(load[t]), 0.0), len(dcols), dcols, [1.0] * len(dcols)
+            )
+        if (
+            problem.no_hold_steps is not None
+            and t < len(problem.no_hold_steps)
+            and problem.no_hold_steps[t]
+            and load[t] > 0.0
+        ):
+            h.addRow(
+                min(float(load[t]), NO_HOLD_MIN_KWH),
+                inf,
+                len(dcols),
+                dcols,
+                [1.0] * len(dcols),
             )
         if problem.hurdle_eur_kwh > 0 or not step_grid_ok[t] or flagged[t] or recovery:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)

@@ -1780,7 +1780,11 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
 
 
 def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
-    """Write-budget feasibility of the planned holds (shadow, read only)."""
+    """Write-budget feasibility of the planned holds (shadow, read only).
+
+    ``lp_constraint`` is the record of the optional write-budget pre-pass:
+    ``cost_with`` stays ``None`` while the option is off or no second solve ran.
+    """
     block: dict[str, Any] = {
         "available": False,
         "holds_planned": 0,
@@ -1790,12 +1794,23 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
         "infeasible_total": 0,
         "infeasible_by_reason": {},
         "infeasible": [],
+        "lp_constraint": {
+            "enabled": False,
+            "solves": 0,
+            "cost_with": None,
+            "cost_without": None,
+        },
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
         for key in block:
-            if key in shadow:
+            if key in shadow and key != "lp_constraint":
                 block[key] = shadow[key]
+    record = getattr(getattr(coordinator, "ems_shadow", None), "write_budget", None)
+    if isinstance(record, dict):
+        for key in block["lp_constraint"]:
+            if key in record:
+                block["lp_constraint"][key] = record[key]
     return block
 
 
