@@ -13,11 +13,17 @@ rule as every other accumulator. A gap beyond ``MAX_SAMPLE_GAP_SECONDS`` lowers
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import NamedTuple
 
-from ...quarter import QuarterAccumulator, QuarterResult, sanitize_load_w
+from ...quarter import (
+    QuarterAccumulator,
+    QuarterResult,
+    floor_to_quarter_utc,
+    sanitize_load_w,
+)
 
 #: How long closed quarters are kept in memory.
 RETENTION = timedelta(hours=48)
@@ -30,6 +36,13 @@ SOURCE_COUNTER = "counter"
 REASON_NO_METER = "no_meter"
 REASON_NO_SAMPLES = "no_samples"
 REASON_LOW_COVERAGE = "low_coverage"
+#: ``over_limit_reason`` codes: why the over-limit evidence fields are ``None``.
+OVER_LIMIT_NO_LIMITS = "no_limits"
+OVER_LIMIT_NO_RAW_METER = "no_raw_meter"
+OVER_LIMIT_LOW_COVERAGE = "raw_coverage_low"
+
+#: ``(discharge_w, charge_w)`` physical power limits, or ``None`` when unknown.
+LimitsW = tuple[float, float] | None
 
 
 def floor_battery_power_noise(power_w: float | None, floor_w: float) -> float | None:
@@ -51,17 +64,40 @@ class MeasuredQuarter:
     discharge_kwh: float
     #: Fraction of the quarter covered by valid samples, 0.0..1.0.
     coverage: float
+    #: Evidence only, ``None`` while the meter has no limits: samples above the
+    #: discharge or charge limit received in this quarter, the energy those
+    #: samples contribute (same integration rule as the main series) and the
+    #: largest absolute sample in watts.
+    over_limit_samples: int | None = None
+    over_limit_discharge_kwh: float | None = None
+    over_limit_charge_kwh: float | None = None
+    peak_w: float | None = None
 
 
 class BatteryFlowMeter:
     """Integrates battery charge and discharge power per quarter."""
 
-    def __init__(self, tz: tzinfo, source_entity_id: str | None = None) -> None:
+    def __init__(
+        self,
+        tz: tzinfo,
+        source_entity_id: str | None = None,
+        limits_w: LimitsW | Callable[[], LimitsW] = None,
+    ) -> None:
         """Initialise the meter labelling quarters in timezone ``tz``.
 
         ``source_entity_id`` names the sensor that feeds the meter; it is only
-        reported by ``source()``.
+        reported by ``source()``. ``limits_w`` is ``(discharge_w, charge_w)``,
+        or a callable returning it (read per sample, so a limit that becomes
+        known later is picked up); with limits the meter also records the
+        over-limit evidence of ``MeasuredQuarter``. Evidence only: the main
+        charge and discharge series never depend on it.
         """
+        self._tz = tz
+        self._limits_w = limits_w
+        self._over_charge = QuarterAccumulator(tz, sanitizer=sanitize_load_w)
+        self._over_discharge = QuarterAccumulator(tz, sanitizer=sanitize_load_w)
+        #: Per open quarter start: [samples over a limit, peak absolute watts].
+        self._stats: dict[datetime, list[float]] = {}
         self._source_entity_id = source_entity_id
         self.last_sample_w: float | None = None
         self.last_sample_at: datetime | None = None
@@ -84,9 +120,57 @@ class BatteryFlowMeter:
         discharged = {
             r.start_utc: r for r in self._discharge.add_sample(moment, discharge_w)
         }
+        over_c, over_d, with_limits = self._feed_over_limit(moment, power)
         for start in sorted(charged.keys() | discharged.keys()):
-            self._closed[start] = _merge(charged.get(start), discharged.get(start))
+            quarter = _merge(charged.get(start), discharged.get(start))
+            if with_limits:
+                stats = self._stats.pop(start, [0, 0.0])
+                quarter = replace(
+                    quarter,
+                    over_limit_samples=int(stats[0]),
+                    over_limit_discharge_kwh=_energy(over_d.get(start)),
+                    over_limit_charge_kwh=_energy(over_c.get(start)),
+                    peak_w=stats[1],
+                )
+            self._closed[start] = quarter
         self._prune(moment)
+
+    def limits(self) -> LimitsW:
+        """The current ``(discharge_w, charge_w)`` limits, or ``None``."""
+        value = self._limits_w
+        return value() if callable(value) else value
+
+    def _feed_over_limit(
+        self, moment: datetime, power: float | None
+    ) -> tuple[dict[datetime, QuarterResult], dict[datetime, QuarterResult], bool]:
+        """Feed the over-limit accumulators; empty results without limits."""
+        limits = self.limits()
+        if limits is None:
+            self._stats.clear()
+            return {}, {}, False
+        limit_d, limit_c = limits
+        charge_w = None if power is None else max(0.0, power)
+        discharge_w = None if power is None else max(0.0, -power)
+        over_c = None if charge_w is None else (charge_w if charge_w > limit_c else 0.0)
+        over_d = (
+            None
+            if discharge_w is None
+            else (discharge_w if discharge_w > limit_d else 0.0)
+        )
+        if (
+            power is not None
+            and (over_c or over_d)
+            and sanitize_load_w(abs(power)) is not None
+        ):
+            key = floor_to_quarter_utc(moment, self._tz)
+            stats = self._stats.setdefault(key, [0, 0.0])
+            stats[0] += 1
+            stats[1] = max(stats[1], abs(float(power)))
+        return (
+            {r.start_utc: r for r in self._over_charge.add_sample(moment, over_c)},
+            {r.start_utc: r for r in self._over_discharge.add_sample(moment, over_d)},
+            True,
+        )
 
     def source(self) -> tuple[str | None, float | None, datetime | None]:
         """Return ``(entity_id, last_value_w, last_value_at)``; None when unknown.
@@ -104,6 +188,10 @@ class BatteryFlowMeter:
         cutoff = moment.astimezone(UTC) - RETENTION
         for start in [s for s in self._closed if s < cutoff]:
             del self._closed[start]
+
+
+def _energy(result: QuarterResult | None) -> float:
+    return 0.0 if result is None else max(0.0, result.energy_kwh)
 
 
 def _merge(

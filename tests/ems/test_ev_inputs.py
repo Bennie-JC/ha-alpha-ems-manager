@@ -368,9 +368,20 @@ def test_override_decides_between_car_limit_and_stored_target():  # AC-2
         assert r.spec.soft_target_kwh == pytest.approx(15.0)
 
 
-def test_charge_limit_still_caps_the_car_limit():  # AC-3
-    r = _need(_limit_opts(ev_charge_limit=0.8), 90.0)
-    assert r.spec.soft_target_kwh == pytest.approx(15.0)  # capped at 80 %
+@pytest.mark.parametrize(("car_limit", "expected_kwh"), [(100.0, 25.0), (70.0, 10.0)])
+def test_ev_charge_limit_option_caps_nothing(car_limit, expected_kwh):
+    # AC-1, AC-2: the readable car limit is the only target (50 kWh, SoC 50 %).
+    r = _need(_limit_opts(ev_charge_limit=0.8), car_limit)
+    assert r.target_source == "car_limit"
+    assert r.planned_target_pct == pytest.approx(car_limit)
+    assert r.spec.soft_target_kwh == pytest.approx(expected_kwh)
+
+
+def test_unreadable_car_limit_fallback_is_uncapped():  # AC-3
+    r = _need(_limit_opts(ev_target_soc=0.9, ev_charge_limit=0.6), None)
+    assert r.target_source == "option"
+    assert r.planned_target_pct == pytest.approx(90.0)
+    assert r.spec.soft_target_kwh == pytest.approx(20.0)  # (0.9 - 0.5) * 50
 
 
 @pytest.mark.parametrize("car_limit", [None, 0.0, -3.0, float("nan")])
@@ -512,10 +523,10 @@ def test_plan_flag_keeps_other_no_spec_reasons(opts, state, reason):
     assert r.spec is None and r.reason == reason
 
 
-def test_planned_target_and_car_limit_pct_with_the_cap():  # AC-1
+def test_planned_target_and_car_limit_pct_without_a_cap():  # AC-1
     opts = _limit_opts(ev_target_soc=0.8, ev_charge_limit=0.8)
     r = _need(opts, 100.0)
-    assert r.planned_target_pct == pytest.approx(80.0)
+    assert r.planned_target_pct == pytest.approx(100.0)
     assert r.car_limit_pct == 100.0
 
 

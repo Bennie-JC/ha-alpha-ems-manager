@@ -26,6 +26,20 @@ level (`last_written_pct`). A read-back older than 600 s is not fresh.
 Evidence: `restored_hold_state`, `held_pct`, `readback_pct`, `readback_age_s`.
 `at` is the time of the read-back.
 
+Second source: a plan-execution hold in a closed quarter. It counts when
+`planned_action` is `hold`, `command_written` is true, `battery_held` is true
+(fresh read-back at or above the SoC), the SoC changed at most
+`PRACTICE_HOLD_SOC_TOLERANCE_PCT` (0.5 points) and the quarter is in the restart
+window: the live selector's `marker_honoured` is true and the quarter starts
+within `PRACTICE_RESTART_WINDOW_QUARTERS` (4) quarters after its `armed_at`
+(the restart). A hold that started later, or did not hold, is never counted.
+Evidence: `reason`, `soc_start_pct`, `soc_end_pct`, `reserve_pct`,
+`after_restart`. `reason` is derived, not the planner's own: `below_reserve`
+when `soc_end_pct` is at most `reserve_pct` plus the tolerance, else
+`plan_hold`. `at` is the quarter start. A quarter the first source already
+counted is not counted twice. The diagnostics trace rows gain `reserve_pct`,
+`hold_active`, `battery_held` and the derived `after_restart`.
+
 ### `reserve_readback_matches_write`
 The fresh read-back differs at most 0.5 percentage points from the last written
 level. Evidence: `last_written_pct`, `readback_pct`, `readback_age_s`,

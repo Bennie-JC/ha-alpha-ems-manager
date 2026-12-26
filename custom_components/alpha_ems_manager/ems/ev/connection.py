@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
 
 @dataclass(frozen=True)
@@ -110,6 +110,43 @@ class ConnectionTracker:
         return tracker
 
 
+#: Continuous charger-versus-car-plug disagreement (seconds) above which the
+#: diagnostics raise the ``connection_disagreement_flag``.
+DISAGREEMENT_FLAG_S: Final = 1800
+
+#: Source name of a verdict taken from the car plug entity.
+PLUG_SOURCE: Final = "ev_plug_entity"
+
+
+@dataclass(frozen=True)
+class ConnectionVerdict:
+    """One connection verdict: ``connected`` None means unknown."""
+
+    connected: bool | None
+    source: str | None
+    disagree: bool = False
+
+
+def connection_verdict(
+    charger: bool | None, charger_source: str | None, plug: bool | None
+) -> ConnectionVerdict:
+    """Combine the charger status and the car plug state (pure).
+
+    Precedence: a known charger status (``awaiting_start``, ``charging``,
+    ``awaiting_authorization``, ... connected; ``disconnected`` ... not
+    connected) wins and names its own source. Only when the charger is unknown
+    does the car plug state decide (source ``ev_plug_entity``). Both unknown
+    gives unknown. ``disagree`` is True when both are known and differ.
+    """
+    if charger is not None:
+        return ConnectionVerdict(
+            charger, charger_source, plug is not None and plug != charger
+        )
+    if plug is not None:
+        return ConnectionVerdict(plug, PLUG_SOURCE, False)
+    return ConnectionVerdict(None, None, False)
+
+
 class SourceAgreement:
     """Seconds the charger and the car plug state disagree without a break.
 
@@ -121,7 +158,13 @@ class SourceAgreement:
 
     def observe(self, now: datetime, charger: bool | None, plug: bool | None) -> float:
         """Feed one cycle; return the seconds of continuous disagreement."""
-        if charger is None or plug is None or charger == plug:
+        return self.observe_disagree(
+            now, charger is not None and plug is not None and charger != plug
+        )
+
+    def observe_disagree(self, now: datetime, disagree: bool) -> float:
+        """Feed one cycle as a ready verdict flag; return the seconds."""
+        if not disagree:
             self._since = None
             return 0.0
         if self._since is None or now < self._since:
