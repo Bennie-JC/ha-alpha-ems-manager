@@ -555,7 +555,9 @@ def _applied_floors(
     Conservative forward pass: ``reach[0]`` is the start SoC and
     ``reach[t+1]`` adds the most DC energy step ``t`` can charge (the column
     upper bounds the model uses, PV-limited when grid charging is off).
-    The floor of step ``t`` is ``max(physical, min(floor, reach[t]))``.
+    The floor of step ``t`` is ``max(physical, min(floor, reach[t]))``. A floor
+    above the start SoC by no more than the shared shortfall tolerance is held
+    at the start SoC, so a sub-tolerance gap forces no charge.
     """
     frac = problem.emergency_floor_frac
     if frac is None or not any(f > 0 for f in frac):
@@ -571,10 +573,15 @@ def _applied_floors(
     )
     pv_only = problem.pv_only_charge
     reach = float(problem.soc0_kwh)
+    soc0 = reach
     out: list[float] = []
     capped = False
     for t in range(problem.steps):
         want = min(max(float(frac[t]), 0.0) * b.capacity_kwh, hi)
+        if want > soc0 and reserve_shortfall_kwh(want, soc0, b.capacity_kwh) == 0.0:
+            # A start gap inside the shared shortfall tolerance is rounding,
+            # not a shortfall: do not force a charge to close it.
+            want = soc0
         applied = max(lo, min(want, reach))
         capped = capped or applied < want - 1e-9
         out.append(applied)
