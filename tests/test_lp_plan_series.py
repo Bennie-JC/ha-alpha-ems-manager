@@ -538,6 +538,9 @@ def test_next_action_attribute_carries_the_planned_kw_of_a_self_consume_row(
         assert sensor_module._ng_next_action_attributes(coord) == {
             "planned_battery_kw": None,
             "held_at_reserve": False,
+            "recovery": False,
+            "recovery_reason": None,
+            "readback_age_s": None,
         }
 
 
@@ -656,6 +659,9 @@ def test_next_action_and_planned_kw_follow_the_modelled_row(monkeypatch):
         assert sensor_module._ng_next_action_attributes(coord) == {
             "planned_battery_kw": None,
             "held_at_reserve": False,
+            "recovery": False,
+            "recovery_reason": None,
+            "readback_age_s": None,
         }
 
 
