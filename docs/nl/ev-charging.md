@@ -169,6 +169,15 @@ toont de sensor alleen het plan en doet hij geen serviceaanroep. Hij is nooit on
 toont `not_configured` zolang plannen uit staat en `no_plan` zolang plannen aan staat maar
 er nog geen plan is (de eerste ronde na een herstart, of een mislukte EV-planronde).
 
+Twee leeftijden beschrijven hoe vers de SoC van de auto is. `soc_age_min` is de leeftijd van de
+meting: die komt van de eigen leeftijdsentiteit van de auto (`ev_soc_age_entity`) als die is
+ingesteld en bruikbaar is, anders van de `last_changed` van de SoC-entiteit (`soc_age_source`
+zegt welke). De leeftijdsentiteit van de auto geeft aan wanneer de auto voor het laatst wakker
+was, niet wanneer de SoC-waarde voor het laatst veranderde. `soc_unchanged_min` is altijd het
+aantal minuten sinds de `last_changed` van de SoC-entiteit, zodat een bevroren SoC zichtbaar
+blijft terwijl de auto een verse leeftijd meldt; het is `None` als dat onbekend is. Het is een
+attribuut van `ev_status` en een sleutel van het `ev_shadow`-diagnostiekblok.
+
 De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 [dashboardpagina](dashboard.md).
 
@@ -233,7 +242,7 @@ select-entiteit aanroept met een vaste servicetabel; het servicedomein moet geli
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
-zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`,
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 

@@ -100,6 +100,9 @@ class EvState:
     #: Where ``soc_age_min`` came from: ``car`` (the age entity) or
     #: ``last_changed`` (the SoC entity's state age), else None.
     soc_age_source: str | None = None
+    #: Minutes since the SoC entity last changed (always ``last_changed``, also
+    #: when the car age entity supplies ``soc_age_min``); None when unknown.
+    soc_unchanged_min: float | None = None
     #: The car's own plug state from ``ev_plug_entity`` (informational only; it
     #: never decides ``connected``), None when unset or unknown.
     plug_connected: bool | None = None

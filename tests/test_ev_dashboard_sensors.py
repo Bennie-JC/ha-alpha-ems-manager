@@ -433,3 +433,11 @@ async def test_a_failing_ev_shadow_cycle_shows_no_plan(
     current = await _status_after_refresh(hass, coord)
     assert current.state == "no_plan"
     assert current.attributes["reason"] == "no_ev_plan"
+
+
+def test_status_attributes_carry_soc_unchanged_min():
+    view = _status_view("charging", running=True)
+    attrs = sensor_module._ev_status_attributes(_coordinator(view))
+    assert attrs["soc_unchanged_min"] is None
+    coord = _coordinator(replace(view, soc_unchanged_min=120.0))
+    assert sensor_module._ev_status_attributes(coord)["soc_unchanged_min"] == 120.0

@@ -27,6 +27,7 @@ _SHADOW_FIELDS = (
     "write_attempts_blocked",
     "soc_age_min",
     "soc_age_source",
+    "soc_unchanged_min",
     "power_cap_source",
     "power_cap_w",
     "window_source",
@@ -142,6 +143,7 @@ async def test_diagnostics_block_only_when_planning_on(
     # Unknown values are None, never 0.
     assert block["soc_age_min"] is None
     assert block["soc_age_source"] is None
+    assert block["soc_unchanged_min"] is None
     assert block["connected_source"] is None
     assert block["connection_mismatch_s"] is None
     assert block["source_disagreement"] is None
@@ -160,6 +162,7 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     runner.write_attempts_blocked = 4
     runner._ev_soc_age_min = 12.5
     runner._ev_soc_age_source = "car"
+    runner._ev_soc_unchanged_min = 120.0
     runner._ev_connected_source = "ev_state_entity"
     runner.ev_view = SimpleNamespace(expected_cost_eur=1.25)
     block = runner.ev_shadow_diagnostics(
@@ -176,6 +179,7 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     assert block["write_attempts_blocked"] == 4
     assert block["soc_age_min"] == 12.5
     assert block["soc_age_source"] == "car"
+    assert block["soc_unchanged_min"] == 120.0
     assert block["connected_source"] == "ev_state_entity"
     assert block["expected_cost_eur"] == 1.25
     assert block["registered_kwh_today"] == 2.0
