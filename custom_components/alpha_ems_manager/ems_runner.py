@@ -559,6 +559,7 @@ from .net_return import (
 )
 from .shadow_evidence import (
     VERDICT_NOT_RECOGNISED,
+    VERDICT_SKIPPED_GATE_OPEN,
     ShadowEvidence,
     floor_kwh,
     judge_shadow_plan,
@@ -7654,7 +7655,10 @@ class ShadowRunner:
         nowhere else: no actuator, plan view, sensor or dispatch sees it. A failed
         solve leaves the counter as it was.
         """
-        if not self.recognition_ok or self.extended_dispatch_open:
+        if not self.recognition_ok:
+            return
+        if self.extended_dispatch_open:
+            self.shadow_evidence.note_skipped(VERDICT_SKIPPED_GATE_OPEN)
             return
         try:
             floor_pct = coordinator.shadow_evidence_floor_percent()

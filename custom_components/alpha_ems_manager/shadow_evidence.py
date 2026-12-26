@@ -28,6 +28,7 @@ VERDICT_IN_LIMITS: Final = "in_limits"
 VERDICT_OUT_OF_LIMITS: Final = "out_of_limits"
 VERDICT_FLOOR_UNREADABLE: Final = "floor_unreadable"
 VERDICT_NOT_RECOGNISED: Final = "not_recognised"
+VERDICT_SKIPPED_GATE_OPEN: Final = "skipped_gate_open"
 
 
 def floor_kwh(floor_percent: float | None, capacity_kwh: float) -> float | None:
@@ -103,6 +104,10 @@ class ShadowEvidence:
             self.refreshes = min(self.refreshes + 1, SHADOW_EVIDENCE_MIN_REFRESHES)
         elif verdict != VERDICT_NO_ROWS:
             self.refreshes = 0
+
+    def note_skipped(self, verdict: str) -> None:
+        """Record why no shadow solve ran; the refresh count stays as it is."""
+        self.last_verdict = verdict
 
     def restore(self, refreshes: Any) -> None:
         """Load a persisted count; anything unusable reads as zero."""
