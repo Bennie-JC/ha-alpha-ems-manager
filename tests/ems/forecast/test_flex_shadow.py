@@ -103,6 +103,7 @@ def test_ac5_lp_path_does_not_reference_flex_shadow():
     # Allowed importers (later issues): ems_runtime/learned.py and diagnostics.py.
     runner = (PKG / "ems_runner.py").read_text()
     assert "flex_shadow" not in runner
+    assert "ratio2_" not in runner
     tree = ast.parse(runner)
     fn = next(
         n
@@ -606,3 +607,52 @@ def test_indicative_eur_block_aligned_with_window_and_skips_missing():
     assert none["total_saving_eur"] is None
     assert all(d["saving_eur"] is None for d in none["days"])
     assert fs.indicative_eur_block(rows, [], {"x": 1.0})["days"] == []
+
+
+def test_ratio2_window_clamp_and_empty():
+    d = date(2026, 1, 20)
+    rows = [
+        _prior("2026-01-17", 10.0, 1.0),  # 3 days back: outside
+        _prior("2026-01-18", 10.0, 6.0),  # 2 days back: inside
+        _prior("2026-01-19", 10.0, 8.0),
+        _prior("2026-01-20", 10.0, 1.0),  # same day: ignored
+    ]
+    fast = fs.ratio_shadow_factor(rows, d, window_days=fs.SHADOW_FAST_WINDOW_DAYS)
+    assert fast == pytest.approx(0.7)
+    assert fs.ratio_shadow_factor(rows, d) == pytest.approx(
+        fs.ratio_shadow_factor(rows, d, window_days=fs.SHADOW_RATIO_WINDOW_DAYS)
+    )
+    above = [_prior("2026-01-19", 10.0, 20.0)]
+    assert fs.ratio_shadow_factor(above, d, window_days=2) == 1.0
+    low = [_prior("2026-01-19", 10.0, 1.0)]
+    assert fs.ratio_shadow_factor(low, d, window_days=2) == 0.5
+    assert fs.ratio_shadow_factor([], d, window_days=2) == 1.0
+    assert fs.ratio_shadow_factor(None, d, window_days=2) == 1.0
+
+
+def test_ratio2_reacts_faster_than_ratio_after_load_drop():
+    rows = [_prior(f"2026-01-{13 + i}", 10.0, 10.0) for i in range(5)]
+    rows += [_prior("2026-01-18", 10.0, 6.0), _prior("2026-01-19", 10.0, 6.0)]
+    row = fs.shadow_day_row(_align(), [], rows)
+    assert row["ratio2_factor"] == 0.6
+    assert row["ratio2_factor"] < row["ratio_factor"]
+    assert row["ratio2_shadow_kwh"] == round(0.6 * row["lp_base_kwh"] + 4.0, 4)
+
+
+def test_ratio2_row_without_prior_and_without_quarters():
+    row = fs.shadow_day_row(_align(), [])
+    assert row["ratio2_factor"] == 1.0
+    assert row["ratio2_shadow_kwh"] == row["lp_kwh"]
+    assert not any(k.startswith("ratio2_") and "raw" in k for k in row)
+    assert "ratio2_bias_corrected_pct" not in row
+
+
+def test_ratio2_quarter_metrics_present_with_base_quarters():
+    align = {**_align(), "base_quarters": [[10.0, 8.0], [6.0, 4.0]]}
+    row = fs.shadow_day_row(align, [], [_prior("2026-01-19", 10.0, 5.0)])
+    assert row["ratio2_factor"] == 0.5
+    expect = fs.quarter_metrics(align["base_quarters"], 0.5)
+    assert row["ratio2_bias_corrected_pct"] == expect["bias_pct"]
+    assert row["ratio2_wape_corrected_pct"] == expect["wape_pct"]
+    assert row["ratio2_under_corrected_pct"] == expect["under_pct"]
+    assert not any(k.startswith("ratio2_") and "raw" in k for k in row)

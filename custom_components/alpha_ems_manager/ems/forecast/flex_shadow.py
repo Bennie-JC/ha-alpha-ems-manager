@@ -16,6 +16,11 @@ LP base load over the previous ``SHADOW_RATIO_WINDOW_DAYS`` closed days,
 clamped to ``[SHADOW_RATIO_MIN_FACTOR, 1.0]``. It moves from the first days of
 data and only adds fields to the shadow row; ``factor`` is unchanged.
 
+A third, faster shadow estimator uses the same function with a
+``SHADOW_FAST_WINDOW_DAYS`` window and writes the ``ratio2_*`` row fields. It
+shares the raw baselines (``bias_raw_pct``, ``wape_raw_pct``) and never steers
+the forecast.
+
 Allowed importers: ``ems_runtime/learned.py`` and ``diagnostics.py`` only. The
 LP path (``ems_runner.py``, ``_bias_scaled``) must never import it.
 """
@@ -31,6 +36,7 @@ from .error_trend import BIAS_MAX_DEVIATION, BiasCorrection
 SHADOW_GATE_DAYS = 7
 SHADOW_GATE_MAX_WORSE_KWH = 0.5
 SHADOW_RATIO_WINDOW_DAYS = 7
+SHADOW_FAST_WINDOW_DAYS = 2
 SHADOW_RATIO_MIN_FACTOR = 0.5
 PROMOTION_MIN_DAYS = 7
 PROMOTION_MAX_ABS_BIAS_PCT = 10.0
@@ -97,15 +103,20 @@ def _number(value: Any) -> float | None:
     return value if value == value and abs(value) != float("inf") else None
 
 
-def ratio_shadow_factor(prior_rows: Iterable[Mapping[str, Any]], day: date) -> float:
+def ratio_shadow_factor(
+    prior_rows: Iterable[Mapping[str, Any]],
+    day: date,
+    window_days: int = SHADOW_RATIO_WINDOW_DAYS,
+) -> float:
     """Pooled ratio of actual to LP base load over the prior window, clamped.
 
     Uses rows of days strictly before ``day`` and within the last
-    ``SHADOW_RATIO_WINDOW_DAYS`` calendar days that carry ``lp_base_kwh`` and
-    ``actual_base_kwh``. Returns 1.0 without usable rows; never raises.
+    ``window_days`` calendar days (default ``SHADOW_RATIO_WINDOW_DAYS``) that
+    carry ``lp_base_kwh`` and ``actual_base_kwh``. Returns 1.0 without usable
+    rows; never raises.
     """
     try:
-        first = day - timedelta(days=SHADOW_RATIO_WINDOW_DAYS)
+        first = day - timedelta(days=window_days)
         lp_sum = 0.0
         actual_sum = 0.0
         for row in prior_rows:
@@ -195,7 +206,11 @@ def shadow_day_row(
         shadow = shadow_series([lp - addback], [addback], factor)[0]
         target = actual + addback
         lp_base = lp - addback
+        prior_rows = list(prior_rows)
         ratio_factor = ratio_shadow_factor(prior_rows, day)
+        ratio2_factor = ratio_shadow_factor(
+            prior_rows, day, window_days=SHADOW_FAST_WINDOW_DAYS
+        )
         row = {
             "day": day.isoformat(),
             "factor": round(factor, 4),
@@ -208,6 +223,8 @@ def shadow_day_row(
             "lp_base_kwh": round(lp_base, 4),
             "ratio_factor": round(ratio_factor, 4),
             "ratio_shadow_kwh": round(ratio_factor * lp_base + addback, 4),
+            "ratio2_factor": round(ratio2_factor, 4),
+            "ratio2_shadow_kwh": round(ratio2_factor * lp_base + addback, 4),
             "day_type": "weekend" if day.weekday() >= 5 else "workday",
         }
         pairs = alignment_row.get("base_quarters")
@@ -219,6 +236,10 @@ def shadow_day_row(
             row["wape_raw_pct"] = raw["wape_pct"]
             row["wape_corrected_pct"] = corrected["wape_pct"]
             row["under_corrected_pct"] = corrected["under_pct"]
+            fast = quarter_metrics(pairs, ratio2_factor)
+            row["ratio2_bias_corrected_pct"] = fast["bias_pct"]
+            row["ratio2_wape_corrected_pct"] = fast["wape_pct"]
+            row["ratio2_under_corrected_pct"] = fast["under_pct"]
         return row
     except Exception:
         return None
