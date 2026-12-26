@@ -392,13 +392,38 @@ def test_no_prices_skip_names_price_state_and_writes_nothing(monkeypatch):
     assert attrs_of("import_price", price_coord)["price_source"] == "none"
 
 
-def test_other_skip_reasons_keep_the_failure_shape():
+def test_other_skip_reasons_keep_the_failure_shape(monkeypatch):
     coord = _coordinator()
     shadow = coord.ems_shadow
-    no_pv = _view(pv_available=False)
-    asyncio.run(shadow.async_run(coord, NOW, no_pv))
-    if shadow.last_failure is not None:
-        assert "price_state" not in shadow.last_failure
+    delays = []
+    monkeypatch.setattr(
+        ems_runner,
+        "async_call_later",
+        lambda hass, delay, action: delays.append(delay) or (lambda: None),
+    )
+    asyncio.run(shadow.async_run(coord, NOW, _view(pv_available=False)))
+    assert shadow.last_failure == {
+        "at": NOW.isoformat(),
+        "status": "skipped",
+        "reason": "no_forecast",
+        "input_reason": "no_forecast",
+    }
+    assert shadow._skip_streak == 1
+    assert delays == [ems_runner.SKIP_RETRY_SECONDS] == [30]
+
+
+def test_no_prices_skip_keeps_the_retry_and_streak(monkeypatch):
+    coord = _coordinator()
+    shadow = coord.ems_shadow
+    delays = []
+    monkeypatch.setattr(
+        ems_runner,
+        "async_call_later",
+        lambda hass, delay, action: delays.append(delay) or (lambda: None),
+    )
+    asyncio.run(shadow.async_run(coord, NOW, _no_prices_view()))
+    assert shadow._skip_streak == 1
+    assert delays == [30]
 
 
 def test_skipped_round_after_a_plan_round_clears_the_ev_plan():
