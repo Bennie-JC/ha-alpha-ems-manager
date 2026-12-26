@@ -25,6 +25,10 @@ import numpy as np
 from ..assets.battery import BatterySpec
 from ..assets.load import LoadModule
 from ..assets.pv import InverterSpec
+from ..emergency_reserve.shortfall import (  # noqa: F401 (re-export)
+    RECOVERY_SHORTFALL_TOLERANCE_FRAC,
+    reserve_shortfall_kwh,
+)
 from .terminal import TerminalValue
 
 # Single-column blocks, each of length ``steps``, in column order. The
@@ -377,13 +381,6 @@ def _grid_charging(problem: Problem, t: int) -> bool:
     return not _blocked(problem, t) or _recovery_open(problem)
 
 
-# Fraction of capacity below the rounded recovery floor that is not treated as a
-# shortfall. The write floor is rounded up (plus one point) while the device
-# stops slightly above the nominal reserve, so a sub-point gap is rounding, not
-# a real shortfall. A larger gap is still recovered in full.
-RECOVERY_SHORTFALL_TOLERANCE_FRAC = 0.01
-
-
 def recovery_shortfall_kwh(problem: Problem) -> float:
     """Reserve shortfall (kWh) at step 0 that grid charging may recover.
 
@@ -410,10 +407,7 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     measured = problem.recovery_soc0_kwh
     if measured is not None and math.isfinite(measured):
         soc = min(soc, float(measured))
-    gap = want - soc
-    if gap <= RECOVERY_SHORTFALL_TOLERANCE_FRAC * cap:
-        return 0.0
-    return gap
+    return reserve_shortfall_kwh(want, soc, cap)
 
 
 def _recovery_step_room(
