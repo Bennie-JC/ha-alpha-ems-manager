@@ -794,6 +794,7 @@ from .ems_runner import (
     RefreshView,
     ShadowRunner,
     _planner_power_limits,
+    boiler_effective_power_kw,
     ev_options,
     observed_indoor_c,
     observed_outdoor_c,
@@ -1195,6 +1196,9 @@ def _surplus_export_missed_day(
             if isinstance(max_a, (int, float)) and not isinstance(max_a, bool)
             else None
         )
+        configured_boiler_kw = float(
+            options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
+        )
         result = settle_surplus_export(
             [record.grid_export_at(i) for i in range(count)],
             getattr(record, "boiler_planned_kwh", None),
@@ -1204,9 +1208,11 @@ def _surplus_export_missed_day(
             resolved[0],
             resolved[1],
             count,
-            boiler_max_kw=float(
-                options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW)
-            ),
+            # Same effective power as the planner. The learned peak is a
+            # quarter average (a lower bound), so this is slightly
+            # conservative; a past day uses today's learned peak. The option
+            # itself is never changed.
+            boiler_max_kw=boiler_effective_power_kw(coordinator, configured_boiler_kw),
             ev_min_current_a=min_a,
             ev_phases=phases,
             ev_max_kw=max_kw,
