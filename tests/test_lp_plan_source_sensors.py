@@ -1887,3 +1887,43 @@ def test_idle_and_discharge_paths_keep_their_keys():
     stretch = _sc_coord(_sc_view([0.1, 0, 0]))
     attrs = sensor_module._next_planned_action_attributes(stretch)
     assert "energy_basis" not in attrs and "battery_kwh_dc" not in attrs
+
+
+def _no_ev_plan_view(anchor, remainder):
+    from dataclasses import replace
+
+    def day(total):
+        return SimpleNamespace(total_kwh=total, base_kwh=total, components_kwh={})
+
+    expectation = SimpleNamespace(today=day(remainder), tomorrow=day(9.0))
+    return replace(_load_view(anchor, 148, None), expectation=expectation)
+
+
+@pytest.mark.parametrize(
+    ("total", "ev", "includes", "state", "base"),
+    [
+        (45.94, 36.79, ["base", "ev"], 66.18, 29.39),
+        (9.15, 0.0, ["base"], 29.39, 29.39),
+    ],
+)
+def test_today_includes_measured_ev_without_plan_ev(
+    local_clock, monkeypatch, total, ev, includes, state, base
+):
+    _tz, now = local_clock
+    coord = _load_coord(_no_ev_plan_view(now.astimezone(UTC), 20.24))
+    _with_measured(monkeypatch, total=total, ev=ev)
+    assert sensor_module._today_value(coord) == pytest.approx(state)
+    attrs = sensor_module._today_attributes(coord)
+    assert attrs["includes"] == includes
+    assert attrs["measured_ev_so_far_kwh"] == ev
+    assert attrs["ev_kwh"] == ev
+    assert attrs["base_kwh"] == pytest.approx(base)
+    assert attrs["state_actual_so_far_kwh"] + attrs[
+        "plan_remaining_kwh"
+    ] == pytest.approx(state)
+    assert attrs["base_kwh"] + attrs["ev_kwh"] + sum(
+        attrs["components"].values()
+    ) == pytest.approx(state)
+    tomorrow = sensor_module._tomorrow_attributes(coord)
+    assert tomorrow["includes"] == ["base"]
+    assert "measured_ev_so_far_kwh" not in tomorrow

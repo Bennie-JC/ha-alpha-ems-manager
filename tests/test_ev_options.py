@@ -247,7 +247,6 @@ _VEHICLE = {
     "ev_battery_kwh": 60.0,
     "ev_min_soc": 20,
     "ev_target_soc": 80,
-    "ev_charge_limit": 90,
     "ev_charge_efficiency": 90,
     "ev_phases": "3",
 }
@@ -275,7 +274,7 @@ async def test_vehicle_step_stores_values_and_leaves_weekdays_empty(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options
-    assert opts["ev_min_soc"] == 0.2 and opts["ev_charge_limit"] == 0.9
+    assert opts["ev_min_soc"] == 0.2 and "ev_charge_limit" not in opts
     assert opts["ev_phases"] == 3
     assert opts["ev_departure_mon"] == "06:30:00"
     assert "ev_departure_tue" not in opts
@@ -362,7 +361,6 @@ async def test_stored_ev_values_survive_a_save_of_the_page(
     ("override", "field", "error"),
     [
         ({"ev_min_soc": 85}, "ev_min_soc", "ev_min_soc_above_target"),
-        ({"ev_target_soc": 95}, "ev_target_soc", "ev_target_soc_above_limit"),
         ({"ev_manual_km": 50}, "ev_kwh_per_100km", "ev_consumption_required"),
     ],
 )

@@ -15,7 +15,13 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .meter_basis import meter_basis_eur
-from .plan_execution import ACTION_HOLD, ACTION_NATIVE, QuarterTrace, hold_leak_kwh
+from .plan_execution import (
+    ACTION_HOLD,
+    ACTION_NATIVE,
+    QuarterTrace,
+    hold_adjustment,
+    hold_leak_kwh,
+)
 from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 
 SECTION_PLANS = "plans"
@@ -161,6 +167,40 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
             trace.first_response_s, LABEL_MEASURED, "no_response"
         ),
         "execution_gap": execution_gap(trace),
+        "measured_source": trace.measured_source,
+        **over_limit_fields(trace),
+        **hold_leak_adjustment_fields(trace),
+    }
+
+
+def hold_leak_adjustment_fields(trace: QuarterTrace) -> dict[str, Any]:
+    """Over-limit energy kept out of the hold-leak evidence (never control).
+
+    Both fields are ``None`` for a quarter the hold-leak rule does not look at;
+    ``hold_leak_adjustment`` is ``applied``, ``counter_basis`` or
+    ``no_over_limit_data``. ``hold_leak_kwh_excluded`` is the over-limit energy
+    as measured, also when it is larger than the loss.
+    """
+    found = hold_adjustment(trace.planned_action or "", trace)
+    return {
+        "hold_leak_kwh_excluded": None if found is None else round(found[1], 4),
+        "hold_leak_adjustment": None if found is None else found[2],
+    }
+
+
+def over_limit_fields(trace: QuarterTrace) -> dict[str, Any]:
+    """Over-limit evidence of a quarter (raw flow meter basis, evidence only).
+
+    All five fields are always present; unknown values are ``None`` and
+    ``over_limit_reason`` says why (``None`` when filled). Only comparable with
+    ``measured_battery_kwh`` when ``measured_source`` is ``integrated``.
+    """
+    return {
+        "over_limit_samples": trace.over_limit_samples,
+        "over_limit_discharge_kwh": trace.over_limit_discharge_kwh,
+        "over_limit_charge_kwh": trace.over_limit_charge_kwh,
+        "peak_w": trace.peak_w,
+        "over_limit_reason": trace.over_limit_reason,
     }
 
 
@@ -236,6 +276,11 @@ def history_entry(
         "raw_battery_charge_kwh": None if raw_flow is None else raw_flow[0],
         "raw_battery_discharge_kwh": None if raw_flow is None else raw_flow[1],
         "raw_battery_command": None if raw_flow is None else raw_command_flag(trace),
+        **over_limit_fields(trace),
+        "ev_charger_kw": trace.ev_charger_kw,
+        "ev_charger_kwh": trace.ev_charger_kwh,
+        "ev_charger_reason": trace.ev_charger_reason
+        or ("no_samples" if trace.ev_charger_kw is None else None),
     }
 
 
@@ -291,7 +336,44 @@ def no_trace_history_entry(
         "raw_battery_charge_kwh": None,
         "raw_battery_discharge_kwh": None,
         "raw_battery_command": None,
+        "over_limit_samples": None,
+        "over_limit_discharge_kwh": None,
+        "over_limit_charge_kwh": None,
+        "peak_w": None,
+        "over_limit_reason": None,
+        "ev_charger_kw": None,
+        "ev_charger_kwh": None,
+        "ev_charger_reason": NO_TRACE_REASON,
     }
+
+
+#: Charger power (kW) from which a quarter counts as an EV charging quarter.
+EV_CHARGING_MIN_KW = 0.5
+#: Measured battery discharge (kWh, negative) beyond which it is not noise.
+EV_DISCHARGE_TOLERANCE_KWH = 0.05
+
+
+def battery_discharged_during_ev(row: dict[str, Any]) -> bool:
+    """True when a quarter row shows battery discharge while the EV charges.
+
+    Read only; evidence that the home battery fed the charger. A row without
+    the ``ev_charger_*`` fields (old format) or with unmeasured values is never
+    flagged.
+    """
+    ev_kw = row.get("ev_charger_kw")
+    battery_kwh = row.get("measured_battery_kwh")
+    if not _is_number(ev_kw) or not _is_number(battery_kwh):
+        return False
+    return ev_kw >= EV_CHARGING_MIN_KW and battery_kwh < -EV_DISCHARGE_TOLERANCE_KWH
+
+
+def ev_discharge_quarters(rows: Iterable[dict[str, Any]]) -> list[str]:
+    """``quarter_start`` of every row flagged by ``battery_discharged_during_ev``."""
+    return [
+        str(row.get("quarter_start"))
+        for row in rows
+        if isinstance(row, dict) and battery_discharged_during_ev(row)
+    ]
 
 
 def missing_history_rows(

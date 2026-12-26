@@ -8,6 +8,7 @@ series are copied, so later mutation of the problem cannot change the view.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, Final
@@ -23,7 +24,11 @@ from .const import (
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
-from .ems.energy.expectation import EnergyExpectation, build_expectation
+from .ems.energy.expectation import (
+    EnergyExpectation,
+    build_expectation,
+    modelled_price_mask,
+)
 
 
 @dataclass(frozen=True)
@@ -87,6 +92,9 @@ class LpPlanView:
     generated_at: datetime | None = None
     #: Envelope segments of the SoC-dependent charge ceiling the LP used (0: none).
     ceiling_envelope_segments: int = 0
+    #: Per step: the price is only modelled (not published); see
+    #: ``modelled_price_mask``. Empty when unknown.
+    modelled_price: tuple[bool, ...] = ()
 
 
 def build_plan_view(
@@ -95,6 +103,7 @@ def build_plan_view(
     now: datetime,
     tz: tzinfo | None = None,
     actual_so_far_kwh: float = 0.0,
+    modelled_price: Sequence[bool] | None = None,
 ) -> LpPlanView:
     """Return the view of ``plan``, solved on ``problem`` at ``now``.
 
@@ -112,6 +121,7 @@ def build_plan_view(
             tz,
             import_price=tuple(float(x) for x in problem.import_price),
             export_price=tuple(float(x) for x in problem.export_price),
+            modelled_price=modelled_price,
         )
     return LpPlanView(
         anchor=quarter_floor(now),
@@ -125,6 +135,9 @@ def build_plan_view(
         expectation=expectation,
         generated_at=now,
         ceiling_envelope_segments=_ceiling_segments(problem),
+        modelled_price=modelled_price_mask(
+            modelled_price, len(tuple(problem.import_price))
+        ),
     )
 
 

@@ -30,6 +30,7 @@ from .const import (
     FINANCE_DAY_STORAGE_VERSION,
 )
 from .ems.insight.day_history import (
+    BACKFILL_PREFIX,
     CYCLE_FIELDS,
     DICT_EXTRA_FIELDS,
     EVALUATION_FIELDS,
@@ -385,6 +386,45 @@ class FinanceDayStore:
             self._dirty = True
             self.schedule_save()
         return changed
+
+    def complete_efficiency_source(
+        self, day: str, label: str | None, reason: str | None = None
+    ) -> bool:
+        """Label the ``efficiency_source`` of a row that has none (once).
+
+        Only a text starting with ``BACKFILL_PREFIX`` is accepted, only when the
+        stored source is ``None``; a row that has a source, an unknown day and a
+        read-only store stay untouched. Without a ``label`` the row stays
+        ``None`` and ``reason`` is kept in ``reasons`` (set once). Returns
+        whether the source was set.
+        """
+        if self._read_only:
+            return False
+        row = self._days.get(day)
+        if row is None or row.get("efficiency_source") is not None:
+            return False
+        if label is None:
+            reasons = row.setdefault("reasons", {})
+            if (
+                reason
+                and isinstance(reasons, dict)
+                and "efficiency_source" not in reasons
+            ):
+                reasons["efficiency_source"] = str(reason)
+                self._dirty = True
+                self.schedule_save()
+            return False
+        if not isinstance(label, str) or not label.startswith(BACKFILL_PREFIX):
+            return False
+        if label == BACKFILL_PREFIX:
+            return False
+        row["efficiency_source"] = label
+        reasons = row.get("reasons")
+        if isinstance(reasons, dict):
+            reasons.pop("efficiency_source", None)
+        self._dirty = True
+        self.schedule_save()
+        return True
 
     def complete_wear_fields(
         self,

@@ -162,3 +162,33 @@ async def test_reason_reconcile_calls_no_service(hass, setup_integration) -> Non
     recon = _today(coordinator, start)
     assert recon["counter_delta_reason"] == "energy_entity_unset"
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("entity", "delta", "reason"),
+    [
+        ("sensor.alphaess_today_s_energy_charge_battery", None, "energy_entity_unset"),
+        (COUNTER, 1.0, None),
+    ],
+)
+async def test_battery_counter_entity_is_not_read(
+    hass, setup_integration, entity, delta, reason
+) -> None:
+    """#4270 site coordinator._sample: a rejected entity feeds no counter."""
+    coordinator, start = await _setup(hass, setup_integration)
+    coordinator.config = dataclasses.replace(
+        coordinator.config, ev_energy_added_entity=entity
+    )
+    set_sensor(hass, EV_POWER, "3000", "W")
+    set_sensor(hass, HOUSE_LOAD, "5000", "W")
+    for minute in range(61):
+        set_sensor(
+            hass, entity, str(minute / 60), "kWh", state_class="total_increasing"
+        )
+        coordinator._sample(start + timedelta(minutes=minute))
+    recon = _today(coordinator, start)
+    assert recon["counter_delta_reason"] == reason
+    if delta is None:
+        assert recon["counter_delta_kwh_today"] is None
+    else:
+        assert recon["counter_delta_kwh_today"] == pytest.approx(delta, abs=0.05)

@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Final
 
 from .connection import ConnectionWindow
-from .plan_compare import PLAN_KEYS, sanitize_plan
+from .plan_compare import PLAN_KEYS, START_PLAN_KEY, sanitize_plan
 
 #: Most sessions kept (the newest by start time).
 MAX_SESSIONS: Final = 1000
@@ -101,7 +101,9 @@ class ChargeSession:
         if self.quarter_kwh:
             out["quarter_kwh"] = [round(k, 4) for k in self.quarter_kwh]
         if self.plan:
-            out["plan"] = {k: self.plan[k] for k in PLAN_KEYS if k in self.plan}
+            out["plan"] = {
+                k: self.plan[k] for k in (*PLAN_KEYS, START_PLAN_KEY) if k in self.plan
+            }
         return out
 
     def _base_dict(self) -> dict[str, Any]:

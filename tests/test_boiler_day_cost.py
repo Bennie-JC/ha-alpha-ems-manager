@@ -62,6 +62,13 @@ def test_coverage_threshold_edge_reading_gap() -> None:
     assert boiler_day_cost([1.0] * 79 + [None] * 21, price, 100) == NONE3
 
 
+def test_coverage_threshold_96_quarters_needs_77() -> None:
+    """0.8 x 96 = 76.8: 77 covered quarters are usable, 76 are not."""
+    price = [0.2] * 96
+    assert boiler_day_cost([1.0] * 77 + [None] * 19, price, 96)[0] == pytest.approx(77)
+    assert boiler_day_cost([1.0] * 76 + [None] * 20, price, 96) == NONE3
+
+
 def test_coverage_threshold_edge_price_gap() -> None:
     kwh = [1.0] * 100
     assert boiler_day_cost(kwh, [0.2] * 80 + [None] * 20, 100)[1] == pytest.approx(16.0)

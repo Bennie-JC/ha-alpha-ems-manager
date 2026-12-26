@@ -46,7 +46,6 @@ def required_energy_kwh(
     soc: Any = None,
     target_soc: Any = c.DEFAULT_EV_TARGET_SOC,
     battery_kwh: Any = None,
-    charge_limit: Any = c.DEFAULT_EV_CHARGE_LIMIT,
     efficiency: Any = c.DEFAULT_EV_CHARGE_EFFICIENCY,
     manual_kwh: Any = None,
     manual_km: Any = None,
@@ -55,12 +54,12 @@ def required_energy_kwh(
 ) -> EvNeed:
     """Grid kWh needed to reach the target.
 
-    ``soc``, ``target_soc`` and ``charge_limit`` are fractions 0..1;
+    ``soc`` and ``target_soc`` are fractions 0..1;
     ``battery_kwh`` is the net battery size. With a SoC the need is
-    ``(min(target, charge_limit) - soc) * battery_kwh / efficiency``. Without
+    ``(target - soc) * battery_kwh / efficiency``. Without
     a SoC, ``manual_kwh`` (battery energy) or ``manual_km`` with
     ``kwh_per_100km`` is used. With a SoC and a positive ``kwh_per_pct`` (grid
-    kWh per SoC point, learned) the need is ``(min(target, charge_limit) - soc)
+    kWh per SoC point, learned) the need is ``(target - soc)
     * 100 * kwh_per_pct`` with source ``learned_efficiency``; battery size and
     efficiency are then not used. Invalid input gives 0 kWh and a reason.
     """
@@ -74,12 +73,9 @@ def required_energy_kwh(
         target = _frac(target_soc)
         if target is None:
             return EvNeed(0.0, c.SOURCE_SOC, c.REASON_INVALID_TARGET)
-        limit = _frac(charge_limit)
-        if limit is None:
-            return EvNeed(0.0, c.SOURCE_SOC, c.REASON_INVALID_LIMIT)
         per_pct = _pos(kwh_per_pct)
         if per_pct is not None:
-            grid = max(0.0, min(target, limit) - s) * 100.0 * per_pct
+            grid = max(0.0, target - s) * 100.0 * per_pct
             if not math.isfinite(grid) or grid <= 0.0:
                 return EvNeed(
                     0.0, c.SOURCE_LEARNED_EFFICIENCY, c.REASON_ALREADY_AT_TARGET
@@ -88,7 +84,7 @@ def required_energy_kwh(
         cap = _pos(battery_kwh)
         if cap is None:
             return EvNeed(0.0, c.SOURCE_SOC, c.REASON_INVALID_BATTERY)
-        return _result(max(0.0, min(target, limit) - s) * cap, c.SOURCE_SOC, eff)
+        return _result(max(0.0, target - s) * cap, c.SOURCE_SOC, eff)
     if manual_kwh is not None:
         kwh = _num(manual_kwh)
         if kwh is None or kwh < 0.0:

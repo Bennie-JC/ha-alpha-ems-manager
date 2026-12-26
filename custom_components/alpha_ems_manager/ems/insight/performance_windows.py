@@ -39,7 +39,7 @@ from typing import Any
 
 from ..ev.plan_compare import compare_session, session_actual_cost
 from ..forecast.error_trend import LOAD_CHAMPION_ID, PV_CORRECTION_ID, ErrorTrend
-from .day_history import FinanceDay
+from .day_history import BACKFILL_PREFIX, FinanceDay
 from .hold_settlement import decode_settlement
 from .recurring_faults import recurring_faults
 
@@ -94,8 +94,24 @@ def _unknown(reason: str, n_days: int = 0) -> dict[str, Any]:
     return _kpi(None, n_days, reason)
 
 
+def _comparable(field: str, value: Any) -> Any:
+    """The value compared between days: a backfill label counts as its source."""
+    if (
+        field == "efficiency_source"
+        and isinstance(value, str)
+        and value.startswith(BACKFILL_PREFIX)
+    ):
+        return value[len(BACKFILL_PREFIX) :]
+    return value
+
+
+def _is_backfilled(day: FinanceDay) -> bool:
+    source = getattr(day, "efficiency_source", None)
+    return isinstance(source, str) and source.startswith(BACKFILL_PREFIX)
+
+
 def _assumptions(day: FinanceDay) -> tuple[Any, ...] | None:
-    values = tuple(getattr(day, f, None) for f in ASSUMPTION_FIELDS)
+    values = tuple(_comparable(f, getattr(day, f, None)) for f in ASSUMPTION_FIELDS)
     return None if any(v is None for v in values) else values
 
 
@@ -319,13 +335,18 @@ def _window(
 def _exclusion_diagnostics(
     in_window: dict[date, FinanceDay],
     reference: tuple[Any, ...] | None,
-    kept: int,
+    kept_days: Iterable[FinanceDay],
 ) -> dict[str, Any]:
     """Diagnostics only: why in-window days do not reach the reference tuple."""
     missing = {
         f: sum(1 for r in in_window.values() if getattr(r, f, None) is None)
         for f in ASSUMPTION_FIELDS
     }
+    kept = 0
+    backfilled = 0
+    for r in kept_days:
+        kept += 1
+        backfilled += _is_backfilled(r)
     mismatch = 0
     if reference is not None:
         for r in in_window.values():
@@ -344,6 +365,7 @@ def _exclusion_diagnostics(
         "exclusion_causes": {
             **{f"missing_{f}": missing[f] for f in ASSUMPTION_FIELDS},
             "tuple_mismatch_days": mismatch,
+            "backfilled_days": backfilled,
             "days_short_of_min": max(0, PERFORMANCE_MIN_DAYS - kept),
         },
         "reason_detail": detail,
@@ -376,7 +398,8 @@ def _finance_window(
         "days_with_data": len(kept),
         "excluded_days": len(in_window) - len(kept),
     }
-    block.update(_exclusion_diagnostics(in_window, reference, len(kept)))
+    block["backfilled_days"] = sum(1 for r in kept.values() if _is_backfilled(r))
+    block.update(_exclusion_diagnostics(in_window, reference, kept.values()))
     fc = _forecast_error_kpis(trend, first, last)
     fc["plan_execution_deviation"] = _unknown("not_recorded_per_day")
     if len(kept) < PERFORMANCE_MIN_DAYS:

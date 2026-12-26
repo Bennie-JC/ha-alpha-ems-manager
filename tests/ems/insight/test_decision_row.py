@@ -218,3 +218,38 @@ def test_encode_row_caps_and_drops_invalid_holds() -> None:
     assert row["holds"][0]["start_quarter"] == "q6"
     assert dr.encode_row({"holds": ["junk"]})["holds"] is None
     assert dr.encode_row({})["holds"] is None
+
+
+def _hold_v1(n: int) -> dict:
+    hold = _hold(n)
+    for key in ("basis", "leak_kwh", "leak_eur_indicative", "leak_reason"):
+        del hold[key]
+    hold["schema"] = 1
+    return hold
+
+
+def test_replace_hold_replaces_in_place_without_duplicating() -> None:
+    holds = [_hold(n) for n in range(3)]
+    new = {**_hold(1), "leak_kwh": 0.4, "leak_eur_indicative": 0.05}
+    got = dr.replace_hold(holds, new)
+    assert [h["start_quarter"] for h in got] == ["q0", "q1", "q2"]
+    assert got[1]["leak_kwh"] == 0.4 and got[0]["leak_kwh"] is None
+    assert dr.append_hold(holds, new)[-1]["start_quarter"] == "q1"  # unchanged
+    assert len(dr.append_hold(holds, new)) == 4
+
+
+def test_replace_hold_appends_without_a_match_and_keeps_the_cap() -> None:
+    assert [h["start_quarter"] for h in dr.replace_hold(None, _hold(5))] == ["q5"]
+    holds = [_hold(n) for n in range(24)]
+    got = dr.replace_hold(holds, _hold(99))
+    assert len(got) == 24
+    assert got[0]["start_quarter"] == "q1" and got[-1]["start_quarter"] == "q99"
+    assert dr.replace_hold(holds, "junk") == holds
+
+
+def test_replace_hold_keeps_a_stored_schema_1_neighbour_as_schema_2() -> None:
+    holds = [_hold_v1(0), _hold(1)]
+    got = dr.replace_hold(holds, {**_hold(1), "leak_kwh": 0.2})
+    assert [h["start_quarter"] for h in got] == ["q0", "q1"]
+    assert got[0]["schema"] == 2 and got[0]["leak_kwh"] is None
+    assert got[0]["settlement_eur"] == 0.5 and got[1]["leak_kwh"] == 0.2

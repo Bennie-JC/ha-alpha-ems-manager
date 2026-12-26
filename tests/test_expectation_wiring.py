@@ -105,3 +105,19 @@ def test_missing_today_forecast_gives_zero_without_raising() -> None:
         SimpleNamespace(today_forecast=SimpleNamespace(actual_so_far_kwh=-2.0)),
     ):
         assert _measured_so_far_kwh(coordinator) == 0.0
+
+
+def test_runner_cycle_passes_price_low_confidence_to_the_plan_view() -> None:
+    import inspect
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    src = inspect.getsource(ems_runner)
+    assert "modelled_price=snapshot.price_low_confidence" in src
+    flags = (False,) * 90 + (True,) * 6
+    view = ems_runner._plan_view_with_expectation(
+        _plan({"boiler_buffer": (2.0,) * N}), _problem(), NOW, TZ, 0.0, flags
+    )
+    assert view.modelled_price[:96] == flags
+    assert view.expectation.tomorrow.modelled_quarters == 6
+    assert view.expectation.tomorrow.boiler_kwh_excluded_modelled == 3.0

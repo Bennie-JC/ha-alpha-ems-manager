@@ -330,7 +330,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_min_soc",
         "ev_target_soc",
         "ev_target_soc_override",
-        "ev_charge_limit",
         "ev_charge_efficiency",
         "ev_phases",
         "ev_departure_mon",
@@ -474,7 +473,6 @@ OPTIONS_ERRORS = (
     "invalid_outage_policy",
     "invalid_outage_assumption",
     "ev_min_soc_above_target",
-    "ev_target_soc_above_limit",
     "ev_consumption_required",
     "ev_power_min_above_max",
 )

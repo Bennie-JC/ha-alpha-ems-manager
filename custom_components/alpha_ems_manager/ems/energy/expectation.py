@@ -44,6 +44,18 @@ def _category(key: str) -> str:
     return _CATEGORY.get(low, "other")
 
 
+def modelled_price_mask(flags: Sequence[bool] | None, n: int) -> tuple[bool, ...]:
+    """Per plan step: True when its price is only modelled, not published.
+
+    The one definition of the rule: step ``i`` is modelled when ``flags[i]`` is
+    true; steps beyond ``flags`` are not modelled, and absent flags mean no step
+    is modelled.
+    """
+    if not flags:
+        return (False,) * n
+    return tuple(bool(flags[i]) if i < len(flags) else False for i in range(n))
+
+
 @dataclass(frozen=True)
 class DayExpectation:
     """One local day (kWh unless noted). Series are per quarter of that day."""
@@ -59,6 +71,10 @@ class DayExpectation:
     export_kwh: float
     net_import_kwh: float
     cost_eur: float | None
+    #: Quarters of this day whose price is modelled; their boiler energy is
+    #: left out of ``components_kwh["boiler"]`` and the totals.
+    modelled_quarters: int = 0
+    boiler_kwh_excluded_modelled: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -84,8 +100,12 @@ def _day(
     base: Sequence[float | None],
     comps: dict[str, list[float]],
     price: tuple[Sequence[float], Sequence[float]] | None,
+    modelled: Sequence[bool] = (),
+    boiler_raw: Sequence[float] = (),
 ) -> tuple[DayExpectation, float]:
     day_comps = {k: [v[i] for i in idx] for k, v in comps.items()}
+    modelled_idx = [i for i in idx if i < len(modelled) and modelled[i]]
+    excluded = sum(boiler_raw[i] for i in modelled_idx) if boiler_raw else 0.0
     total: list[float | None] = []
     for n, i in enumerate(idx):
         b = base[i]
@@ -115,6 +135,8 @@ def _day(
             export_kwh=exp,
             net_import_kwh=imp - exp,
             cost_eur=cost,
+            modelled_quarters=len(modelled_idx),
+            boiler_kwh_excluded_modelled=excluded,
         ),
         deviation,
     )
@@ -130,6 +152,7 @@ def build_expectation(
     plan_start: datetime | None = None,
     import_price: Sequence[float] | None = None,
     export_price: Sequence[float] | None = None,
+    modelled_price: Sequence[bool] | None = None,
 ) -> EnergyExpectation:
     """Build the expectation; ``base_series`` is kWh per quarter, one per plan step.
 
@@ -142,6 +165,12 @@ def build_expectation(
     amount is subtracted. ``actual_so_far_kwh`` (measured today, clamped to
     >= 0) is carried alongside for display; today's full total is
     ``actual_so_far_kwh + remaining_kwh``.
+
+    ``modelled_price`` flags the steps whose price is only modelled (see
+    :func:`modelled_price_mask`). Their boiler energy is set to 0 before the day
+    sums, so the boiler component, the totals and the base stay consistent and
+    drop by ``boiler_kwh_excluded_modelled``. Cost, import and export are the
+    plan's grid figures and are not changed.
     """
     n = len(plan.steps)
     if len(base_series) < n:
@@ -164,6 +193,16 @@ def build_expectation(
         else:
             comps[cat] = kwh
 
+    mask = modelled_price_mask(modelled_price, n)
+    boiler_raw = [0.0] * n
+    if any(mask) and "boiler" in comps:
+        boiler_raw = list(comps["boiler"])
+        comps["boiler"] = [
+            0.0 if m else v for v, m in zip(boiler_raw, mask, strict=True)
+        ]
+    else:
+        mask = (False,) * n
+
     start = plan_start
     if start is None:
         start = now.replace(
@@ -180,7 +219,7 @@ def build_expectation(
     days: dict[date, DayExpectation] = {}
     worst = 0.0
     for d, idx in sorted(by_day.items()):
-        exp, dev = _day(d, idx, plan, base_series, comps, price)
+        exp, dev = _day(d, idx, plan, base_series, comps, price, mask, boiler_raw)
         days[d] = exp
         worst = max(worst, dev)
     t_exp = days.get(today)

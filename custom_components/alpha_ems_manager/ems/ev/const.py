@@ -18,7 +18,6 @@ CONF_EV_UNKNOWN_SOC_MIN_TARGET: Final = "ev_unknown_soc_min_target"
 CONF_EV_UNKNOWN_SOC_WAIT_MIN: Final = "ev_unknown_soc_wait_min"
 DEFAULT_EV_UNKNOWN_SOC_WAIT_MIN: Final = 30.0
 CONF_EV_TARGET_SOC: Final = "ev_target_soc"
-CONF_EV_CHARGE_LIMIT: Final = "ev_charge_limit"
 #: Optional car-integration entity with the car's own charge limit (percent).
 CONF_EV_CHARGE_LIMIT_ENTITY: Final = "ev_charge_limit_entity"
 #: Explicit switch: the Alpha EMS ``ev_target_soc`` wins over the car's limit.
@@ -71,7 +70,6 @@ CONF_EV_MODE_SELECT_ENTITY: Final = "ev_mode_select_entity"
 
 DEFAULT_EV_MIN_SOC: Final = 0.2
 DEFAULT_EV_TARGET_SOC: Final = 0.8
-DEFAULT_EV_CHARGE_LIMIT: Final = 1.0
 DEFAULT_EV_CHARGE_EFFICIENCY: Final = 0.9
 DEFAULT_EV_PHASES: Final = 1
 

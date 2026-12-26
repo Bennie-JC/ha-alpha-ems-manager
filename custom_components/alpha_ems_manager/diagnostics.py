@@ -46,6 +46,7 @@ from .const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
     CONF_ENTSOE_TOKEN,
+    CONF_EV_ENERGY_CORRECTION,
     CONF_FRANK_ENTRY_ID,
     CONFIG_ENTRY_VERSION,
     CONTROL_MODE_ACTIVE,
@@ -94,6 +95,9 @@ from .ems.emergency_reserve.runtime import (
     resolve_normal_reserve,
     targets_from_options,
 )
+from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
+from .ems.ev.exit_checks import build_shadow_exit_checks
+from .ems.ev.plan_compare import start_plan_summary
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
@@ -144,11 +148,15 @@ from .ems.insight.day_history import aggregate as aggregate_finance_days
 from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
+from .ems.insight.evidence_sections import ev_discharge_quarters
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
-from .ems.insight.practice_evidence import build_practice_evidence
+from .ems.insight.practice_evidence import (
+    PRACTICE_RESTART_WINDOW_QUARTERS,
+    build_practice_evidence,
+)
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -202,6 +210,7 @@ from .ems_runner import (
     boiler_draw_profile_summary,
     boiler_legionella_report,
     boiler_planning_state,
+    effective_boiler_power,
     ev_options,
     observed_outdoor_c,
 )
@@ -321,7 +330,15 @@ def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
             quarters = store.recent_quarter_history(QUARTER_HISTORY_LIMIT)
     except Exception:
         quarters = []
-    return {"quarters": quarters, "limit": QUARTER_HISTORY_LIMIT}
+    try:
+        ev_discharge = ev_discharge_quarters(quarters)
+    except Exception:
+        ev_discharge = []
+    return {
+        "quarters": quarters,
+        "limit": QUARTER_HISTORY_LIMIT,
+        "battery_discharge_during_ev_quarters": len(ev_discharge),
+    }
 
 
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
@@ -583,7 +600,18 @@ def _ev_sessions_block(coordinator: Any) -> dict[str, Any]:
         "window_known": len(known),
         "window_unknown": len(sessions) - len(known),
         "newest": newest,
+        "start_plan": _ev_start_plan_summary(coordinator),
     }
+
+
+def _ev_start_plan_summary(coordinator: Any) -> dict[str, Any]:
+    """Entry count and total kWh of the open window's frozen start plan."""
+    accessor = getattr(coordinator, "ev_start_plan_snapshot", None)
+    try:
+        snapshot = accessor() if callable(accessor) else None
+    except Exception:
+        snapshot = None
+    return start_plan_summary(snapshot)
 
 
 def _cop_status(coordinator: Any) -> str:
@@ -1070,7 +1098,9 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
     zero_rows and planned. ``boiler_dropped`` is true when the plan was solved
     without the boiler after an infeasible LP (``boiler_dropped_reason`` is then
-    ``boiler_infeasible``; ``reason`` stays ``solver_failed``). The numeric fields are
+    ``boiler_infeasible``; ``reason`` stays ``solver_failed``).
+    ``dropped_devices``/``dropped_reasons`` list every device (boiler, airco, ev)
+    removed by the retry ladder, empty when none. The numeric fields are
     ``None`` unless planned.
     """
     state = boiler_planning_state(coordinator, entry_options(coordinator))
@@ -1104,6 +1134,9 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "solver_status": summary.get("solver_status"),
         "boiler_dropped": summary.get("boiler_dropped") is True,
         "boiler_dropped_reason": summary.get("boiler_dropped_reason"),
+        "dropped_devices": list(summary.get("dropped_devices") or ()),
+        "dropped_reasons": dict(summary.get("dropped_reasons") or {}),
+        "input_build_failed": list(summary.get("input_build_failed") or ()),
         "element_peak_cap_dropped": (
             getattr(coordinator, "_boiler_peak_cap_dropped", False) is True
         ),
@@ -1772,6 +1805,7 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
         "excess_kwh": 0.0,
         "measured_kwh": 0.0,
         "hold_leak_kwh": 0.0,
+        "hold_leak_kwh_excluded": 0.0,
         "quarters": [],
         "hold_skips": {"total": 0, "by_reason": {}, "last": []},
     }
@@ -2232,7 +2266,10 @@ def _boiler_power_levels_report(
     """Learned boiler heat-pump and element level (kW) with quarter counts.
 
     With ``configured_kw`` it adds the configured maximum against the measured
-    element peak and a text advice line (the setting is never changed).
+    element peak and a text advice line (the setting is never changed). It also
+    adds ``effective_kw`` and ``source`` (``learned_peak`` or ``option``), the
+    value the planner derives; the legionella reachability fallback only exists
+    during a plan, so it is not reflected here (see ``element_peak_cap_dropped``).
     """
     raw = (
         state.extra.get("boiler_power_levels")
@@ -2272,19 +2309,35 @@ def _boiler_power_levels_report(
         )
         report["configured_max_kw"] = configured_kw
         report["measured_max_kw"] = measured
-        if measured is not None and measured < configured_kw:
+        hp = report["heat_pump_kw"]
+        hp_kw = (
+            float(hp)
+            if isinstance(hp, (int, float)) and not isinstance(hp, bool)
+            else None
+        )
+        effective = effective_boiler_power(configured_kw, measured, hp_kw)
+        learned = effective < configured_kw
+        report["effective_kw"] = effective
+        report["source"] = "learned_peak" if learned else "option"
+        if learned:
             report["advice"] = (
                 f"The measured element peak ({measured:g} kW) is below the "
                 f"configured maximum ({configured_kw:g} kW): planning uses the "
                 "measured value; consider lowering the setting."
             )
-        elif measured is not None:
+        elif measured is None:
+            report["advice"] = "No measured element peak yet: the setting is used."
+        elif measured >= configured_kw:
             report["advice"] = (
                 f"The configured maximum ({configured_kw:g} kW) is at or below "
                 f"the measured element peak ({measured:g} kW): the setting is used."
             )
         else:
-            report["advice"] = "No measured element peak yet: the setting is used."
+            report["advice"] = (
+                f"The measured element peak ({measured:g} kW) is at or below the "
+                "learned heat-pump level, so it is not treated as the element: "
+                f"the setting ({configured_kw:g} kW) is used."
+            )
     return report
 
 
@@ -3971,7 +4024,21 @@ _TRACE_FIELDS: Final = (
     "soc_end_pct",
     "command_written",
     "measured_reason",
+    "reserve_pct",
+    "hold_active",
+    "battery_held",
 )
+
+
+def _restart_window(coordinator: Any) -> tuple[bool, datetime | None]:
+    """(marker_honoured, armed_at) of the live selector; never raises."""
+    try:
+        source = coordinator.ems_shadow.non_steerable_source
+        honoured = getattr(source, "marker_honoured", False) is True
+        armed = getattr(source, "armed_at", None)
+        return honoured, armed if isinstance(armed, datetime) else None
+    except Exception:
+        return False, None
 
 
 def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
@@ -3979,12 +4046,22 @@ def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
     now = dt_util.utcnow()
     snapshot = _backup_reserve_snapshot(getattr(coordinator, "backup_reserve", None))
     traces: list[dict[str, Any]] = []
+    honoured, armed_at = _restart_window(coordinator)
+    window = timedelta(minutes=15 * PRACTICE_RESTART_WINDOW_QUARTERS)
     try:
         ring = coordinator.ems_shadow.plan_execution.traces
         for trace in list(ring):
             row = {name: getattr(trace, name, None) for name in _TRACE_FIELDS}
             start = getattr(trace, "slot_start", None)
             row["slot_start"] = start.isoformat() if start is not None else None
+            try:
+                row["after_restart"] = bool(
+                    honoured
+                    and armed_at is not None
+                    and timedelta(0) <= start - armed_at < window
+                )
+            except Exception:
+                row["after_restart"] = False
             traces.append(row)
     except Exception:
         traces = []
@@ -4254,6 +4331,23 @@ def ev_write_evidence(ev_write: EvWriteState, now: datetime) -> dict[str, Any]:
     }
 
 
+def _ev_shadow_exit_checks(coordinator: Any, ems_shadow: Any) -> list[dict[str, Any]]:
+    """Read-only shadow-exit checklist; an unavailable source reports unknown."""
+    inputs = getattr(ems_shadow, "ev_exit_check_inputs", None)
+    write_state: Any = None
+    outcome: Any = None
+    if callable(inputs):
+        try:
+            write_state, outcome = inputs()
+        except Exception:  # diagnostics never fail on the checklist
+            write_state, outcome = None, None
+    try:
+        limit = ev_options(coordinator).get(CONF_EV_GRID_IMPORT_LIMIT_KW)
+    except Exception:
+        limit = object()  # unreadable options: reported as an invalid value
+    return build_shadow_exit_checks(write_state, outcome, limit)
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -4472,6 +4566,9 @@ async def async_get_config_entry_diagnostics(
             "intervals_without_valid_data": coordinator.invalid_ev_quarters,
             "intervals_without_valid_data_by_reason": dict(
                 coordinator.invalid_ev_quarters_by_reason
+            ),
+            "ev_energy_correction": ev_options(coordinator).get(
+                CONF_EV_ENERGY_CORRECTION
             ),
             "baseline_rule": (
                 "baseline = max(measured - flexible, 0); an interval with a "
@@ -5059,6 +5156,7 @@ async def async_get_config_entry_diagnostics(
         report["ev_shadow_joint"] = shadow_joint_block(
             getattr(ems_shadow, "shadow_joint", None)
         )
+    report["ev_shadow_exit_checks"] = _ev_shadow_exit_checks(coordinator, ems_shadow)
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)

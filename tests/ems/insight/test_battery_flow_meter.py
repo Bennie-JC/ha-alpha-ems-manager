@@ -214,3 +214,83 @@ def test_source_reports_entity_and_last_sample() -> None:
 
 def test_source_without_entity_id_is_none() -> None:
     assert BatteryFlowMeter(UTC).source() == (None, None, None)
+
+
+LIMITS_W = (10_000.0, 8_075.0)
+
+
+def _spike_meter(limits=LIMITS_W) -> BatteryFlowMeter:
+    """Held 0 W with one 40 s sample at -11.15 kW, then the next quarter opens."""
+    meter = BatteryFlowMeter(UTC, None, limits)
+    for minute in range(0, 14):
+        meter.add_sample(at(minute), 0.0)
+    meter.add_sample(at(14), -11_150.0)
+    meter.add_sample(at(14, Q0) + timedelta(seconds=40), 0.0)
+    for minute in range(15, 31):
+        meter.add_sample(at(minute), 0.0)
+    return meter
+
+
+def test_over_limit_discharge_spike_is_counted_with_its_energy_and_peak() -> None:
+    quarter = _spike_meter().closed_quarter(Q0)
+    assert quarter is not None
+    assert quarter.over_limit_samples == 1
+    assert quarter.over_limit_discharge_kwh == pytest.approx(11_150.0 * 40 / 3.6e6)
+    assert quarter.over_limit_charge_kwh == 0.0
+    assert quarter.peak_w == 11_150.0
+
+
+def test_over_limit_charge_spike_uses_the_charge_limit() -> None:
+    meter = BatteryFlowMeter(UTC, None, LIMITS_W)
+    meter.add_sample(at(0), 0.0)
+    meter.add_sample(at(1), 9_000.0)  # above the 8.075 kW charge limit
+    meter.add_sample(at(1.5), -9_000.0)  # below the 10 kW discharge limit
+    meter.add_sample(at(16), 0.0)
+    quarter = meter.closed_quarter(Q0)
+    assert quarter is not None
+    assert quarter.over_limit_samples == 1
+    assert quarter.over_limit_charge_kwh == pytest.approx(9_000.0 * 30 / 3.6e6)
+    assert quarter.over_limit_discharge_kwh == 0.0
+    assert quarter.peak_w == 9_000.0
+
+
+def test_no_spike_reports_zero_samples_and_zero_peak() -> None:
+    meter = BatteryFlowMeter(UTC, None, LIMITS_W)
+    for minute in range(0, 17):
+        meter.add_sample(at(minute), -3_000.0)
+    quarter = meter.closed_quarter(Q0)
+    assert quarter is not None
+    assert (quarter.over_limit_samples, quarter.peak_w) == (0, 0.0)
+    assert quarter.over_limit_discharge_kwh == 0.0
+
+
+def test_no_limits_leaves_every_over_limit_field_none() -> None:
+    quarter = _spike_meter(None).closed_quarter(Q0)
+    assert quarter is not None
+    assert quarter.over_limit_samples is None
+    assert quarter.over_limit_discharge_kwh is None
+    assert quarter.over_limit_charge_kwh is None
+    assert quarter.peak_w is None
+
+
+def test_limits_do_not_change_energy_or_coverage() -> None:
+    with_limits = _spike_meter().closed_quarter(Q0)
+    without = _spike_meter(None).closed_quarter(Q0)
+    assert with_limits is not None and without is not None
+    assert with_limits.charge_kwh == without.charge_kwh
+    assert with_limits.discharge_kwh == without.discharge_kwh
+    assert with_limits.coverage == without.coverage
+
+
+def test_limits_can_be_a_callable_resolved_per_sample() -> None:
+    state = {"limits": None}
+    meter = BatteryFlowMeter(UTC, None, lambda: state["limits"])
+    meter.add_sample(at(0), 0.0)
+    meter.add_sample(at(16), 0.0)
+    first = meter.closed_quarter(Q0)
+    assert first is not None and first.over_limit_samples is None
+    state["limits"] = LIMITS_W
+    meter.add_sample(at(17), -12_000.0)
+    meter.add_sample(at(31), 0.0)
+    second = meter.closed_quarter(Q1)
+    assert second is not None and second.over_limit_samples == 1

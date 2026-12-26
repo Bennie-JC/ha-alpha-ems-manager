@@ -97,3 +97,107 @@ def test_other_categories_are_unchanged_by_the_boiler_buffer() -> None:
     assert with_boiler.components_kwh["boiler"] == pytest.approx(24.0)
     assert "boiler" not in without.components_kwh
     assert with_boiler.base_kwh == pytest.approx(without.base_kwh)
+
+
+def _view_masked(loads, flags):
+    steps = tuple(StepPlan(i, 0.3, 0.0, 0, 0, 0.2, 0, 0, 0, 0) for i in range(N))
+    plan = PlanResult(
+        "optimal",
+        0.0,
+        ObjectiveBreakdown(0, 0, 0, 0, 0, 0),
+        steps,
+        0.0,
+        0.0,
+        0.0,
+        loads=loads,
+    )
+    problem = SimpleNamespace(
+        step_h=0.25,
+        import_price=[0.3] * N,
+        export_price=[0.05] * N,
+        load_kwh=[0.1] * N,
+        pv_kwh=[0.0] * N,
+        soc0_kwh=1.0,
+    )
+    return build_plan_view(plan, problem, NOW, TZ, modelled_price=flags)
+
+
+def test_modelled_price_mask_rule() -> None:
+    from custom_components.alpha_ems_manager.ems.energy.expectation import (
+        modelled_price_mask,
+    )
+
+    assert modelled_price_mask(None, 3) == (False,) * 3
+    assert modelled_price_mask((), 3) == (False,) * 3
+    assert modelled_price_mask((False, True), 4) == (False, True, False, False)
+    assert modelled_price_mask((True,) * 5, 2) == (True, True)
+
+
+def test_no_flags_leaves_everything_unchanged() -> None:
+    loads = {"boiler_buffer": (2.0,) * 96 + (1.0,) * 96, **OTHERS}
+    plain = _view(loads).expectation
+    for flags in (None, (False,) * N):
+        masked = _view_masked(loads, flags).expectation
+        for a, b in ((plain.today, masked.today), (plain.tomorrow, masked.tomorrow)):
+            assert a.components_kwh == b.components_kwh
+            assert a.total_kwh == b.total_kwh
+            assert a.base_kwh == b.base_kwh
+            assert b.modelled_quarters == 0
+            assert b.boiler_kwh_excluded_modelled == 0.0
+
+
+def test_partially_modelled_tomorrow_drops_boiler_energy_and_stays_consistent() -> None:
+    loads = {"boiler_buffer": (2.0,) * 96 + (1.0,) * 96, **OTHERS}
+    plain = _view(loads).expectation.tomorrow
+    # Tomorrow's last 8 quarters (steps 184..191) are modelled: 1 kW * 0.25 h each.
+    flags = (False,) * 184 + (True,) * 8
+    view = _view_masked(loads, flags)
+    day = view.expectation.tomorrow
+    assert day.modelled_quarters == 8
+    assert day.boiler_kwh_excluded_modelled == pytest.approx(2.0)
+    assert day.components_kwh["boiler"] == pytest.approx(
+        plain.components_kwh["boiler"] - 2.0
+    )
+    assert plain.total_kwh - day.total_kwh == pytest.approx(2.0)
+    assert day.total_kwh == pytest.approx(
+        day.base_kwh + sum(day.components_kwh.values())
+    )
+    assert day.cost_eur == plain.cost_eur
+    assert day.import_kwh == plain.import_kwh
+    assert view.expectation.today.modelled_quarters == 0
+    assert view.modelled_price == flags
+    sensor = sensor_module.EXPECTATION_BOILER_SENSOR
+    attrs = sensor.attributes_fn(_coordinator(view))
+    assert attrs["tomorrow_kwh"] == pytest.approx(22.0, abs=0.01)
+    assert attrs["modelled_price_quarters"] == {"today": 0, "tomorrow": 8}
+    assert attrs["boiler_kwh_excluded_modelled"]["tomorrow"] == pytest.approx(2.0)
+    assert attrs["boiler_kwh_excluded_modelled"]["today"] == 0.0
+
+
+def test_fully_modelled_tomorrow_shows_zero_not_none() -> None:
+    loads = {"boiler_buffer": (2.0,) * 96 + (1.0,) * 96}
+    view = _view_masked(loads, (False,) * 96 + (True,) * 96)
+    attrs = sensor_module.EXPECTATION_BOILER_SENSOR.attributes_fn(_coordinator(view))
+    assert attrs["tomorrow_kwh"] == 0.0
+    assert attrs["modelled_price_quarters"]["tomorrow"] == 96
+    assert attrs["boiler_kwh_excluded_modelled"]["tomorrow"] == pytest.approx(24.0)
+
+
+def test_plan_rows_skip_modelled_quarters(monkeypatch) -> None:
+    from homeassistant.util import dt as dt_util
+
+    monkeypatch.setattr(dt_util, "now", lambda: NOW)
+    monkeypatch.setattr(dt_util, "as_local", lambda d: d.astimezone(TZ))
+    monkeypatch.setattr(sensor_module, "entry_options", lambda c: {})
+    import custom_components.alpha_ems_manager.ems_runner as runner
+
+    monkeypatch.setattr(runner, "boiler_from_options", lambda *a, **k: None)
+    loads = {"boiler_buffer": (2.0,) * 192}
+    flags = (False,) * 144 + (True,) * 48  # tomorrow from 12:00 is modelled
+    rows = sensor_module._boiler_plan_rows(_coordinator(_view_masked(loads, flags)))
+    # Runs are keyed by their start day; the run crosses midnight and ends at
+    # the first modelled quarter (tomorrow 12:00).
+    assert sum(r["kwh"] for r in rows) == pytest.approx(2.0 * 0.25 * 144)
+    assert rows[-1]["end"] == "12:00"
+    plain = sensor_module._boiler_plan_rows(_coordinator(_view(loads)))
+    assert sum(r["kwh"] for r in plain) == pytest.approx(2.0 * 0.25 * 192)

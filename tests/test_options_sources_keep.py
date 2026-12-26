@@ -65,7 +65,6 @@ _EV_REQUIRED = {
     "ev_battery_kwh": 60.0,
     "ev_min_soc": 20,
     "ev_target_soc": 80,
-    "ev_charge_limit": 90,
     "ev_charge_efficiency": 90,
     "ev_phases": "3",
 }

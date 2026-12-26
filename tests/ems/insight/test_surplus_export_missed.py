@@ -184,12 +184,23 @@ def _record(export, ev=None, planned=None, boiler=None):
     )
 
 
-def _coordinator(sessions=None, options=None):
-    return SimpleNamespace(
+def _coordinator(sessions=None, options=None, levels=None):
+    stub = SimpleNamespace(
         _prices_for_day=lambda day, count: ([0.30] * count, [0.05] * count, "x"),
         entry=SimpleNamespace(data={}, options=options or {}),
         ev_sessions=sessions or [],
     )
+    if levels is not None:
+        stub.ems_learned = SimpleNamespace(extra={"boiler_power_levels": levels})
+    return stub
+
+
+def _boiler_kwh(stub):
+    # planned far above the cap and nothing measured: the cap is the limit
+    record = _record([1.0] * N, planned=[5.0] * N, boiler=[0.0] * N)
+    return coord._surplus_export_missed_day(stub, record, date(2026, 12, 1))[
+        "boiler_kwh"
+    ]
 
 
 def test_day_helper_boiler_only_without_sessions() -> None:
@@ -287,3 +298,48 @@ def test_field_is_in_no_sum_and_does_not_change_complete() -> None:
     enc.pop("surplus_export_missed")
     enc_bare.pop("surplus_export_missed")
     assert enc == enc_bare
+
+
+def test_effective_boiler_power_sizes_capacity() -> None:
+    """AC-1/AC-3: option 4.0, peak 2.4 above heat pump -> 0.6 kWh per quarter."""
+    opts = {"boiler_power_max_kw": 4.0}
+    before = dict(opts)
+    stub = _coordinator(
+        options=opts, levels={"element_peak_kw": 2.4, "heat_pump_kw": 1.0}
+    )
+    assert _boiler_kwh(stub) == pytest.approx(0.6 * N)
+    assert stub.entry.options == before
+    assert not any(callable(v) and "set" in k for k, v in vars(stub).items())
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [
+        None,
+        {"element_peak_kw": 2.4, "heat_pump_kw": 2.4},
+        {"element_peak_kw": 2.0, "heat_pump_kw": 2.4},
+        {"element_peak_kw": 5.0, "heat_pump_kw": 1.0},
+    ],
+)
+def test_no_usable_peak_equals_raw_option(levels) -> None:
+    """AC-2: no peak, peak at/below heat pump, or above option -> option."""
+    stub = _coordinator(options={"boiler_power_max_kw": 4.0}, levels=levels)
+    assert _boiler_kwh(stub) == pytest.approx(1.0 * N)
+
+
+@pytest.mark.parametrize("peak", [2.4, 3.2])
+def test_settlement_and_planner_share_the_effective_boiler_power(
+    peak, monkeypatch
+) -> None:
+    """AC-4: the settlement follows the planner's function (one source)."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    stub = _coordinator(
+        options={"boiler_power_max_kw": 4.0},
+        levels={"element_peak_kw": peak, "heat_pump_kw": 1.0},
+    )
+    planner_kw = ems_runner.boiler_effective_power_kw(stub, 4.0)
+    assert planner_kw == pytest.approx(peak)
+    assert _boiler_kwh(stub) == pytest.approx(planner_kw * 0.25 * N)
+    monkeypatch.setattr(coord, "boiler_effective_power_kw", lambda c, p: 1.2)
+    assert _boiler_kwh(stub) == pytest.approx(1.2 * 0.25 * N)

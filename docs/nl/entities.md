@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **53 sensoren, twee binaire sensoren, één keuze-entiteit, één getal, één tijd en twee schakelaars** aan — samen 60 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
+**In één zin:** Alpha EMS maakt **53 sensoren, twee binaire sensoren, één keuze-entiteit, één tijd en twee schakelaars** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning) en de bestemmingstoelichting-sensor (alleen met de optie EV-schaduw gezamenlijk)).
 
-<!-- entity-count: 60 -->
+<!-- entity-count: 59 -->
 
 ## Waarom dit belangrijk is
 
@@ -93,6 +93,11 @@ EV-sensor ingesteld, dan is het laden van je auto er al afgetrokken.
 `confidence_percent`, `adaptation_applied` en `adaptation_ratio` (of en hoeveel de
 voorspelling is bijgesteld op wat er vandaag echt gebeurde), `day_type`,
 `intervals_today`.
+
+Bij de LP-bron toont `includes` ook `ev` zodra EV-energie in de waarde zit (de gemeten
+totaal bevat die). `measured_ev_so_far_kwh` is het EV-deel van het tot nu toe gemeten
+totaal. `state_actual_so_far_kwh + plan_remaining_kwh = waarde`. De variant zonder EV is
+`expected_base_today`.
 
 **Wanneer `unknown`?** Als er nog te weinig geleerde dagen zijn. Geen voorspelling is
 eerlijker dan een verzonnen getal.
@@ -391,7 +396,7 @@ vandaan komt: `soc`, `learned_efficiency`, `manual_kwh`, `manual_km`, `unknown_s
 `energy_option` voor de vaste energie-optie; leeg zonder EV-plan), `soc_source` (`measured`,
 `estimated_from_session` of leeg als de SoC onbekend is), `soc_reason`, `car_limit_pct` en
 `planned_target_pct` (de eigen laadlimiet van de auto en het doel dat het plan gebruikt, in procent;
-leeg als onbekend), `target_mismatch` (waar als ze meer dan 0,5 punt verschillen) en
+leeg als onbekend), `plan_car_limit_pct` en `plan_target_source` (de autolimiet en doelbron waarmee het huidige plan is gemaakt), `target_mismatch` (waar als ze meer dan 0,5 punt verschillen) en
 `target_mismatch_reason` (`car_limit_above_plan` of `car_limit_below_plan`; leeg zonder mismatch). Zolang `ev_control_stage` op `shadow` staat (de
 standaard) toont de sensor alleen het plan en schrijft hij niets.
 
@@ -431,7 +436,7 @@ Wanneer de laatste leveranciersperiode automatisch is toegepast of door jou in d
 De PV-energie die het plan verwacht te gebruiken.
 
 `sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` en
-`sensor.alpha_ems_expected_ev_need` — kWh
+`sensor.alpha_ems_expected_ev_need` — kWh Kwartieren waarvan de prijs alleen gemodelleerd is (niet gepubliceerd, bijvoorbeeld morgen voordat de day-ahead-prijzen er zijn) blijven buiten het boilercijfer: hun boilerenergie zit niet in de status, `tomorrow_kwh`, `plan_rows` of de totalen en aandelen van het verwachte huisverbruik (totaal = basis + componenten blijft gelden). De attributen `modelled_price_quarters` en `boiler_kwh_excluded_modelled` (elk met `today` en `tomorrow`) tonen hoeveel kwartieren en hoeveel kWh zijn weggelaten; een volledig gemodelleerde dag toont 0,0, terwijl `null` geen plan betekent. `cost_eur`, `import_kwh` en `export_kwh` zijn de netcijfers van het plan en blijven ongewijzigd, dus bevatten die boilerenergie nog wel. Alleen weergave en verwachting: het boilerschrijfpad en de planner zijn ongewijzigd.
 
 Alleen aangemaakt als airco-/warmtepompplanning of boilerplanning is ingesteld. De EV-behoeftesensor vraagt een EV-lader en EV-planning (bij uitgeschakelde EV-planning wordt hij niet aangemaakt). Hetzelfde geldt voor `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow`: ze worden bij uitgeschakelde EV-planning niet aangemaakt en het gegenereerde dashboard toont dan geen EV-verwachtingskaarten. Staat boilerplanning aan maar kan de boiler niet worden gepland, dan geeft de verwachte-boilersensor de reden in `unavailable_reason`: `invalid_options`, `no_temperature_signal` of `legionella_unreachable` (anders `not_planned`). Het dashboard toont de plankaart alleen als boilerplanning aan staat. De verwachte-boilersensor heeft ook `plan_rows` (per opwarmronde vandaag en morgen: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` met `sun`, `cheap_hour` of `legionella`; de temperaturen zijn gemodelleerd vanaf de huidige meting) en `actual_kwh_today` (vandaag gemeten boilerenergie; leeg zonder boilerapparaatrol).
 
@@ -559,13 +564,12 @@ voor de bronnen en attributen.
 
 ---
 
-## EV doel-SoC en vertrektijd
+## EV-vertrektijd
 
-`number.alpha_ems_ev_target_state_of_charge` — het EV-doelladingsniveau, 0-100 %.
 `time.alpha_ems_ev_departure_time` — de standaard EV-vertrektijd.
 
-Beide spiegelen de opties met dezelfde naam (`ev_target_soc`, `ev_departure_time`) en
-schrijven via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
+Hij spiegelt de optie met dezelfde naam (`ev_departure_time`) en
+schrijft via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
 herlaadt eenmaal. Ze zitten niet in het aantal sensoren hierboven. Het doel wordt geweigerd
 als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet). Beide zijn configuratie-entiteiten (entiteitscategorie
 `config`); de EV-optiepagina bewerkt dezelfde twee waarden.

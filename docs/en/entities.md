@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **53 sensors, two binary sensors, one select, one number, one time and two switches** — 60 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **53 sensors, two binary sensors, one select, one time and two switches** — 59 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
-<!-- entity-count: 60 -->
+<!-- entity-count: 59 -->
 
 ## Why this matters
 
@@ -97,6 +97,11 @@ still expects until midnight. The state never drops below the measured total. Wi
 LP plan it falls back to the legacy forecast (`source: legacy_forecast`). This total differs by
 definition from the plan's baseline total and the adapted forecast total in
 `battery_plan.forecast.today` (`baseline_total_kwh`, `adapted_total_kwh`; see Diagnostics).
+
+The `includes` attribute lists `ev` whenever EV energy is part of the state (the measured
+total contains it). `measured_ev_so_far_kwh` is the EV part of the measured total so far.
+`state_actual_so_far_kwh + plan_remaining_kwh = state`. The EV-excluded sibling is
+`expected_base_today`.
 
 **Shares:** `base_kwh`, `ev_kwh` and `components` (other planned loads, by name) add up to
 the state. `source` is `lp` or `legacy_forecast`.
@@ -403,7 +408,7 @@ implausible SoC and the plan uses the minimum target), `planned_start`, `expecte
 for the fixed energy option; empty without an EV plan), `soc_source` (`measured`,
 `estimated_from_session` or empty when the SoC is unknown), `soc_reason`, `car_limit_pct` and
 `planned_target_pct` (the car's own charge limit and the target the plan uses, in percent; empty when
-unknown), `target_mismatch` (true when they differ by more than 0.5 point) and
+unknown), `plan_car_limit_pct` and `plan_target_source` (the car limit and target source the current plan was made with), `target_mismatch` (true when they differ by more than 0.5 point) and
 `target_mismatch_reason` (`car_limit_above_plan` or `car_limit_below_plan`; empty without a mismatch). While `ev_control_stage` is `shadow` (the default) the sensor only
 shows the plan and writes nothing.
 
@@ -442,7 +447,7 @@ When the last supplier period was applied automatically or confirmed by you in t
 The PV energy the plan expects to use.
 
 `sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` and
-`sensor.alpha_ems_expected_ev_need` — kWh
+`sensor.alpha_ems_expected_ev_need` — kWh Quarters whose price is only modelled (not published, for example tomorrow before the day-ahead prices are out) are left out of the boiler figure: their boiler energy is not in the state, `tomorrow_kwh`, `plan_rows` or the expected-house-load totals and shares (total = base + components still holds). The attributes `modelled_price_quarters` and `boiler_kwh_excluded_modelled` (each with `today` and `tomorrow`) say how many quarters and how much kWh were left out; a fully modelled day shows 0.0, while `null` means no plan. `cost_eur`, `import_kwh` and `export_kwh` are the plan's grid figures and are not changed, so they still include that boiler energy. Display and forecast only: the boiler write path and the planner are unchanged.
 
 Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off). The same holds for `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow`: they are not created while EV planning is off, and the generated dashboard then shows no EV expectation cards. While boiler planning is on but the boiler cannot be planned, the expected boiler sensor says why in its `unavailable_reason`: `invalid_options`, `no_temperature_signal` or `legionella_unreachable` (otherwise `not_planned`). The dashboard shows its plan card only when boiler planning is on. The expected boiler sensor also carries `plan_rows` (per heat-up today and tomorrow: `day`, `start`, `end`, `from_c`, `to_c`, `kwh`, `price_eur_kwh`, `reason` of `sun`, `cheap_hour` or `legionella`; the temperatures are modelled from the current reading) and `actual_kwh_today` (boiler energy measured today; empty without a boiler device role).
 
@@ -581,12 +586,11 @@ for its sources and attributes.
 
 ---
 
-## EV target SoC and departure time
+## EV departure time
 
-`number.alpha_ems_ev_target_state_of_charge` — the EV target state of charge, 0-100 %.
 `time.alpha_ems_ev_departure_time` — the default EV departure time.
 
-Both mirror the options of the same name (`ev_target_soc`, `ev_departure_time`) and write
+It mirrors the option of the same name (`ev_departure_time`) and writes
 through the options update, so the options form shows the new value and the entry reloads
 once. They are not part of the sensor count above. The target is refused when it would
 break the form's rule (minimum SoC <= target <= charge limit). Both are configuration

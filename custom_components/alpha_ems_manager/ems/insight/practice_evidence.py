@@ -10,11 +10,11 @@ values are never success. Field reference: docs/ems-ng/PRACTICE_EVIDENCE_FIELDS.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
-from ..execution.translate import ACTION_CHARGE, ACTION_DISCHARGE
+from ..execution.translate import ACTION_CHARGE, ACTION_DISCHARGE, ACTION_HOLD
 
 SCHEMA: Final = 1
 TIMEZONE: Final = "Europe/Amsterdam"
@@ -44,6 +44,15 @@ PRACTICE_READBACK_TOLERANCE_PCT: Final = 0.5
 PRACTICE_DISCHARGE_MIN_KWH: Final = 0.1
 #: SoC rise per quarter (percentage points) that confirms a charge.
 PRACTICE_CHARGE_SOC_RISE_MIN_PCT: Final = 0.5
+#: A plan-execution hold counts as "kept after a restart" only in this many
+#: quarters from the restart (``armed_at``); later holds were written later.
+PRACTICE_RESTART_WINDOW_QUARTERS: Final = 4
+#: Largest SoC change (percentage points) over a quarter that still is a hold;
+#: also the margin that makes a hold "on the reserve floor".
+PRACTICE_HOLD_SOC_TOLERANCE_PCT: Final = 0.5
+#: Same value as ``const.REASON_BELOW_RESERVE`` (insight stays free of const).
+REASON_BELOW_RESERVE: Final = "below_reserve"
+REASON_PLAN_HOLD: Final = "plan_hold"
 _QUARTER_HOURS: Final = 0.25
 
 
@@ -109,7 +118,55 @@ def _discharge_kwh(trace: Mapping[str, Any]) -> float | None:
     return None if kwh is None else -kwh
 
 
-def _trace_events(traces: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _hold_event(
+    trace: Mapping[str, Any],
+    at: Any,
+    soc_start: float | None,
+    soc_end: float | None,
+) -> dict[str, Any] | None:
+    """A plan-execution hold that survived a restart, or None."""
+    if (
+        trace.get("planned_action") != ACTION_HOLD
+        or trace.get("command_written") is not True
+        or trace.get("after_restart") is not True
+        or trace.get("battery_held") is not True
+        or soc_start is None
+        or soc_end is None
+        or abs(soc_end - soc_start) > PRACTICE_HOLD_SOC_TOLERANCE_PCT
+    ):
+        return None
+    reserve = _num(trace.get("reserve_pct"))
+    below = reserve is not None and soc_end <= reserve + PRACTICE_HOLD_SOC_TOLERANCE_PCT
+    return {
+        "kind": KIND_HOLD_KEPT,
+        "at": at,
+        "evidence": {
+            "reason": REASON_BELOW_RESERVE if below else REASON_PLAN_HOLD,
+            "soc_start_pct": soc_start,
+            "soc_end_pct": soc_end,
+            "reserve_pct": reserve,
+            "after_restart": True,
+        },
+    }
+
+
+def _quarter_key(at: Any) -> str:
+    """ISO start of the quarter containing ``at`` (UTC), or ``""``."""
+    try:
+        moment = datetime.fromisoformat(str(at))
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        return ""
+    moment = moment.astimezone(UTC)
+    return moment.replace(
+        minute=moment.minute // 15 * 15, second=0, microsecond=0
+    ).isoformat()
+
+
+def _trace_events(
+    traces: Iterable[Mapping[str, Any]], skip_hold_slots: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
     events = []
     for trace in traces:
         at = trace.get("slot_start")
@@ -118,6 +175,10 @@ def _trace_events(traces: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
         soc_start = _num(trace.get("soc_start_pct"))
         soc_end = _num(trace.get("soc_end_pct"))
         action = trace.get("planned_action")
+        if _quarter_key(at) not in skip_hold_slots:
+            hold = _hold_event(trace, at, soc_start, soc_end)
+            if hold is not None:
+                events.append(hold)
         if action == ACTION_DISCHARGE and not trace.get("measured_reason"):
             discharged = _discharge_kwh(trace)
             if discharged is not None and discharged >= PRACTICE_DISCHARGE_MIN_KWH:
@@ -165,7 +226,12 @@ def build_practice_evidence(
     """Return ``{schema, day, events, counts_today, last_by_kind}``."""
     tz = ZoneInfo(TIMEZONE)
     day = now.astimezone(tz).date()
-    events = _reserve_events(inputs, now) + _trace_events(traces)
+    reserve_events = _reserve_events(inputs, now)
+    # A quarter the backup-reserve source already counted is not counted again.
+    counted = frozenset(
+        _quarter_key(e["at"]) for e in reserve_events if e["kind"] == KIND_HOLD_KEPT
+    )
+    events = reserve_events + _trace_events(traces, counted)
     events.sort(key=lambda e: str(e["at"]))
     events = events[-MAX_EVENTS:]
     counts = dict.fromkeys(KINDS, 0)

@@ -37,7 +37,7 @@ De sensoren en het dashboard lezen één centrale verwachting, opgebouwd uit het
 geleerde modellen. Het huisverbruik van de hele dag is het tot nu toe gemeten deel plus het
 resterende deel van het plan: `expected_house_load_today` = `measured_load_so_far` +
 `expected_remaining_load`. De componentsensoren (basis, verwarmen/koelen, boiler, EV) dekken
-alleen dat resterende plan. Zie [Sensoren en entiteiten](entities.md#verwachtingssensoren).
+alleen dat resterende plan. Zie [Sensoren en entiteiten](entities.md#verwachtingssensoren). Kwartieren waarvan de prijs alleen gemodelleerd is (niet gepubliceerd, bijvoorbeeld morgen voordat de day-ahead-prijzen er zijn) blijven buiten het boilercijfer: hun boilerenergie zit niet in de status, `tomorrow_kwh`, `plan_rows` of de totalen en aandelen van het verwachte huisverbruik (totaal = basis + componenten blijft gelden). De attributen `modelled_price_quarters` en `boiler_kwh_excluded_modelled` (elk met `today` en `tomorrow`) tonen hoeveel kwartieren en hoeveel kWh zijn weggelaten; een volledig gemodelleerde dag toont 0,0, terwijl `null` geen plan betekent. `cost_eur`, `import_kwh` en `export_kwh` zijn de netcijfers van het plan en blijven ongewijzigd, dus bevatten die boilerenergie nog wel. Alleen weergave en verwachting: het boilerschrijfpad en de planner zijn ongewijzigd.
 
 ## Veiligheid gaat vóór geld
 

@@ -57,7 +57,6 @@ BASIS_KEYS: dict[str, tuple[str, ...]] = {
         "ev_battery_kwh",
         "ev_min_soc",
         "ev_target_soc",
-        "ev_charge_limit",
         "ev_charge_efficiency",
         "ev_phases",
         "ev_departure_mon",

@@ -109,3 +109,8 @@ def test_room_override_minutes_is_an_unchanged_key() -> None:
 
 def test_write_budget_constraint_is_an_unchanged_key() -> None:
     assert "write_budget_constraint" in UNCHANGED_KEYS
+
+
+def test_ev_energy_correction_is_a_diagnostics_only_unchanged_key() -> None:
+    assert const.CONF_EV_ENERGY_CORRECTION == "ev_energy_correction"
+    assert "ev_energy_correction" in UNCHANGED_KEYS

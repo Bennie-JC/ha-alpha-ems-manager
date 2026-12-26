@@ -344,16 +344,7 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": None,
     },
-    # #3880: the EV target state of charge and departure time (new platforms).
-    "number.alpha_ems_ev_target_state_of_charge": {
-        "unique_id_suffix": "ev_target_soc",
-        "entity_category": "config",
-        "name": "Alpha EMS EV target state of charge",
-        "unit": "%",
-        "device_class": None,
-        "state_class": None,
-        "icon": None,
-    },
+    # #3880: the EV departure time (new platform).
     "time.alpha_ems_ev_departure_time": {
         "unique_id_suffix": "ev_departure_time",
         "entity_category": "config",
@@ -430,8 +421,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 55 -> 56 with the grid outage binary sensor (#2806), 56 -> 57 with the
     # default battery payback sensor (#2818), 57 -> 60 with the EV target SoC
     # number, the departure time (#3880) and the central climate switch (#3932),
-    # 60 -> 61 with the EV status sensor (#3952).
-    assert len(created) == 61
+    # 60 -> 61 with the EV status sensor (#3952), 61 -> 60 without the EV target
+    # number (#4264).
+    assert len(created) == 60
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -535,7 +527,6 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "switch.alpha_ems_ev_charge_now",  # #1009
     "switch.alpha_ems_automatic_climate_control",  # #3932
-    "number.alpha_ems_ev_target_state_of_charge",  # #3880
     "time.alpha_ems_ev_departure_time",  # #3880
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     "sensor.alpha_ems_ev_status",  # #3952
@@ -655,13 +646,12 @@ def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
     # third platform appearing still fails. The control mode has to be a runtime
     # control rather than a configuration field -- a user stopping the
     # integration should not have to open a dialog to do it.
-    # ``number`` and ``time`` hold the EV target SoC and departure time (#3880).
+    # ``time`` holds the EV departure time (#3880); ``number`` has no entity left.
     assert domains == {
         "sensor",
         "select",
         "binary_sensor",
         "switch",
-        "number",
         "time",
     }
 
@@ -887,7 +877,6 @@ async def test_moved_entities_are_configuration_and_controls_are_not(
     registry = er.async_get(hass)
     for entity_id in (
         "switch.alpha_ems_automatic_climate_control",
-        "number.alpha_ems_ev_target_state_of_charge",
         "time.alpha_ems_ev_departure_time",
     ):
         assert registry.async_get(entity_id).entity_category == "config", entity_id

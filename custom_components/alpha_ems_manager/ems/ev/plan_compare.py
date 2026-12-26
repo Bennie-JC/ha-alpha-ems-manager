@@ -31,6 +31,9 @@ PLAN_KEYS: Final = (
     "plan_source",
     "unknown_reason",
 )
+#: Key of the frozen per-quarter plan inside the session's plan dict, and its cap.
+START_PLAN_KEY: Final = "start_plan"
+MAX_START_PLAN_QUARTERS: Final = 96
 _NUMBERS: Final = ("kwh", "avg_kw", "max_kw", "duration_min", "cost_eur", "kwh_per_pct")
 _TIMES: Final = ("start", "end")
 _TEXTS: Final = ("kwh_per_pct_source", "plan_source", "unknown_reason")
@@ -112,6 +115,113 @@ def plan_snapshot_from_side(
     return out
 
 
+def start_plan_from_side(
+    side_kw: Sequence[float] | None,
+    prices: Sequence[float | None] | None,
+    quarter_start: datetime,
+    step_hours: float = 0.25,
+) -> list[dict[str, Any]] | None:
+    """The per-quarter start plan: ``{"slot", "kwh", "price"}`` per quarter; pure.
+
+    Quarter ``i`` starts at ``quarter_start + i * step_hours`` and holds
+    ``side_kw[i] * step_hours`` kWh; an unknown price is ``None``. Cut to
+    ``MAX_START_PLAN_QUARTERS``; ``None`` when there is nothing usable.
+    """
+    try:
+        if not math.isfinite(step_hours) or step_hours <= 0:
+            return None
+        kw = [float(v) for v in side_kw or ()][:MAX_START_PLAN_QUARTERS]
+    except (TypeError, ValueError):
+        return None
+    step = timedelta(hours=step_hours)
+    # The plan is made at ``now``: its first quarter is the one containing it.
+    quarter_start = quarter_start.replace(
+        minute=quarter_start.minute - quarter_start.minute % 15,
+        second=0,
+        microsecond=0,
+    )
+    out: list[dict[str, Any]] = []
+    for i, value in enumerate(kw):
+        if not math.isfinite(value) or value < 0:
+            continue
+        price = _price_at(prices, i)
+        out.append(
+            {
+                "slot": (quarter_start + i * step).isoformat(),
+                "kwh": round(value * step_hours, 4),
+                "price": price,
+            }
+        )
+    return out or None
+
+
+def _price_at(prices: Sequence[float | None] | None, index: int) -> float | None:
+    try:
+        value = prices[index] if prices is not None and index < len(prices) else None
+    except (TypeError, IndexError):
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def sanitize_start_plan(raw: Any) -> list[dict[str, Any]] | None:
+    """A validated start plan (capped, plain numbers), or ``None`` when unusable."""
+    if not isinstance(raw, (list, tuple)):
+        return None
+    out: list[dict[str, Any]] = []
+    for item in raw[:MAX_START_PLAN_QUARTERS]:
+        if not isinstance(item, Mapping) or _time(item.get("slot")) is None:
+            continue
+        kwh = _number(item.get("kwh"))
+        if kwh is None:
+            continue
+        out.append(
+            {
+                "slot": item["slot"],
+                "kwh": kwh,
+                "price": _price_at([item.get("price")], 0),
+            }
+        )
+    return out or None
+
+
+def start_plan_kwh(plan: Any, slot: datetime) -> float | None:
+    """The ``kwh`` of the start-plan entry for ``slot``; ``None`` without one.
+
+    Never 0 for an unknown figure: no plan, or no entry for the slot, is ``None``
+    (the ``no_plan`` reason of the ``ev_q`` row).
+    """
+    items = plan.get(START_PLAN_KEY) if isinstance(plan, Mapping) else None
+    if not isinstance(items, (list, tuple)):
+        return None
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        stamp = _time(item.get("slot"))
+        if stamp is None:
+            continue
+        moment = datetime.fromisoformat(stamp)
+        if (moment.tzinfo is None) != (slot.tzinfo is None):
+            continue
+        if moment == slot:
+            return _number(item.get("kwh"))
+    return None
+
+
+def start_plan_summary(plan: Any) -> dict[str, Any]:
+    """``{"entries", "total_kwh"}`` of a plan dict's start plan; null when absent."""
+    items = sanitize_start_plan(
+        plan.get(START_PLAN_KEY) if isinstance(plan, Mapping) else None
+    )
+    if items is None:
+        return {"entries": None, "total_kwh": None}
+    return {
+        "entries": len(items),
+        "total_kwh": round(sum(i["kwh"] for i in items), 4),
+    }
+
+
 def sanitize_plan(raw: Any) -> dict[str, Any] | None:
     """A validated plan dict, or ``None`` when not a mapping or nothing usable."""
     if not isinstance(raw, Mapping):
@@ -127,6 +237,9 @@ def sanitize_plan(raw: Any) -> dict[str, Any] | None:
         value = raw.get(key)
         if isinstance(value, str) and value:
             out[key] = value
+    start_plan = sanitize_start_plan(raw.get(START_PLAN_KEY))
+    if start_plan is not None:
+        out[START_PLAN_KEY] = start_plan
     return out or None
 
 

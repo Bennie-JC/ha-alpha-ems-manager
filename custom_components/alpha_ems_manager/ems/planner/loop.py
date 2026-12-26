@@ -9,10 +9,12 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
+from ..assets.airco import AircoLoad
 from ..assets.boiler_buffer import BoilerBufferLoad
+from ..assets.ev import EvCharger
 from ..optimizer.model import Problem, SolveError, SolveTimeout
 from ..optimizer.result import PlanResult
 from ..optimizer.solver import highspy_available
@@ -21,6 +23,16 @@ _LOGGER = logging.getLogger(__name__)
 
 # Reason of the plan-level marker when the plan was solved without the boiler.
 BOILER_INFEASIBLE = "boiler_infeasible"
+AIRCO_INFEASIBLE = "airco_infeasible"
+EV_INFEASIBLE = "ev_infeasible"
+
+# Cumulative retry ladder after an infeasible LP: (device key, reason, load
+# type). The last step (battery only) drops every remaining load as well.
+_LADDER: tuple[tuple[str, str, type], ...] = (
+    ("boiler", BOILER_INFEASIBLE, BoilerBufferLoad),
+    ("airco", AIRCO_INFEASIBLE, AircoLoad),
+    ("ev", EV_INFEASIBLE, EvCharger),
+)
 
 QUARTER = "quarter"
 PRICE_SET = "price_set"
@@ -81,14 +93,32 @@ class PlannerOutcome:
     # a retry without it; ``boiler_dropped_reason`` is then ``boiler_infeasible``.
     boiler_dropped: bool = False
     boiler_dropped_reason: str | None = None
+    # Devices removed from the problem of the successful retry, cumulative in
+    # ladder order (boiler, airco, ev). It lists what was removed, not a proven
+    # cause: a later step may have been the one that fixed the plan.
+    dropped_devices: tuple[str, ...] = ()
+    dropped_reasons: dict[str, str] = field(default_factory=dict)
+
+
+def _without_loads(problem: Problem, types: tuple[type, ...]) -> Problem | None:
+    """Copy of ``problem`` without loads of ``types``, or None when none match."""
+    kept = tuple(m for m in problem.loads if not isinstance(m, types))
+    if len(kept) == len(problem.loads):
+        return None
+    return replace(problem, loads=kept)
+
+
+def _present(problem: Problem) -> set[str]:
+    return {
+        k
+        for k, _why, kind in _LADDER
+        if any(isinstance(m, kind) for m in problem.loads)
+    }
 
 
 def _without_boiler(problem: Problem) -> Problem | None:
     """Copy of ``problem`` without the boiler load, or None when it has none."""
-    kept = tuple(m for m in problem.loads if not isinstance(m, BoilerBufferLoad))
-    if len(kept) == len(problem.loads):
-        return None
-    return replace(problem, loads=kept)
+    return _without_loads(problem, (BoilerBufferLoad,))
 
 
 def _quarter_index(t: datetime) -> int:
@@ -162,6 +192,42 @@ class PlannerLoop:
     ) -> str | None:
         return should_replan(now, last, events)
 
+    def _retry_without_devices(
+        self, problem: Problem
+    ) -> tuple[PlanResult | None, tuple[str, ...]]:
+        """Solve cumulative variants without boiler, airco, EV, then battery only.
+
+        Stops at the first success; a variant that removes nothing new is
+        skipped without a solve. Returns ``(None, ())`` when none succeeds.
+        """
+        current = problem
+        removed: list[str] = []
+        variants: list[tuple[str | None, Problem | None]] = []
+        for key, _why, kind in _LADDER:
+            current = _without_loads(current, (kind,)) or current
+            variants.append((key, current if key in _present(problem) else None))
+        # Battery only: also removes any other remaining load.
+        variants.append((None, replace(current, loads=()) if current.loads else None))
+        for key, variant in variants:
+            if key is not None and key in _present(problem):
+                removed.append(key)
+            if variant is None:
+                continue
+            _LOGGER.warning(
+                "Planner solve infeasible; retrying without %s",
+                ", ".join(removed) or "other loads",
+            )
+            plan = self._try_solve(variant)
+            if plan is not None:
+                return plan, tuple(removed)
+        return None, ()
+
+    def _try_solve(self, problem: Problem) -> PlanResult | None:
+        try:
+            return self._solve_fn(problem, self._time_limit_s)
+        except Exception:
+            return None
+
     def step(
         self,
         now: datetime,
@@ -184,7 +250,7 @@ class PlannerLoop:
         plan: PlanResult | None = None
         detail: str | None = None
         horizon_fallback = False
-        boiler_dropped = False
+        dropped: tuple[str, ...] = ()
         try:
             plan = self._solve_fn(inputs.problem, self._time_limit_s)
             status = "ok"
@@ -203,19 +269,10 @@ class PlannerLoop:
                     status, detail = "error", type(exc).__name__
         except SolveError:
             status = "infeasible"
-            retry_problem = _without_boiler(inputs.problem)
-            if retry_problem is not None:
-                t0 = self._clock()
-                try:
-                    plan = self._solve_fn(retry_problem, self._time_limit_s)
-                    status, boiler_dropped = "ok", True
-                    _LOGGER.warning(
-                        "Planner solve infeasible with the boiler; "
-                        "using the plan without it (%s)",
-                        BOILER_INFEASIBLE,
-                    )
-                except Exception:
-                    pass
+            t0 = self._clock()
+            plan, dropped = self._retry_without_devices(inputs.problem)
+            if plan is not None:
+                status = "ok"
         except Exception as exc:
             status, detail = "error", type(exc).__name__
         solve_ms = (self._clock() - t0) * 1000.0
@@ -231,6 +288,8 @@ class PlannerLoop:
             self._last = LastPlan(
                 now, self._last.price_set_id, self._last.forecast_stamp
             )
+        reasons = {key: why for key, why, _t in _LADDER if key in dropped}
+        boiler_dropped = status == "ok" and "boiler" in dropped
         return PlannerOutcome(
             plan if status == "ok" else None,
             status,
@@ -238,8 +297,8 @@ class PlannerLoop:
             trigger,
             detail,
             horizon_fallback,
-            boiler_dropped=boiler_dropped and status == "ok",
-            boiler_dropped_reason=(
-                BOILER_INFEASIBLE if boiler_dropped and status == "ok" else None
-            ),
+            boiler_dropped=boiler_dropped,
+            boiler_dropped_reason=BOILER_INFEASIBLE if boiler_dropped else None,
+            dropped_devices=dropped if status == "ok" else (),
+            dropped_reasons=reasons if status == "ok" else {},
         )

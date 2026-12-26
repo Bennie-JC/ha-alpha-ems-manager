@@ -163,3 +163,41 @@ def test_plug_sensor_never_changes_the_resolved_connected_state():
             assert with_plug.connected is without.connected
             assert with_plug.connected_source == without.connected_source
     assert without.plug_connected is None
+
+
+def test_agreement_cases_equal_the_state_without_a_plug_entity():
+    """AC-4: charger and car agree, so the state equals the one without a plug."""
+    import dataclasses
+
+    base = {"ev_state_entity": STATUS}
+    for status, plug in (
+        ("charging", "on"),
+        ("awaiting_start", "on"),
+        ("disconnected", "off"),
+    ):
+        without = read_ev_state(_hass({STATUS: status}), base)
+        with_plug = read_ev_state(
+            _hass({STATUS: status, PLUG: plug}), {**base, "ev_plug_entity": PLUG}
+        )
+        assert with_plug.connection_disagree is False
+        assert dataclasses.replace(
+            with_plug, plug_connected=None
+        ) == dataclasses.replace(without, plug_connected=None)
+
+
+def test_disagreement_keeps_the_charger_verdict_and_names_its_source():
+    opts = {"ev_state_entity": STATUS, "ev_plug_entity": PLUG}
+    s = read_ev_state(_hass({STATUS: "awaiting_start", PLUG: "off"}), opts)
+    assert (s.connected, s.connected_source, s.connection_disagree) == (
+        True,
+        "ev_state_entity",
+        True,
+    )
+
+
+def test_unknown_charger_falls_back_to_the_plug_and_both_unknown_is_unknown():
+    opts = {"ev_state_entity": STATUS, "ev_plug_entity": PLUG}
+    s = read_ev_state(_hass({STATUS: "unavailable", PLUG: "on"}), opts)
+    assert (s.connected, s.connected_source) == (True, "ev_plug_entity")
+    s = read_ev_state(_hass({STATUS: "unavailable", PLUG: "banana"}), opts)
+    assert (s.connected, s.connected_source) == (None, None)

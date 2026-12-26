@@ -34,13 +34,12 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Doel-SoC | `ev_target_soc` | De lading die je bij vertrek graag wilt (zacht doel, standaard 80 %). |
 | Laadlimiet-sensor auto | `ev_charge_limit_entity` | Optionele number of sensor van de auto-integratie met de eigen laadlimiet van de auto (procent; een waarde van 1 of lager zonder `%`-eenheid geldt als fractie; boven 100 wordt 100). Als die leesbaar is, is dit het doel-laadniveau, dus per sessie hoef je niets in te stellen. Is hij ingesteld maar onleesbaar, dan geldt `ev_target_soc` en is de planreden `car_limit_unavailable`. Alleen lezen: er wordt nooit iets naar de auto geschreven. |
 | Doel gebruiken i.p.v. autolimiet | `ev_target_soc_override` | Standaard uit. Als dit aan staat, wint `ev_target_soc` van de autolimiet. |
-| Laadlimiet | `ev_charge_limit` | Hoogste SoC waar het plan naartoe mag laden (standaard 100 %). |
 | Laadvenster | `ev_window_start`, `ev_window_end` | Optionele lokale tijden. Zijn beide ingesteld, dan plant het schaduwplan laadstappen alleen binnen het venster (ook over middernacht heen). Zonder of met slechts één grens is er geen venster. De `ev_shadow`-diagnostiek toont `window_source` (`option` of `none`). Een venster met te weinig ruimte geeft de reden `capped`. |
 | Vertrektijden | `ev_departure_mon` … `ev_departure_sun` | Eén optionele tijd per weekdag. Een dag zonder tijd valt terug op `ev_departure_time`, en zonder die is er geen vertrek. |
 | Vermogenslimieten | `ev_power_min_w`, `ev_power_max_w` | Laagste en hoogste laadvermogen dat de lader accepteert. |
 | Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
 | Laadrendement | `ev_charge_efficiency` | Deel van de netenergie dat de accu bereikt (standaard 0,9). |
-| Sessie-energiesensor | `ev_energy_added_entity` | Optionele sensor met de energie van de huidige laadsessie in kWh, bijvoorbeeld de eigen sessie-energiesensor van de lader. Het moet een teller per sessie zijn die aan het begin van elke sessie op nul terugvalt: een levenslang totaal werkt niet met de SoC-schatting. De gebruikte entiteit staat als `soc_energy_entity` in de `ev_shadow`-diagnostiek (`None` als niet ingesteld). |
+| Sessie-energiesensor | `ev_energy_added_entity` | Optionele sensor met de energie van de huidige laadsessie in kWh, bijvoorbeeld de eigen sessie-energiesensor van de lader. Het moet een teller per sessie zijn die aan het begin van elke sessie op nul terugvalt: een levenslang totaal werkt niet met de SoC-schatting. De gebruikte entiteit staat als `soc_energy_entity` in de `ev_shadow`-diagnostiek (`None` als niet ingesteld of als de entiteit een thuisbatterij-teller is). Een ingestelde entiteit die als thuisbatterij-teller wordt herkend, wordt tijdens het draaien genegeerd, alsof de optie niet was ingesteld: de lader-teller of de vermogensintegratie wordt dan gebruikt. |
 | Netimportlimiet | `ev_grid_import_limit_kw` | Optioneel plafond voor het hele huis; het plan blijft eronder. |
 | Minimumdoel bij onbekend laadniveau | `ev_unknown_soc_min_target` | Optioneel, standaard uit. Zie hieronder. |
 | Wachttijd op vers laadniveau | `ev_unknown_soc_wait_min` | Minuten na aansluiten voordat de terugval hieronder geldt (standaard 30). |
@@ -132,17 +131,17 @@ en wordt alleen de limiet geschreven.
 
 ---
 
-## Doel-SoC- en vertrektijdentiteiten
+## Vertrektijdentiteit en het doel
 
-`number.alpha_ems_ev_target_state_of_charge` (0-100 %) en `time.alpha_ems_ev_departure_time`
-tonen en wijzigen dezelfde opties als het EV-optieformulier (`ev_target_soc` en
-`ev_departure_time`). Een wijziging via de entiteit wordt via de optie-update geschreven, dus
-het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Formulier
-en entiteiten delen één opgeslagen waarde: de laatste schrijfactie wint.
+`time.alpha_ems_ev_departure_time` toont en wijzigt dezelfde optie als het EV-optieformulier
+(`ev_departure_time`). Een wijziging via de entiteit wordt via de optie-update geschreven, dus
+het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Er is
+geen number-entiteit voor het doel meer: de eigen laadlimiet van de auto is de enige limiet en
+`ev_target_soc` is alleen het terugvaldoel in het optieformulier.
 
 Het doel dat het plan gebruikt volgt deze volgorde: (1) `ev_target_soc` als
 `ev_target_soc_override` aan staat, (2) de eigen laadlimiet van de auto als die leesbaar is,
-(3) `ev_target_soc`. Het resultaat wordt daarna begrensd door `ev_charge_limit`. Wijkt de
+(3) `ev_target_soc`. Daarna begrenst niets het doel meer. Wijkt de
 limiet van de auto meer dan 0,5 punt af van dat einddoel, dan tonen de `ev_status`-attributen
 en de `ev_shadow`-diagnostiek `car_limit_pct`, `planned_target_pct`, `target_mismatch` en
 `target_mismatch_reason` (`car_limit_above_plan` of `car_limit_below_plan`). In schaduwmodus
@@ -269,9 +268,9 @@ select-entiteit aanroept met een vaste servicetabel; het servicedomein moet geli
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
-zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`,
-`car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
-`power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`, `session_kwh`, `session_cost_eur`, `session_coverage`,
+`car_limit_pct`, `planned_target_pct`, `plan_car_limit_pct`, `plan_target_source`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
+`power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `connection_disagreement_s`, `connection_disagreement_flag`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 
 ---

@@ -42,6 +42,7 @@ from .const import (
     CONF_BOILER_POWER_ENTITY,
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
+    CONF_EV_ENERGY_CORRECTION,
     CONF_FRANK_ENTRY_ID,
     CONF_STEERING,
     CONF_SUPPLIER_ID,
@@ -64,6 +65,8 @@ from .const import (
     STEERING_EMS_LP,
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
+from .ems.ev.const import CONF_EV_ENERGY_ADDED_ENTITY
+from .ems.ev.detect import home_battery_counter_reason, suggest_ev_entities
 from .ems.planner.fallback import FallbackReason
 from .ems.planner.restart_marker import options_hash
 from .ems.tariffs.netting_period import resolve_period_start
@@ -636,6 +639,54 @@ def _migrate_2_14_to_2_15(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> No
     hass.config_entries.async_update_entry(entry, options=options, minor_version=15)
 
 
+def _charger_session_energy(hass: HomeAssistant) -> str | None:
+    """Return an Easee session-energy sensor id, or None (never invented)."""
+    registry = er.async_get(hass)
+    states = []
+    for state in hass.states.async_all("sensor"):
+        reg = registry.async_get(state.entity_id)
+        if reg is not None and str(reg.platform).lower() == "easee":
+            states.append(state)
+    tokens = ("sessie_energie", "session_energy", "energy_session")
+    states = [s for s in states if any(t in s.entity_id.lower() for t in tokens)]
+    found = suggest_ev_entities(states).get(CONF_EV_ENERGY_ADDED_ENTITY)
+    if found and home_battery_counter_reason(found) is None:
+        return found
+    return None
+
+
+def _migrate_2_15_to_2_16(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Drop the retired ``ev_charge_limit`` and fix a battery-counter EV energy.
+
+    ``ev_target_soc`` stays: it is only the fallback target. A stored
+    ``ev_energy_added_entity`` that is a home-battery counter is remapped to an
+    Easee session-energy sensor when one exists, else cleared; the correction
+    is recorded under ``ev_energy_correction`` (diagnostics only). A correct
+    entity is untouched. Writes options only.
+    """
+    options = dict(entry.options)
+    options.pop("ev_charge_limit", None)
+    wrong = options.get(CONF_EV_ENERGY_ADDED_ENTITY)
+    if isinstance(wrong, str) and wrong:
+        reg = er.async_get(hass).async_get(wrong)
+        reason = home_battery_counter_reason(
+            wrong, reg.platform if reg is not None else None
+        )
+        if reason is not None:
+            replacement = _charger_session_energy(hass)
+            if replacement is not None:
+                options[CONF_EV_ENERGY_ADDED_ENTITY] = replacement
+            else:
+                options.pop(CONF_EV_ENERGY_ADDED_ENTITY, None)
+            options[CONF_EV_ENERGY_CORRECTION] = {
+                "entity": wrong,
+                "action": "remapped" if replacement else "cleared",
+                "replacement": replacement,
+                "reason": reason,
+            }
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=16)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -652,6 +703,7 @@ _MINOR_STEPS = {
     (2, 12): _migrate_2_12_to_2_13,
     (2, 13): _migrate_2_13_to_2_14,
     (2, 14): _migrate_2_14_to_2_15,
+    (2, 15): _migrate_2_15_to_2_16,
 }
 
 

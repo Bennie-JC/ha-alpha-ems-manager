@@ -158,3 +158,86 @@ def test_diagnostics_block_reads_snapshot_and_trace_ring():
     block = practice_evidence_block(coordinator)
     assert _kinds(block) == [pe.KIND_DISCHARGE_EXECUTED]
     assert practice_evidence_block(None)["events"] == []
+
+
+def _hold(**kw):
+    base = {
+        "slot_start": "2026-01-10T11:00:00+00:00",
+        "planned_action": "hold",
+        "command_written": True,
+        "battery_held": True,
+        "after_restart": True,
+        "soc_start_pct": 40.4,
+        "soc_end_pct": 40.4,
+        "reserve_pct": 40.0,
+    }
+    base.update(kw)
+    return base
+
+
+def _hold_events(block):
+    return [e for e in block["events"] if e["kind"] == pe.KIND_HOLD_KEPT]
+
+
+def test_plan_hold_after_restart_counts_with_reason():
+    block = pe.build_practice_evidence({}, NOW, [_hold()])
+    (event,) = _hold_events(block)
+    assert event["evidence"]["reason"] == "below_reserve"
+    assert event["evidence"]["after_restart"] is True
+    assert block["counts_today"][pe.KIND_HOLD_KEPT] == 1
+
+
+def test_plan_hold_above_floor_is_plan_hold():
+    block = pe.build_practice_evidence(
+        {}, NOW, [_hold(soc_start_pct=60, soc_end_pct=60)]
+    )
+    assert _hold_events(block)[0]["evidence"]["reason"] == "plan_hold"
+    no_reserve = pe.build_practice_evidence({}, NOW, [_hold(reserve_pct=None)])
+    assert _hold_events(no_reserve)[0]["evidence"]["reason"] == "plan_hold"
+
+
+def test_plan_hold_each_condition_alone_prevents_event():
+    for change in (
+        {"after_restart": False},
+        {"command_written": False},
+        {"battery_held": False},
+        {"battery_held": None},
+        {"soc_end_pct": 40.4 + pe.PRACTICE_HOLD_SOC_TOLERANCE_PCT + 0.1},
+        {"planned_action": "charge", "soc_end_pct": 40.4},
+        {"soc_end_pct": None},
+    ):
+        block = pe.build_practice_evidence({}, NOW, [_hold(**change)])
+        assert _hold_events(block) == [], change
+
+
+def test_plan_hold_soc_tolerance_boundary_counts():
+    row = _hold(soc_end_pct=40.4 - pe.PRACTICE_HOLD_SOC_TOLERANCE_PCT)
+    assert len(_hold_events(pe.build_practice_evidence({}, NOW, [row]))) == 1
+
+
+def test_plan_hold_same_quarter_as_reserve_source_counts_once():
+    snap = _snap(readback_age_s=60)  # read-back at 11:59 -> quarter 11:45
+    row = _hold(slot_start="2026-01-10T11:45:00+00:00")
+    block = pe.build_practice_evidence(snap, NOW, [row])
+    assert len(_hold_events(block)) == 1
+    other = _hold(slot_start="2026-01-10T11:30:00+00:00")
+    block = pe.build_practice_evidence(snap, NOW, [other])
+    assert len(_hold_events(block)) == 2
+
+
+def test_plan_hold_malformed_rows_never_raise():
+    rows = [
+        {"planned_action": "hold", "after_restart": True},
+        _hold(slot_start=None),
+        _hold(soc_start_pct="x", soc_end_pct=float("nan")),
+        _hold(reserve_pct="x"),
+    ]
+    block = pe.build_practice_evidence({}, NOW, rows)
+    assert len(_hold_events(block)) == 1  # only the bad-reserve row survives
+    assert _hold_events(block)[0]["evidence"]["reserve_pct"] is None
+
+
+def test_reason_constant_matches_const():
+    from custom_components.alpha_ems_manager.const import REASON_BELOW_RESERVE
+
+    assert pe.REASON_BELOW_RESERVE == REASON_BELOW_RESERVE

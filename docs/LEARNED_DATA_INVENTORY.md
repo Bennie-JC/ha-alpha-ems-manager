@@ -26,3 +26,5 @@ version) and fails when one is named in a `RETIRED_*` table or touched by
 Config entry: no `learned_*` option exists in `const.py`. `learned_efficiency`
 in `config_flow.py` is a display value derived from `coordinator.learned_battery`.
 The issue registry only clears `ems_fallback_*` issues and holds no learned data.
+
+Boiler power report: `effective_kw` and `source` (`learned_peak` or `option`) in the diagnostics block `boiler_power_levels` are derived in diagnostics from the learned `element_peak_kw` and `heat_pump_kw` (`ems_runner.effective_boiler_power`); nothing is stored and the option is never rewritten.

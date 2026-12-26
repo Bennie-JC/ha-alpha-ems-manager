@@ -113,8 +113,11 @@ class EvState:
     soc_estimated_pct: float | None = None
     soc_reason: str | None = None
     #: The car's own plug state from ``ev_plug_entity`` (informational only; it
-    #: never decides ``connected``), None when unset or unknown.
+    #: decides ``connected`` only when the charger is unknown), None when unset
+    #: or unknown.
     plug_connected: bool | None = None
+    #: Charger and car plug state are both known and differ (the charger wins).
+    connection_disagree: bool = False
     #: The charger status says the car is charging right now (not the manual
     #: ``charge_now`` request) and since when (``last_changed`` of that entity).
     charging_now: bool = False
@@ -147,7 +150,7 @@ class EvInputs:
     #: with ``plan_while_awaiting_authorization``); ``reason`` keeps its meaning.
     awaiting_authorization: bool = False
     #: The car's own charge limit (percent) and the target the plan finally uses,
-    #: ``min(target, ev_charge_limit)`` (percent); ``None`` when unknown or no
+    #: the resolved target (percent); ``None`` when unknown or no
     #: soft mode. Read-only: they only feed the ``target_mismatch`` diagnostics.
     car_limit_pct: float | None = None
     planned_target_pct: float | None = None
@@ -160,8 +163,9 @@ def resolve_target_soc(
 
     ``ev_target_soc_override`` true: the stored ``ev_target_soc``. Else a
     readable car limit (``ev_charge_limit_entity``). Else the stored target; a
-    configured but unreadable entity then gives ``car_limit_unavailable``. The
-    ``ev_charge_limit`` cap is applied afterwards by the need model.
+    configured but unreadable entity then gives ``car_limit_unavailable``. Nothing
+    caps the target afterwards: the car limit is the only target when readable,
+    the stored ``ev_target_soc`` the uncapped fallback.
     """
     stored = options.get(ev_c.CONF_EV_TARGET_SOC, ev_c.DEFAULT_EV_TARGET_SOC)
     if options.get(ev_c.CONF_EV_TARGET_SOC_OVERRIDE) is True:
@@ -179,13 +183,10 @@ def _car_limit_pct(value: Any) -> float | None:
     return limit if limit is not None and 0.0 < limit <= 100.0 else None
 
 
-def _planned_target_pct(target: Any, charge_limit: Any) -> float | None:
-    """``min(target, charge_limit)`` (both fractions) in percent, as the need uses."""
+def _planned_target_pct(target: Any) -> float | None:
+    """The planned target (a fraction) in percent, as the need uses it."""
     t = _number(target)
-    cap = _number(charge_limit)
-    if t is None or cap is None:
-        return None
-    return min(t, cap) * 100.0
+    return None if t is None else t * 100.0
 
 
 def effective_power_max_w(
@@ -460,9 +461,6 @@ def ev_spec_from_state(
             "soc": soc,
             "target_soc": target_soc,
             "battery_kwh": options.get(ev_c.CONF_EV_BATTERY_KWH),
-            "charge_limit": options.get(
-                ev_c.CONF_EV_CHARGE_LIMIT, ev_c.DEFAULT_EV_CHARGE_LIMIT
-            ),
             "efficiency": eff,
             "manual_kwh": options.get(ev_c.CONF_EV_MANUAL_KWH),
             "manual_km": options.get(ev_c.CONF_EV_MANUAL_KM),
@@ -582,12 +580,5 @@ def ev_spec_from_state(
         target_source if soft_mode else None,
         awaiting_authorization=state.awaiting_authorization,
         car_limit_pct=_car_limit_pct(state.car_limit) if soft_mode else None,
-        planned_target_pct=(
-            _planned_target_pct(
-                target_soc,
-                options.get(ev_c.CONF_EV_CHARGE_LIMIT, ev_c.DEFAULT_EV_CHARGE_LIMIT),
-            )
-            if soft_mode
-            else None
-        ),
+        planned_target_pct=_planned_target_pct(target_soc) if soft_mode else None,
     )

@@ -37,7 +37,7 @@ The sensors and the dashboard read a single central expectation, built from the 
 the learned models. The whole-day house load is the measured part so far plus the plan's
 remaining part: `expected_house_load_today` = `measured_load_so_far` +
 `expected_remaining_load`. The component sensors (base, heating/cooling, boiler, EV) cover
-only that remaining plan. See [Sensors and entities](entities.md#expectation-sensors).
+only that remaining plan. See [Sensors and entities](entities.md#expectation-sensors). Quarters whose price is only modelled (not published, for example tomorrow before the day-ahead prices are out) are left out of the boiler figure: their boiler energy is not in the state, `tomorrow_kwh`, `plan_rows` or the expected-house-load totals and shares (total = base + components still holds). The attributes `modelled_price_quarters` and `boiler_kwh_excluded_modelled` (each with `today` and `tomorrow`) say how many quarters and how much kWh were left out; a fully modelled day shows 0.0, while `null` means no plan. `cost_eur`, `import_kwh` and `export_kwh` are the plan's grid figures and are not changed, so they still include that boiler energy. Display and forecast only: the boiler write path and the planner are unchanged.
 
 ## Safety before money
 

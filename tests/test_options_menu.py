@@ -731,11 +731,9 @@ async def test_ev_page_defaults_and_saves_match_the_entities(
         },
     )
     await hass.async_block_till_done()
-    await hass.services.async_call(
-        "number",
-        "set_value",
-        {"entity_id": "number.alpha_ems_ev_target_state_of_charge", "value": 85},
-        blocking=True,
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_EV_TARGET_SOC: 0.85},
     )
     await hass.async_block_till_done()
     await hass.services.async_call(

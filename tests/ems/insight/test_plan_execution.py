@@ -963,6 +963,8 @@ def test_hold_leak_flags_a_leaking_hold_quarter() -> None:
     day = leak["days"][T0.date().isoformat()]
     assert day["count"] == 1
     assert day["kwh_lost_total"] == pytest.approx(0.4)
+    assert day["kwh_excluded_total"] == 0.0
+    assert day["quarters_adjusted"] == 0
     assert day["quarters"] == [
         {
             "quarter_start": T0.isoformat(),
@@ -970,6 +972,8 @@ def test_hold_leak_flags_a_leaking_hold_quarter() -> None:
             "price_eur_kwh": 0.3,
             "soc_start_pct": 69.0,
             "soc_end_pct": 67.0,
+            "kwh_excluded": 0.0,
+            "adjustment": "no_over_limit_data",
         }
     ]
 
@@ -990,6 +994,72 @@ def test_hold_leak_kwh_predicate() -> None:
     quarter = trace.traces[-1]
     assert hold_leak_kwh("hold", quarter) == pytest.approx(0.3)
     assert hold_leak_kwh("self_consume", quarter) is None
+
+
+def _adj_quarter(kwh, source, over):
+    """A leaking hold QuarterTrace with the given source and over-limit energy."""
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True, action="hold", price=0.3)
+    trace.sample(T0, 0.0, 1000.0, soc_pct=69.0, reserve_pct=40.0, hold_active=False)
+    trace.sample(
+        T0 + timedelta(minutes=15),
+        0.0,
+        1000.0,
+        soc_pct=67.0,
+        reserve_pct=40.0,
+        hold_active=False,
+    )
+    trace.resolve(
+        T0,
+        -1.6,
+        kwh,
+        source,
+        None,
+        1.0,
+        1.6,
+        over_limit=(
+            (1, over, 0.0, 11000.0, None)
+            if over is not None
+            else (None, None, None, None, "raw_coverage_low")
+        ),
+    )
+    return trace
+
+
+@pytest.mark.parametrize(
+    ("kwh", "source", "over", "lost", "excluded", "adjustment"),
+    [
+        (-0.12, "integrated", 0.12, None, None, None),  # AC-1
+        (-0.3, "integrated", 0.05, 0.25, 0.05, "applied"),  # AC-2
+        (-0.3, "integrated", 0.5, None, None, None),  # AC-3 clamp
+        (-0.15, "integrated", 0.06, None, None, None),  # AC-4 adjusted 0.09
+        (-0.15, "integrated", 0.04, 0.11, 0.04, "applied"),  # AC-4 above
+        (-0.15, "integrated", 0.05, None, None, None),  # exactly threshold
+        (-0.3, "counter", 0.2, 0.3, 0.0, "counter_basis"),  # AC-5
+        (-0.12, "counter", 0.12, 0.12, 0.0, "counter_basis"),
+        (-0.3, "integrated", None, 0.3, 0.0, "no_over_limit_data"),  # AC-5
+    ],
+)
+def test_hold_leak_excludes_over_limit_energy_on_integrated_basis(
+    kwh, source, over, lost, excluded, adjustment
+) -> None:
+    trace = _adj_quarter(kwh, source, over)
+    quarter = trace.traces[-1]
+    got = pe.hold_leak_evidence("hold", quarter)
+    day = trace.hold_leak()["days"].get(T0.date().isoformat())
+    if lost is None:
+        assert got is None
+        assert hold_leak_kwh("hold", quarter) is None
+        assert day is None
+        return
+    assert got == (pytest.approx(lost), pytest.approx(excluded), adjustment)
+    assert hold_leak_kwh("hold", quarter) == pytest.approx(lost)
+    q = day["quarters"][0]
+    assert q["kwh_lost"] == pytest.approx(lost)
+    assert q["kwh_excluded"] == pytest.approx(excluded)
+    assert q["adjustment"] == adjustment
+    assert day["kwh_excluded_total"] == pytest.approx(excluded)
+    assert day["quarters_adjusted"] == (1 if adjustment == "applied" else 0)
 
 
 def test_hold_leak_flags_every_quarter_of_an_incident_replay() -> None:
@@ -1078,7 +1148,9 @@ def test_hold_leak_keeps_at_most_seven_days_and_96_quarters() -> None:
         _leak(slot=T0 + timedelta(days=d), trace=trace)
     assert len(trace.hold_leak()["days"]) == 7
     trace = PlanExecutionTrace()
-    trace._hold_leaks[T0.date()] = [{"kwh_lost": 0.1}] * 96
+    trace._hold_leaks[T0.date()] = [
+        {"kwh_lost": 0.1, "kwh_excluded": 0.0, "adjustment": "applied"}
+    ] * 96
     _leak(trace=trace)
     assert trace.hold_leak()["days"][T0.date().isoformat()]["count"] == 96
 
@@ -1177,3 +1249,109 @@ def test_planned_vs_ceiling_only_counts_the_given_day_and_reuses_hold_leak() -> 
     out = _pvc([other_day, leak])
     assert out["quarters_observed"] == 1
     assert out["hold_leak_kwh"] == pe.hold_leak_kwh(pe.ACTION_HOLD, leak) == 0.2
+
+
+def test_resolve_with_over_limit_fills_the_trace_fields() -> None:
+    trace, _ = _closed()
+    q = trace.resolve(
+        T0,
+        1.0,
+        0.25,
+        "integrated",
+        None,
+        1.0,
+        1.0,
+        None,
+        None,
+        (3, 0.02, 0.0, 11150.0, None),
+    )
+    assert (q.over_limit_samples, q.over_limit_discharge_kwh) == (3, 0.02)
+    assert (q.over_limit_charge_kwh, q.peak_w) == (0.0, 11150.0)
+    assert q.over_limit_reason is None
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        execution_entry,
+    )
+
+    entry = execution_entry(q)
+    assert entry["over_limit_samples"] == 3 and entry["peak_w"] == 11150.0
+
+
+def test_resolve_without_over_limit_leaves_the_fields_none() -> None:
+    trace, _ = _closed()
+    q = trace.resolve(T0, 1.0, 0.25, "integrated", None, 1.0, 1.0)
+    assert q.over_limit_samples is None and q.over_limit_reason is None
+    assert q.peak_w is None
+
+
+# --- window leak (#4249) ---------------------------------------------------
+
+
+def _wl_trace(slot, kwh=-0.5, reason=None):
+    return pe.QuarterTrace(
+        slot, 0.0, kwh, 1, measured_reason=reason if kwh is None else None
+    )
+
+
+def _wl_leak(slot, lost, excluded=0.0):
+    return {
+        "quarter_start": slot.isoformat(),
+        "kwh_lost": lost,
+        "kwh_excluded": excluded,
+        "adjustment": "applied",
+        "price_eur_kwh": None,
+        "soc_start_pct": 60.0,
+        "soc_end_pct": 59.0,
+    }
+
+
+def _wl_trace_obj(slots, leaks=()):
+    trace = pe.PlanExecutionTrace()
+    for slot in slots:
+        trace.traces.append(_wl_trace(slot))
+    for slot, lost in leaks:
+        trace._hold_leaks.setdefault(slot.date(), []).append(_wl_leak(slot, lost, 0.2))
+    return trace
+
+
+def test_window_leak_sums_the_leaks_and_counts_measured_quarters_as_zero() -> None:
+    slots = [T0 + timedelta(minutes=15 * i) for i in range(3)]
+    trace = _wl_trace_obj(slots, [(slots[0], 0.3), (slots[2], 0.25)])
+    got = trace.window_leak(slots[0].isoformat(), (T0 + 3 * pe.QUARTER).isoformat())
+    assert got.complete and got.reason is None
+    assert sum(k for _q, k in got.quarters) == pytest.approx(0.55)
+    assert got.excluded_kwh == pytest.approx(0.4)
+    # The end quarter is not part of the window.
+    short = trace.window_leak(slots[0].isoformat(), slots[2].isoformat())
+    assert short.complete and [k for _q, k in short.quarters] == [0.3]
+    clean = _wl_trace_obj(slots).window_leak(slots[0].isoformat(), slots[2].isoformat())
+    assert clean.complete and clean.quarters == ()
+
+
+def test_window_leak_over_midnight_sums_both_days() -> None:
+    before = datetime(2030, 1, 1, 23, 45, tzinfo=UTC)
+    after = before + timedelta(minutes=15)
+    trace = _wl_trace_obj([before, after], [(before, 0.2), (after, 0.4)])
+    got = trace.window_leak(before.isoformat(), (after + pe.QUARTER).isoformat())
+    assert got.complete
+    assert sum(k for _q, k in got.quarters) == pytest.approx(0.6)
+
+
+def test_window_leak_unresolved_and_unmeasured_are_never_zero() -> None:
+    slots = [T0, T0 + pe.QUARTER]
+    end = (T0 + 2 * pe.QUARTER).isoformat()
+    missing = _wl_trace_obj(slots[:1], [(slots[0], 0.3)])
+    got = missing.window_leak(T0.isoformat(), end)
+    assert (got.complete, got.reason, got.quarters) == (
+        False,
+        "window_unresolved",
+        (),
+    )
+    pending = _wl_trace_obj(slots)
+    pending.traces[1] = _wl_trace(slots[1], None, pe.REASON_PENDING)
+    assert pending.window_leak(T0.isoformat(), end).reason == "window_unresolved"
+    unmeasured = _wl_trace_obj(slots)
+    unmeasured.traces[1] = _wl_trace(slots[1], None, "no_meter")
+    got = unmeasured.window_leak(T0.isoformat(), end)
+    assert (got.complete, got.reason) == (False, "window_unmeasured")
+    for bad in (("junk", end), (end, T0.isoformat()), (T0.isoformat(), T0.isoformat())):
+        assert pending.window_leak(*bad).reason == "window_unresolved"

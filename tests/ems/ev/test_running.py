@@ -112,3 +112,89 @@ def test_restore_rejects_malformed_data(over):
 def test_restore_rejects_non_dict():
     assert RunningEnergy().restore(None, T0) is None
     assert RunningEnergy().restore([1], T0) is None
+
+
+# --- session cost and coverage (#4261) -------------------------------------
+
+
+def test_session_kwh_and_cost_accumulate_per_cycle():  # AC-1
+    t = RunningEnergy()
+    t.update(T0, T0, 6.0, None, 0.20)
+    t.update(T0 + timedelta(seconds=600 - 300), T0, 6.0, None, 0.20)  # 0.5 kWh
+    t.update(T0 + timedelta(seconds=600), T0, 6.0, None, 0.40)  # 0.5 kWh
+    assert t.session_kwh == pytest.approx(1.0)
+    assert t.session_cost_eur == pytest.approx(0.5 * 0.20 + 0.5 * 0.40)
+    assert t.coverage == 1.0
+
+
+def test_unknown_price_lowers_coverage_not_cost():  # AC-3
+    t = RunningEnergy()
+    t.update(T0, T0, 6.0, None, 0.20)
+    t.update(T0 + timedelta(seconds=300), T0, 6.0, None, 0.20)
+    t.update(T0 + timedelta(seconds=600), T0, 6.0, None, None)
+    t.update(T0 + timedelta(seconds=900), T0, 6.0, None, float("nan"))
+    assert t.session_kwh == pytest.approx(1.5)
+    assert t.session_cost_eur == pytest.approx(0.5 * 0.20)  # unknown is not 0 cost
+    assert t.coverage == pytest.approx(1 / 3, abs=1e-4)
+    assert RunningEnergy().coverage is None
+
+
+def test_session_totals_survive_a_new_soc_reading_but_not_a_new_session():
+    t = RunningEnergy()
+    t.update(T0, T0, 6.0, None, 0.2)
+    t.update(T0 + timedelta(seconds=300), T0, 6.0, None, 0.2)
+    later = T0 + timedelta(minutes=30)
+    t.update(later, T0, 6.0, 1.0, 0.2)  # newer SoC reading restarts kwh
+    assert t.kwh == 0.0
+    assert t.session_kwh == pytest.approx(0.5)
+    fresh_since = later + timedelta(minutes=10)
+    t.update(fresh_since + timedelta(seconds=60), fresh_since, 6.0, None, 0.2)
+    assert t.session_kwh == 0.0 and t.session_cost_eur == 0.0
+
+
+def test_snapshot_restore_roundtrip_continues_totals():  # AC-2
+    t = RunningEnergy()
+    t.update(T0, T0, 6.0, None, 0.2)
+    t.update(T0 + timedelta(seconds=300), T0, 6.0, None, 0.2)
+    now = T0 + timedelta(seconds=360)
+    data = {
+        **t.snapshot(),
+        "running_since": T0.isoformat(),
+        "saved_at": now.isoformat(),
+    }
+    assert data["coverage"] == 1.0
+    fresh = RunningEnergy()
+    assert fresh.restore(data, now) == T0
+    fresh.update(now, T0, 6.0, None, 0.2)  # 60 s = 0.1 kWh more
+    assert fresh.session_kwh == pytest.approx(0.6)
+    assert fresh.session_cost_eur == pytest.approx(0.12)
+
+
+def test_old_record_without_new_fields_loads_with_defaults():  # AC-4
+    now = T0 + timedelta(hours=1)
+    old = _stored(now)
+    for key in ("session_kwh", "session_cost_eur", "priced_kwh", "coverage"):
+        assert key not in old
+    t = RunningEnergy()
+    assert t.restore(old, now) is not None
+    assert (t.session_kwh, t.session_cost_eur, t.priced_kwh) == (0.0, 0.0, 0.0)
+    assert t.coverage is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"session_kwh": -1.0},
+        {"session_kwh": float("nan")},
+        {"session_kwh": "1"},
+        {"session_cost_eur": float("inf")},
+        {"session_cost_eur": True},
+        {"priced_kwh": -0.1},
+        {"session_kwh": 1.0, "priced_kwh": 2.0},
+    ],
+)
+def test_restore_rejects_malformed_session_totals(over):  # AC-4
+    now = T0 + timedelta(hours=2)
+    tracker = RunningEnergy()
+    assert tracker.restore(_stored(now, **over), now) is None
+    assert tracker == RunningEnergy()

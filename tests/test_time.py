@@ -84,4 +84,4 @@ def test_entity_translations_exist_in_en_and_nl():
     for lang in ("en", "nl"):
         entity = json.loads((base / f"{lang}.json").read_text())["entity"]
         assert entity["time"]["ev_departure_time"]["name"]
-        assert entity["number"]["ev_target_soc"]["name"]
+        assert "ev_target_soc" not in entity.get("number", {})

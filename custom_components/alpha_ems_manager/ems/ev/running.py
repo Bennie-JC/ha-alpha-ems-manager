@@ -49,10 +49,25 @@ class RunningEnergy:
     anchor: datetime | None = None
     last: datetime | None = None
     kwh: float = 0.0
+    #: Whole-session totals (#4261): they survive a new SoC reading (which
+    #: restarts ``kwh``) and only restart with a new session start.
+    session_since: datetime | None = None
+    session_kwh: float = 0.0
+    session_cost_eur: float = 0.0
+    priced_kwh: float = 0.0
 
     def reset(self) -> None:
         self.anchor = self.last = None
         self.kwh = 0.0
+        self.session_since = None
+        self.session_kwh = self.session_cost_eur = self.priced_kwh = 0.0
+
+    @property
+    def coverage(self) -> float | None:
+        """Share of the session kWh that had a known price; ``None`` without kWh."""
+        if self.session_kwh <= 0:
+            return None
+        return round(min(1.0, self.priced_kwh / self.session_kwh), 4)
 
     def update(
         self,
@@ -60,11 +75,20 @@ class RunningEnergy:
         running_since: datetime | None,
         power_kw: float | None,
         soc_age_min: float | None,
+        price_eur_kwh: float | None = None,
     ) -> float:
-        """Delivered kWh since the anchor; 0 when no session runs."""
+        """Delivered kWh since the anchor; 0 when no session runs.
+
+        ``price_eur_kwh`` is the price of the current quarter; unknown (``None``
+        or not finite) adds the kWh to the session total but not to the priced
+        share, so the cost is never a guess and the coverage drops.
+        """
         if running_since is None:
             self.reset()
             return 0.0
+        if self.session_since != running_since:
+            self.session_since = running_since
+            self.session_kwh = self.session_cost_eur = self.priced_kwh = 0.0
         anchor = session_anchor(running_since, now, soc_age_min)
         if (
             self.anchor is None
@@ -82,7 +106,16 @@ class RunningEnergy:
             and math.isfinite(power_kw)
             and power_kw > 0
         ):
-            self.kwh += power_kw * seconds / 3600.0
+            delta = power_kw * seconds / 3600.0
+            self.kwh += delta
+            self.session_kwh += delta
+            if (
+                price_eur_kwh is not None
+                and not isinstance(price_eur_kwh, bool)
+                and math.isfinite(price_eur_kwh)
+            ):
+                self.priced_kwh += delta
+                self.session_cost_eur += delta * price_eur_kwh
         self.last = now
         return self.kwh
 
@@ -94,6 +127,10 @@ class RunningEnergy:
             "anchor": self.anchor.isoformat(),
             "last": self.last.isoformat(),
             "kwh": round(float(self.kwh), 6),
+            "session_kwh": round(float(self.session_kwh), 6),
+            "session_cost_eur": round(float(self.session_cost_eur), 6),
+            "priced_kwh": round(float(self.priced_kwh), 6),
+            "coverage": self.coverage,
         }
 
     def restore(self, data: object, now: datetime) -> datetime | None:
@@ -102,7 +139,10 @@ class RunningEnergy:
         ``data`` holds ``running_since``, ``anchor``, ``last``, ``kwh`` and
         ``saved_at``. Nothing is changed unless every field is well formed,
         ``kwh`` is finite and not negative and ``saved_at`` lies in the past by
-        at most ``EV_SESSION_RESTORE_MAX_GAP_S``.
+        at most ``EV_SESSION_RESTORE_MAX_GAP_S``. ``session_kwh``,
+        ``session_cost_eur`` and ``priced_kwh`` are optional (an older record
+        loads with 0); when present they must be finite numbers (cost may be
+        negative at negative prices), else the record is ignored.
         """
         if not isinstance(data, dict):
             return None
@@ -125,5 +165,20 @@ class RunningEnergy:
             return None
         if last > now:
             return None
+        extra = []
+        for key in ("session_kwh", "session_cost_eur", "priced_kwh"):
+            raw = data.get(key, 0.0)
+            if (
+                isinstance(raw, bool)
+                or not isinstance(raw, int | float)
+                or not math.isfinite(raw)
+                or (key != "session_cost_eur" and raw < 0)
+            ):
+                return None
+            extra.append(float(raw))
+        if extra[2] > extra[0] + 1e-6:
+            return None
         self.anchor, self.last, self.kwh = anchor, last, float(kwh)
+        self.session_since = since
+        self.session_kwh, self.session_cost_eur, self.priced_kwh = extra
         return since
