@@ -240,6 +240,7 @@ from .ems.ev.plan_view import STATUS_NO_PLAN as EV_STATUS_NO_PLAN
 from .ems.ev.plan_view import STATUS_NOT_CONFIGURED as EV_STATUS_NOT_CONFIGURED
 from .ems.ev.plan_view import STATUS_STATES as EV_STATUS_STATES
 from .ems.ev.plan_view import derive_status as ev_derive_status
+from .ems.ev.plan_view import target_mismatch as ev_target_mismatch
 from .ems.execution.decision import (
     QuarterDecision,
     effective_hold_label,
@@ -2525,6 +2526,7 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     view = _ev_view(coordinator)
     if view is None:
         return {"reason": reason, "soc_fallback": False}
+    _mismatch = ev_target_mismatch(view.car_limit_pct, view.planned_target_pct)
     attrs: dict[str, Any] = {
         "reason": reason,
         "soc_fallback": reason in EV_SOC_FALLBACK_CODES,
@@ -2538,6 +2540,10 @@ def _ev_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             None if view.running_since is None else view.running_since.isoformat()
         ),
         "target_source": view.target_source,
+        "car_limit_pct": view.car_limit_pct,
+        "planned_target_pct": view.planned_target_pct,
+        "target_mismatch": _mismatch[0],
+        "target_mismatch_reason": _mismatch[1],
         "need_source": view.need_source,
         "soc_unchanged_min": view.soc_unchanged_min,
         "soc_source": view.soc_source,

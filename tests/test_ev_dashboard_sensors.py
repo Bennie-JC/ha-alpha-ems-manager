@@ -282,6 +282,18 @@ async def test_status_sensor_attributes_start_end_energy_cost(hass, setup_integr
     attrs = hass.states.get(STATUS_ID).attributes
     assert attrs["target_source"] == "car_limit"
     assert attrs["need_source"] == "energy_option"
+    assert attrs["target_mismatch"] is False
+    assert attrs["target_mismatch_reason"] is None
+    assert attrs["car_limit_pct"] is None and attrs["planned_target_pct"] is None
+    coord.ems_shadow.ev_view = replace(
+        view, car_limit_pct=100.0, planned_target_pct=80.0
+    )
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    attrs = hass.states.get(STATUS_ID).attributes
+    assert attrs["car_limit_pct"] == 100.0 and attrs["planned_target_pct"] == 80.0
+    assert attrs["target_mismatch"] is True
+    assert attrs["target_mismatch_reason"] == "car_limit_above_plan"
     coord.ems_shadow.ev_view = view
     coord.async_update_listeners()
     await hass.async_block_till_done()

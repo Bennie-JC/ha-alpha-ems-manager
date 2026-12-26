@@ -510,3 +510,35 @@ def test_awaiting_authorization_plans_only_when_asked():
 def test_plan_flag_keeps_other_no_spec_reasons(opts, state, reason):
     r = ev_spec_from_state(opts, state, NOW, plan_while_awaiting_authorization=True)
     assert r.spec is None and r.reason == reason
+
+
+def test_planned_target_and_car_limit_pct_with_the_cap():  # AC-1
+    opts = _limit_opts(ev_target_soc=0.8, ev_charge_limit=0.8)
+    r = _need(opts, 100.0)
+    assert r.planned_target_pct == pytest.approx(80.0)
+    assert r.car_limit_pct == 100.0
+
+
+def test_override_keeps_its_source_and_reports_the_mismatch_inputs():  # AC-3
+    r = _need(_limit_opts(ev_target_soc=0.6, ev_target_soc_override=True), 90.0)
+    assert r.target_source == "override"
+    assert r.planned_target_pct == pytest.approx(60.0)
+    assert r.car_limit_pct == 90.0
+
+
+def test_unknown_car_limit_gives_no_car_limit_pct():  # AC-2
+    r = _need(_limit_opts(ev_target_soc=0.7), None)
+    assert r.car_limit_pct is None
+    assert r.planned_target_pct == pytest.approx(70.0)
+
+
+def test_early_return_paths_leave_both_pct_fields_none():  # AC-2
+    r = ev_spec_from_state(
+        {**_limit_opts(), "ev_planning_enabled": False},
+        EvState(False, car_limit=100.0),
+        NOW,
+    )
+    assert r.spec is None
+    assert r.car_limit_pct is None and r.planned_target_pct is None
+    r = ev_spec_from_state(_limit_opts(), EvState(False, car_limit=100.0), NOW)
+    assert r.car_limit_pct is None and r.planned_target_pct is None

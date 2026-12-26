@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager.ems.ev.plan_view import (
     decision_reason,
     derive_status,
     expected_soc_percent,
+    target_mismatch,
 )
 
 START = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
@@ -172,3 +173,20 @@ def test_start_floors_to_mid_hour_quarter():
     view = _view([4.0, 0.0, 4.0], start=start)
     assert view.next_start == datetime(2027, 1, 5, 3, 45, tzinfo=UTC)
     assert view.plan_end == datetime(2027, 1, 5, 4, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("car", "plan", "expected"),
+    [
+        (100.0, 80.0, (True, "car_limit_above_plan")),
+        (60.0, 80.0, (True, "car_limit_below_plan")),
+        (80.0, 80.0, (False, None)),
+        (80.5, 80.0, (False, None)),  # exactly at the tolerance is equal
+        (80.6, 80.0, (True, "car_limit_above_plan")),
+        (None, 80.0, (False, None)),
+        (100.0, None, (False, None)),
+        (None, None, (False, None)),
+    ],
+)
+def test_target_mismatch(car, plan, expected):
+    assert target_mismatch(car, plan) == expected
