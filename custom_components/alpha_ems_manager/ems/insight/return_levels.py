@@ -223,14 +223,20 @@ def savings_reconciliation(
     ``plain_self_consumption_cost_eur`` minus ``actual_net_cost_eur``. Only stored
     figures are subtracted, nothing is recomputed. A date that lacks a figure has
     ``None`` (never 0) and a ``reason``. ``common_total_*`` sum only the dates
-    where both savings exist. ``ledger_headline`` and ``evaluation_headline``
+    where both savings exist. Each row also carries the stored term figures of
+    both days (stored-value rate, SoC start/end, ``soc_adjust_eur``,
+    ``stored_value_eur``, ``load_basis_offset_eur``, ``day_path_gap_eur``; ``None``
+    when missing) and the two plain differences of rate and SoC end; no cause is
+    claimed. ``ledger_headline`` and ``evaluation_headline``
     (``value``, ``days``, ``window``) are the figures each path reports today.
     """
     ledger: dict[str, tuple[float | None, str | None]] = {}
+    ledger_src: dict[str, Any] = {}
     for d in ledger_days or ():
         key = getattr(d, "date", None)
         if not isinstance(key, str):
             continue
+        ledger_src[key] = d
         total = _num(getattr(d, "total_eur", None))
         plain = _num(getattr(d, "self_consumption_total_eur", None))
         if total is None:
@@ -240,10 +246,12 @@ def savings_reconciliation(
         else:
             ledger[key] = (total - plain, None)
     evaluation: dict[str, tuple[float | None, str | None]] = {}
+    evaluation_src: dict[str, Any] = {}
     for f in finance_days or ():
         key = getattr(f, "date", None)
         if not isinstance(key, str):
             continue
+        evaluation_src[key] = f
         base = _num(getattr(f, _BASELINE, None))
         real = _num(getattr(f, "actual_net_cost_eur", None))
         if base is None:
@@ -264,6 +272,18 @@ def savings_reconciliation(
             total_ledger += led  # type: ignore[operator]
             total_eval += ev  # type: ignore[operator]
             counted.append(key)
+        ld, fd = ledger_src.get(key), evaluation_src.get(key)
+
+        def _l(name: str, _d: Any = ld) -> float | None:
+            return _num(getattr(_d, name, None))
+
+        def _f(name: str, _d: Any = fd) -> float | None:
+            return _num(getattr(_d, name, None))
+
+        led_rate = _l("stored_value_rate_eur_kwh")
+        ev_rate = _f("stored_value_rate_eur_kwh")
+        led_soc_end = _l("soc_end_kwh")
+        ev_soc_end = _f("soc_end_kwh")
         rows.append(
             {
                 "date": key,
@@ -271,6 +291,24 @@ def savings_reconciliation(
                 "evaluation_saving_eur": ev,
                 "difference_eur": diff,
                 "reason": "; ".join(reasons) or None,
+                "ledger_stored_value_rate_eur_kwh": led_rate,
+                "ledger_soc_start_kwh": _l("soc_start_kwh"),
+                "ledger_soc_end_kwh": led_soc_end,
+                "ledger_soc_adjust_eur": _l("soc_adjust_eur"),
+                "evaluation_stored_value_rate_eur_kwh": ev_rate,
+                "evaluation_soc_start_kwh": _f("soc_start_kwh"),
+                "evaluation_soc_end_kwh": ev_soc_end,
+                "evaluation_stored_value_eur": _f("stored_value_eur"),
+                "stored_value_rate_diff_eur_kwh": (
+                    None if led_rate is None or ev_rate is None else led_rate - ev_rate
+                ),
+                "soc_end_diff_kwh": (
+                    None
+                    if led_soc_end is None or ev_soc_end is None
+                    else led_soc_end - ev_soc_end
+                ),
+                "load_basis_offset_eur": _f("load_basis_offset_eur"),
+                "day_path_gap_eur": _f("day_path_gap_eur"),
             }
         )
     ledger_headline = ledger_headline or {}
