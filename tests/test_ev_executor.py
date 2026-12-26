@@ -206,16 +206,20 @@ def test_deviation_replans_through_the_runner(monkeypatch):
     assert len(calls) == 1
     # Fix the delivered counter: 0 kWh at plan time, then far below the plan.
     runner._ev_side_cache = (*runner._ev_side_cache[:5], 0.0, runner._ev_side_cache[6])
+    # This test isolates the deviation trigger: the fake car keeps its required
+    # energy while the counter moves, so the need trigger must not fire here.
+    monkeypatch.setattr(ems_runner, "REPLAN_NEED_KWH", 100.0)
     delivered = {"v": 0.0}
     monkeypatch.setattr(
         ems_runner.RunningEnergy, "update", lambda self, *a, **k: delivered["v"]
     )
-    # 30 min at 4 kW planned = 2 kWh; delivered 0.5 -> deviation 1.5 (not beyond)
-    delivered["v"] = 0.5
+    # The plan anchor is the quarter start (10:00): 37 min at 4 kW = 2.47 kWh
+    # planned; delivered 1.0 -> deviation 1.47 (not beyond)
+    delivered["v"] = 1.0
     _run(coord, NOW + timedelta(minutes=30))
     assert len(calls) == 1
-    # delivered 0.4 -> deviation 1.6, beyond the threshold
-    delivered["v"] = 0.4
+    # delivered 0.9 -> deviation 1.57, beyond the threshold
+    delivered["v"] = 0.9
     _run(coord, NOW + timedelta(minutes=30, seconds=10))
     assert len(calls) == 2 and runner.ev_last_replan == "deviation"
 

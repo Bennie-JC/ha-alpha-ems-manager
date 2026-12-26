@@ -301,6 +301,37 @@ class AchievablePowerState:
                 rows.append((start, ceiling * (1.0 - CHARGE_POWER_MARGIN_FRACTION)))
         return tuple(rows)
 
+    def quarter_ceiling_kw(
+        self,
+        direction: str,
+        soc_percent: float | None,
+        configured_kw: float | None,
+        now: datetime | None = None,
+    ) -> float | None:
+        """Power ceiling the planner applies at ``soc_percent`` (read only).
+
+        ``min(configured, guard-approved learned)``; charge also carries the
+        ``1 - CHARGE_POWER_MARGIN_FRACTION`` margin, as ``_margin_charge`` and
+        ``charge_ceiling_table``. The guard state is left untouched.
+        """
+        if configured_kw is None:
+            return None
+        learned = None
+        if soc_percent is not None:
+            saved_guards, saved_dirty = dict(self.guards), self.dirty
+            try:
+                learned, _info = self._auto_limit(
+                    direction, soc_percent, configured_kw, now or datetime.now(UTC)
+                )
+            finally:
+                self.guards, self.dirty = saved_guards, saved_dirty
+        ceiling = effective_power_limits(configured_kw, learned)
+        if ceiling is None:
+            return None
+        if direction == "charge":
+            ceiling *= 1.0 - CHARGE_POWER_MARGIN_FRACTION
+        return ceiling
+
     def record_quarter(
         self,
         soc_percent: float | None,

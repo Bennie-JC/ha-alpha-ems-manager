@@ -24,6 +24,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_WRITES,
     FINANCIAL_RESTORE_RESERVED_WRITES,
+    BackupReserveWriter,
 )
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -105,6 +106,10 @@ async def test_diagnostics_report_every_documented_section(
         "achievable_power",
         # Admitted LP charge quarters at the margin-adjusted ceiling.
         "charge_ceiling",
+        # Plan against the learned power ceiling plus skipped holds (#4149).
+        "planned_vs_feasible",
+        # Write-budget feasibility of the planned holds (shadow, #4150).
+        "write_feasibility",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.
@@ -2608,6 +2613,7 @@ async def test_wear_cost_block_shape_and_value(
         "throughput_unit",
         "throughput_factor",
         "eur_per_equivalent_full_cycle",
+        "eur_per_equivalent_full_cycle_note",
         "trade_hurdle",
         "source",
         "capacity_source",
@@ -2894,6 +2900,7 @@ async def test_wear_cost_publishes_cost_per_equivalent_full_cycle(
         "wear_cost"
     ]
     used = block["inputs"]["used_capacity_kwh"]
+    assert "equal charge and discharge" in block["eur_per_equivalent_full_cycle_note"]
     assert block["eur_per_equivalent_full_cycle"] == pytest.approx(
         block["value"] * used
     )
@@ -5790,3 +5797,156 @@ def test_diagnostics_finance_days_missing_days() -> None:
     assert empty["missing_days"] == []
     assert empty["reason"] == "no sealed finance days stored yet"
     assert _missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
+
+
+# --- planned_vs_feasible (#4149) ---------------------------------------------
+
+_PVF_KEYS = {
+    "available",
+    "basis",
+    "day",
+    "quarters_observed",
+    "quarters_above_ceiling",
+    "planned_kwh_above_ceiling",
+    "ceiling_kwh_of_those",
+    "excess_kwh",
+    "measured_kwh",
+    "hold_leak_kwh",
+    "quarters",
+    "hold_skips",
+}
+
+
+def test_planned_vs_feasible_default_has_exact_keys_and_is_safe() -> None:
+    for coord in (SimpleNamespace(), SimpleNamespace(backup_reserve=object())):
+        block = diagnostics._planned_vs_feasible_block(coord)
+        assert set(block) == _PVF_KEYS
+        assert block["available"] is False
+        assert block["hold_skips"] == {"total": 0, "by_reason": {}, "last": []}
+        json.dumps(block)
+
+
+def test_planned_vs_feasible_plan_above_the_learned_ceiling() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        AchievablePowerState,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+        QuarterTrace,
+    )
+
+    now = dt_util.utcnow()
+    slot = now.replace(minute=0, second=0, microsecond=0)
+    ring = PlanExecutionTrace()
+    ring.traces.append(
+        QuarterTrace(slot, 2.0, 1.1, 16, soc_start_pct=50.0, planned_action="charge")
+    )
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(plan_execution=ring),
+        config=SimpleNamespace(battery_max_charge_kw=8.0, battery_max_discharge_kw=8.0),
+        achievable_power=AchievablePowerState(),
+    )
+    block = diagnostics._planned_vs_feasible_block(coord)
+    day = slot.astimezone(dt_util.get_default_time_zone()).date()
+    assert block["day"] == day.isoformat()
+    ceiling_kwh = 8.0 * 0.95 * 0.25
+    assert block["available"] is True
+    assert block["quarters_above_ceiling"] == 1
+    assert block["excess_kwh"] == round(2.0 - ceiling_kwh, 3)
+    assert block["quarters"][0]["planned_kwh"] == 2.0
+    assert block["quarters"][0]["ceiling_kwh"] == round(ceiling_kwh, 3)
+    assert block["measured_kwh"] == 1.1
+    json.dumps(block)
+
+
+def test_planned_vs_feasible_passes_twelve_skips_through_and_resets() -> None:
+    reasons = [
+        "hold_budget_spent",
+        "hold_last_slot_reserved",
+        "hold_below_min_benefit",
+        "hold_too_short",
+    ]
+    writer = BackupReserveWriter()
+    for i in range(12):
+        writer.note_hold_skip(reasons[i % 4], f"w{i}", "d0", 0.5 + i)
+    block = diagnostics._planned_vs_feasible_block(
+        SimpleNamespace(backup_reserve=writer)
+    )
+    skips = block["hold_skips"]
+    assert skips["total"] == 12
+    assert skips["by_reason"] == dict.fromkeys(reasons, 3)
+    assert [e["window_until"] for e in skips["last"]] == [f"w{i}" for i in range(2, 12)]
+    assert skips["last"][0] == {
+        "reason": "hold_below_min_benefit",
+        "window_until": "w2",
+        "estimated_loss_eur": 2.5,
+    }
+    json.dumps(block)
+    writer._real.roll("d1")
+    after = diagnostics._planned_vs_feasible_block(
+        SimpleNamespace(backup_reserve=writer)
+    )["hold_skips"]
+    assert after == {"total": 0, "by_reason": {}, "last": []}
+
+
+def test_planned_vs_feasible_changes_nothing_in_writer_or_learner_state() -> None:
+    """AC-5: building the block is read only (no writes, no state change)."""
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        AchievablePowerState,
+    )
+
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_too_short", "w0", "d0", 1.0)
+    before = writer.snapshot()
+    state = AchievablePowerState()
+    state_before = (dict(state.guards), state.dirty, state.to_dict())
+    coord = SimpleNamespace(
+        backup_reserve=writer,
+        achievable_power=state,
+        config=SimpleNamespace(battery_max_charge_kw=8.0, battery_max_discharge_kw=8.0),
+    )
+    diagnostics._planned_vs_feasible_block(coord)
+    assert writer.snapshot() == before
+    assert (dict(state.guards), state.dirty, state.to_dict()) == state_before
+
+
+# --- write_feasibility (#4150) ------------------------------------------------
+
+_WF_KEYS = {
+    "available",
+    "holds_planned",
+    "writes_needed",
+    "writes_used_today",
+    "feasible",
+    "infeasible_total",
+    "infeasible_by_reason",
+    "infeasible",
+}
+
+
+def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
+    for coord in (SimpleNamespace(), SimpleNamespace(write_feasibility_shadow=None)):
+        block = diagnostics._write_feasibility_block(coord)
+        assert set(block) == _WF_KEYS
+        assert block["available"] is False
+        assert block["feasible"] is True
+        json.dumps(block)
+
+
+def test_write_feasibility_passes_the_shadow_through() -> None:
+    shadow = {
+        "available": True,
+        "holds_planned": 5,
+        "writes_needed": 3,
+        "writes_used_today": 0,
+        "feasible": False,
+        "infeasible_total": 2,
+        "infeasible_by_reason": {"hold_budget_spent": 2},
+        "infeasible": [{"start_ts": 1.0, "reason": "hold_budget_spent"}],
+        "extra": "dropped",
+    }
+    block = diagnostics._write_feasibility_block(
+        SimpleNamespace(write_feasibility_shadow=shadow)
+    )
+    assert set(block) == _WF_KEYS
+    assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}

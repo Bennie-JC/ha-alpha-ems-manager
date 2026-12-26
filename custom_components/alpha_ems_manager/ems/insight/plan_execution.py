@@ -9,8 +9,9 @@ Sign convention: charge positive.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from statistics import median
 from typing import Any
 
@@ -183,6 +184,65 @@ def hold_leak_kwh(action: str, trace: QuarterTrace) -> float | None:
     ):
         return None
     return -kwh
+
+
+def planned_vs_ceiling(
+    traces: Iterable[QuarterTrace],
+    ceiling_kw: Callable[[QuarterTrace, str], float | None],
+    day: date,
+    tz: tzinfo,
+) -> dict[str, Any]:
+    """Planned battery energy against the power ceiling, per quarter of ``day``.
+
+    ``ceiling_kw(trace, direction)`` gives the ceiling in kW for the quarter
+    (direction ``charge`` or ``discharge``) or None when unknown. A quarter is
+    listed when its planned energy exceeds ceiling x 0.25 h. Hold leak energy
+    comes from ``hold_leak_kwh``. Pure and read only.
+    """
+    rows: list[dict[str, Any]] = []
+    quarters = 0
+    planned_total = ceiling_total = excess_total = measured_total = leak_total = 0.0
+    for trace in traces:
+        if trace.slot_start.astimezone(tz).date() != day:
+            continue
+        quarters += 1
+        planned = trace.planned_battery_kwh
+        measured = trace.measured_battery_kwh
+        direction = "charge" if planned > 0 else "discharge"
+        ceiling = ceiling_kw(trace, direction) if planned else None
+        leak = hold_leak_kwh(trace.planned_action or "", trace)
+        leak_total += leak or 0.0
+        if measured is not None:
+            measured_total += abs(measured)
+        if ceiling is None or not planned:
+            continue
+        ceiling_kwh = ceiling * 0.25
+        excess = max(abs(planned) - ceiling_kwh, 0.0)
+        if excess <= 0:
+            continue
+        planned_total += abs(planned)
+        ceiling_total += ceiling_kwh
+        excess_total += excess
+        rows.append(
+            {
+                "slot_start": trace.slot_start.astimezone(tz).isoformat(),
+                "direction": direction,
+                "planned_kwh": round(abs(planned), 3),
+                "ceiling_kwh": round(ceiling_kwh, 3),
+                "excess_kwh": round(excess, 3),
+                "measured_kwh": None if measured is None else round(abs(measured), 3),
+            }
+        )
+    return {
+        "quarters_observed": quarters,
+        "quarters_above_ceiling": len(rows),
+        "planned_kwh_above_ceiling": round(planned_total, 3),
+        "ceiling_kwh_of_those": round(ceiling_total, 3),
+        "excess_kwh": round(excess_total, 3),
+        "measured_kwh": round(measured_total, 3),
+        "hold_leak_kwh": round(leak_total, 3),
+        "quarters": rows,
+    }
 
 
 @dataclass

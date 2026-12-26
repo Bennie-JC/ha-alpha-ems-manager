@@ -59,6 +59,8 @@ class NetReturn:
     #: Quarters whose battery throughput is a SoC lower bound (a refresh gap
     #: without a usable measurement); ``None`` when there are none.
     estimated_quarters: int | None = None
+    #: DC discharge kWh behind ``wear_eur`` (the wear basis); read-only.
+    discharge_dc_kwh: float | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -151,7 +153,15 @@ def net_return(
         raise ValueError(
             f"sum-of-parts check failed: {total:.4f} vs independent {independent:.4f}"
         )
-    return NetReturn(import_saving, export_gain, wear, soc_adjust, total, throughput)
+    return NetReturn(
+        import_saving,
+        export_gain,
+        wear,
+        soc_adjust,
+        total,
+        throughput,
+        discharge_dc_kwh=wear_basis,
+    )
 
 
 def _discharge_dc(flow: StepFlow) -> float:

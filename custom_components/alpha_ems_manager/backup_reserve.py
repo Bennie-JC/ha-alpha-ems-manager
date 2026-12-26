@@ -167,6 +167,37 @@ def _financial_plan_slots(charge_ahead: bool, protects_charge: bool) -> int:
     return slots
 
 
+@dataclass(frozen=True)
+class WriteGateRules:
+    """Read-only copy of the hold gate constants (for shadow replays)."""
+
+    raise_cap_per_day: int
+    min_interval_s: float
+    min_benefit_eur: float
+    min_quarters: int
+    last_slot_min_benefit_eur: float
+    last_slot_min_quarters: int
+    charge_protect_horizon_s: float
+
+
+def write_gate_rules() -> WriteGateRules:
+    """The live gate constants, read at call time (never copied elsewhere)."""
+    return WriteGateRules(
+        raise_cap_per_day=RAISE_MAX_WRITES_PER_DAY,
+        min_interval_s=MIN_WRITE_INTERVAL_S,
+        min_benefit_eur=FINANCIAL_HOLD_MIN_BENEFIT_EUR,
+        min_quarters=FINANCIAL_HOLD_MIN_QUARTERS,
+        last_slot_min_benefit_eur=FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+        last_slot_min_quarters=FINANCIAL_LAST_SLOT_MIN_QUARTERS,
+        charge_protect_horizon_s=FINANCIAL_CHARGE_PROTECT_HORIZON_S,
+    )
+
+
+def financial_plan_slots(charge_ahead: bool, protects_charge: bool) -> int:
+    """Public read-only alias of the daily plan-slot rule."""
+    return _financial_plan_slots(charge_ahead, protects_charge)
+
+
 class BackupReserveWriteDisabled(RuntimeError):
     """Raised by the stub write: no inverter write exists in this release."""
 
@@ -1537,6 +1568,17 @@ class BackupReserveWriter:
         self.skips_unsaved = True
         skips = self._real.hold_skips_today
         skips[reason] = skips.get(reason, 0) + 1
+
+    def write_counters(self, day: str) -> tuple[int, int, float | None]:
+        """Today's financial raise writes, reasserts and seconds since the last write.
+
+        Read only (no day roll): a ledger of another day counts as empty.
+        """
+        ledger = self._real
+        if ledger.day != day:
+            return 0, 0, None
+        age = None if ledger.last_at is None else time.monotonic() - ledger.last_at
+        return ledger.financial_today, ledger.financial_reassert_today, age
 
     @property
     def financial_hold_available(self) -> bool:

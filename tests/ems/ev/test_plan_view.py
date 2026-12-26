@@ -149,3 +149,26 @@ def test_source_fields_default_to_none():
     view = EvPlanView(None, None, 0.0, None, None)
     assert view.target_source is None and view.need_source is None
     assert NEED_SOURCE_ENERGY_OPTION == "energy_option"
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        datetime(2027, 1, 5, 22, 0, tzinfo=UTC),
+        datetime(2027, 1, 5, 22, 0, 33, tzinfo=UTC),
+        datetime(2027, 1, 5, 22, 14, 59, 999999, tzinfo=UTC),
+        datetime(2027, 1, 5, 22, 7, 30, 170000, tzinfo=UTC),
+    ],
+)
+def test_unaligned_start_is_floored_to_the_quarter(start):
+    # Gap plan: charging in quarters 2-3 and 5 -> 22:30 start, 23:15 end.
+    view = _view([0.0, 0.0, 4.0, 4.0, 0.0, 8.0], start=start)
+    assert view.next_start == datetime(2027, 1, 5, 22, 30, tzinfo=UTC)
+    assert view.plan_end == datetime(2027, 1, 5, 23, 30, tzinfo=UTC)
+
+
+def test_start_floors_to_mid_hour_quarter():
+    start = datetime(2027, 1, 5, 3, 54, 33, 170000, tzinfo=UTC)
+    view = _view([4.0, 0.0, 4.0], start=start)
+    assert view.next_start == datetime(2027, 1, 5, 3, 45, tzinfo=UTC)
+    assert view.plan_end == datetime(2027, 1, 5, 4, 30, tzinfo=UTC)
