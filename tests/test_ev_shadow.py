@@ -33,6 +33,9 @@ _SHADOW_FIELDS = (
     "soc_reason",
     "soc_energy_entity",
     "plan_restore",
+    "session_kwh",
+    "session_cost_eur",
+    "session_coverage",
     "car_limit_pct",
     "planned_target_pct",
     "target_mismatch",
@@ -195,6 +198,10 @@ async def test_diagnostics_block_only_when_planning_on(
     assert block["soc_reason"] is None
     assert block["soc_energy_entity"] is None
     assert block["plan_restore"] is None
+    # No running session: the persisted session figures are None, never 0.
+    assert block["session_kwh"] is None
+    assert block["session_cost_eur"] is None
+    assert block["session_coverage"] is None
     assert block["connected_source"] is None
     assert block["connection_mismatch_s"] is None
     assert block["source_disagreement"] is None

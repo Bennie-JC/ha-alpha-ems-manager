@@ -154,7 +154,6 @@
       "phase_voltages_incomplete": "Kies drie verschillende spanningssensoren, één per fase, of laat alle drie leeg.",
       "ev_min_soc_above_target": "Het minimale laadniveau mag niet hoger zijn dan het doel.",
       "ev_energy_is_battery_counter": "Dit lijkt een energieteller van de thuisbatterij. Kies de sessie-energiesensor van de lader of auto.",
-      "ev_target_soc_above_limit": "Het doelniveau mag niet hoger zijn dan de laadlimiet van de auto.",
       "ev_consumption_required": "Vul het verbruik in kWh/100 km in als je een afstand invult.",
       "room_name_required": "Geef de ruimte een naam."
     },
@@ -481,7 +480,6 @@
           "ev_battery_kwh": "Netto accucapaciteit",
           "ev_min_soc": "Minimaal laadniveau",
           "ev_target_soc": "Doellaadniveau",
-          "ev_charge_limit": "Laadlimiet van de auto",
           "ev_charge_efficiency": "Laadrendement",
           "ev_phases": "Aantal fasen",
           "ev_departure_mon": "Vertrek maandag",
@@ -537,7 +535,6 @@
           "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
           "ev_min_soc": "Plan de accu nooit onder dit laadniveau, in %.",
           "ev_target_soc": "Het laadniveau dat bij vertrek bereikt moet zijn, in %.",
-          "ev_charge_limit": "Het maximum waartoe de auto zelf laadt, in %.",
           "ev_charge_efficiency": "Deel van de energie uit het net dat in de accu terechtkomt, in %.",
           "ev_phases": "Het aantal fasen waarmee geladen wordt: 1 of 3.",
           "ev_departure_mon": "Optioneel. Laat leeg om de standaard vertrektijd te gebruiken.",
@@ -2405,11 +2402,6 @@
             "name": "Reden"
           }
         }
-      }
-    },
-    "number": {
-      "ev_target_soc": {
-        "name": "EV doelladingsniveau"
       }
     },
     "time": {

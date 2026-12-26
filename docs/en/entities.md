@@ -581,12 +581,11 @@ for its sources and attributes.
 
 ---
 
-## EV target SoC and departure time
+## EV departure time
 
-`number.alpha_ems_ev_target_state_of_charge` — the EV target state of charge, 0-100 %.
 `time.alpha_ems_ev_departure_time` — the default EV departure time.
 
-Both mirror the options of the same name (`ev_target_soc`, `ev_departure_time`) and write
+It mirrors the option of the same name (`ev_departure_time`) and writes
 through the options update, so the options form shows the new value and the entry reloads
 once. They are not part of the sensor count above. The target is refused when it would
 break the form's rule (minimum SoC <= target <= charge limit). Both are configuration

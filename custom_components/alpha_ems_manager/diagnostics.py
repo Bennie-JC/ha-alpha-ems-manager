@@ -151,7 +151,10 @@ from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
 from .ems.insight.plan_execution import planned_vs_ceiling
-from .ems.insight.practice_evidence import build_practice_evidence
+from .ems.insight.practice_evidence import (
+    PRACTICE_RESTART_WINDOW_QUARTERS,
+    build_practice_evidence,
+)
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import recurring_faults
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -3932,7 +3935,21 @@ _TRACE_FIELDS: Final = (
     "soc_end_pct",
     "command_written",
     "measured_reason",
+    "reserve_pct",
+    "hold_active",
+    "battery_held",
 )
+
+
+def _restart_window(coordinator: Any) -> tuple[bool, datetime | None]:
+    """(marker_honoured, armed_at) of the live selector; never raises."""
+    try:
+        source = coordinator.ems_shadow.non_steerable_source
+        honoured = getattr(source, "marker_honoured", False) is True
+        armed = getattr(source, "armed_at", None)
+        return honoured, armed if isinstance(armed, datetime) else None
+    except Exception:
+        return False, None
 
 
 def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
@@ -3940,12 +3957,22 @@ def practice_evidence_block(coordinator: Any) -> dict[str, Any]:
     now = dt_util.utcnow()
     snapshot = _backup_reserve_snapshot(getattr(coordinator, "backup_reserve", None))
     traces: list[dict[str, Any]] = []
+    honoured, armed_at = _restart_window(coordinator)
+    window = timedelta(minutes=15 * PRACTICE_RESTART_WINDOW_QUARTERS)
     try:
         ring = coordinator.ems_shadow.plan_execution.traces
         for trace in list(ring):
             row = {name: getattr(trace, name, None) for name in _TRACE_FIELDS}
             start = getattr(trace, "slot_start", None)
             row["slot_start"] = start.isoformat() if start is not None else None
+            try:
+                row["after_restart"] = bool(
+                    honoured
+                    and armed_at is not None
+                    and timedelta(0) <= start - armed_at < window
+                )
+            except Exception:
+                row["after_restart"] = False
             traces.append(row)
     except Exception:
         traces = []

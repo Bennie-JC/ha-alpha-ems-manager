@@ -559,13 +559,12 @@ voor de bronnen en attributen.
 
 ---
 
-## EV doel-SoC en vertrektijd
+## EV-vertrektijd
 
-`number.alpha_ems_ev_target_state_of_charge` — het EV-doelladingsniveau, 0-100 %.
 `time.alpha_ems_ev_departure_time` — de standaard EV-vertrektijd.
 
-Beide spiegelen de opties met dezelfde naam (`ev_target_soc`, `ev_departure_time`) en
-schrijven via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
+Hij spiegelt de optie met dezelfde naam (`ev_departure_time`) en
+schrijft via de optie-update, dus het optieformulier toont de nieuwe waarde en de entry
 herlaadt eenmaal. Ze zitten niet in het aantal sensoren hierboven. Het doel wordt geweigerd
 als het de regel van het formulier breekt (minimum-SoC <= doel <= laadlimiet). Beide zijn configuratie-entiteiten (entiteitscategorie
 `config`); de EV-optiepagina bewerkt dezelfde twee waarden.
