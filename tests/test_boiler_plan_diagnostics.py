@@ -221,6 +221,56 @@ def test_settlement_7d_reasons_count_days_and_keep_averages_none() -> None:
     assert empty["reasons"] == {} and empty["last_reason"] is None
 
 
+def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
+    rows = {
+        "2026-12-01": {"boiler_settlement": _settlement(2.0, 3.0)},
+        "2026-12-02": {"boiler_settlement": {"coverage": None, "reason": "no_coverage"}},
+        "2026-12-03": {},
+    }
+    block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    d1, d2, d3 = block["days"]
+    assert [d1["day"], d2["day"], d3["day"]] == list(rows)
+    assert d1 == {
+        "day": "2026-12-01",
+        "planned_kwh": 2.0,
+        "measured_kwh": 3.0,
+        "planned_eur": 0.4,
+        "measured_eur": 0.6,
+        "delta_eur": 0.2,
+        "coverage": 1.0,
+        "reason": None,
+    }
+    for day, reason in ((d2, "no_coverage"), (d3, "not_settled")):
+        assert day["reason"] == reason
+        for key in ("planned_kwh", "measured_kwh", "planned_eur", "measured_eur"):
+            assert day[key] is None
+        assert day["delta_eur"] is None
+    assert d2["coverage"] is None and d3["coverage"] is None
+    # Existing keys keep their values.
+    assert block["days_with_coverage"] == 1
+    assert block["reasons"] == {"no_coverage": 1} and block["last_reason"] == (
+        "no_coverage"
+    )
+    assert block["planned_kwh_avg"] == pytest.approx(2.0)
+
+
+def test_settlement_7d_days_bounded_and_empty_without_store_or_on_error() -> None:
+    rows = {
+        f"2026-12-{i:02d}": {"boiler_settlement": _settlement(1.0, 1.0)}
+        for i in range(1, 11)
+    }
+    block = _boiler_plan_report(_with_store(_coord(SIGNAL), rows))["settlement_7d"]
+    assert [d["day"] for d in block["days"]] == sorted(rows)[-7:]
+    assert _boiler_plan_report(_coord(SIGNAL))["settlement_7d"]["days"] == []
+    coord = _coord(SIGNAL)
+
+    def boom(_d):
+        raise RuntimeError("x")
+
+    coord.finance_day_store = SimpleNamespace(days=lambda: ["2026-12-01"], get_row=boom)
+    assert _boiler_plan_report(coord)["settlement_7d"]["days"] == []
+
+
 def test_boiler_dropped_keeps_solver_failed_and_exposes_the_marker() -> None:
     coord = _coord(SIGNAL, boiler=None)
     _solve(coord)
