@@ -4732,7 +4732,8 @@ class ShadowRunner:
         if self._hold_open is not None:
             return
         battery = problem.battery
-        floor_kwh = float(battery.capacity_kwh) * float(battery.min_soc_frac)
+        # Usable energy above the active floor (reserve included), read once at open.
+        floor_kwh = _natural_floor_kwh(problem, 0)
         read_soc = getattr(coordinator, "_read_soc_percent", None)
         self._hold_open = {
             "start": _quarter_floor(now).isoformat(),

@@ -39,6 +39,8 @@ def _rig(monkeypatch, store, *, prices=True, socs=(60.0, 58.0)):
     runner, coord, inputs, outcome, _now = _hold_setup(monkeypatch)
     battery = inputs.problem.battery
     battery.capacity_kwh, battery.min_soc_frac = 10.0, 0.1
+    battery.max_soc_frac = 0.95
+    inputs.problem.emergency_floor_frac = None
     feed = iter(socs)
     coord._read_soc_percent = lambda: next(feed, None)
     coord.config = SimpleNamespace(battery_round_trip_efficiency_percent=81.0)
@@ -214,3 +216,48 @@ async def test_without_the_row_write_the_flow_is_red(hass, monkeypatch) -> None:
     monkeypatch.setattr(ShadowRunner, "_hold_write", staticmethod(lambda *a: None))
     with pytest.raises(AssertionError):
         await _full_flow(hass, monkeypatch, "m3")
+
+
+# --- hold_kwh is measured above the active reserve floor ---------------------
+
+
+def _captured_kwh(monkeypatch, *, soc0, reserve, max_frac=0.95) -> float:
+    runner, coord, inputs, _outcome = _rig(monkeypatch, None)
+    problem = inputs.problem
+    problem.soc0_kwh = soc0
+    problem.battery.max_soc_frac = max_frac
+    problem.emergency_floor_frac = None if reserve is None else [reserve, reserve]
+    runner._hold_capture(coord, problem, T0)
+    return runner._hold_open["kwh"]
+
+
+def test_hold_kwh_is_measured_above_the_reserve(monkeypatch) -> None:
+    assert _captured_kwh(monkeypatch, soc0=5.0, reserve=0.40) == pytest.approx(1.0)
+
+
+def test_hold_kwh_without_a_reserve_uses_the_physical_floor(monkeypatch) -> None:
+    assert _captured_kwh(monkeypatch, soc0=5.0, reserve=None) == pytest.approx(4.0)
+
+
+def test_hold_kwh_is_zero_below_the_reserve(monkeypatch) -> None:
+    assert _captured_kwh(monkeypatch, soc0=3.0, reserve=0.40) == 0.0
+
+
+def test_a_reserve_above_the_ceiling_is_capped(monkeypatch) -> None:
+    # Ceiling 60 %: a 0.90 reserve counts as 6 kWh, so 6.5 kWh stored holds 0.5.
+    kwh = _captured_kwh(monkeypatch, soc0=6.5, reserve=0.90, max_frac=0.60)
+    assert kwh == pytest.approx(0.5)
+
+
+def test_reverting_to_the_physical_floor_turns_the_reserve_case_red(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        ems_runner,
+        "_natural_floor_kwh",
+        lambda problem, step: (
+            problem.battery.capacity_kwh * problem.battery.min_soc_frac
+        ),
+    )
+    with pytest.raises(AssertionError):
+        assert _captured_kwh(monkeypatch, soc0=5.0, reserve=0.40) == pytest.approx(1.0)
