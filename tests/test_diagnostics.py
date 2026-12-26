@@ -5750,3 +5750,24 @@ def test_planned_vs_feasible_passes_twelve_skips_through_and_resets() -> None:
         SimpleNamespace(backup_reserve=writer)
     )["hold_skips"]
     assert after == {"total": 0, "by_reason": {}, "last": []}
+
+
+def test_planned_vs_feasible_changes_nothing_in_writer_or_learner_state() -> None:
+    """AC-5: building the block is read only (no writes, no state change)."""
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        AchievablePowerState,
+    )
+
+    writer = BackupReserveWriter()
+    writer.note_hold_skip("hold_too_short", "w0", "d0", 1.0)
+    before = writer.snapshot()
+    state = AchievablePowerState()
+    state_before = (dict(state.guards), state.dirty, state.to_dict())
+    coord = SimpleNamespace(
+        backup_reserve=writer,
+        achievable_power=state,
+        config=SimpleNamespace(battery_max_charge_kw=8.0, battery_max_discharge_kw=8.0),
+    )
+    diagnostics._planned_vs_feasible_block(coord)
+    assert writer.snapshot() == before
+    assert (dict(state.guards), state.dirty, state.to_dict()) == state_before
