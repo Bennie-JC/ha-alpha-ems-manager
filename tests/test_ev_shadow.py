@@ -422,6 +422,34 @@ def test_a_session_that_is_not_charging_plans_the_full_need(monkeypatch):
     assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(30.0)
 
 
+def test_target_mismatch_reaches_view_and_diagnostics_through_a_runner_round(
+    monkeypatch,
+):
+    coord = _session_coord(monkeypatch, 6.0)
+    options = {
+        **coord.entry.options,
+        "ev_charge_limit_entity": "sensor.car_limit",
+        "ev_charge_limit": 0.7,
+        "ev_control_stage": "shadow",
+    }
+    coord.entry = SimpleNamespace(data={}, options=options)
+    getter = coord.hass.states.get.side_effect
+    limit = SimpleNamespace(state="100", last_changed=NOW)
+    coord.hass.states.get.side_effect = lambda e: (
+        limit if e == "sensor.car_limit" else getter(e)
+    )
+    _run(coord)
+    runner = coord.ems_shadow
+    view = runner._ev_plan_view(coord, NOW)
+    assert view.car_limit_pct == 100.0
+    assert view.planned_target_pct == pytest.approx(70.0)
+    runner.ev_view = view
+    block = runner.ev_shadow_diagnostics(coord)
+    assert block["target_mismatch"] is True
+    assert block["target_mismatch_reason"] == "car_limit_above_plan"
+    assert block["shadow_note"] == "shadow_car_may_exceed_target"
+
+
 def _age_diag(coord):
     return coord.ems_shadow.ev_shadow_diagnostics(coord)
 
