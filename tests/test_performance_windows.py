@@ -757,6 +757,7 @@ CAUSE_KEYS = {
     "missing_stored_value_rate_eur_kwh",
     "missing_efficiency_source",
     "tuple_mismatch_days",
+    "backfilled_days",
     "days_short_of_min",
 }
 
@@ -817,3 +818,47 @@ def test_building_windows_does_not_modify_the_input_rows() -> None:
     before = copy.deepcopy(rows)
     build_performance_windows(rows, TODAY)
     assert rows == before
+
+
+def test_backfilled_days_with_the_same_source_fill_the_window() -> None:
+    """AC-4/AC-5: three backfilled days are no longer empty or missing a source."""
+    rows = _rows(3, efficiency_source="backfill:learned")
+    w = build_performance_windows(rows, TODAY)["7"]
+    assert w["days_with_data"] == 3
+    assert w["backfilled_days"] == 3
+    assert w["exclusion_causes"]["backfilled_days"] == 3
+    assert w["reason_detail"] is None
+    assert w["kpis"]["regret_eur_per_day"]["status"] == "known"
+
+
+def test_native_and_backfilled_days_of_one_source_mix() -> None:
+    rows = [
+        _row(1, efficiency_source="learned"),
+        _row(2, efficiency_source="backfill:learned"),
+        _row(3, efficiency_source="backfill:learned"),
+    ]
+    w = build_performance_windows(rows, TODAY)["7"]
+    assert w["days_with_data"] == 3
+    assert w["backfilled_days"] == 2
+    assert w["exclusion_causes"]["tuple_mismatch_days"] == 0
+
+
+def test_backfilled_day_of_another_source_is_excluded() -> None:
+    rows = [
+        _row(1, efficiency_source="learned"),
+        _row(2, efficiency_source="learned"),
+        _row(3, efficiency_source="learned"),
+        _row(4, efficiency_source="backfill:last_trusted"),
+        _row(5, efficiency_source="unresolved"),
+    ]
+    w = build_performance_windows(rows, TODAY)["7"]
+    assert w["days_with_data"] == 3
+    assert w["excluded_days"] == 2
+    assert w["backfilled_days"] == 0
+    assert w["exclusion_causes"]["tuple_mismatch_days"] == 2
+
+
+def test_unresolved_days_form_their_own_tuple() -> None:
+    w = build_performance_windows(_rows(4, efficiency_source="unresolved"), TODAY)["7"]
+    assert w["days_with_data"] == 4
+    assert w["reason_detail"] is None

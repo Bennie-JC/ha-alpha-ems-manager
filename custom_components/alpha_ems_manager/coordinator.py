@@ -708,6 +708,7 @@ from .ems.insight.cycle_detection import (
 from .ems.insight.cycle_detection import feed as feed_cycle
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
 from .ems.insight.day_history import (
+    BACKFILL_PREFIX,
     build_day_row,
     encode_row,
     fault_causes_from_sections,
@@ -1033,6 +1034,8 @@ from .storage import (
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
+#: Resolver sources that may label a backfilled ``efficiency_source``.
+_BACKFILL_SOURCES = ("last_trusted", "learned", "override")
 
 #: Rate limit and registry debounce window of the voltage-triggered outage step.
 OUTAGE_VOLTAGE_WINDOW_S: float = 3.0
@@ -3220,6 +3223,23 @@ def _stored_hold_benefit(writer: Any) -> float | None:
     ):
         return float(value)
     return None
+
+
+def _efficiency_backfill_label(coordinator: Any) -> tuple[str | None, str]:
+    """``(backfill:<source>, "")`` from today's resolution, else ``(None, why)``.
+
+    Only a ``last_trusted``, ``learned`` or ``override`` resolution is
+    labelled; a ``default`` (or a failing resolver) leaves the row ``None``.
+    An expired ``last_trusted`` resolves to another source in the resolver.
+    """
+    try:
+        source = str(resolve_coordinator_efficiency(coordinator).source)
+    except Exception as err:
+        _LOGGER.debug("Efficiency backfill unresolved: %r", err)
+        return None, "efficiency_unresolved"
+    if source not in _BACKFILL_SOURCES:
+        return None, f"backfill_source_not_trusted:{source}"
+    return f"{BACKFILL_PREFIX}{source}", ""
 
 
 class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -19040,11 +19060,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if store is None:
             return 0
         done = 0
+        backfill: list[tuple[str | None, str]] = []
         try:
             for iso in store.days():
                 row = store.get_row(iso)
                 if row is None:
                     continue
+                if row.get("efficiency_source") is None:
+                    if not backfill:
+                        backfill.append(_efficiency_backfill_label(self))
+                    label, why = backfill[0]
+                    if store.complete_efficiency_source(iso, label, why):
+                        done += 1
                 wear_open = any(
                     row.get(name) is None for name in WEAR_COMPLETION_FIELDS
                 )
