@@ -5536,12 +5536,24 @@ class ShadowRunner:
                 self.evidence_sections_written += 1
                 self.evidence_quarters_filled += len(rows)
 
-    def _note_would_write(self, coordinator: Any, device: str, planned: bool) -> None:
-        """Publish whether the cycle's plan holds a command for ``device``."""
-        self.would_write[device] = {
+    def _note_would_write(
+        self,
+        coordinator: Any,
+        device: str,
+        planned: bool,
+        blocked_reason: str | None = None,
+    ) -> None:
+        """Publish whether the cycle's plan holds a command for ``device``.
+
+        ``blocked_reason`` is added only when a planned command was withheld.
+        """
+        entry: dict[str, Any] = {
             "would_write": bool(planned),
             "mode": getattr(coordinator, "control_mode", None),
         }
+        if blocked_reason:
+            entry["blocked_reason"] = blocked_reason
+        self.would_write[device] = entry
 
     def _record_device_plans(
         self, coordinator: Any, now: datetime, outcome: Any
@@ -6102,8 +6114,24 @@ class ShadowRunner:
                 None if fallback_only else self._boiler_intent_for(now, outcome, inputs)
             )
             self._boiler_base_c = boiler.t_min_c
+            guard = self.input_guard
+            modelled = (
+                not fallback_only
+                and guard is not None
+                and _quarter_floor(now).astimezone(UTC) in guard.modelled_starts
+            )
+            if modelled:
+                # Quarter priced by the local forecast: no new LP intent. The
+                # hysteresis state above still followed the plan row; a setpoint
+                # already written stays until the TTL fallback restores base.
+                intent = None
             if not fallback_only:
-                self._note_would_write(coordinator, "boiler", intent is not None)
+                self._note_would_write(
+                    coordinator,
+                    "boiler",
+                    intent is not None,
+                    "modelled_price" if modelled else None,
+                )
             written_at = self.boiler_write.last_written_at
             read_c = None
             if (
