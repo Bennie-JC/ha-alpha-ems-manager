@@ -1569,9 +1569,17 @@ def read_ev_state(
     )
     soc_age_min = None
     soc_age_source = None
+    soc_unchanged_min = None
+    soc_id = options.get("ev_soc_entity")
+    soc_changed = (
+        getattr(hass.states.get(soc_id), "last_changed", None) if soc_id else None
+    )
+    if isinstance(soc_changed, datetime):
+        soc_unchanged_min = round(
+            max(0.0, (now - soc_changed).total_seconds()) / 60.0, 1
+        )
     if soc is not None:
-        soc_state = hass.states.get(options.get("ev_soc_entity"))
-        changed = getattr(soc_state, "last_changed", None)
+        changed = soc_changed
         soc_age_min = _car_soc_age_min(hass, options, now)
         if soc_age_min is not None:
             soc_age_source = "car"
@@ -1596,6 +1604,7 @@ def read_ev_state(
         "soc_health": soc_health,
         "soc_age_min": soc_age_min,
         "soc_age_source": soc_age_source,
+        "soc_unchanged_min": soc_unchanged_min,
         "car_limit": _car_charge_limit_pct(hass, options),
         "power_kw": power,
         "power_health": power_health,
@@ -3788,6 +3797,7 @@ class ShadowRunner:
     #: First cycle of the current plug-in (``None`` while not connected).
     _ev_connected_since: datetime | None = None
     _ev_soc_age_source: str | None = None
+    _ev_soc_unchanged_min: float | None = None
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
     _ev_running_since: datetime | None = None
@@ -5497,6 +5507,7 @@ class ShadowRunner:
                 self._ev_soc_age_min,
                 target_source=self._ev_target_source,
                 need_source=need_source,
+                soc_unchanged_min=self._ev_soc_unchanged_min,
             )
         at, kw = self._ev_plan
         index = max(0, int((now - at) / _STEP))
@@ -5527,6 +5538,7 @@ class ShadowRunner:
             expected_cost_eur=cost,
             target_source=self._ev_target_source,
             need_source=need_source,
+            soc_unchanged_min=self._ev_soc_unchanged_min,
         )
 
     def _ev_readback(self, coordinator: Any) -> str | None:
@@ -5579,6 +5591,7 @@ class ShadowRunner:
                 "last_replan": self.ev_last_replan,
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
+                "soc_unchanged_min": self._ev_soc_unchanged_min,
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
                 "window_source": self._ev_window_source,
@@ -6603,6 +6616,9 @@ class ShadowRunner:
             state.soc_age_min
             if state is not None and self._ev_soc is not None
             else None
+        )
+        self._ev_soc_unchanged_min = (
+            state.soc_unchanged_min if state is not None else None
         )
         self._ev_soc_age_source = (
             state.soc_age_source

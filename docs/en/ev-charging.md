@@ -166,6 +166,14 @@ shows the plan only and makes no service call. It is never unknown: it shows
 `not_configured` while planning is off and `no_plan` while planning is on but there is no
 plan yet (the first cycle after a restart, or an EV planning cycle that failed).
 
+Two ages describe how fresh the car SoC is. `soc_age_min` is the age of the reading: it comes
+from the car's own age entity (`ev_soc_age_entity`) when that is set and usable, otherwise from
+the `last_changed` of the SoC entity (`soc_age_source` says which). The car's age entity tells
+when the car last woke up, not when the SoC value last changed. `soc_unchanged_min` is always
+the minutes since the SoC entity's `last_changed`, so a frozen SoC stays visible while the car
+reports a fresh age; it is `None` when that is unknown. It is an attribute of `ev_status` and a
+key of the `ev_shadow` diagnostics block.
+
 The other EV plan sensors are unknown while planning is off. Example cards are on the
 [dashboard page](dashboard.md).
 
@@ -225,7 +233,7 @@ select entity with a fixed service table; the service domain must match the enti
 See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
-sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`,
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 

@@ -76,6 +76,9 @@ class EvPlanView:
     #: ``energy_option`` for the legacy ``ev_required_energy_kwh`` path; ``None``
     #: without an EV spec.
     need_source: str | None = None
+    #: Minutes since the SoC entity last changed (always ``last_changed``);
+    #: ``None`` when unknown.
+    soc_unchanged_min: float | None = None
 
 
 #: Need source of the legacy path: a spec without ``EvInputs.source`` is the

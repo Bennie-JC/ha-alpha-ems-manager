@@ -142,3 +142,37 @@ def test_no_soc_means_no_age_source():
         hass, {**OPTS, "ev_soc_age_entity": "sensor.age"}, NOW
     )
     assert st.soc_age_source is None
+
+
+def test_car_age_does_not_hide_the_unchanged_minutes():
+    st = _read_car("13", "min", soc_age=timedelta(hours=2))
+    assert (st.soc_age_min, st.soc_age_source) == (13.0, "car")
+    assert st.soc_unchanged_min == 120.0
+
+
+def test_without_age_entity_unchanged_equals_age():
+    st = _read_car("13", "min", soc_age=timedelta(hours=2), entity=False)
+    assert st.soc_unchanged_min == st.soc_age_min == 120.0
+
+
+def test_stale_soc_keeps_unchanged_from_last_changed(monkeypatch):
+    real = ems_runner.assess_reading
+    monkeypatch.setattr(
+        ems_runner,
+        "assess_reading",
+        lambda *a, **k: real(*a, **{**k, "max_age_s": 1800.0}),
+    )
+    _, st = _read("55", timedelta(hours=3))
+    assert st.soc_health == "stale"
+    assert st.soc_unchanged_min == 180.0
+
+
+def test_unavailable_soc_keeps_unchanged_but_missing_entity_is_none():
+    _, st = _read("unavailable", timedelta(hours=1))
+    assert st.soc_unchanged_min == 60.0
+    hass = MagicMock()
+    hass.states.get.return_value = None
+    st = ems_runner.read_ev_state(hass, OPTS, NOW)
+    assert st.soc_unchanged_min is None
+    st = ems_runner.read_ev_state(hass, {"ev_charger_entity": "binary_sensor.c"}, NOW)
+    assert st.soc_unchanged_min is None
