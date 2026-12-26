@@ -3822,6 +3822,7 @@ class ShadowRunner:
     _ev_connected_since: datetime | None = None
     _ev_soc_age_source: str | None = None
     _ev_soc_unchanged_min: float | None = None
+    _ev_soc_energy_entity: str | None = None
     _ev_soc_source: str | None = None
     _ev_soc_reason: str | None = None
     #: Last energy counter reading and the ``running_since`` it belongs to, and
@@ -5637,6 +5638,7 @@ class ShadowRunner:
                 "soc_unchanged_min": self._ev_soc_unchanged_min,
                 "soc_source": self._ev_soc_source,
                 "soc_reason": self._ev_soc_reason,
+                "soc_energy_entity": self._ev_soc_energy_entity,
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
                 "window_source": self._ev_window_source,
@@ -6791,6 +6793,7 @@ class ShadowRunner:
         self._ev_soc_unchanged_min = (
             state.soc_unchanged_min if state is not None else None
         )
+        self._ev_soc_energy_entity = options.get("ev_energy_added_entity") or None
         self._ev_soc_age_source = (
             state.soc_age_source
             if state is not None and self._ev_soc is not None

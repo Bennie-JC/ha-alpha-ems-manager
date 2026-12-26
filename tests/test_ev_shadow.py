@@ -30,6 +30,7 @@ _SHADOW_FIELDS = (
     "soc_unchanged_min",
     "soc_source",
     "soc_reason",
+    "soc_energy_entity",
     "power_cap_source",
     "power_cap_w",
     "window_source",
@@ -148,6 +149,7 @@ async def test_diagnostics_block_only_when_planning_on(
     assert block["soc_unchanged_min"] is None
     assert block["soc_source"] is None
     assert block["soc_reason"] is None
+    assert block["soc_energy_entity"] is None
     assert block["connected_source"] is None
     assert block["connection_mismatch_s"] is None
     assert block["source_disagreement"] is None
@@ -169,6 +171,7 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     runner._ev_soc_unchanged_min = 120.0
     runner._ev_soc_source = "estimated_from_session"
     runner._ev_soc_reason = "ok"
+    runner._ev_soc_energy_entity = "sensor.wallbox_session_energy"
     runner._ev_connected_source = "ev_state_entity"
     runner.ev_view = SimpleNamespace(expected_cost_eur=1.25)
     block = runner.ev_shadow_diagnostics(
@@ -188,12 +191,25 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     assert block["soc_unchanged_min"] == 120.0
     assert block["soc_source"] == "estimated_from_session"
     assert block["soc_reason"] == "ok"
+    assert block["soc_energy_entity"] == "sensor.wallbox_session_energy"
     assert block["connected_source"] == "ev_state_entity"
     assert block["expected_cost_eur"] == 1.25
     assert block["registered_kwh_today"] == 2.0
     assert block["counter_delta_kwh_today"] is None
     assert block["counter_delta_reason"] == "energy_entity_unset"
     json.dumps(block)
+
+
+def test_soc_energy_entity_follows_the_configured_option() -> None:
+    entity = "sensor.wallbox_session_energy"
+    coord = _coord(options={**OPTS, "ev_energy_added_entity": entity})
+    _run(coord)
+    assert coord.ems_shadow._ev_soc_energy_entity == entity
+    coord.hass.services.async_call.assert_not_called()
+    for unset in (None, ""):
+        coord = _coord(options={**OPTS, "ev_energy_added_entity": unset})
+        _run(coord)
+        assert coord.ems_shadow._ev_soc_energy_entity is None
 
 
 def test_changed_modules_add_no_notification_or_repairs_call() -> None:
