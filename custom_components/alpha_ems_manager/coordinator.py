@@ -11937,7 +11937,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for previous in reversed(self._reserve_decisions):
                 if previous.get("kind") == kind:
                     if all(
-                        previous.get(k) == entry[k]
+                        previous.get(k) == entry.get(k)
                         for k in (
                             "value",
                             "source",
