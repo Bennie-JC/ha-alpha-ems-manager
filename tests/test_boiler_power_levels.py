@@ -152,9 +152,10 @@ def test_teach_peak_none_without_element_quarters() -> None:
     assert coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]["element_peak_kw"] is None
 
 
-def test_element_peak_is_max_with_minimum_count_one() -> None:
-    assert element_peak_kw([EL]) == pytest.approx(2.4)
-    assert element_peak_kw([EL, 3.0 * 0.25, HP, None]) == pytest.approx(3.0)
+def test_element_peak_is_max_with_minimum_count_three() -> None:
+    assert element_peak_kw([EL] * 2) is None
+    assert element_peak_kw([EL] * 3) == pytest.approx(2.4)
+    assert element_peak_kw([EL, EL, 3.0 * 0.25, HP, None]) == pytest.approx(3.0)
     assert element_peak_kw([HP] * 9 + [1.2 * 0.25]) is None
     assert element_peak_kw([]) is None
 
@@ -353,3 +354,83 @@ def test_diagnostics_show_configured_and_measured() -> None:
     assert "2.4" in rep["advice"] and "4" in rep["advice"]
     none = d._boiler_power_levels_report(LearnedState(), 4.0)
     assert none["measured_max_kw"] is None
+
+
+# --- peak from the current day, stored maximum, reason (issue 4202) ----------
+
+Q23 = 2.3 * 0.25
+
+
+def _today(series):
+    rec = DayRecord(day=date(2027, 1, 5), tz_key="UTC", interval_count=96)
+    rec.role_kwh["boiler"] = series
+    return rec
+
+
+def test_peak_learned_from_current_day_before_it_is_closed() -> None:
+    coord = _coord()
+    series = [HP] * 20 + [Q23, 2.0 * 0.25, Q23] + [None] * 73
+    teach_boiler_power_levels(coord, [], UTC, [_today(series)])
+    got = coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]
+    assert got["element_peak_kw"] == pytest.approx(2.3)
+    assert got["quarters_above_split"] == 3 and got["days_seen"] == 1
+    assert got["quarters_seen"] == 23
+    # option 4 kW capped to the learned peak; the option is untouched
+    opts = dict(OPTS)
+    assert r.boiler_effective_power_kw(coord, 4.0) == pytest.approx(2.3)
+    assert opts == OPTS
+
+
+def test_effective_power_ignores_peak_at_heat_pump_level() -> None:
+    coord = _coord({"heat_pump_kw": 2.3, "element_peak_kw": 2.3})
+    assert r.boiler_effective_power_kw(coord, 4.0) == 4.0
+
+
+def test_two_quarters_above_split_leave_peak_unlearned() -> None:
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    coord = _coord()
+    teach_boiler_power_levels(coord, [], UTC, [_today([HP] * 10 + [Q23, Q23])])
+    got = coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]
+    assert got["element_peak_kw"] is None and got["quarters_above_split"] == 2
+    rep = d._boiler_power_levels_report(coord.ems_learned, 4.0)
+    assert rep["element_peak_reason"] == "no_quarter_above_split"
+    assert rep["quarters_seen"] == 12 and rep["days_seen"] == 1
+    assert "sensor." not in str(rep)
+
+
+def test_no_boiler_series_reason() -> None:
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    rep = d._boiler_power_levels_report(LearnedState(), 4.0)
+    assert rep["element_peak_reason"] == "no_boiler_series"
+    assert rep["quarters_seen"] is None
+
+
+def test_stored_peak_is_not_lowered() -> None:
+    coord = _coord({"heat_pump_kw": 0.55, "element_peak_kw": 2.6})
+    teach_boiler_power_levels(coord, [], UTC, [_today([Q23] * 3)])
+    got = coord.ems_learned.extra[BOILER_POWER_LEVELS_KEY]
+    assert got["element_peak_kw"] == pytest.approx(2.6)
+    assert got["heat_pump_kw"] == 0.55  # levels kept without finished days
+
+
+def test_peak_cap_drop_is_noted_for_the_plan_report() -> None:
+    from custom_components.alpha_ems_manager import diagnostics as d
+
+    coord = _coord(_lv(2.4), tracker=_due_tracker())
+    real = r.earliest_reachable_step
+
+    def spy(**kw):
+        return None if kw["power_max_kw"] < 3 else real(**kw)
+
+    r.earliest_reachable_step = spy
+    try:
+        r._boiler_build(coord, OPTS, 192, T0)
+    finally:
+        r.earliest_reachable_step = real
+    assert coord._boiler_peak_cap_dropped is True
+    assert d._boiler_plan_report(coord)["element_peak_cap_dropped_reason"] == (
+        "legionella_unreachable"
+    )
+    r._boiler_build(_coord(_lv(2.4), tracker=_due_tracker()), OPTS, 192, T0)

@@ -8,6 +8,7 @@ import of, and no path to, the dispatch, adapter or control modules.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import math
@@ -323,6 +324,7 @@ from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
     actual_session_charge_basis,
+    ev_quarter_shadow_row,
     ev_session_shadow_row,
     merge_steps,
     newest_session_power_profile,
@@ -362,6 +364,7 @@ from .ems.insight.shadow_log import (
     COMPONENT_BOILER,
     COMPONENT_CLIMATE,
     COMPONENT_EV,
+    COMPONENT_EV_QUARTER,
     quarter_minutes,
 )
 from .ems.insight.shadow_log import build_row as build_shadow_row
@@ -750,6 +753,12 @@ def _learned_element_peak_kw(coordinator: Any) -> float | None:
     return float(value) if math.isfinite(value) and value > 0 else None
 
 
+def _note_peak_cap_dropped(coordinator: Any, dropped: bool) -> None:
+    """Remember for the plan report that the measured-peak cap was dropped."""
+    with contextlib.suppress(AttributeError):
+        coordinator._boiler_peak_cap_dropped = dropped
+
+
 def boiler_effective_power_kw(coordinator: Any, power: float) -> float:
     """``min(configured maximum, measured element peak)`` for planning.
 
@@ -858,8 +867,12 @@ def _boiler_build(
     options: Mapping[str, Any],
     horizon_steps: int,
     now: datetime | None = None,
+    note: bool = True,
 ) -> tuple[str, BoilerInputs | None]:
-    """Planning state and, only when ``active``, the buffer inputs. Never raises."""
+    """Planning state and, only when ``active``, the buffer inputs. Never raises.
+
+    ``note`` False (the state probe) leaves the plan report's cap marker alone.
+    """
     global _boiler_invalid_logged, _boiler_no_signal_logged
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is not True:
         return BOILER_STATE_OFF, None
@@ -966,6 +979,10 @@ def _boiler_build(
         # The measured peak must never switch planning off: fall back.
         power = configured_power
         reachable = _reachable(power)
+        if note:
+            _note_peak_cap_dropped(coordinator, True)
+    elif note:
+        _note_peak_cap_dropped(coordinator, False)
     if reachable is None:
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
     by_step = legionella_by_step(
@@ -1015,7 +1032,7 @@ def _boiler_build(
 
 def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
     """Why boiler planning is on or off (off, invalid_options, ...)."""
-    return _boiler_build(coordinator, options, 1)[0]
+    return _boiler_build(coordinator, options, 1, note=False)[0]
 
 
 def boiler_legionella_report(
@@ -3470,6 +3487,25 @@ def _apply_totals(
     coordinator.insight = replace(current, **changes)
 
 
+#: Plan-only ``InsightSnapshot`` fields reset when a round fails without a plan.
+_PLAN_FIELDS_CLEARED: Mapping[str, None] = dict.fromkeys(
+    (
+        "plan_horizon_end",
+        "plan_horizon_h",
+        "next_action",
+        "next_action_reason",
+        "plan_net_cost_eur",
+        "plan_terminal_value_eur",
+        "solve_time_ms",
+        "plan_terminal_slope_eur_kwh",
+        "plan_terminal_basis",
+        "plan_horizon_steps",
+        "plan_horizon_limit_reason",
+        "plan_day2_pv_used",
+        "plan_terminal_breakeven_avoided_ac_eur_kwh",
+    )
+)
+
 #: A quarter of the deferrable sub-meter above this many kWh counts as running.
 START_ADVICE_THRESHOLD_KWH = 0.05
 #: The device role whose learned run profile the start advice is for.
@@ -4602,8 +4638,11 @@ class ShadowRunner:
         """Set ``coordinator.insight`` from the LP plan; never raises.
 
         The strategy fields follow the live selector's last choice (``native``
-        until it chose otherwise). A run without a plan keeps the previous
-        plan fields and only refreshes the totals.
+        until it chose otherwise). A deliberately idle run without a plan keeps
+        the previous plan fields and only refreshes the totals. A failed run
+        (no plan, status other than ``idle``) clears the plan-only fields
+        (``_PLAN_FIELDS_CLEARED``) so they go unknown instead of showing a
+        stale plan; strategy and start-advice fields stay as they were.
         """
         try:
             problem = inputs.problem
@@ -4615,7 +4654,10 @@ class ShadowRunner:
                     today,
                     month,
                     incomplete,
-                    self.net_return.snapshot_fields(),
+                    {
+                        **(_PLAN_FIELDS_CLEARED if outcome.status != "idle" else {}),
+                        **self.net_return.snapshot_fields(),
+                    },
                 )
                 return
             recovery_ctx = _recovery_context(problem)
@@ -5513,8 +5555,55 @@ class ShadowRunner:
                 row = ev_session_shadow_row(session, cost, basis)
                 if row is not None and log.put(row):
                     known.add((row["q"], row["c"]))
+            ShadowRunner._record_shadow_ev_quarter_rows(coordinator, log, known, prices)
         except Exception:
             _LOGGER.debug("Shadow EV rows failed", exc_info=True)
+
+    @staticmethod
+    def _record_shadow_ev_quarter_rows(
+        coordinator: Any,
+        log: Any,
+        known: set[tuple[Any, Any]],
+        prices: Mapping[Any, Any] | None,
+    ) -> None:
+        """One ``ev_q`` row per finished quarter of the open charge run.
+
+        Measured kWh is the run's quarter kWh; planned kWh comes from a
+        per-quarter plan in the run's snapshot (``plan["quarter_kwh"]``, aligned
+        with the run start) and is ``None`` (``no_plan``) without one. A quarter
+        already in ``known`` is skipped. Read-only for the EV; never raises.
+        """
+        try:
+            accessor = getattr(coordinator, "ev_open_run", None)
+            run = accessor() if callable(accessor) else None
+            start = getattr(run, "start", None)
+            if not isinstance(start, datetime) or start.tzinfo is None:
+                return
+            actual = getattr(run, "quarter_kwh", None) or ()
+            plan = getattr(run, "plan", None)
+            planned = plan.get("quarter_kwh") if isinstance(plan, Mapping) else None
+            if not isinstance(planned, (list, tuple)):
+                planned = ()
+            for index, kwh in enumerate(actual):
+                moment = start + timedelta(minutes=15 * index)
+                slot = moment.replace(
+                    minute=moment.minute - moment.minute % 15,
+                    second=0,
+                    microsecond=0,
+                )
+                if (quarter_minutes(slot), COMPONENT_EV_QUARTER) in known:
+                    continue
+                price = prices.get(slot) if prices is not None else None
+                row = ev_quarter_shadow_row(
+                    slot,
+                    planned[index] if index < len(planned) else None,
+                    kwh,
+                    price,
+                )
+                if log.put(row):
+                    known.add((row["q"], row["c"]))
+        except Exception:
+            _LOGGER.debug("Shadow EV quarter rows failed", exc_info=True)
 
     def _fill_history_gaps(self, store: Any, trace: Any, day: str, tz: Any) -> None:
         """Give every elapsed quarter a history row; never overwrite one.
@@ -7553,7 +7642,10 @@ class ShadowRunner:
 
     @staticmethod
     def _shadow_actual(coordinator: Any, now: datetime) -> dict[str, Any]:
-        """Actual charge of the last recorded session; read-only, never raises."""
+        """Actual charge of the running run, else the last recorded session.
+
+        Read-only, never raises.
+        """
         try:
             sessions = [
                 s
@@ -7561,6 +7653,15 @@ class ShadowRunner:
                 if isinstance(getattr(s, "start", None), datetime)
             ]
             session = max(sessions, key=lambda s: s.start, default=None)
+            open_run = None
+            accessor = getattr(coordinator, "ev_open_run", None)
+            if callable(accessor):
+                try:
+                    open_run = accessor()
+                except Exception:  # fall back to the newest closed session
+                    _LOGGER.debug("open EV run unreadable", exc_info=True)
+            if isinstance(getattr(open_run, "start", None), datetime):
+                session = open_run
             state = read_ev_state(coordinator.hass, ev_options(coordinator), now)
             history = getattr(coordinator, "price_history", None)
             kwh, cost, quarters, reason, basis = actual_session_charge_basis(

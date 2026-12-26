@@ -168,6 +168,7 @@ def test_teach_load_models_runs_the_legionella_learner(monkeypatch, current) -> 
         extra={}, thermal={"base": {"last_day": newest}} if current else {}
     )
     monkeypatch.setattr(load_models, "learned_days", lambda *a, **k: records)
+    monkeypatch.setattr(load_models, "all_days", lambda *a, **k: [])
     monkeypatch.setattr(load_models, "entry_options", lambda c: {})
     monkeypatch.setattr(load_models, "load_days", lambda *a: [])
     monkeypatch.setattr(load_models, "learn_load_models", lambda *a: {})

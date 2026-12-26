@@ -944,6 +944,10 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
         "heat_pump_quarters": None,
         "element_quarters": None,
         "element_peak_kw": None,
+        "quarters_seen": None,
+        "quarters_above_split": None,
+        "days_seen": None,
+        "element_peak_reason": "no_boiler_series",
         "configured_max_kw": block["configured_max_kw"],
         "measured_max_kw": None,
     }
@@ -954,6 +958,9 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
         "heat_pump_quarters": 30,
         "element_quarters": 4,
         "element_peak_kw": 2.9,
+        "quarters_seen": 120,
+        "quarters_above_split": 4,
+        "days_seen": 2,
     }
     state = coordinator.ems_learned
     coordinator.ems_learned = dataclasses.replace(
@@ -963,6 +970,7 @@ async def test_device_demand_exposes_learned_boiler_power_levels(
     got = payload["learning"]["device_demand"]["boiler_power_levels"]
     assert {k: got[k] for k in levels} == levels
     assert got["measured_max_kw"] == 2.9
+    assert got["element_peak_reason"] == "learned"
     assert got["configured_max_kw"] == block["configured_max_kw"]
     assert "2.9" in got["advice"]
 

@@ -484,3 +484,37 @@ def test_terminal_share_and_breakeven_are_published_with_a_threshold() -> None:
         assert none["plan_terminal_share"] is None
         assert none["plan_terminal_share_explanation"] is None
     json.dumps(out)
+
+
+def test_report_tolerates_a_snapshot_with_every_plan_field_cleared() -> None:
+    snap = SimpleNamespace(
+        active_strategy="native",
+        fallback_reason="no_solver",
+        solve_time_ms=None,
+        plan_horizon_h=None,
+        plan_horizon_steps=None,
+        plan_horizon_limit_reason=None,
+        plan_day2_pv_used=None,
+        plan_net_cost_eur=None,
+        plan_terminal_value_eur=None,
+        plan_terminal_slope_eur_kwh=None,
+        plan_terminal_basis=None,
+        plan_terminal_breakeven_avoided_ac_eur_kwh=None,
+        net_today_eur=0.2,
+        net_month_eur=3.0,
+    )
+    out = insight_report(snap, None, None, trading_gain=0.59)
+    for key in (
+        "solve_time_ms",
+        "plan_horizon_h",
+        "plan_net_cost_eur",
+        "plan_terminal_value_eur",
+        "plan_terminal_slope_eur_kwh",
+        "plan_terminal_basis",
+        "plan_terminal_share",
+        "plan_terminal_breakeven_avoided_ac_eur_kwh",
+        "plan_terminal_share_explanation",
+    ):
+        assert out[key] is None, key
+    assert out["fallback_reason"] == "no_solver"
+    json.dumps(out)

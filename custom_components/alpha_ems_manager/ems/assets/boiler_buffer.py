@@ -43,6 +43,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from ...const import (
     BOILER_ABOVE_BAND_DEFAULT_FACTOR,
@@ -54,6 +55,39 @@ from .load import LoadRow, LoadSpec, _finite
 
 WATER_KWH_PER_L_K = 4.186 / 3600.0
 _INF = float("inf")
+
+
+def step_temperature(
+    inputs: Any,
+    k: int,
+    temp: float,
+    power_kw: float,
+    step_hours: float | None = None,
+    learned: bool = True,
+) -> float:
+    """Tank temperature after step ``k`` at ``power_kw`` (the LP's own formula).
+
+    Shared by ``BoilerBufferLoad`` (LP rows, reachability) and the plan display,
+    so both model the same path. ``inputs`` is any object with the boiler fields
+    (``BoilerBufferLoad`` or the bridge ``BoilerInputs``). Element steps use
+    ``BOILER_ELEMENT_EFFICIENCY``, heat-pump steps the learned rate or the COP.
+    """
+    h = step_hours if step_hours is not None else inputs.step_hours
+    cap = inputs.volume_l * WATER_KWH_PER_L_K
+    amb = inputs.t_amb_c[k]
+    draw_k = inputs.draw_kwh_th[k] / cap
+    elements = inputs.element_steps
+    rate = inputs.heat_kwh_el_per_k
+    by = inputs.legionella_by_step
+    base = temp - inputs.loss_per_step * (temp - amb)
+    if learned and rate is not None and k not in elements and (by is None or k >= by):
+        return base + power_kw * h / rate - draw_k
+    if k in elements:
+        eff = BOILER_ELEMENT_EFFICIENCY
+    else:
+        params = getattr(inputs, "cop_heating_params", DEFAULT_COP_HEATING)
+        eff = cop_heating(amb, params)
+    return base + eff * power_kw * h / cap - draw_k
 
 
 @dataclass(frozen=True)
@@ -185,17 +219,7 @@ class BoilerBufferLoad:
     def _next_temp(
         self, t: int, temp: float, p_el_kw: float, learned: bool = True
     ) -> float:
-        if learned and self._uses_learned_rate(t):
-            heat = p_el_kw * self.step_hours / self.heat_kwh_el_per_k
-            heat_k = heat - self.draw_kwh_th[t] / self.heat_capacity_kwh_per_k
-            return temp - self.loss_per_step * (temp - self.t_amb_c[t]) + heat_k
-        eff = BOILER_ELEMENT_EFFICIENCY if t in self.element_steps else self.cop[t]
-        heat_kwh = eff * p_el_kw * self.step_hours - self.draw_kwh_th[t]
-        return (
-            temp
-            - self.loss_per_step * (temp - self.t_amb_c[t])
-            + heat_kwh / self.heat_capacity_kwh_per_k
-        )
+        return step_temperature(self, t, temp, p_el_kw, learned=learned)
 
     def is_reachable(self) -> bool:
         """Whether full power reaches the legionella target by its step."""

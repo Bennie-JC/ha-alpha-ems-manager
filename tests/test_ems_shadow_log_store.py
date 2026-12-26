@@ -115,3 +115,18 @@ async def test_flushed_on_ha_stop_and_unload_and_removed_with_entry(
     assert len(hass_storage[key]["data"]["rows"]) == 2
     await async_remove_entry(hass, setup_integration)
     assert key not in hass_storage
+
+
+async def test_ev_q_rows_are_pruned_by_the_same_retention(
+    hass: HomeAssistant,
+) -> None:
+    store = await _store(hass)
+    store.put(_row(0, "ev_q"))
+    store.put(_row(0, "boiler"))
+    fresh = 96 * 14 + 1
+    store.put(_row(fresh, "ev_q"))
+    store.put(_row(fresh, "boiler"))
+    assert sorted((r["c"], r["q"]) for r in store.rows) == sorted(
+        (c, _row(fresh, c)["q"]) for c in ("ev_q", "boiler")
+    )
+    assert store.retention_days_effective == 14.0
