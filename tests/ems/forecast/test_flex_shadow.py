@@ -244,3 +244,97 @@ def test_gate_small_negative_resets_without_block():
 def test_gate_sorts_rows_and_custom_thresholds():
     rows = list(reversed(_gate_rows([0.3] * 3)))
     assert fs.shadow_gate(rows, min_days=3)["status"] == "passed"
+
+
+def _prior(day, lp_base, actual):
+    return {"day": day, "lp_base_kwh": lp_base, "actual_base_kwh": actual}
+
+
+def test_ratio_factor_pooled_and_clamped():
+    d = date(2026, 1, 20)
+    rows = [_prior("2026-01-18", 10.0, 6.0), _prior("2026-01-19", 30.0, 24.0)]
+    assert fs.ratio_shadow_factor(rows, d) == pytest.approx(30 / 40)
+    assert fs.ratio_shadow_factor([_prior("2026-01-19", 10.0, 1.0)], d) == 0.5
+    assert fs.ratio_shadow_factor([_prior("2026-01-19", 10.0, 20.0)], d) == 1.0
+
+
+def test_ratio_factor_window_and_strictly_earlier():
+    d = date(2026, 1, 20)
+    rows = [
+        _prior("2026-01-12", 10.0, 1.0),  # 8 days back: outside
+        _prior("2026-01-13", 10.0, 8.0),  # 7 days back: inside
+        _prior("2026-01-20", 10.0, 1.0),  # same day: ignored
+        _prior("2026-01-21", 10.0, 1.0),  # later: ignored
+    ]
+    assert fs.ratio_shadow_factor(rows, d) == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [None, "x", 3, {"day": "bad", "lp_base_kwh": 1, "actual_base_kwh": 1}],
+        [{"day": "2026-01-19"}],
+        [_prior("2026-01-19", 0.0, 5.0)],
+        [_prior("2026-01-19", float("nan"), 5.0)],
+        [_prior("2026-01-19", True, 5.0)],
+    ],
+)
+def test_ratio_factor_unusable_input_is_one(rows):
+    assert fs.ratio_shadow_factor(rows, date(2026, 1, 20)) == 1.0
+    assert fs.ratio_shadow_factor(None, date(2026, 1, 20)) == 1.0
+
+
+def test_ratio_factor_gap_in_days_still_pools():
+    rows = [_prior("2026-01-14", 10.0, 7.0), _prior("2026-01-19", 10.0, 7.0)]
+    assert fs.ratio_shadow_factor(rows, date(2026, 1, 20)) == pytest.approx(0.7)
+
+
+def test_shadow_day_row_keeps_old_keys_and_adds_ratio_fields():
+    old = fs.shadow_day_row(_align(), [])
+    row = fs.shadow_day_row(_align(), [], [_prior("2026-01-19", 16.0, 12.0)])
+    for k in ("day", "factor", "lp_kwh", "shadow_kwh", "target_kwh"):
+        assert row[k] == old[k]
+    assert row["improvement_kwh"] == old["improvement_kwh"]
+    assert row["addback_kwh"] == 4.0
+    assert row["actual_base_kwh"] == 14.0
+    assert row["lp_base_kwh"] == 16.0
+    assert row["ratio_factor"] == 0.75
+    assert row["ratio_shadow_kwh"] == 16.0
+    assert old["ratio_factor"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("day", "kind"),
+    [
+        ("2026-01-23", "workday"),
+        ("2026-01-24", "weekend"),
+        ("2026-01-25", "weekend"),
+        ("2026-01-26", "workday"),
+    ],
+)
+def test_shadow_day_row_day_type(day, kind):
+    assert fs.shadow_day_row(_align(day=day), [])["day_type"] == kind
+
+
+def test_ratio_shadow_beats_lp_from_second_day_while_factor_stays_one():
+    rows: list = []
+    for i in range(5):
+        day = (date(2026, 1, 10) + timedelta(days=i)).isoformat()
+        # LP over-forecasts base by 40 %: lp base 14, actual base 10, addback 2
+        r = fs.shadow_day_row(
+            {
+                "day": day,
+                "lp_load_kwh": 16.0,
+                "addback_kwh": 2.0,
+                "actual_base_kwh": 10.0,
+            },
+            [],
+            rows,
+        )
+        rows.append(r)
+        assert r["factor"] == 1.0
+        if i >= 1:
+            assert abs(r["ratio_shadow_kwh"] - r["target_kwh"]) < abs(
+                r["lp_kwh"] - r["target_kwh"]
+            )
