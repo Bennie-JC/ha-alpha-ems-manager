@@ -1024,7 +1024,10 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
 
     ``reason`` is exactly one of planning_off, invalid_options,
     no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
-    zero_rows and planned. The numeric fields are ``None`` unless planned.
+    zero_rows and planned. ``boiler_dropped`` is true when the plan was solved
+    without the boiler after an infeasible LP (``boiler_dropped_reason`` is then
+    ``boiler_infeasible``; ``reason`` stays ``solver_failed``). The numeric fields are
+    ``None`` unless planned.
     """
     state = boiler_planning_state(coordinator, entry_options(coordinator))
     runner = getattr(coordinator, "ems_shadow", None)
@@ -1055,6 +1058,8 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "last_quarter": summary.get("last_quarter") if planned else None,
         "planned_kwh": summary.get("planned_kwh") if planned else None,
         "solver_status": summary.get("solver_status"),
+        "boiler_dropped": summary.get("boiler_dropped") is True,
+        "boiler_dropped_reason": summary.get("boiler_dropped_reason"),
         "settlement_7d": _boiler_settlement_7d(coordinator),
         "draw_profile": boiler_draw_profile_summary(),
     }
