@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pytest
@@ -83,3 +84,44 @@ def test_shadow_joint_report_shows_per_load_costs(plan):
 
 def test_shadow_joint_report_without_allocation_is_none():
     assert shadow_joint_block(sj.ShadowJointResult(status="ok"))["per_load_eur"] is None
+
+
+def _slack_plan(start_c: float):
+    """Boiler above ``t_max`` (60 C) at the start: the slack penalty binds."""
+    boiler = dataclasses.replace(_boiler(), start_temp_c=start_c, t_max_c=60.0)
+    return solve_plan(_problem([boiler], import_price=[0.30] * N, pv_kwh=[0.0] * N))
+
+
+@pytest.fixture(scope="module")
+def slack_plan():
+    return _slack_plan(61.0)
+
+
+def test_slack_penalty_stays_out_of_boiler_and_house(slack_plan):
+    b = slack_plan.breakdown
+    assert b.per_load_eur["boiler"] < 5.0
+    assert b.per_load_eur["house"] > -1.0
+    assert sum(b.per_load_eur.values()) == pytest.approx(b.total_eur, abs=1e-6)
+
+
+def test_slack_penalty_is_reported_apart(slack_plan):
+    b = slack_plan.breakdown
+    assert b.penalty_eur > 100.0
+    assert slack_plan.to_dict()["breakdown"]["penalty_eur"] == b.penalty_eur
+    assert b.total_eur == pytest.approx(
+        b.import_eur
+        + b.export_eur
+        + b.wear_eur
+        + b.margin_eur
+        + b.terminal_eur
+        + b.spill_penalty_eur
+    )
+    res = sj.from_plan(slack_plan, 0.25)
+    assert res.penalty_eur == b.penalty_eur
+    assert shadow_joint_block(res)["penalty_eur"] == pytest.approx(b.penalty_eur)
+
+
+def test_no_slack_gives_exactly_zero_penalty():
+    plan = _slack_plan(55.0)
+    assert plan.breakdown.penalty_eur == 0.0
+    assert "penalty_eur" not in plan.to_dict()["breakdown"]

@@ -40,6 +40,7 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Vermogenslimieten | `ev_power_min_w`, `ev_power_max_w` | Laagste en hoogste laadvermogen dat de lader accepteert. |
 | Fasen | `ev_phases` | Eén of drie fasen (standaard 1). |
 | Laadrendement | `ev_charge_efficiency` | Deel van de netenergie dat de accu bereikt (standaard 0,9). |
+| Sessie-energiesensor | `ev_energy_added_entity` | Optionele sensor met de energie van de huidige laadsessie in kWh, bijvoorbeeld de eigen sessie-energiesensor van de lader. Het moet een teller per sessie zijn die aan het begin van elke sessie op nul terugvalt: een levenslang totaal werkt niet met de SoC-schatting. De gebruikte entiteit staat als `soc_energy_entity` in de `ev_shadow`-diagnostiek (`None` als niet ingesteld). |
 | Netimportlimiet | `ev_grid_import_limit_kw` | Optioneel plafond voor het hele huis; het plan blijft eronder. |
 | Minimumdoel bij onbekend laadniveau | `ev_unknown_soc_min_target` | Optioneel, standaard uit. Zie hieronder. |
 | Wachttijd op vers laadniveau | `ev_unknown_soc_wait_min` | Minuten na aansluiten voordat de terugval hieronder geldt (standaard 30). |
@@ -139,6 +140,16 @@ tonen en wijzigen dezelfde opties als het EV-optieformulier (`ev_target_soc` en
 het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Formulier
 en entiteiten delen één opgeslagen waarde: de laatste schrijfactie wint.
 
+Het doel dat het plan gebruikt volgt deze volgorde: (1) `ev_target_soc` als
+`ev_target_soc_override` aan staat, (2) de eigen laadlimiet van de auto als die leesbaar is,
+(3) `ev_target_soc`. Het resultaat wordt daarna begrensd door `ev_charge_limit`. Wijkt de
+limiet van de auto meer dan 0,5 punt af van dat einddoel, dan tonen de `ev_status`-attributen
+en de `ev_shadow`-diagnostiek `car_limit_pct`, `planned_target_pct`, `target_mismatch` en
+`target_mismatch_reason` (`car_limit_above_plan` of `car_limit_below_plan`). In schaduwmodus
+bepaalt het eigen schema van de lader wanneer de auto stopt, dus bij `car_limit_above_plan`
+kan de auto verder laden dan het plan; `shadow_note` meldt dan `shadow_car_may_exceed_target`.
+Dit is alleen-lezen en verandert niets aan wat er wordt geschreven.
+
 ---
 
 ## Samenhang met stroomstoringen
@@ -169,6 +180,30 @@ toont de sensor alleen het plan en doet hij geen serviceaanroep. Hij is nooit on
 toont `not_configured` zolang plannen uit staat en `no_plan` zolang plannen aan staat maar
 er nog geen plan is (de eerste ronde na een herstart, of een mislukte EV-planronde).
 
+Twee leeftijden beschrijven hoe vers de SoC van de auto is. `soc_age_min` is de leeftijd van de
+meting: die komt van de eigen leeftijdsentiteit van de auto (`ev_soc_age_entity`) als die is
+ingesteld en bruikbaar is, anders van de `last_changed` van de SoC-entiteit (`soc_age_source`
+zegt welke). De leeftijdsentiteit van de auto geeft aan wanneer de auto voor het laatst wakker
+was, niet wanneer de SoC-waarde voor het laatst veranderde. `soc_unchanged_min` is altijd het
+aantal minuten sinds de `last_changed` van de SoC-entiteit, zodat een bevroren SoC zichtbaar
+blijft terwijl de auto een verse leeftijd meldt; het is `None` als dat onbekend is. Het is een
+attribuut van `ev_status` en een sleutel van het `ev_shadow`-diagnostiekblok.
+
+**Bevroren SoC.** Sommige auto's blijven de oude SoC melden terwijl ze laden. Als een sessie
+loopt (`running_since` gezet, laadt nu), de SoC-entiteit voor de start van de sessie voor het
+laatst veranderde, er minstens 10 minuten voorbij zijn en de energieteller van de lader voor deze
+sessie minstens 0,5 kWh toont, gebruikt het plan een schatting: de SoC plus de tellerenergie
+gedeeld door de net-kWh per SoC-punt (accugrootte en rendement), begrensd op 100 %. De oude SoC
+mag ook ouder zijn dan `ev_soc_max_age_min`; zonder lopende sessie blijft zo'n SoC `soc_stale`.
+Een onwaarschijnlijke of niet beschikbare SoC wordt nooit geschat. De schatting bevat de
+sessie-energie al, dus de sinds de meting geleverde energie wordt in die cyclus niet nogmaals
+afgetrokken. `soc_source` is `measured`, `estimated_from_session` of `None` als de SoC onbekend
+is; `soc_reason` zegt waarom de SoC niet wordt gebruikt of waarom er geen schatting kwam.
+`soc_age_source` beschrijft nog steeds de gemeten meting. De teller telt alleen mee als zijn
+`last_changed` niet meer dan 60 seconden voor `running_since` ligt (anders bevat hij nog de vorige
+sessie), en een daling van meer dan 0,5 kWh binnen één sessie is een tellerreset die de schatting
+voor die sessie uitzet. Dit is alleen planinvoer: er wordt niets naar de auto of lader geschreven.
+
 De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaarten staan op de
 [dashboardpagina](dashboard.md).
 
@@ -179,7 +214,7 @@ De andere EV-plansensoren zijn onbekend zolang plannen uit staat. Voorbeeldkaart
 - **Verouderde of vreemde metingen.** Een meting ouder dan 30 minuten, een onmogelijke waarde
   of een niet-beschikbare entiteit wordt niet vertrouwd; het plan meldt de reden in plaats van
   te gokken.
-- **Herstart.** Het EV-schaduwplan wordt opgeslagen en na een herstart van Home Assistant teruggezet, zodat `planned_start` en `expected_end` niet verschuiven. Het teruggezette plan blijft staan zolang de auto aangesloten blijft en er niets verandert. Het vervalt bij loskoppelen, een andere vertrektijd, andere laderlimieten of rendement, of een energiebehoefte die meer dan 1,5 kWh afwijkt; een gewijzigde prijsreeks herplant zoals gewoonlijk.
+- **Herstart.** Het EV-schaduwplan wordt opgeslagen en na een herstart van Home Assistant teruggezet, zodat `planned_start` en `expected_end` niet verschuiven. Het teruggezette plan blijft staan zolang de auto aangesloten blijft en er niets verandert. Het vervalt bij loskoppelen, een andere vertrektijd, andere laderlimieten of rendement, of een gepland doel dat meer dan 0,5 procentpunt verschuift (een SoC-stap van de auto alleen laat het plan staan; is het doel onbekend, dan moet de energiebehoefte binnen 1,5 kWh blijven); een behoefte die meer dan 0,5 kWh verschoof herplant het plan na het terugzetten. De uitkomst staat als `plan_restore` in het `ev_shadow`-blok; een gewijzigde prijsreeks herplant zoals gewoonlijk. De lopende sessie (start en geleverde energieteller) wordt ook opgeslagen (hoogstens elke 5 minuten, of als de energie 0,5 kWh bewoog): na een herstart wordt ze alleen toegepast als de lader nu laadt, de verse statuswijziging later is dan de opgeslagen start en de data hoogstens 15 minuten oud is; dan lopen sessiestart en geleverde energie door. Anders begint de sessie opnieuw. Een opslag met alleen een sessie telt als `empty` voor `plan_restore`.
 - **Conflicten.** Laadt de lader terwijl er geen lading gepland was, of wijzigt iemand hem
   met de hand, dan schrijft Alpha EMS er niet overheen. Na een externe wijziging geeft het 4
   uur voorrang.
@@ -234,7 +269,8 @@ select-entiteit aanroept met een vaste servicetabel; het servicedomein moet geli
 het entiteitsdomein. Zie [Veiligheid en bediening](control-and-safety.md) voor de modi.
 
 Zolang de poort dicht is, legt het `ev_shadow`-blok in de Diagnostiek vast wat er verstuurd zou
-zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`,
+zijn (zie [Diagnostiek](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`,
+`car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` en `counter_delta_reason`.
 De sturingsstatus toont de blokkade `ev.shadow` als de lader toestemming heeft maar de poort dicht is.
 

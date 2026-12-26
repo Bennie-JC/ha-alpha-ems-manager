@@ -26,6 +26,7 @@ from ...const import (
     REASON_PURCHASE_WITHOUT_REASON,
     PurchaseClass,
 )
+from ..emergency_reserve.shortfall import reserve_shortfall_kwh
 from ..tariffs.model import breakeven_later_price
 
 
@@ -85,13 +86,16 @@ def purchase_verdict(
     market: PurchaseMarket | None = None,
     *,
     trading: bool = False,
+    capacity_kwh: float | None = None,
 ) -> PurchaseVerdict:
     """Return the verdict for a grid-charge target.
 
     ``kept_kwh`` is the energy that may be published: the target itself, except
     for a recovery, where a tail beyond the shortfall is trimmed. An unknown or
     non-finite SoC is never recovery. With a ``market`` a non-recovery buy needs
-    the financial inequality; without one the legacy rule applies.
+    the financial inequality; without one the legacy rule applies. With
+    ``capacity_kwh`` a gap inside the shared shortfall tolerance is no recovery;
+    unset keeps the untolerated gap.
     """
     shortfall = 0.0
     if (
@@ -99,7 +103,11 @@ def purchase_verdict(
         and math.isfinite(soc_kwh)
         and math.isfinite(current_floor_kwh)
     ):
-        shortfall = max(0.0, current_floor_kwh - soc_kwh)
+        shortfall = (
+            max(0.0, current_floor_kwh - soc_kwh)
+            if capacity_kwh is None
+            else reserve_shortfall_kwh(current_floor_kwh, soc_kwh, capacity_kwh)
+        )
         if (
             shortfall > 0
             and not trading
@@ -124,10 +132,16 @@ def classify_purchase(
     market: PurchaseMarket | None = None,
     *,
     trading: bool = False,
+    capacity_kwh: float | None = None,
 ) -> tuple[PurchaseClass, float]:
     """Return ``(class, kept_kwh)``; see :func:`purchase_verdict`."""
     verdict = purchase_verdict(
-        soc_kwh, current_floor_kwh, target_kwh, market, trading=trading
+        soc_kwh,
+        current_floor_kwh,
+        target_kwh,
+        market,
+        trading=trading,
+        capacity_kwh=capacity_kwh,
     )
     return verdict.purchase_class, verdict.kept_kwh
 

@@ -320,3 +320,47 @@ def test_recovery_buy_is_planned_for_a_real_shortfall():
     assert m._recovery_open(p)
     assert float(raw.charge_ac_kwh.sum()) > 1e-6
     assert raw.soc_kwh[-1] > 3.95 + 1e-3
+
+
+# --- hard floor: a start gap inside the tolerance forces no charge (#4163) ---
+
+_BIG = BatterySpec(capacity_kwh=20.0, min_soc_frac=0.1, max_soc_frac=0.95)
+
+
+def _hard_floor_plan(soc_pct: float, **kw):
+    p = _problem(
+        battery=_BIG,
+        soc0_kwh=soc_pct / 100.0 * 20.0,
+        emergency_floor_frac=(0.41,) * N,
+        allow_grid_charging=True,
+        grid_charge_write_path=True,
+        load_kwh=[0.0] * N,
+        import_price=[0.4, 0.4, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4],
+        export_price=[0.05] * N,
+        **kw,
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    return p, raw
+
+
+@pytest.mark.parametrize("block", [False, True])
+def test_hard_floor_inside_tolerance_forces_no_step0_charge(block):
+    _, raw = _hard_floor_plan(40.4, block_arbitrage=block)
+    assert float(raw.charge_ac_kwh[0]) < 1e-9
+    assert float(raw.charge_ac_kwh.max()) < 1e-9
+
+
+def test_hard_floor_real_gap_is_still_recovered():
+    # 2 points under the floor (0.4 kWh): outside the tolerance, full recovery.
+    _, raw = _hard_floor_plan(39.0, block_arbitrage=False)
+    assert float(raw.charge_ac_kwh.sum()) > 0.4 - 1e-6
+    assert raw.soc_kwh.min() >= 0.0
+    assert raw.soc_kwh[1:].min() >= 0.41 * 20.0 - 1e-6
+
+
+def test_hard_floor_never_below_physical_minimum():
+    lo = _BIG.capacity_kwh * _BIG.min_soc_frac
+    for pct in (40.4, 39.0, 5.0):
+        _, raw = _hard_floor_plan(pct, block_arbitrage=False)
+        assert float(raw.soc_kwh.min()) >= min(lo, pct / 100.0 * 20.0) - 1e-6

@@ -276,6 +276,7 @@ from .const import (
     CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
+    CONF_WRITE_BUDGET_CONSTRAINT,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
@@ -337,6 +338,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
+    DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED,
     DISPATCH_LIMIT_NONE,
@@ -746,6 +748,7 @@ from .ems.outage.publisher import (
 from .ems.outage.state import OutageState
 from .ems.planner.ev_inputs import DEFAULT_MIN_CURRENT_A, charger_power_kw
 from .ems.planner.loop import _quarter_index
+from .ems.planner.write_budget import infeasible_steps
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
 from .ems.prices.types import build_price_day
@@ -1717,6 +1720,40 @@ def _charge_protect_horizon_s(now: datetime) -> float:
     return max(0.0, min(FINANCIAL_CHARGE_PROTECT_HORIZON_S, left - 1e-6))
 
 
+def write_budget_infeasible_steps(
+    coordinator: Any, rows: list[dict[str, Any]], now: datetime
+) -> frozenset[int]:
+    """Plan steps of the holds the write budget cannot carry out (pre-pass input).
+
+    Same inputs as the shadow below (live writer counters, the previous plan
+    benefit and holding figure). No writer: nothing is infeasible to judge.
+    """
+    writer = getattr(coordinator, "backup_reserve", None)
+    if writer is None or not rows:
+        return frozenset()
+    horizon = _charge_protect_horizon_s(now)
+    held = getattr(coordinator, "holding_benefit", None)
+    plan_benefit = getattr(
+        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
+    )
+    used, reasserts, age = writer.write_counters(now.date().isoformat())
+    return infeasible_steps(
+        rows,
+        now,
+        now + timedelta(seconds=horizon),
+        plan_benefit if isinstance(plan_benefit, float) else None,
+        held.get("benefit_eur") if isinstance(held, dict) else None,
+        used,
+        AssessConfig(
+            hold_value_worthy=bool(coordinator.config.hold_value_worthy),
+            day_end_ts=now.timestamp() + horizon,
+            seconds_since_last_write=age,
+            reasserts_used_today=reasserts,
+            now_ts=now.timestamp(),
+        ),
+    )
+
+
 def _shadow_write_feasibility(
     self: Any, rows: list[dict[str, Any]], now: datetime
 ) -> None:
@@ -2164,6 +2201,8 @@ class SourceConfig:
     inverter_guards_reserve: bool = True
     #: Let the hold value count in the worthy-hold rule (default off).
     hold_value_worthy: bool = False
+    #: Forbid the holds the write budget cannot carry out in the LP (default off).
+    write_budget_constraint: bool = False
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -2388,6 +2427,9 @@ class SourceConfig:
             ),
             hold_value_worthy=bool(
                 value(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
+            ),
+            write_budget_constraint=bool(
+                value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),
@@ -4769,6 +4811,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_tracker = ConnectionTracker.from_snapshot(snapshot)
         self._ev_plan_snapshots = (
             await self._ev_session_store.async_load_plan_snapshots()
+        )
+        now = dt_util.now()
+        self._ev_registered_kwh = (
+            await self._ev_session_store.async_load_registered_kwh(now, now.date())
         )
         self._ev_saved_payload = self._ev_payload_key()
         self._start_register_probe()
@@ -11986,7 +12032,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for previous in reversed(self._reserve_decisions):
                 if previous.get("kind") == kind:
                     if all(
-                        previous.get(k) == entry[k]
+                        previous.get(k) == entry.get(k)
                         for k in (
                             "value",
                             "source",
@@ -13233,6 +13279,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # ``last`` moves every cycle and is not worth a write on its own.
             repr({k: v for k, v in self._ev_tracker.snapshot().items() if k != "last"}),
             repr(self._ev_plan_snapshots),
+            tuple(sorted((d, round(v, 2)) for d, v in self._ev_registered_kwh.items())),
         )
 
     def note_ev_plan(self, plan: Mapping[str, Any] | None) -> None:
@@ -13319,6 +13366,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         merged,
                         self._ev_tracker.snapshot(),
                         dict(self._ev_plan_snapshots),
+                        dict(self._ev_registered_kwh),
                     )
                 )
         except Exception:

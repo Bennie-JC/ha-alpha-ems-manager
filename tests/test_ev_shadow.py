@@ -27,6 +27,16 @@ _SHADOW_FIELDS = (
     "write_attempts_blocked",
     "soc_age_min",
     "soc_age_source",
+    "soc_unchanged_min",
+    "soc_source",
+    "soc_reason",
+    "soc_energy_entity",
+    "plan_restore",
+    "car_limit_pct",
+    "planned_target_pct",
+    "target_mismatch",
+    "target_mismatch_reason",
+    "shadow_note",
     "power_cap_source",
     "power_cap_w",
     "window_source",
@@ -115,6 +125,41 @@ def test_no_service_call_over_96_cycles():
     coord.hass.services.async_call.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("stage", "car", "plan", "note", "mismatch", "reason"),
+    [
+        (
+            "shadow",
+            100.0,
+            80.0,
+            "shadow_car_may_exceed_target",
+            True,
+            "car_limit_above_plan",
+        ),
+        ("live", 100.0, 80.0, None, True, "car_limit_above_plan"),
+        ("shadow", 60.0, 80.0, None, True, "car_limit_below_plan"),
+        ("shadow", 80.0, 80.0, None, False, None),
+        ("shadow", None, 80.0, None, False, None),
+    ],
+)
+def test_target_mismatch_and_shadow_note(stage, car, plan, note, mismatch, reason):
+    runner = _coord().ems_shadow
+    runner.ev_plan = ems_runner.EvDevicePlan(
+        EvIntent(True, 3000.0, 4.3, NOW), 3.0, 3000.0, None, 1
+    )
+    runner.ev_view = SimpleNamespace(car_limit_pct=car, planned_target_pct=plan)
+    block = runner.ev_shadow_diagnostics(
+        SimpleNamespace(
+            entry=SimpleNamespace(data={}, options={"ev_control_stage": stage}),
+        )
+    )
+    assert block["car_limit_pct"] == car
+    assert block["planned_target_pct"] == plan
+    assert block["target_mismatch"] is mismatch
+    assert block["target_mismatch_reason"] == reason
+    assert block["shadow_note"] == note
+
+
 def test_planning_off_has_no_shadow_record():
     coord = _coord(options={**OPTS, "ev_planning_enabled": False})
     _run(coord)
@@ -142,6 +187,11 @@ async def test_diagnostics_block_only_when_planning_on(
     # Unknown values are None, never 0.
     assert block["soc_age_min"] is None
     assert block["soc_age_source"] is None
+    assert block["soc_unchanged_min"] is None
+    assert block["soc_source"] is None
+    assert block["soc_reason"] is None
+    assert block["soc_energy_entity"] is None
+    assert block["plan_restore"] is None
     assert block["connected_source"] is None
     assert block["connection_mismatch_s"] is None
     assert block["source_disagreement"] is None
@@ -160,6 +210,10 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     runner.write_attempts_blocked = 4
     runner._ev_soc_age_min = 12.5
     runner._ev_soc_age_source = "car"
+    runner._ev_soc_unchanged_min = 120.0
+    runner._ev_soc_source = "estimated_from_session"
+    runner._ev_soc_reason = "ok"
+    runner._ev_soc_energy_entity = "sensor.wallbox_session_energy"
     runner._ev_connected_source = "ev_state_entity"
     runner.ev_view = SimpleNamespace(expected_cost_eur=1.25)
     block = runner.ev_shadow_diagnostics(
@@ -176,12 +230,28 @@ async def test_diagnostics_shadow_fields_carry_the_runner_state(
     assert block["write_attempts_blocked"] == 4
     assert block["soc_age_min"] == 12.5
     assert block["soc_age_source"] == "car"
+    assert block["soc_unchanged_min"] == 120.0
+    assert block["soc_source"] == "estimated_from_session"
+    assert block["soc_reason"] == "ok"
+    assert block["soc_energy_entity"] == "sensor.wallbox_session_energy"
     assert block["connected_source"] == "ev_state_entity"
     assert block["expected_cost_eur"] == 1.25
     assert block["registered_kwh_today"] == 2.0
     assert block["counter_delta_kwh_today"] is None
     assert block["counter_delta_reason"] == "energy_entity_unset"
     json.dumps(block)
+
+
+def test_soc_energy_entity_follows_the_configured_option() -> None:
+    entity = "sensor.wallbox_session_energy"
+    coord = _coord(options={**OPTS, "ev_energy_added_entity": entity})
+    _run(coord)
+    assert coord.ems_shadow._ev_soc_energy_entity == entity
+    coord.hass.services.async_call.assert_not_called()
+    for unset in (None, ""):
+        coord = _coord(options={**OPTS, "ev_energy_added_entity": unset})
+        _run(coord)
+        assert coord.ems_shadow._ev_soc_energy_entity is None
 
 
 def test_changed_modules_add_no_notification_or_repairs_call() -> None:
@@ -352,6 +422,34 @@ def test_a_session_that_is_not_charging_plans_the_full_need(monkeypatch):
     _run(coord)
     _run(coord, NOW + timedelta(seconds=120))
     assert coord.ems_shadow._ev_spec.required_kwh == pytest.approx(30.0)
+
+
+def test_target_mismatch_reaches_view_and_diagnostics_through_a_runner_round(
+    monkeypatch,
+):
+    coord = _session_coord(monkeypatch, 6.0)
+    options = {
+        **coord.entry.options,
+        "ev_charge_limit_entity": "sensor.car_limit",
+        "ev_charge_limit": 0.7,
+        "ev_control_stage": "shadow",
+    }
+    coord.entry = SimpleNamespace(data={}, options=options)
+    getter = coord.hass.states.get.side_effect
+    limit = SimpleNamespace(state="100", last_changed=NOW)
+    coord.hass.states.get.side_effect = lambda e: (
+        limit if e == "sensor.car_limit" else getter(e)
+    )
+    _run(coord)
+    runner = coord.ems_shadow
+    view = runner._ev_plan_view(coord, NOW)
+    assert view.car_limit_pct == 100.0
+    assert view.planned_target_pct == pytest.approx(70.0)
+    runner.ev_view = view
+    block = runner.ev_shadow_diagnostics(coord)
+    assert block["target_mismatch"] is True
+    assert block["target_mismatch_reason"] == "car_limit_above_plan"
+    assert block["shadow_note"] == "shadow_car_may_exceed_target"
 
 
 def _age_diag(coord):

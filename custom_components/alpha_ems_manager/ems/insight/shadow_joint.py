@@ -83,6 +83,8 @@ class ShadowJointResult:
     #: LP cost per load, the battery and the house remainder (EUR); they add up
     #: to the plan's ``total_eur``. ``None`` when the plan carries none.
     per_load_eur: dict[str, float] | None = None
+    #: Slack penalty of loads (EUR), reported apart from ``per_load_eur``.
+    penalty_eur: float | None = None
     #: Shadow what-if (``surplus_routing``): surplus the battery cannot absorb,
     #: routed boiler first and the car second, and the export left over, to
     #: compare with ``export_kwh``. ``None`` without surplus data. Memory only,
@@ -171,6 +173,7 @@ def from_plan(
         battery_to_car_kwh=b2c[0],
         battery_to_car_quarters=b2c[1],
         per_load_eur=dict(getattr(b, "per_load_eur", None) or {}) or None,
+        penalty_eur=float(getattr(b, "penalty_eur", 0.0) or 0.0) or None,
     )
 
 

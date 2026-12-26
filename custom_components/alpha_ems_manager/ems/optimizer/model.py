@@ -25,6 +25,10 @@ import numpy as np
 from ..assets.battery import BatterySpec
 from ..assets.load import LoadModule
 from ..assets.pv import InverterSpec
+from ..emergency_reserve.shortfall import (  # noqa: F401 (re-export)
+    RECOVERY_SHORTFALL_TOLERANCE_FRAC,
+    reserve_shortfall_kwh,
+)
 from .terminal import TerminalValue
 
 # Single-column blocks, each of length ``steps``, in column order. The
@@ -44,6 +48,9 @@ class SolveTimeout(SolveError):
     """The solver stopped at its time limit without proving optimality."""
 
 
+# ``Problem.no_hold_steps``: energy (kWh) the battery must cover in a step where
+# a hold is forbidden; a token amount, so the step becomes a self-consume step.
+NO_HOLD_MIN_KWH = 0.001
 # Slack for the import >= export check (float noise on derived prices).
 _PRICE_ORDER_TOL = 1e-9
 # Normal recovery mode: length of the window (quarter steps) in which the
@@ -237,6 +244,13 @@ class Problem:
     # builder for the steps where the EV can charge; None (default) adds no row.
     # Only lowers discharge: reserve floors and the inverter cutoff are untouched.
     discharge_house_only_steps: Sequence[bool] | None = None
+    # One flag per step: True forbids a hold there (write-budget pre-pass). The
+    # battery must cover a token part of the house load (``NO_HOLD_MIN_KWH``,
+    # capped at the load), so the quarter is a self-consume quarter. A row on
+    # the discharge only: no cost term, and no floor or cutoff is lowered; a
+    # quarter the battery cannot serve makes the solve infeasible and the
+    # caller keeps its first plan. None (default) adds no row.
+    no_hold_steps: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +295,9 @@ class RawSolution:
     # LP cost per load name plus "battery" (EUR); empty without loads. See
     # ``_per_load_costs`` for the allocation rule.
     per_load_eur: dict[str, float] = field(default_factory=dict)
+    # Summed slack penalty (EUR) of the columns loads report as penalty columns;
+    # kept out of ``per_load_eur`` and of the total (reporting only).
+    penalty_eur: float = 0.0
     # Unmet soft comfort energy (kWh) per load name; empty without requirements.
     comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
 
@@ -377,13 +394,6 @@ def _grid_charging(problem: Problem, t: int) -> bool:
     return not _blocked(problem, t) or _recovery_open(problem)
 
 
-# Fraction of capacity below the rounded recovery floor that is not treated as a
-# shortfall. The write floor is rounded up (plus one point) while the device
-# stops slightly above the nominal reserve, so a sub-point gap is rounding, not
-# a real shortfall. A larger gap is still recovered in full.
-RECOVERY_SHORTFALL_TOLERANCE_FRAC = 0.01
-
-
 def recovery_shortfall_kwh(problem: Problem) -> float:
     """Reserve shortfall (kWh) at step 0 that grid charging may recover.
 
@@ -410,10 +420,7 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     measured = problem.recovery_soc0_kwh
     if measured is not None and math.isfinite(measured):
         soc = min(soc, float(measured))
-    gap = want - soc
-    if gap <= RECOVERY_SHORTFALL_TOLERANCE_FRAC * cap:
-        return 0.0
-    return gap
+    return reserve_shortfall_kwh(want, soc, cap)
 
 
 def _recovery_step_room(
@@ -561,7 +568,9 @@ def _applied_floors(
     Conservative forward pass: ``reach[0]`` is the start SoC and
     ``reach[t+1]`` adds the most DC energy step ``t`` can charge (the column
     upper bounds the model uses, PV-limited when grid charging is off).
-    The floor of step ``t`` is ``max(physical, min(floor, reach[t]))``.
+    The floor of step ``t`` is ``max(physical, min(floor, reach[t]))``. A floor
+    above the start SoC by no more than the shared shortfall tolerance is held
+    at the start SoC, so a sub-tolerance gap forces no charge.
     """
     frac = problem.emergency_floor_frac
     if frac is None or not any(f > 0 for f in frac):
@@ -577,10 +586,15 @@ def _applied_floors(
     )
     pv_only = problem.pv_only_charge
     reach = float(problem.soc0_kwh)
+    soc0 = reach
     out: list[float] = []
     capped = False
     for t in range(problem.steps):
         want = min(max(float(frac[t]), 0.0) * b.capacity_kwh, hi)
+        if want > soc0 and reserve_shortfall_kwh(want, soc0, b.capacity_kwh) == 0.0:
+            # A start gap inside the shared shortfall tolerance is rounding,
+            # not a shortfall: do not force a charge to close it.
+            want = soc0
         applied = max(lo, min(want, reach))
         capped = capped or applied < want - 1e-9
         out.append(applied)
@@ -783,6 +797,33 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     }
 
 
+def _penalty_offsets(load: LoadModule, n_cols: int) -> list[int]:
+    """Column offsets within ``load`` that it reports as penalty columns."""
+    fn = getattr(load, "penalty_columns", None)
+    if fn is None:
+        return []
+    return [int(c) for c in fn(load.steps) if 0 <= int(c) < n_cols]
+
+
+def _non_penalty_offsets(load: LoadModule, n_cols: int) -> np.ndarray:
+    pen = set(_penalty_offsets(load, n_cols))
+    return np.asarray([c for c in range(n_cols) if c not in pen], dtype=int)
+
+
+def _penalty_total(
+    problem: Problem, idx: dict, x: np.ndarray, cost: np.ndarray
+) -> float:
+    """Summed slack penalty (EUR) over the penalty columns of every load."""
+    total = 0.0
+    for load in problem.loads:
+        cols = idx[_load_key(load)]
+        pen = _penalty_offsets(load, len(cols))
+        if pen:
+            sel = cols[pen]
+            total += float(cost[sel] @ x[sel])
+    return total
+
+
 def _per_load_costs(
     problem: Problem,
     idx: dict,
@@ -817,7 +858,8 @@ def _per_load_costs(
         draw = np.maximum(
             np.asarray(load.contribution_kwh(list(x[cols])), dtype=float), 0.0
         )
-        out[load.spec.name] = float(cost[cols] @ x[cols]) + share(draw)
+        keep = _non_penalty_offsets(load, len(cols))
+        out[load.spec.name] = float(cost[cols[keep]] @ x[cols[keep]]) + share(draw)
     for k, req in enumerate(problem.comfort):
         if req.load in out:
             out[req.load] += float(req.slack_eur_per_kwh * x[idx["comfort_slack"][k]])
@@ -1065,6 +1107,19 @@ def build_and_solve(
             h.addRow(
                 -inf, max(float(load[t]), 0.0), len(dcols), dcols, [1.0] * len(dcols)
             )
+        if (
+            problem.no_hold_steps is not None
+            and t < len(problem.no_hold_steps)
+            and problem.no_hold_steps[t]
+            and load[t] > 0.0
+        ):
+            h.addRow(
+                min(float(load[t]), NO_HOLD_MIN_KWH),
+                inf,
+                len(dcols),
+                dcols,
+                [1.0] * len(dcols),
+            )
         if problem.hurdle_eur_kwh > 0 or not step_grid_ok[t] or flagged[t] or recovery:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
@@ -1270,6 +1325,7 @@ def build_and_solve(
         forced_spill_kwh=x[idx["spill"]],
         term_values={k: float(v @ x) for k, v in terms.items()},
         per_load_eur=_per_load_costs(problem, idx, x, terms, cost),
+        penalty_eur=_penalty_total(problem, idx, x, cost),
         simultaneous_steps=tuple(int(i) for i in np.flatnonzero(both)),
         soc_balance_dual=np.asarray(h.getSolution().row_dual, dtype=float)[soc_rows],
         load_kw={

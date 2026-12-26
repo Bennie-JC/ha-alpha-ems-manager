@@ -21,6 +21,8 @@ REPLAN_NEED_KWH = 0.5
 
 #: Largest energy-need difference (kWh) at which a stored EV plan is restored.
 EV_PLAN_RESTORE_NEED_TOLERANCE_KWH = 1.5
+#: Largest planned-target move (percentage points) a stored plan survives.
+EV_PLAN_RESTORE_TARGET_TOLERANCE_PCT = 0.5
 
 STATE_HOLD = "hold"
 STATE_START = "start"

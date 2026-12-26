@@ -312,6 +312,10 @@ class BoilerBufferLoad:
             [0.0] * (2 * n + 1) + [self.slack_penalty_eur_per_c] * (n + 1) + [0.0] * n
         )
 
+    def penalty_columns(self, n: int) -> list[int]:
+        """Column offsets of the slack columns (reported apart from the cost)."""
+        return [self._slack(n, t) for t in range(n + 1)]
+
     def price_costs(self, n: int, import_price: Sequence[float]) -> list[float]:
         """EUR per K above the band per step: ``factor * el_kwh_per_k * price``."""
         out = [0.0] * (3 * n + 2) + [0.0] * n
