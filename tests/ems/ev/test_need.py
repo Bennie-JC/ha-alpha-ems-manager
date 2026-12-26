@@ -22,11 +22,14 @@ def test_soc_at_or_above_target_is_zero(soc):
     assert n.reason == c.REASON_ALREADY_AT_TARGET
 
 
-def test_target_capped_at_charge_limit():
-    n = required_energy_kwh(
-        soc=0.5, target_soc=1.0, battery_kwh=50, charge_limit=0.9, efficiency=1.0
-    )
-    assert n.kwh == pytest.approx(20.0)
+def test_target_is_not_capped_by_any_limit():
+    n = required_energy_kwh(soc=0.5, target_soc=1.0, battery_kwh=50, efficiency=1.0)
+    assert n.kwh == pytest.approx(25.0)
+
+
+def test_charge_limit_is_no_longer_an_input():
+    with pytest.raises(TypeError):
+        required_energy_kwh(soc=0.5, target_soc=1.0, battery_kwh=50, charge_limit=0.9)
 
 
 def test_manual_kwh_without_soc():
@@ -60,11 +63,9 @@ BAD = [float("nan"), float("inf"), -1.0, True, "x", None]
 
 
 @pytest.mark.parametrize("bad", BAD)
-@pytest.mark.parametrize(
-    "field", ["soc", "target_soc", "battery_kwh", "charge_limit", "efficiency"]
-)
+@pytest.mark.parametrize("field", ["soc", "target_soc", "battery_kwh", "efficiency"])
 def test_bad_soc_inputs_give_zero(bad, field):
-    kw = {"soc": 0.3, "target_soc": 0.8, "battery_kwh": 60.0, "charge_limit": 1.0}
+    kw = {"soc": 0.3, "target_soc": 0.8, "battery_kwh": 60.0}
     kw[field] = bad
     n = required_energy_kwh(**kw)
     if bad is None and field in ("soc",):
@@ -106,11 +107,9 @@ def test_learned_kwh_per_pct_replaces_the_model():
     assert n.kwh == pytest.approx(60 * 0.977)
 
 
-def test_learned_kwh_per_pct_respects_charge_limit_and_target():
-    n = required_energy_kwh(
-        soc=0.5, target_soc=1.0, charge_limit=0.9, battery_kwh=95, kwh_per_pct=1.0
-    )
-    assert n.kwh == pytest.approx(40.0)
+def test_learned_kwh_per_pct_uses_the_target_uncapped():
+    n = required_energy_kwh(soc=0.5, target_soc=1.0, battery_kwh=95, kwh_per_pct=1.0)
+    assert n.kwh == pytest.approx(50.0)
     done = required_energy_kwh(soc=0.85, target_soc=0.8, kwh_per_pct=1.0)
     assert (done.kwh, done.reason) == (0.0, c.REASON_ALREADY_AT_TARGET)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -10,6 +11,8 @@ from typing import Any
 import pytest
 
 from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+    battery_discharged_during_ev,
+    ev_discharge_quarters,
     execution_entry,
     history_entry,
     merge_quarter,
@@ -244,6 +247,9 @@ HISTORY_FIELDS = {
     "over_limit_charge_kwh",
     "peak_w",
     "over_limit_reason",
+    "ev_charger_kw",
+    "ev_charger_kwh",
+    "ev_charger_reason",
 }
 
 
@@ -790,3 +796,78 @@ def test_history_entry_carries_the_over_limit_fields() -> None:
     )
     assert set(row) >= OVER_LIMIT_KEYS
     assert row["over_limit_samples"] == 1 and row["peak_w"] == 11150.0
+
+
+def test_history_entry_stores_charger_power_when_sampled() -> None:
+    row = history_entry(_trace(ev_charger_kw=7.0, ev_charger_kwh=1.75))
+    assert row["ev_charger_kw"] == 7.0
+    assert row["ev_charger_kwh"] == 1.75
+    assert row["ev_charger_reason"] is None
+
+
+def test_history_entry_without_charger_samples_is_null_with_reason_never_zero() -> None:
+    row = history_entry(_trace())
+    assert row["ev_charger_kw"] is None and row["ev_charger_kwh"] is None
+    assert row["ev_charger_reason"]
+    gap = no_trace_history_entry(T0)
+    assert gap["ev_charger_kw"] is None and gap["ev_charger_kwh"] is None
+    assert gap["ev_charger_reason"]
+
+
+def test_real_trace_close_feeds_history_entry_and_helper() -> None:
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+    )
+
+    tracker = PlanExecutionTrace()
+    tracker.plan(T0, -0.5)
+    for m in range(15):
+        now = T0 + timedelta(minutes=m)
+        tracker.ev_sample(now, 7.0 if m % 2 else 5.0)
+        tracker.sample(now, 0.0, 2000.0)
+    # A reading of the next quarter before the sample that closes this one.
+    tracker.ev_sample(T0 + timedelta(minutes=15), 11.0)
+    closed = tracker.sample(T0 + timedelta(minutes=15), 0.0, 2000.0)
+    assert closed is not None
+    assert closed.ev_charger_kw == pytest.approx(6.0, abs=0.1)
+    assert closed.ev_charger_kwh == pytest.approx(closed.ev_charger_kw * 0.25)
+    row = history_entry(replace(closed, measured_battery_kwh=-0.5))
+    assert row["ev_charger_reason"] is None
+    assert battery_discharged_during_ev(row)
+    clean = history_entry(replace(closed, measured_battery_kwh=0.1))
+    assert not battery_discharged_during_ev(clean)
+    assert ev_discharge_quarters([row, clean]) == [row["quarter_start"]]
+
+
+def test_unsampled_quarter_of_real_tracker_has_reason() -> None:
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        PlanExecutionTrace,
+    )
+
+    tracker = PlanExecutionTrace()
+    tracker.plan(T0, 0.1)
+    tracker.ev_sample(T0, None)
+    tracker.sample(T0, 1000.0, 0.0)
+    closed = tracker.sample(T0 + timedelta(minutes=15), 1000.0, 0.0)
+    row = history_entry(closed)
+    assert row["ev_charger_kw"] is None and row["ev_charger_kwh"] is None
+    assert row["ev_charger_reason"] == "no_samples"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {},
+        {"quarter_start": "x", "measured_battery_kwh": -1.0},
+        {"ev_charger_kw": None, "measured_battery_kwh": -1.0},
+        {"ev_charger_kw": 7.0, "measured_battery_kwh": None},
+        {"ev_charger_kw": 7.0, "measured_battery_kwh": 0.0},
+        {"ev_charger_kw": 0.0, "measured_battery_kwh": -1.0},
+    ],
+)
+def test_helper_passes_clean_and_old_format_rows(row) -> None:
+    assert battery_discharged_during_ev(row) is False
