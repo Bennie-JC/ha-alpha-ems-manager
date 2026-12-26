@@ -311,7 +311,7 @@ from .ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.decision_row import append_hold
+from .ems.insight.decision_row import append_hold, replace_hold
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
     MAX_STATE_CHARS,
@@ -347,9 +347,16 @@ from .ems.insight.evidence_sections import (
     quarter_key,
 )
 from .ems.insight.explain import Action, holding_benefit_explanation
-from .ems.insight.hold_settlement import HoldDecision, encode_settlement, settle_hold
+from .ems.insight.hold_settlement import (
+    HoldDecision,
+    HoldSettlement,
+    encode_settlement,
+    settle_hold,
+    with_leak,
+)
 from .ems.insight.plan_execution import (
     ACTION_NATIVE,
+    REASON_WINDOW_UNRESOLVED,
     STEERING_LP,
     STEERING_OWN_MODE,
     STEERING_RECOVERY_GATE,
@@ -3411,6 +3418,10 @@ def apply_strategy(
 _QUARTER = timedelta(minutes=15)
 #: Bound on closed quarters awaiting the flow meter (a few refreshes' worth).
 _PENDING_KEEP = 8
+#: Closed holds kept waiting for their last window quarter, and the age (after
+#: the end quarter) at which such a record is dropped.
+HOLD_PENDING_MAX = 4
+HOLD_PENDING_MAX_AGE = 4 * _QUARTER
 
 
 def _measured_soc_kwh(coordinator: Any) -> float | None:
@@ -4713,6 +4724,9 @@ class ShadowRunner:
 
     #: The hold in progress (start quarter, day, SoC, DC kWh) or ``None``.
     _hold_open: dict[str, Any] | None = None
+    #: Closed holds whose last window quarter was not resolved yet (memory only;
+    #: lost on restart, the stored entry then keeps ``window_unresolved``).
+    _hold_pending: list[dict[str, Any]] | None = None
 
     def _track_hold(
         self, coordinator: Any, problem: Any, action: Any, now: datetime | None
@@ -4724,6 +4738,7 @@ class ShadowRunner:
         """
         try:
             base = dt_util.utcnow() if now is None else now
+            self._hold_resolve_pending(coordinator, base)
             if action is Action.HOLD:
                 self._hold_capture(coordinator, problem, base)
             elif self._hold_open is not None:
@@ -4768,15 +4783,89 @@ class ShadowRunner:
             opened["wear"],
             getattr(config, "battery_round_trip_efficiency_percent", None),
         )
+        export = self._hold_export_prices(coordinator, prices)
+        settlement = self._hold_with_leak(
+            settlement, decision.start_quarter, decision.end_quarter, export
+        )
         self._hold_write(coordinator, opened["day"], encode_settlement(settlement))
+        if (
+            settlement.leak_reason == REASON_WINDOW_UNRESOLVED
+            and decision.end_quarter > decision.start_quarter
+        ):
+            pending = [*(self._hold_pending or ())][-(HOLD_PENDING_MAX - 1) :]
+            pending.append(
+                {
+                    "day": opened["day"],
+                    "settlement": settlement,
+                    "prices": export,
+                }
+            )
+            self._hold_pending = pending
 
     @staticmethod
-    def _hold_write(coordinator: Any, day: str, entry: dict[str, Any]) -> None:
+    def _hold_export_prices(coordinator: Any, prices: dict[str, Any]) -> dict[str, Any]:
+        """Export price per quarter keyed by the UTC ISO start of the quarter."""
+        return {
+            datetime.fromisoformat(k).astimezone(UTC).isoformat(): v
+            for k, v in prices.items()
+        }
+
+    def _hold_with_leak(
+        self,
+        settlement: HoldSettlement,
+        start: str,
+        end: str,
+        export: dict[str, Any],
+    ) -> HoldSettlement:
+        window = self.plan_execution.window_leak(start, end)
+        if not window.complete:
+            return with_leak(settlement, None, export, window.reason)
+        return with_leak(settlement, window.quarters, export)
+
+    def _hold_resolve_pending(self, coordinator: Any, now: datetime) -> None:
+        """Fill the leak of closed holds whose window has resolved since."""
+        if not self._hold_pending:
+            return
+        current = _quarter_floor(now)
+        keep: list[dict[str, Any]] = []
+        for record in self._hold_pending:
+            settlement = record["settlement"]
+            d = settlement.decision
+            window = self.plan_execution.window_leak(d.start_quarter, d.end_quarter)
+            if window.complete:
+                export = {
+                    **record["prices"],
+                    **self._hold_export_prices(
+                        coordinator,
+                        {
+                            start.isoformat(): exp
+                            for start, (_i, exp) in self._quarter_prices(
+                                coordinator
+                            ).items()
+                        },
+                    ),
+                }
+                filled = with_leak(settlement, window.quarters, export)
+                self._hold_write(
+                    coordinator, record["day"], encode_settlement(filled), True
+                )
+                continue
+            end = datetime.fromisoformat(d.end_quarter)
+            if current - end > HOLD_PENDING_MAX_AGE:
+                continue  # stays stored as window_unresolved
+            keep.append(record)
+        self._hold_pending = keep
+
+    @staticmethod
+    def _hold_write(
+        coordinator: Any, day: str, entry: dict[str, Any], replace: bool = False
+    ) -> None:
         store = getattr(coordinator, "decision_day_store", None)
         if store is None:
             return
         row = store.get_row(day) or {}
-        store.put_holds(day, append_hold(row.get("holds"), entry))
+        merge = replace_hold if replace else append_hold
+        store.put_holds(day, merge(row.get("holds"), entry))
 
     def _set_decision_explanation(
         self,

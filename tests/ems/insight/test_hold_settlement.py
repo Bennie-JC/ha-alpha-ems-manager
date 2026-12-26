@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager.ems.insight.hold_settlement import (
     decode_settlement,
     encode_settlement,
     settle_hold,
+    with_leak,
 )
 
 PKG = Path(hs.__file__).parents[2]  # custom_components/alpha_ems_manager
@@ -84,6 +85,58 @@ def test_round_trip_and_unknown_schema():
     assert decode_settlement(encode_settlement(bad)) == bad
     assert decode_settlement({**raw, "schema": hs.SCHEMA + 1}) is None
     assert decode_settlement("nope") is None
+
+
+def test_encoded_settlement_is_schema_2_with_the_price_comparison_basis():
+    raw = encode_settlement(settle_hold(_decision(), {"q1": 0.1, "q2": 0.3}, WEAR, RT))
+    assert raw["schema"] == 2 == hs.SCHEMA
+    assert raw["basis"] == "price_comparison"
+    assert raw["leak_kwh"] is None and raw["leak_eur_indicative"] is None
+
+
+def test_schema_1_decodes_with_the_leak_fields_none_and_schema_3_is_rejected():
+    s = settle_hold(_decision(), {"q1": 0.10, "q2": 0.30}, WEAR, RT)
+    old = {k: v for k, v in encode_settlement(s).items() if k in hs.FIELDS[:10]}
+    old["schema"] = 1
+    old.update(leak_kwh=9.0, leak_eur_indicative=9.0, leak_reason="x")
+    got = decode_settlement(old)
+    assert got == s
+    assert (got.leak_kwh, got.leak_eur_indicative, got.leak_reason) == (None,) * 3
+    assert decode_settlement({**old, "schema": 3}) is None
+
+
+def test_leak_round_trip_and_valuation_at_the_export_price_of_each_quarter():
+    s = settle_hold(_decision(), {"q1": 0.10, "q2": 0.30}, WEAR, RT)
+    filled = with_leak(s, [("a", 0.2), ("b", 0.5)], {"a": 0.10, "b": 0.30})
+    assert filled.leak_kwh == pytest.approx(0.7)
+    assert filled.leak_eur_indicative == pytest.approx(0.2 * 0.10 + 0.5 * 0.30)
+    assert filled.leak_reason is None
+    assert decode_settlement(encode_settlement(filled)) == filled
+    # The price comparison figures are untouched (AC-9).
+    assert (filled.realised_eur, filled.counterfactual_eur, filled.settlement_eur) == (
+        s.realised_eur,
+        s.counterfactual_eur,
+        s.settlement_eur,
+    )
+    none = with_leak(s, [], {})
+    assert (none.leak_kwh, none.leak_eur_indicative, none.leak_reason) == (
+        0.0,
+        0.0,
+        None,
+    )
+
+
+def test_leak_without_a_price_or_a_window_is_none_with_a_reason_never_zero():
+    s = settle_hold(_decision(), {"q1": 0.10, "q2": 0.30}, WEAR, RT)
+    noprice = with_leak(s, [("a", 0.2), ("b", 0.5)], {"a": 0.1})
+    assert noprice.leak_kwh == pytest.approx(0.7)
+    assert noprice.leak_eur_indicative is None and noprice.leak_reason == "no_price"
+    unknown = with_leak(s, None, {}, "window_unresolved")
+    assert unknown.leak_kwh is None and unknown.leak_eur_indicative is None
+    assert unknown.leak_reason == "window_unresolved"
+    long = with_leak(s, None, {}, "x" * 80)
+    assert len(long.leak_reason) == MAX_REASON_CHARS
+    assert len(encode_settlement(long)["leak_reason"]) <= MAX_REASON_CHARS
 
 
 def _imports(path: Path) -> set[str]:
