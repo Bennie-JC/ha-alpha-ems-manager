@@ -130,3 +130,32 @@ def test_no_lp_row_is_forecast_not_lp(view, monkeypatch):
         # The insight fallback, not LP intent.
         "ng_next_action": "curtail",
     }
+
+
+def test_published_charge_total_equals_lp_total_on_the_gap_case():
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        plan_to_quarter_rows,
+    )
+
+    steps = [
+        SimpleNamespace(
+            step=i,
+            import_kwh=c,
+            export_kwh=0.0,
+            charge_ac_kwh=c,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=c,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i, c in enumerate([1.0, 0.0, 1.0, 0.0, 0.0])
+    ]
+    plan = SimpleNamespace(steps=tuple(steps), simultaneous_steps=())
+    rows = plan_to_quarter_rows(plan, ANCHOR)
+    published = sum(
+        r.battery_kwh for r in rows if r.action == "charge" and r.not_executable is None
+    )
+    assert published == pytest.approx(2.0, abs=0.001)

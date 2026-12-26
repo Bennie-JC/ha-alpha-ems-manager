@@ -485,6 +485,7 @@ def lp_series_rows(
     # Imported here: the translation layer is not needed by the rest of this module.
     from .ems.execution.translate import (
         BELOW_MINIMUM,
+        DWELL_GAP_FILLED,
         DWELL_SMOOTHED,
         plan_to_quarter_rows,
     )
@@ -590,6 +591,11 @@ def lp_series_rows(
         rewritten_kw: float | None = None
         if modelled_kw is not None:
             rewritten_kw = modelled_kw
+        elif row.gap_filled:
+            # The LP held this quarter; the translation moved the energy of the
+            # next (smoothed) charge quarter into it.
+            rewritten_kw = float(row.battery_kwh) / h
+            battery_kw = round(rewritten_kw, 3) + 0.0
         elif hold_reason is not None or row.not_executable == DWELL_SMOOTHED:
             rewritten_kw = 0.0
         if rewritten_kw is not None:
@@ -643,7 +649,8 @@ def lp_series_rows(
                 "import_price": round(view.import_price[k], 5),
                 "export_price": round(view.export_price[k], 5),
                 "action": action,
-                "reason": hold_reason or row.not_executable,
+                "reason": hold_reason
+                or (DWELL_GAP_FILLED if row.gap_filled else row.not_executable),
             }
         )
     return out
@@ -678,7 +685,9 @@ def charge_ceiling_report(
         iso_utc(view.anchor + timedelta(hours=view.step_h * k))
         for k, (step, row) in enumerate(zip(steps, rows, strict=True))
         if row.action == "charge"
-        and float(step.charge_ac_kwh) / view.step_h >= ceiling_kw - 1e-6
+        and float(row.battery_kwh if row.gap_filled else step.charge_ac_kwh)
+        / view.step_h
+        >= ceiling_kw - 1e-6
     ]
     return {
         "ceiling_kw": round(float(ceiling_kw), 3),
