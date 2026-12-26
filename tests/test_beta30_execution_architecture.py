@@ -521,6 +521,7 @@ async def test_the_probe_publishes_candidates_and_chooses_none(
         "reconstructed_local_midnight",
         "candidates",
         "deltas_to_claim_written_s",
+        "deltas_to_now_s",
         "raw_delta_since_previous",
         "seconds_since_claim_written",
         "phase",
@@ -530,6 +531,49 @@ async def test_the_probe_publishes_candidates_and_chooses_none(
     assert "utc_midnight_seconds" in sample["candidates"]
     # No field says which one is right.
     assert not any("correct" in key or "chosen" in key for key in sample)
+    assert set(sample["deltas_to_now_s"]) == set(sample["candidates"])
+    at = datetime.fromisoformat(sample["at_local"])
+    for name, value in sample["candidates"].items():
+        expected = round((datetime.fromisoformat(value) - at).total_seconds(), 1)
+        assert sample["deltas_to_now_s"][name] == expected, name
+    assert "deltas_to_now_s" in sample["rule"]
+
+
+async def test_the_probe_delta_to_now_is_exact_and_empty_without_a_value(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """``deltas_to_now_s`` is candidate minus the sample's own now, or ``{}``."""
+    import dataclasses
+    import math
+
+    from custom_components.alpha_ems_manager.alphaess_adapter import read_snapshot
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    base = read_snapshot(hass)
+    now = local(NORMAL, 10, 46)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    seconds = (now - midnight).total_seconds() + 99
+
+    coordinator._dispatch_start_samples.clear()
+    coordinator._record_dispatch_start_sample(
+        dataclasses.replace(base, dispatch_start=seconds),
+        now,
+        cadence=CADENCE_PHYSICAL_TICK,
+    )
+    sample = coordinator._dispatch_start_samples[-1]
+    assert sample["deltas_to_now_s"]["local_midnight_seconds"] == 99.0
+    assert sample["deltas_to_now_s"]["countdown_seconds_after_now"] == round(seconds, 1)
+    assert set(sample["deltas_to_now_s"]) == set(sample["candidates"])
+
+    for empty in (None, 0, math.nan):
+        coordinator._record_dispatch_start_sample(
+            dataclasses.replace(base, dispatch_start=empty),
+            now,
+            cadence=CADENCE_PHYSICAL_TICK,
+        )
+        sample = coordinator._dispatch_start_samples[-1]
+        assert sample["candidates"] == {}
+        assert sample["deltas_to_now_s"] == {}
 
 
 async def test_the_probe_writes_nothing(
