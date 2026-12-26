@@ -167,6 +167,7 @@ from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
 )
+from .ems.emergency_reserve.shortfall import reserve_shortfall_kwh
 from .ems.ev import const as ev_c
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
@@ -177,6 +178,7 @@ from .ems.ev.const import (
     DEFAULT_PARKED_SOC_MAX_AGE_S,
     EV_POWER_SAMPLES,
     HEALTH_OK,
+    HEALTH_STALE,
     REASON_ALREADY_AT_TARGET,
 )
 from .ems.ev.expectation import session_expectation
@@ -191,8 +193,10 @@ from .ems.ev.plan_view import (
     build_view,
     decision_reason,
     expected_cost_eur,
+    target_mismatch,
 )
 from .ems.ev.running import RunningEnergy
+from .ems.ev.soc_estimate import estimate_frozen_soc
 from .ems.execution.airco import (
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
@@ -210,6 +214,7 @@ from .ems.execution.decision import (
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.ev_executor import (
     EV_PLAN_RESTORE_NEED_TOLERANCE_KWH,
+    EV_PLAN_RESTORE_TARGET_TOLERANCE_PCT,
     REPLAN_DEVIATION,
     REPLAN_NEED_KWH,
     REPLAN_NONE,
@@ -409,6 +414,8 @@ from .ems.planner.ev_inputs import (
     charger_power_kw,
     ev_spec_from_state,
     import_limit_kw,
+    soc_reason_of,
+    soc_source_of,
 )
 from .ems.planner.fallback import (
     RECOVERY_CYCLES,
@@ -429,6 +436,7 @@ from .ems.planner.restart_marker import (
     plan_snapshot_valid,
 )
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.planner.write_budget import refine
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
@@ -1569,9 +1577,24 @@ def read_ev_state(
     )
     soc_age_min = None
     soc_age_source = None
+    soc_unchanged_min = None
+    soc_id = options.get("ev_soc_entity")
+    soc_changed = (
+        getattr(hass.states.get(soc_id), "last_changed", None) if soc_id else None
+    )
+    if isinstance(soc_changed, datetime):
+        soc_unchanged_min = round(
+            max(0.0, (now - soc_changed).total_seconds()) / 60.0, 1
+        )
+    soc_raw = None
+    if soc_health == HEALTH_STALE and soc_id:
+        # Stale only by age: keep the plausible value for the session estimate.
+        raw_state = hass.states.get(soc_id)
+        raw_value = getattr(raw_state, "state", None)
+        if assess_reading(raw_value, None, now, kind="soc") == HEALTH_OK:
+            soc_raw = float(raw_value)
     if soc is not None:
-        soc_state = hass.states.get(options.get("ev_soc_entity"))
-        changed = getattr(soc_state, "last_changed", None)
+        changed = soc_changed
         soc_age_min = _car_soc_age_min(hass, options, now)
         if soc_age_min is not None:
             soc_age_source = "car"
@@ -1581,6 +1604,10 @@ def read_ev_state(
     power, power_health = _read_entity(hass, options, "ev_power_entity", "power", now)
     energy, energy_health = _read_entity(
         hass, options, "ev_energy_added_entity", "energy", now
+    )
+    energy_id = options.get("ev_energy_added_entity")
+    energy_changed = (
+        getattr(hass.states.get(energy_id), "last_changed", None) if energy_id else None
     )
     plug_id = options.get("ev_plug_entity")
     plug_word = _ev_word(hass, plug_id) if plug_id else ""
@@ -1596,6 +1623,12 @@ def read_ev_state(
         "soc_health": soc_health,
         "soc_age_min": soc_age_min,
         "soc_age_source": soc_age_source,
+        "soc_unchanged_min": soc_unchanged_min,
+        "soc_raw": soc_raw,
+        "soc_changed_at": soc_changed if isinstance(soc_changed, datetime) else None,
+        "energy_changed_at": (
+            energy_changed if isinstance(energy_changed, datetime) else None
+        ),
         "car_limit": _car_charge_limit_pct(hass, options),
         "power_kw": power,
         "power_health": power_health,
@@ -2852,6 +2885,13 @@ def _margin_charge(charge: Any) -> Any:
     return charge * (1.0 - CHARGE_POWER_MARGIN_FRACTION)
 
 
+def _margin_discharge(coordinator: Any, discharge: Any) -> Any:
+    """Discharge bound with the same margin, only with ``write_budget_constraint``."""
+    if not bool(getattr(coordinator.config, "write_budget_constraint", False)):
+        return discharge
+    return _margin_charge(discharge)
+
+
 def _planner_power_limits(
     coordinator: Any, cfg: Any, soc_kwh: Any, now: datetime
 ) -> tuple[Any, Any]:
@@ -2859,13 +2899,15 @@ def _planner_power_limits(
 
     Charge: ``min(configured, active learned limit) * (1 - margin)``, the margin
     being ``CHARGE_POWER_MARGIN_FRACTION``; it applies with or without a learned
-    limit. Discharge: exactly what ``apply_limits`` returns. The band follows the
-    current SoC. SoC floors are not touched here.
+    limit. Discharge: exactly what ``apply_limits`` returns, or, with the option
+    ``write_budget_constraint`` on, that value times ``(1 - margin)`` (margin only,
+    no discharge band table). The band follows the current SoC. SoC floors are not
+    touched here.
     """
     charge, discharge = cfg.battery_max_charge_kw, cfg.battery_max_discharge_kw
     state = getattr(coordinator, "achievable_power", None)
     if state is None or not hasattr(state, "apply_limits"):
-        return _margin_charge(charge), discharge
+        return _margin_charge(charge), _margin_discharge(coordinator, discharge)
     try:
         capacity = float(cfg.battery_capacity_kwh)
         percent = (
@@ -2876,10 +2918,12 @@ def _planner_power_limits(
         limited_charge, limited_discharge = state.apply_limits(
             percent, charge, discharge, now
         )
-        return _margin_charge(limited_charge), limited_discharge
+        return _margin_charge(limited_charge), _margin_discharge(
+            coordinator, limited_discharge
+        )
     except Exception:
         _LOGGER.debug("Learned power limit not applied", exc_info=True)
-        return _margin_charge(charge), discharge
+        return _margin_charge(charge), _margin_discharge(coordinator, discharge)
 
 
 def _charge_ceiling_bands(
@@ -3640,6 +3684,8 @@ def _next_executable_moment(coordinator: Any, now: datetime | None) -> str | Non
 
 
 EV_PLAN_SNAPSHOT_VERSION = 1
+#: Heartbeat of the session part of the EV plan store (seconds).
+EV_SESSION_SAVE_INTERVAL_S = 300.0
 
 
 @dataclass
@@ -3653,6 +3699,8 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: Write-budget pre-pass record of the last real solve (diagnostics), or ``None``.
+    write_budget: dict[str, Any] | None = None
     #: Latest round that produced no plan (since start; survives success and the
     #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
     last_failure: dict[str, Any] | None = None
@@ -3698,6 +3746,8 @@ class ShadowRunner:
     suspended: bool = False
     ev_source: str | None = None
     _ev_target_source: str | None = None
+    _ev_car_limit_pct: float | None = None
+    _ev_planned_target_pct: float | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
     ev_plan: EvDevicePlan | None = None
     #: What the EV sensors show (charge plan, expected SoC, reason); ``None`` off.
@@ -3791,11 +3841,25 @@ class ShadowRunner:
     #: First cycle of the current plug-in (``None`` while not connected).
     _ev_connected_since: datetime | None = None
     _ev_soc_age_source: str | None = None
+    _ev_soc_unchanged_min: float | None = None
+    _ev_soc_energy_entity: str | None = None
+    _ev_soc_source: str | None = None
+    _ev_soc_reason: str | None = None
+    #: Last energy counter reading and the ``running_since`` it belongs to, and
+    #: whether that session's counter was reset (estimate suppressed).
+    _ev_energy_last: float | None = None
+    _ev_energy_session: datetime | None = None
+    _ev_energy_reset: bool = False
     #: Charger says the car is charging, and since when (shadow plan view).
     _ev_charging: bool = False
     _ev_running_since: datetime | None = None
-    #: Delivered energy of the running session (in memory only).
+    #: Delivered energy of the running session.
     _ev_energy: RunningEnergy = field(default_factory=RunningEnergy, init=False)
+    #: Session part of the EV plan store: what the store holds or will hold
+    #: (``None`` without a running session), and the session part loaded at
+    #: setup that is tried once on the first cycle with a charger state.
+    _ev_session: dict[str, Any] | None = None
+    _ev_session_stored: dict[str, Any] | None = None
     #: Recent measured car power (kW) of a running session; in memory only.
     _ev_power_samples: deque = field(
         default_factory=lambda: deque(maxlen=EV_POWER_SAMPLES), init=False
@@ -3835,6 +3899,8 @@ class ShadowRunner:
     _ev_plan_saved: dict[str, Any] | None = None
     #: Set when the EV plan snapshot changed and must be saved.
     _ev_plan_dirty: bool = False
+    #: Outcome of the stored plan restore: restored, rejected:<reason>, empty.
+    _ev_plan_restore_outcome: str | None = None
     #: Delivered EV kWh of the current session as read this cycle (None unknown).
     _ev_delivered_kwh: float | None = None
     #: Delivered kWh when the live LP plan in ``_ev_plan`` was solved; set only
@@ -4084,6 +4150,59 @@ class ShadowRunner:
 
         self._retry_unsub = async_call_later(coordinator.hass, delay_s, _fire)
 
+    async def _async_write_budget(
+        self,
+        coordinator: Any,
+        now: datetime,
+        inputs: Any,
+        outcome: PlannerOutcome,
+    ) -> PlannerOutcome:
+        """Optional pre-pass (option ``write_budget_constraint``, default off).
+
+        The loop's solve is the baseline (solve 1). With the option on, the holds
+        the write budget cannot carry out are forbidden and the plan is solved
+        once more (at most 2 solves); any failure keeps the baseline plan.
+        """
+        if outcome.status != STATUS_OK or outcome.plan is None:
+            return outcome
+        enabled = bool(getattr(coordinator.config, "write_budget_constraint", False))
+        problem = (
+            inputs.fallback_problem
+            if outcome.horizon_fallback and inputs.fallback_problem is not None
+            else inputs.problem
+        )
+        allow_grid = bool(getattr(coordinator.config, "allow_grid_charging", True))
+
+        def _infeasible(plan: Any) -> frozenset[int]:
+            from .coordinator import write_budget_infeasible_steps
+
+            rows = [
+                {
+                    "start": r.start.isoformat(),
+                    "action": r.action,
+                    "battery_kw": r.battery_kwh * 4.0,
+                }
+                for r in plan_to_quarter_rows(plan, now, allow_grid)
+            ]
+            return write_budget_infeasible_steps(coordinator, rows, now)
+
+        def _solve(p: Any) -> Any:
+            return solve_joint_gated(p, time_limit_s=10.0)
+
+        try:
+            result = await coordinator.hass.async_add_executor_job(
+                lambda: refine(
+                    problem, outcome.plan, _solve, _infeasible, enabled=enabled
+                )
+            )
+        except Exception:  # the pre-pass never fails the plan
+            _LOGGER.debug("Write-budget pre-pass failed", exc_info=True)
+            return outcome
+        self.write_budget = result.to_dict()
+        if result.plan is outcome.plan:
+            return outcome
+        return replace(outcome, plan=result.plan)
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
@@ -4201,6 +4320,7 @@ class ShadowRunner:
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs, *((events,) if events else ())
         )
+        outcome = await self._async_write_budget(coordinator, now, inputs, outcome)
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
         if outcome.retry_after_s is not None:
@@ -5507,7 +5627,12 @@ class ShadowRunner:
                 detail,
                 self._ev_soc_age_min,
                 target_source=self._ev_target_source,
+                car_limit_pct=self._ev_car_limit_pct,
+                planned_target_pct=self._ev_planned_target_pct,
                 need_source=need_source,
+                soc_unchanged_min=self._ev_soc_unchanged_min,
+                soc_source=self._ev_soc_source,
+                soc_reason=self._ev_soc_reason,
             )
         at, kw = self._ev_plan
         index = max(0, int((now - at) / _STEP))
@@ -5537,7 +5662,12 @@ class ShadowRunner:
             soc_age_min=self._ev_soc_age_min,
             expected_cost_eur=cost,
             target_source=self._ev_target_source,
+            car_limit_pct=self._ev_car_limit_pct,
+            planned_target_pct=self._ev_planned_target_pct,
             need_source=need_source,
+            soc_unchanged_min=self._ev_soc_unchanged_min,
+            soc_source=self._ev_soc_source,
+            soc_reason=self._ev_soc_reason,
         )
 
     def _ev_readback(self, coordinator: Any) -> str | None:
@@ -5581,15 +5711,32 @@ class ShadowRunner:
                 _LOGGER.debug("EV reconciliation failed", exc_info=True)
         if not isinstance(recon, Mapping):
             recon = {}
+        car_limit_pct = getattr(view, "car_limit_pct", None)
+        planned_target_pct = getattr(view, "planned_target_pct", None)
+        mismatch, mismatch_reason = target_mismatch(car_limit_pct, planned_target_pct)
         block.update(
             {
+                "car_limit_pct": car_limit_pct,
+                "planned_target_pct": planned_target_pct,
+                "target_mismatch": mismatch,
+                "target_mismatch_reason": mismatch_reason,
+                "shadow_note": (
+                    "shadow_car_may_exceed_target"
+                    if stage == "shadow" and mismatch_reason == "car_limit_above_plan"
+                    else None
+                ),
                 "mode": stage if isinstance(stage, str) else None,
                 "limit_readback": self._ev_readback(coordinator),
                 "write_attempts_blocked": self.write_attempts_blocked,
                 "planner_calls": self.ev_planner_calls,
                 "last_replan": self.ev_last_replan,
+                "plan_restore": self._ev_plan_restore_outcome,
                 "soc_age_min": self._ev_soc_age_min,
                 "soc_age_source": self._ev_soc_age_source,
+                "soc_unchanged_min": self._ev_soc_unchanged_min,
+                "soc_source": self._ev_soc_source,
+                "soc_reason": self._ev_soc_reason,
+                "soc_energy_entity": self._ev_soc_energy_entity,
                 "power_cap_source": self._ev_power_cap_source,
                 "power_cap_w": self._ev_power_cap_w,
                 "window_source": self._ev_window_source,
@@ -6328,6 +6475,10 @@ class ShadowRunner:
     def restore_ev_plan(self, data: dict[str, Any]) -> None:
         """Keep the loaded EV plan dict; restoring it comes later."""
         self._ev_plan_stored = data
+        session = data.get("session") if isinstance(data, dict) else None
+        if isinstance(session, dict):
+            self._ev_session_stored = session
+            self._ev_session = session
 
     def _clear_ev_side_cache(self, persisted: bool) -> None:
         """Drop the side plan cache; mark the stored plan for removal.
@@ -6340,11 +6491,17 @@ class ShadowRunner:
         self._ev_side_cache = None
 
     def _ev_plan_snapshot(self) -> dict[str, Any]:
-        """The EV plan as stored; empty without a cached side plan."""
+        """The EV plan and session as stored; empty without either."""
         cache = self._ev_side_cache
         spec = self._ev_spec
-        if cache is None or spec is None:
-            return {}
+        out: dict[str, Any] = {}
+        if cache is not None and spec is not None:
+            out = self._ev_plan_part(cache, spec)
+        if self._ev_session:
+            out["session"] = dict(self._ev_session)
+        return out
+
+    def _ev_plan_part(self, cache: tuple[Any, ...], spec: Any) -> dict[str, Any]:
         at, kw, sig, key, dep, delivered0, _need_total = cache
         return {
             "version": EV_PLAN_SNAPSHOT_VERSION,
@@ -6355,18 +6512,94 @@ class ShadowRunner:
             "departure_step": int(dep),
             "delivered0": None if delivered0 is None else float(delivered0),
             "required_kwh": float(spec.required_kwh),
+            "target_pct": _num(self._ev_planned_target_pct),
+            "need_total_kwh": float(_need_total),
         }
+
+    def _restore_ev_session(self, state: Any, now: datetime) -> Any:
+        """Apply the stored session once, after a restart in a running session.
+
+        Only when the charger charges now, its fresh ``last_changed`` is later
+        than the stored start and the stored data is well formed and recent.
+        """
+        stored, self._ev_session_stored = self._ev_session_stored, None
+        if stored is None or not state.charging_now:
+            return state
+        fresh = state.running_since
+        probe = RunningEnergy()
+        since = probe.restore(stored, now)
+        if since is None or fresh is None or not fresh > since:
+            return state
+        self._ev_energy = probe
+        return replace(state, running_since=since)
+
+    def _note_ev_session(self, state: Any, now: datetime) -> None:
+        """Keep the session part of the store current; mark dirty on change."""
+        snap = self._ev_energy.snapshot() if state.charging_now else None
+        old = self._ev_session
+        if snap is None or state.running_since is None:
+            if old is not None:
+                self._ev_session = None
+                self._ev_plan_dirty = True
+            return
+        since = state.running_since.isoformat()
+        try:
+            moved = abs(float(snap["kwh"]) - float(old["kwh"])) >= 0.5  # type: ignore[index]
+            age = (now - datetime.fromisoformat(old["saved_at"])).total_seconds()  # type: ignore[index]
+            fresh = (
+                old["running_since"] == since
+                and not moved
+                and 0 <= age < (EV_SESSION_SAVE_INTERVAL_S)
+            )
+        except (TypeError, KeyError, ValueError):
+            fresh = False
+        if fresh:
+            return
+        self._ev_session = {
+            "running_since": since,
+            **snap,
+            "saved_at": now.isoformat(),
+        }
+        self._ev_plan_dirty = True
+
+    def _log_ev_plan_rejected(self, stored: dict[str, Any], spec: Any, outcome: str):
+        """One INFO line with the reason and the compared figures."""
+        try:
+            stored_need = _num(stored.get("required_kwh"))
+            need_delta = (
+                None
+                if stored_need is None
+                else round(float(spec.required_kwh) - stored_need, 3)
+            )
+            _LOGGER.info(
+                "EV plan restore %s (stored departure step %s, current %s, "
+                "need delta %s kWh, stored target %s, current target %s)",
+                outcome,
+                stored.get("departure_step"),
+                spec.departure_step,
+                need_delta,
+                stored.get("target_pct"),
+                self._ev_planned_target_pct,
+            )
+        except Exception:  # logging must never break the plan
+            _LOGGER.info("EV plan restore %s", outcome)
 
     def _restore_ev_side_cache(
         self, stored: dict[str, Any], spec: Any, state: Any, now: datetime
-    ) -> tuple[Any, ...] | None:
-        """Cache tuple from a stored snapshot, or ``None`` when it no longer fits."""
+    ) -> tuple[tuple[Any, ...] | None, str]:
+        """Cache tuple from a stored snapshot plus the outcome.
+
+        The outcome is ``restored`` or ``rejected:<reason>`` (``version``,
+        ``malformed``, ``clock_back``, ``plan_exhausted``, ``key``,
+        ``departure_step``, ``not_connected``, ``target_changed``,
+        ``need_delta``); the cache is ``None`` when rejected.
+        """
         try:
             if stored.get("version") != EV_PLAN_SNAPSHOT_VERSION:
-                return None
+                return None, "rejected:version"
             at = datetime.fromisoformat(stored["at"])
             if at.tzinfo is None:
-                return None
+                return None, "rejected:malformed"
             kw = tuple(float(v) for v in stored["plan"])
             sig = tuple(
                 None if v is None else float(v) for v in stored["price_signature"]
@@ -6378,33 +6611,44 @@ class ShadowRunner:
             need = float(stored["required_kwh"])
             elapsed = now - at
             if elapsed < timedelta(0):
-                return None
+                return None, "rejected:clock_back"
             index = int(elapsed / _STEP)
             if index >= len(kw):
-                return None
+                return None, "rejected:plan_exhausted"
             if key != tuple(
                 float(v)
                 for v in (spec.power_min_kw, spec.power_max_kw, spec.efficiency)
             ):
-                return None
+                return None, "rejected:key"
             if dep - index != spec.departure_step:
-                return None
+                return None, "rejected:departure_step"
             if getattr(state, "connected", None) is False:
-                return None
-            if (
+                return None, "rejected:not_connected"
+            stored_target = _num(stored.get("target_pct"))
+            current_target = _num(self._ev_planned_target_pct)
+            if stored_target is not None and current_target is not None:
+                # The target does not move with the car SoC, the need does.
+                if (
+                    abs(current_target - stored_target)
+                    > EV_PLAN_RESTORE_TARGET_TOLERANCE_PCT
+                ):
+                    return None, "rejected:target_changed"
+            elif (
                 abs(float(spec.required_kwh) - need)
                 > EV_PLAN_RESTORE_NEED_TOLERANCE_KWH
             ):
-                return None
-            # Same total-need figure as ``_ev_side_plan`` keeps in its cache: a
-            # restored plan starts from the current need, so only a later move
-            # beyond ``REPLAN_NEED_KWH`` replans it.
-            raw_now = getattr(state, "delivered_kwh", None)
-            need_total = float(spec.required_kwh) + max(
-                0.0, float(raw_now) if raw_now is not None else 0.0
-            ) * float(spec.efficiency)
+                return None, "rejected:need_delta"
+            # Same total-need figure as ``_ev_side_plan`` keeps in its cache. A
+            # stored total keeps a moved need beyond ``REPLAN_NEED_KWH`` a
+            # replan trigger; legacy snapshots start from the current need.
+            need_total = _num(stored.get("need_total_kwh"))
+            if need_total is None:
+                raw_now = getattr(state, "delivered_kwh", None)
+                need_total = float(spec.required_kwh) + max(
+                    0.0, float(raw_now) if raw_now is not None else 0.0
+                ) * float(spec.efficiency)
         except (KeyError, TypeError, ValueError, AttributeError):
-            return None
+            return None, "rejected:malformed"
         return (
             at,
             kw,
@@ -6413,7 +6657,7 @@ class ShadowRunner:
             dep,
             delivered0,
             need_total,
-        )
+        ), "restored"
 
     async def _persist_ev_plan(self, coordinator: Any) -> None:
         """Save the EV plan snapshot when it changed; never raises."""
@@ -6492,16 +6736,30 @@ class ShadowRunner:
         """
         if self._ev_side_cache is None and self._ev_plan_stored is not None:
             stored, self._ev_plan_stored = self._ev_plan_stored, None
-            restored = (
-                self._restore_ev_side_cache(stored, spec, state, now)
-                if isinstance(stored, dict)
-                else None
+            session_only = (
+                isinstance(stored, dict)
+                and "version" not in stored
+                and "plan" not in stored
+                and "session" in stored
             )
-            if restored is not None:
+            if isinstance(stored, dict) and stored and not session_only:
+                restored, outcome = self._restore_ev_side_cache(
+                    stored, spec, state, now
+                )
+            else:
+                restored, outcome = None, "empty"
+            self._ev_plan_restore_outcome = outcome
+            if session_only:
+                pass  # only the session part was stored: nothing to restore or clean
+            elif restored is not None:
                 self._ev_side_cache = restored
                 self._ev_plan_saved = stored
             else:
                 self._ev_plan_dirty = True  # no stale plan stays on disk
+                if outcome != "empty":
+                    self._log_ev_plan_rejected(stored, spec, outcome)
+        elif self._ev_plan_restore_outcome is None:
+            self._ev_plan_restore_outcome = "empty"
         raw = getattr(state, "delivered_kwh", None)
         delivered = (
             float(raw)
@@ -6622,6 +6880,8 @@ class ShadowRunner:
                 self.ev_reason = REASON_OUTAGE
                 self.ev_source = None
                 self._ev_target_source = None
+                self._ev_car_limit_pct = None
+                self._ev_planned_target_pct = None
                 self._ev_spec = None
                 self._ev_awaiting_authorization = False
                 self._ev_need_kwh_per_pct = None
@@ -6655,6 +6915,13 @@ class ShadowRunner:
                         self._ev_connected_since = now
                 elif state.connected is False:
                     self._ev_connected_since = None
+                state = self._restore_ev_session(state, now)
+                delivered = self._ev_energy.update(
+                    now,
+                    state.running_since if state.charging_now else None,
+                    state.power_kw,
+                    state.soc_age_min,
+                )
                 state = replace(
                     state,
                     connected_since=self._ev_connected_since,
@@ -6663,13 +6930,10 @@ class ShadowRunner:
                     power_median_kw=(
                         None if lowered else self._ev_power_median(state, options)
                     ),
-                    delivered_kwh=self._ev_energy.update(
-                        now,
-                        state.running_since if state.charging_now else None,
-                        state.power_kw,
-                        state.soc_age_min,
-                    ),
+                    delivered_kwh=delivered,
                 )
+                self._note_ev_session(state, now)
+                state = self._with_soc_estimate(state, options, now)
             raw_delivered = getattr(state, "delivered_kwh", None)
             self._ev_delivered_kwh = (
                 float(raw_delivered)
@@ -6716,6 +6980,8 @@ class ShadowRunner:
             _LOGGER.debug("EV inputs failed", exc_info=True)
             self.ev_reason = "state_unknown"
             self._ev_target_source = None
+            self._ev_car_limit_pct = None
+            self._ev_planned_target_pct = None
             self._ev_spec = None
             self._ev_awaiting_authorization = False
             self._ev_need_kwh_per_pct = None
@@ -6732,6 +6998,8 @@ class ShadowRunner:
         )
         self.ev_source = ev.source
         self._ev_target_source = ev.target_source
+        self._ev_car_limit_pct = getattr(ev, "car_limit_pct", None)
+        self._ev_planned_target_pct = getattr(ev, "planned_target_pct", None)
         self._ev_spec = ev.spec
         self._ev_soc = _soc_fraction(options, state)[0] if state is not None else None
         self._ev_soc_age_min = (
@@ -6739,10 +7007,20 @@ class ShadowRunner:
             if state is not None and self._ev_soc is not None
             else None
         )
+        self._ev_soc_unchanged_min = (
+            state.soc_unchanged_min if state is not None else None
+        )
+        self._ev_soc_energy_entity = options.get("ev_energy_added_entity") or None
         self._ev_soc_age_source = (
             state.soc_age_source
             if state is not None and self._ev_soc is not None
             else None
+        )
+        self._ev_soc_source = (
+            soc_source_of(options, state) if state is not None else None
+        )
+        self._ev_soc_reason = (
+            soc_reason_of(options, state) if state is not None else None
         )
         if ev.spec is None:
             # Unplugged clears the stored plan too; an unknown car state only
@@ -6961,6 +7239,69 @@ class ShadowRunner:
             return
         self.shadow_evidence.observe(verdict)
         self.shadow_value = self._shadow_value(problem, plan, live_plan)
+
+    def _session_energy_kwh(self, state: Any) -> float | None:
+        """The energy counter of the running session, else ``None``.
+
+        The counter counts only when it changed no earlier than a minute before
+        ``running_since`` (else it still holds the previous session). A drop
+        beyond the tolerance inside one ``running_since`` is a counter reset
+        and suppresses the estimate for the rest of that session.
+        """
+        since = state.running_since if state.charging_now else None
+        if since is None:
+            self._ev_energy_last = self._ev_energy_session = None
+            self._ev_energy_reset = False
+            return None
+        if self._ev_energy_session != since:
+            self._ev_energy_session = since
+            self._ev_energy_last = None
+            self._ev_energy_reset = False
+        kwh = state.energy_kwh
+        if kwh is not None and state.energy_health == HEALTH_OK:
+            last = self._ev_energy_last
+            if last is not None and kwh < last - ev_c.ENERGY_DROP_TOLERANCE_KWH:
+                self._ev_energy_reset = True
+            self._ev_energy_last = kwh
+        else:
+            kwh = None
+        if self._ev_energy_reset or kwh is None:
+            return None
+        changed = state.energy_changed_at
+        try:
+            if changed is None or changed < since - timedelta(seconds=60):
+                return None
+        except TypeError:
+            return None
+        return kwh
+
+    def _with_soc_estimate(
+        self, state: Any, options: Mapping[str, Any], now: datetime
+    ) -> Any:
+        """Plan input: the estimated SoC of a frozen car SoC; never raises."""
+        soc = state.soc if state.soc_health in (None, HEALTH_OK) else state.soc_raw
+        if soc is None or not options.get(ev_c.CONF_EV_SOC_ENTITY):
+            return state
+        since = state.running_since if state.charging_now else None
+        eff = options.get(ev_c.CONF_EV_CHARGE_EFFICIENCY)
+        est = estimate_frozen_soc(
+            soc_pct=soc,
+            soc_changed_at=state.soc_changed_at,
+            running_since=since,
+            now=now,
+            session_kwh=self._session_energy_kwh(state),
+            battery_kwh=options.get(ev_c.CONF_EV_BATTERY_KWH),
+            efficiency=ev_c.DEFAULT_EV_CHARGE_EFFICIENCY if eff is None else eff,
+        )
+        if est.source != ev_c.SOC_SOURCE_ESTIMATED or est.soc_pct is None:
+            return replace(state, soc_reason=est.reason)
+        # The estimate already holds the session energy: do not count it twice.
+        return replace(
+            state,
+            soc_estimated_pct=est.soc_pct,
+            soc_reason=est.reason,
+            delivered_kwh=0.0,
+        )
 
     @staticmethod
     def _learned_kwh_per_pct(
@@ -7645,6 +7986,13 @@ def lp_target(
     return lp_target_classified(rows, now, reserve_floor_kwh, start_soc_kwh)[0]
 
 
+def _shortfall(floor_kwh: float, soc_kwh: float, capacity_kwh: float | None) -> float:
+    """Reserve shortfall; with a capacity, a gap inside the tolerance is 0."""
+    if capacity_kwh is None:
+        return max(0.0, floor_kwh - soc_kwh)
+    return reserve_shortfall_kwh(floor_kwh, soc_kwh, capacity_kwh)
+
+
 def lp_target_classified(
     rows: Iterable[RowSpec],
     now: datetime,
@@ -7653,6 +8001,7 @@ def lp_target_classified(
     *,
     klass: str | None = None,
     trade_market: PurchaseMarket | None = None,
+    capacity_kwh: float | None = None,
 ) -> tuple[dict[str, Any] | None, PurchaseClass | None]:
     """``lp_target`` plus the purchase class (``None`` when there is no charge row).
 
@@ -7684,7 +8033,7 @@ def lp_target_classified(
     )
     if marked and klass == "recovery":
         shortfall = (
-            max(0.0, reserve_floor_kwh - start_soc_kwh)
+            _shortfall(reserve_floor_kwh, start_soc_kwh, capacity_kwh)
             if start_soc_kwh is not None and math.isfinite(start_soc_kwh)
             else energy
         )
@@ -7700,6 +8049,7 @@ def lp_target_classified(
             reserve_floor_kwh,
             energy,
             trading=trading,
+            capacity_kwh=capacity_kwh,
         )
     if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
         return None, purchase_class
@@ -8424,7 +8774,13 @@ class LiveSelector:
         with no charge row is left out.
         """
         if not any(r.recovery for r in rows):
-            pair = lp_target_classified(rows, now, reserve_floor_kwh, start_soc)
+            pair = lp_target_classified(
+                rows,
+                now,
+                reserve_floor_kwh,
+                start_soc,
+                capacity_kwh=self._capacity_kwh(),
+            )
             return [] if pair[1] is None else [pair]
         markets = self._purchase_markets(anchor) if anchor is not None else {}
         first_trade = next(
@@ -8443,6 +8799,7 @@ class LiveSelector:
                 reserve_floor_kwh,
                 start_soc,
                 klass=klass,
+                capacity_kwh=self._capacity_kwh(),
                 trade_market=None
                 if first_trade is None
                 else markets.get(first_trade.start),
@@ -8501,6 +8858,14 @@ class LiveSelector:
         except Exception:
             _LOGGER.debug("hold value failed", exc_info=True)
             return None
+
+    def _capacity_kwh(self) -> float | None:
+        """Battery capacity of the current problem (for the shortfall tolerance)."""
+        problem = self.problem
+        if problem is None:
+            return None
+        cap = getattr(getattr(problem, "battery", None), "capacity_kwh", None)
+        return float(cap) if cap is not None and math.isfinite(cap) else None
 
     def _hold_rounded(
         self,
@@ -8931,7 +9296,7 @@ class LiveSelector:
                 self._own_mode(simultaneous)
                 return ()
             shortfall = (
-                max(0.0, reserve_floor_kwh - measured_soc_kwh)
+                _shortfall(reserve_floor_kwh, measured_soc_kwh, self._capacity_kwh())
                 if measured_soc_kwh is not None
                 and math.isfinite(measured_soc_kwh)
                 and math.isfinite(reserve_floor_kwh)
@@ -8968,7 +9333,10 @@ class LiveSelector:
             if start_soc is not None and math.isfinite(start_soc):
                 # Recovery rows (the earliest, up to the shortfall) never share a
                 # target with trade rows.
-                rows = mark_recovery_rows(rows, max(0.0, reserve_floor_kwh - start_soc))
+                rows = mark_recovery_rows(
+                    rows,
+                    _shortfall(reserve_floor_kwh, start_soc, self._capacity_kwh()),
+                )
             # One frozen decision per quarter; consumers still read the targets.
             first_charge = next(
                 (r for r in rows if r.action == ACTION_CHARGE and not r.not_executable),
@@ -8988,6 +9356,7 @@ class LiveSelector:
                     and outcome.trigger != RESTORED_TRIGGER
                     else None
                 ),
+                capacity_kwh=self._capacity_kwh(),
             )
             self.quarter_decisions = tuple(r.decision for r in rows if r.decision)
             charge_pairs = self._charge_targets(

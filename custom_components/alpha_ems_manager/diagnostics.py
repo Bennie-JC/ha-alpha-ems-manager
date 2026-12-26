@@ -238,6 +238,7 @@ from .frank_source import discover as discover_frank
 from .log_capture import log_summary
 from .metrics import compute_window, window_from_summaries
 from .migration import MIGRATION_BACKUP_KEY
+from .normalization import assess_flow_plausibility
 from .option_suggestions import suggest_battery_capacity
 from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
@@ -587,6 +588,17 @@ def _cop_status(coordinator: Any) -> str:
     cop = thermal.get("cop") if isinstance(thermal, dict) else None
     status = cop.get("status") if isinstance(cop, dict) else None
     return status if status in ("default", "partial", "learned") else "default"
+
+
+def _flows_with_plausibility(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Raw normalised flows plus the diagnostics-only plausibility marker."""
+    flows = coordinator.read_flows()
+    plausible, reason = assess_flow_plausibility(flows, coordinator.inverter_max_ac_kw)
+    return {
+        **asdict(flows),
+        "plausible": plausible,
+        "implausible_reason": reason,
+    }
 
 
 def _source_report(hass: HomeAssistant, entity_id: str | None) -> dict[str, Any]:
@@ -1768,7 +1780,11 @@ def _planned_vs_feasible_block(coordinator: Any) -> dict[str, Any]:
 
 
 def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
-    """Write-budget feasibility of the planned holds (shadow, read only)."""
+    """Write-budget feasibility of the planned holds (shadow, read only).
+
+    ``lp_constraint`` is the record of the optional write-budget pre-pass:
+    ``cost_with`` stays ``None`` while the option is off or no second solve ran.
+    """
     block: dict[str, Any] = {
         "available": False,
         "holds_planned": 0,
@@ -1778,12 +1794,23 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
         "infeasible_total": 0,
         "infeasible_by_reason": {},
         "infeasible": [],
+        "lp_constraint": {
+            "enabled": False,
+            "solves": 0,
+            "cost_with": None,
+            "cost_without": None,
+        },
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
         for key in block:
-            if key in shadow:
+            if key in shadow and key != "lp_constraint":
                 block[key] = shadow[key]
+    record = getattr(getattr(coordinator, "ems_shadow", None), "write_budget", None)
+    if isinstance(record, dict):
+        for key in block["lp_constraint"]:
+            if key in record:
+                block["lp_constraint"][key] = record[key]
     return block
 
 
@@ -4219,7 +4246,7 @@ async def async_get_config_entry_diagnostics(
                 "battery_discharge >= 0, grid_import >= 0, grid_export >= 0"
             ),
         },
-        "normalized_flows_now": asdict(coordinator.read_flows()),
+        "normalized_flows_now": _flows_with_plausibility(coordinator),
         "daily_validation_kwh": coordinator.read_daily_house_load_kwh(),
         # Cross-check only. The validation entity is read here and nowhere else
         # in the integration: it cannot affect interval acceptance, day

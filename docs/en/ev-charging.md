@@ -40,6 +40,7 @@ page, so existing installations keep working unchanged.
 | Power limits | `ev_power_min_w`, `ev_power_max_w` | Lowest and highest charge power the charger accepts. |
 | Phases | `ev_phases` | One or three phases (default 1). |
 | Charge efficiency | `ev_charge_efficiency` | Share of grid energy that reaches the battery (default 0.9). |
+| Session energy sensor | `ev_energy_added_entity` | Optional sensor with the energy of the current charge session in kWh, for example the charger's own session energy sensor. It must be a per-session counter that resets to zero at the start of each session: a lifetime total does not work with the SoC estimate. The entity in use is shown as `soc_energy_entity` in the `ev_shadow` diagnostics (`None` when unset). |
 | Grid import limit | `ev_grid_import_limit_kw` | Optional ceiling for the whole house; the plan stays below it. |
 | Minimum target when SoC unknown | `ev_unknown_soc_min_target` | Optional, off by default. See below. |
 | Wait for a fresh SoC | `ev_unknown_soc_wait_min` | Minutes after plug-in before the fallback below applies (default 30). |
@@ -136,6 +137,16 @@ written.
 options update, so the form shows the new value and the entry reloads once to apply it.
 The form and the entities share one stored value: the last write wins.
 
+The target the plan uses is decided in this order: (1) `ev_target_soc` when
+`ev_target_soc_override` is on, (2) the car's own charge limit when it is readable, (3)
+`ev_target_soc`. The result is then capped by `ev_charge_limit`. When the car's limit
+differs from that final target by more than 0.5 point, the `ev_status` attributes and the
+`ev_shadow` diagnostics show `car_limit_pct`, `planned_target_pct`, `target_mismatch` and
+`target_mismatch_reason` (`car_limit_above_plan` or `car_limit_below_plan`). In shadow mode
+the charger's own schedule decides when the car stops, so with `car_limit_above_plan` the
+car may charge beyond the plan; `shadow_note` then says `shadow_car_may_exceed_target`.
+All of these are read-only and never change what is written.
+
 ---
 
 ## Outage interplay
@@ -166,6 +177,29 @@ shows the plan only and makes no service call. It is never unknown: it shows
 `not_configured` while planning is off and `no_plan` while planning is on but there is no
 plan yet (the first cycle after a restart, or an EV planning cycle that failed).
 
+Two ages describe how fresh the car SoC is. `soc_age_min` is the age of the reading: it comes
+from the car's own age entity (`ev_soc_age_entity`) when that is set and usable, otherwise from
+the `last_changed` of the SoC entity (`soc_age_source` says which). The car's age entity tells
+when the car last woke up, not when the SoC value last changed. `soc_unchanged_min` is always
+the minutes since the SoC entity's `last_changed`, so a frozen SoC stays visible while the car
+reports a fresh age; it is `None` when that is unknown. It is an attribute of `ev_status` and a
+key of the `ev_shadow` diagnostics block.
+
+**Frozen SoC.** Some cars keep reporting the old SoC while they charge. When a session runs
+(`running_since` set, charging now), the SoC entity last changed before the session started, at
+least 10 minutes have passed and the charger's energy counter shows at least 0.5 kWh for this
+session, the plan uses an estimate: the SoC plus the counter energy divided by the grid kWh per
+SoC point (battery size and efficiency), clamped at 100 %. The old SoC may also be older than
+`ev_soc_max_age_min`; with no running session such a SoC stays `soc_stale`. An implausible or
+unavailable SoC is never estimated. The estimate already contains the session energy, so the
+energy delivered since the reading is not subtracted again in that cycle. `soc_source` is
+`measured`, `estimated_from_session`, or `None` when the SoC is unknown; `soc_reason` says why
+the SoC is not used or why no estimate was made. `soc_age_source` keeps describing the measured
+reading. The energy counter counts only when its `last_changed` is not more than 60 seconds
+before `running_since` (otherwise it still holds the previous session), and a drop of more than
+0.5 kWh within one session is a counter reset that switches the estimate off for that session.
+This is plan input only: nothing is written to the car or the charger.
+
 The other EV plan sensors are unknown while planning is off. Example cards are on the
 [dashboard page](dashboard.md).
 
@@ -175,7 +209,7 @@ The other EV plan sensors are unknown while planning is off. Example cards are o
 
 - **Stale or odd readings.** A reading older than 30 minutes, an impossible value or an
   unavailable entity is not trusted; the plan reports the reason instead of guessing.
-- **Restart.** The shadow EV plan is stored and restored after a Home Assistant restart, so `planned_start` and `expected_end` do not move. The restored plan stays in place while the car stays connected and nothing changes. It is dropped when the car is unplugged, the departure, the charger limits or the efficiency change, or the energy need differs by more than 1.5 kWh; a changed price series replans it as usual.
+- **Restart.** The shadow EV plan is stored and restored after a Home Assistant restart, so `planned_start` and `expected_end` do not move. The restored plan stays in place while the car stays connected and nothing changes. It is dropped when the car is unplugged, the departure, the charger limits or the efficiency change, or the planned target moves by more than 0.5 percentage points (a car SoC step alone does not drop it; when the target is unknown the energy need must stay within 1.5 kWh); a need that moved by more than 0.5 kWh replans it after the restore. The outcome is shown as `plan_restore` in the `ev_shadow` block; a changed price series replans it as usual. The running session (its start and the delivered energy counter) is stored too (at most every 5 minutes, or when the energy moved by 0.5 kWh): after a restart it is applied only when the charger reports charging now, its fresh status change is later than the stored start and the data is at most 15 minutes old; then the session start and the delivered energy continue instead of starting again. Otherwise the session starts afresh. A store that holds only a session counts as `empty` for `plan_restore`.
 - **Conflicts.** If the charger charges when no charge was planned, or someone changes it
   by hand, Alpha EMS does not write over it. After an external change it yields for 4 hours.
 - **A session that is already running.** If the car is already charging when Alpha EMS
@@ -226,7 +260,8 @@ select entity with a fixed service table; the service domain must match the enti
 See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
-sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`,
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`,
+`car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
 

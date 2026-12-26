@@ -91,3 +91,67 @@ def test_snapshot_equal_to_saved_is_not_saved_again() -> None:
     runner._ev_plan_dirty = True
     _run(store, runner)
     assert store.saved == [] and runner._ev_plan_dirty is False
+
+
+def _charging(now, since, power=6.0):
+    from custom_components.alpha_ems_manager.ems.planner.ev_inputs import EvState
+
+    return EvState(
+        True, charging_now=True, running_since=since, power_kw=power, soc=None
+    )
+
+
+def _session_cycle(runner, store, state, now):
+    runner._note_ev_session(state, now)
+    _run(store, runner)
+
+
+def test_session_saved_on_change_heartbeat_and_cleared() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    t0 = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
+    store, runner = _Store(), ShadowRunner()
+    state = _charging(t0, t0)
+    runner._ev_energy.update(t0, t0, 6.0, None)
+    _session_cycle(runner, store, state, t0)
+    assert len(store.saved) == 1
+    assert store.saved[0]["session"]["running_since"] == t0.isoformat()
+    assert "version" not in store.saved[0]
+    # Identical data inside the heartbeat: no save.
+    for s in (10, 60, 299):
+        now = t0 + timedelta(seconds=s)
+        runner._ev_energy.update(now, t0, 0.0, None)
+        _session_cycle(runner, store, state, now)
+    assert len(store.saved) == 1
+    # kwh moved by 0.5: save (6 kW for 300 s = 0.5 kWh).
+    now = t0 + timedelta(seconds=300)
+    runner._ev_energy.update(now, t0, 0.0, None)
+    runner._ev_energy.kwh += 0.5
+    _session_cycle(runner, store, state, now)
+    assert len(store.saved) == 2 and store.saved[-1]["session"]["kwh"] == 0.5
+    # Heartbeat without movement.
+    now = t0 + timedelta(seconds=599)
+    runner._ev_energy.update(now, t0, 0.0, None)
+    _session_cycle(runner, store, state, now)
+    assert len(store.saved) == 2
+    now = t0 + timedelta(seconds=600)
+    runner._ev_energy.update(now, t0, 0.0, None)
+    _session_cycle(runner, store, state, now)
+    assert len(store.saved) == 3
+    # The session ends: the part is cleared and the dict is empty.
+    runner._ev_energy.update(now, None, 0.0, None)
+    _session_cycle(runner, store, replace_state(state), now)
+    assert store.saved[-1] == {} and len(store.saved) == 4
+
+
+def replace_state(state):
+    import dataclasses
+
+    return dataclasses.replace(state, charging_now=False, running_since=None)
+
+
+def test_snapshot_with_and_without_session_and_plan() -> None:
+    runner = ShadowRunner()
+    assert runner._ev_plan_snapshot() == {}
+    runner._ev_session = {"running_since": "x"}
+    assert runner._ev_plan_snapshot() == {"session": {"running_since": "x"}}

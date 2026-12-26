@@ -400,7 +400,11 @@ implausible SoC and the plan uses the minimum target), `planned_start`, `expecte
 `running_since`, `target_source` (where the target SoC comes from: `car_limit`, `option` or
 `override`; empty when unknown) and `need_source` (where the energy need comes from: `soc`,
 `learned_efficiency`, `manual_kwh`, `manual_km`, `unknown_soc_min_target`, or `energy_option`
-for the fixed energy option; empty without an EV plan). While `ev_control_stage` is `shadow` (the default) the sensor only
+for the fixed energy option; empty without an EV plan), `soc_source` (`measured`,
+`estimated_from_session` or empty when the SoC is unknown), `soc_reason`, `car_limit_pct` and
+`planned_target_pct` (the car's own charge limit and the target the plan uses, in percent; empty when
+unknown), `target_mismatch` (true when they differ by more than 0.5 point) and
+`target_mismatch_reason` (`car_limit_above_plan` or `car_limit_below_plan`; empty without a mismatch). While `ev_control_stage` is `shadow` (the default) the sensor only
 shows the plan and writes nothing.
 
 ### Expectation sensors

@@ -105,3 +105,7 @@ def test_room_override_minutes_is_an_unchanged_key() -> None:
     """AC-6: the duration option is in the key table."""
     assert const.CONF_ROOM_OVERRIDE_MINUTES == "room_override_minutes"
     assert "room_override_minutes" in UNCHANGED_KEYS
+
+
+def test_write_budget_constraint_is_an_unchanged_key() -> None:
+    assert "write_budget_constraint" in UNCHANGED_KEYS

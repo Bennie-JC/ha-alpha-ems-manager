@@ -102,6 +102,7 @@ def decide_quarter(
     soc_kwh: float | None,
     plan_id: str | None = None,
     market: PurchaseMarket | None = None,
+    capacity_kwh: float | None = None,
 ) -> QuarterDecision:
     """Fold the LP ``row`` and the reserve floor into one decision.
 
@@ -127,7 +128,12 @@ def decide_quarter(
             verdict = recovery_verdict(row.battery_kwh, row.battery_kwh)
         else:
             verdict = purchase_verdict(
-                soc, floor, row.battery_kwh, market, trading=_trading(row)
+                soc,
+                floor,
+                row.battery_kwh,
+                market,
+                trading=_trading(row),
+                capacity_kwh=capacity_kwh,
             )
         purchase_class, kept = verdict.purchase_class, verdict.kept_kwh
         if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
@@ -169,6 +175,7 @@ def attach_decisions(
     soc_kwh: float | None,
     plan_id: str | None = None,
     markets: Mapping[datetime, PurchaseMarket] | None = None,
+    capacity_kwh: float | None = None,
 ) -> tuple[RowSpec, ...]:
     """Return ``rows`` with exactly one frozen decision on each.
 
@@ -187,6 +194,7 @@ def attach_decisions(
                     soc_kwh=soc_kwh if index == 0 else None,
                     plan_id=plan_id,
                     market=None if markets is None else markets.get(row.start),
+                    capacity_kwh=capacity_kwh,
                 ),
             )
         out.append(row)
