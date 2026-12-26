@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.105]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.105.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.105.md). Published as a full release (Latest) with `prerelease` set to false.
+
+### Changed
+
+- EV plan sensors: unknown with reason `not_connected` when no car is connected, and the stale EV plan is dropped (#4139).
+- Battery wear today: the DC discharge basis is exposed and the cost per cycle definition is clarified (#4140).
+
 ## [1.0.0-beta.104]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.104.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.104.md). Published as a full release (Latest) with `prerelease` set to false.
