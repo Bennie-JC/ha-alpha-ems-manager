@@ -5,9 +5,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from custom_components.alpha_ems_manager.ems.ev.connection import (
+    DISAGREEMENT_FLAG_S,
     ConnectionTracker,
+    ConnectionVerdict,
     ConnectionWindow,
     SourceAgreement,
+    connection_verdict,
 )
 
 T0 = datetime(2000, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -112,3 +115,38 @@ def test_source_agreement_resets_on_agreement_or_unknown():
     # A new disagreement counts from its own first cycle.
     sa.observe(T0 + timedelta(seconds=80), False, True)
     assert sa.observe(T0 + timedelta(seconds=90), False, True) == 10.0
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("charger", "plug", "expected"),
+    [
+        (True, True, ConnectionVerdict(True, "ev_state_entity", False)),
+        (False, False, ConnectionVerdict(False, "ev_state_entity", False)),
+        (True, None, ConnectionVerdict(True, "ev_state_entity", False)),
+        (False, None, ConnectionVerdict(False, "ev_state_entity", False)),
+        # AC-1: awaiting_start (connected) against the car plug off.
+        (True, False, ConnectionVerdict(True, "ev_state_entity", True)),
+        (False, True, ConnectionVerdict(False, "ev_state_entity", True)),
+        (None, True, ConnectionVerdict(True, "ev_plug_entity", False)),
+        (None, False, ConnectionVerdict(False, "ev_plug_entity", False)),
+        # AC-2: both unknown.
+        (None, None, ConnectionVerdict(None, None, False)),
+    ],
+)
+def test_connection_verdict_truth_table(charger, plug, expected):
+    source = None if charger is None else "ev_state_entity"
+    assert connection_verdict(charger, source, plug) == expected
+
+
+def test_disagreement_flag_needs_more_than_the_constant_and_clears():
+    sa = SourceAgreement()
+    sa.observe(T0, True, False)
+    at_limit = sa.observe(T0 + timedelta(seconds=DISAGREEMENT_FLAG_S), True, False)
+    assert not at_limit > DISAGREEMENT_FLAG_S
+    assert sa.observe(T0 + timedelta(seconds=DISAGREEMENT_FLAG_S + 1), True, False) > (
+        DISAGREEMENT_FLAG_S
+    )
+    assert sa.observe(T0 + timedelta(seconds=DISAGREEMENT_FLAG_S + 2), True, True) == 0

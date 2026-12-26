@@ -172,7 +172,7 @@ from .ems.emergency_reserve.shortfall import reserve_shortfall_kwh
 from .ems.ev import const as ev_c
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
-from .ems.ev.connection import SourceAgreement
+from .ems.ev.connection import DISAGREEMENT_FLAG_S, SourceAgreement, connection_verdict
 from .ems.ev.const import (
     CONTROL_NONE,
     DEFAULT_MAX_READING_AGE_S,
@@ -1656,26 +1656,38 @@ def read_ev_state(
         "energy_kwh": energy,
         "energy_health": energy_health,
     }
+    plug = extra["plug_connected"]
+
+    def _state(connected: bool | None, source: str | None) -> EvState:
+        verdict = connection_verdict(connected, source, plug)
+        return EvState(
+            verdict.connected,
+            connected_source=verdict.source,
+            connection_disagree=verdict.disagree,
+            **extra,
+        )
+
     status_id = options.get("ev_state_entity")
     if status_id:
         value = _ev_word(hass, status_id)
         if value in _EV_STATUS_ERROR:
+            # A faulty status sensor is unknown: no plug fallback.
             return EvState(None, **extra)
         if value in _EV_CONNECTED:
             extra.update(_ev_running(hass, status_id, value))
-            return EvState(True, connected_source="ev_state_entity", **extra)
+            return _state(True, "ev_state_entity")
         if value in _EV_DISCONNECTED:
-            return EvState(False, connected_source="ev_state_entity", **extra)
+            return _state(False, "ev_state_entity")
     entity_id = options.get("ev_charger_entity")
     if not entity_id:
-        return EvState(None, **extra)
+        return _state(None, None)
     value = _ev_word(hass, entity_id)
     if value in _EV_CONNECTED:
         extra.update(_ev_running(hass, entity_id, value))
-        return EvState(True, connected_source="ev_charger_entity", **extra)
+        return _state(True, "ev_charger_entity")
     if value in _EV_DISCONNECTED:
-        return EvState(False, connected_source="ev_charger_entity", **extra)
-    return EvState(None, **extra)
+        return _state(False, "ev_charger_entity")
+    return _state(None, None)
 
 
 @dataclass(frozen=True)
@@ -3914,6 +3926,7 @@ class ShadowRunner:
     _ev_agreement: SourceAgreement = field(default_factory=SourceAgreement, init=False)
     _ev_mismatch_s: float | None = None
     _ev_source_disagreement: bool | None = None
+    _ev_disagreement_flag: bool | None = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
     #: Manual charge-now: an on write was attempted / an off write must be retried.
@@ -5895,6 +5908,8 @@ class ShadowRunner:
                 "connected_source": self._ev_connected_source,
                 "connection_mismatch_s": self._ev_mismatch_s,
                 "source_disagreement": self._ev_source_disagreement,
+                "connection_disagreement_s": self._ev_mismatch_s,
+                "connection_disagreement_flag": self._ev_disagreement_flag,
                 "expected_cost_eur": getattr(view, "expected_cost_eur", None),
                 "registered_kwh_today": recon.get("registered_kwh_today"),
                 "counter_delta_kwh_today": recon.get("counter_delta_kwh_today"),
@@ -7029,15 +7044,18 @@ class ShadowRunner:
 
     def _observe_plug(self, state: Any, options: Any, now: datetime) -> None:
         """Compare the charger and the car plug state; informational only."""
-        charger = state.connected if state is not None else None
-        plug = state.plug_connected if state is not None else None
-        seconds = self._ev_agreement.observe(now, charger, plug)
+        # ``connection_disagree`` is set only when both readings are known and
+        # differ, so a plug-only verdict (charger unknown) counts as agreement.
+        disagree = state is not None and state.connection_disagree
+        seconds = self._ev_agreement.observe_disagree(now, disagree)
         if not options.get("ev_plug_entity"):
             self._ev_mismatch_s = None
             self._ev_source_disagreement = None
+            self._ev_disagreement_flag = None
             return
         self._ev_mismatch_s = seconds
         self._ev_source_disagreement = seconds > 0
+        self._ev_disagreement_flag = seconds > DISAGREEMENT_FLAG_S
 
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""

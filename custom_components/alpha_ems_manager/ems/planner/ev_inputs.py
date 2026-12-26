@@ -113,8 +113,11 @@ class EvState:
     soc_estimated_pct: float | None = None
     soc_reason: str | None = None
     #: The car's own plug state from ``ev_plug_entity`` (informational only; it
-    #: never decides ``connected``), None when unset or unknown.
+    #: decides ``connected`` only when the charger is unknown), None when unset
+    #: or unknown.
     plug_connected: bool | None = None
+    #: Charger and car plug state are both known and differ (the charger wins).
+    connection_disagree: bool = False
     #: The charger status says the car is charging right now (not the manual
     #: ``charge_now`` request) and since when (``last_changed`` of that entity).
     charging_now: bool = False
