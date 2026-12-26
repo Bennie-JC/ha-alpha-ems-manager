@@ -260,7 +260,7 @@ select entity with a fixed service table; the service domain must match the enti
 See [Control and safety](control-and-safety.md) for the modes.
 
 While the gate is closed, the Diagnostics `ev_shadow` block records what would have been
-sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`,
+sent (see [Diagnostics](diagnostics.md)): `mode`, `write_attempts_blocked`, `soc_age_min`, `soc_age_source`, `soc_unchanged_min`, `soc_source`, `soc_reason`, `soc_energy_entity`, `plan_restore`,
 `car_limit_pct`, `planned_target_pct`, `target_mismatch`, `target_mismatch_reason`, `shadow_note`,
 `power_cap_source`, `power_cap_w`, `window_source`, `need_kwh_per_pct`, `connected_source`, `connection_mismatch_s`, `source_disagreement`, `expected_cost_eur`, `registered_kwh_today`, `counter_delta_kwh_today` and `counter_delta_reason`.
 The steering status shows the blocker `ev.shadow` when the charger is permitted but the gate is closed.
