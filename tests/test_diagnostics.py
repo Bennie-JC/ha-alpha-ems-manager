@@ -144,6 +144,7 @@ async def test_diagnostics_report_every_documented_section(
         # Stored finance day rows and their aggregates (#2824).
         "finance_days",
         "savings_definitions",
+        "savings_reconciliation",
         # Most recent charge cycles with their settled net yield (display only).
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
@@ -4934,6 +4935,104 @@ def test_diagnostics_finance_days_rows() -> None:
     json.dumps(block)
 
 
+def _ledger_day(day: str, imp: float, plain_total: float):
+    from custom_components.alpha_ems_manager.net_return import SealedDay
+
+    return SealedDay(
+        day, imp, 0.0, 0.0, 0.0, imp, 96, 0.0, True, None, None, None, plain_total
+    )
+
+
+_LEDGER_DAYS = (
+    _ledger_day("2026-11-30", 1.0, 0.0),
+    _ledger_day("2026-12-01", 5.0, 1.0),
+    _ledger_day("2026-12-02", 2.0, 1.5),
+)
+
+
+def _assert_populated_reconciliation(block: dict) -> None:
+    import json
+
+    json.dumps(block)
+    assert [r["date"] for r in block["rows"]] == ["2026-12-01", "2026-12-02"]
+    first, second = block["rows"]
+    # Ledger: total_eur - self_consumption_total_eur; evaluation: plain - actual.
+    assert (first["ledger_saving_eur"], first["evaluation_saving_eur"]) == (4.0, 0.5)
+    assert first["difference_eur"] == 3.5
+    assert (second["ledger_saving_eur"], second["evaluation_saving_eur"]) == (0.5, 0.5)
+    assert second["difference_eur"] == 0.0
+    assert block["only_in_ledger"] == ["2026-11-30"]
+    assert block["only_in_evaluation"] == ["2027-01-05"]
+    assert block["common_days"] == 2
+    assert block["common_total_difference_eur"] == 3.5
+    # Sensor headline: all three ledger days carry a baseline total.
+    ledger = block["ledger_headline"]
+    assert ledger["days"] == 3
+    assert ledger["window"] == "2026-11-30/2026-12-02"
+    assert ledger["value_eur"] == 5.5
+    # Evaluation headline: last_7_days window ends at 2027-01-05 (one row).
+    evaluation = block["evaluation_headline"]
+    assert evaluation["days"] == 1
+    assert evaluation["window"] == "2027-01-05/2027-01-05"
+    assert evaluation["value_eur"] == 0.5
+
+
+def test_diagnostics_savings_reconciliation_block_populated() -> None:
+    """Overlapping ledger and finance days give rows, totals and both headlines."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _savings_reconciliation_block,
+    )
+
+    ledger = SimpleNamespace(sealed_days=lambda: _LEDGER_DAYS, no_soc_source=False)
+    coord = SimpleNamespace(
+        finance_day_store=_FakeFinanceStore(_FINANCE_ROWS),
+        ems_shadow=SimpleNamespace(net_return=ledger, last_plan_view=None),
+        lp_plan_view=lambda: None,
+    )
+    _assert_populated_reconciliation(
+        _savings_reconciliation_block(coord, _finance_days_block(coord))
+    )
+
+
+async def test_diagnostics_export_carries_populated_savings_reconciliation(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The real diagnostics export holds the block built from live stores."""
+    from types import SimpleNamespace
+
+    coordinator = setup_integration.runtime_data
+    coordinator.finance_day_store = _FakeFinanceStore(_FINANCE_ROWS)
+    coordinator.ems_shadow.net_return = SimpleNamespace(
+        sealed_days=lambda: _LEDGER_DAYS, no_soc_source=False
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    _assert_populated_reconciliation(payload["savings_reconciliation"])
+
+
+def test_diagnostics_savings_reconciliation_block_degrades_and_serialises() -> None:
+    """The block never raises and is JSON-serialisable, also without a ledger."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _finance_days_block,
+        _savings_reconciliation_block,
+    )
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    block = _savings_reconciliation_block(coord, _finance_days_block(coord))
+    json.dumps(block)
+    assert block["rows"] == []
+    assert block["reason"] == "no date present in both sources"
+    assert len(block["only_in_evaluation"]) == len(_FINANCE_ROWS)
+    assert block["ledger_headline"]["value_eur"] is None
+    broken = _savings_reconciliation_block(SimpleNamespace(), {"rows": 5})
+    assert broken["rows"] == [] and "could not be built" in broken["reason"]
+
+
 def test_diagnostics_savings_definitions_block_key_set() -> None:
     """One block lists every savings figure with level, days and window."""
     import json
@@ -4975,7 +5074,7 @@ def test_diagnostics_savings_definitions_block_key_set() -> None:
     assert no_bat["stored_value_included"] is False
     for scope in ("day", "last_7_days", "month"):
         rl = figures[f"return_levels_{scope}_realised_saving"]
-        assert rl["level"] == "realised_cash"
+        assert rl["level"] == "realised_incl_stored_value"
         assert rl["wear_included"] is True and rl["stored_value_included"] is True
         assert rl["baseline"] == "plain_self_consumption"
         assert rl["baseline"] != no_bat["baseline"]

@@ -470,7 +470,7 @@ Savings are always measured against `plain_self_consumption_cost_eur`. Each scop
 | `saving_days_used`, `saving_days_excluded` | Dates used for both savings, and the excluded days as `{date, reasons}` (for example `cash_saving_eur missing`). |
 | `plan_gap_eur` | Realised minus achievable cost: what execution lost against the issued plan. |
 | `baseline` | Baseline id of the scope savings: `plain_self_consumption`. |
-| `level` | Savings level of `realised_saving_eur`: `realised_cash`. |
+| `level` | Savings level of `realised_saving_eur`: `realised_incl_stored_value`. |
 | `wear_included` | `true`: wear is inside the scope savings. |
 | `stored_value_included` | `true`: stored-energy value is inside the scope savings. |
 | `days` | Sealed days in the scope. |
@@ -484,6 +484,8 @@ Each scope also has `window`: the first and last date counted, as `YYYY-MM-DD/YY
 The `insight.valuation_basis` block names the valuation behind each financial figure: `figures` maps a figure to `stored_value_rate` (realised accounting, authoritative for realised figures) or `inventory_average_cost` (shadow purchase value, display only). It also has the booleans `inventory_in_realised_sum` and `valuations_added_together` (always false) and `conversion_loss_counted_once` and `wear_counted_once` (true). It holds ids and booleans only.
 
 The top-level `savings_definitions` block lists every savings figure of the sensors and of `finance_days` in `figures`, each with `level` (one of `realised_cash`, `realised_incl_stored_value`, `after_wear`, also listed in `levels`), `days`, `window` and `value`. It reads the existing readers and computes nothing new; see [Economics](economics.md).
+
+The top-level `savings_reconciliation` block makes a gap between the sensor `savings_vs_self_consumption` and `finance_days.return_levels.*.realised_saving_eur` measurable per date. `rows` has one entry per date present in both sources: `ledger_saving_eur` (sealed ledger day `total_eur` minus `self_consumption_total_eur`), `evaluation_saving_eur` (`plain_self_consumption_cost_eur` minus `actual_net_cost_eur`), `difference_eur` and a `reason` when a figure is missing (the figure is then `null`, never 0). `only_in_ledger` and `only_in_evaluation` list dates present in one source only. `common_days`, `common_total_ledger_eur`, `common_total_evaluation_eur` and `common_total_difference_eur` sum only the dates where both savings exist. `ledger_headline` and `evaluation_headline` hold the figure each path reports today (`value_eur`, `days`, `window`; the evaluation one is `last_7_days`). It only subtracts stored figures and never raises.
 
 `finance_days.baseline_meter_basis_by_day` maps each sealed day to the meter basis of its no-battery baseline: `p1` (the P1 meter) for days sealed after the change, `null` for earlier days.
 

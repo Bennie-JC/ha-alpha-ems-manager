@@ -473,7 +473,7 @@ Besparingen worden altijd gemeten tegen `plain_self_consumption_cost_eur`. Elk b
 | `saving_days_used`, `saving_days_excluded` | Datums die voor beide besparingen zijn gebruikt, en de uitgesloten dagen als `{date, reasons}` (bijvoorbeeld `cash_saving_eur missing`). |
 | `plan_gap_eur` | Gerealiseerde min haalbare kosten: wat de uitvoering verloor tegenover het uitgegeven plan. |
 | `baseline` | Basis-id van de besparing per periode: `plain_self_consumption`. |
-| `level` | Besparingsniveau van `realised_saving_eur`: `realised_cash`. |
+| `level` | Besparingsniveau van `realised_saving_eur`: `realised_incl_stored_value`. |
 | `wear_included` | `true`: slijtage zit in de besparing van de periode. |
 | `stored_value_included` | `true`: waarde van opgeslagen energie zit in de besparing. |
 | `days` | Afgesloten dagen in het bereik. |
@@ -487,6 +487,8 @@ Elk bereik heeft ook `window`: de eerste en laatste getelde datum, als `JJJJ-MM-
 Het blok `insight.valuation_basis` benoemt de waardering achter elk financieel cijfer: `figures` koppelt een cijfer aan `stored_value_rate` (gerealiseerde boekhouding, leidend voor gerealiseerde cijfers) of `inventory_average_cost` (schaduw-inkoopwaarde, alleen weergave). Verder de booleans `inventory_in_realised_sum` en `valuations_added_together` (altijd false) en `conversion_loss_counted_once` en `wear_counted_once` (true). Alleen id's en booleans.
 
 Het bovenliggende blok `savings_definitions` toont elk besparingscijfer van de sensoren en van `finance_days` in `figures`, elk met `level` (een van `realised_cash`, `realised_incl_stored_value`, `after_wear`, ook vermeld in `levels`), `days`, `window` en `value`. Het leest de bestaande bronnen en rekent niets nieuws; zie [Economie](economics.md).
+
+Het bovenliggende blok `savings_reconciliation` maakt een verschil tussen de sensor `savings_vs_self_consumption` en `finance_days.return_levels.*.realised_saving_eur` per datum meetbaar. `rows` heeft een regel per datum die in beide bronnen staat: `ledger_saving_eur` (`total_eur` minus `self_consumption_total_eur` van de afgesloten grootboekdag), `evaluation_saving_eur` (`plain_self_consumption_cost_eur` minus `actual_net_cost_eur`), `difference_eur` en een `reason` als een cijfer ontbreekt (het cijfer is dan `null`, nooit 0). `only_in_ledger` en `only_in_evaluation` noemen datums die in één bron staan. `common_days`, `common_total_ledger_eur`, `common_total_evaluation_eur` en `common_total_difference_eur` tellen alleen datums waar beide besparingen bestaan. `ledger_headline` en `evaluation_headline` bevatten het cijfer dat elk pad nu meldt (`value_eur`, `days`, `window`; de evaluatie is `last_7_days`). Het trekt alleen opgeslagen cijfers van elkaar af en faalt nooit.
 
 `finance_days.baseline_meter_basis_by_day` koppelt elke verzegelde dag aan de meterbasis van de baseline zonder batterij: `p1` (de P1-meter) voor dagen die na de wijziging zijn verzegeld, `null` voor eerdere dagen.
 
