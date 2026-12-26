@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.112]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.112.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.112.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Added
+
+- Diagnostics: a read-only `dwell_smoothing` block compares the LP charge total with the published one, counts the `battery_dwell_smoothed` rows with the kWh they lost, and gives the SoC peak of both plans. Numbers only; no plan behaviour changes (#4317).
+- Savings reconciliation: each `rows` entry of the `savings_reconciliation` block now also carries the stored term figures of both days (stored-value rate, SoC start and end, `soc_adjust_eur`, `stored_value_eur`, `load_basis_offset_eur`, `day_path_gap_eur`; `None` when missing) and the plain differences `stored_value_rate_diff_eur_kwh` and `soc_end_diff_kwh`. Nothing is recomputed and no cause is claimed; diagnostics only (#4322).
+- Diagnostics: each dispatch-start probe sample publishes `deltas_to_now_s`, the offset of every candidate to the sample's own HA time, next to `deltas_to_claim_written_s`. Read-only; no decision reads it (#4323).
+
+### Changed
+
+- Plan translation: when dwell smoothing removes a charge quarter and exactly one plain hold quarter sits before it, `plan_to_quarter_rows` moves that energy into the hold quarter (price-neutral). `battery_transition_issues` is re-run and the smoothed rows are kept if the fill adds an issue. `lp_series_rows` shows the filled row with reason `battery_dwell_gap_filled`. Production change only in `translate.py` and `ems_plan_view.py`; no write path, floor or reserve change. (#4318; PR #4328)
+
+### Fixed
+
+- `ems_shadow.shadow_evidence.last_verdict` reads `skipped_gate_open` instead of a stale `not_recognised` when recognition holds and the shadow solve is skipped because the extended dispatch gate is open. Diagnostics only; `refreshes` and the gate are unchanged (#4314).
+- A quarter that had samples but no plan now leaves a `quarter_history` row with `measured_reason` `no_plan`, the measured battery power and the noted `steering` and `battery_held`, instead of a later generic `no_trace` row. Quarters without samples keep `no_trace`. Evidence only; no inverter write, plan or LP change (#4315).
+
+### Tests
+
+- Added a synthetic year-change clock sweep regression test (2026-12-31T22:00Z to 2027-01-01T01:00Z) in `tests/ems/financial_validation/test_year_change_clock_sweep.py`. The clocks and plan windows are synthetic; nothing here is observed in the field (#4313).
+
+
 ## [1.0.0-beta.111]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.111.md). Publish as a full release (Latest) with `prerelease` set to false.

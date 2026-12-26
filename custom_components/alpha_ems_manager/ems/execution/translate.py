@@ -60,6 +60,9 @@ SIMULTANEOUS_BATTERY = "lp_simultaneous_battery"
 #: A row was smoothed to hold because the plan changed battery state inside the
 #: minimum dwell, or switched directly between states that must pass through hold.
 DWELL_SMOOTHED = "battery_dwell_smoothed"
+#: A plain hold quarter between two charge quarters now carries the energy of the
+#: second one, which was smoothed to hold. Shown in the plan series only.
+DWELL_GAP_FILLED = "battery_dwell_gap_filled"
 
 #: Which battery state may follow which one directly. Every other change must
 #: pass through hold. Extend this table (and the state constants in ``const``)
@@ -114,6 +117,9 @@ class RowSpec:
     #: This charge row restores the reserve (it sits inside the shortfall); every
     #: other charge row is a trade row. Set by ``decision.mark_recovery_rows``.
     recovery: bool = False
+    #: A hold gap that took over the charge energy of the next, smoothed quarter
+    #: (``_fill_dwell_gaps``); not part of ``as_dict``.
+    gap_filled: bool = False
     #: The frozen decision for this quarter (``decision.attach_decisions``);
     #: not part of ``as_dict``.
     decision: QuarterDecision | None = field(default=None, compare=False)
@@ -325,6 +331,44 @@ def _smooth_battery_states(rows: tuple[RowSpec, ...]) -> tuple[RowSpec, ...]:
     return tuple(out)
 
 
+def _fill_dwell_gaps(
+    lp_rows: tuple[RowSpec, ...], smoothed: tuple[RowSpec, ...]
+) -> tuple[RowSpec, ...]:
+    """Move a smoothed charge quarter's energy one quarter earlier into the hold gap.
+
+    Pattern: executable charge row i-1, plain hold row i, row i+1 smoothed from an
+    executable LP charge. Price-neutral (energy and power are unchanged). A fill
+    that makes ``battery_transition_issues`` report a new issue is dropped.
+    """
+    out = list(smoothed)
+    for i in range(1, len(out) - 1):
+        prev, gap, nxt = out[i - 1], out[i], out[i + 1]
+        lp_next = lp_rows[i + 1]
+        if not (
+            row_battery_state(prev) == BATTERY_STATE_CHARGE
+            and gap.action == ACTION_HOLD
+            and gap.not_executable == NO_CHARGE
+            and nxt.not_executable == DWELL_SMOOTHED
+            and row_battery_state(lp_next) == BATTERY_STATE_CHARGE
+        ):
+            continue
+        filled = replace(
+            gap,
+            action=ACTION_CHARGE,
+            battery_kwh=lp_next.battery_kwh,
+            grid_authorised_kwh=lp_next.grid_authorised_kwh,
+            desired_grid_kw=lp_next.desired_grid_kw,
+            not_executable=None,
+            gap_filled=True,
+        )
+        old = {n for n, _ in battery_transition_issues(map(row_battery_state, out))}
+        trial = [*out[:i], filled, *out[i + 1 :]]
+        new = {n for n, _ in battery_transition_issues(map(row_battery_state, trial))}
+        if new <= old:
+            out = trial
+    return tuple(out)
+
+
 def plan_to_quarter_rows(
     plan: PlanResult,
     now: datetime,
@@ -342,6 +386,8 @@ def plan_to_quarter_rows(
 
     A move that breaks the battery dwell or transition table is smoothed to a
     hold row marked ``battery_dwell_smoothed``, so it is never silent.
+    When a plain hold quarter separates two charge quarters and the second one is
+    smoothed, the hold gap takes over its energy (``gap_filled``).
     ``smooth_battery_states`` False returns the rows as the LP planned them.
     """
     first = _floor_quarter(now)
@@ -356,7 +402,9 @@ def plan_to_quarter_rows(
         else r
         for s, r in zip(plan.steps, rows, strict=True)
     )
-    return _smooth_battery_states(rows) if smooth_battery_states else rows
+    if not smooth_battery_states:
+        return rows
+    return _fill_dwell_gaps(rows, _smooth_battery_states(rows))
 
 
 def rows_for_intent(rows: Iterable[RowSpec], intent: str) -> tuple[RowSpec, ...]:

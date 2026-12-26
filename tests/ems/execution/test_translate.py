@@ -454,3 +454,109 @@ def test_step_has_no_battery_command(st, expected):
 def test_grid_charge_without_grid_charging_allowed_has_no_command():
     st = _charge_step(1.0, 1.0, 0.4)
     assert t.step_has_no_battery_command(st, NOW, allow_grid_charging=False) is True
+
+
+# --- dwell gap fill: a one-quarter hold gap keeps the second charge's energy --------
+
+
+def _gap_plan(*extra):
+    return plan(
+        step(0, imp=1.0, ch=0.5),
+        step(1),
+        step(2, imp=1.0, ch=0.5),
+        *extra,
+    )
+
+
+def _executable_charge_kwh(rows):
+    return sum(r.battery_kwh for r in rows if row_exec_charge(r))
+
+
+def row_exec_charge(r):
+    return r.action == "charge" and r.not_executable is None
+
+
+def test_gap_fill_keeps_lp_charge_total():
+    p = _gap_plan(step(3), step(4))
+    rows = t.plan_to_quarter_rows(p, NOW)
+    lp_total = sum(s.charge_ac_kwh for s in p.steps)
+    assert _executable_charge_kwh(rows) == pytest.approx(lp_total, abs=0.001)
+    assert t.battery_transition_issues([t.row_battery_state(r) for r in rows]) == []
+    assert [r.gap_filled for r in rows] == [False, True, False, False, False]
+    assert rows[1].not_executable is None and rows[1].action == "charge"
+    assert rows[1].grid_authorised_kwh == pytest.approx(0.5)
+    assert rows[2].not_executable == t.DWELL_SMOOTHED
+    assert "gap_filled" not in rows[1].as_dict()
+
+
+def test_gap_not_filled_when_grid_charging_off():
+    p = _gap_plan(step(3), step(4))
+    rows = t.plan_to_quarter_rows(p, NOW, allow_grid_charging=False)
+    # Every LP charge imports, so none is executable and nothing is filled.
+    assert not any(r.gap_filled for r in rows)
+    assert rows[1].not_executable == t.NO_CHARGE
+    # Executable first charge (no import), second charge refused for its import.
+    p2 = plan(step(0, ch=0.5), step(1), step(2, imp=1.0, ch=0.5), step(3), step(4))
+    rows2 = t.plan_to_quarter_rows(
+        p2, NOW, allow_grid_charging=False, pv_charge_executable=True
+    )
+    assert not any(r.gap_filled for r in rows2)
+    assert rows2[1].not_executable == t.NO_CHARGE
+    assert rows2[2].not_executable == t.GRID_CHARGING_DISABLED
+
+
+def test_gap_not_filled_when_gap_is_not_a_plain_hold():
+    p = plan(
+        step(0, imp=1.0, ch=0.5),
+        step(1, exp=0.3),
+        step(2, imp=1.0, ch=0.5),
+        step(3),
+    )
+    rows = t.plan_to_quarter_rows(p, NOW)
+    assert not any(r.gap_filled for r in rows)
+    assert rows[1].not_executable == t.PV_EXPORT
+    assert rows[2].not_executable == t.DWELL_SMOOTHED
+
+
+def test_gap_not_filled_when_transition_check_fails():
+    # Filling row 1 would put a charge row one quarter after the held gap.
+    p = plan(
+        step(0, imp=1.0, ch=0.5),
+        step(1),
+        step(2, imp=1.0, ch=0.5),
+        step(3, imp=1.0, ch=0.5),
+    )
+    rows = t.plan_to_quarter_rows(p, NOW)
+    assert not any(r.gap_filled for r in rows)
+    assert _kinds(rows)[:3] == [
+        ("charge", None),
+        ("hold", "lp_no_charge"),
+        ("hold", t.DWELL_SMOOTHED),
+    ]
+
+
+def test_gap_fill_rows_identical_for_every_call_form_and_reanchored_first_row():
+    p = _gap_plan(step(3), step(4))
+    first = t.plan_to_quarter_rows(p, NOW)
+    assert t.plan_to_quarter_rows(p, NOW) == first
+    assert t.plan_to_quarter_rows(p, NOW, True) == first
+    assert t.plan_to_quarter_rows(p, NOW, True, True, False) == first
+    assert first[0].gap_filled is False and first[0].action == "charge"
+    # Re-anchored one quarter later: the plan starts on the gap quarter.
+    later = plan(step(0), step(1, imp=1.0, ch=0.5), step(2), step(3))
+    rows = t.plan_to_quarter_rows(later, NOW + timedelta(minutes=15))
+    assert rows[1].action == "charge" and rows[1].not_executable is None
+    assert rows[1].battery_kwh == first[1].battery_kwh
+
+
+def test_plan_without_gap_is_unchanged():
+    p = plan(
+        step(0, imp=1.0, ch=0.5),
+        step(1, imp=1.0, ch=0.5),
+        step(2),
+        step(3),
+        step(4, imp=1.0, ch=0.5),
+    )
+    rows = t.plan_to_quarter_rows(p, NOW)
+    assert not any(r.gap_filled for r in rows)
+    assert rows == t._smooth_battery_states(t.plan_to_quarter_rows(p, NOW, True, False))

@@ -70,3 +70,78 @@ def test_empty_sources() -> None:
     out = savings_reconciliation(None, [])
     assert out["rows"] == [] and out["reason"] == "no date present in both sources"
     assert out["ledger_headline"]["value_eur"] is None
+
+
+_TERMS = (
+    "ledger_stored_value_rate_eur_kwh",
+    "ledger_soc_start_kwh",
+    "ledger_soc_end_kwh",
+    "ledger_soc_adjust_eur",
+    "evaluation_stored_value_rate_eur_kwh",
+    "evaluation_soc_start_kwh",
+    "evaluation_soc_end_kwh",
+    "evaluation_stored_value_eur",
+    "stored_value_rate_diff_eur_kwh",
+    "soc_end_diff_kwh",
+    "load_basis_offset_eur",
+    "day_path_gap_eur",
+)
+
+
+def test_term_fields_on_both_sides_and_diffs() -> None:
+    led = _led("2026-12-01", 5.0, 1.0)
+    led.stored_value_rate_eur_kwh = 0.25
+    led.soc_start_kwh = 2.0
+    led.soc_end_kwh = 8.0
+    led.soc_adjust_eur = 1.5
+    fin = FinanceDay(
+        date="2026-12-01",
+        plain_self_consumption_cost_eur=4.0,
+        actual_net_cost_eur=3.5,
+        stored_value_rate_eur_kwh=0.2,
+        soc_start_kwh=2.5,
+        soc_end_kwh=7.0,
+        stored_value_eur=1.1,
+        load_basis_offset_eur=0.3,
+        day_path_gap_eur=-0.2,
+    )
+    out = savings_reconciliation([led], [fin])
+    row = out["rows"][0]
+    assert row["ledger_stored_value_rate_eur_kwh"] == 0.25
+    assert row["ledger_soc_start_kwh"] == 2.0
+    assert row["ledger_soc_end_kwh"] == 8.0
+    assert row["ledger_soc_adjust_eur"] == 1.5
+    assert row["evaluation_stored_value_rate_eur_kwh"] == 0.2
+    assert row["evaluation_soc_start_kwh"] == 2.5
+    assert row["evaluation_soc_end_kwh"] == 7.0
+    assert row["evaluation_stored_value_eur"] == 1.1
+    assert row["stored_value_rate_diff_eur_kwh"] == 0.25 - 0.2
+    assert row["soc_end_diff_kwh"] == 1.0
+    assert row["load_basis_offset_eur"] == 0.3
+    assert row["day_path_gap_eur"] == -0.2
+    # Saving figures are unchanged by the term fields.
+    assert (row["ledger_saving_eur"], row["evaluation_saving_eur"]) == (4.0, 0.5)
+    assert row["difference_eur"] == 3.5
+    json.dumps(out)
+
+
+def test_term_fields_none_when_ledger_or_finance_lack_them() -> None:
+    out = savings_reconciliation(
+        [_led("2026-12-01", 5.0, 1.0)], [_fin("2026-12-01", 4.0, 3.5)]
+    )
+    row = out["rows"][0]
+    for name in _TERMS:
+        assert row[name] is None, name
+    assert row["difference_eur"] == 3.5
+
+
+def test_one_sided_terms_give_none_diffs() -> None:
+    led = _led("2026-12-01", 5.0, 1.0)
+    led.stored_value_rate_eur_kwh = 0.25
+    led.soc_end_kwh = 8.0
+    fin = FinanceDay(date="2026-12-01", plain_self_consumption_cost_eur=4.0)
+    row = savings_reconciliation([led], [fin])["rows"][0]
+    assert row["ledger_stored_value_rate_eur_kwh"] == 0.25
+    assert row["evaluation_stored_value_rate_eur_kwh"] is None
+    assert row["stored_value_rate_diff_eur_kwh"] is None
+    assert row["soc_end_diff_kwh"] is None

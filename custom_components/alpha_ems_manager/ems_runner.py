@@ -349,6 +349,7 @@ from .ems.insight.evidence_sections import (
     history_entry,
     merge_quarter,
     missing_history_rows,
+    no_plan_history_entry,
     plan_entry,
     quarter_key,
 )
@@ -559,6 +560,7 @@ from .net_return import (
 )
 from .shadow_evidence import (
     VERDICT_NOT_RECOGNISED,
+    VERDICT_SKIPPED_GATE_OPEN,
     ShadowEvidence,
     floor_kwh,
     judge_shadow_plan,
@@ -5403,6 +5405,7 @@ class ShadowRunner:
                     measured_reason=measured.reason,
                 )
                 self._record_wear_exposure(coordinator, resolved_unplanned, tz)
+                self._record_unplanned_history(coordinator, resolved_unplanned, tz)
                 continue
             trace = self.plan_execution.resolve(
                 entry.slot_start,
@@ -5816,6 +5819,33 @@ class ShadowRunner:
                     known.add((row["q"], row["c"]))
         except Exception:
             _LOGGER.debug("Shadow EV quarter rows failed", exc_info=True)
+
+    def _record_unplanned_history(self, coordinator: Any, entry: Any, tz: Any) -> None:
+        """Give an unplanned quarter a ``no_plan`` history row (never raises).
+
+        An existing row is kept; evidence never stops the run.
+        """
+        try:
+            store = getattr(coordinator, "evidence_store", None)
+            if store is None:
+                return
+            local = entry.slot_start.astimezone(tz)
+            day, key = local.date().isoformat(), local.strftime("%H:%M")
+            current = (store.get_day(day) or {}).get(SECTION_QUARTER_HISTORY)
+            if key in ((current or {}).get("quarters") or {}):
+                return
+            row = no_plan_history_entry(
+                entry.slot_start,
+                entry.measured_battery_kw,
+                entry.steering,
+                entry.battery_held,
+            )
+            if store.merge_section(
+                day, SECTION_QUARTER_HISTORY, merge_quarter(current, key, row)
+            ):
+                self.evidence_sections_written += 1
+        except Exception:
+            _LOGGER.debug("Evidence no-plan record failed", exc_info=True)
 
     def _fill_history_gaps(self, store: Any, trace: Any, day: str, tz: Any) -> None:
         """Give every elapsed quarter a history row; never overwrite one.
@@ -7654,7 +7684,10 @@ class ShadowRunner:
         nowhere else: no actuator, plan view, sensor or dispatch sees it. A failed
         solve leaves the counter as it was.
         """
-        if not self.recognition_ok or self.extended_dispatch_open:
+        if not self.recognition_ok:
+            return
+        if self.extended_dispatch_open:
+            self.shadow_evidence.note_skipped(VERDICT_SKIPPED_GATE_OPEN)
             return
         try:
             floor_pct = coordinator.shadow_evidence_floor_percent()

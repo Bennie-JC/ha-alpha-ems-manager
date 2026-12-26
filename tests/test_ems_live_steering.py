@@ -1513,10 +1513,43 @@ def _run_restored(raw, state="off", mutate=None):
     return coord, store, out
 
 
+def _assert_stored_plan_campaigns(out, state):
+    """The stored plan restores with the lone 0.4 kWh charge kept (#4318).
+
+    The snapshot holds three 0.5 kWh charge quarters, a hold quarter, a lone
+    0.4 kWh charge quarter and a hold. Dwell smoothing drops the lone charge,
+    and the one-quarter hold gap rule fills its energy into the hold quarter
+    before it. With the normal floor that quarter is a second campaign (it is
+    not a reserve recovery); with the raised floor all of it is one campaign.
+    """
+    assert {o["plan_source"] for o in out} == {"lp"}
+    if state == "on_raised":
+        assert len(out) == 1
+        (only,) = out
+        assert only["window_start"] == "2027-01-05T09:00:00+00:00"
+        assert only["campaign_end"] == "2027-01-05T09:45:00+00:00"
+        assert only["battery_target_kwh"] == 1.4
+        return
+    assert len(out) == 2
+    first, second = out
+    assert (first["window_start"], first["campaign_end"]) == (
+        "2027-01-05T09:00:00+00:00",
+        "2027-01-05T09:30:00+00:00",
+    )
+    assert (first["battery_target_kwh"], first["average_power_kw"]) == (1.0, 2.0)
+    assert (second["window_start"], second["campaign_end"]) == (
+        "2027-01-05T09:30:00+00:00",
+        "2027-01-05T09:45:00+00:00",
+    )
+    assert (second["battery_target_kwh"], second["average_power_kw"]) == (0.4, 1.6)
+    assert first["campaign_id"] != second["campaign_id"]
+
+
 @pytest.mark.parametrize("state", RESERVE_STATES)
 def test_a_valid_stored_plan_steers_from_the_first_cycle(state):
     coord, store, out = _run_restored(lambda c: _snapshot(coord=c), state)
-    assert coord.ems_live.source == "lp" and len(out) == 1
+    assert coord.ems_live.source == "lp"
+    _assert_stored_plan_campaigns(out, state)
     assert out[0]["reserve_floor_kwh"] == (4.0 if state == "on_raised" else 2.0)
     # The first action passed the gate; nothing fresh was solved, so the
     # restored plan is not written back as if it were a solve.
@@ -1665,7 +1698,8 @@ def test_a_failed_first_solve_keeps_the_stored_plan_steering(state):
         )
 
     coord, _, out = _run_restored(lambda c: _snapshot(coord=c), state, failing)
-    assert coord.ems_live.source == "lp" and len(out) == 1
+    assert coord.ems_live.source == "lp"
+    _assert_stored_plan_campaigns(out, state)
     assert out[0]["reserve_floor_kwh"] == (4.0 if state == "on_raised" else 2.0)
 
 

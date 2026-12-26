@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
@@ -285,6 +287,79 @@ def test_unplanned_quarter_reaches_wear_exposure_only_once_resolved() -> None:
     assert isinstance(unplanned, UnplannedQuarter)
     assert unplanned.measured_battery_kw == pytest.approx(4.0)
     assert unplanned.measured_reason is None
+
+
+class _FakeStore:
+    def __init__(self, fail: bool = False) -> None:
+        self.days: dict = {}
+        self.fail = fail
+
+    def get_day(self, day):
+        return self.days.get(day)
+
+    def merge_section(self, day, section, merged) -> bool:
+        if self.fail:
+            raise RuntimeError("store down")
+        self.days.setdefault(day, {})[section] = merged
+        return True
+
+
+def _unplanned_runner(store):
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    coord.evidence_store = store
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.battery_flow_meter = meter
+    coord.read_flows = _flows
+    coord.read_soc_percent = lambda: 50.0
+    seen = _spy_consumers(runner)
+    nxt = SLOT + timedelta(minutes=15)
+    runner.plan_execution._planned.pop(nxt, None)
+    for minute in range(15):
+        moment = nxt + timedelta(minutes=minute)
+        meter.add_sample(moment, 4000.0)
+        runner.feed_net_return(coord, moment, _view())
+    boundary = nxt + timedelta(minutes=15)
+    runner.feed_net_return(coord, boundary, _view())
+    meter.add_sample(boundary, 4000.0)
+    runner.feed_net_return(coord, boundary + timedelta(minutes=1), _view())
+    return runner, seen, nxt
+
+
+def test_unplanned_quarter_leaves_a_no_plan_history_row() -> None:
+    """AC-1/2/3: row with reason no_plan, measured power; later gap fill keeps it."""
+    store = _FakeStore()
+    runner, seen, nxt = _unplanned_runner(store)
+    ((day, section),) = store.days.items()
+    ((key, row),) = section["quarter_history"]["quarters"].items()
+    assert row["quarter_start"] == nxt.isoformat()
+    assert row["measured_reason"] == "no_plan"
+    assert row["planned_action"] is None
+    assert row["measured_battery_kw"] == pytest.approx(4.0)
+    assert "steering" in row and "battery_held" in row
+    assert [q for q in seen["_record_wear_exposure"] if q.slot_start == nxt]
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        SECTION_QUARTER_HISTORY,
+    )
+
+    runner._fill_history_gaps(
+        store,
+        SimpleNamespace(slot_start=nxt + timedelta(hours=1)),
+        day,
+        dt_util.DEFAULT_TIME_ZONE,
+    )
+    kept = store.days[day][SECTION_QUARTER_HISTORY]["quarters"][key]
+    assert kept["measured_reason"] == "no_plan"
+    assert (
+        store.days[day][SECTION_QUARTER_HISTORY]["quarters"]["00:00"]["measured_reason"]
+        == "no_trace"
+    )
+
+
+def test_failing_no_plan_history_write_keeps_the_wear_exposure() -> None:
+    """AC-5: a store that raises does not stop the run or the wear counter."""
+    _, seen, nxt = _unplanned_runner(_FakeStore(fail=True))
+    assert [q for q in seen["_record_wear_exposure"] if q.slot_start == nxt]
 
 
 # --- #3278: the history books the plan view's modelled self-consumption -------
