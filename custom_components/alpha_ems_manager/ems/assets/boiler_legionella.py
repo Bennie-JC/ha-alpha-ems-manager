@@ -107,7 +107,9 @@ def schedule_has_cycle(
 
 
 #: A recognised run needs at least this much time above 60 C.
-LEGIONELLA_MIN_HOURS_ABOVE = 3.0
+LEGIONELLA_MIN_ABOVE = timedelta(minutes=30)
+#: A reading at or below 60 C closes a run only when it lasts longer than this.
+LEGIONELLA_CLOSE_GRACE = timedelta(minutes=10)
 #: Peak a real run must reach (a plateau at exactly 60 is not a cycle).
 LEGIONELLA_MIN_PEAK_C = 61.0
 #: A gap between samples longer than this closes the run unfinished.
@@ -208,9 +210,10 @@ class LegionellaTracker:
     """Recognises the water heater's own legionella run from tank readings.
 
     A run opens when the temperature is above 60 C and accumulates the time
-    above 60 C between consecutive samples. It closes when the reading is at or
-    below 60 C. It counts only with a peak of at least 61 C, some sample with
-    power above zero and at least 3 h above 60 C. ``last_cycle`` is the run
+    above 60 C between consecutive samples. It closes when readings stay at or
+    below 60 C for longer than ``LEGIONELLA_CLOSE_GRACE`` (time below 60 C is
+    not counted). It counts only with a peak of at least 61 C, some sample
+    with power above zero and at least 30 min above 60 C. ``last_cycle`` is the run
     start. Only the last cycle, its peak and the window list persist; an
     open run is forgotten on restart. Nothing is written to a device.
     """
@@ -227,6 +230,8 @@ class LegionellaTracker:
         self._peak: float = 0.0
         self._above = timedelta(0)
         self._powered = False
+        self._below_since: datetime | None = None
+        self._last_seen: datetime | None = None
 
     @property
     def next_due(self) -> datetime | None:
@@ -238,24 +243,35 @@ class LegionellaTracker:
         """Feed one sample; True when this sample closed a recognised run."""
         if temp_c is None or not math.isfinite(temp_c):
             return False
-        if self._end is not None and now - self._end > LEGIONELLA_MAX_GAP:
+        if self._last_seen is not None and now - self._last_seen > LEGIONELLA_MAX_GAP:
             self._reset_run()  # sample gap: the run is unfinished
+        self._last_seen = now
         if temp_c > LEGIONELLA_MIN_C + _TOL:
             if self._start is None:
                 self._start = now
-            elif self._end is not None and now > self._end:
+            elif (
+                self._below_since is None and self._end is not None and now > self._end
+            ):
                 self._above += now - self._end
+            self._below_since = None
             self._end = now
             self._peak = max(self._peak, temp_c)
             if power_w is not None and power_w > 0:
                 self._powered = True
             return False
+        if self._start is None:
+            self._reset_run()
+            return False
+        if self._below_since is None:
+            self._below_since = now
+        if now - self._below_since <= LEGIONELLA_CLOSE_GRACE:
+            return False  # a short dip does not close the run
         recognised = (
             self._start is not None
             and self._end is not None
             and self._peak >= LEGIONELLA_MIN_PEAK_C
             and self._powered
-            and self._above >= timedelta(hours=LEGIONELLA_MIN_HOURS_ABOVE)
+            and self._above >= LEGIONELLA_MIN_ABOVE
         )
         if recognised:
             self.last_cycle = self._start

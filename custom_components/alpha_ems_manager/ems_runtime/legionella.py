@@ -15,7 +15,6 @@ from typing import Any
 from ..const import BOILER_TEMP_RANGE_C, CONF_BOILER_TEMPERATURE_ENTITY
 from ..ems.assets.boiler_legionella import (
     LEGIONELLA_MAX_WINDOWS,
-    LEGIONELLA_MIN_C,
     LegionellaTracker,
 )
 from ..ems_runner import _temperature, ev_options
@@ -26,7 +25,8 @@ _LOGGER = logging.getLogger(__name__)
 
 LEGIONELLA_KEY = "legionella"
 BACKFILL_DAYS = 28
-BACKFILL_MIN_HOURS = 3
+BACKFILL_MIN_HOURS = 1
+BACKFILL_MIN_MEAN_C = 58.0
 BACKFILL_MIN_PEAK_C = 61.0
 
 
@@ -87,13 +87,23 @@ def _row_start(row: Any) -> datetime | None:
 
 
 def windows_from_hourly_rows(rows: Any) -> list[dict[str, object]]:
-    """Run windows in hourly statistic rows: >= 3 consecutive hours, mean > 60."""
+    """Run windows in hourly statistic rows.
+
+    A row qualifies with max >= 61 C and mean > 58 C; one qualifying hour is
+    enough, consecutive rows merge into one window.
+    """
     hours: list[tuple[datetime, float]] = []
     for row in sorted(
         (r for r in rows or () if _row_start(r) is not None), key=_row_start
     ):
         mean, peak = row.get("mean"), row.get("max")
-        if mean is None or peak is None or not float(mean) > LEGIONELLA_MIN_C:
+        if (
+            mean is None
+            or peak is None
+            or not (
+                float(mean) > BACKFILL_MIN_MEAN_C and float(peak) >= BACKFILL_MIN_PEAK_C
+            )
+        ):
             hours.append((_row_start(row), float("nan")))  # type: ignore[arg-type]
             continue
         hours.append((_row_start(row), float(peak)))  # type: ignore[arg-type]

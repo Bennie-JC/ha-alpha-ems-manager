@@ -147,8 +147,7 @@ def test_real_run_gives_one_cycle_with_peak_and_window():
 @pytest.mark.parametrize(
     ("hours", "peak", "power"),
     [
-        (2.0, 62.0, 2000.0),  # spike shorter than 3 h
-        (2.75, 62.0, 2000.0),  # just below the 3 h boundary
+        (0.33, 62.0, 2000.0),  # 20 min above 60 C
         (4.0, 60.5, 2000.0),  # peak below 61
         (4.0, 62.0, None),  # no power reading at all
         (4.0, 62.0, 0.0),  # power never above zero
@@ -162,9 +161,16 @@ def test_non_cycles_are_not_recognised(hours, peak, power):
     assert tracker.windows == []
 
 
-def test_exactly_three_hours_counts_and_plateau_at_60_does_not():
+def test_45_minutes_above_60_counts_with_peak_and_power():
     tracker = bl.LegionellaTracker()
-    assert _run(tracker, RUN0, 3.0)[0]
+    recognised, _ = _run(tracker, RUN0, 0.75)
+    assert recognised
+    assert tracker.last_cycle == RUN0
+
+
+def test_exactly_thirty_minutes_counts_and_plateau_at_60_does_not():
+    tracker = bl.LegionellaTracker()
+    assert _run(tracker, RUN0, 0.5)[0]
     flat = bl.LegionellaTracker()
     t = RUN0
     for _ in range(40):
@@ -172,6 +178,36 @@ def test_exactly_three_hours_counts_and_plateau_at_60_does_not():
         t += timedelta(minutes=15)
     flat.observe(t, 50.0, 0.0)
     assert flat.last_cycle is None
+
+
+def _feed(tracker, start, temps, step_min=5, power=2000.0):
+    out = []
+    for k, temp in enumerate(temps):
+        out.append(
+            tracker.observe(start + timedelta(minutes=step_min * k), temp, power)
+        )
+    return out
+
+
+def test_one_reading_at_60_inside_a_run_does_not_close_it():
+    tracker = bl.LegionellaTracker()
+    temps = [61.5] * 7 + [60.0] + [61.0] * 3 + [55.0] * 4
+    closed = _feed(tracker, RUN0, temps)
+    assert closed.index(True) == 13  # closes only after the grace, not at index 7
+    assert sum(closed) == 1
+    assert tracker.last_cycle == RUN0
+    # time below 60 is not counted: 6 + 3 intervals of 5 min above
+    assert tracker.windows[0]["end"] == (RUN0 + timedelta(minutes=50)).isoformat()
+
+
+def test_reading_at_or_below_60_longer_than_the_grace_closes_the_run():
+    tracker = bl.LegionellaTracker()
+    closed = _feed(tracker, RUN0, [62.0] * 8 + [59.0, 59.0, 59.0])
+    assert closed == [False] * 10 + [True]  # 59 at +40, +45, +50: 10 min is no more
+    assert tracker.last_cycle == RUN0
+    again = bl.LegionellaTracker()
+    closed = _feed(again, RUN0, [62.0] * 8 + [59.0, 59.0])
+    assert not any(closed)  # exactly the grace: still open
 
 
 def test_gap_over_30_minutes_closes_the_run_unfinished():
