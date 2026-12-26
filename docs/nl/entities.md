@@ -94,6 +94,11 @@ EV-sensor ingesteld, dan is het laden van je auto er al afgetrokken.
 voorspelling is bijgesteld op wat er vandaag echt gebeurde), `day_type`,
 `intervals_today`.
 
+Bij de LP-bron toont `includes` ook `ev` zodra EV-energie in de waarde zit (de gemeten
+totaal bevat die). `measured_ev_so_far_kwh` is het EV-deel van het tot nu toe gemeten
+totaal. `state_actual_so_far_kwh + plan_remaining_kwh = waarde`. De variant zonder EV is
+`expected_base_today`.
+
 **Wanneer `unknown`?** Als er nog te weinig geleerde dagen zijn. Geen voorspelling is
 eerlijker dan een verzonnen getal.
 
