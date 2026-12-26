@@ -161,6 +161,24 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
             trace.first_response_s, LABEL_MEASURED, "no_response"
         ),
         "execution_gap": execution_gap(trace),
+        "measured_source": trace.measured_source,
+        **over_limit_fields(trace),
+    }
+
+
+def over_limit_fields(trace: QuarterTrace) -> dict[str, Any]:
+    """Over-limit evidence of a quarter (raw flow meter basis, evidence only).
+
+    All five fields are always present; unknown values are ``None`` and
+    ``over_limit_reason`` says why (``None`` when filled). Only comparable with
+    ``measured_battery_kwh`` when ``measured_source`` is ``integrated``.
+    """
+    return {
+        "over_limit_samples": trace.over_limit_samples,
+        "over_limit_discharge_kwh": trace.over_limit_discharge_kwh,
+        "over_limit_charge_kwh": trace.over_limit_charge_kwh,
+        "peak_w": trace.peak_w,
+        "over_limit_reason": trace.over_limit_reason,
     }
 
 
@@ -236,6 +254,7 @@ def history_entry(
         "raw_battery_charge_kwh": None if raw_flow is None else raw_flow[0],
         "raw_battery_discharge_kwh": None if raw_flow is None else raw_flow[1],
         "raw_battery_command": None if raw_flow is None else raw_command_flag(trace),
+        **over_limit_fields(trace),
     }
 
 
@@ -291,6 +310,11 @@ def no_trace_history_entry(
         "raw_battery_charge_kwh": None,
         "raw_battery_discharge_kwh": None,
         "raw_battery_command": None,
+        "over_limit_samples": None,
+        "over_limit_discharge_kwh": None,
+        "over_limit_charge_kwh": None,
+        "peak_w": None,
+        "over_limit_reason": None,
     }
 
 

@@ -107,6 +107,15 @@ separate and unchanged.
 | `quarters[].last_value` | W | Last battery power value (noise-floored, charge positive) the meter received from that sensor; set only with `measured_reason`, else null. It can be later than the quarter end when the quarter resolves late. |
 | `quarters[].last_value_at` | ISO time (UTC) | Time of that last value; set only with `measured_reason`, else null. |
 | `quarters[].measured_coverage` | 0..1 | Coverage of the meter quarter; null when the meter did not hold it. |
+| `quarters[].over_limit_samples` | count | Evidence only. Samples of the unfloored `raw_battery_flow_meter` received in the quarter above the discharge or the charge limit; null with `over_limit_reason` when unknown, never 0 for unknown. |
+| `quarters[].over_limit_discharge_kwh` | kWh | Energy the over-discharge-limit samples contribute (same held-value integration as the main series, raw meter basis); null when unknown. Comparable with `measured_battery_kwh` only when `measured_source` is `integrated`. |
+| `quarters[].over_limit_charge_kwh` | kWh | Same for samples above the charge limit; null when unknown. |
+| `quarters[].peak_w` | W | Largest absolute raw sample among the over-limit samples of the quarter; null when unknown, 0 when none was over a limit. |
+| `quarters[].over_limit_reason` | text | Why the over-limit fields are null: `no_limits` (neither `battery_max_*_kw` nor the inverter AC limit known), `no_raw_meter` (no raw meter) or `raw_coverage_low` (no closed raw quarter or coverage below `MIN_QUARTER_COVERAGE`); null when filled. |
+
+The limits are `battery_max_discharge_kw` and `battery_max_charge_kw`, else 1.2 x
+the inverter AC limit; the same five over-limit fields (plus `measured_source`)
+are on the `execution` evidence entry. They never steer anything.
 
 A closed quarter is resolved lazily: the runner keeps it pending until the flow
 meter holds the quarter (the meter closes a quarter on its first sample of the

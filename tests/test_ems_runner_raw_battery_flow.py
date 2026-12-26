@@ -74,3 +74,70 @@ async def test_missing_raw_meter_or_quarter_stores_none(hass: Any) -> None:
         assert row["raw_battery_charge_kwh"] is None
         assert row["raw_battery_discharge_kwh"] is None
         assert row["raw_battery_command"] is None
+
+
+def _spike_meter(limits: Any) -> BatteryFlowMeter:
+    meter = BatteryFlowMeter(UTC, None, limits)
+    for minute in range(14):
+        meter.add_sample(T0 + timedelta(minutes=minute), -500.0)
+    meter.add_sample(T0 + timedelta(minutes=14), -11_150.0)
+    meter.add_sample(T0 + timedelta(minutes=14, seconds=40), -500.0)
+    meter.add_sample(T0 + timedelta(minutes=15), -500.0)
+    return meter
+
+
+def _over(meter: Any) -> tuple:
+    coordinator = SimpleNamespace(raw_battery_flow_meter=meter)
+    return ShadowRunner._raw_over_limit(coordinator, T0)
+
+
+def test_raw_over_limit_reports_the_spike_from_the_raw_meter() -> None:
+    samples, discharge, charge, peak, reason = _over(_spike_meter((10_000.0, 8_075.0)))
+    assert samples == 1 and reason is None
+    assert discharge == pytest.approx(11_150.0 * 40 / 3.6e6)
+    assert charge == 0.0 and peak == 11_150.0
+
+
+def test_raw_over_limit_reasons_are_null_never_zero() -> None:
+    assert _over(None) == (None, None, None, None, "no_raw_meter")
+    assert _over(_spike_meter(None)) == (None, None, None, None, "no_limits")
+    assert _over(BatteryFlowMeter(UTC, None, (1.0, 1.0))) == (
+        None,
+        None,
+        None,
+        None,
+        "raw_coverage_low",
+    )
+    low = BatteryFlowMeter(UTC, None, (10_000.0, 8_075.0))
+    low.add_sample(T0, -11_150.0)
+    low.add_sample(T0 + timedelta(minutes=1), -11_150.0)
+    low.add_sample(T0 + timedelta(minutes=15), 0.0)
+    measured = low.closed_quarter(T0)
+    assert measured is not None and measured.coverage < MIN_QUARTER_COVERAGE
+    assert _over(low) == (None, None, None, None, "raw_coverage_low")
+
+
+async def test_over_limit_reaches_the_stored_execution_entry(hass: Any) -> None:
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    coordinator = SimpleNamespace(
+        evidence_store=store, raw_battery_flow_meter=_spike_meter((10_000.0, 8_075.0))
+    )
+    samples, discharge, charge, peak, reason = ShadowRunner._raw_over_limit(
+        coordinator, T0
+    )
+    trace = _trace(
+        measured_source="counter",
+        over_limit_samples=samples,
+        over_limit_discharge_kwh=discharge,
+        over_limit_charge_kwh=charge,
+        peak_w=peak,
+        over_limit_reason=reason,
+    )
+    ShadowRunner()._record_closed_quarter(coordinator, trace, UTC)
+    day = store.get_day(DAY)
+    execution = day["execution"]["quarters"]["10:00"]
+    assert execution["measured_source"] == "counter"
+    assert execution["over_limit_samples"] == 1 and execution["peak_w"] == 11_150.0
+    history = day["quarter_history"]["quarters"]["10:00"]
+    assert history["over_limit_samples"] == 1

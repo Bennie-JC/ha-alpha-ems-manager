@@ -303,6 +303,9 @@ from .ems.insight import shadow_joint as sj
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
 from .ems.insight.battery_flow_meter import (
+    OVER_LIMIT_LOW_COVERAGE,
+    OVER_LIMIT_NO_LIMITS,
+    OVER_LIMIT_NO_RAW_METER,
     BatteryFlowMeter,
     no_meter_measurement,
     resolve_quarter_measurement,
@@ -5233,6 +5236,7 @@ class ShadowRunner:
                 measured.abs_kw,
                 measured.counter_reason,
                 source_info,
+                self._raw_over_limit(coordinator, entry.slot_start),
             )
             if trace is None:
                 continue
@@ -5374,6 +5378,36 @@ class ShadowRunner:
         if measured is None or measured.coverage < MIN_QUARTER_COVERAGE:
             return None
         return measured.charge_kwh, measured.discharge_kwh
+
+    @staticmethod
+    def _raw_over_limit(
+        coordinator: Any, slot_start: Any
+    ) -> tuple[int | None, float | None, float | None, float | None, str | None]:
+        """Over-limit evidence of a quarter from the raw meter, or a reason.
+
+        ``(samples, discharge_kwh, charge_kwh, peak_w, reason)``; the values are
+        None with a reason code, never 0 for unknown. Same coverage test as
+        ``_raw_flow``. Evidence only.
+        """
+        none = (None, None, None, None)
+        meter = getattr(coordinator, "raw_battery_flow_meter", None)
+        if not isinstance(meter, BatteryFlowMeter):
+            return (*none, OVER_LIMIT_NO_RAW_METER)
+        if meter.limits() is None:
+            return (*none, OVER_LIMIT_NO_LIMITS)
+        measured = meter.closed_quarter(slot_start)
+        if measured is None or measured.coverage < MIN_QUARTER_COVERAGE:
+            return (*none, OVER_LIMIT_LOW_COVERAGE)
+        if measured.over_limit_samples is None:
+            # The quarter closed before the limits were known.
+            return (*none, OVER_LIMIT_NO_LIMITS)
+        return (
+            measured.over_limit_samples,
+            measured.over_limit_discharge_kwh,
+            measured.over_limit_charge_kwh,
+            measured.peak_w,
+            None,
+        )
 
     def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
         """Store the plan and execution of a closed quarter (never raises).

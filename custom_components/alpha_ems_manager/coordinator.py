@@ -941,6 +941,7 @@ from .history_store import ForecastHistoryStore
 from .log_throttle import ThrottledLogger as _ThrottledLogger
 from .net_return import DAY_FLOW_FIELDS, discharge_saving_parts
 from .normalization import (
+    PLAUSIBILITY_RATING_FACTOR,
     PowerFlows,
     describe_power_problem,
     normalize_energy_kwh,
@@ -4991,7 +4992,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else None
         )
         self.raw_battery_flow_meter = (
-            BatteryFlowMeter(tz, self.config.battery_power_entity)
+            BatteryFlowMeter(
+                tz, self.config.battery_power_entity, self._battery_limits_w
+            )
             if self.config.battery_power_entity
             else None
         )
@@ -20029,6 +20032,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             flags.append(PV_FLAG_SOURCE_CORRECTION_CHANGED)
         return tuple(flags)
+
+    def _battery_limits_w(self) -> tuple[float, float] | None:
+        """``(discharge_w, charge_w)`` physical battery limits, or ``None``.
+
+        Evidence only (over-limit samples of the raw flow meter). Each direction
+        is its configured ``battery_max_*_kw``, else 1.2 x the inverter AC limit
+        (the bound of ``assess_flow_plausibility``); ``None`` when either is
+        unknown. Never feeds control.
+        """
+        try:
+            fallback_kw = self.inverter_max_ac_kw
+        except Exception:
+            fallback_kw = None
+        if fallback_kw is not None:
+            fallback_kw *= PLAUSIBILITY_RATING_FACTOR
+        discharge = self.config.battery_max_discharge_kw
+        charge = self.config.battery_max_charge_kw
+        discharge = fallback_kw if discharge is None else discharge
+        charge = fallback_kw if charge is None else charge
+        if not discharge or not charge or discharge <= 0 or charge <= 0:
+            return None
+        return float(discharge) * 1000.0, float(charge) * 1000.0
 
     @property
     def inverter_max_ac_kw(self) -> float | None:
