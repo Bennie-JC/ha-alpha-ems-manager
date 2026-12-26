@@ -190,6 +190,8 @@ def test_not_connected_view_gives_unknown_with_reason(key):
     attrs = description.attributes_fn(coordinator)
     assert attrs["unavailable_reason"] == "not_connected"
     assert "source" not in attrs
+    assert attrs["applicable"] is False
+    assert attrs["not_applicable_reason"] == "ev_not_connected"
 
 
 @pytest.mark.parametrize(
@@ -210,6 +212,10 @@ def test_connected_car_keeps_the_plan_value_and_reason():
     assert today.value_fn(coordinator) is not None
     assert today.attributes_fn(coordinator).get("unavailable_reason") is None
     for key in ("expected_ev_today", "expected_ev_tomorrow"):
+        attrs = _description(key).attributes_fn(coordinator)
+        assert attrs.get("applicable", True) is True
+        assert "not_applicable_reason" not in attrs
+    for key in ("expected_ev_today", "expected_ev_tomorrow"):
         assert sensor_provider.unavailable_reason(coordinator, key)["code"] == (
             "pattern_unreliable"
         )
@@ -220,6 +226,14 @@ def test_without_ev_the_reason_stays_not_configured():
     coordinator.entry.options = {}
     attrs = _description("expected_ev_need").attributes_fn(coordinator)
     assert attrs["unavailable_reason"] == "not_configured"
+    assert "applicable" not in attrs
+
+
+@pytest.mark.parametrize("key", ["ev_charge_plan", "expected_ev_need"])
+def test_unknown_for_another_reason_is_not_marked_not_applicable(key):
+    attrs = _description(key).attributes_fn(_plan_coordinator(None))
+    assert attrs["unavailable_reason"] == "not_planned"
+    assert "applicable" not in attrs
 
 
 @pytest.mark.parametrize("offset", [0, 1])
