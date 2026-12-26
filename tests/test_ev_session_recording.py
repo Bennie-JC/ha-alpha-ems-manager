@@ -294,6 +294,8 @@ def test_runner_passes_healthy_power_and_soc_to_the_recording() -> None:
         mp.undo()
     calls = [c.args for c in coord.record_ev_connection.call_args_list]
     assert calls == [(t.NOW, True, 7.0, 55.0), (t.NOW, True, None, None)]
+    # Only the healthy reading reaches the per-quarter charger power sample.
+    assert list(coord.ems_shadow.plan_execution._ev_power.values()) == [(7.0, 1)]
 
 
 PLAN = {

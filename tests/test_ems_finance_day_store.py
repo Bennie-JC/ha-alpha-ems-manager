@@ -1583,3 +1583,136 @@ def test_row_sealed_first_is_completed_later_without_a_stale_reason() -> None:
     row = store.get_row("2026-06-01")
     assert row["planned_net_cost_eur"] == 1.25
     assert "planned_net_cost_eur" not in row["reasons"]
+
+
+async def test_seal_with_raising_resolver_labels_unresolved(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    """AC-1/AC-2: the swallowed resolver error used to seal a None source."""
+    from custom_components.alpha_ems_manager import ems_bridge as bridge
+
+    def boom(_c: Any) -> Any:
+        raise RuntimeError("learned battery not ready")
+
+    monkeypatch.setattr(bridge, "resolve_coordinator_efficiency", boom)
+    monkeypatch.setattr(
+        bridge,
+        "resolved_wear_dc",
+        lambda _c, apply_raise=None: SimpleNamespace(
+            eur_per_dc_kwh=0.03, source="option"
+        ),
+    )
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    assert row["efficiency_source"] == "unresolved"
+
+
+def _backfill_coord(day: date, store: Any, source: str, calls: list[int]) -> Any:
+    coord = _fake_coordinator(day, store, with_sources=False)
+
+    def resolve(_c: Any) -> Any:
+        calls.append(1)
+        return SimpleNamespace(value_pct=88.0, source=source)
+
+    return coord, resolve
+
+
+@pytest.mark.parametrize("source", ["last_trusted", "learned", "override"])
+async def test_efficiency_source_backfilled_once(
+    hass: HomeAssistant, monkeypatch: Any, source: str
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    calls: list[int] = []
+    coord, resolve = _backfill_coord(day, store, source, calls)
+    monkeypatch.setattr(mod, "resolve_coordinator_efficiency", resolve)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    assert store.get_row("2026-06-01")["efficiency_source"] is None
+
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 1
+    assert store.get_row("2026-06-01")["efficiency_source"] == f"backfill:{source}"
+    before = store.get_row("2026-06-01")
+    assert AlphaEmsCoordinator._complete_finance_wear_fields(coord) == 0
+    assert store.get_row("2026-06-01") == before
+    assert len(calls) == 1  # once per pass, not again for a labelled row
+
+
+async def test_backfill_never_overwrites_and_default_stays_none(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    d1, d2 = date(2026, 6, 1), date(2026, 6, 2)
+    calls: list[int] = []
+    coord, resolve = _backfill_coord(d1, store, "default", calls)
+    monkeypatch.setattr(mod, "resolve_coordinator_efficiency", resolve)
+    AlphaEmsCoordinator._seal_finance_row(coord, d1, None, None)
+    monkeypatch.setattr(
+        mod, "settlement_assumptions", lambda _c: {"efficiency_source": "learned"}
+    )
+    AlphaEmsCoordinator._seal_finance_row(coord, d2, None, None)
+
+    AlphaEmsCoordinator._complete_finance_wear_fields(coord)
+    row = store.get_row("2026-06-01")
+    assert row["efficiency_source"] is None
+    assert row["reasons"]["efficiency_source"] == "backfill_source_not_trusted:default"
+    assert store.get_row("2026-06-02")["efficiency_source"] == "learned"
+    # Non-backfill labels and an unusable label are refused by the store.
+    assert not store.complete_efficiency_source("2026-06-01", "learned")
+    assert not store.complete_efficiency_source("2026-06-01", "backfill:")
+    assert not store.complete_efficiency_source("2026-06-02", "backfill:learned")
+    assert store.get_row("2026-06-02")["efficiency_source"] == "learned"
+
+
+async def test_backfill_resolver_failure_leaves_row_none(
+    hass: HomeAssistant, monkeypatch: Any
+) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    coord = _fake_coordinator(day, store, with_sources=False)
+
+    def boom(_c: Any) -> Any:
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(mod, "resolve_coordinator_efficiency", boom)
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    AlphaEmsCoordinator._complete_finance_wear_fields(coord)
+    row = store.get_row("2026-06-01")
+    assert row["efficiency_source"] is None
+    assert row["reasons"]["efficiency_source"] == "efficiency_unresolved"
+
+
+def test_expired_last_trusted_is_never_a_backfill_label() -> None:
+    """AC-6: the resolver rejects a 31-day-old last_trusted (30 is still usable)."""
+    from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
+        LastTrusted,
+        resolve_efficiency,
+    )
+
+    today = date(2026, 7, 1)
+    for age, expected in ((30, "last_trusted"), (31, "default")):
+        res = resolve_efficiency(
+            90.0,
+            None,
+            None,
+            None,
+            windows_valid=None,
+            last_trusted=LastTrusted(
+                value_pct=88.0, confidence=0.9, day=today - timedelta(days=age)
+            ),
+            today=today,
+        )
+        assert res.source == expected, age

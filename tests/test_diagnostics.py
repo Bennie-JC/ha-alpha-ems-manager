@@ -4842,8 +4842,13 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
     assert _quarter_history_block(SimpleNamespace(evidence_store=store)) == {
         "quarters": rows,
         "limit": 96,
+        "battery_discharge_during_ev_quarters": 0,
     }
-    empty = {"quarters": [], "limit": 96}
+    empty = {
+        "quarters": [],
+        "limit": 96,
+        "battery_discharge_during_ev_quarters": 0,
+    }
     assert _quarter_history_block(SimpleNamespace(evidence_store=None)) == empty
     assert _quarter_history_block(SimpleNamespace()) == empty
 
@@ -5535,6 +5540,7 @@ async def test_diagnostics_report_carries_the_performance_windows(
             "missing_stored_value_rate_eur_kwh",
             "missing_efficiency_source",
             "tuple_mismatch_days",
+            "backfilled_days",
             "days_short_of_min",
         }
         assert len(window["kpis"]) == 10
@@ -6166,3 +6172,31 @@ def test_practice_evidence_block_marks_plan_hold_after_restart():
         assert not [
             e for e in build(source)["events"] if e["kind"] == "hold_kept_after_restart"
         ]
+
+
+async def test_ev_shadow_block_carries_the_connection_disagreement_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The prolonged-disagreement keys reach the payload (null before a cycle)."""
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
+
+    runner = setup_integration.runtime_data.ems_shadow
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 26, 3, 0, tzinfo=UTC)
+    runner.ev_plan = ems_runner.EvDevicePlan(
+        EvIntent(True, 3000.0, 4.3, now), 3.0, 3000.0, None, 1
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_shadow"
+    ]
+    assert block["connection_disagreement_s"] is None
+    assert block["connection_disagreement_flag"] is None
+    runner._ev_mismatch_s = 1801.0
+    runner._ev_disagreement_flag = True
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "ev_shadow"
+    ]
+    assert block["connection_disagreement_s"] == 1801.0
+    assert block["connection_disagreement_flag"] is True

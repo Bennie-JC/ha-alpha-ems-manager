@@ -146,6 +146,7 @@ from .ems.insight.day_history import aggregate as aggregate_finance_days
 from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
+from .ems.insight.evidence_sections import ev_discharge_quarters
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
@@ -322,7 +323,15 @@ def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
             quarters = store.recent_quarter_history(QUARTER_HISTORY_LIMIT)
     except Exception:
         quarters = []
-    return {"quarters": quarters, "limit": QUARTER_HISTORY_LIMIT}
+    try:
+        ev_discharge = ev_discharge_quarters(quarters)
+    except Exception:
+        ev_discharge = []
+    return {
+        "quarters": quarters,
+        "limit": QUARTER_HISTORY_LIMIT,
+        "battery_discharge_during_ev_quarters": len(ev_discharge),
+    }
 
 
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:

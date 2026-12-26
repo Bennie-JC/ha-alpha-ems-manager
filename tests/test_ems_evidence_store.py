@@ -376,3 +376,29 @@ async def test_plan_inputs_day_payload_is_bounded(hass: HomeAssistant) -> None:
         store.append_plan_input("2026-06-15", _rec(i, 3400))
     payload = store.get_day("2026-06-15")["plan_inputs"]
     assert len(json.dumps(payload)) <= 200 * 1024
+
+
+async def test_old_format_quarter_row_loads_and_passes_the_ev_helper(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        SECTION_QUARTER_HISTORY,
+        battery_discharged_during_ev,
+        ev_discharge_quarters,
+    )
+
+    old = {
+        "quarter_start": "2026-06-10T10:00:00+00:00",
+        "measured_battery_kwh": -0.4,
+        "measured_reason": None,
+    }
+    hass_storage[_key("2026-06")] = _doc(
+        "2026-06",
+        {"2026-06-10": {SECTION_QUARTER_HISTORY: {"quarters": {"10:00": old}}}},
+    )
+    store = _store(hass)
+    await store.async_load()
+    rows = store.recent_quarter_history(96)
+    assert rows and rows[0]["quarter_start"] == old["quarter_start"]
+    assert battery_discharged_during_ev(rows[0]) is False
+    assert ev_discharge_quarters(rows) == []
