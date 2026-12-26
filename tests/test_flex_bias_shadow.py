@@ -206,3 +206,18 @@ def test_legacy_accumulator_closes_without_base_quarters() -> None:
     row = learned_mod._alignment_row(coord, state, acc, tz)
     assert row is not None and "base_quarters" not in row
     assert row["n_quarters"] == 96
+
+
+def test_block_carries_read_only_promotion_on_both_routes() -> None:
+    coord = _flex_coord(_all_regret(3))
+    _run_days(coord, 3)
+    for flex in (True, False):
+        promo = learned_mod.flex_shadow_block(coord, flex=flex)["promotion"]
+        assert promo["criterion_met"] is False
+        assert promo["reason"] == "collecting_days"
+        assert promo["thresholds"]["min_days"] == 7
+    standard = learned_mod.flex_shadow_block(coord, flex=False)["promotion"]
+    assert standard["days"] == 0
+    assert "promotion" not in learned_mod.flex_shadow_block(coord, flex=True).get(
+        "bias_correction", {}
+    )
