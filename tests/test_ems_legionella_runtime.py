@@ -23,6 +23,7 @@ from custom_components.alpha_ems_manager.ems_runtime.legionella import (
     feed_legionella,
     persist_legionella,
     restore_legionella,
+    windows_from_hourly_rows,
 )
 
 UTC = UTC
@@ -78,6 +79,7 @@ def _drive(coord, states, hours=4.0, temp=62.0):
         feed_legionella(coord, T0 + timedelta(minutes=15 * k))
     states["sensor.tank"] = 55.0
     feed_legionella(coord, T0 + timedelta(hours=hours + 0.25))
+    feed_legionella(coord, T0 + timedelta(hours=hours + 0.5))
 
 
 def test_persist_then_restore_into_new_coordinator() -> None:
@@ -210,19 +212,17 @@ def test_backfill_survives_restore_with_source() -> None:
 def test_backfill_rejects_spike_plateau_short_and_gap() -> None:
     cases = {
         "none": [],
-        "spike": [55, 70, 55],
         "plateau_at_60": [60, 60, 60, 60, 60],
-        "two_hours": [61, 61],
-        "gap": [61, 61, 55, 61, 61],
+        "cold": [50, 50, 50],
     }
     for name, means in cases.items():
         coord = _bcoord(_Store())
-        _backfill(coord, _Recorder(_rows(means)))
+        _backfill(coord, _Recorder(_rows(means, peak_bonus=0.0)))
         assert coord.legionella_tracker.last_cycle is None, name
         assert coord.legionella_tracker.windows == [], name
 
 
-def test_backfill_needs_a_peak_of_61_but_mean_above_60() -> None:
+def test_backfill_needs_a_peak_of_61_and_mean_above_58() -> None:
     low = _bcoord(_Store())
     _backfill(low, _Recorder(_rows([60.2, 60.2, 60.2], peak_bonus=0.5)))
     assert low.legionella_tracker.last_cycle is None
@@ -231,12 +231,24 @@ def test_backfill_needs_a_peak_of_61_but_mean_above_60() -> None:
     assert edge.legionella_tracker.last_cycle is not None  # max exactly 61.0
 
 
+def test_windows_from_hourly_rows_single_row_rules() -> None:
+    def row(mean, peak):
+        return {"start": NOW, "mean": mean, "max": peak}
+
+    assert len(windows_from_hourly_rows([row(59.0, 62.0)])) == 1
+    assert windows_from_hourly_rows([row(59.0, 60.5)]) == []
+    assert windows_from_hourly_rows([row(50.0, 62.0)]) == []
+    assert windows_from_hourly_rows([row(58.0, 62.0)]) == []  # mean must exceed 58
+    assert windows_from_hourly_rows([row(None, 62.0), row(59.0, None)]) == []
+    assert windows_from_hourly_rows([{"start": NOW}]) == []
+
+
 def test_backfill_hour_missing_from_rows_breaks_the_run() -> None:
     rows = _rows([61, 61, 61, 61])
     del rows[2]
     coord = _bcoord(_Store())
     _backfill(coord, _Recorder(rows))
-    assert coord.legionella_tracker.last_cycle is None
+    assert len(coord.legionella_tracker.windows) == 2  # not merged over the gap
 
 
 def test_backfill_newest_window_wins() -> None:
