@@ -589,6 +589,7 @@ def ledger_coordinator(
             if throughput is None
             else SimpleNamespace(
                 throughput_dc_kwh=throughput,
+                discharge_dc_kwh=throughput / 2,
                 import_saving_eur=1.0,
                 export_gain_eur=1.0,
                 wear_eur=0.0,
