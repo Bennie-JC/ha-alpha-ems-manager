@@ -20,6 +20,7 @@ release wires the migration in. For backup, restore and rollback steps see
 | Old learning store (beta.59, still live) | `<entry_id>.learning` (`STORAGE_KEY_TEMPLATE`) | `const.py` |
 | Old EMS store | `<entry_id>.ems` (`EMS_STORAGE_KEY`) | `const.py` |
 | EV write store (backed up, never migrated) | `<entry_id>.ev_write` (`EV_WRITE_STORAGE_KEY`) | `const.py` |
+| EV plan store (backed up, never migrated) | `<entry_id>.ev_plan` (`EV_PLAN_STORAGE_KEY`) | `const.py` |
 | Old ledger | `<entry_id>.ledger` (`LEDGER_STORAGE_KEY`) | `const.py` |
 | Price days | `<entry_id>.prices` (`PRICE_STORAGE_KEY`) | `const.py` |
 | S1: quarter measurements, one partition per month | `<entry_id>.q.<YYYY-MM>` (`QUARTER_STORAGE_KEY`) read by the quarter store; the migration writes `<entry_id>.learning.<YYYY-MM>` (`S1_PARTITION_KEY`) | `const.py`; `storage_migration.py` |
