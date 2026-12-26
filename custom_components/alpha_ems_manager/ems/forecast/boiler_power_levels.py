@@ -68,15 +68,26 @@ def learn_boiler_power_levels(quarters: Iterable[float | None]) -> BoilerPowerLe
     )
 
 
-def element_peak_kw(quarters: Iterable[float | None]) -> float | None:
-    """Highest quarter average (kW) above ``SPLIT_KW``, or ``None`` without one.
-
-    Meant for the unmasked quarters (legionella windows included), where the
-    element is the only thing that runs. A quarter average smooths the true
-    peak, so this is a lower bound of the element power.
-    """
-    kws = [
+def _valid_kws(quarters: Iterable[float | None]) -> list[float]:
+    return [
         q / QUARTER_H for q in quarters if q is not None and math.isfinite(q) and q >= 0
     ]
-    el = [k for k in kws if k > SPLIT_KW]
-    return round(max(el), 4) if el else None
+
+
+def count_quarters(quarters: Iterable[float | None]) -> tuple[int, int]:
+    """``(quarters seen, quarters above SPLIT_KW)``; partial or invalid ones skipped."""
+    kws = _valid_kws(quarters)
+    return len(kws), sum(1 for k in kws if k > SPLIT_KW)
+
+
+def element_peak_kw(quarters: Iterable[float | None]) -> float | None:
+    """Highest quarter average (kW) above ``SPLIT_KW``, or ``None``.
+
+    Needs at least ``MIN_ELEMENT_QUARTERS`` such quarters (the rule of the
+    element level), so one noisy quarter does not set a peak. Meant for the
+    unmasked quarters (legionella windows included), where the element is the
+    only thing that runs. A quarter average smooths the true peak, so this is
+    a lower bound of the element power.
+    """
+    el = [k for k in _valid_kws(quarters) if k > SPLIT_KW]
+    return round(max(el), 4) if len(el) >= MIN_ELEMENT_QUARTERS else None

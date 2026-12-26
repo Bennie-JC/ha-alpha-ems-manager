@@ -24,6 +24,7 @@ from ..const import (
 from ..ems.assets.boiler_legionella import in_window, learn_legionella_kwh
 from ..ems.energy.load_flow import LoadFlow, separate
 from ..ems.forecast.boiler_power_levels import (
+    count_quarters,
     element_peak_kw,
     learn_boiler_power_levels,
 )
@@ -43,7 +44,7 @@ from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import base_quarter_kwh, flex_roles
 from ..storage import DayRecord, interval_start_utc
-from ..storage_reader import learned_days
+from ..storage_reader import all_days, learned_days
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -193,39 +194,80 @@ def teach_boiler_power_levels(
     coord: Any,
     records: list[DayRecord],
     tz: tzinfo | None = None,
+    current: Sequence[DayRecord] = (),
 ) -> None:
     """Store the learned heat-pump and element level in the learned extra.
 
     Only measured boiler quarters count; quarters inside a legionella run
     window are left out of the levels but count for ``element_peak_kw``, the
     highest quarter average above the split (the element only runs in a
-    legionella cycle in practice). Nothing is stored without any boiler energy series.
+    legionella cycle in practice). ``current`` holds the in-progress day: its
+    quarters count for the peak only. The stored peak is never lowered. The
+    entry also keeps the quarter counts that explain a missing peak.
+    Nothing is stored without any boiler energy series.
     """
     state = coord.ems_learned
+    stored = state.extra.get(BOILER_POWER_LEVELS_KEY)
+    stored = stored if isinstance(stored, dict) else {}
     windows = getattr(getattr(coord, "legionella_tracker", None), "windows", None)
     masked = bool(windows) and tz is not None
     quarters: list[float | None] = []
     all_quarters: list[float | None] = []
-    for rec in records:
+    days_seen = 0
+    for rec, counts_for_levels in [(r, True) for r in records] + [
+        (r, False) for r in current
+    ]:
         series = rec.role_kwh.get("boiler")
         if not series:
             continue
+        days_seen += 1
         for i in range(min(rec.interval_count, len(series))):
             all_quarters.append(series[i])
+            if not counts_for_levels:
+                continue
             if masked and in_window(windows, interval_start_utc(rec.day, i, tz)):
                 continue
             quarters.append(series[i])
     if not all_quarters:
         return
-    lv = learn_boiler_power_levels(quarters)
+    seen, above = count_quarters(all_quarters)
+    peak = element_peak_kw(all_quarters)
+    old = stored.get("element_peak_kw")
+    if (
+        isinstance(old, (int, float))
+        and not isinstance(old, bool)
+        and math.isfinite(old)
+        and old > 0
+        and (peak is None or old > peak)
+    ):
+        peak = float(old)
+    if quarters or not stored:
+        lv = learn_boiler_power_levels(quarters)
+        levels = {
+            "heat_pump_kw": lv.heat_pump_kw,
+            "element_kw": lv.element_kw,
+            "heat_pump_quarters": lv.heat_pump_quarters,
+            "element_quarters": lv.element_quarters,
+        }
+    else:
+        # Only the in-progress day has data: keep the stored levels.
+        levels = {
+            k: stored.get(k)
+            for k in (
+                "heat_pump_kw",
+                "element_kw",
+                "heat_pump_quarters",
+                "element_quarters",
+            )
+        }
     entry = {
-        "heat_pump_kw": lv.heat_pump_kw,
-        "element_kw": lv.element_kw,
-        "heat_pump_quarters": lv.heat_pump_quarters,
-        "element_quarters": lv.element_quarters,
-        "element_peak_kw": element_peak_kw(all_quarters),
+        **levels,
+        "element_peak_kw": peak,
+        "quarters_seen": seen,
+        "quarters_above_split": above,
+        "days_seen": days_seen,
     }
-    if state.extra.get(BOILER_POWER_LEVELS_KEY) != entry:
+    if stored != entry:
         coord.ems_learned = dataclasses.replace(
             state, extra={**state.extra, BOILER_POWER_LEVELS_KEY: entry}
         )
@@ -364,14 +406,17 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
     try:
         flex = flex_roles(resolve_device_roles(entry_options(coord)))
         thermal = coord.ems_learned.thermal
-        records = learned_days(coord, before=now.astimezone(tz).date())
+        today = now.astimezone(tz).date()
+        records = learned_days(coord, before=today)
+        current = [r for r in all_days(coord) if r.day == today]
         if not records:
+            teach_boiler_power_levels(coord, records, tz, current)
             return
         newest = records[-1].day.isoformat()
         previous = thermal.get("base")
         if isinstance(previous, dict) and previous.get("last_day") == newest:
             teach_device_demand(coord, records, flex, newest, tz)
-            teach_boiler_power_levels(coord, records, tz)
+            teach_boiler_power_levels(coord, records, tz, current)
             teach_boiler_legionella_energy(coord, records, tz)
             teach_boiler_thermal(coord, records, tz)
             return
@@ -382,7 +427,7 @@ def teach_load_models(coord: Any, now: datetime, tz: tzinfo) -> None:
             coord.ems_learned = dataclasses.replace(coord.ems_learned, thermal=updated)
         coord.ems_cop_samples = cop_samples(days)
         teach_device_demand(coord, records, flex, newest, tz)
-        teach_boiler_power_levels(coord, records, tz)
+        teach_boiler_power_levels(coord, records, tz, current)
         teach_boiler_legionella_energy(coord, records, tz)
         teach_boiler_thermal(coord, records, tz)
         apply_cop_gate(coord)

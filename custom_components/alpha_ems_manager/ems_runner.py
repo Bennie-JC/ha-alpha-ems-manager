@@ -8,6 +8,7 @@ import of, and no path to, the dispatch, adapter or control modules.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import math
@@ -751,6 +752,12 @@ def _learned_element_peak_kw(coordinator: Any) -> float | None:
     return float(value) if math.isfinite(value) and value > 0 else None
 
 
+def _note_peak_cap_dropped(coordinator: Any, dropped: bool) -> None:
+    """Remember for the plan report that the measured-peak cap was dropped."""
+    with contextlib.suppress(AttributeError):
+        coordinator._boiler_peak_cap_dropped = dropped
+
+
 def boiler_effective_power_kw(coordinator: Any, power: float) -> float:
     """``min(configured maximum, measured element peak)`` for planning.
 
@@ -859,8 +866,12 @@ def _boiler_build(
     options: Mapping[str, Any],
     horizon_steps: int,
     now: datetime | None = None,
+    note: bool = True,
 ) -> tuple[str, BoilerInputs | None]:
-    """Planning state and, only when ``active``, the buffer inputs. Never raises."""
+    """Planning state and, only when ``active``, the buffer inputs. Never raises.
+
+    ``note`` False (the state probe) leaves the plan report's cap marker alone.
+    """
     global _boiler_invalid_logged, _boiler_no_signal_logged
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is not True:
         return BOILER_STATE_OFF, None
@@ -967,6 +978,10 @@ def _boiler_build(
         # The measured peak must never switch planning off: fall back.
         power = configured_power
         reachable = _reachable(power)
+        if note:
+            _note_peak_cap_dropped(coordinator, True)
+    elif note:
+        _note_peak_cap_dropped(coordinator, False)
     if reachable is None:
         return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
     by_step = legionella_by_step(
@@ -1016,7 +1031,7 @@ def _boiler_build(
 
 def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
     """Why boiler planning is on or off (off, invalid_options, ...)."""
-    return _boiler_build(coordinator, options, 1)[0]
+    return _boiler_build(coordinator, options, 1, note=False)[0]
 
 
 def boiler_legionella_report(
