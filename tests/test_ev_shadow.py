@@ -666,3 +666,20 @@ def test_shadow_actual_survives_a_failing_open_run_accessor(monkeypatch) -> None
     assert actual["kwh"] == pytest.approx(4.0)
     broken = SimpleNamespace(hass=None, ev_sessions=object())
     assert ems_runner.ShadowRunner._shadow_actual(broken, NOW) == {}
+
+
+def test_ev_quarter_shadow_row_builder() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.ev_metrics import (
+        ev_quarter_shadow_row,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.shadow_log import valid_row
+
+    slot = datetime(2030, 1, 1, 8, 0, tzinfo=UTC)
+    full = ev_quarter_shadow_row(slot, 1.5, 1.25, 0.2)
+    assert full["c"] == "ev_q" and full["wk"] == 1.5 and full["ak"] == 1.25
+    assert full["r"] is None and valid_row(full)
+    bare = ev_quarter_shadow_row(slot, None, None, 0.2)
+    assert bare["wk"] is None and bare["ak"] is None
+    assert bare["r"] == "no_plan,no_actual"

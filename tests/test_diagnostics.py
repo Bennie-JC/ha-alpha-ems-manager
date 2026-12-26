@@ -5772,6 +5772,23 @@ async def test_shadow_log_block_shape_in_report(
     assert block["retention_days_effective"] == 14
     json.dumps(block)
 
+    # an ev_q row keeps the same keys and stays serialisable (#4209)
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.shadow_log import build_row
+
+    coordinator = setup_integration.runtime_data
+    coordinator.shadow_log_store.put(
+        build_row(datetime(2030, 1, 1, 8, 0, tzinfo=UTC), "ev_q", None, 0.5, 0.2)
+    )
+    with_row = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "shadow_log"
+    ]
+    assert set(with_row) == set(block)
+    assert with_row["entries"] == 1 and with_row["unknown"] == {"no_plan": 1}
+    assert with_row["recent"][-1]["component"] == "ev_q"
+    json.dumps(with_row)
+
 
 def test_diagnostics_finance_days_missing_days() -> None:
     """A calendar day without a row between first and last is listed."""

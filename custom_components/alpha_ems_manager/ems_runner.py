@@ -323,6 +323,7 @@ from .ems.insight.ev_metrics import (
     EvStep,
     EvWeek,
     actual_session_charge_basis,
+    ev_quarter_shadow_row,
     ev_session_shadow_row,
     merge_steps,
     newest_session_power_profile,
@@ -362,6 +363,7 @@ from .ems.insight.shadow_log import (
     COMPONENT_BOILER,
     COMPONENT_CLIMATE,
     COMPONENT_EV,
+    COMPONENT_EV_QUARTER,
     quarter_minutes,
 )
 from .ems.insight.shadow_log import build_row as build_shadow_row
@@ -5497,8 +5499,55 @@ class ShadowRunner:
                 row = ev_session_shadow_row(session, cost, basis)
                 if row is not None and log.put(row):
                     known.add((row["q"], row["c"]))
+            ShadowRunner._record_shadow_ev_quarter_rows(coordinator, log, known, prices)
         except Exception:
             _LOGGER.debug("Shadow EV rows failed", exc_info=True)
+
+    @staticmethod
+    def _record_shadow_ev_quarter_rows(
+        coordinator: Any,
+        log: Any,
+        known: set[tuple[Any, Any]],
+        prices: Mapping[Any, Any] | None,
+    ) -> None:
+        """One ``ev_q`` row per finished quarter of the open charge run.
+
+        Measured kWh is the run's quarter kWh; planned kWh comes from a
+        per-quarter plan in the run's snapshot (``plan["quarter_kwh"]``, aligned
+        with the run start) and is ``None`` (``no_plan``) without one. A quarter
+        already in ``known`` is skipped. Read-only for the EV; never raises.
+        """
+        try:
+            accessor = getattr(coordinator, "ev_open_run", None)
+            run = accessor() if callable(accessor) else None
+            start = getattr(run, "start", None)
+            if not isinstance(start, datetime) or start.tzinfo is None:
+                return
+            actual = getattr(run, "quarter_kwh", None) or ()
+            plan = getattr(run, "plan", None)
+            planned = plan.get("quarter_kwh") if isinstance(plan, Mapping) else None
+            if not isinstance(planned, (list, tuple)):
+                planned = ()
+            for index, kwh in enumerate(actual):
+                moment = start + timedelta(minutes=15 * index)
+                slot = moment.replace(
+                    minute=moment.minute - moment.minute % 15,
+                    second=0,
+                    microsecond=0,
+                )
+                if (quarter_minutes(slot), COMPONENT_EV_QUARTER) in known:
+                    continue
+                price = prices.get(slot) if prices is not None else None
+                row = ev_quarter_shadow_row(
+                    slot,
+                    planned[index] if index < len(planned) else None,
+                    kwh,
+                    price,
+                )
+                if log.put(row):
+                    known.add((row["q"], row["c"]))
+        except Exception:
+            _LOGGER.debug("Shadow EV quarter rows failed", exc_info=True)
 
     def _fill_history_gaps(self, store: Any, trace: Any, day: str, tz: Any) -> None:
         """Give every elapsed quarter a history row; never overwrite one.

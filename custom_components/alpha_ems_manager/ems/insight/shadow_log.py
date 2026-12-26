@@ -1,10 +1,13 @@
 """Pure row builder and summary of the per-quarter shadow log.
 
-One compact row per quarter and component (``ev``, ``climate``, ``boiler``)::
+One compact row per quarter and component (``ev``, ``climate``, ``boiler``, ``ev_q``)::
 
     {"q": epoch minutes UTC of the quarter start, "c": component,
      "wk": kWh the shadow would have used, "ak": kWh measured,
      "p": price EUR/kWh, "r": reason code or None}
+
+``ev`` is one row per closed charge session (keyed by its start quarter);
+``ev_q`` is one row per finished quarter of a running charge run.
 
 A climate row also carries ``"rm"``, the room id: one row per quarter and room.
 
@@ -24,7 +27,14 @@ from typing import Any
 COMPONENT_EV = "ev"
 COMPONENT_CLIMATE = "climate"
 COMPONENT_BOILER = "boiler"
-COMPONENTS = (COMPONENT_EV, COMPONENT_CLIMATE, COMPONENT_BOILER)
+#: One row per finished quarter of a running EV charge run (planned vs measured).
+COMPONENT_EV_QUARTER = "ev_q"
+COMPONENTS = (
+    COMPONENT_EV,
+    COMPONENT_CLIMATE,
+    COMPONENT_BOILER,
+    COMPONENT_EV_QUARTER,
+)
 
 #: Reason codes of the boiler component (shared vocabulary of the boiler
 #: settlement).

@@ -322,3 +322,29 @@ def ev_session_shadow_row(
     price = cost / actual if cost is not None and actual else None
     reasons = {"wk": cmp["kwh"].get("reason") or "no_plan", "ak": REASON_NO_ACTUAL}
     return build_row(slot, COMPONENT_EV, planned, actual, price, reasons=reasons)
+
+
+def ev_quarter_shadow_row(
+    slot: datetime,
+    planned_kwh: float | None,
+    actual_kwh: float | None,
+    price: float | None,
+    reasons: dict[str, str] | None = None,
+) -> dict[str, object]:
+    """Shadow-log row (component ``ev_q``) of one quarter of a charge run; pure.
+
+    Keyed by the quarter start ``slot``. An unknown side stays ``None`` with the
+    reason ``no_plan`` / ``no_actual`` (never 0); ``reasons`` may override them.
+    """
+    from ..ev.plan_compare import REASON_NO_ACTUAL
+    from .shadow_log import COMPONENT_EV_QUARTER, build_row
+
+    merged = {"wk": "no_plan", "ak": REASON_NO_ACTUAL, **(reasons or {})}
+    return build_row(
+        slot,
+        COMPONENT_EV_QUARTER,
+        planned_kwh,
+        actual_kwh,
+        price,
+        reasons=merged,
+    )
