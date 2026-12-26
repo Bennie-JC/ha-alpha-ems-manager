@@ -703,6 +703,12 @@ Nadat je een leverancier en contract kiest en opslaat, volgt de stap **Confirm y
 
 ---
 
+### Plan met schrijfbudget (`write_budget_constraint`)
+
+**Wat is dit?** Een geavanceerde optie, standaard uit. De planner kent het dagbudget voor schrijfacties van de back-upreserve niet, dus een geplande hold kan door de uitvoerlaag worden overgeslagen, waarna de batterij het huis voedt. Met de optie aan rekent de planner één keer, toetst de holds aan het schrijfbudget, verbiedt de hold-kwartieren die niet uitgevoerd konden worden (ze worden zelfverbruik) en rekent nog een keer: hoogstens twee berekeningen, één als elke hold past. Mislukt de tweede berekening, dan blijft het eerste plan. De noodreservevloer en de eigen afschakelgrens van 10 % van de omvormer worden nooit gewijzigd en hiervoor wordt geen register geschreven. Het resultaat staat in het onderdeel `lp_constraint` van het diagnostiekblok `write_feasibility`.
+
+**Uit laten?** Ja, tenzij je het wilt proberen: het plan is dan precies wat het was.
+
 ## Noodreserve voor back-up
 
 Optionele optiepagina, standaard uit. Wanneer ingeschakeld vervangt een automatische reserve

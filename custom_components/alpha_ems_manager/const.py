@@ -6397,6 +6397,11 @@ DEFAULT_INVERTER_GUARDS_RESERVE: Final = True
 #: the last raise slot. Off by default; the caps and spacing stay as they are.
 CONF_HOLD_VALUE_WORTHY: Final = "hold_value_worthy"
 DEFAULT_HOLD_VALUE_WORTHY: Final = False
+#: Plan with the daily write budget: a pre-pass forbids the holds the writer
+#: cannot carry out and solves once more. Off by default; never switched on by
+#: a default or a migration.
+CONF_WRITE_BUDGET_CONSTRAINT: Final = "write_budget_constraint"
+DEFAULT_WRITE_BUDGET_CONSTRAINT: Final = False
 PRICE_SOURCE_NORDPOOL: Final = "nordpool"
 PRICE_SOURCE_ENERGYCHARTS: Final = "energycharts"
 PRICE_SOURCE_ENTSOE: Final = "entsoe"

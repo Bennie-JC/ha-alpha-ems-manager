@@ -237,6 +237,13 @@ class Problem:
     # builder for the steps where the EV can charge; None (default) adds no row.
     # Only lowers discharge: reserve floors and the inverter cutoff are untouched.
     discharge_house_only_steps: Sequence[bool] | None = None
+    # One flag per step: True forbids a plain hold in that step by requiring the
+    # battery to cover the house deficit (load minus PV, capped at what the
+    # discharge columns allow), the self-consume the execution layer falls back
+    # to. No cost term. It only removes holds: no floor is lowered or touched
+    # (a step the battery cannot cover makes the solve infeasible, which the
+    # write-budget pre-pass answers by keeping its first plan). None adds no row.
+    forbid_hold_steps: Sequence[bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -1055,6 +1062,15 @@ def build_and_solve(
             h.addRow(
                 -inf, max(float(load[t]), 0.0), len(dcols), dcols, [1.0] * len(dcols)
             )
+        if (
+            problem.forbid_hold_steps is not None
+            and t < len(problem.forbid_hold_steps)
+            and problem.forbid_hold_steps[t]
+        ):
+            deficit = float(load[t]) - max(float(problem.pv_kwh[t]), 0.0)
+            if deficit > 1e-6:
+                lo_cover = min(deficit, float(sum(ub[c] for c in dcols)))
+                h.addRow(lo_cover, inf, len(dcols), dcols, [1.0] * len(dcols))
         if problem.hurdle_eur_kwh > 0 or not step_grid_ok[t] or flagged[t] or recovery:
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]

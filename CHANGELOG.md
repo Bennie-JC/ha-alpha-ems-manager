@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Diagnostics: new read-only `planned_vs_feasible` block compares the plan with the learned power ceiling per quarter and passes through the day's skipped-hold counts and last 10 entries (#4149).
 - Diagnostics: new shadow-only `write_feasibility` block replays the writer's hold gate (daily budget, reserved slots, spacing, minimum quarters and benefit, last-slot rule) over the planned holds and reports which ones could not be carried out; nothing steers on it and no write changes (#4150).
+- Planner: new advanced option `write_budget_constraint` (off by default) forbids the planned holds the daily write budget cannot carry out and solves once more (two solves at most); diagnostics show the cost with and without it in `write_feasibility.lp_constraint`. Floors and the inverter cutoff are untouched (#4151).
 
 ## [1.0.0-beta.103]
 

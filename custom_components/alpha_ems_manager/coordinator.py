@@ -276,6 +276,7 @@ from .const import (
     CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
+    CONF_WRITE_BUDGET_CONSTRAINT,
     CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
@@ -337,6 +338,7 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
+    DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED,
     DISPATCH_LIMIT_NONE,
@@ -672,6 +674,7 @@ from .ems.execution.room_block import RoomBlockState
 from .ems.execution.translate import ACTION_HOLD
 from .ems.execution.write_feasibility import (
     AssessConfig,
+    FeasibilityResult,
     assess,
     holds_from_rows,
 )
@@ -1700,41 +1703,47 @@ def _charge_protect_horizon_s(now: datetime) -> float:
     return max(0.0, min(FINANCIAL_CHARGE_PROTECT_HORIZON_S, left - 1e-6))
 
 
+def assess_plan_rows(
+    self: Any, rows: list[dict[str, Any]], now: datetime
+) -> FeasibilityResult | None:
+    """Replay the hold gate over plan ``rows``; ``None`` when it cannot be judged."""
+    writer = getattr(self, "backup_reserve", None)
+    if writer is None or not rows:
+        return None
+    horizon = _charge_protect_horizon_s(now)
+    held = getattr(self, "holding_benefit", None)
+    plan_benefit = getattr(
+        getattr(self, "decision_explanation", None), "benefit_eur", None
+    )
+    holds, charges = holds_from_rows(
+        rows,
+        now,
+        now + timedelta(seconds=horizon),
+        plan_benefit if isinstance(plan_benefit, float) else None,
+        held.get("benefit_eur") if isinstance(held, dict) else None,
+    )
+    used, reasserts, age = writer.write_counters(now.date().isoformat())
+    return assess(
+        holds,
+        charges,
+        used,
+        AssessConfig(
+            hold_value_worthy=bool(self.config.hold_value_worthy),
+            day_end_ts=now.timestamp() + horizon,
+            seconds_since_last_write=age,
+            reasserts_used_today=reasserts,
+            now_ts=now.timestamp(),
+        ),
+    )
+
+
 def _shadow_write_feasibility(
     self: Any, rows: list[dict[str, Any]], now: datetime
 ) -> None:
     """Shadow: replay the hold gate over the plan; steers and writes nothing."""
     try:
-        writer = getattr(self, "backup_reserve", None)
-        if writer is None or not rows:
-            self.write_feasibility_shadow = None
-            return
-        horizon = _charge_protect_horizon_s(now)
-        held = getattr(self, "holding_benefit", None)
-        plan_benefit = getattr(
-            getattr(self, "decision_explanation", None), "benefit_eur", None
-        )
-        holds, charges = holds_from_rows(
-            rows,
-            now,
-            now + timedelta(seconds=horizon),
-            plan_benefit if isinstance(plan_benefit, float) else None,
-            held.get("benefit_eur") if isinstance(held, dict) else None,
-        )
-        used, reasserts, age = writer.write_counters(now.date().isoformat())
-        result = assess(
-            holds,
-            charges,
-            used,
-            AssessConfig(
-                hold_value_worthy=bool(self.config.hold_value_worthy),
-                day_end_ts=now.timestamp() + horizon,
-                seconds_since_last_write=age,
-                reasserts_used_today=reasserts,
-                now_ts=now.timestamp(),
-            ),
-        )
-        self.write_feasibility_shadow = result.to_dict()
+        result = assess_plan_rows(self, rows, now)
+        self.write_feasibility_shadow = None if result is None else result.to_dict()
     except Exception:  # shadow only: never disturb the handover
         self.write_feasibility_shadow = None
 
@@ -2147,6 +2156,8 @@ class SourceConfig:
     inverter_guards_reserve: bool = True
     #: Let the hold value count in the worthy-hold rule (default off).
     hold_value_worthy: bool = False
+    #: Write-budget pre-pass (forbids holds the writer cannot carry out).
+    write_budget_constraint: bool = False
     #: Days of price history to keep; 0 means unlimited.
     price_retention_days: int = DEFAULT_PRICE_RETENTION_DAYS
     #: Log and count the command list at the send site instead of writing.
@@ -2371,6 +2382,9 @@ class SourceConfig:
             ),
             hold_value_worthy=bool(
                 value(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
+            ),
+            write_budget_constraint=bool(
+                value(CONF_WRITE_BUDGET_CONSTRAINT, DEFAULT_WRITE_BUDGET_CONSTRAINT)
             ),
             price_retention_days=_retention_days(value(CONF_PRICE_RETENTION_DAYS)),
             dry_run=bool(value(CONF_DRY_RUN, DEFAULT_DRY_RUN)),

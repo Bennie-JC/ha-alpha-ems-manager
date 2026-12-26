@@ -206,6 +206,7 @@ from .const import (
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
     CONF_WEATHER_LOAD_ENABLED,
+    CONF_WRITE_BUDGET_CONSTRAINT,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
     CONTROL_MODE_OFF,
@@ -282,6 +283,7 @@ from .const import (
     DEFAULT_TAX_REDUCTION_EUR_YEAR,
     DEFAULT_TAX_REDUCTION_FROM,
     DEFAULT_WEATHER_LOAD_ENABLED,
+    DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DEVICE_ROLES,
     DOMAIN,
     DOMAIN_FRANK,
@@ -4406,6 +4408,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         current(CONF_HOLD_VALUE_WORTHY, DEFAULT_HOLD_VALUE_WORTHY)
                     ),
                 ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_WRITE_BUDGET_CONSTRAINT,
+                    default=bool(
+                        current(
+                            CONF_WRITE_BUDGET_CONSTRAINT,
+                            DEFAULT_WRITE_BUDGET_CONSTRAINT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema, **probe.schema})
@@ -4462,6 +4473,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_WORTHY in user_input:
                     merged[CONF_HOLD_VALUE_WORTHY] = bool(
                         user_input[CONF_HOLD_VALUE_WORTHY]
+                    )
+                if CONF_WRITE_BUDGET_CONSTRAINT in user_input:
+                    merged[CONF_WRITE_BUDGET_CONSTRAINT] = bool(
+                        user_input[CONF_WRITE_BUDGET_CONSTRAINT]
                     )
                 if CONF_PRICE_RETENTION_DAYS in user_input:
                     merged[CONF_PRICE_RETENTION_DAYS] = int(

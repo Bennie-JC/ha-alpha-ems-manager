@@ -5786,7 +5786,25 @@ _WF_KEYS = {
     "infeasible_total",
     "infeasible_by_reason",
     "infeasible",
+    "lp_constraint",
 }
+_LP_CONSTRAINT_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
+
+
+def test_write_feasibility_lp_constraint_default_and_report() -> None:
+    block = diagnostics._write_feasibility_block(SimpleNamespace())
+    assert block["lp_constraint"] == {
+        "enabled": False,
+        "solves": 0,
+        "cost_with": None,
+        "cost_without": None,
+    }
+    report = {"enabled": True, "solves": 2, "cost_with": 1.5, "cost_without": 1.0}
+    coord = SimpleNamespace(ems_shadow=SimpleNamespace(write_budget_lp=report))
+    block = diagnostics._write_feasibility_block(coord)
+    assert set(block["lp_constraint"]) == _LP_CONSTRAINT_KEYS
+    assert block["lp_constraint"] == report
+    json.dumps(block)
 
 
 def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:

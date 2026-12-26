@@ -716,6 +716,12 @@ After you choose a supplier and contract and save, a **Confirm your supplier ter
 
 ---
 
+### Plan with write budget (`write_budget_constraint`)
+
+**What is this?** An advanced option, off by default. The daily write budget of the backup reserve is not known to the planner, so a planned hold can be skipped by the execution layer, and the battery then covers the house. With the option on, the planner solves once, checks the holds against the write budget, forbids the hold quarters that could not be carried out (they become self-consumption) and solves once more: two solves at most, one when every hold fits. If the second solve fails, the first plan is kept. The emergency reserve floor and the inverter's own 10 % discharge cutoff are never changed, and no register is written for this. The result is shown in the `lp_constraint` part of the `write_feasibility` diagnostics block.
+
+**Leave it off?** Yes, unless you want to try it: the plan is then exactly what it was before.
+
 ## Emergency backup reserve
 
 Optional options page, off by default. When enabled, the manual minimum reserve is replaced

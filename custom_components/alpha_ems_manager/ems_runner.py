@@ -251,6 +251,11 @@ from .ems.execution.translate import (
     simultaneous_battery_reason,
     step_has_no_battery_command,
 )
+from .ems.execution.write_budget_prepass import (
+    WriteBudgetReport,
+    plan_cost,
+    solve_with_write_budget,
+)
 from .ems.forecast.backtest import base_error_spread, build_days
 from .ems.forecast.boiler_draw_profile import BoilerDrawProfile, build_draw_profile
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
@@ -3632,6 +3637,8 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: Write-budget pre-pass report of the last real solve (``lp_constraint``).
+    write_budget_lp: dict[str, Any] | None = None
     #: Latest round that produced no plan (since start; survives success and the
     #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
     last_failure: dict[str, Any] | None = None
@@ -3849,6 +3856,64 @@ class ShadowRunner:
     # Last observed HA state per room (manual change observer).
     _room_observed: dict[str, RoomObservation] = field(default_factory=dict)
     _room_shadow: tuple[RoomShadow, ...] = ()
+
+    async def _async_write_budget(
+        self, coordinator: Any, now: datetime, inputs: Any, outcome: Any
+    ) -> Any:
+        """Optional write-budget pre-pass; the outcome is unchanged when off.
+
+        Never raises: any failure keeps the planner's own plan. Idle cycles keep
+        the previous report.
+        """
+        if outcome.status == "idle":
+            return outcome
+        enabled = getattr(coordinator.config, "write_budget_constraint", False) is True
+        plan = outcome.plan
+        cost = plan_cost(plan) if outcome.status == STATUS_OK else None
+        report = WriteBudgetReport(
+            False,
+            1 if outcome.status == STATUS_OK and plan is not None else 0,
+            None,
+            cost,
+        ).to_dict()
+        if not (
+            enabled
+            and plan is not None
+            and outcome.status == STATUS_OK
+            and not outcome.horizon_fallback
+        ):
+            self.write_budget_lp = {**report, "enabled": enabled}
+            return outcome
+        from .coordinator import assess_plan_rows  # lazy: coordinator imports us
+
+        anchor = now.astimezone(UTC).replace(
+            minute=now.minute - now.minute % 15, second=0, microsecond=0
+        )
+
+        def assess_fn(rows: list[dict[str, Any]], at: datetime) -> list[float] | None:
+            result = assess_plan_rows(coordinator, rows, at)
+            if result is None:
+                return None
+            return [v.start_ts for v in result.infeasible]
+
+        def run() -> tuple[Any, WriteBudgetReport]:
+            return solve_with_write_budget(
+                inputs.problem,
+                plan,
+                lambda p: solve_joint_gated(p, time_limit_s=self.loop._time_limit_s),
+                anchor,
+                now,
+                assess_fn,
+            )
+
+        try:
+            new_plan, made = await coordinator.hass.async_add_executor_job(run)
+        except Exception:  # the plan must never fail on this step
+            _LOGGER.debug("write-budget pre-pass failed", exc_info=True)
+            self.write_budget_lp = {**report, "enabled": True}
+            return outcome
+        self.write_budget_lp = made.to_dict()
+        return replace(outcome, plan=new_plan)
 
     def sync_suspension(self, coordinator: Any) -> None:
         """Update ``suspended`` from the outage state.
@@ -4173,6 +4238,7 @@ class ShadowRunner:
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs, *((events,) if events else ())
         )
+        outcome = await self._async_write_budget(coordinator, now, inputs, outcome)
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
         if outcome.retry_after_s is not None:

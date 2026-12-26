@@ -165,6 +165,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "managed_backup_reserve",
         "inverter_guards_reserve",
         "hold_value_worthy",
+        "write_budget_constraint",
         "pv_curtail_supported",
         "pv_power_alt_entity",
         "pv_power_entity",

@@ -175,6 +175,28 @@ def test_committed_step_rerun_sees_the_same_bounds(monkeypatch):
     assert seen["i"].max_discharge_kw == 2.5
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_async_run_calls_the_write_budget_pre_pass(enabled, monkeypatch):
+    """The real round reaches the pre-pass and publishes ``lp_constraint``."""
+    calls = []
+    real = ems_runner.solve_with_write_budget
+
+    def spy(*args, **kw):
+        calls.append(args)
+        return real(*args, **kw)
+
+    monkeypatch.setattr(ems_runner, "solve_with_write_budget", spy)
+    coord = _coord(_state(charge=3.0, discharge=2.5))
+    coord.config.write_budget_constraint = enabled
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+    report = coord.ems_shadow.write_budget_lp
+    assert report is not None and report["enabled"] is enabled
+    assert 1 <= report["solves"] <= 2
+    assert bool(calls) is enabled
+    if not enabled:
+        assert report["cost_with"] is None and report["solves"] == 1
+
+
 def test_restored_state_applies_on_the_first_run():
     stored = _state(charge=3.0, discharge=2.5).to_dict()
     restored = AchievablePowerState.from_dict(stored)  # the restart path

@@ -1688,12 +1688,24 @@ def _write_feasibility_block(coordinator: Any) -> dict[str, Any]:
         "infeasible_total": 0,
         "infeasible_by_reason": {},
         "infeasible": [],
+        "lp_constraint": {
+            "enabled": False,
+            "solves": 0,
+            "cost_with": None,
+            "cost_without": None,
+        },
     }
     shadow = getattr(coordinator, "write_feasibility_shadow", None)
     if isinstance(shadow, dict):
         for key in block:
-            if key in shadow:
+            if key != "lp_constraint" and key in shadow:
                 block[key] = shadow[key]
+    # The pre-pass report of the last real solve (option ``write_budget_constraint``).
+    report = getattr(getattr(coordinator, "ems_shadow", None), "write_budget_lp", None)
+    if isinstance(report, dict):
+        for key in block["lp_constraint"]:
+            if key in report:
+                block["lp_constraint"][key] = report[key]
     return block
 
 
