@@ -23,6 +23,7 @@ from custom_components.alpha_ems_manager.ems_runtime.legionella import (
     feed_legionella,
     persist_legionella,
     restore_legionella,
+    windows_from_hourly_rows,
 )
 
 UTC = UTC
@@ -78,6 +79,7 @@ def _drive(coord, states, hours=4.0, temp=62.0):
         feed_legionella(coord, T0 + timedelta(minutes=15 * k))
     states["sensor.tank"] = 55.0
     feed_legionella(coord, T0 + timedelta(hours=hours + 0.25))
+    feed_legionella(coord, T0 + timedelta(hours=hours + 0.5))
 
 
 def test_persist_then_restore_into_new_coordinator() -> None:

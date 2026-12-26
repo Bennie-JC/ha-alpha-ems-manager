@@ -129,6 +129,7 @@ def _run(tracker, start, hours, peak=62.0, power=2000.0, step_min=15, start_c=50
         )
     end = start + timedelta(minutes=step_min * steps)
     closed.append(tracker.observe(end, 55.0, 0.0))
+    closed.append(tracker.observe(end + timedelta(minutes=15), 55.0, 0.0))
     return any(closed), start + timedelta(minutes=step_min * (steps - 1))
 
 
@@ -193,7 +194,7 @@ def test_one_reading_at_60_inside_a_run_does_not_close_it():
     tracker = bl.LegionellaTracker()
     temps = [61.5] * 7 + [60.0] + [61.0] * 3 + [55.0] * 4
     closed = _feed(tracker, RUN0, temps)
-    assert closed.index(True) == 13  # closes only after the grace, not at index 7
+    assert closed.index(True) == 14  # closes only after the grace, not at index 7
     assert sum(closed) == 1
     assert tracker.last_cycle == RUN0
     # time below 60 is not counted: 6 + 3 intervals of 5 min above
@@ -202,12 +203,12 @@ def test_one_reading_at_60_inside_a_run_does_not_close_it():
 
 def test_reading_at_or_below_60_longer_than_the_grace_closes_the_run():
     tracker = bl.LegionellaTracker()
-    closed = _feed(tracker, RUN0, [62.0] * 8 + [59.0, 59.0, 59.0])
-    assert closed == [False] * 10 + [True]  # 59 at +40, +45, +50: 10 min is no more
+    closed = _feed(tracker, RUN0, [62.0] * 8 + [59.0] * 4)
+    assert closed == [False] * 11 + [True]  # 59 from +40 to +55: 15 min > grace
     assert tracker.last_cycle == RUN0
     again = bl.LegionellaTracker()
-    closed = _feed(again, RUN0, [62.0] * 8 + [59.0, 59.0])
-    assert not any(closed)  # exactly the grace: still open
+    closed = _feed(again, RUN0, [62.0] * 8 + [59.0] * 3)
+    assert not any(closed)  # 59 from +40 to +50: exactly the grace, still open
 
 
 def test_gap_over_30_minutes_closes_the_run_unfinished():
