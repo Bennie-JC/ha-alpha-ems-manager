@@ -123,4 +123,3 @@ def refine(
     if len(remaining) >= len(steps):
         return PrePassResult(baseline, True, 2, _cost(second), cost_without)
     return PrePassResult(second, True, 2, _cost(second), cost_without)
-
