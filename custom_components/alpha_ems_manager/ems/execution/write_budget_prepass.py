@@ -6,7 +6,9 @@ the daily write budget cannot carry; those quarters are forbidden as a hold
 (``Problem.forbid_hold_steps``: the battery covers the house, the self-consume
 the execution layer falls back to anyway) and the plan is solved once more.
 At most two solves; one when nothing is infeasible. When the second solve
-fails the first plan is kept. No floor is touched: the bound only removes holds.
+fails the first plan is kept. The second plan is not assessed again (no
+third solve): forbidding holds frees budget, so a new hold seldom becomes
+infeasible; the tests check this over several problem shapes. No floor is touched: the bound only removes holds.
 
 No Home Assistant import, no I/O, no clock: the caller passes the solver and
 the assessment.

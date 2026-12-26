@@ -17,7 +17,7 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution.write_budget_prepass import (
     hold_step_flags,
-    plan_rows,
+    infeasible_hold_steps,
     solve_with_write_budget,
 )
 from custom_components.alpha_ems_manager.ems.execution.write_feasibility import (
@@ -63,8 +63,11 @@ def _problem(soc0: float = 2.0) -> Problem:
     )
 
 
-def _assess_with_budget(slots: int):
-    """The real ``assess`` over the plan rows with ``slots`` writes left today."""
+def _assess_with_budget(used: int):
+    """The real ``assess`` over the plan rows with ``used`` of the writes spent.
+
+    0 is a full budget, 6 (the daily raise cap) an empty one.
+    """
 
     def fn(rows, now):
         horizon = 24 * 3600.0
@@ -74,13 +77,43 @@ def _assess_with_budget(slots: int):
         result = assess(
             holds,
             charges,
-            used := 0,
+            used,
             AssessConfig(day_end_ts=now.timestamp() + horizon, now_ts=now.timestamp()),
         )
-        del used
-        return [v.start_ts for v in result.infeasible][: len(holds) - slots]
+        return [v.start_ts for v in result.infeasible]
 
     return fn
+
+
+def _shape(imp, load, pv, soc0) -> Problem:
+    n = len(imp)
+    return replace(
+        _problem(soc0),
+        steps=n,
+        import_price=imp,
+        export_price=[0.0] * n,
+        load_kwh=load,
+        pv_kwh=pv,
+    )
+
+
+#: Invented problem shapes: with holds (scarce battery) and without.
+SHAPES = {
+    "cheap_then_dear": _shape([0.1] * 8 + [0.4] * 8, [0.3] * 16, [0] * 16, 2.0),
+    "zigzag": _shape([0.1, 0.4] * 8, [0.3] * 16, [0] * 16, 3.0),
+    "two_valleys": _shape(([0.1] * 3 + [0.4] * 3) * 3, [0.3] * 18, [0] * 18, 2.5),
+    "pv_midday": _shape(
+        [0.1] * 4 + [0.2] * 8 + [0.5] * 4,
+        [0.3] * 16,
+        [0] * 4 + [0.5] * 8 + [0] * 4,
+        2.0,
+    ),
+    "flat_no_holds": _shape([0.2] * 16, [0.3] * 16, [0] * 16, 6.0),
+    "full_battery": _shape(
+        [0.1] * 6 + [0.4] * 6 + [0.1] * 4, [0.3] * 16, [0] * 16, 8.0
+    ),
+}
+USED = [0, 3, 6]  # full, half and empty daily write budget
 
 
 class _Solver:
@@ -147,17 +180,33 @@ def test_infeasible_holds_are_forbidden_with_one_resolve() -> None:
     assert not reported & set(_holds(out, problem))
 
 
-@pytest.mark.parametrize("slots", [0, 1, 3, 99])
-def test_final_plan_has_no_infeasible_hold_for_every_budget(slots: int) -> None:
-    problem = _problem()
+@pytest.mark.parametrize("used", USED)
+@pytest.mark.parametrize("name", SHAPES)
+def test_final_plan_has_no_infeasible_hold_in_every_fixture(name, used) -> None:
+    problem = SHAPES[name]
     plan = solve_plan(problem)
-    assess_fn = _assess_with_budget(slots)
-    out, report = solve_with_write_budget(
-        problem, plan, _Solver(), ANCHOR, NOW, assess_fn
-    )
+    assess_fn = _assess_with_budget(used)
+    solver = _Solver()
+    out, report = solve_with_write_budget(problem, plan, solver, ANCHOR, NOW, assess_fn)
     assert out.status == "Optimal"
+    assert 1 <= report.solves <= 2
+    assert solver.calls == report.solves - 1
+    assert infeasible_hold_steps(out, problem, ANCHOR, NOW, assess_fn) == []
+
+
+@pytest.mark.parametrize("used", USED)
+@pytest.mark.parametrize("name", SHAPES)
+def test_failed_second_solve_keeps_baseline_in_every_fixture(name, used) -> None:
+    problem = SHAPES[name]
+    plan = solve_plan(problem)
+    solver = _Solver(fail_second=True)
+    solver.calls = 1
+    out, report = solve_with_write_budget(
+        problem, plan, solver, ANCHOR, NOW, _assess_with_budget(used)
+    )
+    assert out is plan
     assert report.solves <= 2
-    assert assess_fn(plan_rows(out, problem, ANCHOR), NOW) == []
+    assert report.cost_with is None or report.solves == 1
 
 
 def test_failed_second_solve_keeps_the_baseline_plan() -> None:
@@ -225,8 +274,8 @@ def test_no_forbid_flags_changes_nothing() -> None:
 # --- through the runner call site ---------------------------------------------
 
 
-def _runner_run(enabled: bool, monkeypatch, assess_fn):
-    problem = _problem()
+def _runner_run(enabled: bool, monkeypatch, assess_fn, problem=None):
+    problem = problem if problem is not None else _problem()
     plan = solve_plan(problem)
     outcome = PlannerOutcome(plan, "ok", 1.0, "first")
     calls: list[Problem] = []
@@ -307,3 +356,43 @@ def test_default_is_off_and_never_switched_on() -> None:
     assert SourceConfig.from_entry(entry).write_budget_constraint is False
     on = SimpleNamespace(data={}, options={"write_budget_constraint": True})
     assert SourceConfig.from_entry(on).write_budget_constraint is True
+
+
+@pytest.mark.parametrize("name", SHAPES)
+def test_runner_option_off_is_the_plain_plan_in_every_fixture(name, monkeypatch):
+    """AC-1: off means the planner's own plan, no extra solve, ``cost_with`` None."""
+    problem = SHAPES[name]
+    runner, outcome, result, calls, _ = _runner_run(
+        False, monkeypatch, _assess_with_budget(6), problem
+    )
+    assert result is outcome and calls == []
+    plain = ems_runner.solve_joint_gated(problem, time_limit_s=10.0)
+    assert [
+        (s.charge_ac_kwh, s.discharge_ac_kwh, s.import_kwh) for s in result.plan.steps
+    ] == [(s.charge_ac_kwh, s.discharge_ac_kwh, s.import_kwh) for s in plain.steps]
+    report = runner.write_budget_lp
+    assert report["enabled"] is False and report["solves"] == 1
+    assert report["cost_with"] is None
+
+
+@pytest.mark.parametrize("used", USED)
+@pytest.mark.parametrize("name", SHAPES)
+@pytest.mark.parametrize("enabled", [False, True])
+def test_runner_lp_constraint_report_in_every_fixture(name, used, enabled, monkeypatch):
+    """AC-2 and AC-4 through the runner: report keys, solves, no infeasible hold."""
+    problem = SHAPES[name]
+    assess_fn = _assess_with_budget(used)
+    runner, outcome, result, calls, _ = _runner_run(
+        enabled, monkeypatch, assess_fn, problem
+    )
+    report = runner.write_budget_lp
+    assert set(report) == {"enabled", "solves", "cost_with", "cost_without"}
+    assert report["enabled"] is enabled
+    assert 1 <= report["solves"] <= 2
+    assert report["cost_without"] == pytest.approx(outcome.plan.objective_eur)
+    if not enabled:
+        assert report["cost_with"] is None and report["solves"] == 1
+        return
+    assert report["solves"] == 1 + len(calls)
+    assert report["cost_with"] is not None
+    assert infeasible_hold_steps(result.plan, problem, ANCHOR, NOW, assess_fn) == []
