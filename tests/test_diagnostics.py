@@ -4577,6 +4577,34 @@ async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
     assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 
 
+async def test_diagnostics_show_a_sub_tolerance_run_as_held(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A run execution treats as target met shows in diagnostics as a 0 kW hold."""
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        attach_decisions,
+    )
+    from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
+
+    start = datetime(2030, 1, 10, 4, 15, tzinfo=UTC)
+    row = RowSpec(
+        start, start.replace(minute=30), "charge", 0.1451, 0.1451, 0.0, 0.0, 0.0
+    )
+    row = replace(row, recovery=True)
+    held = attach_decisions([row], floor_kwh=9.348, soc_kwh=9.2112)[0].decision
+    coordinator = setup_integration.runtime_data
+    coordinator.current_quarter_decision = lambda: held
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["quarter_decision"]["reason"] == "below_minimum_delivery"
+    assert payload["quarter_decision"]["power_kw"] == 0.0
+    assert payload["quarter_decision"]["action"] == "hold"
+
+
 async def test_diagnostics_show_a_not_executed_hold_and_keep_the_raw_action(
     hass: HomeAssistant, setup_integration: MockConfigEntry, freezer, monkeypatch
 ) -> None:
