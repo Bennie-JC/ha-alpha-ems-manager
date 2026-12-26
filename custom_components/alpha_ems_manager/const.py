@@ -1432,6 +1432,8 @@ BOILER_LEGIONELLA_EXTRA_KWH: Final = 1.6
 #: Heat per electric kWh of the resistive element (legionella steps): 1 kWh
 #: electric gives 1 kWh heat, unlike the heat pump's ambient-dependent COP.
 BOILER_ELEMENT_EFFICIENCY: Final = 1.0
+#: Plan display never shows a boiler temperature above t_max_c plus this (K).
+BOILER_DISPLAY_GUARD_K: Final = 1.0
 #: Clamp (kWh, electric) of the learned legionella cycle energy.
 BOILER_LEGIONELLA_LEARNED_MIN_KWH: Final = 0.5
 BOILER_LEGIONELLA_LEARNED_MAX_KWH: Final = 6.0

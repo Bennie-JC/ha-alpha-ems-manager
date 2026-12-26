@@ -156,3 +156,65 @@ def test_plan_rows_group_quarters_and_name_the_reason(monkeypatch):
     assert (
         sensor._boiler_plan_rows(SimpleNamespace(display_plan_view=lambda: None)) == []
     )
+
+
+def _rows_for(monkeypatch, kw, **inputs_kw):
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems_bridge import BoilerInputs
+
+    anchor = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
+    monkeypatch.setattr(sensor.dt_util, "now", lambda: anchor)
+    monkeypatch.setattr(sensor.dt_util, "as_local", lambda d: d)
+    n = len(kw)
+    view = SimpleNamespace(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(loads={"boiler_buffer": kw}),
+        import_price=(0.2,) * n,
+        pv_kwh=(0.0,) * n,
+        load_kwh=(0.5,) * n,
+    )
+    base = {
+        "power_max_kw": 2.0,
+        "volume_l": 200,
+        "t_min_c": 45,
+        "t_max_c": 60,
+        "start_temp_c": 46.0,
+        "loss_per_step": 0.0,
+        "t_amb_c": (15.0,) * n,
+        "draw_kwh_th": (0.0,) * n,
+        "legionella_min_c": 60.0,
+        "legionella_by_step": None,
+    }
+    base.update(inputs_kw)
+    inputs = BoilerInputs(**base)
+    monkeypatch.setattr(ems_runner, "boiler_from_options", lambda *a, **k: inputs)
+    monkeypatch.setattr(sensor, "entry_options", lambda _c: {})
+    return sensor._boiler_plan_rows(SimpleNamespace(display_plan_view=lambda: view))
+
+
+def test_plan_rows_element_step_rise_is_not_multiplied_by_cop(monkeypatch):
+    # AC-1: 200 l, no loss, no draw, element at 2 kW for 1 h = 8.6 K.
+    rows = _rows_for(monkeypatch, [2.0] * 4, element_steps=frozenset(range(4)))
+    assert rows[0]["to_c"] - rows[0]["from_c"] == pytest.approx(
+        2 / (200 * 4.186 / 3600), abs=0.05
+    )
+
+
+def test_plan_rows_heat_pump_steps_still_use_the_cop(monkeypatch):
+    # AC-4
+    from custom_components.alpha_ems_manager.ems.forecast.thermal import (
+        DEFAULT_COP_HEATING,
+        cop_heating,
+    )
+
+    rows = _rows_for(monkeypatch, [2.0] * 4, start_temp_c=20.0)
+    rise = 2 * cop_heating(15.0, DEFAULT_COP_HEATING) / (200 * 4.186 / 3600)
+    assert rows[0]["to_c"] - rows[0]["from_c"] == pytest.approx(rise, abs=0.05)
+
+
+def test_plan_rows_never_show_above_t_max_plus_guard(monkeypatch):
+    # AC-2: even a plan that over-drives the tank is clamped at 61 C.
+    rows = _rows_for(monkeypatch, [2.0] * 16, element_steps=frozenset(range(16)))
+    assert rows
+    assert all(r["to_c"] <= 61.0 for r in rows)

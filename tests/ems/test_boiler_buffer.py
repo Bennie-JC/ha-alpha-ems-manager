@@ -199,3 +199,18 @@ def test_next_temp_element_step_uses_efficiency_one():
     assert load._next_temp(0, 50.0, 2.0) == pytest.approx(50.0 + 2.0 * 0.25 / CAP)
     cop = cop_heating(15.0, DEFAULT_COP_HEATING)
     assert load._next_temp(1, 50.0, 2.0) == pytest.approx(50.0 + cop * 2.0 * 0.25 / CAP)
+
+
+def test_step_temperature_element_step_has_efficiency_one_and_pump_uses_cop() -> None:
+    from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
+        step_temperature,
+    )
+
+    el = make(element_steps=frozenset({0}), loss_per_step=0.0)
+    cap = el.heat_capacity_kwh_per_k
+    assert step_temperature(el, 0, 40.0, 2.0) == pytest.approx(
+        40.0 + 2.0 * el.step_hours / cap
+    )
+    assert step_temperature(el, 1, 40.0, 2.0) == pytest.approx(
+        40.0 + el.cop[1] * 2.0 * el.step_hours / cap
+    )

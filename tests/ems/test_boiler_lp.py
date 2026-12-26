@@ -315,3 +315,25 @@ def test_legionella_lower_bound_stays_hard_and_unreachable_still_refused() -> No
             legionella_by_step=1,
             power_max_kw=0.5,
         )
+
+
+def test_step_temperature_matches_the_lp_trajectory_and_stays_in_band() -> None:
+    # AC-2/AC-3: the display helper replays the solved plan within 0.1 K.
+    from custom_components.alpha_ems_manager.ems.assets.boiler_buffer import (
+        step_temperature,
+    )
+
+    load = boiler(
+        t_max_c=60.0,
+        loss_per_step=0.004,
+        legionella_by_step=47,
+        element_steps=frozenset(range(47)),
+    )
+    raw = solve(load)
+    assert raw.status.lower() == "optimal"
+    p, temp, _ = split(raw)
+    t = load.start_temp_c
+    for k in range(N):
+        t = step_temperature(load, k, t, float(p[k]))
+        assert t == pytest.approx(temp[k + 1], abs=0.1)
+        assert t <= 61.0

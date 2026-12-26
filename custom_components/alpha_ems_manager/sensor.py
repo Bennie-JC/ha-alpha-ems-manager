@@ -97,6 +97,7 @@ from .const import (
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_OPTIONS,
     BATTERY_SOC_PRECISION,
+    BOILER_DISPLAY_GUARD_K,
     BOILER_HEAT_UP_REASON_LEGIONELLA,
     CAMPAIGN_OUTCOMES,
     CONF_AIRCO_PLANNING_ENABLED,
@@ -4343,7 +4344,8 @@ def _boiler_plan_rows(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     mean import price and the reason (``legionella``, ``sun`` or ``cheap_hour``).
     Display only; empty without a plan or a boiler row in it.
     """
-    from .ems.forecast.thermal import DEFAULT_COP_HEATING, cop_heating
+    from .ems.assets.boiler_buffer import step_temperature
+    from .ems_bridge import _boiler_load
     from .ems_runner import boiler_from_options
 
     view = coordinator.display_plan_view()
@@ -4351,24 +4353,27 @@ def _boiler_plan_rows(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
     kw = loads.get("boiler_buffer") if isinstance(loads, dict) else None
     if view is None or not kw:
         return []
-    inputs = boiler_from_options(coordinator, entry_options(coordinator), len(kw))
+    # The LP's own buffer model: element steps, learned heat rate, COP.
+    inputs = _boiler_load(
+        boiler_from_options(coordinator, entry_options(coordinator), len(kw)),
+        len(kw),
+    )
     h = view.step_h
     now = dt_util.now()
     today = now.date()
     temp = None if inputs is None else inputs.start_temp_c
-    cap = None if inputs is None else inputs.volume_l * 4.186 / 3600.0
     rows: list[dict[str, Any]] = []
     run: dict[str, Any] | None = None
     for k, power in enumerate(kw):
         start = dt_util.as_local(view.anchor + timedelta(hours=h * k))
         end = start + timedelta(hours=h)
         before = temp
-        if temp is not None and inputs is not None and k < len(inputs.draw_kwh_th):
-            heat = (
-                cop_heating(inputs.t_amb_c[k], DEFAULT_COP_HEATING) * power * h
-                - inputs.draw_kwh_th[k]
+        if temp is not None and inputs is not None and k < inputs.steps:
+            # Same per-step model as the LP rows (element at efficiency 1.0).
+            temp = min(
+                step_temperature(inputs, k, temp, power),
+                max(inputs.t_max_c, inputs.start_temp_c) + BOILER_DISPLAY_GUARD_K,
             )
-            temp = temp - inputs.loss_per_step * (temp - inputs.t_amb_c[k]) + heat / cap
         else:
             temp = None
         heating = power > 0.05 and end > now

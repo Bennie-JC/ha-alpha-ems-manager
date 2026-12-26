@@ -56,6 +56,32 @@ WATER_KWH_PER_L_K = 4.186 / 3600.0
 _INF = float("inf")
 
 
+def step_temperature(
+    inputs: BoilerBufferLoad,
+    k: int,
+    temp: float,
+    power_kw: float,
+    learned: bool = True,
+) -> float:
+    """Tank temperature after step ``k`` at ``power_kw`` electric.
+
+    The one per-step formula shared by the LP rows and the plan display: element
+    steps use ``BOILER_ELEMENT_EFFICIENCY``, heat-pump steps the COP or the
+    learned ``heat_kwh_el_per_k``.
+    """
+    if learned and inputs._uses_learned_rate(k):
+        heat = power_kw * inputs.step_hours / inputs.heat_kwh_el_per_k
+        heat_k = heat - inputs.draw_kwh_th[k] / inputs.heat_capacity_kwh_per_k
+        return temp - inputs.loss_per_step * (temp - inputs.t_amb_c[k]) + heat_k
+    eff = BOILER_ELEMENT_EFFICIENCY if k in inputs.element_steps else inputs.cop[k]
+    heat_kwh = eff * power_kw * inputs.step_hours - inputs.draw_kwh_th[k]
+    return (
+        temp
+        - inputs.loss_per_step * (temp - inputs.t_amb_c[k])
+        + heat_kwh / inputs.heat_capacity_kwh_per_k
+    )
+
+
 @dataclass(frozen=True)
 class BoilerBufferLoad:
     """Thermal buffer model of one boiler over ``steps`` planning steps."""
@@ -185,17 +211,7 @@ class BoilerBufferLoad:
     def _next_temp(
         self, t: int, temp: float, p_el_kw: float, learned: bool = True
     ) -> float:
-        if learned and self._uses_learned_rate(t):
-            heat = p_el_kw * self.step_hours / self.heat_kwh_el_per_k
-            heat_k = heat - self.draw_kwh_th[t] / self.heat_capacity_kwh_per_k
-            return temp - self.loss_per_step * (temp - self.t_amb_c[t]) + heat_k
-        eff = BOILER_ELEMENT_EFFICIENCY if t in self.element_steps else self.cop[t]
-        heat_kwh = eff * p_el_kw * self.step_hours - self.draw_kwh_th[t]
-        return (
-            temp
-            - self.loss_per_step * (temp - self.t_amb_c[t])
-            + heat_kwh / self.heat_capacity_kwh_per_k
-        )
+        return step_temperature(self, t, temp, p_el_kw, learned=learned)
 
     def is_reachable(self) -> bool:
         """Whether full power reaches the legionella target by its step."""
