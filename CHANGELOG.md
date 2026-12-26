@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.107]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.107.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.107.md). Publish as a full release (Latest) with `prerelease` set to false.
+
+### Fixed
+
+- Planner: when the LP is infeasible during a boiler legionella cycle (the boiler legionella-step upper bound made the problem infeasible), the planner retries once without the boiler load and keeps the battery plan instead of losing it (#4196). The plan outcome carries `boiler_dropped` and `boiler_dropped_reason` (`boiler_infeasible`), the `boiler_plan` diagnostics block shows `boiler_dropped`, and a warning is logged.
+
+### Changed
+
+- Execution target tolerance: one shared constant in `const.py` replaces the separate copies (#4189).
+- A charge run that execution treats as target met is shown as hold, 0 kW, with reason `below_minimum_delivery` (#4190).
+
+### Tests
+
+- New consistency test: the displayed power agrees with what execution does for the run (#4191).
+
 ## [1.0.0-beta.106]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.106.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.106.md). Published as a full release (Latest) with `prerelease` set to false.
