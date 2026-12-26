@@ -34,7 +34,6 @@ een pagina bewaart, dus bestaande installaties blijven ongewijzigd werken.
 | Doel-SoC | `ev_target_soc` | De lading die je bij vertrek graag wilt (zacht doel, standaard 80 %). |
 | Laadlimiet-sensor auto | `ev_charge_limit_entity` | Optionele number of sensor van de auto-integratie met de eigen laadlimiet van de auto (procent; een waarde van 1 of lager zonder `%`-eenheid geldt als fractie; boven 100 wordt 100). Als die leesbaar is, is dit het doel-laadniveau, dus per sessie hoef je niets in te stellen. Is hij ingesteld maar onleesbaar, dan geldt `ev_target_soc` en is de planreden `car_limit_unavailable`. Alleen lezen: er wordt nooit iets naar de auto geschreven. |
 | Doel gebruiken i.p.v. autolimiet | `ev_target_soc_override` | Standaard uit. Als dit aan staat, wint `ev_target_soc` van de autolimiet. |
-| Laadlimiet | `ev_charge_limit` | Wordt door het plan niet meer gebruikt: de eigen limiet van de auto is het doel (blijft tot de optie vervalt). |
 | Laadvenster | `ev_window_start`, `ev_window_end` | Optionele lokale tijden. Zijn beide ingesteld, dan plant het schaduwplan laadstappen alleen binnen het venster (ook over middernacht heen). Zonder of met slechts één grens is er geen venster. De `ev_shadow`-diagnostiek toont `window_source` (`option` of `none`). Een venster met te weinig ruimte geeft de reden `capped`. |
 | Vertrektijden | `ev_departure_mon` … `ev_departure_sun` | Eén optionele tijd per weekdag. Een dag zonder tijd valt terug op `ev_departure_time`, en zonder die is er geen vertrek. |
 | Vermogenslimieten | `ev_power_min_w`, `ev_power_max_w` | Laagste en hoogste laadvermogen dat de lader accepteert. |
@@ -132,13 +131,13 @@ en wordt alleen de limiet geschreven.
 
 ---
 
-## Doel-SoC- en vertrektijdentiteiten
+## Vertrektijdentiteit en het doel
 
-`number.alpha_ems_ev_target_state_of_charge` (0-100 %) en `time.alpha_ems_ev_departure_time`
-tonen en wijzigen dezelfde opties als het EV-optieformulier (`ev_target_soc` en
-`ev_departure_time`). Een wijziging via de entiteit wordt via de optie-update geschreven, dus
-het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Formulier
-en entiteiten delen één opgeslagen waarde: de laatste schrijfactie wint.
+`time.alpha_ems_ev_departure_time` toont en wijzigt dezelfde optie als het EV-optieformulier
+(`ev_departure_time`). Een wijziging via de entiteit wordt via de optie-update geschreven, dus
+het formulier toont de nieuwe waarde en de entry herlaadt eenmaal om hem toe te passen. Er is
+geen number-entiteit voor het doel meer: de eigen laadlimiet van de auto is de enige limiet en
+`ev_target_soc` is alleen het terugvaldoel in het optieformulier.
 
 Het doel dat het plan gebruikt volgt deze volgorde: (1) `ev_target_soc` als
 `ev_target_soc_override` aan staat, (2) de eigen laadlimiet van de auto als die leesbaar is,

@@ -25,6 +25,7 @@ __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options sche
 __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options schema migration at setup; rewrites a stored legacy_dp steering to ems_lp, touches options only
 __init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
 entity_cleanup.py::_remove_registry_entries::async_remove storage registry cleanup at setup; removes only sensor entries of this config entry (matched by exact unique_id), nothing else
+number.py::async_setup_entry::async_remove storage registry cleanup at setup; removes only the stale number entry of this config entry (exact unique_id <entry_id>_ev_target_soc), nothing else
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
 __init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options schema migration at setup; writes the backup marker, applies the key mapping, sets the default battery throughput cost when absent, bumps the minor version; touches options only
 __init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
@@ -51,7 +52,6 @@ airco_write.py::async_write_airco_setpoint::async_call service the only airco wr
 outage_write.py::HassServiceActuator._execute::async_call service generic outage actuator; applies only gate-approved actions (ApprovedAction) through a fixed switch, climate, number or select service table, one call per action, never retried; a failure or timeout is logged and returned as a failed result with an error code
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator.set_control_mode::async_update_entry config mirrors the selected control mode into the control_mode option; a mode change never turns on outage automatic control
-number.py::AlphaEmsEvTargetSocNumber.async_set_native_value::async_update_entry config stores the EV target state of charge in options after validating it against the minimum and the charge limit; touches the ev_target_soc option only, no actuator effect
 time.py::AlphaEmsEvDepartureTime.async_set_value::async_update_entry config stores the EV departure time in options; touches the ev_departure_time option only, no actuator effect
 coordinator.py::AlphaEmsCoordinator._fire_lifecycle::async_fire event campaign lifecycle event on the bus; informational only
 ems_runtime/learned.py::persist_learned::async_save storage hands the learned state to our own learned-state store (delayed save); no actuator effect
