@@ -5921,7 +5921,9 @@ _WF_KEYS = {
     "infeasible_total",
     "infeasible_by_reason",
     "infeasible",
+    "lp_constraint",
 }
+_LP_KEYS = {"enabled", "solves", "cost_with", "cost_without"}
 
 
 def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
@@ -5930,7 +5932,28 @@ def test_write_feasibility_default_has_exact_keys_and_is_safe() -> None:
         assert set(block) == _WF_KEYS
         assert block["available"] is False
         assert block["feasible"] is True
+        assert set(block["lp_constraint"]) == _LP_KEYS
+        assert block["lp_constraint"]["enabled"] is False
+        assert block["lp_constraint"]["cost_with"] is None
         json.dumps(block)
+
+
+def test_write_feasibility_lp_constraint_reads_the_pre_pass_record() -> None:
+    record = {
+        "enabled": True,
+        "solves": 2,
+        "cost_with": 1.5,
+        "cost_without": 1.2,
+        "extra": "dropped",
+    }
+    coord = SimpleNamespace(ems_shadow=SimpleNamespace(write_budget=record))
+    block = diagnostics._write_feasibility_block(coord)["lp_constraint"]
+    assert block == {
+        "enabled": True,
+        "solves": 2,
+        "cost_with": 1.5,
+        "cost_without": 1.2,
+    }
 
 
 def test_write_feasibility_passes_the_shadow_through() -> None:
@@ -5943,6 +5966,7 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
         "infeasible_total": 2,
         "infeasible_by_reason": {"hold_budget_spent": 2},
         "infeasible": [{"start_ts": 1.0, "reason": "hold_budget_spent"}],
+        "lp_constraint": {"enabled": True, "solves": 9},
         "extra": "dropped",
     }
     block = diagnostics._write_feasibility_block(
@@ -5950,3 +5974,5 @@ def test_write_feasibility_passes_the_shadow_through() -> None:
     )
     assert set(block) == _WF_KEYS
     assert block["infeasible_by_reason"] == {"hold_budget_spent": 2}
+    # The shadow never supplies the pre-pass record.
+    assert block["lp_constraint"]["solves"] == 0

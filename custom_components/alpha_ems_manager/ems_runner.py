@@ -435,6 +435,7 @@ from .ems.planner.restart_marker import (
     plan_snapshot_valid,
 )
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.planner.write_budget import refine
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
@@ -3684,6 +3685,8 @@ class ShadowRunner:
     )
     timings: SolveTimings = field(default_factory=SolveTimings)
     last_outcome: PlannerOutcome | None = None
+    #: Write-budget pre-pass record of the last real solve (diagnostics), or ``None``.
+    write_budget: dict[str, Any] | None = None
     #: Latest round that produced no plan (since start; survives success and the
     #: suspend reset): ``at``, ``status``, ``reason``, ``input_reason`` (closed enums).
     last_failure: dict[str, Any] | None = None
@@ -4126,6 +4129,59 @@ class ShadowRunner:
 
         self._retry_unsub = async_call_later(coordinator.hass, delay_s, _fire)
 
+    async def _async_write_budget(
+        self,
+        coordinator: Any,
+        now: datetime,
+        inputs: Any,
+        outcome: PlannerOutcome,
+    ) -> PlannerOutcome:
+        """Optional pre-pass (option ``write_budget_constraint``, default off).
+
+        The loop's solve is the baseline (solve 1). With the option on, the holds
+        the write budget cannot carry out are forbidden and the plan is solved
+        once more (at most 2 solves); any failure keeps the baseline plan.
+        """
+        if outcome.status != STATUS_OK or outcome.plan is None:
+            return outcome
+        enabled = bool(getattr(coordinator.config, "write_budget_constraint", False))
+        problem = (
+            inputs.fallback_problem
+            if outcome.horizon_fallback and inputs.fallback_problem is not None
+            else inputs.problem
+        )
+        allow_grid = bool(getattr(coordinator.config, "allow_grid_charging", True))
+
+        def _infeasible(plan: Any) -> frozenset[int]:
+            from .coordinator import write_budget_infeasible_steps
+
+            rows = [
+                {
+                    "start": r.start.isoformat(),
+                    "action": r.action,
+                    "battery_kw": r.battery_kwh * 4.0,
+                }
+                for r in plan_to_quarter_rows(plan, now, allow_grid)
+            ]
+            return write_budget_infeasible_steps(coordinator, rows, now)
+
+        def _solve(p: Any) -> Any:
+            return solve_joint_gated(p, time_limit_s=10.0)
+
+        try:
+            result = await coordinator.hass.async_add_executor_job(
+                lambda: refine(
+                    problem, outcome.plan, _solve, _infeasible, enabled=enabled
+                )
+            )
+        except Exception:  # the pre-pass never fails the plan
+            _LOGGER.debug("Write-budget pre-pass failed", exc_info=True)
+            return outcome
+        self.write_budget = result.to_dict()
+        if result.plan is outcome.plan:
+            return outcome
+        return replace(outcome, plan=result.plan)
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
@@ -4243,6 +4299,7 @@ class ShadowRunner:
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs, *((events,) if events else ())
         )
+        outcome = await self._async_write_budget(coordinator, now, inputs, outcome)
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
         if outcome.retry_after_s is not None:

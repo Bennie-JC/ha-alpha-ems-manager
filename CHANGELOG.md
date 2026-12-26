@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Option `write_budget_constraint` ("Write budget in plan", advanced options, off by default): after the first solve the holds the daily write budget cannot carry out are forbidden and the plan is solved once more (2 solves at most; the first plan is kept when the second fails or does not improve). With the option off the plan is identical and only one solve runs. The cost with and without the constraint is in `write_feasibility.lp_constraint` of the diagnostics (#4151).
+
 ## [1.0.0-beta.105]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.105.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.105.md). Published as a full release (Latest) with `prerelease` set to false.
