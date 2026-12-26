@@ -221,3 +221,37 @@ def test_block_carries_read_only_promotion_on_both_routes() -> None:
     assert "promotion" not in learned_mod.flex_shadow_block(coord, flex=True).get(
         "bias_correction", {}
     )
+
+
+def test_block_promotion_indicative_eur_aligned_with_window() -> None:
+    coord = SimpleNamespace(runtime_store=None)
+    days = [f"2027-01-{d:02d}" for d in range(1, 8)]
+    coord.flex_bias_shadow_rows = [
+        {
+            "day": d,
+            "day_type": "weekend" if i >= 5 else "workday",
+            "actual_base_kwh": 10.0,
+            "bias_raw_pct": 40.0,
+            "bias_corrected_pct": 2.0,
+            "wape_raw_pct": 45.0,
+            "wape_corrected_pct": 20.0,
+            "under_corrected_pct": 1.0,
+            "lp_base_kwh": 20.0,
+            "ratio_shadow_kwh": 14.0,
+            "addback_kwh": 0.0,
+        }
+        for i, d in enumerate(days)
+    ]
+    eur = {days[-1]: 0.4, days[-2]: 0.4}
+    block = learned_mod.flex_shadow_block(coord, flex=True, forecast_load_eur=eur)
+    promo = block["promotion"]
+    ind = promo["indicative_eur"]
+    assert ind["label"] == "indicative, apportioned"
+    assert [d["day"] for d in ind["days"]] == promo["window_days"] == days
+    assert ind["days"][-1]["saving_eur"] == pytest.approx(0.24)
+    assert ind["days"][0]["saving_eur"] is None
+    assert ind["total_saving_eur"] == pytest.approx(0.48)
+    bare = learned_mod.flex_shadow_block(coord, flex=True)
+    assert bare["promotion"]["indicative_eur"]["total_saving_eur"] is None
+    empty = learned_mod.flex_shadow_block(coord, flex=False)
+    assert empty["promotion"]["indicative_eur"]["days"] == []
