@@ -94,6 +94,8 @@ from .ems.emergency_reserve.runtime import (
     resolve_normal_reserve,
     targets_from_options,
 )
+from .ems.ev.const import CONF_EV_GRID_IMPORT_LIMIT_KW
+from .ems.ev.exit_checks import build_shadow_exit_checks
 from .ems.execution.decision import QuarterDecision, effective_hold_label
 from .ems.execution.decision import as_view as decision_view
 from .ems.execution.room_block import RoomBlockState, block_reason
@@ -144,6 +146,7 @@ from .ems.insight.day_history import aggregate as aggregate_finance_days
 from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.decision_row import SCHEMA as DECISION_ROW_SCHEMA
 from .ems.insight.efficiency import efficiency_consistency
+from .ems.insight.evidence_sections import ev_discharge_quarters
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.hold_settlement import SCHEMA as HOLD_SETTLEMENT_SCHEMA
 from .ems.insight.performance_windows import build_performance_windows, hold_counts
@@ -317,7 +320,15 @@ def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
             quarters = store.recent_quarter_history(QUARTER_HISTORY_LIMIT)
     except Exception:
         quarters = []
-    return {"quarters": quarters, "limit": QUARTER_HISTORY_LIMIT}
+    try:
+        ev_discharge = ev_discharge_quarters(quarters)
+    except Exception:
+        ev_discharge = []
+    return {
+        "quarters": quarters,
+        "limit": QUARTER_HISTORY_LIMIT,
+        "battery_discharge_during_ev_quarters": len(ev_discharge),
+    }
 
 
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
@@ -4204,6 +4215,23 @@ def ev_write_evidence(ev_write: EvWriteState, now: datetime) -> dict[str, Any]:
     }
 
 
+def _ev_shadow_exit_checks(coordinator: Any, ems_shadow: Any) -> list[dict[str, Any]]:
+    """Read-only shadow-exit checklist; an unavailable source reports unknown."""
+    inputs = getattr(ems_shadow, "ev_exit_check_inputs", None)
+    write_state: Any = None
+    outcome: Any = None
+    if callable(inputs):
+        try:
+            write_state, outcome = inputs()
+        except Exception:  # diagnostics never fail on the checklist
+            write_state, outcome = None, None
+    try:
+        limit = ev_options(coordinator).get(CONF_EV_GRID_IMPORT_LIMIT_KW)
+    except Exception:
+        limit = object()  # unreadable options: reported as an invalid value
+    return build_shadow_exit_checks(write_state, outcome, limit)
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -5006,6 +5034,7 @@ async def async_get_config_entry_diagnostics(
         report["ev_shadow_joint"] = shadow_joint_block(
             getattr(ems_shadow, "shadow_joint", None)
         )
+    report["ev_shadow_exit_checks"] = _ev_shadow_exit_checks(coordinator, ems_shadow)
     executed_import = getattr(ems_shadow, "executed_import", None)
     if isinstance(executed_import, dict):
         report["ev_executed_import"] = dict(executed_import)

@@ -116,6 +116,9 @@ separate and unchanged.
 | `quarters[].over_limit_charge_kwh` | kWh | Same for samples above the charge limit; null when unknown. |
 | `quarters[].peak_w` | W | Largest absolute raw sample among the over-limit samples of the quarter; null when unknown, 0 when none was over a limit. |
 | `quarters[].over_limit_reason` | text | Why the over-limit fields are null: `no_limits` (neither `battery_max_*_kw` nor the inverter AC limit known), `no_raw_meter` (no raw meter) or `raw_coverage_low` (no closed raw quarter or coverage below `MIN_QUARTER_COVERAGE`); null when filled. |
+| `quarters[].ev_charger_kw` | kW | Evidence only. Mean of the healthy EV charger power readings in the quarter; null with `ev_charger_reason` when none arrived, never 0 for unknown. |
+| `quarters[].ev_charger_kwh` | kWh | `ev_charger_kw` times 0.25 h; null when unknown. |
+| `quarters[].ev_charger_reason` | text | Why the charger fields are null (`no_samples`, or `no_trace` for a quarter without a trace); null when measured. Rows from before this field load without it. |
 
 The limits are `battery_max_discharge_kw` and `battery_max_charge_kw`, else 1.2 x
 the inverter AC limit; the same five over-limit fields (plus `measured_source`)

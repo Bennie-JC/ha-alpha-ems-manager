@@ -214,3 +214,152 @@ async def test_without_the_row_write_the_flow_is_red(hass, monkeypatch) -> None:
     monkeypatch.setattr(ShadowRunner, "_hold_write", staticmethod(lambda *a: None))
     with pytest.raises(AssertionError):
         await _full_flow(hass, monkeypatch, "m3")
+
+
+# --- leak beside the price comparison (#4249) --------------------------------
+
+
+def _measure(runner, slot, lost=None) -> None:
+    """Put a resolved, measured trace of ``slot`` (and its leak) into the runner."""
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    pe = runner.plan_execution
+    pe.traces.append(QuarterTrace(slot, 0.0, -(lost or 0.0), 1))
+    if lost:
+        pe._hold_leaks.setdefault(slot.date(), []).append(
+            {
+                "quarter_start": slot.isoformat(),
+                "kwh_lost": lost,
+                "kwh_excluded": 0.0,
+                "adjustment": "applied",
+                "price_eur_kwh": None,
+                "soc_start_pct": 60.0,
+                "soc_end_pct": 59.0,
+            }
+        )
+
+
+async def test_a_resolved_window_is_stored_with_the_leak_at_once(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "l1")
+    await store.async_load()
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    _measure(runner, T0, 0.3)
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    (hold,) = store.get_row(DAY)["holds"]
+    assert hold["basis"] == "price_comparison" and hold["schema"] == 2
+    assert hold["leak_kwh"] == pytest.approx(0.3)
+    assert hold["leak_eur_indicative"] == pytest.approx(0.3 * 0.10)  # export of T0
+    assert hold["leak_reason"] is None
+    assert hold["settlement_eur"] == pytest.approx(SETTLEMENT, abs=1e-5)
+    assert runner._hold_pending is None
+
+
+async def test_a_measured_window_without_a_leak_is_zero_not_none(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "l2")
+    await store.async_load()
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    _measure(runner, T0)
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    (hold,) = store.get_row(DAY)["holds"]
+    assert hold["leak_kwh"] == 0.0 and hold["leak_eur_indicative"] == 0.0
+
+
+async def test_a_late_quarter_replaces_the_stored_entry_once(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "l3")
+    await store.async_load()
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    (first,) = store.get_row(DAY)["holds"]
+    assert first["leak_kwh"] is None and first["leak_eur_indicative"] is None
+    assert first["leak_reason"] == "window_unresolved"
+    assert len(runner._hold_pending) == 1
+    # Still unresolved: nothing changes.
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1 + timedelta(minutes=5))
+    assert store.get_row(DAY)["holds"] == [first]
+    _measure(runner, T0, 0.4)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1 + timedelta(minutes=10))
+    (hold,) = store.get_row(DAY)["holds"]  # one entry for that start_quarter
+    assert hold["leak_kwh"] == pytest.approx(0.4)
+    assert hold["leak_eur_indicative"] == pytest.approx(0.04)
+    assert hold["leak_reason"] is None
+    for key in ("settlement_eur", "realised_eur", "counterfactual_eur", "hold_kwh"):
+        assert hold[key] == first[key]
+    assert runner._hold_pending == []
+
+
+async def test_a_restart_leaves_the_unresolved_entry_untouched(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "l4")
+    await store.async_load()
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    (first,) = store.get_row(DAY)["holds"]
+    fresh, coord2, inputs2, outcome2 = _rig(monkeypatch, store)  # restart
+    assert fresh._hold_pending is None
+    _measure(fresh, T0, 0.4)
+    _round(
+        fresh, coord2, inputs2, outcome2, Action.DISCHARGE, T1 + timedelta(minutes=5)
+    )
+    assert store.get_row(DAY)["holds"] == [first]
+    assert first["leak_reason"] == "window_unresolved"
+
+
+async def test_a_stale_pending_record_is_dropped(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    store = DecisionDayStore(hass, "l5")
+    await store.async_load()
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    limit = ems_runner.HOLD_PENDING_MAX_AGE
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1 + limit)
+    assert len(runner._hold_pending) == 1  # exactly at the limit: kept
+    _round(
+        runner,
+        coord,
+        inputs,
+        outcome,
+        Action.DISCHARGE,
+        T1 + limit + timedelta(minutes=15),
+    )
+    assert runner._hold_pending == []
+    _measure(runner, T0, 0.4)
+    _round(
+        runner,
+        coord,
+        inputs,
+        outcome,
+        Action.DISCHARGE,
+        T1 + limit + timedelta(minutes=30),
+    )
+    (hold,) = store.get_row(DAY)["holds"]
+    assert hold["leak_kwh"] is None and hold["leak_reason"] == "window_unresolved"
+
+
+async def test_without_the_replace_the_late_update_is_red(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    """Mutation: a replace that only appends duplicates the hold."""
+    monkeypatch.setattr(ems_runner, "replace_hold", ems_runner.append_hold)
+    store = DecisionDayStore(hass, "l6")
+    await store.async_load()
+    runner, coord, inputs, outcome = _rig(monkeypatch, store)
+    _round(runner, coord, inputs, outcome, Action.HOLD, T0)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1)
+    _measure(runner, T0, 0.4)
+    _round(runner, coord, inputs, outcome, Action.DISCHARGE, T1 + timedelta(minutes=5))
+    assert len(store.get_row(DAY)["holds"]) == 2

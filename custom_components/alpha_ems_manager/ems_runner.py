@@ -172,7 +172,7 @@ from .ems.emergency_reserve.shortfall import reserve_shortfall_kwh
 from .ems.ev import const as ev_c
 from .ems.ev.capabilities import choose_control
 from .ems.ev.conflict import detect_conflict
-from .ems.ev.connection import SourceAgreement
+from .ems.ev.connection import DISAGREEMENT_FLAG_S, SourceAgreement, connection_verdict
 from .ems.ev.const import (
     CONTROL_NONE,
     DEFAULT_MAX_READING_AGE_S,
@@ -311,7 +311,7 @@ from .ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.decision_row import append_hold
+from .ems.insight.decision_row import append_hold, replace_hold
 from .ems.insight.decision_text import (
     HELD_OVERRIDE_ACTIONS,
     MAX_STATE_CHARS,
@@ -347,9 +347,16 @@ from .ems.insight.evidence_sections import (
     quarter_key,
 )
 from .ems.insight.explain import Action, holding_benefit_explanation
-from .ems.insight.hold_settlement import HoldDecision, encode_settlement, settle_hold
+from .ems.insight.hold_settlement import (
+    HoldDecision,
+    HoldSettlement,
+    encode_settlement,
+    settle_hold,
+    with_leak,
+)
 from .ems.insight.plan_execution import (
     ACTION_NATIVE,
+    REASON_WINDOW_UNRESOLVED,
     STEERING_LP,
     STEERING_OWN_MODE,
     STEERING_RECOVERY_GATE,
@@ -1656,26 +1663,38 @@ def read_ev_state(
         "energy_kwh": energy,
         "energy_health": energy_health,
     }
+    plug = extra["plug_connected"]
+
+    def _state(connected: bool | None, source: str | None) -> EvState:
+        verdict = connection_verdict(connected, source, plug)
+        return EvState(
+            verdict.connected,
+            connected_source=verdict.source,
+            connection_disagree=verdict.disagree,
+            **extra,
+        )
+
     status_id = options.get("ev_state_entity")
     if status_id:
         value = _ev_word(hass, status_id)
         if value in _EV_STATUS_ERROR:
+            # A faulty status sensor is unknown: no plug fallback.
             return EvState(None, **extra)
         if value in _EV_CONNECTED:
             extra.update(_ev_running(hass, status_id, value))
-            return EvState(True, connected_source="ev_state_entity", **extra)
+            return _state(True, "ev_state_entity")
         if value in _EV_DISCONNECTED:
-            return EvState(False, connected_source="ev_state_entity", **extra)
+            return _state(False, "ev_state_entity")
     entity_id = options.get("ev_charger_entity")
     if not entity_id:
-        return EvState(None, **extra)
+        return _state(None, None)
     value = _ev_word(hass, entity_id)
     if value in _EV_CONNECTED:
         extra.update(_ev_running(hass, entity_id, value))
-        return EvState(True, connected_source="ev_charger_entity", **extra)
+        return _state(True, "ev_charger_entity")
     if value in _EV_DISCONNECTED:
-        return EvState(False, connected_source="ev_charger_entity", **extra)
-    return EvState(None, **extra)
+        return _state(False, "ev_charger_entity")
+    return _state(None, None)
 
 
 @dataclass(frozen=True)
@@ -3411,6 +3430,10 @@ def apply_strategy(
 _QUARTER = timedelta(minutes=15)
 #: Bound on closed quarters awaiting the flow meter (a few refreshes' worth).
 _PENDING_KEEP = 8
+#: Closed holds kept waiting for their last window quarter, and the age (after
+#: the end quarter) at which such a record is dropped.
+HOLD_PENDING_MAX = 4
+HOLD_PENDING_MAX_AGE = 4 * _QUARTER
 
 
 def _measured_soc_kwh(coordinator: Any) -> float | None:
@@ -3914,6 +3937,7 @@ class ShadowRunner:
     _ev_agreement: SourceAgreement = field(default_factory=SourceAgreement, init=False)
     _ev_mismatch_s: float | None = None
     _ev_source_disagreement: bool | None = None
+    _ev_disagreement_flag: bool | None = None
     _ev_cycles: int = 0
     _ev_intent: EvIntent | None = None
     #: Manual charge-now: an on write was attempted / an off write must be retried.
@@ -4713,6 +4737,9 @@ class ShadowRunner:
 
     #: The hold in progress (start quarter, day, SoC, DC kWh) or ``None``.
     _hold_open: dict[str, Any] | None = None
+    #: Closed holds whose last window quarter was not resolved yet (memory only;
+    #: lost on restart, the stored entry then keeps ``window_unresolved``).
+    _hold_pending: list[dict[str, Any]] | None = None
 
     def _track_hold(
         self, coordinator: Any, problem: Any, action: Any, now: datetime | None
@@ -4724,6 +4751,7 @@ class ShadowRunner:
         """
         try:
             base = dt_util.utcnow() if now is None else now
+            self._hold_resolve_pending(coordinator, base)
             if action is Action.HOLD:
                 self._hold_capture(coordinator, problem, base)
             elif self._hold_open is not None:
@@ -4768,15 +4796,89 @@ class ShadowRunner:
             opened["wear"],
             getattr(config, "battery_round_trip_efficiency_percent", None),
         )
+        export = self._hold_export_prices(coordinator, prices)
+        settlement = self._hold_with_leak(
+            settlement, decision.start_quarter, decision.end_quarter, export
+        )
         self._hold_write(coordinator, opened["day"], encode_settlement(settlement))
+        if (
+            settlement.leak_reason == REASON_WINDOW_UNRESOLVED
+            and decision.end_quarter > decision.start_quarter
+        ):
+            pending = [*(self._hold_pending or ())][-(HOLD_PENDING_MAX - 1) :]
+            pending.append(
+                {
+                    "day": opened["day"],
+                    "settlement": settlement,
+                    "prices": export,
+                }
+            )
+            self._hold_pending = pending
 
     @staticmethod
-    def _hold_write(coordinator: Any, day: str, entry: dict[str, Any]) -> None:
+    def _hold_export_prices(coordinator: Any, prices: dict[str, Any]) -> dict[str, Any]:
+        """Export price per quarter keyed by the UTC ISO start of the quarter."""
+        return {
+            datetime.fromisoformat(k).astimezone(UTC).isoformat(): v
+            for k, v in prices.items()
+        }
+
+    def _hold_with_leak(
+        self,
+        settlement: HoldSettlement,
+        start: str,
+        end: str,
+        export: dict[str, Any],
+    ) -> HoldSettlement:
+        window = self.plan_execution.window_leak(start, end)
+        if not window.complete:
+            return with_leak(settlement, None, export, window.reason)
+        return with_leak(settlement, window.quarters, export)
+
+    def _hold_resolve_pending(self, coordinator: Any, now: datetime) -> None:
+        """Fill the leak of closed holds whose window has resolved since."""
+        if not self._hold_pending:
+            return
+        current = _quarter_floor(now)
+        keep: list[dict[str, Any]] = []
+        for record in self._hold_pending:
+            settlement = record["settlement"]
+            d = settlement.decision
+            window = self.plan_execution.window_leak(d.start_quarter, d.end_quarter)
+            if window.complete:
+                export = {
+                    **record["prices"],
+                    **self._hold_export_prices(
+                        coordinator,
+                        {
+                            start.isoformat(): exp
+                            for start, (_i, exp) in self._quarter_prices(
+                                coordinator
+                            ).items()
+                        },
+                    ),
+                }
+                filled = with_leak(settlement, window.quarters, export)
+                self._hold_write(
+                    coordinator, record["day"], encode_settlement(filled), True
+                )
+                continue
+            end = datetime.fromisoformat(d.end_quarter)
+            if current - end > HOLD_PENDING_MAX_AGE:
+                continue  # stays stored as window_unresolved
+            keep.append(record)
+        self._hold_pending = keep
+
+    @staticmethod
+    def _hold_write(
+        coordinator: Any, day: str, entry: dict[str, Any], replace: bool = False
+    ) -> None:
         store = getattr(coordinator, "decision_day_store", None)
         if store is None:
             return
         row = store.get_row(day) or {}
-        store.put_holds(day, append_hold(row.get("holds"), entry))
+        merge = replace_hold if replace else append_hold
+        store.put_holds(day, merge(row.get("holds"), entry))
 
     def _set_decision_explanation(
         self,
@@ -5837,6 +5939,13 @@ class ShadowRunner:
         except Exception:
             return None
 
+    def ev_exit_check_inputs(self) -> tuple[dict[str, Any], str | None]:
+        """Plain inputs of the shadow-exit checklist: persisted write state, outcome.
+
+        Read-only: the same snapshot that is persisted, no write and no service call.
+        """
+        return self.ev_write.snapshot(), self._ev_plan_restore_outcome
+
     def ev_shadow_diagnostics(self, coordinator: Any) -> dict[str, Any] | None:
         """The ``ev_shadow`` diagnostics block; unknown values are ``None``.
 
@@ -5898,6 +6007,8 @@ class ShadowRunner:
                 "connected_source": self._ev_connected_source,
                 "connection_mismatch_s": self._ev_mismatch_s,
                 "source_disagreement": self._ev_source_disagreement,
+                "connection_disagreement_s": self._ev_mismatch_s,
+                "connection_disagreement_flag": self._ev_disagreement_flag,
                 "expected_cost_eur": getattr(view, "expected_cost_eur", None),
                 "registered_kwh_today": recon.get("registered_kwh_today"),
                 "counter_delta_kwh_today": recon.get("counter_delta_kwh_today"),
@@ -7055,15 +7166,18 @@ class ShadowRunner:
 
     def _observe_plug(self, state: Any, options: Any, now: datetime) -> None:
         """Compare the charger and the car plug state; informational only."""
-        charger = state.connected if state is not None else None
-        plug = state.plug_connected if state is not None else None
-        seconds = self._ev_agreement.observe(now, charger, plug)
+        # ``connection_disagree`` is set only when both readings are known and
+        # differ, so a plug-only verdict (charger unknown) counts as agreement.
+        disagree = state is not None and state.connection_disagree
+        seconds = self._ev_agreement.observe_disagree(now, disagree)
         if not options.get("ev_plug_entity"):
             self._ev_mismatch_s = None
             self._ev_source_disagreement = None
+            self._ev_disagreement_flag = None
             return
         self._ev_mismatch_s = seconds
         self._ev_source_disagreement = seconds > 0
+        self._ev_disagreement_flag = seconds > DISAGREEMENT_FLAG_S
 
     def _with_ev(self, coordinator: Any, now: datetime, inputs: Any) -> Any:
         """Add the EV to the problem when planned; never raises, never writes."""
@@ -7088,10 +7202,14 @@ class ShadowRunner:
             )
             if state is not None:
                 record = getattr(coordinator, "record_ev_connection", None)
+                healthy_power = (
+                    state.power_kw if state.power_health == HEALTH_OK else None
+                )
+                try:
+                    self.plan_execution.ev_sample(now, healthy_power)
+                except Exception:
+                    _LOGGER.debug("EV charger power sample failed", exc_info=True)
                 if record is not None:
-                    healthy_power = (
-                        state.power_kw if state.power_health == HEALTH_OK else None
-                    )
                     healthy_soc = (
                         state.soc if state.soc_health in (None, HEALTH_OK) else None
                     )

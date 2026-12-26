@@ -1888,7 +1888,8 @@ def _hold_rows() -> list[dict]:
         return encode_settlement(HoldSettlement(decision, None, None, eur, reason))
 
     first = build_decision_row("2026-12-01", {})
-    first["holds"] = append_hold(append_hold(None, hold(1.0)), hold(None, "no_soc"))
+    filled = {**hold(1.0), "leak_kwh": 0.5, "leak_eur_indicative": 0.07}
+    first["holds"] = append_hold(append_hold(None, filled), hold(None, "no_soc"))
     second = build_decision_row("2026-12-02", {})
     second["holds"] = append_hold(None, hold(3.0))
     return [first, second, build_decision_row("2026-12-03", {})]
@@ -1923,6 +1924,12 @@ async def test_hold_settlements_block_is_reported(
     assert block["total_settlement_eur"] == 4.0
     assert block["reason"] is None
     assert [h["date"] for h in block["recent"]] == ["2026-12-01"] * 2 + ["2026-12-02"]
+    first = block["recent"][0]
+    assert first["basis"] == "price_comparison"
+    assert (first["leak_kwh"], first["leak_eur_indicative"]) == (0.5, 0.07)
+    assert first["leak_reason"] is None
+    assert block["recent"][1]["leak_kwh"] is None
+    assert block["schema"] == 2
     for lang in ("en", "nl"):
         text = (
             Path(__file__).parent.parent / "docs" / lang / "diagnostics.md"

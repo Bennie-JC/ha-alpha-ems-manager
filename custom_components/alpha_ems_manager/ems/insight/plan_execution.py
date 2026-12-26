@@ -8,6 +8,7 @@ Sign convention: charge positive.
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -55,9 +56,36 @@ STEERING_OWN_MODE = "own_mode"
 STEERING_RECOVERY_GATE = "recovery_gate"
 
 
+#: ``WindowLeak.reason`` codes: a window quarter has no resolved trace yet, or
+#: its battery energy is not measured.
+REASON_WINDOW_UNRESOLVED = "window_unresolved"
+REASON_WINDOW_UNMEASURED = "window_unmeasured"
+
+
 def _floor(moment: datetime) -> datetime:
     moment = moment.astimezone(UTC)
     return moment.replace(minute=moment.minute // 15 * 15, second=0, microsecond=0)
+
+
+def _parse(iso: str) -> datetime:
+    """An ISO timestamp as an aware datetime (naive input is read as UTC)."""
+    moment = datetime.fromisoformat(iso)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class WindowLeak:
+    """Measured hold leak of a quarter window; see ``window_leak``.
+
+    ``quarters`` are ``(quarter_start_iso, kwh_lost)`` of the leaking quarters
+    (adjusted for over-limit energy), ``excluded_kwh`` the excluded energy.
+    When ``complete`` is False they are empty and ``reason`` names why.
+    """
+
+    quarters: tuple[tuple[str, float], ...]
+    excluded_kwh: float
+    complete: bool
+    reason: str | None
 
 
 @dataclass(frozen=True)
@@ -143,6 +171,12 @@ class QuarterTrace:
     over_limit_charge_kwh: float | None = None
     peak_w: float | None = None
     over_limit_reason: str | None = None
+    #: Mean healthy EV charger power (kW) and its energy (kW * 0.25 h) over the
+    #: quarter; None with ``ev_charger_reason`` when no healthy sample arrived
+    #: (never 0 for unknown). Evidence only.
+    ev_charger_kw: float | None = None
+    ev_charger_kwh: float | None = None
+    ev_charger_reason: str | None = None
 
     @property
     def executed_basis(self) -> str | None:
@@ -322,6 +356,8 @@ class PlanExecutionTrace:
     _soc_last: float | None = None
     _reserve_pct: float | None = None
     _hold_active: bool | None = None
+    #: Per quarter: (sum, count) of healthy EV charger power readings in kW.
+    _ev_power: dict[datetime, tuple[float, int]] = field(default_factory=dict)
     #: Per local day: flagged hold-leak quarters (in memory only).
     _hold_leaks: dict[date, list[dict[str, Any]]] = field(default_factory=dict)
     #: Per local day: counters of quarters without a battery command.
@@ -448,6 +484,20 @@ class PlanExecutionTrace:
                 self._response_s = (now - max(command[0], slot)).total_seconds()
         return closed
 
+    def ev_sample(self, now: datetime, power_kw: float | None) -> None:
+        """Add one healthy EV charger power reading (kW) to its quarter.
+
+        Keyed by the quarter of ``now`` so a reading that arrives before the
+        flow sample that closes the previous quarter lands in the right one.
+        Unhealthy or unknown readings (None) are never added.
+        """
+        if power_kw is None or not math.isfinite(power_kw):
+            return
+        total, count = self._ev_power.get(_floor(now), (0.0, 0))
+        self._ev_power[_floor(now)] = (total + float(power_kw), count + 1)
+        for old in sorted(self._ev_power)[:-_PLAN_KEEP]:
+            del self._ev_power[old]
+
     def close(
         self, now: datetime, soc_end_pct: float | None = None
     ) -> QuarterTrace | None:
@@ -466,6 +516,7 @@ class PlanExecutionTrace:
         if self._slot is None or _floor(now) <= self._slot:
             return None
         slot = self._slot
+        ev_total, ev_count = self._ev_power.pop(slot, (0.0, 0))
         record = self._planned.pop(slot, None)
         planned = None if record is None else record.battery_kwh
         trace = None
@@ -476,6 +527,7 @@ class PlanExecutionTrace:
                 slot, None, self._samples, REASON_PENDING, steering, battery_held
             )
         if planned is not None:
+            ev_kw = ev_total / ev_count if ev_count else None
             command = self._commands.get(slot)
             trace = QuarterTrace(
                 slot,
@@ -502,6 +554,9 @@ class PlanExecutionTrace:
                 ),
                 reserve_pct=self._reserve_pct,
                 hold_active=self._hold_active,
+                ev_charger_kw=ev_kw,
+                ev_charger_kwh=None if ev_kw is None else ev_kw * 0.25,
+                ev_charger_reason=None if ev_kw is not None else "no_samples",
             )
             self.traces.append(trace)
             if (
@@ -666,6 +721,54 @@ class PlanExecutionTrace:
             "kwh_threshold": HOLD_LEAK_KWH_THRESHOLD,
             "reserve_margin_pct": HOLD_LEAK_RESERVE_MARGIN_PCT,
         }
+
+    def window_leak(self, start_iso: str, end_iso: str) -> WindowLeak:
+        """Measured hold leak of the quarters in [``start_iso``, ``end_iso``).
+
+        Flattens the leaks of all days, so a window over midnight works. The
+        result is complete only when every quarter of the window has a trace with
+        a measured battery value; a measured quarter without a flagged leak counts
+        as 0. Otherwise ``reason`` is ``window_unresolved`` (a quarter has no
+        trace yet or is still pending) or ``window_unmeasured``. Never raises.
+        """
+        try:
+            start, end = _floor(_parse(start_iso)), _floor(_parse(end_iso))
+        except (TypeError, ValueError):
+            return WindowLeak((), 0.0, False, REASON_WINDOW_UNRESOLVED)
+        slots = []
+        slot = start
+        while slot < end and len(slots) <= RING_SIZE:
+            slots.append(slot)
+            slot += QUARTER
+        if not slots:
+            return WindowLeak((), 0.0, False, REASON_WINDOW_UNRESOLVED)
+        by_slot = {t.slot_start: t for t in self.traces}
+        reason = None
+        for slot in slots:
+            trace = by_slot.get(slot)
+            if trace is None or trace.measured_reason == REASON_PENDING:
+                reason = REASON_WINDOW_UNRESOLVED
+                break
+            if trace.measured_battery_kwh is None:
+                reason = REASON_WINDOW_UNMEASURED
+        if reason is not None:
+            return WindowLeak((), 0.0, False, reason)
+        wanted = set(slots)
+        leaks: list[tuple[str, float]] = []
+        excluded = 0.0
+        for quarters in self._hold_leaks.values():
+            for q in quarters:
+                try:
+                    when = _parse(q["quarter_start"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if when in wanted:
+                    leaks.append(
+                        (when.astimezone(UTC).isoformat(), float(q["kwh_lost"]))
+                    )
+                    excluded += float(q["kwh_excluded"])
+        leaks.sort()
+        return WindowLeak(tuple(leaks), round(excluded, 4), True, None)
 
     def hold_divergence(self) -> dict[str, Any]:
         """Per-day counters of no-command quarters; see QUARTER_WATCH_FIELDS."""
